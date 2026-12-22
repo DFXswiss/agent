@@ -26,12 +26,12 @@ from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
-from agent_hub.features import MULTI_AGENT
+from agent_hub.features import MULTI_AGENT, ORG_SUBSCRIPTIONS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions.summary import owner_requests
+from agent_hub.subscriptions.summary import org_requests, owner_requests
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -127,10 +127,11 @@ def _summary_across(context: HubContext, user: UUID, since: datetime | None) -> 
         platform = platform_state(connection, context.config.platform_root_key)
         # with the switch `multi_agent` on also the caller's own subscription login of the second agent program
         programs = context.config.features.enabled(MULTI_AGENT)
-        return {
-            **found,
-            "subscription_requests": owner_requests(connection, user, platform, now, programs=programs),
-        }
+        requests = owner_requests(connection, user, platform, now, programs=programs)
+        # with the switch `org_subscriptions` on also those of the organizations the caller is an admin of (ADR-1892)
+        if context.config.features.enabled(ORG_SUBSCRIPTIONS):
+            requests += org_requests(connection, user, platform, now)
+        return {**found, "subscription_requests": requests}
 
 
 @router.get("/v1/me/attention/summary", auth="browser", right="user", read_resource="me.attention.summary")

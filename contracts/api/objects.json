@@ -1641,6 +1641,10 @@
           "type": "boolean",
           "description": "with failover_of (ADR-641 section 2 as amended, contracts/changes/TASK-MODEL-PLACEMENT.md): failover_of names a session the hub ended model_outdated - it waited to start on a device that does not run the task's chosen model when the model was chosen; this session continues it on a device that does, not after a device failure. Absent from older hubs."
         },
+        "runner_not_updated": {
+          "type": "boolean",
+          "description": "with failover_of (contracts/changes/RUNNER-NOT-UPDATED.md): failover_of names a resting session the hub ended runner_not_updated - its device stayed online but below the minimum runner version for the hub's grace (agent_hub.failover.outdated.GRACE); this session continues it on an updated device, not after a device failure. Absent from older hubs."
+        },
         "recovery_of": {
           "anyOf": [
             {
@@ -7447,7 +7451,7 @@
     },
     "auto_merge_reason": {
       "type": "string",
-      "description": "contracts/changes/ADR-695.md: a reason of auto-merge, exactly enums/auto-merge-reasons.json (the conditions in the order the hub checks them, then refused, outdated, stopped); without facts of the head the hub names why (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5), and unread stays only on a row a previous hub wrote",
+      "description": "contracts/changes/ADR-695.md: a reason of auto-merge, exactly enums/auto-merge-reasons.json (the conditions in the order the hub checks them, then executor_unavailable, out_of_scope and constraints_unjudged - every condition holds but the hub cannot hand the attempt to its merge executor, WP-29a - then refused, outdated, stopped); without facts of the head the hub names why (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5), and unread stays only on a row a previous hub wrote",
       "enum": [
         "workgroup_off",
         "no_merge_account",
@@ -7478,6 +7482,9 @@
         "approvals",
         "named_checks",
         "quiet_time",
+        "executor_unavailable",
+        "out_of_scope",
+        "constraints_unjudged",
         "refused",
         "outdated",
         "stopped"
@@ -7799,7 +7806,7 @@
     },
     "auto_merge_order": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: a merge the hub ordered: the attempt's ID, the opaque keys of the head and of the facts it decided on and, since ADR-1316 P5, the head in the clear; the device merges only when it reads exactly that head on the same base with GitHub's mergeable state right before the merge call, under the merge lock",
+      "description": "contracts/changes/ADR-695.md: a merge a hub before WP-29a ordered a device to carry out: the attempt's ID, the opaque keys of the head and of the facts it decided on and, since ADR-1316 P5, the head in the clear. A hub since WP-29a (RG-04) never sends one (attempt is always null); a runner of WP-29a records one it still receives outdated, with no GitHub write, and carries nothing out",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -7831,7 +7838,7 @@
           ]
         },
         "change_class": {
-          "description": "ADR-1316 P5: only in the report's answer that orders the attempt of a link merged by its class (by_class) - the class of the head in the hub's own facts, which the merge comment names",
+          "description": "ADR-1316 P5: only in the report's answer that orders the attempt of a link merged by its class (by_class) - the class of the head in the hub's own facts; since WP-29a only an order of a hub before WP-29a names it, and a runner of WP-29a writes no merge comment (contracts/changes/ADR-695.md, section Only the hub's merge executor merges)",
           "type": "string",
           "enum": [
             "markdown",
@@ -7850,7 +7857,7 @@
     },
     "auto_merge_assignment": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an assignment item of GET /v1/device/pr-watch, present only for a candidate link and for a link whose outcome is pending (the hub ordered a merge and has not taken its outcome): the merge account (identity_id, the only identity the device merges with; null for a link whose outcome is pending while the workgroup switch is off or names no valid merge account), the built-in protected paths of ADR-695 section 4 (globs, ** and * as in .gitignore), the branches that are never an auto-merge base, the extra named checks of the link, and the merge the hub ordered that the device has not reported yet (attempt, only while the link is a candidate that no person's setting restarted since the order; null otherwise, and then pending_attempt names that attempt's ID for the report only: the device never carries it out, reports the outcome it stored for it, and records and reports an attempt it has no row for as outdated; a device that cannot open the link carries out neither attempt nor pending_attempt and reports the attempt either names like a pending one; a link whose attempt the hub's merge executor carries out, ADR-1660 section 3, has attempt null and no pending_attempt: the device carries nothing out and reports nothing for it)",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an assignment item of GET /v1/device/pr-watch, present only for a candidate link and for a link whose outcome is pending: the merge account (identity_id, for the answer's ready and dispatch and for settling a stored attempt; null for a link whose outcome is pending while the workgroup switch is off or names no valid merge account), the built-in protected paths of ADR-695 section 4 (globs, ** and * as in .gitignore), the branches that are never an auto-merge base, the extra named checks of the link, and attempt, which a hub since WP-29a (RG-04) always sends null: it orders no device to merge, an attempt goes only to its merge executor (ADR-1660 section 3); pending_attempt names an attempt a hub before WP-29a ordered whose outcome the hub has not taken, for the report only: the device never carries it out, reports the outcome it stored for it, and records and reports an attempt it has no row for as outdated; a device that cannot open the link reports the attempt it names like a pending one; a link whose attempt the executor carries out has attempt null and no pending_attempt",
       "properties": {
         "identity_id": {
           "anyOf": [
@@ -7898,7 +7905,7 @@
           ]
         },
         "pending_attempt": {
-          "description": "contracts/changes/ADR-695.md: present only for a link whose outcome is pending and that may not carry it out (attempt null: no candidate, or restarted by a person's setting): the ID of the attempt the hub ordered and has not taken the outcome of, for the report only - never an order",
+          "description": "contracts/changes/ADR-695.md: present for every link whose outcome is pending (state merging) and whose attempt the hub's merge executor does not hold, a candidate or not - since WP-29a only an attempt a hub before it ordered a device to carry out: its ID, for the report only - never an order",
           "type": "object",
           "properties": {
             "id": {
@@ -7911,7 +7918,7 @@
           "additionalProperties": false
         },
         "by_class": {
-          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14, and contracts/changes/ADR-1276.md: present (true) only for a link whose setting is inherit while its task's mode is off: the device reports change_class with the facts; since ADR-1276 only a head in a class merges",
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14, and contracts/changes/ADR-1276.md: present (true) only for a link whose setting is inherit while its task's mode is off: it marks a link decided by its class alone; since ADR-1276 only a head in a class merges, and since WP-29a no device merges or posts a merge comment (contracts/changes/ADR-695.md, section Only the hub's merge executor merges)",
           "const": true
         },
         "finished": {
@@ -8232,7 +8239,7 @@
     },
     "auto_merge_answer": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (workgroup_off or no_merge_account while the workgroup switch holds a link that is not set off; null when nothing wants the link any more or its pull request ended without the hub's merge) and the merge the hub orders now (null otherwise)",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (workgroup_off or no_merge_account while the workgroup switch holds a link that is not set off; executor_unavailable, out_of_scope or constraints_unjudged while every condition holds but the hub cannot hand the attempt to its merge executor; null when nothing wants the link any more or its pull request ended without the hub's merge) and attempt, which a hub since WP-29a (RG-04) always answers null: it orders no device to merge",
       "properties": {
         "state": {
           "type": "string",
@@ -11113,16 +11120,7 @@
         },
         "repo": {
           "type": "string",
-          "enum": [
-            "dfxswiss/agent",
-            "dfxswiss/app",
-            "dfxswiss/backend",
-            "dfxswiss/front-api",
-            "dfxswiss/wallet-api",
-            "dfxswiss/packages",
-            "dfxswiss/docs",
-            "dfxswiss/intern"
-          ]
+          "pattern": "^[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100}$"
         },
         "base": {
           "type": "string",
@@ -11191,16 +11189,7 @@
         },
         "repo": {
           "type": "string",
-          "enum": [
-            "dfxswiss/agent",
-            "dfxswiss/app",
-            "dfxswiss/backend",
-            "dfxswiss/front-api",
-            "dfxswiss/wallet-api",
-            "dfxswiss/packages",
-            "dfxswiss/docs",
-            "dfxswiss/intern"
-          ]
+          "pattern": "^[a-z0-9_.-]{1,100}/[a-z0-9_.-]{1,100}$"
         },
         "number": {
           "type": "integer",
@@ -11237,7 +11226,8 @@
             "api",
             "auto_merge",
             "merge_order",
-            "coordinator"
+            "coordinator",
+            "release"
           ]
         },
         "grant_id": {
@@ -11327,6 +11317,38 @@
           "anyOf": [
             {
               "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blockers": {
+          "description": "ADR-1822: every rule that blocked a refused request, in the order of the assessment, one line each (code and one sentence for a person); null when the request was not refused or was refused before the hub kept them",
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "code",
+                  "text"
+                ],
+                "additionalProperties": false
+              }
             },
             {
               "type": "null"
@@ -11575,6 +11597,90 @@
         "published_at",
         "current",
         "disputed"
+      ],
+      "additionalProperties": false
+    },
+    "release_approval_request": {
+      "description": "One release text of DFXswiss/agent on the release pull request staging -> main and its approvals (ADR-1821 sections 3 to 6): request_id is the lower-case hex SHA-256 of the text, pull its pull request, approvals the verified approvals oldest first (each the key's fingerprint, the person and the time), count those that still count (the key still allowlisted by the device and its approval passkey still active), never more than the stored approvals, and 0 for a void request, whose approvals never count again whatever the allowlist says later; state open until the second approval of a distinct key ordered the merge (ordered, with merge_request the ADR-1660 request it created), or void once its facts moved or it expired (never counted again).",
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "pull": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "approvals": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "properties": {
+              "fingerprint": {
+                "type": "string",
+                "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"
+              },
+              "person_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "at": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "required": [
+              "fingerprint",
+              "person_id",
+              "at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "ordered",
+            "void"
+          ]
+        },
+        "reason": {
+          "description": "why the request does not go on as it stands, absent or null while nothing holds it: a void request's reason (not_open, stale_head, stale_base, stale_tree, expired); else the reason of its refused merge request (release_unapproved, release_untrusted, release_expired, release_stale, ...); else why a stored approval no longer counts (key_not_allowlisted: its key is no longer allowlisted by the device; key_retired: its approval passkey was retired)",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z_]{1,40}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "merge_request": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/merge_request"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "request_id",
+        "pull",
+        "approvals",
+        "count",
+        "state",
+        "merge_request"
       ],
       "additionalProperties": false
     }

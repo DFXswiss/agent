@@ -23,7 +23,7 @@ from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import MODEL_ACCESS_ORDER
-from agent_hub.features import Switches
+from agent_hub.features import OPEN_PULL_GUARD, Switches
 from agent_hub.models import access, occasions
 from agent_hub.models.access import FILE, SHARED, Order
 from agent_hub.notifications import signals as notifications
@@ -790,6 +790,83 @@ def test_sessions_the_rule_never_holds(keys: Keys) -> None:
     assert _placed(keys, other) == Order("subscription", SHARED, record)
     for session in (child, orchestrator, urgent, other):
         assert _holds(keys, session) == []
+
+
+def _open_pull(keys: Keys, session: str, *, labels: list[str] | None = None) -> None:
+    """An open pull request of a listed core repository that the session's task created (ADR-1137, ADR-1517)."""
+    [(task, org)] = keys.rows("SELECT task_id::text, org_id::text FROM hub.session WHERE id = %s", session)
+    repo = str(uuid7())
+    keys.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, %s, now(), 'ok', 60, false)",
+        repo,
+        org,
+        f"invented-org/core-{repo}",
+    )
+    keys.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by, labels)"
+        " VALUES (%s, %s, %s, 41, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(),"
+        " 'draft', true, false, false, now(), 'reconcile', %s)",
+        str(uuid7()),
+        org,
+        repo,
+        "c" * 40,
+        labels or [],
+    )
+    keys.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, role, source, operation_id, at)"
+        " VALUES (%s, %s, %s, 41, %s, 'created', 'operation', %s, now())",
+        str(uuid7()),
+        org,
+        repo,
+        task,
+        str(uuid7()),
+    )
+
+
+def test_a_task_working_on_an_open_pull_request_is_never_held(keys: Keys) -> None:
+    """ADR-1517 section 6, "Never paused" (the owner's order of 2026-12-19): while `open_pull_guard` is on, the main
+    session of a task that works on an open pull request waiting for no person gets the walk's order below the
+    threshold; a pull request that waits for a person (`waits-for:<login>`) gives no exemption."""
+    record = _low(keys)
+    working = _obeying(keys)
+    _open_pull(keys, working)
+    assert _placed(keys, working) == Order("subscription", SHARED, record)
+    assert _holds(keys, working) == []
+    waiting = _obeying(keys)
+    _open_pull(keys, waiting, labels=["waits-for:owner-login"])
+    assert _placed(keys, waiting) == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
+
+
+def test_an_open_hold_ends_with_the_cause_open_pull(keys: Keys) -> None:
+    """A held session whose task then works on an open pull request is released by the next decision with the cause
+    `open_pull` (`hub.urgency_hold.release_cause`, audited `session.urgency_released` with the figure), its wait
+    cleared."""
+    record = _low(keys)
+    session = _obeying(keys)
+    _placed(keys, session)
+    assert _holds(keys, session) == [("normal", None, None)]
+    _open_pull(keys, session)
+    released_at = _later(keys, 16)
+    _again(keys, session)
+    assert _holds(keys, session) == [("normal", released_at, "open_pull")]
+    action, detail = _audits(keys, session)[-1]
+    assert (action, detail["cause"], detail["held_seconds"]) == ("session.urgency_released", "open_pull", 960)
+    assert detail["free_percent"] is not None
+    assert _current(keys, session)[1:5] == ("subscription", SHARED, record, None)
+    assert _waits(keys, session) == (None, False)
+
+
+def test_switched_off_the_guard_gives_no_exemption(keys: Keys) -> None:
+    """With `open_pull_guard` off (the quota pause on) a task with an open pull request is held as any other."""
+    config: HubConfig = keys.hub.config
+    settings.bind(replace(config, features=replace(config.features, on=config.features.on - {OPEN_PULL_GUARD})))
+    record = _low(keys)
+    session = _obeying(keys)
+    _open_pull(keys, session)
+    assert _placed(keys, session) == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
+    assert _holds(keys, session) == [("normal", None, None)]
 
 
 def test_the_variant_of_a_session_on_a_fable_model(keys: Keys) -> None:

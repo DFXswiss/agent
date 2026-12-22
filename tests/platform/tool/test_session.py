@@ -38,7 +38,9 @@ from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool, make_tool, wait_for
+from .fakes.sessions import add_session, device_event
 from .hubfake import HUB_KEY_ID, AgentRow, HubFake, User
+from .teams import assign, grant_platform_access
 
 SESSION = "0193000a-0000-7000-8000-00000000000a"
 PASSED = {"agent-hub-key", "agent-hub-time", "agent-hub-signature", "content-type", "retry-after"}
@@ -676,6 +678,42 @@ def test_the_orchestrator_lists_the_tasks_of_another_organization_of_its_user(
     assert code == 0, found
     assert created["task_id"] in json.dumps(found)
     assert {line["args"]["method"] for line in relay_fake.lines[before:]} == {"GET"}
+
+
+def test_the_orchestrator_reads_the_answer_of_a_monitor_of_another_organization_of_its_user(
+    orch: Tool, tool: Tool, hub: HubFake, account: User, relay_fake: RelayFake
+) -> None:
+    """Task #1635 on Telegram (2026-12-22): the hub's `turn_end` notice names the monitor's task ID in the call
+    `task show --task <id>` (`agent_hub.notices.monitor.EVENTS`). The session's orchestrator, whose own task lives in
+    the user's private organization, reads with it the last answer of a monitor in another organization of its user.
+    The answer is sealed under that organization's workgroup key, and only reads go to the hub."""
+    other = hub.create_org(account, private=False, name="DFX", display_name="Ada")
+    wg = {row["org_id"]: row for row in tool.run("org", "list")[1]["orgs"]}[other]["default_wg"]
+    grant_platform_access(hub, other)
+    device, _seq = assign(tool, hub, wg)
+    code, created = tool.run("task", "create", "--wg", wg, "--text", "Watch the payouts")
+    assert code == 0, created
+    task = str(created["task_id"])
+    monitor_session = add_session(hub, task, device=device)
+    hub.tasks[task]["task"] |= {"state": "idle", "main_session_id": monitor_session}
+    answer = "result: ❗ two payouts are stuck since 06:10"
+    body = {"message_id": "m1", "role": "assistant", "text": answer, "turn": 1}
+    device_event(hub, account, device, "session.output", body, wg=wg, task=task, session=monitor_session)
+    assert handover(orch, approve(hub, account, start(orch, hub)))[0] == 0
+    before = len(relay_fake.lines)
+
+    code, shown = orch.run("task", "show", "--task", task)
+    assert code == 0, shown
+    assert (shown["task"]["org_id"], shown["task"]["wg_id"]) == (other, wg)
+    texts = [event["body"].get("text") for event in shown["events"] if event["kind"] == "session.output"]
+    assert texts == [answer]
+    assert shown["unverified"] == 0
+    assert {line["args"]["method"] for line in relay_fake.lines[before:]} == {"GET"}
+    assert relay.refused_in_session(["task", "show", "--task", task]) is False
+    # the same call through the tool `run` of the server `orchestrator`, as the notice names it
+    ran = connector.tool_run({"args": ["task", "show", "--task", task]}, orch.env)
+    assert ran.get("error") is None, ran
+    assert answer in json.dumps(ran, ensure_ascii=False)
 
 
 # --- the relay transport --------------------------------------------------------------------------------------

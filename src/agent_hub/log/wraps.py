@@ -12,10 +12,10 @@ removed by the user, an agent of the user or itself, in any of the verified logs
 supersedes nobody, ADR-432); an org whose user entry (`genesis`/`accept`) was signed by a revoked agent gives no
 consent - unless the user confirmed that membership explicitly (`trust`, signed by the user or by any of its agents
 that is not revoked; section 9.1 as amended, ADR-432). `unconfirmed` names the orgs that wait for such a
-confirmation. The `cred` scope of an **organization** (the org credential key of its company credentials, KM-35,
-ADR-078) has devices as its only readers: every active device assigned to a workgroup of that org (no user, no agent,
-not even an admin). An active admin of the org may additionally wrap it (the admin creates each epoch with the
-company record it seals and wraps it to the reader devices, but never receives it).
+confirmation. The `cred` scope of an **organization** (the org credential key of its company credentials and its
+subscriptions, KM-35, ADR-078 as amended by ADR-1892) has as readers every active device assigned to a workgroup of
+that org, every active admin of it and every agent of such an admin that is not revoked; a member that is no admin is
+none. An active admin of the org wraps it like any reader.
 
 Support (ADR-096): a person of the verifier's support roster is entitled to every epoch `1 <= e <= current` of a
 workgroup released to support (`OrgState.support_reads`); the wrapper is a holder of that epoch from the org (support
@@ -114,16 +114,20 @@ def cred_readers(states: Iterable[OrgState], owner: str, excluded: Iterable[str]
     in which the owner has explicit access, over all orgs in which the owner joined by its own entry (an org that
     admitted the owner without its consent gets no credential key, ADR-060), signed by itself or by an agent that is
     not revoked (ADR-082), or confirmed by the owner since (`anchored`, ADR-082 section 9.1 as amended). For an
-    organization among `states`: every active device assigned to a workgroup of it (devices only, KM-35)."""
+    organization among `states`: every active device assigned to a workgroup of it, every active admin of it and every
+    agent of such an admin that is not revoked (KM-35 as amended by ADR-1892)."""
     skip, known = set(excluded), list(states)
     org = _org_state(known, owner)
+    revoked = revoked_agents(known)
     if org is not None:
-        return frozenset(
+        devices = {
             device.id
             for device in org.principals.values()
             if device.kind == DEVICE and device.id not in skip and org.device_wgs(device.id)
-        )
-    revoked = revoked_agents(known)
+        }
+        admins = {admin for admin in org.admins() if org.principals[admin].kind == USER}
+        agents = {agent.id for admin in admins for agent in org.agents_of(admin) if agent.id not in revoked}
+        return frozenset(devices | admins | agents)
     found = {owner}
     for state in known:
         member = state.member(owner)

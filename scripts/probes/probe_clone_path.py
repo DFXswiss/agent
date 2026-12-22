@@ -135,6 +135,7 @@ async def clone_runs(runner: Runner, archive: Path, runs: int) -> list[dict[str,
 async def pool_runs(runner: Runner, archive: Path, runs: int) -> list[dict[str, Any]]:
     out = []
     runner.env.settings = replace(runner.env.settings, pool_size=1)
+    runner.env.warm_pool = lambda: True  # the warm VM of this measurement: the hub's switch warm_vm_pool on (ADR-1824)
     golden = await _golden(runner)
     for run in range(1, runs + 1):
         pooled = await runner.manager.pool.fill_one(golden)

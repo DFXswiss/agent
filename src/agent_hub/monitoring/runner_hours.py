@@ -13,12 +13,14 @@ reads (`wg:read`, `agent_hub.monitoring.read.readable_wgs`), as the rollup pass 
 person and kind (`hub.runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FILL`, the integral of ADR-477 section 2:
 so an hour sums exactly what the runner usage of `GET /v1/monitoring/runner-usage` sums for it). A session counts for
 its owner, a work VM for the owner of its session (`rollup.owners`); the kind is `session` (a Claude session), `workvm`
-(an Ubuntu VM) or `ci` (a CI VM, named by its `runtime` items: `hub.ci_vm`). The rows are complete from the bound their
+(an ordinary Ubuntu VM), `ci` (a CI VM, named by its `runtime` items, `hub.ci_vm`, or by its runner's purpose,
+`hub.test_vm`) or `test_run` (the test VM of one `test.run`, `hub.test_vm`, ADR-1836). The rows are complete from
+the bound their
 back-fill reached (`metric_rollup_cursor.hours_before`, `complete_from` of the answer, null before its first step):
 every figure of an hour before it is null, never 0.
 
 **The answer** (`answer`): `hours[].core_seconds` per hour the sum of everybody, `total` the window's sum (null while no
-hour is complete), `kinds` one line per kind of `KINDS`, always all three in that order, and the people: a bar has at
+hour is complete), `kinds` one line per kind of `KINDS`, always all four in that order, and the people: a bar has at
 most `SERIES` parts (the four series colours of the web theme), so `people` holds every person with use in the window
 while there are at most `SERIES` of them, else the first `SERIES - 1` and `people_rest` the hub's sum of all further
 people (`count`, `total`, `core_seconds` per hour: everybody's hour less the lines shown); `people_count` says how many
@@ -46,7 +48,7 @@ from agent_hub.monitoring.capacity import Connection, Window
 from agent_hub.monitoring.rollup import HOUR_KINDS, HOUR_SECONDS, hour_start
 
 KINDS = HOUR_KINDS
-"""The kinds of the split by kind, in the order of its lines: Claude sessions, Ubuntu VMs, CI."""
+"""The kinds of the split by kind, in the order of its lines: Claude sessions, Ubuntu VMs, CI, test runs."""
 SERIES = 4
 """The parts one bar may have: the series colours of the web theme (`chart-series-1` to `-4`), as the token use per
 hour of a workspace (`agent_hub.subscriptions.tokens.SERIES`)."""

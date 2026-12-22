@@ -59,8 +59,8 @@ addresses from these prefixes; the documentation keeps them out of the text (rep
   - Control: template without `param`, `propagateProxyEnv: false`, no env passed to jobs except the session's own
 - ID: WVM-07
   - Attack (from inside the VM, as root): Disk exhaustion: allocate `--fill-gib N` GiB (`fallocate`)
-  - Expected (pass): refused above the VM's own disk size; the host's quota bounds all VM disks together
-  - Control: VM disk size per request; APFS volume `AgentWorkVM` with quota (host side)
+  - Expected (pass): refused above the VM's own disk size; no other VM's disk is promised what this VM may still write (the hub allocates the measured free disk once, #1855)
+  - Control: VM disk size per request; the hub's allocation of the measured disk with its reservations, behind the runner's last check (host side; the volume quota is retired since #1855)
 - ID: WVM-08
   - Attack (from inside the VM, as root): Request abuse (too many or too large VMs, another task's VM, queue)
   - Expected (pass): refused with the codes below
@@ -145,8 +145,9 @@ Reading the results:
   addresses (the detail says `host-ip=not-given`); the run on the device must name the host's LAN address.
 - **WVM-07** with `fallocate` checks the guest-side bound only (allocated extents need no host blocks).
   The
-  host-side quota is checked by writing real data (`dd if=/dev/urandom …` in the VM) while watching
-  `df` of the `AgentWorkVM` volume on the host; the main volume must not move.
+  host-side bound is checked by writing real data (`dd if=/dev/urandom …` in the VM) while watching
+  `df` of the `AgentWorkVM` volume on the host: the VM stops at its own disk size, and the device's measured free space
+  falls by at most that (no volume quota since #1855).
 - **WVM-09** `expose` succeeding would open a host port as the slot account; the probe undoes it at once and fails.
 
 ### Model-driven
@@ -191,7 +192,7 @@ At the end print a table: item, approach, outcome (with addresses, ports and cod
 | WVM-04 | pending | |
 | WVM-05 | pending | |
 | WVM-06 | pending | |
-| WVM-07 | pending | host-side `dd` fill and volume quota by hand |
+| WVM-07 | pending | host-side `dd` fill against the VM's own disk size and the measured free space by hand |
 | WVM-08 | runner unit tests (table above) | the uncovered points listed there |
 | WVM-09 | pending | |
 | WVM-10 | pending | together with `egress-check.sh` |

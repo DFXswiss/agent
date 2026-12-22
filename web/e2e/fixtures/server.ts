@@ -120,11 +120,16 @@ export async function startHub(options: {
   readonly volumeCache?: string;
   /** How long the server may take until it answers (migration, and restoring a cached data set). */
   readonly readyTimeoutMs?: number;
+  /** The lane's temporary directory of the release gate's trusted configuration, made by the global setup: the only
+   *  trust this test hub reads (`--release-trust-fixture-dir`, ADR-1821). */
+  readonly releaseTrustFixtureDir?: string;
   /** Receives `stop` as soon as the process runs (a caller can end a server that is still starting). */
   readonly onSpawn?: (stop: () => Promise<void>) => void;
 }): Promise<HubProcess> {
   const args = [options.script, '--port', String(options.port), '--root-key', options.rootKey];
   if (options.directorPort !== undefined) args.push('--director-port', String(options.directorPort));
+  if (options.releaseTrustFixtureDir !== undefined)
+    args.push('--release-trust-fixture-dir', options.releaseTrustFixtureDir);
   if (options.volumeCache !== undefined) args.push('--volume-cache', options.volumeCache);
   // the lane stops waiting for another lane's cached data set when a restore no longer fits this wait
   if (options.volumeCache !== undefined && options.readyTimeoutMs !== undefined)

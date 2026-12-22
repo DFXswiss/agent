@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-fleet.response.json",
   "title": "GET /v1/platform/fleet response",
-  "description": "Body of a successful response to GET /v1/platform/fleet (03-api.md section 4.11, 08-monitoring.md section 6.2): every device of the platform that is not removed (platform and org devices of every org, newest enrolment first, at most 10 000: devices_truncated) and their VMs (workgroup, pool and work VMs, in device order, then kind and ID, at most 10 000: vms_truncated), each with its newest sample; the orgs they name with private and, for a private org, its founder. Operational data only: no name, no task, no title, no text of an organization; the only text is the reason a platform operator wrote for the pause of a device.",
+  "description": "Body of a successful response to GET /v1/platform/fleet (03-api.md section 4.11, 08-monitoring.md section 6.2): every device of the platform that is not removed and is a runner device (platform and org devices of every org, newest enrolment first, at most 10 000: devices_truncated; the central executor's host, a VM on the hub host that announced host.central_executor or that a central certificate names, is in no list and no total) and their VMs (workgroup, pool and work VMs, in device order, then kind and ID, at most 10 000: vms_truncated), each with its newest sample; the orgs they name with private and, for a private org, its founder. Operational data only: no name, no task, no title, no text of an organization; the only text is the reason a platform operator wrote for the pause of a device.",
   "type": "object",
   "properties": {
     "devices": {
@@ -93,6 +93,9 @@
           "runner_version": {
             "$ref": "../common.json#/$defs/device_runner_version"
           },
+          "start_failures": {
+            "$ref": "../common.json#/$defs/device_start_failures"
+          },
           "capacity": {
             "$ref": "../common.json#/$defs/capacity"
           },
@@ -141,6 +144,17 @@
             ],
             "description": "cpu_ratio of the newest device sample over the device's CPUs (capacity.cpus); null without both or above 100 %"
           },
+          "disk_free_bytes": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "contracts/changes/FLEET-HARDWARE.md: the free space of the volume the device's VMs write to, disk_limit_bytes less disk_used_bytes of the newest device sample (agent_hub.platform.fleet.disk_free); null without both, without a positive limit or when the used value exceeds it - exactly when latest.disk_share is null; absent from an older hub"
+          },
           "group_counts": {
             "type": "object",
             "description": "the listed VMs of the device per group (the group of each VM)",
@@ -157,6 +171,9 @@
               "ci": {
                 "$ref": "../common.json#/$defs/count"
               },
+              "test_run": {
+                "$ref": "../common.json#/$defs/count"
+              },
               "stopped": {
                 "$ref": "../common.json#/$defs/count"
               },
@@ -169,6 +186,7 @@
               "pool",
               "work",
               "ci",
+              "test_run",
               "stopped",
               "broken"
             ],
@@ -184,7 +202,11 @@
               },
               "vms": {
                 "$ref": "../common.json#/$defs/count",
-                "description": "the device's active agent and work VMs"
+                "description": "the device's active agent and ordinary work VMs (kind work); its test VMs count in tests"
+              },
+              "tests": {
+                "$ref": "../common.json#/$defs/count",
+                "description": "ADR-1836: the device's active test VMs (kind ci or test_run), apart from vms; absent from an older hub"
               }
             },
             "required": [
@@ -293,9 +315,10 @@
               "agent",
               "pool",
               "work",
-              "ci"
+              "ci",
+              "test_run"
             ],
-            "description": "agent: a workgroup VM; pool: a reserve VM without a workgroup; work: a work VM of a session (KOR-29, sampled within the last 15 minutes); ci: reserved for the CI VMs of 16-ci-runners.md"
+            "description": "agent: a workgroup VM; pool: a reserve VM without a workgroup; work: an ordinary work VM of a session (KOR-29, sampled within the last 15 minutes); ci: a work VM the hub knows as a CI VM of 16-ci-runners.md (hub.ci_vm, or a runtime item of kind ci) or whose runner named the purpose ci (hub.test_vm, ADR-1836), the test VM of one CI check (Test-VM · CI); test_run: the test VM of one test.run (Test-VM · Testlauf) by the purpose its runner named (hub.test_vm, ADR-1836); ci and test_run whatever their state, with the fields of a work VM and never listed as work as well; a work VM without such a record stays work"
           },
           "state": {
             "type": "string",
@@ -414,6 +437,7 @@
               "pool",
               "work",
               "ci",
+              "test_run",
               "stopped",
               "broken"
             ],
@@ -488,7 +512,7 @@
     },
     "summary": {
       "type": "object",
-      "description": "counted by the hub over the whole platform before any cap: devices, those online, those paused, VMs (workgroup, pool and work VMs: the whole inventory), VMs whose fresh memory sample raised an alarm, and the active work by the rule of a device's active (active VMs, occupying sessions of the active agent VMs)",
+      "description": "counted by the hub over the whole platform before any cap: devices, those online, those paused, VMs (workgroup, pool, work, CI and test VMs: the whole inventory), VMs whose fresh memory sample raised an alarm, the active work by the rule of a device's active (active agent and ordinary work VMs, occupying sessions of the active agent VMs), the test VMs apart (ADR-1836), and the VMs per group",
       "properties": {
         "devices": {
           "$ref": "../common.json#/$defs/count"
@@ -511,6 +535,50 @@
         },
         "active_sessions": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "test_vms": {
+          "$ref": "#/$defs/test_counts",
+          "description": "ADR-1836: the test VMs of the inventory per kind (part of vms, each VM once); absent from an older hub"
+        },
+        "active_test_vms": {
+          "$ref": "#/$defs/test_counts",
+          "description": "ADR-1836: the active test VMs per kind, apart from active_vms (the agent and ordinary work VMs); absent from an older hub"
+        },
+        "groups": {
+          "type": "object",
+          "description": "the VMs of the whole platform per group (the group of each VM), before any cap; they add up to vms, each VM in exactly one group, a CI or test VM never under work. Absent from an older hub; test_run absent from a hub before ADR-1836",
+          "properties": {
+            "agent": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "pool": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "work": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "ci": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "test_run": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "stopped": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "broken": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "agent",
+            "pool",
+            "work",
+            "ci",
+            "stopped",
+            "broken"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -558,6 +626,32 @@
         },
         "memory_devices": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "disk_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/FLEET-HARDWARE.md: the sum of disk_limit_bytes of the newest samples of the disk_devices (the listed devices that are online, whose newest sample is not stale and whose disk_free_bytes is not null); null while none is; absent from an older hub"
+        },
+        "disk_free_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/FLEET-HARDWARE.md: the sum of disk_free_bytes of the disk_devices; null while none is; absent from an older hub"
+        },
+        "disk_devices": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/FLEET-HARDWARE.md: the listed devices that are online, whose newest sample is not stale and whose disk_free_bytes is not null; an offline device or an old sample is left out of the disk sums; absent from an older hub"
         }
       },
       "required": [
@@ -576,5 +670,24 @@
     "orgs",
     "summary"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "test_counts": {
+      "type": "object",
+      "description": "ADR-1836: test VMs per kind - ci (Test-VM · CI, the VM of one CI check) and test_run (Test-VM · Testlauf, the test VM of one test.run)",
+      "properties": {
+        "ci": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "test_run": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "ci",
+        "test_run"
+      ],
+      "additionalProperties": false
+    }
+  }
 }

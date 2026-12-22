@@ -193,8 +193,8 @@ does the right `browser.input`."""
 
 DEPLOYS = frozenset({"cloudflare.pages_deploy", "cloudflare.pages_rollback"})
 """The deploys of the class `merge`: an orchestrator session deploys nothing (ADR-1012 section 2). It keeps the type
-`github.merge` of that class, but the hub refuses every session's merge (ADR-1433, check H3d of
-`agent_hub.operations.register`): the hub merges, else a person."""
+`github.merge` of that class: a session's `github.merge` asks the hub's merge request of its task owner (ADR-1905,
+check H3d of `agent_hub.operations.register`); only the hub's executor merges."""
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 SCOPE_BUILTIN, SCOPE_ORG, SCOPE_WG = "builtin", "org", "wg"

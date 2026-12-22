@@ -502,3 +502,37 @@ def test_a_working_session_of_a_task_pinned_to_the_second_program_is_outside(
     assert logs.answer(operation, session) == failed("rights_denied", service.NOT_ANTHROPIC)
     assert store.requests == []
     assert logs.queries() == []
+
+
+def test_an_admission_checks_outside_sessions_under_the_audit_lock(
+    logs: Logs, store: LogStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882 with ADR-775 section 3: a registration decides a review child of another provider under the global
+    audit lock, and the admission of a log query holds that lock already when it checks for sessions outside Anthropic.
+    So the two serialize and never both pass: an admission after such a registration sees the child's own combination
+    and refuses, and a registration after an admission sees the task's log query (`review_child.decide`)."""
+    from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
+
+    held: list[bool] = []
+    real = service.outside_anthropic
+
+    def checked(connection: Any, task_id: Any) -> bool:
+        row = connection.execute(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
+            " AND granted AND classid = 0 AND objid = %s)",
+            (AUDIT_LOCK,),
+        ).fetchone()
+        held.append(bool(row and row[0]))
+        return real(connection, task_id)
+
+    monkeypatch.setattr(service, "outside_anthropic", checked)
+    _task, session, operation = ready(logs)
+    logs.desk.execute(
+        "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
+        " created_at) VALUES (%s, 'codex-app-server', 'openai', 'subscription', 'gpt-6.3-astra', now())",
+        session,
+    )
+    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_ANTHROPIC)
+    assert held == [True]
+    assert store.requests == []
+    assert logs.queries() == []

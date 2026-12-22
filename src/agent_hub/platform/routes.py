@@ -29,12 +29,13 @@ The request bodies are closed (`extra="forbid"`, strict types): an unknown field
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import Query
+from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 
 from agent_hub import signals, vm_size
@@ -272,12 +273,47 @@ async def revoke_invite(id: str, body: EmptyRequest, context: Context, principal
     return {}
 
 
-@router.get("/v1/platform/fleet", auth="browser", right="platform:admin", read_resource="platform.fleet")
-async def get_fleet(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+_FLEET_RUNNING: dict[asyncio.AbstractEventLoop, asyncio.Task[bytes]] = {}
+"""The computation of the fleet's answer that runs now, per event loop (`get_fleet`); an entry leaves when its
+computation ends (`_fleet_ended`), so neither the answer nor the loop is kept after it."""
+
+
+def _fleet_ended(loop: asyncio.AbstractEventLoop, task: asyncio.Task[bytes]) -> None:
+    """Forget the computation of `loop` once it ended, unless a newer one took its place already."""
+    if _FLEET_RUNNING.get(loop) is task:
+        del _FLEET_RUNNING[loop]
+
+
+async def _fleet_answer(context: HubContext) -> bytes:
+    """The fleet's answer (`agent_hub.platform.fleet.overview`) read in one transaction and encoded off the event loop,
+    as FastAPI would write it."""
     now = context.clock()
-    user = user_of(principal)
     online = context.config.device_online_seconds
-    return await in_transaction(context, lambda c: fleet.fleet(c, user, now, online))
+    body = await in_transaction(context, lambda c: fleet.overview(c, now, online))
+
+    def encode() -> bytes:
+        return json.dumps(body, ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")).encode()
+
+    return await asyncio.to_thread(encode)
+
+
+@router.get("/v1/platform/fleet", auth="browser", right="platform:admin", read_resource="platform.fleet")
+async def get_fleet(context: Context, principal: CurrentPrincipal) -> Response:
+    """Every caller's right is checked on its own (`fleet.require_admin`); the answer, the same for every platform
+    admin, is computed once for the requests that arrive while a computation runs: they wait for it instead of reading
+    and encoding the whole platform again side by side (ADR-1191 section 7, identical work at the same time). A request
+    that arrives after a computation ended starts a new one: a request that joins gets an answer read at most one
+    computation before it arrived, and nothing is kept after a computation (no copy that can differ from the
+    database)."""
+    user = user_of(principal)
+    await in_transaction(context, lambda c: fleet.require_admin(c, user))
+    loop = asyncio.get_running_loop()
+    running = _FLEET_RUNNING.get(loop)
+    if running is None or running.done():
+        running = _FLEET_RUNNING[loop] = loop.create_task(_fleet_answer(context))
+        running.add_done_callback(lambda task: _fleet_ended(loop, task))
+    # shielded: a caller that leaves does not cancel the answer the others wait for
+    return Response(await asyncio.shield(running), media_type="application/json")
 
 
 @router.put("/v1/platform/devices/{device}/pause", auth="browser", right="platform:operator")

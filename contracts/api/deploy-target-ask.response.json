@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/deploy-target-ask.response.json",
+  "title": "PUT /v1/deploy-targets/{id}/ask response",
+  "description": "The target's version after the change.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "$ref": "../common.json#/$defs/positive"
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false
+}

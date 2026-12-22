@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/deploy.entry.json",
+  "title": "audit detail deploy.entry",
+  "description": "detail of audit rows with action deploy.entry: the hub stored a sealed entry of a deploy target's mailbox (ADR-849 sections 3.4 and 8): its seq, kind, the request ID it names (for a status its meta.deployed, empty when none), the key fingerprint of a signature, and by, the person who stored a signature or device for the device's entries. Never a text or a signature. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "target": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "seq": {
+      "$ref": "../common.json#/$defs/positive"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "proposal",
+        "signature",
+        "status"
+      ]
+    },
+    "request": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{64})?$"
+    },
+    "fingerprint": {
+      "type": "string",
+      "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"
+    },
+    "by": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "string",
+          "enum": [
+            "device"
+          ]
+        }
+      ]
+    }
+  },
+  "required": [
+    "target",
+    "seq",
+    "kind",
+    "request",
+    "by"
+  ],
+  "additionalProperties": false
+}

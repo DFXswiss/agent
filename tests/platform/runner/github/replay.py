@@ -162,7 +162,8 @@ class Result:
     refused: int = 0
     lowest: int = LIMIT
     reasons: dict[str, int] = field(default_factory=dict)
-    """Holds of the measured hour by lane and cause: `floor` (until the reset), `fair` (the fair share), `gate`."""
+    """Holds of the measured hour by lane and cause: `floor` (below the lane's floor: until the reset, or until the
+    hub's view that named the floor runs out, `quota.Budget.recheck`), `fair` (the fair share), `gate`."""
     holds: list[tuple[object, ...]] = field(default_factory=list)
     """The first holds of a read or a write in the measured hour: second, lane, cause, wait, the executor's view."""
     trace: list[tuple[object, ...]] = field(default_factory=list)
@@ -285,7 +286,10 @@ class _Replay:
     def held(self, budget: quota.Budget, lane: str, session: str | None, now: float) -> float | None:
         """The seconds the scheduler or the rate gate holds a request (None: it goes), counted by cause."""
         wait = budget.hold(lane, session, now)
-        reason = "fair" if wait is not None and wait < self.github.reset(now) - now - 1 else "floor"
+        reason = "fair"
+        current = budget.current(now)
+        if current is not None and current[1] < budget.floors(current[0], now).get(lane, -1):
+            reason = "floor"  # below its floor: until the reset, or until the hub's view runs out (`Budget.recheck`)
         if wait is None and lane != "write" and budget.blocked_until > now:
             wait, reason = budget.blocked_until - now, "gate"
         if wait is None:

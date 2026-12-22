@@ -2,8 +2,12 @@
   "codex_app_server": {
     "capability": "codex-app-server-0.166.0",
     "sha256": "94eb707605ec2646b2e05b7edf7c4e7b3ccf02b16237c34ae9beb8cfb7f810a9",
-    "passed": false,
-    "run": null
+    "passed": true,
+    "run": {
+      "commit": "6d9ffc6a2029f0e97123de919244bba8111f6a19",
+      "date": "2026-12-21",
+      "decision": "ADR-1911"
+    }
   },
   "antigravity_cli": {
     "capability": "antigravity-cli-1.5.30",

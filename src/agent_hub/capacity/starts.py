@@ -110,7 +110,7 @@ class Request(BaseModel):
 def _admit(
     db: room.Connection,
     task: TaskRow,
-    device: UUID,
+    source: room.Device,
     req: Request,
     now: datetime,
     *,
@@ -128,10 +128,13 @@ def _admit(
     (`REASONS`). The caller's own device is the fallback whatever its reported RAM strain: its runner frees room at the
     start (idle VMs give way, ADR-364), and its physical check with `refuse` decides (13-work-vm.md section 2). Its
     disk is judged first (`agent_hub.capacity.disk`): a start whose disk does not fit there now gets no grant there, so
-    it never takes the device's one grant only to refuse it."""
-    caller = str(device)
-    source = room.device(db, device, now)
-    local_disk = disk.judge(source.capacity, disk_need)
+    it never takes the device's one grant only to refuse it. `source`: the caller's device as `dispatch` read it, whose
+    capacity also sizes the grant's disk (`disk.clone_mib`)."""
+    caller = str(source.device_id)
+    # what the hub granted on the caller since it measured counts as taken (#1855: a closed grant whose VM the next
+    # heartbeat does not show yet, a session VM created meanwhile), never the ticket judged now (its grant is void)
+    reserved = disk.reservations(db, [caller], now).get(caller, disk.NONE)
+    local_disk = disk.judge(source.capacity, disk_need, reserved=reserved)
     free = caller in _offering(db, [caller], req.cpus, now)
 
     def stay() -> Verdict:
@@ -168,7 +171,7 @@ def _admit(
         or (
             item.device_id in allowed
             and not item.capacity.strain()
-            and disk.judge(item.capacity, disk_need) == disk.FITS
+            and disk.judge(item.capacity, disk_need, reserved=item.reserved) == disk.FITS
         )
     ]
     ranked = judge(load.refreshed(db, available), now, strain=True)
@@ -390,8 +393,10 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
         # A lapsed lease that nobody closed (a slow check, a hub that did not answer) is taken up again: its grant is
         # void (another start may hold the device now), and the ticket keeps its place in the order.
     # a ticket of before migration 20261218034512_work_start_reason learns its disk at its next poll
+    # judged again: a grant it held is void, and so is its time (`disk.reservations` never counts it against itself)
     db.execute(
-        "UPDATE hub.work_start SET target=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s", (now + LEASE, disk_need, seq)
+        "UPDATE hub.work_start SET target=NULL,granted_at=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s",
+        (now + LEASE, disk_need, seq),
     )
     if held:
         if now - created >= BACKSTOP:
@@ -412,10 +417,11 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
         " AND expires_at>%s AND retry_at BETWEEN %s AND %s AND reason IS DISTINCT FROM %s LIMIT 1",
         (seq, device, now, now - RETRY, now, DISK),
     ).fetchone()
+    source = room.device(db, device, now)
     result, reason = _admit(
         db,
         task,
-        device,
+        source,
         req,
         now,
         need=need,
@@ -432,9 +438,22 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
     granted = result in ("grant", GRANT_YIELD)
     if not granted and reason in BOUNDED and now - created >= BACKSTOP:
         return _end(db, seq, reason, waited(source_max(db, device), disk_need, req.cpus, now - created, reason), now)
+    # a grant reserves the disk its clone takes, the larger of its class disk and the work image's clone base, as it was
+    # admitted (`disk.clone_mib`): `diskroom.reservations` counts it - also once the ticket closed - until the next
+    # measurement holds it (release review of #1895); a ticket without a grant keeps its class disk
+    reserve = disk.clone_mib(source.capacity, disk_need) if granted else disk_need
     db.execute(
-        "UPDATE hub.work_start SET target=%s,retry_at=%s,reason=%s,yield_pool=%s WHERE seq=%s",
-        (device if granted else None, now + RETRY, reason, result == GRANT_YIELD, seq),
+        "UPDATE hub.work_start SET target=%s,granted_at=%s,retry_at=%s,reason=%s,yield_pool=%s,disk_mib=%s"
+        " WHERE seq=%s",
+        (
+            device if granted else None,
+            now if granted else None,
+            now + RETRY,
+            reason,
+            result == GRANT_YIELD,
+            reserve,
+            seq,
+        ),
     )
     return {"state": result}
 

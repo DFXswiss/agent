@@ -168,6 +168,75 @@ def test_an_oversized_answer_is_refused(key: rsa.RSAPrivateKey) -> None:
     assert raised.value.code == "invalid_answer"
 
 
+def test_an_oversized_answer_is_refused_before_it_is_read_whole(key: rsa.RSAPrivateKey) -> None:
+    """The body is read piece by piece and refused as soon as it passes the bound, not after holding it whole."""
+    pieces: list[int] = []
+
+    def endless() -> Any:
+        while True:
+            pieces.append(1)
+            yield b" " * 65536
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=endless())
+
+    with pytest.raises(DfxAppError) as raised:
+        _with(key, handler).verify()
+    assert raised.value.code == "invalid_answer"
+    assert len(pieces) <= MAX_BODY_BYTES // 65536 + 2
+
+
+def test_an_answer_that_trickles_past_the_deadline_is_a_timeout(
+    key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One deadline for the whole request, as the reader App's client has (`asyncio.timeout`): a body that keeps
+    coming in small pieces ends with `timeout`, not after the httpx timeout of each piece."""
+    from agent_hub.pulls.github_app import TIMEOUT_SECONDS  # noqa: PLC0415
+
+    now = [0.0]
+    monkeypatch.setattr("agent_hub.dfx_app.provider.time.monotonic", lambda: now[0])
+
+    def trickle() -> Any:
+        while True:
+            now[0] += 10.0  # every piece comes well within its own timeout
+            yield b" "
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=trickle())
+
+    with pytest.raises(DfxAppError) as raised:
+        _with(key, handler).verify()
+    assert raised.value.code == "timeout"
+    assert now[0] <= TIMEOUT_SECONDS + 20.0
+
+
+def test_a_body_that_does_not_fit_its_encoding_is_an_invalid_answer(key: rsa.RSAPrivateKey) -> None:
+    """A decoding error of httpx never leaves the provider: the reader records `invalid_answer` as with the reader
+    App's client, instead of its pass ending on an unknown error."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"not gzip", headers={"content-encoding": "gzip"})
+
+    with pytest.raises(DfxAppError) as raised:
+        _with(key, handler).verify()
+    assert raised.value.code == "invalid_answer"
+
+
+def test_an_absurd_rate_limit_reset_is_bounded(made: DfxAppProvider, github: GitHub) -> None:
+    """`x-ratelimit-reset` is taken at most `MAX_WAIT_SECONDS` ahead, as the reader App's client takes it, so no
+    reader's state is given a time outside any calendar."""
+    from agent_hub.pulls.github_app import MAX_WAIT_SECONDS  # noqa: PLC0415
+
+    github.answers[("GET", "/repos/DFXswiss/agent")] = (
+        200,
+        {},
+        {"x-ratelimit-remaining": "10", "x-ratelimit-limit": "5000", "x-ratelimit-reset": "999999999999999"},
+    )
+    made.role("reader").client("pulls.read", "DFXswiss/agent", tenant=TENANT).request("GET", "/repos/DFXswiss/agent")
+    assert made.guard.reset_at is not None
+    assert made.guard.reset_at <= github.clock[0] + MAX_WAIT_SECONDS
+
+
 # --- the identity reads ----------------------------------------------------------------------------------------------
 
 

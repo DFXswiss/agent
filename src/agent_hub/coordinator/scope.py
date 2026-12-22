@@ -43,6 +43,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import github_access
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.db.pool import transaction
 from agent_hub.features import COORDINATOR_REVIEW1_SCOPE
@@ -82,6 +83,8 @@ class Due:
     head: str
     reviewed: carry.Candidate
     findings: tuple[int, ...]
+    org_id: UUID | None = None
+    """The task's organization: only its own installation reads for it (`judge_due`, ADR-1778)."""
 
 
 def findings(connection: Connection, repo_id: UUID, number: int, head: str, since: datetime) -> tuple[int, ...]:
@@ -96,13 +99,13 @@ def due(connection: Connection, limit: int = carry.PER_PASS, after: UUID = store
     found: list[Due] = []
     rows = connection.execute(_DUE, (store.MODE, after, limit)).fetchall()
     for row in rows:
-        task_id, _state, repo, repo_id, number, head, base, author = row
+        task_id, _state, repo, repo_id, number, head, base, author, org_id = row
         own = {int(run[0]) for run in connection.execute(carry.OWN, (repo_id, number, head)).fetchall()}
         reviewed = carry.candidates(connection, repo_id, number, head, author).get(1)
         if reviewed is None or 1 in own:
             continue
         noted = findings(connection, repo_id, number, head, cast(datetime, reviewed.at))
-        found.append(Due(cast(UUID, task_id), str(repo), str(base), head, reviewed, noted))
+        found.append(Due(cast(UUID, task_id), str(repo), str(base), head, reviewed, noted, org_id))
     return found, cast(UUID, rows[-1][0]) if len(rows) == limit else store.FIRST
 
 
@@ -217,7 +220,10 @@ async def judge_due(context: Any, app: GitHubApp) -> int:
     with transaction(context.pool) as connection:
         found, _after[0] = due(connection, carry.PER_PASS, _after[0])
     kept = 0
+    allowed = github_access.scope_of(context)
     for item in found:
+        if allowed is not None and not allowed.permits(item.org_id, item.repo):
+            continue  # the task's organization holds no installation here, or not this repository (ADR-1778)
         scope = await judge(app, item, now)
         if scope is None:
             continue

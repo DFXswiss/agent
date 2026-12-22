@@ -1,6 +1,8 @@
 # ADR-1148: Pause tasks by urgency when the free subscription quota of their organization is low
 
 Status: Accepted (2026-12-14, a rule of the owner).
+Amended by [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) §6 (2026-12-19): while `open_pull_guard` is on, a main session of a task working on an open pull request that waits for no person is never held (release cause `open_pull`).
+Amended on 2026-12-21 (section "Amendment of 2026-12-21" below): the figure counts only the further subscriptions whose owner's records a device of the organization's live main sessions opens.
 Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §4 point 3 (a main session may wait while an access is usable), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6 (one more reason and trigger of a wait), [ADR-076](076-situation-view-and-attention-categories.md) §2 (one more attention reason) and [ADR-640](640-business-agent.md) §2.4.
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-73](../KONZEPT.md#e-73), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
@@ -132,7 +134,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 1. `hub.urgency_hold` (hub migration `20261214121724_urgency_hold`), one row per hold of a session: `id`, `session_id`, `task_id`, `org_id` (plain IDs, no foreign key), `urgency` (`low`, `normal`, `high`), `threshold` (percent), `variant`, `free_percent` and `measured_at` of the figure at the hold, and `held_at`.
    At its end the row gets `released_at`, `release_cause` and `release_percent` (the figure at the end, null where the hub read none).
    At most one open row per session (the unique index `urgency_hold_open` over `session_id` where `released_at` is null).
-2. The release causes are those of §3: `figure`, `urgency`, `no_figure`, `switch_off`, `access` (every way the session leaves the rule's scope of §2), `quota_wait` and `ended` (the session ended).
+2. The release causes are those of §3: `figure`, `urgency`, `no_figure`, `switch_off`, `access` (every way the session leaves the rule's scope of §2), `quota_wait`, `ended` (the session ended) and, since [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) §6, `open_pull` (the task works on an open pull request waiting for no person, with `open_pull_guard` on).
 3. The rows are never deleted (rule E-66): the writer may select, insert and set the end of a row.
    The job `urgency.sweep` ends the open holds of sessions that ended every 60 s (cause `ended`, no figure), whatever the switch says.
    It ends each hold with one `UPDATE ... RETURNING` and audits and counts only the holds it ended itself: a hold the periodic review released in between is neither audited nor counted again.
@@ -283,3 +285,16 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
   - 06-web.md §2.4 (`/subscriptions`), §4.0 (the reason, the tiles and "My subscriptions") and §5.1c (the line of the task page);
   - 08-monitoring.md §3 (the metrics) and 11-agent-access.md (the tool's output).
 - The texts that say a session waits only while no access is usable change with this decision: ADR-081 §4 point 3, ADR-818 §6, the docstring of `agent_hub.attention.derive` (rule 2a) and 05-runner.md §10.
+
+## Amendment of 2026-12-21: only the subscriptions the held sessions may run on
+
+Section 1 point 1 counted every further subscription the one rule releases for the organization, also one whose owner's records no device of its sessions opens.
+On 2026-12-21 three such subscriptions read 100 % free and raised the figure, although no task of the organization ran on them.
+Such a subscription is excluded `not_eligible` in every decision of a session's access (ADR-818, `agent_hub.models.access._shared` with `credentials.eligibility.eligible_owners`), so it is no quota of the sessions the rule holds.
+
+- The figure counts a further subscription only when its owner's records one of the devices opens on which a live main session of the organization runs (`urgency.rule.DEVICES`, `summary.org_rows` with `devices`).
+  Every such session may be held at its next decision (section 2), also one whose first order is not recorded yet, and every open hold belongs to one of them.
+- Without a live main session on a device the figure counts every further subscription as before: no session is decided then.
+- The token files of a granted organization count as before (section 1 point 5).
+- Section 1 point 5 stays for the token files; for the further subscriptions the figure now depends on the devices of those sessions.
+- The rows of `hub.urgency_figure` stored before this change are replaced by the next pass of the job `urgency.sweep` (every 60 s), and a row older than `urgency.rule.STALE` is no figure anyway: no migration is needed.

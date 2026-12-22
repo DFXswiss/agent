@@ -7,6 +7,7 @@ budget of the desired state is kept for the credential provisioning of the next 
 
 from __future__ import annotations
 
+from agent_runner.github import review2_decision
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
 from agent_runner.sessions.desired import desired_sessions
@@ -16,6 +17,7 @@ from agent_runner.sessions.service import service_for
 async def sessions_step(run: Run) -> None:
     if run.desired is None:
         return
+    review2_decision.take(run.desired)  # the hub's Review 2 model of each base (ADR-1882), for the device's gates
     service = service_for(run.context)
     if service is None:
         return

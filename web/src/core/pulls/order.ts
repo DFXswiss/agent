@@ -1,5 +1,5 @@
 // The order and the filters of the open pull requests of a workgroup (calm pages WP-6, ADR-796; the landing page
-// `/o/:org/pulls` and its full list `/o/:org/pulls/all`). Everything here reads only what the hub serves on a link
+// `/o/:org/w/:wg/pulls` and its full list `/o/:org/w/:wg/pulls/all`). Everything here reads only what the hub serves on a link
 // (rule E-58, CONTRIBUTING "The frontend shows what the database holds"): the merge state the platform keeps
 // (`watch.state`, ADR-608), why a link is past the bound (`untold`), the auto-merge state the hub decided (`autoMerge`,
 // ADR-695), the age it decided (`stale`) and the outcome (`outcome`). Sorting by a value of the hub is presentation

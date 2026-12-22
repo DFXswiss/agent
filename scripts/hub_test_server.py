@@ -32,8 +32,14 @@ CI service: seven lanes ended `failed migrate` with `out of shared memory`, run 
 while it holds the advisory lock MIGRATE_LANES_LOCK of the superuser connection (`one_migration_at_a_time`); the other
 lanes wait for it, and the hub and its data set still start side by side.
 
+With `--release-trust-fixture-dir DIR` (the browser regression of the release gate, ADR-1821) the test hub reads the
+release gate's trusted configuration from DIR, an existing absolute directory the caller made for this run alone, as
+a fixture owned by the hub's own user: only then does the hub get `AGENT_HUB_RELEASE_TRUST_DIR=DIR` and
+`AGENT_HUB_RELEASE_TRUST_FIXTURE=1` (`release_fixture`). The hub never takes an `AGENT_HUB_*` variable of the caller's
+environment (`child_base`), so an inherited one never reaches it; the production hub refuses the fixture at its start.
+
     python scripts/hub_test_server.py --port 20262 --root-key <b64u> [--director-port 20264] [--volume-cache DIR]
-        [--ready-within SECONDS]
+        [--ready-within SECONDS] [--release-trust-fixture-dir DIR]
 """
 
 from __future__ import annotations
@@ -47,7 +53,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
@@ -207,6 +213,56 @@ def create_database(params: dict[str, Any], name: str, roles: Sequence[tuple[str
         admin.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(sql.Identifier(name), sql.Identifier(roles[0][0])))
 
 
+RELEASE_TRUST_DIR = "AGENT_HUB_RELEASE_TRUST_DIR"
+RELEASE_TRUST_FIXTURE = "AGENT_HUB_RELEASE_TRUST_FIXTURE"
+"""The two settings of the release gate's fixture (`agent_hub.config`); set only by `--release-trust-fixture-dir`."""
+
+
+def child_base(environ: Mapping[str, str]) -> dict[str, str]:
+    """The caller's environment without any `AGENT_HUB_*` variable: what the hub and its helpers inherit."""
+    return {key: value for key, value in environ.items() if not key.startswith("AGENT_HUB_")}
+
+
+def fixture_dir(value: str) -> Path:
+    """The argument of `--release-trust-fixture-dir`: an existing absolute directory, else a usage error."""
+    path = Path(value)
+    if not path.is_absolute():
+        raise argparse.ArgumentTypeError(f"{value} is not an absolute path")
+    if not path.is_dir():
+        raise argparse.ArgumentTypeError(f"{value} is no existing directory")
+    return path
+
+
+def release_fixture(directory: Path | None) -> dict[str, str]:
+    """The fixture settings of the release gate for the hub: both with `--release-trust-fixture-dir`, else none."""
+    if directory is None:
+        return {}
+    return {RELEASE_TRUST_DIR: str(directory), RELEASE_TRUST_FIXTURE: "1"}
+
+
+def hub_environment(
+    environ: Mapping[str, str], args: argparse.Namespace, writer_url: str, signing_key: str
+) -> dict[str, str]:
+    """The environment of the test hub: the caller's without its `AGENT_HUB_*` variables (`child_base`), the hub's
+    own settings and, only with `--release-trust-fixture-dir`, the release gate's fixture (`release_fixture`)."""
+    return {
+        **child_base(environ),
+        "AGENT_HUB_PUBLIC_URL": f"http://localhost:{args.port}",
+        "AGENT_HUB_DATABASE": writer_url,
+        "AGENT_HUB_SIGNING_KEY": signing_key,
+        "AGENT_HUB_HUB_KEY_ID": "hub-web-test",
+        "AGENT_HUB_PLATFORM_ROOT_KEY": args.root_key,
+        "AGENT_HUB_HOST": "127.0.0.1",
+        # the suite's own loopback as the reverse proxy: a test agent names the computer it pairs from in
+        # `X-Forwarded-For` (`web/e2e/helpers/agent.ts`), so the hub's limits of open pairings per source count
+        # each agent apart; every request without the header keeps the loopback as its source
+        "AGENT_HUB_TRUSTED_PROXIES": "127.0.0.1",
+        "AGENT_HUB_PORT": str(args.port),
+        "AGENT_HUB_MODEL_CATALOG": str(MODEL_CATALOG),
+        **release_fixture(args.release_trust_fixture_dir),
+    }
+
+
 def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, required=True)
@@ -215,6 +271,8 @@ def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--volume-cache", type=Path, default=None)
     # seconds from the start until the hub must answer (the caller's wait); bounds the wait for another lane's entry
     parser.add_argument("--ready-within", type=float, default=None)
+    # the release gate's trusted configuration as a test fixture (module docstring); absent: the hub has none
+    parser.add_argument("--release-trust-fixture-dir", type=fixture_dir, default=None)
     return parser.parse_args(argv)
 
 
@@ -242,7 +300,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     try:
-        base = {key: value for key, value in environ.items() if not key.startswith("AGENT_HUB_")}
+        base = child_base(environ)
         writer_url = url(params, writer, writer_password, name)
         migrate_env = {**base, OWNER_VARIABLE: url(params, owner, owner_password, name), WRITER_VARIABLE: writer_url}
 
@@ -265,21 +323,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             signing_key, volume_env = volume_data(
                 args.volume_cache, admin_url, signing_key, renew, deadline=deadline_of(args.ready_within)
             )
-        hub_env = {
-            **base,
-            "AGENT_HUB_PUBLIC_URL": f"http://localhost:{args.port}",
-            "AGENT_HUB_DATABASE": writer_url,
-            "AGENT_HUB_SIGNING_KEY": signing_key,
-            "AGENT_HUB_HUB_KEY_ID": "hub-web-test",
-            "AGENT_HUB_PLATFORM_ROOT_KEY": args.root_key,
-            "AGENT_HUB_HOST": "127.0.0.1",
-            # the suite's own loopback as the reverse proxy: a test agent names the computer it pairs from in
-            # `X-Forwarded-For` (`web/e2e/helpers/agent.ts`), so the hub's limits of open pairings per source count
-            # each agent apart; every request without the header keeps the loopback as its source
-            "AGENT_HUB_TRUSTED_PROXIES": "127.0.0.1",
-            "AGENT_HUB_PORT": str(args.port),
-            "AGENT_HUB_MODEL_CATALOG": str(MODEL_CATALOG),
-        }
+        hub_env = hub_environment(environ, args, writer_url, signing_key)
         hub = subprocess.Popen(
             [
                 sys.executable,

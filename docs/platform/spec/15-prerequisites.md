@@ -978,6 +978,12 @@ packages that add them.
   - Why it is needed: the revision tag of the recipe already names another digest at the registry; an immutable tag is never written again (ADR-538 §4c point 11)
   - Handling: the step the platform starts (E-05): the recipe's owner raises `REVISION` in `build.conf`; the next head is built
   - Started by: operator
+- Code: `runner_not_updated`
+  - Where: session end (hub), first transition of its successor
+  - Class: `technical`
+  - Why it is needed: a resting session on an online device whose runner stayed below the minimum runner version longer than the hub's grace after a release gets no new instruction there (KONZEPT E-89, contracts/changes/RUNNER-NOT-UPDATED.md); the device did not fail
+  - Handling: the step the platform starts (E-05): within the grace the session stays and takes its instruction in place once the runner is updated; after it the platform ends the session there and the task continues by itself on an updated device, from the last saved checkpoint
+  - Started by: hub
 - Code: `rights_denied`
   - Where: operation
   - Class: `rights`
@@ -1309,7 +1315,8 @@ packages that add them.
 - Code: `review_duplicate`
   - Where: operation (`github.comment`, `web.request`; hub, check H3b)
   - Class: `rights`
-  - Why it is needed: the pull request already holds a review comment of the same kind (Review 1 or Review 2) for the head the review's machine block names (else the pull request's current head) with the same result (the same number of defects, for Review 2 also the same `blocks_merge`), or the facts to rule out a repetition could not be read (ADR-1145);
+  - Why it is needed: the pull request already holds a review comment of the same kind (Review 1 or Review 2) for the head the review's machine block names (else the pull request's current head) with the same result
+    (the same number of defects, for Review 2 also the same `blocks_merge`; a Review 2 of another known model is no repetition, an unknown model on either side is one), or the facts to rule out a repetition could not be read (ADR-1145);
     a registration that names no facts `review_once` is refused with `params_invalid` instead, only from a device that announced the feature `review.once`
   - Handling: the step the platform starts (E-05): the message names the existing comment; the session posts a new review only for a new head or with another result, and the label `ci` set after the comment starts the light checks without a second comment
   - Started by: agent, person

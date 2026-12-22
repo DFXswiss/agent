@@ -10,16 +10,17 @@
 // (`fleetNames`); anything else is its ID with "private" or "team".
 //
 // The VMs of a device are shown in the groups the hub gives them (`group`): agent VMs, the pool (reserve), work VMs, CI
-// VMs (reserved for 16-ci-runners.md, no runner reports them yet), stopped VMs and the VMs set aside after a failed
-// restart (`broken`). The hub also counts them per device (`group_counts`), gives each device its CPU share
-// (`cpu_share`), each VM the share of its RAM its footprint takes (`memory_share`), every sample its shares of memory
-// and disk, and sums up the whole platform before any cap (`summary`); the client computes none of them.
+// VMs (the work VMs the hub knows as CI VMs of 16-ci-runners.md, never also under work VMs), stopped VMs and the VMs
+// set aside after a failed restart (`broken`). The hub also counts them per device (`group_counts`), gives each device
+// its CPU share (`cpu_share`), each VM the share of its RAM its footprint takes (`memory_share`), every sample its
+// shares of memory and disk, and sums up the whole platform before any cap (`summary`); the client computes none of
+// them.
 //
 // Inventory and work are apart: `group_counts` and `summary.vms` count every VM the hub lists (pool, stopped and set
 // aside ones too); `active` of a device and `summary.active_vms` / `active_sessions` count only the VMs that carry work
 // now by the hub's rule (a fresh sample, neither set aside nor stopped, an agent VM with an occupying session or a
-// running work VM). A device closed for new sessions carries its `pause`; `online` stays its presence. An older hub
-// that sends none of them reads as null ("not known"), never as zero.
+// running work or CI VM). A device closed for new sessions carries its `pause`; `online` stays its presence. An older
+// hub that sends none of them reads as null ("not known"), never as zero.
 import { isSample, type MetricSample } from '../monitoring/overview';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import {
@@ -31,6 +32,8 @@ import {
   count,
   isCapacity,
 } from '../org/capacity';
+import { type DeviceRunnerVersion, isDeviceRunnerVersion } from '../org/runner-version';
+import { type DeviceStartFailures, isDeviceStartFailures } from '../org/start-failures';
 import { withNameHint } from '../org/name-hint';
 import { type DeviceRetirement, isDeviceRetirement } from '../org/retirement';
 import { isRecord } from '../registry';
@@ -42,8 +45,16 @@ type Client = Pick<SignedClient, 'request'>;
 export { ADMIN_ROLES, isPlatformAdmin, isPlatformOperator, OPERATOR_ROLE } from './admin';
 
 /** The groups of a device's VMs, in display order. */
-export const GROUPS = ['agent', 'pool', 'work', 'ci', 'stopped', 'broken'] as const;
+export const GROUPS = ['agent', 'pool', 'work', 'ci', 'test_run', 'stopped', 'broken'] as const;
 export type VmGroup = (typeof GROUPS)[number];
+
+/** The kinds of the test VMs (ADR-1836): `ci` ("Test-VM · CI", the VM of one CI check) and `test_run` ("Test-VM ·
+ *  Testlauf", the test VM of one `test.run`), counted apart from the ordinary work VMs (`work`). */
+export const TEST_KINDS = ['ci', 'test_run'] as const;
+export type TestKind = (typeof TEST_KINDS)[number];
+
+/** The groups an older hub does not send yet: it lists no VM in them, so they count 0. */
+const NEWER_GROUPS: readonly VmGroup[] = ['test_run'];
 
 export interface FleetDevice extends CapacityFigures {
   readonly device_id: string;
@@ -65,6 +76,9 @@ export interface FleetDevice extends CapacityFigures {
   readonly stale: boolean;
   /** CPU in use as a share of the device's CPUs (the hub's), null without both or above 100 %. */
   readonly cpu_share: number | null;
+  /** The free space of the volume the device's VMs write to (the hub's `disk_free_bytes`, FLEET-HARDWARE): null when
+   *  the hub has none for it (no positive size, no sample) or an older hub sent none - shown as a dash, never "full". */
+  readonly disk_free_bytes: number | null;
   /** The listed VMs of the device per group (the hub's). */
   readonly group_counts: Readonly<Record<VmGroup, number>>;
   /** The work the device's listed VMs carry now (the hub's), null from an older hub. */
@@ -74,13 +88,29 @@ export interface FleetDevice extends CapacityFigures {
   /** The central work starts that wait for the device (`work-starts.ts`, WORK-DISK): scheduling, not a value of the
    *  host; null when the hub did not report them (an older hub), never zero. */
   readonly work_starts: WorkStartsState;
+  /** The running and the minimum runner version as the hub judged them (KONZEPT E-89, ADR-1299): the state
+   *  `below_minimum_version` means the hub gives the device no new work ("outdated"); null when an older hub sent none
+   *  or the value is malformed (shown as "not known", never as current). The client judges nothing of its own. */
+  readonly runner_version: DeviceRunnerVersion | null;
+  /** The start failures the hub counted and whether they take the device out of the placement (rule E-78 point 6,
+   *  task 01a29cae); null or absent when an older hub sent none or the value is malformed. */
+  readonly start_failures?: DeviceStartFailures | null;
 }
 
-/** The work a device carries now (the hub's `active`): occupying sessions of its active agent VMs, its active VMs. */
+/** The runner version of a device when the hub judged it below the minimum (the badge "Outdated"), else null. */
+export const runnerOutdated = (device: FleetDevice): DeviceRunnerVersion | null =>
+  device.runner_version?.state === 'below_minimum_version' ? device.runner_version : null;
+
+/** The work a device carries now (the hub's `active`): occupying sessions of its active agent VMs, its active agent
+ *  and ordinary work VMs, and apart its active test VMs (null from an older hub). */
 export interface ActiveWork {
   readonly sessions: number;
   readonly vms: number;
+  readonly tests: number | null;
 }
+
+/** Test VMs per kind (ADR-1836). */
+export type TestCounts = Readonly<Record<TestKind, number>>;
 
 /** Since when and why a platform operator closed a device for new sessions (the operator's ID is left out). */
 export interface DevicePause {
@@ -88,7 +118,7 @@ export interface DevicePause {
   readonly reason: string;
 }
 
-export type VmKind = 'agent' | 'pool' | 'work' | 'ci';
+export type VmKind = 'agent' | 'pool' | 'work' | TestKind;
 
 export interface VmSize {
   readonly cpus: number | null;
@@ -134,6 +164,10 @@ export interface FleetSummary {
   readonly active_vms: number | null;
   /** Occupying sessions of the active agent VMs; null from an older hub. */
   readonly active_sessions: number | null;
+  /** The test VMs of the inventory per kind (part of `vms`, each once); null from an older hub. */
+  readonly test_vms: TestCounts | null;
+  /** The active test VMs per kind, apart from `active_vms`; null from an older hub. */
+  readonly active_test_vms: TestCounts | null;
 }
 
 /** The hardware of the listed devices as the hub sums it (`hardware_total`): the logical CPUs and the installed RAM,
@@ -145,7 +179,17 @@ export interface HardwareTotal {
   readonly cpus_devices: number;
   readonly memory_total_mib: number | null;
   readonly memory_devices: number;
+  /** FLEET-HARDWARE: the sums of the volume size and of the free space over the `disk_devices`, the online devices with
+   *  a fresh free space (the hub's); null while none has one. */
+  readonly disk_total_bytes: number | null;
+  readonly disk_free_bytes: number | null;
+  /** The listed online devices with a fresh free space; null from an older hub, which sends no disk sums (no disk
+   *  total shown). */
+  readonly disk_devices: number | null;
 }
+
+/** The feature switch of the real RAM and disk in the device table (`GET /v1/config`, `features`; FLEET-HARDWARE). */
+export const FLEET_DEVICE_HARDWARE = 'fleet_device_hardware';
 
 export interface Fleet {
   readonly devices: readonly FleetDevice[];
@@ -164,7 +208,7 @@ const isText = (value: unknown): value is string => typeof value === 'string';
 const isTextOrNull = (value: unknown): value is string | null => value === null || isText(value);
 const isCountOrNull = (value: unknown): value is number | null =>
   value === null || (Number.isSafeInteger(value) && (value as number) >= 0);
-const KINDS: readonly string[] = ['agent', 'pool', 'work', 'ci'];
+const KINDS: readonly string[] = ['agent', 'pool', 'work', ...TEST_KINDS];
 const latestOf = (value: unknown): MetricSample | null | undefined =>
   value === null ? null : isSample(value) ? value : undefined;
 
@@ -172,14 +216,23 @@ const isShareOrNull = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && value >= 0 && value <= 1);
 
 function groupCountsOf(value: unknown): Record<VmGroup, number> | null {
-  if (!isRecord(value) || !GROUPS.every((group) => count(value[group]))) return null;
-  return Object.fromEntries(GROUPS.map((group) => [group, value[group]])) as Record<VmGroup, number>;
+  if (!isRecord(value)) return null;
+  const sent = (group: VmGroup): boolean =>
+    count(value[group]) || (NEWER_GROUPS.includes(group) && value[group] === undefined);
+  if (!GROUPS.every(sent)) return null;
+  return Object.fromEntries(GROUPS.map((group) => [group, value[group] ?? 0])) as Record<VmGroup, number>;
 }
 
 /** The hub's `active` of a device; null when it sent none or a malformed one (shown as "not known"). */
 function activeOf(value: unknown): ActiveWork | null {
   if (!isRecord(value) || !count(value.sessions) || !count(value.vms)) return null;
-  return { sessions: value.sessions, vms: value.vms };
+  return { sessions: value.sessions, vms: value.vms, tests: countOrNull(value.tests) };
+}
+
+/** The hub's test VMs per kind; null from an older hub or when malformed (shown as "not known"). */
+function testCountsOf(value: unknown): TestCounts | null {
+  if (!isRecord(value) || !TEST_KINDS.every((kind) => count(value[kind]))) return null;
+  return { ci: value.ci as number, test_run: value.test_run as number };
 }
 
 /** The hub's `pause` of a device; null while it is open, from an older hub, or for a malformed one. */
@@ -218,10 +271,13 @@ function device(item: unknown): FleetDevice | null {
     latest,
     stale: item.stale === true || latest === null,
     cpu_share: item.cpu_share,
+    disk_free_bytes: countOrNull(item.disk_free_bytes),
     group_counts: counts,
     active: activeOf(item.active),
     pause: pauseOf(item.pause),
     work_starts: parseWorkStarts(item.work_starts),
+    runner_version: isDeviceRunnerVersion(item.runner_version) ? item.runner_version : null,
+    start_failures: isDeviceStartFailures(item.start_failures) ? item.start_failures : null,
   };
 }
 
@@ -280,6 +336,8 @@ function summaryOf(value: unknown): FleetSummary | null {
     paused: countOrNull(value.paused),
     active_vms: countOrNull(value.active_vms),
     active_sessions: countOrNull(value.active_sessions),
+    test_vms: testCountsOf(value.test_vms),
+    active_test_vms: testCountsOf(value.active_test_vms),
   };
 }
 
@@ -289,12 +347,29 @@ function hardwareTotalOf(value: unknown): HardwareTotal | null {
     return null;
   }
   if (!isCountOrNull(value.cpus) || !isCountOrNull(value.memory_total_mib)) return null;
+  const disk = diskTotalOf(value);
   return {
     devices: value.devices,
     cpus: value.cpus,
     cpus_devices: value.cpus_devices,
     memory_total_mib: value.memory_total_mib,
     memory_devices: value.memory_devices,
+    ...disk,
+  };
+}
+
+/** The disk sums of `hardware_total` (FLEET-HARDWARE); all null when the hub sent none (an older hub) or a malformed
+ *  part, so no disk total is shown. */
+function diskTotalOf(
+  value: Record<string, unknown>,
+): Pick<HardwareTotal, 'disk_total_bytes' | 'disk_free_bytes' | 'disk_devices'> {
+  if (!count(value.disk_devices) || !isCountOrNull(value.disk_total_bytes) || !isCountOrNull(value.disk_free_bytes)) {
+    return { disk_total_bytes: null, disk_free_bytes: null, disk_devices: null };
+  }
+  return {
+    disk_total_bytes: value.disk_total_bytes,
+    disk_free_bytes: value.disk_free_bytes,
+    disk_devices: value.disk_devices,
   };
 }
 

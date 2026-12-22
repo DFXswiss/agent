@@ -105,7 +105,7 @@ def test_within_ci_the_same_rule_holds_between_organisations_and_classes() -> No
 
 
 def test_a_refusal_names_the_disk_only_when_the_caller_measured_it() -> None:
-    """dfx26001, 2026-12-15: a work VM's admission passes no disk figure (its disk quota is checked apart), and the wait
+    """dfx26001, 2026-12-15: a work VM's admission passes no disk figure (its disk room is checked apart), and the wait
     log read `disk_free_gib=0` while 119 GiB were free. The refusal names the disk only when it was measured."""
     gate = gate_at([0.0])
     work = judge(gate, Demand(WORK, 8400), Device(free_mib=5286))

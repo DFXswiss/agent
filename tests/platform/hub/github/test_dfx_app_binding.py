@@ -6,7 +6,8 @@ organization holds the App in a company record (ADR-681) and has chosen there th
 the hub acts with; only its active admin stores either. Covered on the real database: no record, a record without the
 App, the App without a chosen installation, the admin's choice, another App, a second organization with its own choice
 (each bound only for itself), two records with different choices, a private organization, a personal record, a new App
-on the record (the choice goes), clearing, the record's removal, and every refusal of the route.
+on the record (the choice goes), clearing, the record's removal, and every refusal of the route (a member who is no
+admin, a stranger, one value without the other, a record without an App, a personal record, a private organization).
 """
 
 from __future__ import annotations
@@ -155,5 +156,10 @@ def test_only_the_organizations_admin_chooses_and_only_for_its_record_with_an_ap
     own = studio.created(studio.scene.admin)["header"]["id"]
     refused = _choose(studio, own, CHOICE)
     assert (refused.status_code, refused.json()["error"]) == (403, "identity_forbidden")
+    # the company record with its App of an organization that is private (set around the hub's own checks)
+    studio.execute("UPDATE hub.org SET private = true WHERE id = %s", studio.org)
+    refused = _choose(studio, record_id, CHOICE)
+    assert (refused.status_code, refused.json()["error"]) == (403, "identity_forbidden")
+    studio.execute("UPDATE hub.org SET private = false WHERE id = %s", studio.org)
     assert studio.audit("github.installation") == []
     assert org_bound(studio.hub.pool)(studio.org, APP_ID) == Binding()

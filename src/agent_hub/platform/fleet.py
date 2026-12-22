@@ -10,6 +10,13 @@ workgroups, members and device labels are sealed and stay with the clients (the 
 decrypts it itself); `name_hint` is the hardware name the runner proposed. No task ID, no title, no text of any org;
 the only text is the reason a platform operator wrote for the `pause` of a device.
 
+**Runner devices only** (`central_hosts`, `CENTRAL_HOSTS_SQL`): the central executor is no device of this list. It is a
+VM on the hub host that provides no VM for sessions (ADR-538 sections 1 and 2; the owner's words of 2026-12-21: "in der
+geräteliste hat eine vm nichts verloren"): a device whose runner announced `host.central_executor`
+(`agent_hub.device.features.CENTRAL_HOST`, the runner's `LOGIN_SANDBOX=container`) or that a stored central certificate
+names (`hub.central_certificate`, valid or not: a host named there never provides VMs, central-executor.md §2) is left
+out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it counts in no total.
+
 - `devices`: every device that is not `removed`, platform and org devices of every org, newest enrolment first, at
   most `DEVICES_MAX` (`devices_truncated: true` when cut): kind, state, `owner_org` (an org device's org), `org_ids`
   (the orgs it is an active member of), presence (`online`, `last_seen_at`), `agent_version`, `pause` (null, or
@@ -18,7 +25,9 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   sold or M5 the operator's own workspace device: derived once from the chip, set by an operator,
   `agent_hub.platform.vm_class`, `agent_hub.vm_size.class_sql`; null for a device without a class),
   `runner_version` (KONZEPT E-89: the running and the expected runner version, `below_minimum_version` for a device
-  that gets no work, `agent_hub.device.runner_version.state_json`), the capacity
+  that gets no work, `agent_hub.device.runner_version.state_json`), `start_failures` (rule E-78 point 6, task
+  01a29cae: the starts that failed there in the hub's window and whether they take it out of the placement,
+  `agent_hub.scheduler.health.state_json`), the capacity
   fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
   score `load` of ADR-819; the `cpus` of
@@ -30,16 +39,25 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   central work starts that wait for it now with the age of the oldest and their reasons,
   `agent_hub.capacity.starts.waiting`; null when none waits - they never count in `capacity.vms_queued`, the device's
   own queue, which such a start never joins).
-- `vms`: the VMs of the listed devices, in device order, then by kind (`agent`, `pool`, `work`) and ID; at most
+- `vms`: the VMs of the listed devices, in device order, then by kind (`agent`, `pool`, `work`, `ci`) and ID; at most
   `VMS_MAX` (`vms_truncated: true` when cut):
   - workgroup and pool VMs (`hub.vm`, not `deleted`): kind `agent` (it belongs to a workgroup) or `pool` (reserve, no
     workgroup yet); `state` as the device reported it (`vm_state`); `broken` when its newest sample carries the state
     `broken` (set aside after a failed restart, `runner.vm_broken`); the size of the row; org and workgroup; the
     occupying sessions (`sessions`);
-  - work VMs (KOR-29; the hub keeps no row, so every work VM sampled within the last `SESSION_GRACE`): kind `work`;
-    the state of the newest sample; the size of that sample (`cpus`, the memory and disk limits); the session it
-    belongs to (`session_id`) with its org and workgroup; `sessions` null.
-  The kind `ci` is reserved for the CI VMs of 16-ci-runners.md, which no runner reports yet.
+  - work VMs (KOR-29; the hub keeps no row, so every work VM sampled within the last `SESSION_GRACE` whose newest
+    sample does not say it ended): kind `work`; the state of the newest sample; the size of that sample (`cpus`, the
+    memory and disk limits: the VM's actual vCPUs); the session it belongs to (`session_id`) with its org and
+    workgroup; `sessions` null;
+  - CI VMs (16-ci-runners.md section 17): a work VM the hub knows as a CI VM (`CI_SQL`) is kind `ci` instead of `work`,
+    never both, with the same fields. The runner samples a CI VM as a work VM; its `runtime` items name it a CI VM
+    (`vm_kind` `ci`, every 5 s of the runner's meter), which the hub adds up in `hub.reservation_counter` as they
+    arrive and records in `hub.ci_vm` with the next rollup pass. Until its first `runtime` item has arrived, a new CI
+    VM is listed as `work` - unless its metric samples named the purpose `ci` (`hub.test_vm`, ADR-1836);
+  - test VMs (ADR-1836): a work VM `hub.test_vm` names with its session is of the kind `ci` (the VM of one CI check,
+    "Test-VM · CI") or `test_run` (the test VM of one `test.run`, "Test-VM · Testlauf"), whatever its state
+    (`KIND_SQL`); it is listed and counted once, apart from the ordinary work VMs. A work VM without such a row or a CI
+    record (also one from before the purpose was reported) stays `work`: no kind is inferred from a size or a name.
   Every VM carries its newest sample (`latest`; CPU, memory footprint, disk, network, runtime, with the figures of
   `agent_hub.monitoring.read.sample_json`), `stale`, `memory_share` (the footprint of that sample over the VM's
   `size.memory_bytes`, null without both or above 100 %) and its `group` (`GROUPS`): `broken`, `stopped` for a
@@ -49,24 +67,37 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   (`orgs_truncated: true` when cut).
 
 - `summary`: counted over the whole platform before any cap - the devices, those online, those paused (`paused`: a
-  `pause` is set, whatever the presence), the VMs (workgroup, pool and work VMs as listed above: the whole inventory),
-  the VMs whose fresh memory sample raised an alarm (`mem_alarms`, 08-monitoring.md section 1.1; a stale one counts no
-  more), and the active work by the rule of `active_of`: the active VMs (`active_vms`) and the occupying sessions of
-  the active agent VMs (`active_sessions`).
+  `pause` is set, whatever the presence), the VMs (workgroup, pool, work and test VMs as listed above: the whole
+  inventory), the VMs whose fresh memory sample raised an alarm (`mem_alarms`, 08-monitoring.md section 1.1; a stale
+  one counts no more), the active work by the rule of `active_of`: the active agent and ordinary work VMs
+  (`active_vms`) and the occupying sessions of the active agent VMs (`active_sessions`); apart, the test VMs of the
+  inventory (`test_vms`) and the active ones (`active_test_vms`), each per kind `ci` and `test_run` (ADR-1836); and
+  `groups`, the VMs per group (`GROUPS`, the rule of `group_of`), which add up to `vms`: each VM counts in exactly one
+  group, a test VM never under `work`. While no list is cut the lists hold the whole platform, and the summary is
+  counted from them (`summary_of`); an answer that cuts a list has it counted by the database (`_summary`), by the
+  same rules.
 - `hardware_total` (function `hardware_total`): the hardware of the listed devices (after the cap, so it sums the rows
   the answer holds): `devices` the listed devices, `cpus` the sum of their logical CPUs (`capacity.cpus`) over the
   `cpus_devices` that reported a count above zero, `memory_total_mib` the sum of their installed RAM
-  (`capacity.memory_total_mib`) over the `memory_devices` that reported it; a sum is null while no listed device
-  reported its figure. Never a share or a percentage.
+  (`capacity.memory_total_mib`) over the `memory_devices` that reported it, `disk_total_bytes` and `disk_free_bytes`
+  the sums of the volume size (`disk_limit_bytes` of the newest sample) and of `disk_free_bytes` over the
+  `disk_devices`, the online devices whose newest sample is not stale and whose `disk_free_bytes` is not null
+  (contracts/changes/FLEET-HARDWARE.md); a sum is null while no listed device reported its figure. Never a share or a
+  percentage.
+
+Every device also carries `disk_free_bytes` (`disk_free`): the free space of the volume its VMs write to, from its
+newest sample, null exactly when the sample's `disk_share` is null. The web shows it, the physical RAM of the sample
+and the disk sums only while the switch `fleet_device_hardware` is on (`agent_hub/features.json`); the hub serves them
+whatever the switch, from the rows the read already has.
 
 A VM is **active** (`is_active`) when its newest sample is fresh (`STALE_SECONDS`) and it is neither set aside
 (`broken`) nor stopping or stopped, and it carries work: an agent VM with at least one occupying session
-(`agent_hub.scheduler.load.OCCUPYING`), or a work VM whose newest sample is `running`. A pool VM carries no work. The
-count is what the devices run now as their samples show it; it is not the scheduler's occupancy, which also counts work
-reserved on a device before it has a VM.
+(`agent_hub.scheduler.load.OCCUPYING`), or a work or CI VM whose newest sample is `running`. A pool VM carries no work.
+The count is what the devices run now as their samples show it; it is not the scheduler's occupancy, which also counts
+work reserved on a device before it has a VM.
 
-Every read is bounded (ADR-086 section 2): the devices, each device's orgs, both VM reads and the orgs; the summary
-counts in the database.
+Every read is bounded (ADR-086 section 2): the devices, each device's orgs, both VM reads and the orgs; the summary of
+an answer that cuts a list counts in the database, that of an uncut answer counts its lists (`summary_of`).
 """
 
 from __future__ import annotations
@@ -82,9 +113,19 @@ from agent_hub import vm_size
 from agent_hub.capacity import starts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
+from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.errors import HubError
 from agent_hub.events import paging
-from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS, is_stale, latest_samples, share
+from agent_hub.monitoring.read import (
+    ENDED,
+    SESSION_GRACE,
+    STALE_SECONDS,
+    is_stale,
+    latest_samples,
+    memory_alarmed,
+    share,
+)
+from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import LOAD_COLUMNS, OCCUPYING, load_json, online_after, stored_load
 
@@ -100,11 +141,69 @@ ORGS_MAX = 3 * paging.CAP_LARGE
 MIB = 1024 * 1024
 GIB = 1024 * MIB
 BROKEN = "broken"
-KIND_ORDER = {"agent": 0, "pool": 1, "work": 2}
-GROUPS = ("agent", "pool", "work", "ci", "stopped", BROKEN)
+KIND_ORDER = {"agent": 0, "pool": 1, "work": 2, "ci": 3, "test_run": 4}
+GROUPS = ("agent", "pool", "work", "ci", "test_run", "stopped", BROKEN)
 """The groups of a device's VMs (`group_of`), in display order."""
+TEST_KINDS = ("ci", "test_run")
+"""The kinds of the test VMs (ADR-1836): a work VM `hub.test_vm` names with the purpose `ci` (the VM of one CI check)
+or `test_run` (the test VM of one `test.run`). They count apart from the ordinary work VMs (kind `work`)."""
 STOPPED = frozenset({"stopping", "stopped", "deleting"})
 """The VM states of the group `stopped`."""
+OCCUPYING_SQL = ", ".join(f"'{state}'" for state in OCCUPYING)
+"""`OCCUPYING` as SQL literals: the predicate of the partial index `session_vm_occupying` (migration
+`20261219172651_session_vm_occupying`), which the planner can prove only from literals, never from a parameter."""
+SESSIONS_SQL = (
+    "(SELECT count(*) FROM hub.session s WHERE s.vm_id = {vm} AND s.vm_id IS NOT NULL"
+    f" AND s.state IN ({OCCUPYING_SQL}))"
+)
+"""The occupying sessions of the VM `{vm}`, read through `session_vm_occupying`: only the sessions on it now, never the
+history of ended sessions."""
+RECENT_WORKVMS = (
+    "(SELECT entity_kind, entity_id, ts, device_id, session_id, state FROM hub.metric_latest"
+    " WHERE entity_kind = 'workvm' AND ts > %s)"
+)
+"""The work VMs sampled since `%s` with the key, device, session and state of their newest sample, read from
+`hub.metric_latest` (index `metric_latest_recent`) instead of every raw sample of the window (migration
+`20261219175412_metric_latest`, rule E-87)."""
+CI_SQL = (
+    "(EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = {vm} AND c.session_id = {session})"
+    " OR EXISTS (SELECT 1 FROM hub.reservation_counter r WHERE r.session_id = {session} AND r.vm_id = {vm}"
+    " AND r.vm_kind = 'ci'))"
+)
+"""The work VM `{vm}` of the session `{session}` is a CI VM (module docstring): `hub.ci_vm` records it (by its primary
+key), or a `runtime` item named it `ci` (`hub.reservation_counter`, by the prefix of its primary key) before the next
+rollup pass records it. By the VM ID and its session, as `agent_hub.monitoring.rollup` decides it: a later work VM
+that drew the random ID of a former CI VM of another session stays a work VM."""
+KIND_SQL = (
+    "(CASE WHEN {ci} THEN 'ci' ELSE coalesce((SELECT t.purpose FROM hub.test_vm t WHERE t.vm_id = {vm}"
+    " AND t.session_id = {session}), 'work') END)"
+)
+"""The kind of the work VM `{vm}` of the session `{session}` (module docstring): `ci` when the hub knows it as a CI VM
+(`CI_SQL`), else the purpose `hub.test_vm` names for it (`ci` or `test_run`, ADR-1836, by its primary key), else
+`work`. The order of `agent_hub.monitoring.rollup._HOUR_KIND`, so a VM has one kind in the fleet and in the hours."""
+
+
+CENTRAL_HOSTS_MAX = paging.CAP_LARGE
+CENTRAL_HOSTS_SQL = (
+    "SELECT d.id FROM hub.device d WHERE d.state <> 'removed' AND (%s = ANY(d.features)"
+    " OR EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)) ORDER BY d.id LIMIT %s"
+)
+"""The central executors' hosts (module docstring, "Runner devices only"): a device that announced
+`host.central_executor`, or that a central certificate names (a probe of the certificate's primary key, whose first
+column is the device). One small read per answer; the reads of the list then leave these IDs out by `NOT (d.id =
+ANY(...))` - an empty array while there is none - so their plans stay those of the reads without the rule (measured for
+#1945: the rule as a predicate per VM row took the summary's read over 100 ms)."""
+
+
+def central_hosts(connection: Connection) -> list[str]:
+    """The IDs of `CENTRAL_HOSTS_SQL`, at most `CENTRAL_HOSTS_MAX` (there are a few at most: ADR-538 section 6)."""
+    rows = connection.execute(CENTRAL_HOSTS_SQL, (CENTRAL_HOST, CENTRAL_HOSTS_MAX)).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def kind_sql(vm: str, session: str) -> str:
+    """`KIND_SQL` for the work VM column `vm` and its session column `session`."""
+    return KIND_SQL.format(ci=CI_SQL.format(vm=vm, session=session), vm=vm, session=session)
 
 
 def is_admin(connection: Connection, user: UUID, roles: tuple[str, ...] = ADMIN_ROLES) -> bool:
@@ -123,7 +222,12 @@ def require_admin(connection: Connection, user: UUID) -> None:
         raise HubError("forbidden")
 
 
-def _devices(connection: Connection, now: datetime, online_seconds: int) -> tuple[list[dict[str, Any]], bool]:
+def _devices(
+    connection: Connection, now: datetime, online_seconds: int, hidden: list[str] | None = None
+) -> tuple[list[dict[str, Any]], bool]:
+    """The listed devices; `hidden` the central executors' hosts (`central_hosts`, read here when the caller has not),
+    which the list leaves out."""
+    hidden = central_hosts(connection) if hidden is None else hidden
     rows, more = paging.cut(
         connection.execute(
             "SELECT d.id, d.kind, d.state, d.owner_org, p.last_heartbeat_at, d.agent_version, d.capacity, d.name_hint,"
@@ -132,12 +236,15 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
             " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
             f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, {LOAD_COLUMNS}"
             " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'"
+            " AND NOT (d.id = ANY(%s::uuid[]))"
             " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
-            (ORG_IDS_MAX + 1, DEVICES_MAX + 1),
+            (ORG_IDS_MAX + 1, hidden, DEVICES_MAX + 1),
         ).fetchall(),
         DEVICES_MAX,
     )
     latest = latest_samples(connection, "device", (str(row[0]) for row in rows))
+    # rule E-78 point 6, task 01a29cae: the start failures of the listed devices in one statement (`health.failures`)
+    failed = health.failures(connection, now, [str(row[0]) for row in rows])
     online = online_after(now, online_seconds)
     devices = []
     for row in rows:
@@ -161,11 +268,14 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
                 "vm_class": row[13],
                 # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work
                 "runner_version": runner_version.state_json(row[14]),
+                # the starts that failed there in the window and whether they take it out of the placement
+                "start_failures": health.state_json(failed.get(str(row[0]), 0)),
                 **capacity.fields(load_json(stored_load(*row[-4:]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 "latest": sample,
                 "stale": is_stale(sample, now),
                 "cpu_share": cpu_share(sample, capacity),
+                "disk_free_bytes": disk_free(sample),
             }
         )
     return devices, more
@@ -186,6 +296,19 @@ def cpu_share(sample: dict[str, Any] | None, capacity: Capacity) -> float | None
     return share(None if sample is None else sample["cpu_ratio"], capacity.optional.get("cpus"))
 
 
+def disk_free(sample: dict[str, Any] | None) -> int | None:
+    """The free space of the volume a device's VMs write to: `disk_limit_bytes` less `disk_used_bytes` of its newest
+    sample (contracts/changes/FLEET-HARDWARE.md); None without both, without a positive limit or when the used value
+    exceeds it - the pairs `agent_hub.monitoring.read.share` gives no `disk_share` for, so the free space and the share
+    are shown together or not at all."""
+    if sample is None:
+        return None
+    used, total = sample["disk_used_bytes"], sample["disk_limit_bytes"]
+    if share(used, total) is None:
+        return None
+    return int(total) - int(used)
+
+
 def memory_share(vm: dict[str, Any], sample: dict[str, Any] | None) -> float | None:
     """The host memory footprint of a VM as a share of its configured RAM (`size.memory_bytes`); None without both or
     when the footprint lies above the RAM (`agent_hub.monitoring.read.share`)."""
@@ -200,61 +323,90 @@ def group_of(vm: dict[str, Any]) -> str:
 
 
 RUNNING = "running"
-"""The state of a work VM's sample that carries work (`is_active`)."""
+"""The state of a work or CI VM's sample that carries work (`is_active`)."""
+WORKVM_KINDS = frozenset({"work", *TEST_KINDS})
+"""The kinds the runner samples as work VMs (`entity_kind` `workvm`), which are also their groups while neither
+stopping nor stopped: their VMs carry work while their newest sample is `running` (`is_active`)."""
 
 
 def is_active(vm: dict[str, Any]) -> bool:
-    """The VM carries work now (module docstring): a fresh sample, its group `agent` with an occupying session or
-    `work` in the state `running`; a pool, stopped, broken or stale VM never."""
+    """The VM carries work now (module docstring): a fresh sample, its group `agent` with an occupying session, or
+    `work`, `ci` or `test_run` in the state `running`; a pool, stopped, broken or stale VM never."""
     if vm["stale"]:
         return False
     if vm["group"] == "agent":
         return int(vm["sessions"] or 0) > 0
-    return bool(vm["group"] == "work" and vm["state"] == RUNNING)
+    return bool(vm["group"] in WORKVM_KINDS and vm["state"] == RUNNING)
 
 
 def active_of(vms: Iterable[dict[str, Any]]) -> dict[str, int]:
     """`active` of a device (module docstring) over its listed VMs, each with its `group`: the occupying sessions of
-    its active agent VMs and its active VMs."""
+    its active agent VMs, its active agent and ordinary work VMs (`vms`) and, apart, its active test VMs (`tests`,
+    ADR-1836) - each VM counted once."""
     found = [vm for vm in vms if is_active(vm)]
-    return {"sessions": sum(int(vm["sessions"] or 0) for vm in found if vm["kind"] == "agent"), "vms": len(found)}
+    tests = sum(1 for vm in found if vm["kind"] in TEST_KINDS)
+    return {
+        "sessions": sum(int(vm["sessions"] or 0) for vm in found if vm["kind"] == "agent"),
+        "vms": len(found) - tests,
+        "tests": tests,
+    }
 
 
-def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict[str, int]:
-    """`summary` (module docstring): counted over the whole platform, before any cap."""
+def _summary(
+    connection: Connection, now: datetime, online_seconds: int, hidden: list[str] | None = None
+) -> dict[str, Any]:
+    """`summary` (module docstring): counted over the whole platform, before any cap, without the central executors'
+    hosts `hidden` (`central_hosts`, read here when the caller has not)."""
+    hidden = central_hosts(connection) if hidden is None else hidden
     found = connection.execute(
         "SELECT count(*), count(*) FILTER (WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s),"
         " count(*) FILTER (WHERE d.placement_paused_at IS NOT NULL)"
         " FROM hub.device d"
-        " LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'",
-        (online_after(now, online_seconds),),
+        " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+        " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))",
+        (online_after(now, online_seconds), hidden),
     ).fetchone()
-    # every listed VM with its newest sample: `open` an agent VM that is not stopping or stopped, or a running work VM
-    # (`is_active` before the freshness and the state `broken` of the sample); `sessions` its occupying sessions
+    # every listed VM with its newest sample: `kind` its listed kind (`agent`, `pool`, `work`, `ci`, `test_run`),
+    # `open` an agent VM that is not stopping or stopped, or a running work or test VM (`is_active` before the
+    # freshness and the state `broken` of the sample); `sessions` its occupying sessions; `grp` its group by the rule
+    # of `group_of`; a test VM (ADR-1836) counts once and apart from the ordinary work VMs, and a work VM whose newest
+    # sample says it ended is no VM any more
+    # the central executors' hosts leave the count by their IDs (`hidden`), never by a predicate per VM row
     counted = connection.execute(
-        "WITH listed AS (SELECT 'vm' AS kind, v.id, v.wg_id IS NOT NULL AND v.state <> ALL(%(stopped)s) AS open,"
-        " (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id AND s.state = ANY(%(occupying)s)) AS sessions"
+        "WITH listed AS (SELECT 'vm' AS entity, v.id,"
+        " CASE WHEN v.wg_id IS NULL THEN 'pool' ELSE 'agent' END AS kind, v.state,"
+        " v.wg_id IS NOT NULL AND v.state <> ALL(%(stopped)s) AS open,"
+        f" {SESSIONS_SQL.format(vm='v.id')} AS sessions"
         " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id"
-        " WHERE v.state <> 'deleted' AND d.state <> 'removed' UNION ALL SELECT 'workvm', w.entity_id,"
-        " w.state = %(running)s, 0 FROM"
-        " (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id, state FROM hub.metric_sample"
-        " WHERE entity_kind = 'workvm' AND ts > %(grace)s ORDER BY entity_id, ts DESC) w"
+        " WHERE v.state <> 'deleted' AND d.state <> 'removed' AND NOT (d.id = ANY(%(hidden)s::uuid[]))"
+        " UNION ALL SELECT 'workvm', w.entity_id,"
+        f" {kind_sql('w.entity_id', 'w.session_id')},"
+        f" w.state, w.state = %(running)s, 0 FROM {RECENT_WORKVMS.replace('%s', '%(grace)s')} w"
         " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id"
-        " WHERE d.state <> 'removed'),"
-        " sampled AS (SELECT l.kind, l.sessions, n.ts >= %(fresh)s AS fresh, n.mem_alarms,"
+        " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%(hidden)s::uuid[])) AND w.state <> %(ended)s),"
+        " sampled AS (SELECT l.entity, l.kind, l.sessions, n.ts >= %(fresh)s AS fresh, n.mem_alarms,"
         " coalesce(n.ts >= %(fresh)s AND l.open AND n.state IS DISTINCT FROM %(broken)s"
-        " AND (l.kind = 'workvm' OR l.sessions > 0), false) AS busy"
+        " AND (l.entity = 'workvm' OR l.sessions > 0), false) AS busy,"
+        " CASE WHEN l.entity = 'vm' AND n.state IS NOT DISTINCT FROM %(broken)s THEN %(broken)s"
+        " WHEN l.state = ANY(%(stopped)s) THEN 'stopped' ELSE l.kind END AS grp"
         " FROM listed l LEFT JOIN LATERAL (SELECT m.ts, m.mem_alarms, m.state FROM hub.metric_sample m"
-        " WHERE m.entity_kind = l.kind AND m.entity_id = l.id ORDER BY m.ts DESC LIMIT 1) n ON true)"
+        " WHERE m.entity_kind = l.entity AND m.entity_id = l.id ORDER BY m.ts DESC LIMIT 1) n ON true)"
         " SELECT count(*), count(*) FILTER (WHERE fresh AND cardinality(mem_alarms) > 0),"
-        " count(*) FILTER (WHERE busy), coalesce(sum(sessions) FILTER (WHERE busy AND kind = 'vm'), 0) FROM sampled",
+        " count(*) FILTER (WHERE busy AND kind <> ALL(%(tests)s)),"
+        " coalesce(sum(sessions) FILTER (WHERE busy AND entity = 'vm'), 0),"
+        " count(*) FILTER (WHERE kind = 'ci'), count(*) FILTER (WHERE kind = 'test_run'),"
+        " count(*) FILTER (WHERE busy AND kind = 'ci'), count(*) FILTER (WHERE busy AND kind = 'test_run'), "
+        + ", ".join(f"count(*) FILTER (WHERE grp = '{group}')" for group in GROUPS)
+        + " FROM sampled",
         {
             "stopped": sorted(STOPPED),
-            "occupying": list(OCCUPYING),
             "running": RUNNING,
             "grace": now - SESSION_GRACE,
             "fresh": now - timedelta(seconds=STALE_SECONDS),
             "broken": BROKEN,
+            "ended": ENDED,
+            "tests": list(TEST_KINDS),
+            "hidden": hidden,
         },
     ).fetchone()
     # an aggregate always answers one row
@@ -268,24 +420,67 @@ def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict
         "memory_alarms": int(counted[1]),
         "active_vms": int(counted[2]),
         "active_sessions": int(counted[3]),
+        # ADR-1836: the test VMs of the inventory (`vms` counts each once) and those active now, apart from
+        # `active_vms`, which counts the agent and ordinary work VMs only
+        "test_vms": {"ci": int(counted[4]), "test_run": int(counted[5])},
+        "active_test_vms": {"ci": int(counted[6]), "test_run": int(counted[7])},
+        "groups": {group: int(value) for group, value in zip(GROUPS, counted[8:], strict=True)},
+    }
+
+
+def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> dict[str, Any]:
+    """`summary` counted from the lists of an answer that cut none of them: they hold every device and VM of the
+    platform then, so each figure is the database's count by the same rules (`_summary`; `memory_alarmed` is its
+    fresh alarm, `active_of` its active work, `group_of` its group) without reading them a second time."""
+    groups = dict.fromkeys(GROUPS, 0)
+    tests = dict.fromkeys(TEST_KINDS, 0)
+    active_tests = dict.fromkeys(TEST_KINDS, 0)
+    for vm in vms:
+        groups[vm["group"]] += 1
+        if vm["kind"] in TEST_KINDS:
+            tests[vm["kind"]] += 1
+            active_tests[vm["kind"]] += int(is_active(vm))
+    return {
+        "devices": len(devices),
+        "online": sum(1 for device in devices if device["online"]),
+        "paused": sum(1 for device in devices if device["pause"] is not None),
+        "vms": len(vms),
+        "memory_alarms": memory_alarmed(vms),
+        "active_vms": sum(device["active"]["vms"] for device in devices),
+        "active_sessions": sum(device["active"]["sessions"] for device in devices),
+        "test_vms": tests,
+        "active_test_vms": active_tests,
+        "groups": groups,
     }
 
 
 def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | None]:
     """`hardware_total` (module docstring) over the listed `devices`, each with its `capacity` object: a figure counts
-    only when the device reported it above zero (`Capacity.of` makes a malformed one 0)."""
+    only when the device reported it above zero (`Capacity.of` makes a malformed one 0); the disk only of a device
+    with `disk_free_bytes` (then its `latest` carries the positive `disk_limit_bytes`) that is `online` and whose newest
+    sample is not `stale`, so an old report is never summed as current and the count shows what is left out."""
     listed = list(devices)
 
     def reported(key: str) -> list[int]:
         return [value for device in listed if (value := int(device["capacity"].get(key) or 0)) > 0]
 
     cpus, memory = reported("cpus"), reported("memory_total_mib")
+    # the disk of the online devices with a fresh free space (`disk_free`): one pass over the values they already carry
+    disk_total = disk_free_sum = disk_devices = 0
+    for device in listed:
+        if (free := device.get("disk_free_bytes")) is not None and device["online"] and not device["stale"]:
+            disk_total += int(device["latest"]["disk_limit_bytes"])
+            disk_free_sum += free
+            disk_devices += 1
     return {
         "devices": len(listed),
         "cpus": sum(cpus) if cpus else None,
         "cpus_devices": len(cpus),
         "memory_total_mib": sum(memory) if memory else None,
         "memory_devices": len(memory),
+        "disk_total_bytes": disk_total if disk_devices else None,
+        "disk_free_bytes": disk_free_sum if disk_devices else None,
+        "disk_devices": disk_devices,
     }
 
 
@@ -294,19 +489,21 @@ def _size(cpus: int | None, memory: int | None, disk: int | None) -> dict[str, i
 
 
 def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[list[dict[str, Any]], bool]:
-    """The workgroup, pool and work VMs of `devices` (module docstring), without samples, and whether a list was cut.
+    """The workgroup, pool, work and CI VMs of `devices` (module docstring), without samples, and whether a list was
+    cut.
 
     Both reads are bounded (ADR-086 section 2): each returns at most `VMS_MAX + 1` rows in the order of the answer
-    (newest enrolment first, then agent VMs before pool VMs, then the VM ID), so what is cut is always the end of the
-    answer's own order."""
+    (newest enrolment first, then agent VMs before pool VMs, then the VM ID; the work and CI VMs by device and VM ID),
+    so what is cut is always the end of the read's own order; the answer orders the work VMs before the CI VMs of a
+    device (`KIND_ORDER`)."""
     found: list[dict[str, Any]] = []
     rows = connection.execute(
         "SELECT v.id, v.device_id, v.wg_id, w.org_id, v.state, v.cpus, v.memory_mib, v.disk_gib,"
-        " (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id AND s.state = ANY(%s))"
+        f" {SESSIONS_SQL.format(vm='v.id')}"
         " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id LEFT JOIN hub.wg w ON w.id = v.wg_id"
         " WHERE v.state <> 'deleted' AND v.device_id = ANY(%s::uuid[])"
         " ORDER BY d.enrolled_at DESC, d.id DESC, (v.wg_id IS NULL), v.id LIMIT %s",
-        (list(OCCUPYING), devices, VMS_MAX + 1),
+        (devices, VMS_MAX + 1),
     ).fetchall()
     cut = len(rows) > VMS_MAX
     for vm_id, device, wg, org, state, cpus, memory_mib, disk_gib, sessions in rows[:VMS_MAX]:
@@ -324,21 +521,26 @@ def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[lis
                 "session_id": None,
             }
         )
+    # the kind of a work VM (`kind_sql`): `ci` for a CI VM, `ci` or `test_run` when `hub.test_vm` names it with its
+    # session (ADR-1836, by its key: a later work VM of another session that drew the same random ID stays `work`),
+    # else `work`; a VM whose newest sample says it ended is listed no more
     work = connection.execute(
-        "SELECT w.entity_id, w.device_id, w.session_id, s.org_id, s.wg_id, w.state, w.cpus, w.mem_limit_bytes,"
-        " w.disk_limit_bytes FROM (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id, state, cpus,"
-        " mem_limit_bytes, disk_limit_bytes FROM hub.metric_sample WHERE entity_kind = 'workvm' AND ts > %s"
-        " AND device_id = ANY(%s::uuid[]) ORDER BY entity_id, ts DESC) w JOIN hub.session s ON s.id = w.session_id"
-        " JOIN hub.device d ON d.id = w.device_id ORDER BY d.enrolled_at DESC, d.id DESC, w.entity_id LIMIT %s",
-        (now - SESSION_GRACE, devices, VMS_MAX + 1),
+        "SELECT w.entity_id, w.device_id, w.session_id, s.org_id, s.wg_id, w.state, m.cpus, m.mem_limit_bytes,"
+        f" m.disk_limit_bytes, {kind_sql('w.entity_id', 'w.session_id')}"
+        f" FROM {RECENT_WORKVMS} w"
+        " JOIN hub.metric_sample m ON m.entity_kind = w.entity_kind AND m.entity_id = w.entity_id AND m.ts = w.ts"
+        " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id"
+        " WHERE w.device_id = ANY(%s::uuid[]) AND w.state <> %s"
+        " ORDER BY d.enrolled_at DESC, d.id DESC, w.entity_id LIMIT %s",
+        (now - SESSION_GRACE, devices, ENDED, VMS_MAX + 1),
     ).fetchall()
     cut = cut or len(work) > VMS_MAX
-    for vm_id, device, session, org, wg, state, cpus, memory, disk in work[:VMS_MAX]:
+    for vm_id, device, session, org, wg, state, cpus, memory, disk, kind in work[:VMS_MAX]:
         found.append(
             {
                 "vm_id": vm_id,
                 "device_id": str(device),
-                "kind": "work",
+                "kind": kind,
                 "state": state,
                 "size": _size(cpus, memory, disk),
                 "org_id": str(org),
@@ -353,13 +555,13 @@ def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[lis
 def _with_samples(connection: Connection, vms: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
     """Each VM with its newest sample, `stale` and `broken`."""
     latest = {
-        **latest_samples(connection, "vm", (vm["vm_id"] for vm in vms if vm["kind"] != "work")),
-        **latest_samples(connection, "workvm", (vm["vm_id"] for vm in vms if vm["kind"] == "work")),
+        **latest_samples(connection, "vm", (vm["vm_id"] for vm in vms if vm["kind"] not in WORKVM_KINDS)),
+        **latest_samples(connection, "workvm", (vm["vm_id"] for vm in vms if vm["kind"] in WORKVM_KINDS)),
     }
     out = []
     for vm in vms:
         sample = latest.get(vm["vm_id"])
-        broken = vm["kind"] != "work" and sample is not None and sample["state"] == BROKEN
+        broken = vm["kind"] not in WORKVM_KINDS and sample is not None and sample["state"] == BROKEN
         out.append(
             {
                 **vm,
@@ -386,10 +588,12 @@ def _orgs(connection: Connection, ids: Iterable[str | None]) -> tuple[list[dict[
     return found, len(named) > ORGS_MAX
 
 
-def fleet(connection: Connection, user: UUID, now: datetime, online_seconds: int) -> dict[str, Any]:
-    """`GET /v1/platform/fleet` (module docstring)."""
-    require_admin(connection, user)
-    devices, devices_cut = _devices(connection, now, online_seconds)
+def overview(connection: Connection, now: datetime, online_seconds: int) -> dict[str, Any]:
+    """The answer of `GET /v1/platform/fleet` (module docstring), the same for every platform admin; the caller has
+    checked the right (`require_admin`). The route shares one computation between the requests that arrive while it
+    runs (`agent_hub.platform.routes.get_fleet`)."""
+    hidden = central_hosts(connection)  # never in the list or a total (module docstring, "Runner devices only")
+    devices, devices_cut = _devices(connection, now, online_seconds, hidden)
     order = {device["device_id"]: index for index, device in enumerate(devices)}
     found, vms_cut = _vms(connection, list(order), now)
     listed = sorted(found, key=lambda vm: (order[vm["device_id"]], KIND_ORDER[vm["kind"]], vm["vm_id"]))
@@ -415,13 +619,17 @@ def fleet(connection: Connection, user: UUID, now: datetime, online_seconds: int
         org for device in devices for org in (device["owner_org"], *device["org_ids"], *named_by[device["device_id"]])
     ]
     orgs, orgs_cut = _orgs(connection, referenced)
+    vms_cut = vms_cut or len(listed) > VMS_MAX
+    # the lists hold the whole platform unless one was cut: then the database counts what they leave out
+    cut = devices_cut or vms_cut
+    summary = _summary(connection, now, online_seconds, hidden) if cut else summary_of(devices, vms)
     return {
         "devices": devices,
         "vms": vms,
         "orgs": orgs,
-        "summary": _summary(connection, now, online_seconds),
+        "summary": summary,
         "hardware_total": hardware_total(devices),
         **({"devices_truncated": True} if devices_cut else {}),
-        **({"vms_truncated": True} if vms_cut or len(listed) > VMS_MAX else {}),
+        **({"vms_truncated": True} if vms_cut else {}),
         **({"orgs_truncated": True} if orgs_cut else {}),
     }

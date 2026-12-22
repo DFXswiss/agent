@@ -113,13 +113,9 @@ function base(t: TaskWorld, rows: TaskRow[]) {
 }
 
 const SCREEN = [
-  { path: '/o/:org/pulls', element: <PullsScreen /> },
   { path: '/o/:org/w/:wg/pulls', element: <PullsScreen /> },
-  { path: '/o/:org/pulls/all', element: <PullsAllScreen /> },
   { path: '/o/:org/w/:wg/pulls/all', element: <PullsAllScreen /> },
-  { path: '/o/:org/pulls/people', element: <PullsPeopleScreen /> },
   { path: '/o/:org/w/:wg/pulls/people', element: <PullsPeopleScreen /> },
-  { path: '/o/:org/pulls/obligations', element: <PullsObligationsScreen /> },
   { path: '/o/:org/w/:wg/pulls/obligations', element: <PullsObligationsScreen /> },
   { path: '/o/:org/t/:task', element: <p data-testid="task-page">task</p> },
 ];
@@ -171,8 +167,8 @@ const hubReads = (t: { client: { calls: readonly { target: string }[] } }): read
 
 describe('registration', () => {
   it('adds the view, its navigation entry and the task tab', () => {
+    // the landing page `/o/:org/pulls` is the organization's overview of the one entry (`../open-pulls/routes.tsx`)
     expect(routes.map((route) => route.path)).toEqual([
-      '/o/:org/pulls',
       '/o/:org/w/:wg/pulls',
       '/o/:org/pulls/all',
       '/o/:org/w/:wg/pulls/all',
@@ -189,6 +185,10 @@ describe('registration', () => {
         labelKey: 'pullnav.nav',
         category: 'work',
         also: [
+          '/o/:org/pulls/repos',
+          '/o/:org/pulls/repos/:owner/:name',
+          '/o/:org/open-pulls',
+          '/o/:org/open-pulls/all',
           '/o/:org/w/:wg/pulls',
           '/o/:org/pulls/all',
           '/o/:org/w/:wg/pulls/all',
@@ -208,12 +208,12 @@ describe('Pull requests screen', () => {
     const t = await taskWorld();
     base(t, []);
     act(() => t.store.update('me', (me) => ({ ...me, userId: null })));
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     expect(screen.getByTestId('pulls.screen.loading')).toBeInTheDocument();
     cleanup();
     const s = await taskWorld();
     base(s, []);
-    mount(s, SCREEN, `/o/other-org/pulls`);
+    mount(s, SCREEN, `/o/other-org/w/${s.wg}/pulls`);
     expect(screen.getByTestId('pulls.screen.loading')).toBeInTheDocument();
     cleanup();
     const u = await taskWorld();
@@ -239,7 +239,7 @@ describe('Pull requests screen', () => {
       [A, ready(A, { opened_by: 'acme-bot' })],
       [B, ready(B, { mergeable: true })],
     ]);
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     expect(await screen.findByTestId('pulls.screen')).toHaveAttribute('data-wg', t.wg);
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
     const first = item(A);
@@ -332,7 +332,7 @@ describe('Pull requests screen', () => {
     const person = await sealedRow(t, { task: TASK, ref: B, linkedBy: t.me.id });
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [person], next_cursor: null }));
     statuses(t, [[B, ready(B, { state: 'closed', merged: true })]]);
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     const row = await screen.findByTestId('pulls.item');
     expect(row).toHaveAttribute('data-state', 'merged');
     expect(within(row).queryByTestId('pulls.conflict')).toBeNull();
@@ -378,7 +378,7 @@ describe('Pull requests screen', () => {
       throw new HubError('unavailable', 503);
     });
     t.client.on(`GET /v1/workgroups/${one}/pr-links`, () => ({ items: [], next_cursor: null }));
-    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
     fireEvent.click(screen.getByTestId('pulls.reload'));
@@ -400,16 +400,16 @@ describe('Pull requests screen', () => {
     const t = await taskWorld();
     base(t, []);
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
-    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     const all = `/o/${t.org}/w/${t.wg}/pulls/all`;
     expect(await screen.findByRole('search', { name: 'Filters' })).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('pulls.filter.state'), { target: { value: 'conflict' } });
     await waitFor(() => expect(router.state.location.pathname).toBe(all));
     expect(router.state.location.search).toBe('?state=conflict');
-    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls`));
     fireEvent.change(await screen.findByTestId('pulls.filter.sort'), { target: { value: 'oldest' } });
     await waitFor(() => expect(router.state.location.search).toBe('?sort=oldest'));
-    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls`));
     fireEvent.change(await screen.findByTestId('pulls.filter.search'), { target: { value: 'Org/App#7' } });
     fireEvent.submit(screen.getByTestId('pulls.filter.search').closest('form')!);
     await waitFor(() => expect(router.state.location.pathname).toBe(all));
@@ -463,7 +463,7 @@ describe('row variants', () => {
       entries.filter((entry): entry is [PullRef, PullStatus] => entry[1] !== null),
     );
     extra?.(t);
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(entries.length));
     return t;
   }
@@ -506,7 +506,7 @@ describe('row variants', () => {
       await sealedRow(t, { task: TASK, ref: B, outcome: 'closed' }),
     ];
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
     const merged = item(A);
     expect(merged).toHaveAttribute('data-state', 'merged');
@@ -544,7 +544,7 @@ describe('row variants', () => {
       { ...(await sealedRow(t, { task: TASK, ref: D })), watch: null },
     ];
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(4));
     const shown = (ref: PullRef) => [item(ref).dataset.state, item(ref).dataset.conflict, item(ref).dataset.source];
     const marked = (ref: PullRef, id: string) => within(item(ref)).queryByTestId(id) !== null;
@@ -579,7 +579,7 @@ describe('row variants', () => {
     const row = await sealedRow(t, { task: TASK, ref: A });
     const kept = { state: 'clean', checked_at: ENDED_AT, conflict_since: null, told_at: null, current: true };
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch: kept }], next_cursor: null }));
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await waitFor(() => expect(item(A)).toHaveAttribute('data-conflict', 'clean'));
     const reads = hubReads(t).length;
     // the device's watch report found a conflict: the hub's frame reaches the open page through the live channel
@@ -610,7 +610,7 @@ describe('row variants', () => {
     const row = await sealedRow(t, { task: TASK, ref: A });
     const kept = { state: 'clean', checked_at: ENDED_AT, conflict_since: null, told_at: null, current: true };
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch: kept }], next_cursor: null }));
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
     // a device answered: a conflict
     act(() => statuses(t, [[A, ready(A, { mergeable: false })]]));
@@ -646,16 +646,16 @@ describe('row variants', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch }], next_cursor: null }));
     // the device answered for the kept conflict before the page was opened again
     statuses(t, [[A, ready(A, { mergeable: false })]]);
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'hub'));
     // the list again with the same kept state: the device's answer stays
     cleanup();
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'hub'));
     // the list again with a newer kept state: merged in the meantime
     watch = { ...kept, state: 'merged', checked_at: '2026-11-25T09:00:00.000Z' };
     cleanup();
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
     expect(item(A)).toHaveAttribute('data-state', 'merged');
     expect(hubReads(t)).toHaveLength(0);
@@ -846,7 +846,7 @@ describe('lazy reads', () => {
     ];
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
     statuses(t, [[B, ready(B)]]);
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(3));
     // no device serves the workgroup: the lazy read of A fails with its reason
     await waitFor(() => expect(item(A)).toHaveAttribute('data-state', 'failed'));
@@ -863,7 +863,7 @@ describe('paste a pull-request address', () => {
     base(t, [row]);
     putEvents(t.store, t.wg, [title(t, TASK, 'Release notes', 1)]);
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await screen.findByTestId('pulls.empty');
     // the form is one control on the page and opens in a dialog
     expect(screen.queryByTestId('pulls.link')).toBeNull();
@@ -949,7 +949,7 @@ describe('paste a pull-request address', () => {
     const existing = await sealedRow(t, { task: OTHER, ref: A });
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links/1/${existing.tag}`, () => existing);
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await linkForm();
     await waitFor(() => expect(within(screen.getByTestId('pulls.link.task')).getAllByRole('option')).toHaveLength(2));
     expect(screen.getByRole('option', { name: 'Untitled task' })).toBeInTheDocument();
@@ -1320,7 +1320,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
       unread: [],
     };
     t.client.on('GET /v1/me/pr-involvement', () => answer);
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     // one form on the page, the design's card "Who worked on a pull request?": it answers who is responsible first
     expect(await screen.findByTestId('pulls.lookup.head')).toHaveTextContent('Who worked on a pull request?');
     await lookupForm();
@@ -1436,7 +1436,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
       unread: [],
     }));
     act(() => names(t as never, { [t.ada.id]: 'Ada' }, {}));
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await lookupForm();
     fireEvent.change(await screen.findByTestId('pulls.involved.lookup.input'), { target: { value: 'Org/App#7' } });
     fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
@@ -1529,7 +1529,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
       tasks: [row(TASK, t.wg), ...tasks.map((task, i) => row(task, others[i]!))],
       unread: [],
     }));
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await lookupForm();
     fireEvent.change(await screen.findByTestId('pulls.involved.lookup.input'), { target: { value: 'Org/App#7' } });
     fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
@@ -1617,7 +1617,7 @@ describe('Who worked on it (ADR-650)', () => {
       tasks: [{ task_id: TASK, state: 'idle', created_at: rows[0]!.at, sessions, sessions_truncated: false }],
       tasks_truncated: false,
     }));
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     const first = await screen.findByTestId('pulls.item');
     expect(t.client.of(route)).toHaveLength(0); // read only when opened
     details(first);
@@ -1654,7 +1654,7 @@ describe('Who worked on it (ADR-650)', () => {
       `GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`,
       () => new Promise((resolve) => (release = resolve)),
     );
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     const first = await screen.findByTestId('pulls.item');
     details(first);
     fireEvent.click(within(first).getByTestId('pulls.involved.open'));
@@ -1680,7 +1680,7 @@ describe('Who worked on it (ADR-650)', () => {
     const route = `GET /v1/workgroups/${t.wg}/pr-involvement/1/${tag}`;
     const empty = { link: null, involved: [], truncated: false, tasks: [], tasks_truncated: false };
     t.client.on(route, () => empty);
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     const lookup = await lookupForm();
     const input = within(lookup).getByTestId('pulls.involved.lookup.input');
     expect(within(lookup).getByTestId('pulls.involved.lookup.submit')).toBeDisabled();
@@ -1770,7 +1770,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     // the hub's figures of the twelve (the client counts nothing)
     const counts = { open: 12, conflict: 1, untold: 1, waiting: 1, stale: 1 };
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null, counts }));
-    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(10));
     // a conflict, past the bound, a stopped auto-merge, no state yet, then the clean ones in the hub's order
     expect(shown()).toEqual([
@@ -1825,7 +1825,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     base(t, [taskRow(t, { task_id: TASK, assignee_id: t.me.id }) as TaskRow]);
     const items = await twelve(t);
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
-    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all`);
     expect(await screen.findByTestId('pulls.all.title')).toHaveTextContent('All pull requests of');
     await waitFor(() => expect(shown()).toHaveLength(12));
     // the default order is the landing page's: what needs a person first
@@ -1904,7 +1904,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
           }
         : { items: [open], next_cursor: null },
     );
-    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     const link = await screen.findByTestId('pulls.obligations.link');
     expect(link).toHaveTextContent('Merged, reviews or fixes pending');
     expect(link).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls/obligations`);
@@ -1933,7 +1933,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
-    mount(t, SCREEN, `/o/${t.org}/pulls/obligations`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/obligations`);
     expect(await screen.findByTestId('pulls.empty')).toHaveTextContent(
       'No merged pull request of this workgroup has reviews or fixes pending.',
     );
@@ -1963,7 +1963,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       return { items: [later], next_cursor: null };
     });
     t.client.on(`GET /v1/workgroups/${one}/pr-links`, () => ({ items: [], next_cursor: null }));
-    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls/obligations`);
+    const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/obligations`);
     await waitFor(() => expect([...shown()].sort()).toEqual(['', 'Org/App#7']));
     // the search matches the address; the link without details has none
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '#7' } });
@@ -2015,7 +2015,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       setKeys(new Map());
       setQueue(t.store, t.org, { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: 1 } });
     });
-    mount(t, SCREEN, `/o/${t.org}/pulls/obligations`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/obligations`);
     expect(await screen.findByTestId('unlocking')).toBeInTheDocument();
     expect(screen.getByTestId('pulls.obligations.title')).toBeInTheDocument();
     expect(screen.getByTestId('pulls.obligations.back')).toBeInTheDocument();
@@ -2035,7 +2035,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     const items = await twelve(t);
     const counts = { open: 250, conflict: 4, untold: 3, waiting: 2, stale: 0 };
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: 'c1', counts }));
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(10));
     const figure = (id: string) => screen.getByTestId(`pulls.summary.figure.${id}`);
     expect(figure('open')).toHaveTextContent(/Open\s*250/);
@@ -2060,11 +2060,11 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       if (!target.includes('cursor=')) return { items: items.slice(0, 6), next_cursor: 'c1' };
       return { items: items.slice(6), next_cursor: null };
     });
-    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all`);
     await waitFor(() => expect(shown()).toHaveLength(6));
     // without a filter the page waits for "Load more"
     expect(asked).toHaveLength(1);
-    await act(() => router.navigate(`/o/${t.org}/pulls/all?age=stale`));
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls/all?age=stale`));
     await waitFor(() => expect(shown()).toEqual(['o/r#7']));
     expect(asked).toHaveLength(2);
     expect(screen.getByTestId('pulls.all.count')).toHaveTextContent('1 of 12');
@@ -2075,7 +2075,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     base(t, [taskRow(t, { task_id: TASK, assignee_id: t.me.id }) as TaskRow]);
     const items = await twelve(t);
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
-    mount(t, SCREEN, `/o/${t.org}/pulls/all?person=${SOMEONE}`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all?person=${SOMEONE}`);
     await waitFor(() => expect(shown()).toEqual(['o/r#8']));
     const chips = screen.getByTestId('calm.filter.chips');
     expect(chips).toHaveTextContent('Responsible');
@@ -2089,7 +2089,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     for (let number = 1; number <= PULLS_MAX_ROWS + 50; number += 1)
       items.push({ ...(await sealedRow(t, { task: TASK, ref: ref(number) })), watch: kept('clean') });
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
-    mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all`);
     await waitFor(() => expect(shown().length).toBeGreaterThan(0));
     // a pull request row is heavy: four pages of 25, not the 200 of a table
     expect(PULLS_MAX_ROWS).toBe(100);
@@ -2113,7 +2113,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
         ? { items: items.slice(6), next_cursor: null }
         : { items: items.slice(0, 6), next_cursor: 'c1' },
     );
-    mount(t, SCREEN, `/o/${t.org}/pulls/all?sort=oldest`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all?sort=oldest`);
     await waitFor(() => expect(shown()).toHaveLength(12));
     expect(shown()[0]).toBe('o/r#12');
   });
@@ -2135,7 +2135,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       linked = false;
       return { deleted: true };
     });
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     const figure = (id: string) => screen.getByTestId(`pulls.summary.figure.${id}`);
     await waitFor(() => expect(figure('open')).toHaveTextContent(/Open\s*40/));
     expect(figure('stale')).toHaveTextContent(/Older than 24 h\s*1/);
@@ -2167,7 +2167,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       if (answer instanceof Error) throw answer;
       return answer;
     });
-    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     const block = await screen.findByTestId('pulls.stale.people');
     // closed until asked for (C6); the address opens it, so a link leads to it
     expect(block).toHaveAttribute('data-open', 'false');
@@ -2201,7 +2201,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       count: 30 - index,
     }));
     answer = { items, next_cursor: null, counts: { ...counts, open: 1000, stale: 465 }, stale_people: many };
-    await act(() => router.navigate(`/o/${t.org}/pulls?people=1`));
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls?people=1`));
     const tableRows = () =>
       within(screen.getByTestId('pulls.stale.people')).getAllByTestId('pulls.stale.people.table.row');
     await waitFor(() => expect(tableRows()).toHaveLength(10));
@@ -2235,15 +2235,15 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(await screen.findByTestId('pulls.people.none')).toBeInTheDocument();
     // no pull request older than 24 hours (an empty breakdown): no person has one
     answer = { items, next_cursor: null, counts: { ...counts, stale: 0 }, stale_people: [] };
-    await act(() => router.navigate(`/o/${t.org}/pulls`));
-    await act(() => router.navigate(`/o/${t.org}/pulls/people`));
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls`));
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls/people`));
     expect(await screen.findByTestId('pulls.people.empty')).toHaveTextContent('No person has an open pull request');
     expect(screen.queryByTestId('pulls.people.unavailable')).toBeNull();
     // a hub with the feature off (or an older one) sends no breakdown although 4 are old: the page says it has none
     // and leads back - it never claims that no person has one
     answer = { items, next_cursor: null, counts };
-    await act(() => router.navigate(`/o/${t.org}/pulls`));
-    await act(() => router.navigate(`/o/${t.org}/pulls/people`));
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls`));
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls/people`));
     const unavailable = await screen.findByTestId('pulls.people.unavailable');
     expect(unavailable).toHaveTextContent('The breakdown by responsible person is not available here.');
     expect(screen.queryByTestId('pulls.people.empty')).toBeNull();
@@ -2253,8 +2253,8 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     );
     // a failed read is said with "Try again", never as "no person"
     answer = new HubError('unavailable', 503);
-    await act(() => router.navigate(`/o/${t.org}/pulls`));
-    await act(() => router.navigate(`/o/${t.org}/pulls/people`));
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls`));
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls/people`));
     expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.queryByTestId('pulls.people.empty')).toBeNull();
     expect(screen.queryByTestId('pulls.people.unavailable')).toBeNull();
@@ -2262,7 +2262,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     const reopen = async (next: Record<string, unknown>) => {
       answer = next;
       await act(() => router.navigate(`${all}`));
-      await act(() => router.navigate(`/o/${t.org}/pulls`));
+      await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls`));
     };
     for (const next of [
       { items, next_cursor: null, counts: { ...counts, stale: 0 }, stale_people: [] },
@@ -2294,7 +2294,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     const select = () => screen.queryAllByTestId('calm.filter.select').find((node) => node.dataset.key === 'person');
     const choices = () => [...select()!.querySelectorAll('option')].map((option) => option.value);
     feature(true);
-    mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all`);
     await waitFor(() => expect(shown()).toHaveLength(12));
     if (select() === undefined) fireEvent.click(screen.getByTestId('calm.filter.more'));
     expect(choices()).toContain('mine');
@@ -2314,7 +2314,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
         config: { ...config.config, features: { pulls_stale_by_person: true } } as never,
       })),
     );
-    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls/all?person=nobody&sort=newest`);
+    const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all?person=nobody&sort=newest`);
     // the value leaves the address, the other keys stay; every row shows and no chip stands without a choice
     await waitFor(() => expect(router.state.location.search).toBe('?sort=newest'));
     await waitFor(() => expect(shown()).toHaveLength(12));
@@ -2327,7 +2327,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     const items = await twelve(t);
     const counts = { open: 1, conflict: 4, untold: 0, waiting: 0, stale: 0 };
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null, counts }));
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
   });
 
@@ -2343,7 +2343,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [own, linked], next_cursor: null }));
     const put = vi.fn((body: unknown) => body);
     t.client.on(`PUT /v1/workgroups/${t.wg}/pr-links/1/${own.tag}/assignee`, (body) => put(body));
-    mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all`);
     await waitFor(() => expect(item(A)).toBeDefined());
     const row = item(A);
     // the age: opened by a session, older than 24 hours in the warning tone; a person's link says "Linked"
@@ -2414,7 +2414,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     t.client.on(`GET /v1/tasks/${OTHER}`, () => {
       throw new HubError('not_found', 404);
     });
-    mount(t, SCREEN, `/o/${t.org}/pulls/all?person=nobody`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all?person=nobody`);
     await screen.findByTestId('pulls.all');
     // only the link whose person can never be known is "nobody"; one not read yet passes no person filter
     await waitFor(() =>
@@ -2439,7 +2439,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       if (fail) throw new HubError('unavailable', 503);
       return { items: [second], next_cursor: null };
     });
-    mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all`);
     await screen.findByTestId('pulls.item');
     const more = await screen.findByTestId('pulls.all.rows.load-more');
     await waitFor(() => expect(more).toBeEnabled());
@@ -2471,7 +2471,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(tabState).toHaveTextContent('Open');
     expect(tabState).not.toHaveClass('sr-only');
     cleanup();
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     const listState = await within(await screen.findByTestId('pulls.item')).findByTestId('pulls.state');
     expect(listState).toHaveTextContent('Open');
     expect(listState).toHaveClass('sr-only');
@@ -2503,24 +2503,24 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       setKeys(new Map());
       setQueue(t.store, t.org, { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: 1 } });
     });
-    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     expect(await screen.findByTestId('unlocking')).toBeInTheDocument();
     expect(screen.getByTestId('pulls.title')).toBeInTheDocument();
     expect(screen.queryByTestId('pulls.link.open')).toBeNull();
     expect(screen.queryByTestId('pulls.summary')).toBeNull();
     // the full list keeps its heading, way back and filters, and shows the line in place of the list
-    act(() => void router.navigate(`/o/${t.org}/pulls/all`));
+    act(() => void router.navigate(`/o/${t.org}/w/${t.wg}/pulls/all`));
     expect(await screen.findByTestId('pulls.all.title')).toBeInTheDocument();
     expect(screen.getByTestId('pulls.all.back')).toBeInTheDocument();
     expect(screen.getByTestId('unlocking')).toBeInTheDocument();
     expect(screen.queryByTestId('pulls.all.count')).toBeNull();
     expect(screen.queryByTestId('pulls.item')).toBeNull();
     // and so does the sub-page of every person of the old ones (PR-STALE-BY-PERSON)
-    act(() => void router.navigate(`/o/${t.org}/pulls/people`));
+    act(() => void router.navigate(`/o/${t.org}/w/${t.wg}/pulls/people`));
     expect(await screen.findByTestId('pulls.people.title')).toBeInTheDocument();
     expect(screen.getByTestId('unlocking')).toBeInTheDocument();
     expect(screen.queryByTestId('pulls.people.count')).toBeNull();
-    act(() => void router.navigate(`/o/${t.org}/pulls/all`));
+    act(() => void router.navigate(`/o/${t.org}/w/${t.wg}/pulls/all`));
     expect(await screen.findByTestId('pulls.all.title')).toBeInTheDocument();
     // nothing is read without the key: no body could be opened (Review 2, defect 1)
     expect(reads()).toBe(0);
@@ -2529,7 +2529,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(await screen.findByTestId('pulls.item')).toHaveAttribute('data-pull', 'Org/App#7');
     expect(screen.queryByTestId('pulls.unavailable')).toBeNull();
     expect(screen.queryByTestId('unlocking')).toBeNull();
-    act(() => void router.navigate(`/o/${t.org}/pulls`));
+    act(() => void router.navigate(`/o/${t.org}/w/${t.wg}/pulls`));
     expect(await screen.findByTestId('pulls.link.open')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('pulls.item')).toHaveAttribute('data-pull', 'Org/App#7'));
   });
@@ -2546,7 +2546,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       throw new HubError('unavailable', 503);
     });
     t.client.on(`GET /v1/workgroups/${one}/pr-links`, () => ({ items: [], next_cursor: null }));
-    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all`);
     // a failed read: no count of a list that is not known, the error with "Try again"
     expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.queryByTestId('pulls.all.count')).toBeNull();

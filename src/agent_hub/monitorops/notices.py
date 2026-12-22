@@ -38,7 +38,13 @@ the owner's only channel, and nothing piles up for an orchestrator that may neve
   listed ones in `covers`): each listed notice is delivered together with the older undelivered notices of its
   task that it superseded (`delivered_by` the device, audited `monitor.notice` per listed notice with the number it
   superseded). An owner whose orchestrator session is not live gets nothing yet: the notice waits (it is never
-  dropped, rule E-66). A repeat of the report changes nothing. The device finds a notice at its next fetch; the
+  dropped, rule E-66). A `turn_end` also waits while the live session does not serve the orchestrator's tools
+  (`hosted.connected`: no active agent of the owner, or its claim missing in the VM - a session the monitor sweep
+  placed runs so until the owner's browser approves its agent, ADR-320 section 2): its line asks the orchestrator to
+  read the task's answer with `task show`, which such a session cannot, and before 2026-12-22 it answered "the tools
+  are missing" over Telegram and the notice was delivered and gone. The other events and the dead-man messages need
+  no read and are listed as before; a newer event of the task supersedes a waiting `turn_end` as any older notice. A
+  repeat of the report changes nothing. The device finds a notice at its next fetch; the
   report of a turn's end and the sweep also tell it at once (`devices_of`, the hint `notice_now`).
 - **The dead-man messages** (ADR-1495 section 2; `agent_hub.monitorops.messages`, channel `orchestrator`): the owner's
   open messages are listed with the owner's notices, in the same order by their time, and reported with them (their
@@ -295,6 +301,9 @@ def listed(connection: Connection, device: UUID) -> list[dict[str, Any]]:
         if session is None or session[1] != device:
             continue
         rows = connection.execute(_NEWEST_PER_TASK, (owner, LIST_MAX)).fetchall()
+        if not hosted.connected(connection, session[0], owner):
+            # without its agent tool the session cannot read the task's answer: the `turn_end` waits (rule E-66)
+            rows = [row for row in rows if row[3] != TURN_END]
         items = [_item(session[0], row) for row in rows]
         for message, task, number, event, text, ordered_at in messages.orchestrator_open(connection, owner, LIST_MAX):
             items.append(_item(session[0], (message, task, number, event, ordered_at), text))

@@ -1,0 +1,104 @@
+"""What the installation the organization chose reaches, as GitHub reports it to the provider (ADR-1778): the merge
+writer's side of the organization's scope (`DfxAppProvider.installed_repositories`, `HubTokens.installed`). GitHub is
+the inert double of `support.py`; nothing here is a list of the hub."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from agent_hub.dfx_app.tokens import HubTokens
+from tests.platform.hub.dfx_app.support import Bindings, GitHub, iso, provider
+
+
+@pytest.fixture(scope="module")
+def key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def test_the_selection_of_the_chosen_installation_with_a_metadata_token(key: rsa.RSAPrivateKey) -> None:
+    github = GitHub(selected=frozenset({"agent", "app"}))
+    made = provider(github, key)
+    found = HubTokens(lambda: made).installed()
+    assert found == frozenset({"dfxswiss/agent", "dfxswiss/app"})
+    (mint,) = github.mints()
+    assert mint.body == {"permissions": {"metadata": "read"}}  # metadata only, for this read alone
+    assert made.kept_keys() == frozenset()  # never kept or handed out
+    (listing,) = github.requests()
+    assert (listing.method, listing.path) == ("GET", "/installation/repositories")
+    assert listing.authorization.startswith("token ghs_")
+
+
+def test_a_repository_of_another_account_counts_not(key: rsa.RSAPrivateKey) -> None:
+    github = GitHub()
+    github.answers[("GET", "/installation/repositories")] = (
+        200,
+        {"repositories": [{"full_name": "DFXswiss/agent"}, {"full_name": "other-org/agent"}, {"name": "x"}]},
+        {},
+    )
+    assert provider(github, key).installed_repositories() == frozenset({"dfxswiss/agent"})
+
+
+@pytest.mark.parametrize("status", [401, 404, 502])
+def test_no_complete_answer_is_none(key: rsa.RSAPrivateKey, status: int) -> None:
+    github = GitHub()
+    github.answers[("GET", "/installation/repositories")] = (status, {"message": "no"}, {})
+    assert provider(github, key).installed_repositories() is None
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "widened",
+        "widened-all",
+        "no-permissions",
+        "no-expiry",
+        "expired",
+        "within-margin",
+        "bad-expiry",
+        "personal-token",
+    ],
+)
+def test_a_token_that_is_not_exactly_metadata_read_is_never_used(key: rsa.RSAPrivateKey, case: str) -> None:
+    """GitHub's answer must echo exactly the asked permission and a valid expiry, as for every token of the provider:
+    a widened token, one without its permissions or expiry, an expired one or no installation token is never used -
+    no read of the installation's repositories is sent, and the scope stays unknown (None)."""
+    github = GitHub()
+
+    def mint(body: dict[str, Any], token: str) -> tuple[int, dict[str, Any]]:
+        answer: dict[str, Any] = {
+            "token": token,
+            "expires_at": iso(github.clock[0] + 3600),
+            "permissions": dict(body["permissions"]),
+            "repository_selection": "selected",
+        }
+        if case.startswith("widened"):
+            answer["permissions"] = {"contents": "write", "metadata": "read"}
+            if case == "widened-all":
+                answer["repository_selection"] = "all"
+        changes: dict[str, dict[str, Any]] = {
+            "no-expiry": {"expires_at": None},
+            "expired": {"expires_at": iso(github.clock[0] - 1)},
+            "within-margin": {"expires_at": iso(github.clock[0] + 120)},  # inside RENEW_MARGIN_SECONDS (300 s)
+            "bad-expiry": {"expires_at": "soon"},
+            "personal-token": {"token": "ghp_" + "x" * 36},
+        }
+        answer.update(changes.get(case, {}))
+        if case == "no-permissions":
+            del answer["permissions"]
+        return 201, answer
+
+    github.mint = mint
+    assert provider(github, key).installed_repositories() is None
+    assert len(github.mints()) == 1
+    assert github.requests() == []  # no GET /installation/repositories with that token
+
+
+def test_a_refused_or_missing_provider_reads_nothing(key: rsa.RSAPrivateKey) -> None:
+    github = GitHub()
+    unbound = provider(github, key, binding=Bindings(bound={}))
+    assert unbound.installed_repositories() is None
+    assert github.calls == []
+    assert HubTokens(lambda: None).installed() is None

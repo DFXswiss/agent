@@ -311,6 +311,25 @@ def held(connection: psycopg.Connection[Any]) -> Iterator[None]:
         _HELD.reset(token)
 
 
+@contextmanager
+def held_within(connection: psycopg.Connection[Any]) -> Iterator[None]:
+    """A savepoint inside `held` (enter it before the savepoint, `with held_within(c), c.transaction():`): the rows kept
+    before it are appended first, so a rollback of the savepoint never takes them along, and the rows kept inside it are
+    dropped when it ends by an exception, as the savepoint's own statements are rolled back - a row is never appended
+    for work that was undone. Outside `held`, or on another connection, it does nothing."""
+    found = _HELD.get()
+    if found is None or found[0] is not connection:
+        yield
+        return
+    if found[1]:
+        append_audits(connection, [])
+    try:
+        yield
+    except BaseException:
+        found[1].clear()
+        raise
+
+
 def hold(connection: psycopg.Connection[Any], row: AuditRow) -> None:
     """Keep `row` for the next append on `connection` inside `held`, checked now; outside such a block append it at
     once (`append_audit`)."""

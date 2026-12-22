@@ -1,0 +1,3 @@
+# The build backend of the editable install (pyproject.toml [build-system]), so a job installs offline.
+setuptools>=68
+wheel

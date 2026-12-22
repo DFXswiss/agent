@@ -33,7 +33,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.agents import session_actor
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.errors import HubError
 from agent_hub.loki import service
 
@@ -56,6 +56,9 @@ def claim(connection: Connection, device: UUID, session_id: UUID, position: int,
     if row is None:
         raise HubError("not_found")
     task_id, org_id, wg_id = row
+    # the one order of the two locks (`service.admit`): the global audit lock, which the audit row below takes
+    # anyway, before the lock of the log queries, so a claim and an admission never wait for each other in a cycle
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     connection.execute(service.LOCK)
     granted = connection.execute(READ, (task_id,)).fetchone() is None
     if granted:

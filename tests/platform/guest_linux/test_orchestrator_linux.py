@@ -143,6 +143,26 @@ def test_the_end_deletes_the_key(accounts: Accounts) -> None:
     assert list(state.iterdir()) == []
 
 
+def test_a_fresh_import_creates_the_state_directory_of_the_account(accounts: Accounts) -> None:
+    """A fresh VM: the account's directory (tmpfiles.d) exists without ``state`` below it (its tool never paired).
+    The import of a restored orchestrator creates it, owned by the account and ``0700``, with its files ``0600``; the
+    session user reads none of it, the account reads its key."""
+    state = accounts.state / "state"
+    assert not state.exists()
+    tool = LinuxTool(
+        str(accounts.run / "orch.sock"), str(accounts.run / "mcp.sock"), state_dir=str(state), account=accounts.tool
+    )
+    tool.import_state({"state.json": "e30", "keys/agent.key": "a2V5"})
+    entry = pwd.getpwnam(accounts.tool)
+    for path, mode in ((state, 0o700), (state / "keys", 0o700), (state / "state.json", 0o600)):
+        found = os.lstat(path)
+        assert (found.st_uid, found.st_gid, stat.S_IMODE(found.st_mode)) == (entry.pw_uid, entry.pw_gid, mode), path
+    assert stat.S_ISDIR(os.lstat(state).st_mode)
+    key = state / "keys" / "agent.key"
+    assert as_user(accounts.tool, f"print(open({str(key)!r}).read())").stdout.strip() == "key"
+    assert as_user(accounts.session, f"open({str(key)!r}).read()").returncode != 0
+
+
 def test_a_session_user_cannot_reach_the_mcp_socket_or_run_the_tool(accounts: Accounts) -> None:
     """Review KOR-57 b no. 12: the MCP socket is reached by the API process only, the tool is run by its account
     only (05-runner.md sections 17.4 and 17.5)."""

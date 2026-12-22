@@ -69,8 +69,11 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   `waiting` in a `pending` operation answer (HOT-52): `without_waiting(answer)` leaves it out, and the pipeline never
   answers such a guest's call early with it. A guest before `RELEASE_IN_USE` knows no `in_use` in the result of
   `workvm.release` (a task VM another session holds stays): `without_in_use(answer)` leaves it out (the answer stays
-  `released: false`). A guest before `APP_LOGINS` refuses the bot login `<slug>[bot]` of a company account's GitHub
-  App in `github.list_identities` (ADR-681): `without_app_logins(answer)` leaves such an identity out of the list.
+  `released: false`). A guest before `RUN_LIFETIME` knows neither `lifetime` in the result of `test.run` nor its
+  reason `lifetime` (ADR-1849): `without_lifetime(answer)` leaves the field out and names the reason null, for the
+  executor's answer, a stored result read with `get_operation` and a duplicate's answer alike.
+  A guest before `APP_LOGINS` refuses the bot login `<slug>[bot]` of a company account's GitHub App in
+  `github.list_identities` (ADR-681): `without_app_logins(answer)` leaves such an identity out of the list.
   A guest before `MAC_BOOKING` knows no scope `workgroup` of a dedicated Mac (ADR-1106): `task_scope(answer)` names
   the scope `task` in the result of `mac.request`.
   A guest before `READABLE` knows neither `body_offset` nor `body_next_offset` in the full results of `github.get_issue`
@@ -78,6 +81,11 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   (2026-12-18): the executors cut its answer in the former order (`pulls.readable`), and `without_body_window(answer)`
   leaves the fields out and marks a body or comment that starts later or goes on `truncated`, as such a guest cannot
   ask for the rest, and turns a `comments_next_page` above its former bound of 1000 into null.
+  A guest without `MERGE_REQUESTS` (ADR-1905) knows no merge request as the result of `github.merge`:
+  `without_merge_request(answer)` turns such a succeeded answer into a failed one (`upstream_error`) that names the
+  request and how to see the merge (`OLDER_MERGE`); the hub's executor still carries the request out.
+  A guest before `HUB_PULL_STATE` knows no `hub_read_at` in the brief result of `github.get_pull_request` (ADR-1417
+  addendum of 2026-12-21): `without_hub_read_at(answer)` leaves it out; the rest of the answer is the same.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
@@ -158,6 +166,28 @@ def without_in_use(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+LIFETIME_REASON = "lifetime"
+"""The reason of a `test.run` its VM's lifetime ended (`workvm.lifetime.REASON`, ADR-1849)."""
+
+
+def without_lifetime(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `RUN_LIFETIME` accepts: a `test.run` result (its `run_id` names a
+    run, `tr-...`) without `lifetime` and with the reason null for `lifetime` (ADR-1849); every other answer stays as it
+    is. The executor's own answer, the stored result a later `get_operation` reads and a duplicate's answer all take it
+    (`answer_for`)."""
+    out = dict(answer)
+    result = out.get("result")
+    if not isinstance(result, dict) or not str(result.get("run_id", "")).startswith("tr-"):
+        return out
+    if "lifetime" not in result and result.get("reason") != LIFETIME_REASON:
+        return out
+    older = {key: value for key, value in result.items() if key != "lifetime"}
+    if older.get("reason") == LIFETIME_REASON:
+        older["reason"] = None
+    out["result"] = older
+    return out
+
+
 def task_scope(answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form a guest before `MAC_BOOKING` accepts: a `mac.request` result of a Mac of the
     workgroup's booking (scope `workgroup`, ADR-1106) names scope `task`, the scope such a guest knows; the Mac is the
@@ -189,11 +219,13 @@ async def answer_for(
     """An operation answer of an operation of `op_type` in the form the guest of `vm_id` accepts (`older_answer` before
     `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
-    `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_move_codes` without
+    `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_lifetime` before
+    `RUN_LIFETIME`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
     without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_release_codes` without `RELEASES`,
     `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_app_logins` before
-    `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`), in the order of
+    `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`, `without_merge_request`
+    without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`), in the order of
     `older_forms`; `without_outdated_codes` names
     `runner_outdated` by `op_type`."""
     out = dict(answer)
@@ -224,12 +256,15 @@ def older_forms(
         (LOST, without_lost_codes),
         (RESOURCES, without_resources),
         (RELEASE_IN_USE, without_in_use),
+        (RUN_LIFETIME, without_lifetime),
         (WAITING, without_waiting),
         (VERIFICATION, without_verification),
         (SHA256, without_sha256),
         (APP_LOGINS, without_app_logins),
         (MAC_BOOKING, task_scope),
         (READABLE, without_body_window),
+        (MERGE_REQUESTS, without_merge_request),
+        (HUB_PULL_STATE, without_hub_read_at),
     )
 
 
@@ -489,6 +524,9 @@ ADR-072 addendum 2026-12-12) and refuses an order without it (`contexts.checkpoi
 RELEASE_IN_USE = Change("WORKVM-RELEASE-IN-USE")
 """The guest change that knows `in_use` in the result of `workvm.release` (a task VM another session holds stays)."""
 
+RUN_LIFETIME = Change("ADR-1849")
+"""The guest change that knows `lifetime` in the result of `test.run` and its reason `lifetime` (ADR-1849)."""
+
 MAC_BOOKING = Change("ADR-1106")
 """The guest change that knows the scope `workgroup` of a dedicated Mac of a workgroup's booking (ADR-1106) in the
 result of `mac.request` and in `workvm_status` with `target: "mac"`."""
@@ -514,6 +552,21 @@ READABLE = Change("READABLE-GITHUB-ANSWERS")
 (incident of 2026-12-18, task 01a27edc)."""
 BODY_FIELDS = frozenset({"body_offset", "body_next_offset", "comment_offset", "comment_next_offset", "note"})
 """The fields of `READABLE` in a full answer of `github.get_issue` or `github.get_pull_request`."""
+
+
+HUB_PULL_STATE = Change("HUB-PULL-STATE")
+"""The guest change that knows `hub_read_at` in the brief result of `github.get_pull_request` (ADR-1417 addendum of
+2026-12-21: the answer came from the hub's state of a core pull request, `github.hubpull`)."""
+
+
+def without_hub_read_at(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `HUB_PULL_STATE` accepts: a result without `hub_read_at`; every
+    other answer stays as it is."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and "hub_read_at" in result:
+        out["result"] = {key: value for key, value in result.items() if key != "hub_read_at"}
+    return out
 
 
 def without_body_window(answer: Mapping[str, Any]) -> dict[str, Any]:
@@ -597,6 +650,32 @@ def _names_long_id(value: Any, field: str | None = None) -> bool:
     if isinstance(value, list):
         return any(_names_long_id(item, field) for item in value)
     return field in SHA_FIELDS and isinstance(value, str) and _LONG_ID.fullmatch(value) is not None
+
+
+MERGE_REQUESTS = Change("ADR-1905")
+"""The guest change that knows the hub's merge request as the result of `github.merge` (`result_github_merge_requested`,
+ADR-1905)."""
+OLDER_MERGE = (
+    "The hub took this merge as its merge request {request} (state {state}); the guest of this session's VM does not"
+    " know that answer yet (an older golden). Read the pull request with github.get_pull_request to see whether the hub"
+    " merged it; a new session gets a guest that shows the request."
+)
+
+
+def without_merge_request(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest without `MERGE_REQUESTS` accepts: a succeeded `github.merge` whose result
+    is the hub's merge request (`requested`) becomes a failed answer `upstream_error` that names the request and how to
+    see the merge (`OLDER_MERGE`); every other answer stays as it is. The request is not withdrawn: the hub's executor
+    still carries it out."""
+    result = answer.get("result")
+    if not isinstance(result, Mapping) or result.get("requested") is not True:
+        return dict(answer)
+    message = OLDER_MERGE.format(request=result.get("request_id"), state=result.get("state"))
+    return {
+        "operation_id": answer.get("operation_id"),
+        "status": "failed",
+        "error": {"code": "upstream_error", "message": message},
+    }
 
 
 def without_sha256(answer: Mapping[str, Any]) -> dict[str, Any]:

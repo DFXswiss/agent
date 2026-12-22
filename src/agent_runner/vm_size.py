@@ -23,9 +23,8 @@ and 16 cores). The class is a property of the device that the hub keeps and deli
 the runner never chooses it. Without a class - an older hub, or before the first device state - every value is the one
 of `M6` (`DEFAULT_CLASS`).
 
-Only a class that is not handed out several times over (`overcommit` false, M6) never overbooks the disk
-(`vm.capacity.disk_room_gib`); on a device of another class (M5) the disk checks stay as before the packages: they
-count the former disks (`former_disk_gib`), so such a device holds at least as many VMs at once as before. The
+No device checks a disk of its own model: every device reports its measured disk and the hub alone allocates it
+(owner order of 2026-12-19, #1855; `agent_runner.vm.diskfit`), the same on every class. The
 declarations of ADR-390 name the cores and may name RAM and disk; these must be exactly those of that size in the
 table of the device's class (`memory_of`, `disk_of`).
 """
@@ -131,10 +130,6 @@ HISTORY_CPUS: Mapping[str, int] = MappingProxyType({"standard": 4, "large": 8, "
 """The cores a VM of each former size really had before the packages (13-work-vm.md section 2 then; the hub's
 `agent_hub.vm_size.HISTORY_CAPACITY`): what a record of an older runner that names only its size had - never the
 `legacy_names` of a class, which translate a name into a size of today (`from_old_name`)."""
-FORMER_DISK_GIB: Mapping[str, int] = MappingProxyType({"standard": 50, "large": 100, "xlarge": 200})
-"""The disk of a work VM of each former size (ADR-390 section 3): what a device of a class that is handed out several
-times over counts in the work VMs' own disk quota, so it holds as many VMs as before the packages
-(`former_disk_gib`)."""
 
 
 def sold(vm_class: str) -> bool:
@@ -146,14 +141,6 @@ def overcommit(vm_class: str) -> bool:
     """Whether the class is handed out several times over (`overcommit`): only a class that is not never overbooks the
     disk (ADR-1085 D3)."""
     return CLASSES[vm_class].overcommit
-
-
-def former_disk_gib(cpus: int) -> int:
-    """The disk of the smallest former size with at least `cpus` cores: 50 GiB up to 4 cores, 100 up to 8, 200 above -
-    the figure the disk checks of today count on a device of a class that is handed out several times over."""
-    if cpus <= 4:
-        return FORMER_DISK_GIB["standard"]
-    return FORMER_DISK_GIB["large"] if cpus <= 8 else FORMER_DISK_GIB["xlarge"]
 
 
 _REASON_LIMIT = 64

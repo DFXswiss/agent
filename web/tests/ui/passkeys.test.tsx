@@ -236,6 +236,15 @@ describe('passkeys section', () => {
     expect(userId).toBeTruthy();
   });
 
+  it('"Stay signed in on this browser" also turns a choice "off" kept from before on again', async () => {
+    const factory = new IDBFactory();
+    const { app } = await settingsPage({ factory });
+    app.prefs.setStaySignedIn(false);
+    fireEvent.click(await screen.findByTestId('passkeys.browser.remember'));
+    expect(await screen.findByTestId('passkeys.browser.remembered')).toBeInTheDocument();
+    expect(app.prefs.staySignedIn()).toBe(true);
+  });
+
   it('reports a device key that cannot be stored', async () => {
     const factory = new IDBFactory();
     await settingsPage({ factory });

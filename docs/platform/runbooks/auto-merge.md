@@ -2,16 +2,25 @@
 
 [ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (KONZEPT E-60, accepted by the owner on 2026-12-11).
 The platform merges a pull request with auto-merge into an allowed base once every condition of ADR-695 §3 holds on
-exactly its current head; the hub decides, the device that watches the pull request reads the facts and carries the
-merge out with the organization's separate merge account (§10, decision D4).
-While the hub runs its merge executor with the shared provider of DFX Agent's one App, `merge_criteria_hub` is on and the hub keeps the workgroups' own merge constraints ([ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) sections 3 and 5, ADR-1316 D-7), the hub's executor carries the merge out instead of the device, with the hub's one merge writer.
+exactly its current head; the hub decides on its own facts, and only the hub's merge executor writes the merge, with the
+hub's one merge writer ([ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) sections 3 and 5).
+Since WP-29a (2026-12-21, RG-04, [ADR-1932](../adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)) no device merges: the hub orders no device to merge, and a runner records an attempt an older hub still orders `outdated` without any GitHub write.
+The hub hands an attempt to its executor while it runs it with the shared provider of DFX Agent's one App and `merge_criteria_hub` on and keeps the workgroups' own merge constraints (ADR-1316 D-7).
 It does so for a link whose workgroup is judged (`mergepolicy.constraints.judged`: kept constraints of its newest settings event, undisputed, without passed verdicts and without separate duties) and whose organization the merge writer can write for now (`merging.policy.hand_over_orgs`: the shared provider's organization while it is ready).
-Every other link keeps the device's way: a workgroup without kept constraints, with stale or disputed ones, or whose constraints ask for passed verdicts or separate duties, a link of another organization than the provider's, and every link while the provider is not ready (no key yet, a failed delivery, a refusal).
-A handed link whose workgroup stops being judged, or whose organization the merge writer can no longer write for, goes back to the device at once only while its request was never written (`queued`, not in a merge queue, no attempt): the next report cancels it (`outdated`, nothing counted against the head) and the device gets the order.
+Every other link whose conditions all hold waits with the reason why and is decided again at its next report (section "Faults").
+`executor_unavailable`: the hub hands nothing over or the writer cannot write for the organization (also while the provider is not ready: no key yet, a failed delivery, a refusal).
+`out_of_scope`: the repository is outside the organization's authorized scope.
+`constraints_unjudged`: the workgroup has no kept constraints, stale or disputed ones, or constraints that ask for passed verdicts or separate duties.
+A handed link whose workgroup stops being judged, or whose organization the merge writer can no longer write for, is stopped at its next report: a request never written (`queued`, not in a merge queue, no attempt) is cancelled (`outdated`, nothing counted against the head), and the link then waits with its reason.
 A request written already is only marked for the executor, and its link stays `merging` until the executor lets it go or GitHub reports the merge from its queue; for an organization the writer can no longer write for, the executor claims nothing of it until the provider is ready for that organization again.
 Before an operator switches `merge_executor` off or the shared provider is taken away, the executor's live requests of auto-merge are drained: no request of origin `auto_merge` or `merge_order` is `queued` or `running` any more (`GET /v1/workgroups/{wg}/merge-requests`).
 A request written already (running, in a base's merge queue, or queued again after an unclear write) is let go only by the executor, and its link stays `merging` until the executor runs again with a writer for its organization.
 The order: first `merge_criteria_hub` off, which ends the hand-over in every process, so no report hands a new attempt over and each report stops its handed request; then wait until the still running executor has let every marked request go; only then `merge_executor` off or the shared provider away.
+From then on every finished link waits `executor_unavailable` and nothing merges automatically, since no device takes over; a person merges what cannot wait, and switching the executor on again lets the links merge at their next report.
+Agent CI's merge gate (spec 16 §18.1 step 7) holds an automatic merge only for a repository the hub declares in `agent_hub.automerge.hubfacts.MERGE_GATE`, with the account whose statuses count: the hub's facts of a head the gate holds carry `checks` `failure`, and the executor refuses it.
+A device's `merge_gate` of `ci/area.json` holds no merge of the executor: on develop before WP-29a the executor already merged without agent CI's gate (the links auto-merge handed over since #1689, and `github.merge` since #1905, apart from the session device's own pre-check), and only the links that went to a device were gated there.
+WP-29a widens nothing: those links now wait instead of going to a device.
+An operator closes the gap by naming every repository a device's `merge_gate` lists in `MERGE_GATE` by a reviewed change.
 Since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default") it is on by default: the hub merges every finished pull request into `develop` without a setting or a mode, since ADR-1276 only one whose head is in a class (section "Only changes that alter nothing in production").
 The classes are tests only, a bug fix, and a feature behind a switch that stays off on staging and production.
 Only the merge account (steps 1 to 3) is needed; until it is named, nothing merges and every pull request shows `no_merge_account`.
@@ -36,9 +45,10 @@ Every step below fails closed: the pull request shows why it waits ("Auto-merge:
    Note its identity ID (`agent-platform` lists it with the organization's GitHub accounts).
 3. **Let it merge into `develop` only.**
    In the repository's rulesets, allow the merge account to merge pull requests
-   into `develop` under the rules that already gate it (the required check `agent/approval` of ADR-871 once section 8 step 4 adds it, the A38 guard's
-   status; a repository in `a38.guard_removed` of the approval policy runs no guard, and auto-merge takes the gate's
-   `agent/approval` from the App `check_app_id` there, ADR-871 second addendum of 2026-12-11).
+   into `develop` under the rules its rulesets hold (pull request, no deletion, no force push; no required status
+   check, by the owner's order of 2026-12-21, the ADR-1921 correction).
+   Auto-merge itself takes the A38 guard's status, or, in a repository in `a38.guard_removed` of the approval policy,
+   which runs no guard, the gate's `agent/approval` from the App `check_app_id` (ADR-871 second addendum of 2026-12-11).
    The merge method follows the rulesets: the device reads the methods a base allows and the hub orders a merge commit when allowed, else a squash (DFXswiss/agent: a squash).
    Keep `staging` and `main` merged by people: the merge account must not be able to bypass their rules.
    A
@@ -82,7 +92,7 @@ Every pull request is a candidate by default; these settings matter only for the
 ## Markdown-only and tests-only pull requests (per repository)
 
 ADR-695, addendum of 2026-12-14: the classes of the trusted `.github/auto-merge.json` named a pull request whose every changed file is Markdown, or whose every changed file is a test file.
-Since the owner decision of the same day ("merge by default") every pull request is a candidate, and since ADR-1276 only a head in a class merges; the class is recorded in the audit (`change_class`) and named in the merge comment.
+Since the owner decision of the same day ("merge by default") every pull request is a candidate, and since ADR-1276 only a head in a class merges; the class is recorded in the audit (`change_class`); since WP-29a no device merges, so no merge comment names it.
 The conditions of ADR-695 §3 stay the same.
 
 ```json
@@ -111,8 +121,7 @@ The conditions of ADR-695 §3 stay the same.
 - The file is a protected path: a person merges every change of it.
   A key the file does not know makes the whole file no classes (fail closed).
 - The pull request's link on the task shows the first missing condition, in a class or not (in no class `not_eligible`, ADR-1276 below).
-  After the merge of a head in the class `markdown` or `tests` the merge account comments on the pull request with the class and the head, and the task's audit rows `pr.auto_merge` carry `change_class`.
-  A head in `bugfix` or `feature_off` gets no such comment (the device words only the two older classes, and a new word would need a new runner version); its class is in the audit rows.
+  The task's audit rows `pr.auto_merge` carry `change_class`; since WP-29a no merge comment is posted (no device merges).
 - A pull request set `off` is never merged.
 
 ## Only changes that alter nothing in production (ADR-1276)
@@ -127,14 +136,21 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
 - `bugfix`: at least one changed test of the class `tests` and one changed file beside the tests; that the test fails without the fix is judged by both reviews.
 - `feature_off`: every named switch exists, no value of `stg` or `prd` in `src/agent_hub/features.json` changes against the merge base, and every named switch is off for `stg` and `prd` at the head.
 - A pull request that switches a feature on (or off) for staging or production is in no class: a person merges it.
+- DFXswiss/app (ADR-1276 addendum of 2026-12-21, a constant of the hub, never a file of the repository): a switch is a camelCase name of `src/config/feature-flags.ts`.
+  The values of `stg` and `prd` are `src/config/features/stg.json` and `prd.json`, which must read as objects of booleans without a repeated key and name the same switches.
+  `feature-flags.ts` may change only inside its list `FEATURE_FLAG_NAMES`, and no other file `src/config/feature-flags*` (or below `src/config/feature-flags/`) and nothing below `src/config/features/` but its `.json` files may change, since the build would resolve such a file in their place; these rules hold without case (a macOS build reads `Prd.json` as `prd.json`).
+  Neither declared class changes a file of `scripts/`, a `.env*` file or a file at the top of the repository other than Markdown (the build and its configuration, `config-overrides.js` among them), and a bug fix changes no file of `src/config/features/` and not `feature-flags.ts`.
+  Every other repository keeps `src/agent_hub/features.json`.
 - The hub builds the facts of every candidate again at least every 5 minutes and after each new review comment, so a waiting pull request is decided without a new push once its text declares the class and both reviews of its head confirm it.
 - The hub builds the class of every candidate's head itself (ADR-1316 P5, ADR-1276 addendum of 2026-12-16), also for a pull request set `on` or of a task with the mode; the device reads no class any more.
-- The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the person who merges it marks it ready and starts them, with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
+- The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the authoring session marks it ready itself once both reviews name its head (ADR-1905).
+  Its light checks start with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), and the session asks the hub to merge it (`github.merge`) under its task owner's merge grant.
 - A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.
 
 ## Merge orders of a person (ADR-1433)
 
-[ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (owner's rule of 2026-12-16): merging is the hub's work, and no session merges.
+[ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (owner's rule of 2026-12-16): merging is the hub's work.
+Since [ADR-1905](../adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) an authorized agent, a session included, asks the hub's executor for a merge as its person; nothing but the executor merges.
 An admin of the organization sets a merge order centrally: merge every pull request of the tasks of one person in one repository into `develop`, opened until an optional end.
 
 ```sh
@@ -149,7 +165,7 @@ agent-platform wg merge-orders --wg <workgroup> --end <order>  # end one; it sta
 - `staging` and `main` are never the base of an order.
 - An order covers only pull requests the hub keeps itself (a repository its reader reads, ADR-1137); an order for another repository is accepted but covers nothing.
 - A session never sets or ends an order (`403 mode_needs_instruction`), and the hub refuses every `github.merge` of a session with `rights_denied`.
-- Until decision D-1 of ADR-1316 gives the hub a write credential, the watching device carries out the hub's merge order with the merge account (steps 1 to 5).
+- The hub's merge executor carries out a covered pull request's merge like any other auto-merge (ADR-1660); no device merges it (WP-29a), and while the executor cannot take it the link waits with one of the reasons of section "Faults".
 
 ## What the task is told
 
@@ -249,11 +265,20 @@ every pull request a person set `off`.
 - Shown: `review2`, `checks`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do (missing light checks are started by the hub, "Missing light checks")
-- Shown: `merging` for a round or longer after the merge call
-  - Meaning: the merge call's answer was lost (a timeout, a `5xx`, an answer without `merged`) and GitHub did not report the pull request merged at the ordered head right after it; the device keeps the attempt without an outcome, because GitHub may complete the merge moments later
-  - Remedy: nothing to do; the device's next report on the hub's next order reads the pull request again and reports `merged` at the ordered head (with its `pr.auto_merge` row `merged`), else `outdated`, and the hub decides the head again; it stays `merging` only while the merge account cannot read the pull request (step 1)
+- Shown: `executor_unavailable`
+  - Meaning: every condition holds, but the hub hands no attempt to its merge executor now: the executor or `merge_criteria_hub` is off, the shared provider is not ready, or the merge writer cannot write for the link's organization; no device merges instead (WP-29a)
+  - Remedy: an operator switches the executor on or makes the provider ready for the organization (ADR-1660); the link is decided again at its next report, or a person merges it
+- Shown: `out_of_scope`
+  - Meaning: every condition holds, but the repository is outside the organization's authorized scope of the merge executor (not listed or not coordinated for the organization)
+  - Remedy: an admin adds the repository to the organization's coordinated repositories; otherwise a person merges it
+- Shown: `constraints_unjudged`
+  - Meaning: every condition holds, but the executor cannot pass the workgroup's own merge constraints (ADR-1316 D-7): no kept constraints for the newest settings event, disputed ones, or constraints that ask for passed verdicts or separate duties
+  - Remedy: a person with `wg:write` saves the workgroup's settings again so the hub keeps them (or resolves the dispute); constraints the executor never passes leave the merge to a person
+- Shown: `merging` for a round or longer
+  - Meaning: the hub's executor holds the request (queued, running, or in a base's merge queue), or a device still holds an attempt an older hub ordered before WP-29a whose outcome it has not reported
+  - Remedy: nothing to do; the executor's end or the device's report settles it; an attempt a device holds without an outcome is settled from the pull request with the merge account, so it stays `merging` only while the merge account cannot read the pull request (step 1)
 - Shown: `refused`
-  - Meaning: GitHub refused the merge (`405`: rules; `409`: the head moved), or the device's own check right before the call refused it (`rights_denied`: a rule, the text, the reviews or the light checks; `merge_outdated`: a migration); a lost answer is never `refused`
+  - Meaning: the executor's request was refused for exactly the head (GitHub's rules, a stale head, the workgroup's criteria), or a person cancelled it; a device's refusal comes only from an attempt an older hub ordered; an unclear end is never `refused`
   - Remedy: check the rulesets (step 3), or fix what the code names
 - Shown: `stopped`
   - Meaning: three refusals of one head

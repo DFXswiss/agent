@@ -31,7 +31,7 @@ HEAD_CRITERIA = frozenset({"branch_protected", "checks_not_green", "approvals_mi
 """The refusals of the workgroup's own merge criteria (`agent_hub.mergepolicy.constraints.KeptCriteria`, ADR-1316 D-7)
 that refuse exactly the pinned head on facts the hub read: the executor records the first reason of a failed
 assessment as the request's reason when it is one of them (`executor._cleared`), so auto-merge takes it as a refusal of
-the head and waits for new facts, as on the device's way (`agent_hub.automerge.store._executed`)."""
+the head and waits for new facts, as a refusal of the head always counted (`agent_hub.automerge.store._executed`)."""
 
 
 @dataclass(frozen=True)
@@ -60,6 +60,9 @@ class Assessment:
     policy_version: str | None
     method: str | None = None
     reasons: tuple[str, ...] = ()
+    blockers: tuple[str, ...] = ()
+    """Every condition that blocks the head, in the order of the assessment (ADR-1822): the request keeps them when it
+    is refused, so a person sees each one; empty for an assessor that names only `reasons`."""
 
 
 @dataclass(frozen=True)
@@ -101,8 +104,9 @@ def writable_orgs(writer: Writer) -> frozenset[str] | None:
 
 
 class TokenUnavailable(Exception):
-    """The shared credential provider gave no token for the asked scope: its `code` (for example `unconfigured`,
-    `identity_mismatch`, `scope_refused`, `repository_refused`, `throttled`, `unreachable`), never a token or a key."""
+    """The shared credential provider gave no token for the asked scope: its `code` (for example `not_configured`,
+    `identity_mismatch`, `scope_refused`, `repo_outside_account`, `repo_outside_scope`, `throttled`, `unreachable`),
+    never a token or a key."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -186,14 +190,14 @@ class _HandOver:
 
 
 def hands_over() -> bool:
-    """Whether auto-merge hands an attempt it orders to the hub's merge executor instead of the device
-    (`agent_hub.automerge.store.decide`): the hub runs with `merge_executor` and `merge_criteria_hub` on, has the
-    shared provider of DFX Agent's one App (`merging.jobs.tokens_of`) and keeps the workgroups' own merge constraints
-    (`mergepolicy.engine.keeps_criteria`; without them the executor refuses every request, ADR-1316 D-7, ADR-1660
-    section 5), which every process of the hub knows alike, whether it runs the executor's job or not. These are the
-    global conditions; per link, auto-merge hands over only for an organization the merge writer can write for now
-    (`hand_over_orgs`, read once per report from memory) and a judged workgroup (`automerge.store._writable`,
-    `_judged`)."""
+    """Whether auto-merge hands an attempt it orders to the hub's merge executor (`agent_hub.automerge.store.decide`;
+    without it the link waits `executor_unavailable`, no device merges since WP-29a): the hub runs with
+    `merge_executor` and `merge_criteria_hub` on, has the shared provider of DFX Agent's one App
+    (`merging.jobs.tokens_of`) and keeps the workgroups' own merge constraints (`mergepolicy.engine.keeps_criteria`;
+    without them the executor refuses every request, ADR-1316 D-7, ADR-1660 section 5), which every process of the
+    hub knows alike, whether it runs the executor's job or not. These are the global conditions; per link, auto-merge
+    hands over only for an organization the merge writer can write for now (`hand_over_orgs`, read once per report
+    from memory) and a judged workgroup (`automerge.store._writable`, `_judged`)."""
     return _HandOver.on
 
 
@@ -210,8 +214,8 @@ def hand_over_orgs() -> frozenset[str] | None:
     shared provider of the hub's start can give a writer's token for (`set_hand_over`), else those of the writer in
     use (`writable_orgs`, as the executor claims only their requests, `executor._BASES`); None only for a writer
     without such a limit (a test double). Empty while the provider is not ready (no key yet, a failed delivery, a
-    refusal): a request of any other organization would never be claimed, so its link keeps the device's way
-    (ADR-1660 section 3)."""
+    refusal): a request of any other organization would never be claimed, so its link waits
+    `executor_unavailable` (ADR-1660 section 3, WP-29a)."""
     if _HandOver.writable is not None:
         return frozenset(str(org).lower() for org in _HandOver.writable())
     found = writable_orgs(writer())

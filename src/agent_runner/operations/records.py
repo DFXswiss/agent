@@ -368,12 +368,14 @@ RESULT_KEYS = {
         frozenset({"written"}),
     ),
     "github.create_pull_request": (frozenset({"number", "url", "id", "draft"}), frozenset({"existing", "fork"})),
+    "review.verdict": (frozenset({"verdict_id", "repo", "number", "head_sha", "outcome", "profile"}), frozenset()),
 }
-"""The required and the further allowed keys of the results of `TASK_COMMIT_TYPES` and of `github.create_pull_request`
-(`contracts/ops/objects.json` `result_github_commit`, `result_github_rebase`, `result_github_create_pull_request`; all
-`additionalProperties: false`). No other type's result has these shapes, so the signed result itself shows its type: a
-type named for it by someone else (the hub, `results.task_commits`, `results.task_pulls`) never makes another result -
-a checkout's `commit_sha` - a commit or a pull request of the task."""
+"""The required and the further allowed keys of the results of `TASK_COMMIT_TYPES`, of `github.create_pull_request` and
+of `review.verdict` (`contracts/ops/objects.json` `result_github_commit`, `result_github_rebase`,
+`result_github_create_pull_request`, `result_review_verdict`; all `additionalProperties: false`). No other type's result
+has these shapes, so the signed result itself shows its type: a type named for it by someone else (the hub,
+`results.task_commits`, `results.task_pulls`, `results.task_verdicts`) never makes another result - a checkout's
+`commit_sha` - a commit, a pull request or a verdict of the task."""
 
 
 def shaped(op_type: str, result: Mapping[str, Any]) -> bool:

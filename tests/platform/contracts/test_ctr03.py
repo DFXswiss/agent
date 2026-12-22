@@ -157,6 +157,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-1316",  # P4: a device fetches the hub's notices to its sessions and reports their outcome
         "CI-LOGS",  # ADR-080 clarification of 2026-12-16: a device reads a task's ci.check events for `get_task`
         "WORK-START",  # ADR-1452 amendment of 2026-12-17: a device polls the hub's central admission of a VM start
+        "ADR-1417",  # addendum of 2026-12-21: a device reads the hub's state of a core pull request
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
@@ -424,13 +425,15 @@ def test_outbox_metric_samples_extend_the_row(contracts: Contracts) -> None:
     # `session_id`: work VM samples only (KOR-29), optional in the schema; `vm_queue`: device samples only, not a column
     # of the row - the hub keeps the newest queue per device apart (VM-QUEUE, `hub.device_vm_queue`); the network rates
     # and the figures of the row are the hub's, computed when it reads a sample (`agent_hub.monitoring.read.net_rates`,
-    # `share`, `stale_at`), never reported
+    # `share`, `stale_at`), never reported; `purpose`: work VM samples only (ADR-1836), not a column of the row - the
+    # hub records a test VM once in `hub.test_vm`
     rates = {"net_rx_rate", "net_tx_rate", "mem_share", "disk_share", "guest_mem_available_share", "stale_at"}
     assert set(sample["properties"]) == set(row["properties"]) - rates | {
         "entity_kind",
         "entity_id",
         "session_id",
         "vm_queue",
+        "purpose",
     }
     assert sample["required"] == ["entity_kind", "entity_id", *(name for name in row["required"] if name not in rates)]
 

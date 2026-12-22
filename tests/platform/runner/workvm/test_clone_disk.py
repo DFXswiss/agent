@@ -14,10 +14,9 @@ from psycopg.rows import dict_row
 from agent_runner import vm_size
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
-from agent_runner.vm import capacity
 from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import manager as manager_module
-from agent_runner.workvm import records, service
+from agent_runner.workvm import records
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.records import Pooled
 
@@ -36,8 +35,10 @@ def world(runner_dsn: str, tmp_path: Path) -> World:
     return created
 
 
-def on_class(world: World, vm_class: str, **changes: Any) -> None:
+def on_class(world: World, vm_class: str, *, disk_free_gib: int | None = None, **changes: Any) -> None:
+    """The device's class and settings; `disk_free_gib`: its measured free disk (`World.disk_free_gib`, #1855)."""
     world.settings = manager_module.Settings(**{**world.settings.__dict__, "vm_class": vm_class, **changes})
+    world.disk_free_gib = disk_free_gib
 
 
 def disks(world: World) -> list[int]:
@@ -53,7 +54,7 @@ def disk_set(world: World) -> str:
 
 @pytest.mark.parametrize(
     ("vm_class", "cpus", "cores_gib"),
-    [(vm_size.M5, 1, 25), (vm_size.M5, 2, 25), (vm_size.M6, 1, 15), (vm_size.M6, 2, 30)],
+    [(vm_size.M5, 1, 15), (vm_size.M5, 2, 30), (vm_size.M6, 1, 15), (vm_size.M6, 2, 30)],
 )
 def test_a_clone_of_fewer_cores_keeps_the_disk_of_its_base(
     world: World, vm_class: str, cpus: int, cores_gib: int
@@ -71,7 +72,7 @@ def test_a_clone_of_fewer_cores_keeps_the_disk_of_its_base(
     assert f"booked_gib={cores_gib} base_gib={BASE_GIB}" in logged  # the safety net: the base was not known before
 
 
-@pytest.mark.parametrize(("vm_class", "cpus", "cores_gib"), [(vm_size.M5, 8, 100), (vm_size.M6, 4, 60)])
+@pytest.mark.parametrize(("vm_class", "cpus", "cores_gib"), [(vm_size.M5, 8, 120), (vm_size.M6, 4, 60)])
 def test_a_clone_of_more_cores_grows_the_disk(world: World, vm_class: str, cpus: int, cores_gib: int) -> None:
     on_class(world, vm_class)
     result = world.run(lambda vms: vms.request(session(), {"cpus": cpus}))
@@ -100,13 +101,25 @@ def test_a_base_lima_does_not_know_leaves_the_disk_of_the_cores(world: World) ->
 
 
 def test_a_pool_entry_keeps_the_disk_of_a_larger_base(world: World) -> None:
+    """Review 1 of #1858: a base larger than the known one (an older base whose replacement failed) gives the pool
+    entry 70 GiB. The entry records the 70 GiB its clone got, the next pass keeps it (not cloned again and again), and
+    its assignment books 70 GiB - never the 60 GiB of the pool's 4 cores."""
     on_class(world, vm_size.M6, pool_size=1)
     assert world.image is not None
-    world.bases[world.image] = 70  # more than the 60 GiB of the pool's 4 cores
+    world.bases[world.image] = 70  # more than the 60 GiB of the pool's 4 cores; the known base is not raised
 
-    assert world.run(lambda vms: vms.pool_pass()) == 1
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        started = await vms.pool_pass()
+        [entry] = await records.pool(vms.deps.db)
+        again = await vms.pool_pass()
+        kept = [found.lima_name for found in await records.pool(vms.deps.db)]
+        assigned = await vms.request(session(), {"cpus": 4})
+        return started, entry, again, kept, assigned
+
+    started, entry, again, kept, assigned = world.run(body)
     assert disk_set(world) == '.disk="70GiB"'
-    assert disks(world) == []  # a pool entry has no row before it is assigned
+    assert (started, entry.disk_gib, again, kept) == (1, 70, 0, [entry.lima_name])
+    assert (assigned["disk_gib"], disks(world)) == (70, [70])
 
 
 def test_the_disk_of_a_known_base_is_booked_before_the_clone(world: World) -> None:
@@ -121,8 +134,8 @@ def test_the_disk_of_a_known_base_is_booked_before_the_clone(world: World) -> No
 
 
 def test_the_disk_check_reserves_the_disk_of_the_base(world: World) -> None:
-    """Review 1 of #1304: two 1-core VMs of 15 GiB fit a quota of 60 GiB, two clones of a 50 GiB base do not."""
-    on_class(world, vm_size.M6, slots=3, disk_quota_gib=60, queue_seconds=2)
+    """Review 1 of #1304: two 1-core VMs of 15 GiB fit 60 GiB of free disk, two clones of a 50 GiB base do not."""
+    on_class(world, vm_size.M6, slots=3, disk_free_gib=60, queue_seconds=2)
     assert world.image is not None
     world.known_bases[world.image] = BASE_GIB
     assert world.run(lambda vms: vms.request(session(), {"cpus": 1}))["created"] is True
@@ -133,7 +146,7 @@ def test_the_disk_check_reserves_the_disk_of_the_base(world: World) -> None:
 
 
 def test_can_start_counts_the_disk_of_the_base(world: World) -> None:
-    on_class(world, vm_size.M6, disk_quota_gib=40)
+    on_class(world, vm_size.M6, disk_free_gib=40)
     assert world.run(lambda vms: vms.can_start(1)) is True  # 15 GiB of one core
     assert world.image is not None
     world.known_bases[world.image] = BASE_GIB
@@ -142,8 +155,8 @@ def test_can_start_counts_the_disk_of_the_base(world: World) -> None:
 
 def test_the_disk_check_counts_a_pool_entry_with_the_disk_of_its_base(world: World) -> None:
     """Review 2 of #1304: a pool entry cloned from a 70 GiB base holds 70 GiB, not the 60 GiB of its 4 cores. With one
-    entry and a quota of 135 GiB a 1-core clone of that base (70 GiB) does not fit: 70 + 70 > 135 (60 + 70 would)."""
-    on_class(world, vm_size.M6, disk_quota_gib=135)
+    entry and 135 GiB free a 1-core clone of that base (70 GiB) does not fit: 70 + 70 > 135 (60 + 70 would)."""
+    on_class(world, vm_size.M6, disk_free_gib=135)
     assert world.image is not None
     image = world.image
     world.known_bases[image] = 70
@@ -161,20 +174,17 @@ def test_the_disk_check_counts_a_pool_entry_with_the_disk_of_its_base(world: Wor
     assert world.run(again) is True
 
 
-def test_the_room_of_the_device_counts_a_pool_entry_with_the_disk_of_its_base(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review of #1304 (ADR-1085 D3, no quota): with a 70 GiB base the pool entry holds 70 GiB and a 1-core clone
-    needs 70 GiB; a volume of 40 (reserve) + 70 + 69 GiB leaves 69 GiB, so the clone does not fit - counted with the
-    60 GiB of the pool's cores it would. The report of the slots counts the same disk."""
-    on_class(world, vm_size.M6)
+def test_the_room_of_the_device_counts_a_pool_entry_with_the_disk_of_its_base(world: World) -> None:
+    """Review of #1304, measured (#1855): with a 70 GiB base the pool entry may take 70 GiB and a 1-core clone needs
+    70 GiB (charged with the base's real size, not its 15 GiB); 70 + 69 GiB free leave 69 GiB beside the pool entry, so
+    the clone does not fit - counted with the 60 GiB of the pool's cores it would. The report of the slots counts the
+    same disk."""
+    on_class(world, vm_size.M6, disk_free_gib=70 + 69)
     assert world.image is not None
     image = world.image
     world.known_bases[image] = 70
-    monkeypatch.setattr(service, "disk_total_gib", lambda _home: capacity.HOST_DISK_RESERVE_GIB + 70 + 69)
 
     async def body(vms: WorkVms) -> tuple[bool, int, int]:
-        vms.deps.disk_room_gib = service.disk_room_of(vm_size.M6, vms.deps.db, lambda: "/home")
         await records.pool_add(vms.deps.db, Pooled("wp-t-pool", 0, image, 8192, "ready", START))
         fits = await vms.can_start(1)
         return fits, vms.pool_gib, (await vms.slot_state()).disk_used_gib
@@ -214,3 +224,30 @@ def test_the_fake_lima_refuses_to_shrink_as_lima_does(world: World) -> None:
     with pytest.raises(LimaError) as caught:
         lima.clone(world.image, "wp-t-x", sets=['.disk="25GiB"'])
     assert "shrinking the disk (50GiB --> 25GiB) is not supported" in caught.value.detail
+
+
+def test_a_pool_entry_from_before_the_upgrade_is_never_assigned_and_is_replaced(world: World) -> None:
+    """15 GiB per vCPU (2026-12-19), the first refill after an upgrade with the image unchanged: an entry the former
+    runner made records no disk - its clone may hold a disk of another table or base. A request of the pool's cores
+    before the refill never takes it (it is cloned cold with its real disk), the pool pass replaces it, and the new
+    entry is assigned with exactly the disk its clone got; no assigned VM is touched."""
+    on_class(world, vm_size.M6, pool_size=1)
+    assert world.image is not None
+    image = world.image
+    world.bases[image] = world.known_bases[image] = 15
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        await records.pool_add(vms.deps.db, Pooled("wp-t-legacy", 7, image, 8192, "ready", START))
+        first = await vms.request(session(), {"cpus": 4})
+        kept = [entry.lima_name for entry in await records.pool(vms.deps.db)]
+        assert await vms.pool_pass() == 1  # the legacy entry goes, a new one is made
+        [fresh] = await records.pool(vms.deps.db)
+        second = await vms.request(session(CHILD, task_id=TASK_B), {"cpus": 4})
+        return first, kept, fresh, second, await records.get(vms.deps.db, first["workvm_id"])
+
+    first, kept, fresh, second, row = world.run(body)
+    assert kept == ["wp-t-legacy"]  # not taken by the request before the refill
+    assert row is not None
+    assert (first["disk_gib"], row.disk_gib, row.lima_name != "wp-t-legacy") == (60, 60, True)
+    assert fresh.disk_gib == 60
+    assert second["disk_gib"] == 60

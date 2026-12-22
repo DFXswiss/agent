@@ -1,0 +1,14 @@
+{
+  "browser_id": "br-0123456789ac",
+  "operation_id": "019300c2-0000-7000-8000-0000000000c3",
+  "implicit": false,
+  "state": "restarted",
+  "workvm_id": "wvm-0123abce",
+  "reason": "resized",
+  "url": "https://example.com/",
+  "actions": 2,
+  "ready_ms": 2400,
+  "idle_seconds": 600,
+  "opened_at": "2026-12-19T12:00:00.000Z",
+  "closed_at": null
+}

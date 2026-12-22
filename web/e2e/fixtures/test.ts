@@ -78,7 +78,7 @@ interface WorkerFixtures {
   startNetFreeNow: { on: boolean };
 }
 
-/** The choice "Stay signed in: off" of the sign-in page (`core/account/prefs.ts`), set before the app starts. */
+/** The browser's choice "Stay signed in: off" (`core/account/prefs.ts`, no switch on the page), set before the app starts. */
 const STAY_OFF = `try { localStorage.setItem('agent-platform.stay-signed-in', 'off'); } catch {}`;
 
 /** "Stay signed in" off in a context a spec opens itself (`browser.newContext`), as the fixtures do for theirs. */

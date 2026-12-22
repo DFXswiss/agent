@@ -2,6 +2,7 @@
 // its frame at once, never an empty page; when its chunk cannot be fetched (the link to the hub is down at that moment)
 // the shell stays and the screen area says the page could not be loaded, with a reload.
 import { expect, test } from './fixtures/test.ts';
+import { recoverAfterFailedSignIn } from './helpers/cancel.ts';
 
 // the lazily loaded screens share one chunk (06-web.md section 12.2)
 const CHUNK = /\/assets\/screens-[\w-]+\.js$/;
@@ -16,8 +17,7 @@ test('the first switch to a lazily loaded screen shows its frame at once, then t
     await route.continue();
   });
   await page.goto('/login');
-  await expect(page.getByTestId('login.submit')).toBeEnabled();
-  await page.getByTestId('login.recover').click();
+  await recoverAfterFailedSignIn(page);
   await expect(page.getByTestId('screen.loading')).toBeVisible();
   await expect(page.getByTestId('shell.header')).toBeVisible();
   release();
@@ -29,8 +29,7 @@ test('the first switch to a lazily loaded screen shows its frame at once, then t
 test('a screen whose chunk cannot be fetched says so inside the shell, with a reload', async ({ page }) => {
   await page.route(CHUNK, (route) => route.abort('connectionreset'));
   await page.goto('/login');
-  await expect(page.getByTestId('login.submit')).toBeEnabled();
-  await page.getByTestId('login.recover').click();
+  await recoverAfterFailedSignIn(page);
   await expect(page.getByTestId('screen.unavailable')).toBeVisible();
   await expect(page.getByTestId('error.reload')).toBeVisible();
   await expect(page.getByTestId('shell.header')).toBeVisible();

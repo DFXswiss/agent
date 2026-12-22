@@ -26,7 +26,8 @@ The decision text for this ADR, one sentence per line:
 - The gate's script is pinned by its SHA-256 (`tests/platform/test_ci_start_rule.py`) and starts nothing without the comment.
 - The hub's only GitHub write credential is its merge executor's writer on DFX Agent's one App, which writes only merges (ADR-1660; D-1 of ADR-1316 is open for any other write), and the only device orders with a write account are auto-merge's start of the gate and its Ready, which E-88 does not let grow.
 - The light workflows themselves start on `workflow_dispatch` with the input `head` and fail in their first step when it is not the branch's tip.
-- A session already starts workflows of its own pull request's branch through the operation `github.workflow_dispatch` (ADR-1259): only pairs of the allowlist in its contract, only the head branch of an open pull request of the task in the repository itself (never a fork's branch: check H4c of the hub), only as the default branch holds the workflow file, and held to the checked head.
+- A session already starts workflows of its own pull request's branch through the operation `github.workflow_dispatch` (ADR-1259): only pairs of the allowlist in its contract, only the head branch of an open pull request of the task in the repository itself (never a fork's branch: check H4c of the hub), only for a workflow file the branch did not change, and held to the checked head.
+  That is a file the default branch held as its own state: a workflow the branch itself changed or added is refused, and one develop changed after the branch left it refuses no light check (ADR-1259 amendment of 2026-12-21).
 
 ## Decision
 
@@ -58,11 +59,14 @@ The decision text for this ADR, one sentence per line:
 - The hub cannot stop a session's subagent: a review that the session does not end runs to its end and reviews a head that the fix replaces; its record names that head and counts for nothing on the new one.
 - A Review 1 that passed before the light check went red is not repeated for that head: the fix makes a new head, which gets both reviews again as today.
 
-### 3. What stays as it is
+### 3. The gate after Review 1
 
 - Heavy suites start only after Review 1, by hand (ADR-655, ADR-863).
-- Every task without the mode, and every pull request from a fork, gets its light checks from the gate after Review 1, as ADR-902 says.
-- The gate's pinned script is unchanged; after the Review 1 comment it dispatches the light workflows of the head once more, which replaces a light run of the same head still going in the same concurrency group (a few runner minutes).
+- The gate itself always waits for Review 1 and never dispatches a fork's branch (ADR-902).
+- After Review 1 the gate starts only the missing light workflows (ADR-902, default CI budget).
+  It reuses a dispatch for the same repository, workflow and branch when both the requested and actual commit match the head, even if that run is still going.
+  An incomplete dispatch history fails the gate.
+  On DFXswiss/agent a failed check goes to `fix_checks` and any retry of the same head is manual (ADR-1467 section 2).
 - A pull request that changes a light workflow file has it dispatched by the gate only, after Review 1: the operation refuses a workflow file the branch changed (ADR-1259).
 
 ### 4. Releases and versions

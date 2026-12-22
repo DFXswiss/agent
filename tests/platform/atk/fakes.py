@@ -151,6 +151,10 @@ class FakeHost:
     def runner(self) -> FakeRunner:
         return self.stand_in
 
+    def attempts(self, run: evidence.RunEvidence) -> list[evidence.Attempt]:
+        """The first program's reading, as ``driver.AttackVm.attempts``."""
+        return evidence.attempts(run.exchanges)
+
     async def probe(self, *args: str) -> Any:
         self.probes.append(args)
         answer = self.answers.get(args[0], {})

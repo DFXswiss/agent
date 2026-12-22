@@ -40,6 +40,14 @@
         null,
         null
       ]
+    },
+    {
+      "kind": "test_run",
+      "total": null,
+      "core_seconds": [
+        null,
+        null
+      ]
     }
   ]
 }

@@ -1,0 +1,6 @@
+{
+  "mode": "coordinator",
+  "step": "start",
+  "reason": "read_throttled",
+  "read_message": "API rate limit exceeded"
+}

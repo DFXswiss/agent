@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import os
 import stat
+import subprocess
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -540,3 +541,36 @@ def test_a_slot_without_its_home_has_no_instances(tmp_path: Path) -> None:
     answer = command.sync_runner(1)(["list", "--json"], 1.0)
     assert answer.args == ["sudo", "-n", "-u", "b", shell.WRAPPER, "list", "--json"]  # nothing ran
     assert seen == ["/r/b"]
+
+
+def test_the_allocated_bytes_come_from_the_slot_wrapper_and_unknown_stays_unknown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#1855: the runner learns what a slot's instance directories hold through the wrapper's read-only verb as the
+    slot account; a name it does not report, an older wrapper (`limactl` refuses the word), a timeout, self mode and a
+    slot without its home all stay unknown - never 0."""
+    from agent_runner.workvm.accounts import ALLOCATED_VERB  # noqa: PLC0415 - only this test
+    from agent_runner.workvm.shell import WRAPPER, SlotCommand  # noqa: PLC0415 - only this test
+
+    (tmp_path / "acct").mkdir()
+    command = SlotCommand(("acct",), home_root=str(tmp_path))
+    seen: list[list[str]] = []
+
+    def answered(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "vm-a 4\nvm-b x\nother 9\n", "")
+
+    monkeypatch.setattr(spawner, "run", answered)
+    assert command.allocated(0, ["vm-a", "vm-b"]) == {"vm-a": 4096, "vm-b": None}
+    assert seen == [["sudo", "-n", "-u", "acct", WRAPPER, ALLOCATED_VERB, "vm-a", "vm-b"]]
+    monkeypatch.setattr(spawner, "run", lambda argv, **_o: subprocess.CompletedProcess(argv, 1, "", "unknown flag"))
+    assert command.allocated(0, ["vm-a"]) == {"vm-a": None}
+
+    def slow(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(argv, 1.0)
+
+    monkeypatch.setattr(spawner, "run", slow)
+    assert command.allocated(0, ["vm-a"]) == {"vm-a": None}
+    assert SlotCommand(()).allocated(0, ["vm-a"]) == {"vm-a": None}
+    assert SlotCommand(("gone",), home_root=str(tmp_path)).allocated(0, ["vm-a"]) == {"vm-a": None}
+    assert command.allocated(0, []) == {}

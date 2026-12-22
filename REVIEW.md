@@ -125,7 +125,9 @@ For a change of the web client each of these is a defect:
   section 8 point 6, `C2_ACCEPTED` of `web/e2e/volume/calm.ts`); that is no defect.
 - A list on a landing page shows more than 10 items, or shows 10 of more without the link "Show all {n}" (C3), or a
   landing page does not open with its summary of at most six figures (C14).
-  The open pull request overview `/o/:org/open-pulls` has no exception to C2, C3 or C14: the owner's decision of 2026-12-18 withdrew it ([ADR-1516](docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 4).
+  The open pull request overview `/o/:org/pulls` (the one entry "Pull Requests" since the owner's decision of 2026-12-19, ADR-1516 section 5) has no exception to C2 or C3: the owner's decision of 2026-12-18 withdrew it ([ADR-1516](docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 4).
+  Its one exception to C14 is the owner's order of 2026-12-19: its chart "Open pull requests over time" stands at the very top, and the summary follows it directly (ADR-796 section 10, ADR-1516 section 8); that is no defect.
+  While the feature `pulls_one_page` is on, the owner's order of 2026-12-21 makes `/o/:org/pulls` the one complete page of the pull requests, a page that shows everything with `data-calm-page="full-list"` and its long lists windowed (ADR-796 section 11, ADR-1516 section 9); that is no defect.
 - A full list is not on a sub-page of its own: it has no route below its landing page, no back link, no search or
   sort, does not use the shared `WindowedList`, or loses its state on reload (C4).
 - Filters are not in the pattern: more than three visible controls, hidden filters without the one "More filters"
@@ -137,6 +139,7 @@ For a change of the web client each of these is a defect:
   The same exception holds for the chart "Net free over time" on the start page `/o/:org` while the feature switch `start_net_free` is on, by the owner's order of 2026-12-14 ([ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 1, ADR-796 section 9; the exception is recorded at [KONZEPT E-61](docs/platform/KONZEPT.md#e-61)); that is no defect.
   The same holds, by the owner's order of 2026-12-15, for the device charts on that start page while the feature switch `start_device_capacity` is on ([ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6, ADR-796 section 9).
   These are the chart "Net free over time" of the devices and the two hourly charts of the used device capacity below it, open, and that page may be higher than C2 allows; that is no defect.
+  The same holds, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" open at the top of the open pull request overview (ADR-796 section 10, ADR-1516 section 8); that is no defect.
 - A time for people shows milliseconds outside an opened technical detail, or a list shows only an absolute time, or
   the exact time is reachable by hover only (C7).
 - A raw state, type or action code is visible text (`running`, `pending`, an operation type, an audit action) instead
@@ -269,6 +272,7 @@ A change that gives a runner device of the platform - by its role: the code, ins
 to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)).
 So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file.
 Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; fixes of the functions that devices of an organization have under the recorded exception of ADR-538 §6 until D-538-1 (no extension, E-78);
+that exception no longer covers subscriptions (E-95: only the central executor measures and renews them and, among devices, reads an organization's key);
 and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward.
 
 ## Runner devices are plain, interchangeable VM hosts (E-78)
@@ -312,6 +316,7 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   request, or a default other than 1 core), gives a VM a disk other than 15 GiB per core or hands out more disk than a device of class M6 has, lowers how many VMs the operator's own devices of class M5 hold at once (ADR-1085 D15), treats one kind of VM or a CI run differently in this, offers a VM larger than fits on an M6 Mac mini with
   32 GB of RAM, or lets a customer choose the hardware (E-84 and E-79, [KONZEPT](docs/platform/KONZEPT.md#e-84),
   [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
+  Not a defect either, the owner's amendment of E-84 point 3 of 2026-12-19: while the switch `work_vm_one_core` is on, an ordinary work VM (task, session, subagent and browser VM) has exactly 1 core, and the test VM of one `test.run` and the VM of one CI check keep the sizes of the class table (pull request 1836, its ADR-1836).
   Not a defect: the old size names in stored history and in the translation of an old device setting that ADR-1085
   names.
   Not a defect either, the default of E-84 point 2 (owner decision of 2026-12-15): default = 1 core when no size is
@@ -431,12 +436,28 @@ Each of these is a defect of a change:
 - The change offers a smaller disk image or a binding to the session's device as the fix, or cites ADR-059 decision 11, the ADR-631 addendum of 2026-12-12 or ADR-1452's "required affinity" as a permanent exception.
 - The change closes a gap of ADR-1774 section 5 without the acceptance of its section 6.
 
+## Only the central synchronizer reads GitHub (E-93)
+
+This is a rule of the owner ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93)): the Agent database is the sole authoritative source of GitHub data for the whole platform, and only the central background synchronizer reads GitHub.
+Each of these is a defect of a change:
+
+- The change adds a GitHub read anywhere but the central synchronizer: a direct, delegated, proxy, local, fallback, on-demand or operation-triggered read, also before, during or after a check, a final authorization, an execution, a retry or a verification.
+- The change lets the frontend, the CLI or another client take GitHub data from anything but the Agent API, or lets the Agent API answer from anything but the Agent database.
+- The change answers a missing, stale or inconsistent fact with a read instead of a synchronization blocker in the database.
+- The change lets a decision or an approval rest on anything but the one persisted decision of the pull request with its head, rule version and every blocker, or leaves open pull requests out of the periodic complete reassessment.
+- The change lets anything but a responsible central executor write to GitHub, lets the merge executor send more than the approved merge command for the exact checked head, or lets it confirm success by a read.
+- The change cites an older text (ADR-695 section 3, ADR-1660, ADR-1316 D-7) as a permission for a read, or adds an exception the owner did not decide.
+
+Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.
+
 ## No work below the minimum runner version (E-89)
 
 This is a rule of the owner ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a device whose running runner is below the runner version the hub release expects gets no work from the hub.
 Each of these is a defect of a change:
 
-- The change makes the hub need something of the runner of its own release that an older runner does not carry out (an order, a field, an answer, a hint) without raising `agent_runner.sync.ws.RUNNER_VERSION` and `agent_hub.device.runner_version.MINIMUM` together.
+- The change gives the runner something an older runner does not carry out (an order, a field, an answer, a hint) without raising `agent_runner.sync.ws.RUNNER_VERSION` and recording its reason and kind in `agent_hub.device.runner_version.RAISES`.
+- The change raises `agent_hub.device.runner_version.MINIMUM` for anything but VM operation - running, stopping, sizing or connecting a Lima VM ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)); a business rule the runner would need belongs on the hub instead.
+- The change gives the runner a new order of VM operation that an older runner would carry out wrong (the case of `work_max_cpus`, ADR-1836) without raising `MINIMUM` to that runner version, recorded with the kind `vm` in `RAISES`.
 - The change adds a path that gives a device work (a session, a VM, a child, a move, a handed operation or request) without the candidates of `agent_hub.scheduler.load` or another check of the minimum.
 - The change places work on a device below the minimum as a fallback or last resort, or stops running work there because of the rule.
 - The change keeps the minimum anywhere else - in a setting of a device or an environment, behind a feature switch, or as a second number - or lets the runner decide with it (E-76).

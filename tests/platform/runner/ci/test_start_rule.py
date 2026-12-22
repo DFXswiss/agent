@@ -1,9 +1,9 @@
 """The CI start rule in the CI controller (ADR-889, ADR-902): a draft without the label `ci` starts nothing; the label
 `ci` or a pull request that is no draft queues only the light checks, which start once the head's Review 1 comment
 exists; a heavy check never starts by itself - not after a Review 1
-comment, not on a release rule's head, not when the draft becomes ready - only on a person's manual command
-`/agent-ci run <head sha> [<check> ...]`, for exactly that head; a newer head cancels the checks of the older one at
-once."""
+comment, not on the head of a release rule other than `staging` -> `main`, not when the draft becomes ready - only on a
+person's manual command `/agent-ci run <head sha> [<check> ...]`, for exactly that head, or once per head of the
+release pull request `staging` -> `main` (ADR-1929); a newer head cancels the checks of the older one at once."""
 
 from __future__ import annotations
 
@@ -1416,3 +1416,185 @@ def test_a_seeding_repository_applies_nothing_from_an_incomplete_read_and_keeps_
     assert control.seeding == set()
     assert list(control.handled) == [3]
     assert "suite" not in [name for _number, _sha, name in _started(link)]
+
+
+# --- ADR-1929: the release pull request `staging` -> `main` runs its heavy checks by itself ---------------------------
+
+RELEASES = [{"head": "develop", "base": "staging"}, {"head": "staging", "base": "main"}]
+
+
+def _released(tmp_path: Path, **changes: Any) -> tuple[Controller, Any, Any, list[float], list[str], list[Order]]:
+    """The controller with both release rules of a repository that releases `develop` -> `staging` -> `main`."""
+    repository = {**config_data()["repositories"][0], "releases": RELEASES, **changes}
+    control, link, github, clock, logs, orders = _mixed(tmp_path, repositories=[repository])
+    github.files["staging"] = MIXED
+    return control, link, github, clock, logs, orders
+
+
+def _ids(link: Any, number: int, sha: str) -> dict[str, str]:
+    """The runner's check IDs of the checks started for a head, by check name (the newest start of each)."""
+    return {
+        body["check"]["name"]: f"ck-{index:012x}"
+        for index, body in enumerate(link.ops("check"), start=1)
+        if (body["head"]["number"], body["head"]["sha"]) == (number, sha)
+    }
+
+
+@pytest.mark.parametrize("statuses", ["aggregate", "both"])
+def test_the_staging_to_main_release_head_starts_every_heavy_check_once(tmp_path: Path, statuses: str) -> None:
+    """ADR-1929: the head of the release pull request `staging` -> `main` starts its light check and every heavy check
+    of the base's definition, without a Review 1 comment and without a command, once per head; each heavy check posts
+    its own `agent/<name>` and `agent/ci` counts them all. The release pull request `develop` -> `staging`, a pull
+    request of a feature branch and one from a fork's `staging` into `main` start only the light check."""
+    control, link, github, _clock, logs, _orders = _released(tmp_path, statuses=statuses)
+    link.first = {SHA: False, NEW: False}  # no Review 1 comment exists anywhere
+    github.open = [
+        Pull(9, SHA, "main", head_ref="staging", same_repository=True),
+        Pull(8, NEW, "staging", head_ref="develop", same_repository=True),
+        Pull(7, NEW, "develop"),  # a feature pull request: held, nothing heavy
+        Pull(6, NEW, "main", head_ref="staging", same_repository=False),  # a fork's branch: no release rule
+    ]
+    for _ in range(4):
+        _tick(control)
+    started = sorted(_started(link))
+    assert started == [(8, NEW, "lint"), (9, SHA, "e2e"), (9, SHA, "lint"), (9, SHA, "suite")]
+    assert "ci.release_heavy number=9 sha=" + SHA + " checks=2" in logs
+    assert not any(line.startswith("ci.release_heavy number=8") for line in logs)
+    owners = {body["head"]["number"]: body["owner"] for body in link.ops("check")}
+    assert owners[9] == FIXED.body()
+    ids = _ids(link, 9, SHA)
+    for name in ("lint", "suite", "e2e"):
+        link.finish(ids[name])
+    for _ in range(3):
+        _tick(control)
+    assert sorted(_started(link)) == started  # once per head: nothing starts again
+    assert _statuses(github, "agent/suite")[-1][0] == "success"
+    assert _statuses(github, "agent/e2e")[-1][0] == "success"
+    newest = [(state, text) for sha, ctx, state, text, _url in github.statuses if (sha, ctx) == (SHA, "agent/ci")]
+    assert newest[-1][0] == "success"
+    assert newest[-1][1].endswith("3 of 3 passed")
+    assert control.heads[(REPO, 9)].release_heavy
+    assert not control.heads[(REPO, 8)].release_heavy
+
+
+def test_a_newer_staging_head_ends_the_heavy_checks_of_the_older_and_starts_them_anew(tmp_path: Path) -> None:
+    """ADR-1929 with ADR-889 rule 5: a new head of `staging` (a further release merge) ends the running heavy checks of
+    the older head at once (`superseded`) and starts every heavy check on the new head, once."""
+    control, link, github, _clock, _logs, _orders = _released(tmp_path)
+    github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True)]
+    _tick(control)
+    _tick(control)
+    old = _ids(link, 9, SHA)
+    assert sorted(old) == ["e2e", "lint", "suite"]
+    github.open = [Pull(9, NEW, "main", head_ref="staging", same_repository=True)]
+    for _ in range(3):
+        _tick(control)
+    cancelled = {body["check_id"] for body in link.ops("cancel")}
+    assert {old["suite"], old["e2e"]} <= cancelled
+    assert sorted(name for _number, sha, name in _started(link) if sha == NEW) == ["e2e", "lint", "suite"]
+    assert [name for _number, sha, name in _started(link) if sha == SHA].count("suite") == 1
+    gone = [state for sha, context, state, _text, _url in github.statuses if (sha, context) == (SHA, "agent/suite")]
+    assert gone[-1] == "error"
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_a_restart_never_runs_a_release_heavy_check_that_ended_again(tmp_path: Path) -> None:
+    """ADR-1929: a heavy check the release rule started is no person's command, so a restarted controller restores its
+    end - a `failure` stays a `failure`, a flaky check never comes back `success` - and runs it again only on a person's
+    new command `/agent-ci run <head sha> <check>`."""
+    control, link, github, _clock, logs, orders = _released(tmp_path)
+    github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True)]
+    _tick(control)
+    _tick(control)
+    ids = _ids(link, 9, SHA)
+    link.finish(ids["lint"])
+    link.finish(ids["suite"], "failed")
+    link.finish(ids["e2e"], "cancelled")
+    _tick(control, poll=False)
+    restarted = _restart(control)
+    for _ in range(3):
+        _tick(restarted)
+    heavy = [name for _number, _sha, name in _started(link) if name != "lint"]
+    assert sorted(heavy) == ["e2e", "suite"]  # neither started a second time
+    runs = {run.check.name: run.state for run in restarted.heads[(REPO, 9)].runs}
+    assert (runs["suite"], runs["e2e"]) == ("failed", "cancelled")
+    assert _statuses(github, "agent/suite")[-1][0] == "failure"
+    assert "success" not in [state for state, _text in _statuses(github, "agent/suite")]
+    assert f"ci.release_heavy number=9 sha={SHA} checks=0" in logs
+    orders.append(Order(1, 9, SHA, ("suite",), WALL + 3600 + 1))  # a person runs it again: a new comment
+    _tick(restarted)
+    _tick(restarted)
+    assert [name for _number, _sha, name in _started(link)].count("suite") == 2
+    assert [name for _number, _sha, name in _started(link)].count("e2e") == 1
+
+
+def test_a_draft_release_head_starts_only_what_a_command_names(tmp_path: Path) -> None:
+    """Review 1 of #1929: a draft `staging` -> `main` without the label `ci` starts no heavy check by itself - a command
+    naming `suite` starts `suite` alone, not `e2e` -; leaving draft queues the rest once."""
+    control, link, github, _clock, logs, orders = _released(tmp_path)
+    github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True, draft=True)]
+    _tick(control)
+    assert _started(link) == []
+    orders.append(Order(1, 9, SHA, ("suite",), WALL + 1))
+    for _ in range(3):
+        _tick(control)
+    assert _started(link) == [(9, SHA, "suite")]
+    assert not any(line.startswith("ci.release_heavy") for line in logs)
+    github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True)]
+    for _ in range(3):
+        _tick(control)
+    assert sorted(_started(link)) == [(9, SHA, "e2e"), (9, SHA, "lint"), (9, SHA, "suite")]
+    # Review 2 of #1929: the log line comes once, when the release rule queues the heavy checks after the draft
+    assert [line for line in logs if line.startswith("ci.release_heavy")] == [
+        f"ci.release_heavy number=9 sha={SHA} checks=2"
+    ]
+
+
+def test_a_release_head_that_becomes_a_draft_stops_its_unordered_heavy_checks(tmp_path: Path) -> None:
+    """Review 1 of #1929: the release pull request becomes a draft without the label `ci`: a queued heavy check of the
+    release rule waits, a running one is stopped; a check a person ordered goes on. Leaving draft starts them again
+    under a new key."""
+    control, link, github, _clock, _logs, orders = _released(tmp_path)
+    link.fits = {4: False}  # `e2e` (4 cores) and `lint` stay queued; `suite` (8 cores) starts
+    github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True)]
+    _tick(control)
+    _tick(control)
+    assert _started(link) == [(9, SHA, "suite")]
+    github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True, draft=True)]
+    link.fits = {}
+    for _ in range(2):
+        _tick(control)
+    assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "stopped"}]
+    assert _started(link) == [(9, SHA, "suite")]  # the queued `e2e` waits as well
+    assert _statuses(github, "agent/e2e")[-1] == ("pending", PAUSED)
+    assert _statuses(github, "agent/suite")[-1] == ("pending", PAUSED)
+    github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True)]
+    for _ in range(2):
+        _tick(control)
+    keys = sorted(body["key"].rsplit("/", 1)[1] for body in link.ops("check"))
+    assert keys == ["e2e", "lint", "suite", "suite#1"]
+    assert orders == []
+
+
+def test_the_manual_command_still_names_the_checks_of_a_release_head(tmp_path: Path) -> None:
+    """ADR-1929 leaves the manual start as it is: a command for a staging -> main head whose heavy checks already run
+    starts nothing twice (it marks them ordered), and a command for the develop -> staging head starts its heavy
+    check as before."""
+    control, link, github, _clock, _logs, orders = _released(tmp_path)
+    github.open = [
+        Pull(9, SHA, "main", head_ref="staging", same_repository=True),
+        Pull(8, NEW, "staging", head_ref="develop", same_repository=True),
+    ]
+    _tick(control)
+    _tick(control)
+    orders.extend([Order(1, 9, SHA, (), WALL + 1), Order(2, 8, NEW, ("suite",), WALL + 1)])
+    for _ in range(3):
+        _tick(control)
+    assert sorted(_started(link)) == [
+        (8, NEW, "lint"),
+        (8, NEW, "suite"),
+        (9, SHA, "e2e"),
+        (9, SHA, "lint"),
+        (9, SHA, "suite"),
+    ]
+    assert all(run.ordered for run in control.heads[(REPO, 9)].runs if run.check.heavy)

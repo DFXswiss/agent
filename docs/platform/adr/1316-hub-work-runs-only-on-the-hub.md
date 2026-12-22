@@ -4,6 +4,7 @@ Status: Accepted (2026-12-15; rule E-88 of the owner).
 D-2 to D-6 of section 9 and the new D-7 were decided by the orchestrator on 2026-12-15 (22:15 CET, the recommended option for each) under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone), and the owner may reverse each of them.
 D-1 was decided by the owner on 2026-12-18 for the merge (P6) with a separate GitHub App of the hub; the owner superseded that App on 2026-12-19 (next line), and the hub's merge writer takes its tokens from the hub's shared credential provider of that one App, per repository and operation ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7).
 Amended on 2026-12-19 by the owner's decision on D-1 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the hub writes with the one existing App "DFX Agent" (6080269) through a private key of its own, delivered through the per-device age/YubiKey process, with no further App and no copy of an existing key.
+That holds for the production hub only: by the owner's rule of the same day the hubs of DEV and STG hold no key of the App and no other real DFX credential and have no real access to a DFX repository ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md#production-only)).
 The statements below that D-1 is open, and the exception to E-62 and KM-36 it names, are carried by the single-App work.
 That single-App work is [ADR-1759](1759-one-github-app-for-dfx-agent.md): one shared credential provider on the hub holds that key; section 9 keeps the question as it was asked.
 Amended 2026-12-16 by [ADR-538](538-a-runner-is-only-hardware.md) section 4c (pull request #1396): for image builds D-6 is narrowed - the build VM receives no registry token and no read token; the central executor reads the code and pushes.
@@ -216,6 +217,10 @@ The device's check under the merge lock stays for the device's merges; for the h
 No device publishes them: a device coordinates nothing ([E-88](../KONZEPT.md#e-88); [E-78](../KONZEPT.md#e-78), runner devices get no new functions), so there is no runner step and no device route for it, and a workgroup no person published keeps the device's way (fail-safe).
 With the switch `merge_criteria_hub` on, the hub checks them before its merge and refuses loudly with the rule's reason: no current constraints (`merge_criteria`), a protected base, passed verdicts (the hub cannot count them, so never met), or checks and approvals of exactly the head that its own fresh facts do not show.
 The details are in ADR-1660, amendment of 2026-12-19.
+
+Status of 2026-12-21 (WP-29a, item RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): the device's way has ended.
+No device merges an auto-merge attempt or checks `criteria` under the merge lock any more; the hub hands every attempt to its merge executor, which applies the kept constraints.
+A workgroup no person published waits `constraints_unjudged` instead of keeping the device's way, and is decided again at its next report.
 
 ## Consequences
 

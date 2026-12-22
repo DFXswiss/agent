@@ -584,6 +584,7 @@ class HubFake:
             ("POST", r"/v1/agent/claim", self.r_claim),
             ("GET", r"/v1/agent/me", self.r_agent_me),
             ("GET", r"/v1/me", self.r_me),
+            ("GET", r"/v1/me/approval-passkeys", self.r_approval_passkeys),
             ("PUT", r"/v1/me/settings", self.r_settings),
             ("GET", r"/v1/me/credentials", self.r_credentials),
             ("GET", r"/v1/me/credentials/(?P<kind>[a-z_]+)", self.r_credential_get),
@@ -701,6 +702,14 @@ class HubFake:
 
     def r_agent_me(self, request: Request, body: Any) -> tuple[int, Any]:
         return 200, self._agent_me(self.agents[cast(str, request.agent)])
+
+    approval_keys: dict[str, list[dict[str, str]]] | None = None
+    """The active approval passkeys per user (`agent_hub.auth.approval_passkeys.listing`), none until a test sets
+    them."""
+
+    def r_approval_passkeys(self, request: Request, body: Any) -> tuple[int, Any]:
+        keys = (self.approval_keys or {}).get(cast(str, request.user), [])
+        return 200, {"rp_id": "agent.dfx.swiss", "approval_passkeys": keys}
 
     def r_me(self, request: Request, body: Any) -> tuple[int, Any]:
         user = self.users[cast(str, request.user)]

@@ -50,7 +50,8 @@
               "conflict",
               "ready",
               "merge_request",
-              "ask"
+              "ask",
+              "ci_approve"
             ]
           },
           "mode": {
@@ -133,7 +134,8 @@
               "conflict",
               "ready",
               "merge_request",
-              "ask"
+              "ask",
+              "ci_approve"
             ]
           },
           "additionalProperties": {

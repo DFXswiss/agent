@@ -26,10 +26,57 @@ the device can give one VM: no wait helps). Nothing here reads the database.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Literal
 
 from agent_hub.scheduler.core import Capacity
+from agent_hub.scheduler.diskroom import (
+    CONTAINER_FREE,
+    CONTAINER_GROWTH,
+    HEADROOM_MIB,
+    MEASURED,
+    NONE,
+    VOLUMES,
+    WORK_FREE,
+    WORK_GROWTH,
+    Reserved,
+    binding_room_mib,
+    incomplete,
+    reservations,
+    volume_rooms,
+)
 from agent_hub.vm_size import disk_gib
+
+__all__ = [
+    "BASE",
+    "CONTAINER_FREE",
+    "CONTAINER_GROWTH",
+    "FITS",
+    "HEADROOM_MIB",
+    "KEYS",
+    "LATER",
+    "MAX",
+    "MEASURED",
+    "NEVER",
+    "NONE",
+    "POOL",
+    "RECLAIM",
+    "ROOM",
+    "VOLUMES",
+    "WORK_FREE",
+    "WORK_GROWTH",
+    "YIELD",
+    "Fit",
+    "Reserved",
+    "binding_room_mib",
+    "clone_mib",
+    "incomplete",
+    "judge",
+    "judge_measured",
+    "need_mib",
+    "reservations",
+    "volume_rooms",
+]
 
 ROOM = "workvm_disk_room_mib"
 RECLAIM = "workvm_disk_reclaim_mib"
@@ -47,18 +94,75 @@ LATER: Fit = "later"
 NEVER: Fit = "never"
 
 
+def judge_measured(
+    figures: Mapping[str, int],
+    need: int,
+    *,
+    work: bool,
+    reserved_container_mib: int = 0,
+    reserved_work_mib: int = 0,
+) -> Fit | None:
+    """`FITS` when the need (MiB, at least the clone base) fits every volume it lands on now - a work start with what
+    it takes back by itself (`RECLAIM`: the ready pool entries and the stopped work VMs, which the runner drops first,
+    review 2 of #1855); `YIELD` when it fits every
+    one of them only once the device's ready agent pool VMs give back what they hold in the container (`POOL`, the
+    hub's order of a `grant_yield`): they lie in the container, never on a legacy work volume, so that volume must hold
+    the need without them - a tie of both rooms below the need (10 and 10 GiB, a pool of 15, a need of 15) waits; else
+    `LATER`. `LATER` as well for incomplete figures (`incomplete`: a missing growth is never read as 0). None for a
+    device that reports none of the measured figures (`judge` then decides as before). Never `NEVER` from these figures
+    alone: what ends on a device frees its disk, so only `MAX` can say that a size never fits."""
+    if any(key in figures for key in MEASURED) and (CONTAINER_FREE not in figures or incomplete(figures)):
+        return LATER
+    rooms = volume_rooms(
+        figures, work=work, reserved_container_mib=reserved_container_mib, reserved_work_mib=reserved_work_mib
+    )
+    if rooms is None:
+        return None
+    if (
+        work
+    ):  # what the start takes back by itself - a ready pool entry, a stopped work VM - lies on every volume it uses
+        reclaim = figures.get(RECLAIM, 0)
+        rooms = {volume: room + reclaim for volume, room in rooms.items()}
+    if work:  # the work image's clone base never binds a session VM
+        need = max(need, figures.get(BASE, 0))
+    if all(need <= room for room in rooms.values()):
+        return FITS
+    after_yield = {**rooms, "container": rooms["container"] + figures.get(POOL, 0)}
+    if all(need <= room for room in after_yield.values()):
+        return YIELD
+    return LATER
+
+
 def need_mib(cpus: int, vm_class: str) -> int:
     """The disk of a work VM of `cpus` cores of the class in MiB."""
     return disk_gib(cpus, vm_class) * 1024
 
 
-def judge(capacity: Capacity, need: int) -> Fit:
-    """Whether a device with `capacity` holds the disk `need` (MiB) of one work VM (module docstring)."""
+def clone_mib(capacity: Capacity, need: int) -> int:
+    """The disk in MiB a work VM of the class disk `need` takes on a device with `capacity`: a clone never has less
+    disk than the work image's clone base (`BASE`; Lima does not shrink a disk, the runner's `_clone_gib`), so it is
+    the larger of both. `judge` admits it and a grant reserves it (`starts.dispatch`, `hub.work_start.disk_mib`), so
+    the disk a grant holds before the next measurement is the disk it was admitted on (release review of #1895)."""
+    return max(need, capacity.optional.get(BASE, 0))
+
+
+def judge(capacity: Capacity, need: int, *, reserved: Reserved = NONE) -> Fit:
+    """Whether a device with `capacity` holds the disk `need` (MiB) of one work VM (module docstring); a device that
+    reports the measured figures is judged by them (`judge_measured`, DISK-MEASURED.md), less `reserved`: what the hub
+    granted on it since they were measured (`reservations`; a session VM's disk in the container alone)."""
     figures = capacity.optional
-    # a clone never has less disk than its base (Lima does not shrink a disk): the runner reserves the larger
-    need = max(need, figures.get(BASE, 0))
+    need = clone_mib(capacity, need)
     if MAX in figures and need > figures[MAX]:
         return NEVER
+    measured = judge_measured(
+        figures,
+        need,
+        work=True,
+        reserved_container_mib=reserved.container_mib,
+        reserved_work_mib=reserved.work_mib,
+    )
+    if measured is not None:
+        return measured
     if ROOM not in figures:
         return FITS
     room = figures[ROOM] + figures.get(RECLAIM, 0)

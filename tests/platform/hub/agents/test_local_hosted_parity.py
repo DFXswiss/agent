@@ -45,6 +45,8 @@ GAPS: dict[tuple[str, str], str] = {
     ("POST", "/v1/me/approval-passkeys/register/begin"): G1,
     ("POST", "/v1/me/approval-passkeys/register/finish"): G1,
     ("DELETE", "/v1/me/approval-passkeys/{credential_id}"): G1,
+    ("POST", "/v1/workgroups/{wg}/deploy-targets"): G1,
+    ("POST", "/v1/deploy-targets/{id}/signatures"): G1,
     ("PUT", "/v1/me/bundles/{slot}"): G1,
     ("POST", "/v1/me/credentials/rotate"): G1,
     ("PUT", "/v1/vault/items/{id}/confirmations/{operation}"): G1,
@@ -124,8 +126,16 @@ ORIGIN_PREDICATE = re.compile(
 column on different lines escapes it, and the review finds that."""
 ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "agents/scope.py": (5, "the definitions of the predicates"),
-    "agents/hosted.py": (1, "the hosted orchestrator's own record (ADR-763), no admission of an action"),
-    "agents/orchestrator.py": (11, "out of scope: pairing and handing over a session's agent (ADR-1750 section 2)"),
+    "agents/hosted.py": (
+        2,
+        "the hosted orchestrator's own record (ADR-763) and whether its session serves its tools (`connected`, the"
+        " delivery of a monitor notice, ADR-940 section 7), no admission of an action",
+    ),
+    "agents/orchestrator.py": (
+        15,
+        "out of scope: pairing, handing over and taking over a session's agent (ADR-1750 section 2; the takeover by the"
+        " next main session of the task, ADR-940 section 7)",
+    ),
     "agents/store.py": (1, "out of scope: the claim of a pairing (ADR-1750 section 2)"),
     "capacity/marks.py": (1, "a session's capacity mark, no admission of an action of the user"),
     "monitorops/notices.py": (1, "the delivery of a monitor notice to the hosted orchestrator's chat, no admission"),
@@ -139,6 +149,16 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "automerge/routes.py": (3, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "autofix/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "merging/routes.py": (7, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "mergepolicy/routes.py": (
+        1,
+        "a session rule (E-72): a session never publishes the merge constraints (ADR-1316 D-7); the hosted "
+        "orchestrator is its user, like a local agent",
+    ),
+    "release/routes.py": (
+        1,
+        "a session rule (E-72): a session never approves a release (ADR-1821); the gate refuses every agent alike "
+        "(`agents.scope.EXCEPTIONS`)",
+    ),
 }
 """Every file of `src/agent_hub` that branches on the connection origin, with its number of such calls and the reason
 the branch is no parity defect. A session rule tells an agent acting as a session (an orchestrator made from a

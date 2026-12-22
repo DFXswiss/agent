@@ -11,14 +11,21 @@
 | `POST /v1/orgs/{org}/pulls/ignores` | `org:member`: audit `pull_ignore.add` |
 | `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` | `org:member`, the caller's own row: audit `pull_ignore.remove` |
 | `GET /v1/orgs/{org}/pulls/open-counts` | `org:member`: read resource `org.pull_open_counts` (ADR-1516) |
+| `GET /v1/orgs/{org}/pulls/open-list` | `org:member`: read resource `org.pull_open_list` (ADR-1516 section 5) |
+| `GET /v1/orgs/{org}/pulls/open-history` | `org:member`: read resource `org.pull_open_history` (`pulls.history`) |
 | `GET /v1/orgs/{org}/pull-overview` | `org:member`: read resource `org.pull_overview` (ADR-1516) |
 | `PUT /v1/orgs/{org}/pull-overview` | `org:admin`: audit `org.pull_overview` (ADR-1516) |
 
 The open pull request overview of ADR-1516 (`agent_hub.pulls.overview`): `open-counts` answers, per repository of the
 organization's setting in its order, the pull requests GitHub lists as open, or null where no current read of that
-organization holds them. The `PUT` of the setting writes the reader's list of the core organization in the same
-transaction (`agent_hub.pulls.sync.sync_in`) and sends the frame `pulls` after the commit, so the page and the reader
-follow the setting without a deploy.
+organization holds them; `open-list` answers one page of exactly those pull requests of one repository of the setting
+(`repo`, `owner/name` in any case; `after`, the number of the last row of the page before). The `PUT` of the setting
+sends the frame `pulls` after the commit, and the job
+`pulls.sync_overview` writes the reader's list of the core organization within a second
+(`agent_hub.pulls.sync.sync_overview`), so the page and the reader follow the setting without a deploy and the save
+waits for no lock of that list (ADR-1191 V51). A repository the save removes is out of the authorized scope and the
+reader's reads at the save's commit (`agent_hub.github_access.IN_EFFECT`); the answer of both routes says in
+`list_pending` whether the list still lags the setting (null for an organization whose setting feeds no list).
 
 A member of any organization reads that organization's rows; only the organization of `AGENT_HUB_CORE_REPOS_ORG` has
 any (the job `pulls.sync_repos`), every other one answers empty. A malformed query value is `400 request_invalid` with
@@ -52,7 +59,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
-from agent_hub.pulls import frames, ignores, overview, read, sync
+from agent_hub.pulls import frames, history, ignores, overview, read, sync
 from agent_hub.pulls.metrics import READ_SECONDS
 from agent_hub.workgroups.routes import path_id
 
@@ -285,21 +292,87 @@ class OverviewRequest(Closed):
 @router.get(
     "/v1/orgs/{org}/pulls/open-counts", auth="browser", right="org:member", read_resource="org.pull_open_counts"
 )
-async def get_open_counts(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
-    now = context.clock()
+async def get_open_counts(
+    context: Context, principal: CurrentPrincipal, org: str, *, person: str | None = None
+) -> dict[str, Any]:
+    now, wanted = context.clock(), _id("person", person)
+
+    def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
+        return overview.counts(connection, org_id, now, _person(connection, org_id, user, wanted))
+
+    return await _read(context, principal, org, "open_counts", work)
+
+
+def _person(connection: Any, org_id: UUID, user: UUID, wanted: UUID | None) -> overview.Person | None:
+    """The filter by responsible person of the overview's reads (`overview.Person`), with the workgroups the caller
+    reads; None without `person`."""
+    if wanted is None:
+        return None
+    wgs = overview.readable(connection, org_id, user)
+    return overview.Person(overview.candidates(connection, org_id, wanted, wgs))
+
+
+@router.get("/v1/orgs/{org}/pulls/open-list", auth="browser", right="org:member", read_resource="org.pull_open_list")
+async def get_open_list(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    repo: str | None = None,
+    after: str | None = None,
+    person: str | None = None,
+) -> dict[str, Any]:
+    if repo is None or REPO_RE.fullmatch(repo) is None:
+        raise _invalid("repo")
+    if after is not None and (NUMBER_RE.fullmatch(after) is None or int(after) > NUMBER_MAX):
+        raise _invalid("after")
+    now, name, page_after = context.clock(), repo.lower(), None if after is None else int(after)
+    wanted = _id("person", person)
+
+    def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
+        found = _person(connection, org_id, user, wanted)
+        return overview.open_list(connection, org_id, user, name, after=page_after, now=now, person=found)
+
+    return await _read(context, principal, org, "open_list", work)
+
+
+@router.get(
+    "/v1/orgs/{org}/pulls/open-history", auth="browser", right="org:member", read_resource="org.pull_open_history"
+)
+async def get_open_history(
+    context: Context, principal: CurrentPrincipal, org: str, *, days: str | None = None, person: str | None = None
+) -> dict[str, Any]:
+    window = history.check_days(days)
+    if window is None:
+        raise _invalid("days")
+    # `mine` is the caller, as the responsible-person filter of the page writes it into the address
+    mine = person == history.MINE
+    now, who = context.clock(), None if mine else _id("person", person)
     return await _read(
         context,
         principal,
         org,
-        "open_counts",
-        lambda connection, org_id, _user: overview.counts(connection, org_id, now),
+        "open_history",
+        lambda connection, org_id, user: history.history(
+            connection, org_id, user, days=window, person=user if mine else who, now=now
+        ),
     )
+
+
+def _overview(connection: Any, config: Any, org_id: UUID) -> dict[str, Any]:
+    """The answer of `GET` and `PUT /v1/orgs/{org}/pull-overview`: the setting and the state of the reader's list
+    (`list_pending`, `agent_hub.pulls.sync.pending`)."""
+    return {**overview.answer(connection, org_id), "list_pending": sync.pending(connection, config, org_id)}
 
 
 @router.get("/v1/orgs/{org}/pull-overview", auth="browser", right="org:member", read_resource="org.pull_overview")
 async def get_overview(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
     return await _read(
-        context, principal, org, "overview", lambda connection, org_id, _user: overview.answer(connection, org_id)
+        context,
+        principal,
+        org,
+        "overview",
+        lambda connection, org_id, _user: _overview(connection, context.config, org_id),
     )
 
 
@@ -313,9 +386,7 @@ async def put_overview(
         with transaction(context.pool) as connection:
             rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
             changed = overview.put(connection, org_id, user, body.repos, now=now)
-            if changed:
-                sync.sync_in(connection, context.config, org_id, now)
-            return overview.answer(connection, org_id), changed
+            return _overview(connection, context.config, org_id), changed
 
     answer, changed = await asyncio.to_thread(run)
     if changed:
