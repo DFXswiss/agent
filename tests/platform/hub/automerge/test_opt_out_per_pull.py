@@ -1,4 +1,4 @@
-"""U-HUB-automerge (ADR-695 section 10, amendment of 2026-12-22; ADR-1660 section 4): an auto-merge `off` holds for the
+"""U-HUB-automerge (ADR-695 section 1, amendment of 2026-12-22; ADR-1660 section 4): an auto-merge `off` holds for the
 pull request - across every link of every session and task the hub keeps for it, also a link a later session creates -,
 the strictest setting wins, the link's answer shows that effective setting, and the merge executor checks it again right
 before its write (`store.PULL_OFF`, `merging.requests.PULL_OFF`, `executor._authority`).
