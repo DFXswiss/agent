@@ -85,8 +85,8 @@ names `review2_models`, the hub's Review 2 model of each base, which a runner of
 ADR-1417 addendum of 2026-12-21: the device state names the turn rules of a mode in `task_modes` and the hub answers
 the state of a core pull request, which a runner of version 7 ignores and reads from GitHub; 9 since the ADR-1882
 amendment of 2026-12-21: the hub orders a session of the second program on the organization's subscription (`shared`
-with the record's ID) and sends a `program.login` naming the organization (`owner`), which a runner of version 8
-refuses with `order_invalid`). The hub gives a
+with the record's ID) and sends a `program.login` naming the organization (`owner`); a runner of version 8 refuses
+the order `shared` with `order_invalid` and ends such a `program.login` with `upstream_error`). The hub gives a
 device whose running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, never above
 this, and raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew
 7) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
