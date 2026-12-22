@@ -337,6 +337,7 @@
   "hub/backup/test_restore.py": 302.3,
   "hub/backup/test_roundtrip.py": 21.5,
   "hub/backup/test_split.py": 230.8,
+  "hub/backup/test_subscription_transfer.py": 7.0,
   "hub/backup/test_uuid_arrays.py": 4.8,
   "hub/billing/test_bookings.py": 17.8,
   "hub/billing/test_cli.py": 9.5,
