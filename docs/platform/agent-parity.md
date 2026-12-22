@@ -1336,7 +1336,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task import --wg --topic --file --apply --key --repo-owner --create-labels --ignore-column --map`
   - State: done
 - Action: task-query
-  - Screen: – (agent only until the web client's query field of work package WM-11: find tasks with a query of the query language - the hub part as the filter `query` of the task list and the counters with `tz`, the rest evaluated over the rows; saved filters, sealed `filter.profile`; behind the feature `work_management`; ADR-906 §6)
+  - Screen: screens/tasks (`/o/:org/tasks`, the query field under the filter card since WM-11a: the hub part as the filter `query` of the task list and the counters with `tz`, the rest over the loaded rows; saved filters, sealed `filter.profile`; behind the feature `work_management`; ADR-906 §6; the header search follows with WM-11b)
   - Command: `task search --org --wg --query --filter --tz --state --group-by`, `task filter save --org --name --query --filter --shared`, `task filter list --org`, `task filter rename --org --filter --name`, `task filter share --org --filter --private`, `task filter delete --org --filter`
   - State: done
 - Action: milestones-overview

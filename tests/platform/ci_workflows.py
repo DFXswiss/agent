@@ -342,7 +342,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "platform-runner.yml": {**SUITE, "digest": "e447ff13d62041e5"},
     "platform-static.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "828e034239b08d7e"},
     "platform-web-e2e.yml": {**SUITE, "digest": "4dbc44c2d780180d"},
-    "platform-web.yml": {**SUITE, "digest": "b0000bb735628fd5"},
+    "platform-web.yml": {**SUITE, "digest": "9838d89f4edec357"},
     "test.yml": {**SUITE, "digest": "2be02f2d31243a24"},
 }
 

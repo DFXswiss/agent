@@ -78,8 +78,8 @@ and doubles come from the same checkout (`AGENT_RUNNER_SRC` may name another).
 Every Lima instance a run creates carries the run's prefix
 (`AGENT_RUNNER_VM_PREFIX`); delete leftovers of your own prefix only.
 
-Other suites on the runner device: the attack suite `scripts/run-atk.sh --prefix <prefix>` (
-[claude-code-upgrade-gate.md](claude-code-upgrade-gate.md)), the monitoring test stack
+Other suites on the runner device: the attack suite `scripts/run-atk.sh --prefix <prefix>` (only when a person orders it,
+[ADR-008](../adr/008-session-isolation-in-shared-vm.md#amendment-of-2026-12-22)), the monitoring test stack
 ([monitoring-patch-handover.md](monitoring-patch-handover.md)).
 
 ## 4. Web client from the working copy against the production hub

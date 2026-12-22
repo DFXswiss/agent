@@ -64,6 +64,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["agent"],
     },
+    "agent.takeover": {
+        "properties": {
+            "agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "step": [{"type": "string", "enum": ["parked", "taken", "dropped"]}],
+            "from_session": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "session": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["agent", "step"],
+    },
     "agent_profile.delete": {
         "properties": {
             "scope": [{"type": "string", "enum": ["org", "wg"]}],
@@ -2792,6 +2807,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "approvals",
                         "named_checks",
                         "quiet_time",
+                        "executor_unavailable",
+                        "out_of_scope",
+                        "constraints_unjudged",
                         "refused",
                         "outdated",
                         "stopped",
@@ -3031,6 +3049,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
+    "read.device.core_pull": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
@@ -3693,6 +3712,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],
@@ -3820,6 +3840,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],
@@ -3873,6 +3894,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],
@@ -4375,7 +4397,25 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
             "step": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
             "reason": [
-                {"type": "string", "enum": ["read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"]}
+                {
+                    "type": "string",
+                    "enum": [
+                        "read_throttled",
+                        "read_failed",
+                        "not_tied",
+                        "not_core",
+                        "not_read_yet",
+                        "undelivered",
+                        "session_ended",
+                        "checks_pending",
+                        "checks_held",
+                        "light_missing",
+                        "auto_fix",
+                        "conflict_list",
+                        "rerun_pending",
+                        "turn_open",
+                    ],
+                }
             ],
             "read_code": [{"type": "string", "pattern": "^[a-z_]{1,32}$"}],
             "read_status": [{"type": "integer", "minimum": 100, "maximum": 599}],
@@ -4398,6 +4438,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ),
                 }
             ],
+            "job": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "review_1",
+                        "review_2",
+                        "fix_review",
+                        "fix_checks",
+                        "rerun",
+                        "conflict",
+                        "closing",
+                        "ask",
+                    ],
+                }
+            ],
+            "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
         },
         "required": ["mode", "step"],
     },

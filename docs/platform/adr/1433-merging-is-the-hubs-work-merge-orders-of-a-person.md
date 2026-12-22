@@ -68,6 +68,7 @@ What existed before this decision:
 
 - The hub decides every merge and orders it with the organization's merge account (ADR-695 D4); the merge itself still runs where ADR-1316 P6 says: on the watching device until the hub holds a write credential of its own.
 - That credential is decision D-1 of ADR-1316, which the owner took on 2026-12-18 for the merge and settled on 2026-12-19: the one App of DFX Agent through the hub's shared credential provider (ADR-1660 section 7), no separate merge App.
+- Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device carries out the merge any more; the hub's merge executor merges covered pull requests, and while it cannot take a link, the link waits `executor_unavailable`, `out_of_scope` or `constraints_unjudged`.
 
 ## Consequences
 
@@ -75,3 +76,4 @@ What existed before this decision:
 - A finished bug fix or feature of a covered person merges without a person's click, under the same review and check conditions as a test-only change.
 - Sessions lose `github.merge`; a running session that requests it gets `rights_denied`.
 - Until the hub's merge executor runs with that App (ADR-1660 section 7), the merge still depends on the watching device of the task carrying out the hub's order.
+- Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device carries out the merge any more; the hub's merge executor merges covered pull requests, and while it cannot take a link, the link waits `executor_unavailable`, `out_of_scope` or `constraints_unjudged`.
