@@ -1,0 +1,498 @@
+"""U-HUB-stepconfirm (ADR-1750 gap G1, the decision of 2026-12-19): one requirement for both kinds of agent of a user.
+
+End to end through the hub's HTTP app: while the feature `step_confirmation` is on, a local agent and the hosted
+orchestrator of a user with a passkey are both refused a step of the person (`403 confirmation_required`), both
+admitted exactly once after the person confirmed exactly that request with a fresh passkey assertion, and refused
+again on its reuse, for another body, another target, after the expiry and after a decline; another user's
+confirmation never admits; an agent of a session that is no hosted orchestrator keeps the refusal; no agent confirms;
+with the switch off and for an account without a passkey the gate is as before. The step of these tests is the revoke
+of another agent of the user (`DELETE /v1/me/agents/{agent_id}`, a route of `agents.scope.ORCHESTRATOR_EXCEPTIONS`).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import secrets
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from agent_core.signing import b64url_decode, b64url_encode
+from agent_hub import features
+from agent_hub.agents import scope
+from agent_hub.agents.routes import AgentConfirm
+from agent_hub.errors import HubError
+from agent_hub.features import Switches
+from agent_hub.orgs import routes as org_routes
+from agent_hub.stepconfirm import gate
+from agent_hub.vault.routes import VmBody
+from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.auth.authenticator import FakeAuthenticator, FakeCredential, point_of
+from tests.platform.hub.conftest import HubHarness, SignedClient, uuid7
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.merging.support import hosted_client, local_client, session_client
+
+NO_CONTRACT = {"contract": False}
+WITHOUT_STEP = Switches(features.LOCAL, frozenset(features.FEATURES) - {features.STEP_CONFIRMATION})
+"""A hub with every feature on but `step_confirmation`."""
+
+
+class Person:
+    """The user `user_id` with a browser session and a passkey whose assertions the test signs."""
+
+    def __init__(self, hub: HubHarness, user_id: str, browser: SignedClient) -> None:
+        self.hub, self.user_id, self.browser = hub, user_id, browser
+        public = hub.config.public
+        self.authenticator = FakeAuthenticator(public.origin, public.rp_id)
+        key = ec.generate_private_key(ec.SECP256R1())
+        self.credential_id = secrets.token_bytes(16)
+        self.authenticator.credentials[self.credential_id] = FakeCredential(
+            self.credential_id, key, b"", secrets.token_bytes(32)
+        )
+        with hub.pool.connection() as connection:
+            connection.execute(
+                "INSERT INTO hub.passkey (credential_id, user_id, public_key, created_at, last_used_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (self.credential_id, UUID(user_id), point_of(key), hub.clock(), hub.clock()),
+            )
+
+    def assertion(self) -> dict[str, str]:
+        """A fresh assertion over the challenge of `POST /v1/me/recovery/begin`."""
+        started = self.browser.post("/v1/me/recovery/begin", json={})
+        assert started.status_code == 200, started.text
+        body = started.json()
+        signed = self.authenticator.get(self.credential_id, b64url_decode(body["challenge"]) or b"")
+        return {
+            "ceremony_id": body["ceremony_id"],
+            "credential_id": b64url_encode(self.credential_id),
+            "authenticator_data": b64url_encode(signed["authenticator_data"]),
+            "client_data_json": b64url_encode(signed["client_data_json"]),
+            "signature": b64url_encode(signed["signature"]),
+        }
+
+    def confirm(self, confirmation_id: str) -> Any:
+        path = f"/v1/me/step-confirmations/{confirmation_id}/confirm"
+        return self.browser.post(path, json={"assertion": self.assertion()})
+
+
+def person(checkpoints: Checkpoints) -> Person:
+    writer = checkpoints.scene.writer
+    return Person(checkpoints.outbox.hub, writer.id, writer.browser)
+
+
+def victim(hub: HubHarness, user: str) -> str:
+    """The path of the step: revoking another agent of `user`."""
+    return f"/v1/me/agents/{stored_agent(hub, UUID(user)).agent_id}"
+
+
+def required(response: Any) -> str:
+    """The confirmation a `403 confirmation_required` names."""
+    assert response.status_code == 403, response.text
+    body = response.json()
+    assert body["error"] == "confirmation_required", body
+    assert set(body["detail"]) == {"confirmation_id", "expires_at"}
+    return str(body["detail"]["confirmation_id"])
+
+
+def rows(hub: HubHarness, query: str, *params: object) -> list[tuple[Any, ...]]:
+    with hub.pool.connection() as connection:
+        return list(connection.execute(query, params).fetchall())
+
+
+@pytest.mark.parametrize("side", ["local", "hosted"])
+def test_both_sides_are_admitted_once_after_the_persons_confirmation(checkpoints: Checkpoints, side: str) -> None:
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = (local_client if side == "local" else hosted_client)(checkpoints, owner.user_id)
+    path = victim(hub, owner.user_id)
+    first = required(agent.delete(path))
+    assert required(agent.delete(path)) == first  # the identical open request is named again
+    listed = owner.browser.get("/v1/me/step-confirmations").json()["confirmations"]
+    assert [(item["confirmation_id"], item["method"], item["route"], item["target"]) for item in listed] == [
+        (first, "DELETE", "/v1/me/agents/{agent_id}", path)
+    ]
+    assert agent.get("/v1/me/step-confirmations").json()["confirmations"] == listed  # agents read the same list
+    confirmed = owner.confirm(first)
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["outcome"] == "confirmed"
+    assert owner.browser.get("/v1/me/step-confirmations").json()["confirmations"] == []
+    admitted = agent.delete(path)
+    assert admitted.status_code == 200, admitted.text
+    # single use: the repetition is refused again with a new confirmation
+    assert required(agent.delete(path)) != first
+    steps = rows(
+        hub,
+        "SELECT detail->>'step', agent_id IS NOT NULL FROM hub.audit WHERE action = %s AND target_id = %s ORDER BY seq",
+        gate.AUDIT,
+        first,
+    )
+    assert steps == [("requested", True), ("confirmed", False), ("used", True)]
+    assert rows(hub, "SELECT used_at IS NOT NULL, proven_by FROM hub.step_confirmation WHERE id = %s", UUID(first)) == [
+        (True, b64url_encode(owner.credential_id))
+    ]
+
+
+def test_another_body_or_target_is_not_admitted(checkpoints: Checkpoints) -> None:
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = local_client(checkpoints, owner.user_id)
+    path, other = victim(hub, owner.user_id), victim(hub, owner.user_id)
+    ident = required(agent.delete(path))
+    assert owner.confirm(ident).status_code == 200
+    with_body = agent.request("DELETE", path, json={}, extensions=NO_CONTRACT)
+    assert required(with_body) != ident
+    assert required(agent.delete(other)) != ident
+    assert agent.delete(path).status_code == 200  # the confirmed exact request still passes once
+
+
+def test_the_person_sees_the_decisive_fields_of_the_body(checkpoints: Checkpoints) -> None:
+    """What the body decides reaches the person's list before the passkey confirmation: a body that allows and one that
+    refuses are two confirmations with different fields, and text of the body never leaves the hub."""
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = hosted_client(checkpoints, owner.user_id)
+    path = victim(hub, owner.user_id)
+    allow = required(agent.request("DELETE", path, json={"allow": True, "note": "secret"}, extensions=NO_CONTRACT))
+    refuse = required(agent.request("DELETE", path, json={"allow": False}, extensions=NO_CONTRACT))
+    plain = required(agent.delete(path))
+    answer = owner.browser.get("/v1/me/step-confirmations").json()
+    listed = {item["confirmation_id"]: item["fields"] for item in answer["confirmations"]}
+    assert listed == {allow: {"allow": True}, refuse: {"allow": False}, plain: {}}
+    assert "secret" not in str(rows(hub, "SELECT fields FROM hub.step_confirmation WHERE id = %s", UUID(allow)))
+    decided = owner.confirm(allow).json()
+    assert decided["fields"] == {"allow": True}
+
+
+def test_the_decisive_fields_are_the_safe_scalars_of_a_json_object_body() -> None:
+    """Booleans, integers within the safe range, null and UUIDs of the top level, at most `FIELDS_MAX`; text, floats,
+    nested values, odd names and a body that is no JSON object give none."""
+    ident = "0193d5c4-8f00-7000-8000-000000000001"
+    body = (
+        b'{"allow": true, "minutes": 30, "task_id": null, "item": "' + ident.encode() + b'", "text": "x",'
+        b' "rate": 1.5, "nested": {"a": 1}, "Upper": true, "big": 9007199254740992}'
+    )
+    assert gate.decisive(body) == {"allow": True, "minutes": 30, "task_id": None, "item": ident}
+    many = "{" + ", ".join(f'"f{index}": true' for index in range(gate.FIELDS_MAX + 4)) + "}"
+    assert list(gate.decisive(many.encode())) == [f"f{index}" for index in range(gate.FIELDS_MAX)]
+    for other in (b"", b"[true]", b"not json", b"\xff", b"[" * 100_000):
+        assert gate.decisive(other) == {}
+    assert gate.Step.of("PUT", "/v1/x", b"/v1/x", b"", b'{"confirm": false}').fields == {"confirm": False}
+
+
+REPO = Path(__file__).resolve().parents[4]
+CONTRACTS = REPO / "contracts"
+DECISIVE_TYPES = frozenset({"boolean", "integer", "null", "uuid"})
+
+
+def _kinds(spec: object, base: Path) -> set[str]:
+    """The kinds a contract property can take, its `$ref`s resolved: a JSON type, or `uuid` for the UUID text."""
+    if not isinstance(spec, dict):
+        return set()
+    found: set[str] = set()
+    ref = spec.get("$ref")
+    if isinstance(ref, str):
+        file, _, pointer = ref.partition("#")
+        target = (base / file).resolve() if file else base
+        name = pointer.rsplit("/", 1)[-1]
+        if name == "uuid":
+            found.add("uuid")
+        else:
+            document = json.loads(target.read_text(encoding="utf-8")) if target.is_file() else {}
+            found |= _kinds(document.get("$defs", {}).get(name), target.parent)
+    if isinstance(spec.get("type"), str):
+        found.add(spec["type"])
+    for key in ("anyOf", "oneOf"):
+        for item in spec.get(key, []):
+            found |= _kinds(item, base)
+    return found
+
+
+def _step_properties() -> dict[tuple[str, str], tuple[dict[str, set[str]], set[str]]]:
+    """Each step of the person (and the trust entry) with a request contract: its properties' kinds, its required."""
+    index = json.loads((CONTRACTS / "api" / "INDEX.json").read_text(encoding="utf-8"))
+    requests = {(item["method"], item["path"]): item["request"] for item in index["endpoints"]}
+    found = {}
+    for step in [*scope.ORCHESTRATOR_EXCEPTIONS, ("POST", org_routes.LOG_ROUTE)]:
+        request = requests.get(step)
+        if request is None:
+            continue
+        path = CONTRACTS / request
+        schema = json.loads(path.read_text(encoding="utf-8"))
+        kinds = {name: _kinds(spec, path.parent) for name, spec in schema.get("properties", {}).items()}
+        found[step] = (kinds, set(schema.get("required", [])))
+    return found
+
+
+def test_every_default_a_step_fills_in_is_shown_to_the_person() -> None:
+    """For each step of the person (and the trust entry), every optional boolean or integer field of its request
+    contract (also one declared through `$ref`) has its default in `gate.DEFAULTS`, so a field the agent leaves out
+    still reaches the person's list; a new step or a new optional field is red here until it is named."""
+    found: dict[tuple[str, str], set[str]] = {}
+    for step, (kinds, required) in _step_properties().items():
+        optional = {name for name, kind in kinds.items() if name not in required and kind & {"boolean", "integer"}}
+        if optional:
+            found[step] = optional
+    assert found == {step: set(values) for step, values in gate.DEFAULTS.items()}
+    assert dict(gate.DEFAULTS[("PUT", "/v1/vault/items/{id}/vm")]) == {
+        "minutes": VmBody.model_fields["minutes"].default,
+        "confirm": VmBody.model_fields["confirm"].default,
+    }
+    assert dict(gate.DEFAULTS[("POST", "/v1/me/agents")]) == {"gen": AgentConfirm.model_fields["gen"].default}
+    assert dict(gate.DEFAULTS[("POST", org_routes.LOG_ROUTE)]) == {"session_vm_cpus": None}
+
+
+def test_every_field_a_step_can_show_has_words_in_the_web_client() -> None:
+    """Every decisive field a step of the person can show (a top-level property of its request contract that can be a
+    boolean, an integer, null or a UUID) is named in the web client's `FIELD_WORDS` and has words in both catalogs, so
+    the person never reads an internal name; a new field is red here until it has words."""
+    decisive = {
+        name
+        for kinds, _required in _step_properties().values()
+        for name, kind in kinds.items()
+        if kind and kind <= DECISIVE_TYPES
+    }
+    source = (REPO / "web" / "src" / "core" / "account" / "stepConfirmations.ts").read_text(encoding="utf-8")
+    listed = source.split("FIELD_WORDS", 1)[1].split("]);", 1)[0]
+    words = set(re.findall(r"'([a-z_]+)'", listed))
+    assert words == decisive
+    for language in ("en", "de"):
+        catalog = REPO / "web" / "src" / "core" / "i18n" / "catalog" / f"confirmations.{language}.json"
+        keys = json.loads(catalog.read_text(encoding="utf-8"))
+        assert {key.removeprefix("field.") for key in keys if key.startswith("field.")} == decisive, language
+
+
+def test_a_field_the_agent_leaves_out_is_named_with_the_default_the_handler_takes() -> None:
+    route = "/v1/vault/items/{id}/vm"
+    ident = "0193d5c4-8f00-7000-8000-000000000001"
+    sparse = gate.Step.of("PUT", route, b"/v1/vault/items/a/vm", b"", b'{"task_id": "' + ident.encode() + b'"}')
+    assert sparse.fields == {"task_id": ident, "minutes": 480, "confirm": False}
+    full = gate.Step.of("PUT", route, b"/v1/vault/items/a/vm", b"", b'{"task_id": null, "minutes": 5, "confirm": true}')
+    assert full.fields == {"task_id": None, "minutes": 5, "confirm": True}
+    assert gate.Step.of("PUT", route, b"/v1/vault/items/a/vm", b"", b"[]").fields == {}
+    assert gate.decisive(b'{"a": true}', {"b": 1}) == {"a": True, "b": 1}
+
+
+def test_an_expired_confirmation_admits_nothing(checkpoints: Checkpoints) -> None:
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = hosted_client(checkpoints, owner.user_id)
+    path = victim(hub, owner.user_id)
+    open_one = required(agent.delete(path))
+    hub.clock.advance(gate.TTL.total_seconds() + 1)
+    late = owner.confirm(open_one)
+    assert (late.status_code, late.json()["error"]) == (409, "conflict")
+    confirmed = required(agent.delete(path))
+    assert confirmed != open_one
+    assert owner.confirm(confirmed).status_code == 200
+    hub.clock.advance(gate.TTL.total_seconds() + 1)
+    assert required(agent.delete(path)) not in (open_one, confirmed)
+
+
+@pytest.mark.parametrize("decider", ["person", "agent"])
+def test_a_declined_request_is_refused_until_it_expires(checkpoints: Checkpoints, decider: str) -> None:
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = local_client(checkpoints, owner.user_id)
+    path = victim(hub, owner.user_id)
+    ident = required(agent.delete(path))
+    who = owner.browser if decider == "person" else agent
+    declined = who.post(f"/v1/me/step-confirmations/{ident}/decline", json={})
+    assert declined.status_code == 200, declined.text
+    assert declined.json()["outcome"] == "declined"
+    refused = agent.delete(path)
+    assert refused.status_code == 403
+    assert refused.json() == {"error": "forbidden", "detail": {"reason": "confirmation_declined"}}
+    assert owner.confirm(ident).status_code == 409  # a decided one is never confirmed afterwards
+    hub.clock.advance(gate.TTL.total_seconds() + 1)
+    required(agent.delete(path))
+
+
+def test_another_users_confirmation_never_admits(checkpoints: Checkpoints) -> None:
+    owner = person(checkpoints)
+    hub = owner.hub
+    admin = checkpoints.scene.admin
+    stranger = Person(hub, admin.id, admin.browser)
+    agent = local_client(checkpoints, owner.user_id)
+    path = victim(hub, owner.user_id)
+    ident = required(agent.delete(path))
+    foreign = stranger.confirm(ident)
+    assert (foreign.status_code, foreign.json()["error"]) == (404, "not_found")
+    assert stranger.browser.get("/v1/me/step-confirmations").json()["confirmations"] == []
+    # the stranger's own agent's request on the same path, confirmed by the stranger, admits only that agent
+    theirs = local_client(checkpoints, admin.id)
+    own = required(theirs.delete(path))
+    assert stranger.confirm(own).status_code == 200
+    assert required(agent.delete(path)) == ident
+
+
+def test_an_agent_of_a_session_that_is_no_hosted_orchestrator_keeps_the_refusal(checkpoints: Checkpoints) -> None:
+    owner = person(checkpoints)
+    agent = session_client(checkpoints, owner.user_id)
+    refused = agent.delete(victim(owner.hub, owner.user_id))
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    assert rows(owner.hub, "SELECT count(*) FROM hub.step_confirmation") == [(0,)]
+
+
+def test_no_agent_confirms_a_step(checkpoints: Checkpoints) -> None:
+    owner = person(checkpoints)
+    agent = hosted_client(checkpoints, owner.user_id)
+    ident = required(agent.delete(victim(owner.hub, owner.user_id)))
+    for client in (agent, local_client(checkpoints, owner.user_id)):
+        tried = client.post(f"/v1/me/step-confirmations/{ident}/confirm", json={"assertion": owner.assertion()})
+        assert (tried.status_code, tried.json()) == (403, {"error": "forbidden"})
+
+
+def test_an_account_without_a_passkey_keeps_the_gate_as_before(checkpoints: Checkpoints) -> None:
+    hub = checkpoints.outbox.hub
+    user = str(uuid7(hub.clock()))
+    local = stored_agent(hub, UUID(user)).client(hub)
+    assert local.delete(victim(hub, user)).status_code == 200
+    hosted = hosted_client(checkpoints, user)
+    refused = hosted.delete(victim(hub, user))
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    assert rows(hub, "SELECT count(*) FROM hub.step_confirmation") == [(0,)]
+
+
+@pytest.mark.parametrize("switches", [WITHOUT_STEP], ids=["step-confirmation-off"])
+def test_with_the_switch_off_the_gate_is_as_before(checkpoints: Checkpoints) -> None:
+    owner = person(checkpoints)
+    hub = owner.hub
+    assert local_client(checkpoints, owner.user_id).delete(victim(hub, owner.user_id)).status_code == 200
+    hosted = hosted_client(checkpoints, owner.user_id)
+    refused = hosted.delete(victim(hub, owner.user_id))
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    gone = owner.browser.get("/v1/me/step-confirmations", extensions=NO_CONTRACT)
+    assert gone.status_code == 404
+    assert rows(hub, "SELECT count(*) FROM hub.step_confirmation") == [(0,)]
+
+
+TRUST = {"expected_seq": 0, "entries": [{"body": {"type": "trust"}}], "wraps": [], "events": []}
+"""A batch of the org log with the person's confirmation of an organization (`org catch-up --trust`)."""
+
+
+@pytest.mark.parametrize("side", ["local", "hosted"])
+def test_the_trust_of_an_organization_needs_the_persons_confirmation(
+    checkpoints: Checkpoints, side: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`POST /v1/orgs/{org}/log` with a `trust` entry (`agent_hub.orgs.routes.post_log`): refused for both sides until
+    the person confirmed exactly that batch, then admitted to the append once; a batch without one is not gated."""
+    appended: list[object] = []
+
+    def recorded(_context: Any, _org: Any, _appender: Any, body: Any) -> Any:
+        appended.append(body)
+        raise HubError("conflict")
+
+    monkeypatch.setattr(org_routes, "_append", recorded)
+    owner = person(checkpoints)
+    agent = (local_client if side == "local" else hosted_client)(checkpoints, owner.user_id)
+    path = f"/v1/orgs/{checkpoints.scene.org}/log"
+    ident = required(agent.post(path, json=TRUST, extensions=NO_CONTRACT))
+    assert appended == []
+    listed = owner.browser.get("/v1/me/step-confirmations").json()["confirmations"]
+    assert [(item["route"], item["target"]) for item in listed] == [("/v1/orgs/{org}/log", path)]
+    other = dict(TRUST, entries=[{"body": {"type": "wg_rename"}}])
+    agent.post(path, json=other, extensions=NO_CONTRACT)
+    assert len(appended) == 1  # no trust entry: the batch goes on to the append without a confirmation
+    appended.clear()
+    assert owner.confirm(ident).status_code == 200
+    admitted = agent.post(path, json=TRUST, extensions=NO_CONTRACT)
+    assert (admitted.status_code, admitted.json()["error"]) == (409, "conflict")  # the recorded append's answer
+    assert len(appended) == 1
+    assert required(agent.post(path, json=TRUST, extensions=NO_CONTRACT)) != ident
+
+
+@pytest.mark.parametrize("side", ["local", "hosted"])
+def test_org_catch_up_trust_end_to_end(checkpoints: Checkpoints, side: str) -> None:
+    """`org catch-up --trust` end to end (ADR-082 section 9.1, ADR-1750 gap G1): the agent submits the person's signed
+    `trust` entry of a real organization through `POST /v1/orgs/{org}/log`; the hub refuses it with
+    `confirmation_required` and appends nothing, the person confirms exactly that batch with a passkey assertion, the
+    agent's identical batch is then appended to the log once (`log.trust` audited, the confirmation `used`), and a
+    further `trust` needs a confirmation of its own."""
+    scene = checkpoints.scene
+    admin = scene.admin
+    owner = Person(checkpoints.outbox.hub, admin.id, admin.browser)
+    hub = owner.hub
+    with hub.pool.connection() as connection, connection.transaction():  # every runner of the org reads `trust`
+        connection.execute("UPDATE hub.device SET features = array_append(features, 'log.trust')")
+    agent = (local_client if side == "local" else hosted_client)(checkpoints, owner.user_id)
+    draft = scene.draft
+    head = draft.submitted
+    draft.add("trust", admin, subject=admin.id)
+    ident = required(draft.post(admin, client=agent))
+    assert draft.submitted == head
+    trusts = "SELECT count(*) FROM hub.membership_entry WHERE org_id = %s AND type = 'trust'"
+    assert rows(hub, trusts, UUID(draft.id)) == [(0,)]
+    assert owner.confirm(ident).status_code == 200
+    appended = draft.post(admin, client=agent)
+    assert appended.status_code == 200, appended.text
+    assert draft.submitted == head + 1
+    assert rows(hub, trusts, UUID(draft.id)) == [(1,)]
+    trusted = rows(hub, "SELECT agent_id FROM hub.audit WHERE action = 'log.trust' AND actor_id = %s", UUID(admin.id))
+    assert [agent_id is not None for (agent_id,) in trusted] == [True]  # appended once, by the agent for the person
+    steps = rows(
+        hub,
+        "SELECT detail->>'step', detail->>'route' FROM hub.audit WHERE action = %s AND target_id = %s ORDER BY seq",
+        gate.AUDIT,
+        ident,
+    )
+    assert steps == [
+        ("requested", "/v1/orgs/{org}/log"),
+        ("confirmed", "/v1/orgs/{org}/log"),
+        ("used", "/v1/orgs/{org}/log"),
+    ]
+    # a new agent of the same side: the append ends a session orchestrator in an organization that is not private
+    # (`orchestrator.revoke_unfit`), and the scene's organization is a public one
+    again = (local_client if side == "local" else hosted_client)(checkpoints, owner.user_id)
+    draft.add("trust", admin, subject=admin.id)
+    assert required(draft.post(admin, client=again)) != ident
+    draft.drop_pending()
+
+
+def test_the_hosted_orchestrator_needs_no_more_than_a_local_agent(checkpoints: Checkpoints) -> None:
+    """Parity: the same request of both sides needs the same one confirmation, and each its own."""
+    owner = person(checkpoints)
+    hub = owner.hub
+    path = victim(hub, owner.user_id)
+    local, hosted = local_client(checkpoints, owner.user_id), hosted_client(checkpoints, owner.user_id)
+    mine, its = required(local.delete(path)), required(hosted.delete(path))
+    assert mine != its  # bound to the agent: one agent's confirmation never admits the other
+    assert owner.confirm(its).status_code == 200
+    assert required(local.delete(path)) == mine
+    assert hosted.delete(path).status_code == 200
+    created = rows(hub, "SELECT expires_at - created_at FROM hub.step_confirmation WHERE id = %s", UUID(mine))
+    assert created == [(timedelta(minutes=5),)]
+
+
+def test_a_step_is_bound_to_its_query_and_a_target_too_long_is_refused() -> None:
+    """The target a confirmation is bound to is the path with its query; one over `TARGET_BYTES` is refused before a
+    row exists (`400 request_invalid`), so no confirmation is stored for a target the person could not read."""
+    route = "/v1/me/agents/{agent_id}"
+    plain = gate.Step.of("DELETE", route, b"/v1/me/agents/a", b"", b"")
+    queried = gate.Step.of("DELETE", route, b"/v1/me/agents/a", b"all=1", b"")
+    assert (plain.target, queried.target) == ("/v1/me/agents/a", "/v1/me/agents/a?all=1")
+    other_body = gate.Step.of("DELETE", route, b"/x", b"", b"{}")
+    assert plain.request_sha256 == queried.request_sha256 != other_body.request_sha256
+    longest = b"/v1/me/agents/" + b"a" * (gate.TARGET_BYTES - len(b"/v1/me/agents/"))
+    assert gate.Step.of("DELETE", route, longest, b"", b"").target == longest.decode()
+    with pytest.raises(HubError) as refused:
+        gate.Step.of("DELETE", route, longest + b"a", b"", b"")
+    assert refused.value.code == "request_invalid"
+
+
+def test_a_step_binds_the_path_as_the_agent_sent_it() -> None:
+    """The target stays percent-encoded, as the agent sent it and as the contract's `target` names it (printable ASCII
+    without the space); a path with other bytes is refused before a row exists, so the person never confirms a decoded
+    path that differs from the request."""
+    route = "/v1/passkeys/{credential_id}"
+    assert gate.Step.of("DELETE", route, b"/v1/passkeys/a%20b", b"", b"").target == "/v1/passkeys/a%20b"
+    for raw in (b"/v1/passkeys/a b", "/v1/passkeys/é".encode(), b"/v1/passkeys/a\x7f"):
+        with pytest.raises(HubError) as refused:
+            gate.Step.of("DELETE", route, raw, b"", b"")
+        assert refused.value.code == "request_invalid"
+    assert gate.raw_path({"raw_path": b"/v1/passkeys/a%20b?x=1", "path": "/v1/passkeys/a b"}) == b"/v1/passkeys/a%20b"
+    assert gate.raw_path({"path": "/v1/passkeys/a"}) == b"/v1/passkeys/a"

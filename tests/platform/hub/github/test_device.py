@@ -162,8 +162,11 @@ def test_a_connect_for_an_organization_is_an_admins_request(studio: Studio) -> N
     envelope = studio.desk.request(reader, device)
     refused = reader.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
     assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
-    login = studio.desk.request(admin, device, "claude.login")
-    refused = admin.browser.post("/v1/device-requests", json={"envelope": login, "org_id": studio.org})
+    # an admin names an organization only for the kinds of an organization's identity or subscription
+    # (`agent_hub.requests.store.ORG_REQUEST_KINDS`; `claude.login` and `mailbox.check` too while the switch
+    # `org_subscriptions` of ADR-1892 is on, as in the tests): never for any other kind
+    check = studio.desk.request(admin, device, "credential.check")
+    refused = admin.browser.post("/v1/device-requests", json={"envelope": check, "org_id": studio.org})
     assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
     # a repeat must name the same organization
     envelope = studio.desk.request(admin, device)

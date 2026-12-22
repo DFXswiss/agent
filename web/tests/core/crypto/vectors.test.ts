@@ -20,6 +20,7 @@ import {
   VECTOR_FILES,
 } from './vector-suite';
 import { LOG_CONSUMED } from '../log/vector-suite';
+import { DEPLOY_CONSUMED } from '../deploy/vector-suite';
 
 const VECTOR_DIR = join(WEB_DIR, '..', 'contracts', 'vectors');
 // The membership-log and platform-log vectors (CRY-02) are consumed by src/core/log (tests/core/log/vector-suite.ts).
@@ -35,14 +36,14 @@ describe('contracts/vectors', () => {
     expect(Object.keys(VECTOR_FILES).sort()).toEqual(onDisk);
   });
 
-  it('consumes every vector file (crypto core and log core)', () => {
+  it('consumes every vector file (crypto core, log core and deploy mailbox)', () => {
     const foreign = Object.keys(NOT_BROWSER);
-    expect(
-      onDisk.filter((name) => !CONSUMED.includes(name) && !LOG_CONSUMED.includes(name) && !foreign.includes(name)),
-    ).toEqual([]);
+    // the deploy mailbox of ADR-849 is consumed by src/core/deploy (tests/core/deploy/vector-suite.ts)
+    const consumed = [...CONSUMED, ...LOG_CONSUMED, ...DEPLOY_CONSUMED];
+    expect(onDisk.filter((name) => !consumed.includes(name) && !foreign.includes(name))).toEqual([]);
     // a format without a browser party exists and is not consumed here as well (a stale entry fails)
-    expect(foreign.filter((name) => !onDisk.includes(name) || CONSUMED.includes(name))).toEqual([]);
-    expect([...CONSUMED, ...LOG_CONSUMED].filter((name) => !onDisk.includes(name))).toEqual([]);
+    expect(foreign.filter((name) => !onDisk.includes(name) || consumed.includes(name))).toEqual([]);
+    expect(consumed.filter((name) => !onDisk.includes(name))).toEqual([]);
     expect(CONSUMED.filter((name) => LOG_AREA.test(name))).toEqual([]);
     expect(LOG_CONSUMED.filter((name) => !LOG_AREA.test(name))).toEqual([]);
   });
