@@ -1,0 +1,142 @@
+"""The runner version counts one file per raise (KONZEPT E-89, ADR-1299 amendment of 2026-12-22, ADR-1932).
+
+The released raises 2 to 11 are frozen in `agent_hub.device.runner_version.RAISES` with their numbers; every later
+raise is one file of `runner_raises/`, shipped by the hub and, byte for byte, by the runner. The runner version of a
+release is the frozen version plus the number of files, on both sides. What fails here:
+
+- a frozen raise that changed, or a gap in the frozen numbers;
+- a raise file out of form (name, keys, kind, reason), or one the two packages do not ship alike;
+- a runner version of the runner and of the hub's count that differ, or that are not the frozen version plus the files;
+- a `MINIMUM` above the runner version or outside the frozen raises, and `REVIEW2_MODELS_RUNNER` outside them;
+- a package that does not ship its raise files.
+
+That a raise file is never removed or renamed against develop is `tests/platform/test_runner_raises_history.py`, which
+needs the history of `origin/develop`.
+"""
+
+from __future__ import annotations
+
+import json
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from agent_hub.automerge.rules import policy
+from agent_hub.device import runner_version
+from agent_runner.sync import ws as runner_ws
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+HUB_DIR = REPO_ROOT / "src" / "agent_hub" / runner_version.RAISES_DIR
+RUNNER_DIR = REPO_ROOT / "src" / "agent_runner" / runner_ws.RAISES_DIR
+FROZEN = (
+    (2, "ADR-1316", runner_version.RULE),
+    (3, "ADR-1417", runner_version.RULE),
+    (4, "ADR-1517", runner_version.RULE),
+    (5, "ADR-1490", runner_version.RULE),
+    (6, "ADR-1836", runner_version.VM),
+    (7, "ADR-1882", runner_version.RULE),
+    (8, "ADR-1417", runner_version.RULE),
+    (9, "ADR-1892", runner_version.RULE),
+    (10, "ADR-1316", runner_version.RULE),
+    (11, "ADR-2054", runner_version.RULE),
+)
+"""The released raises as they were frozen on 2026-12-22: a freeze of a later raise file appends here, nothing else
+changes."""
+RULE_FILE = {"kind": "rule", "reason": "a runner of the previous version drops a new notice"}
+
+
+def write(directory: Path, name: str, data: object = RULE_FILE) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / name
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def test_the_frozen_raises_are_pinned_and_gapless() -> None:
+    assert [(number, found.adr, found.kind) for number, found in sorted(runner_version.RAISES.items())] == list(FROZEN)
+    assert sorted(runner_version.RAISES) == list(range(2, runner_version.FROZEN_VERSION + 1))
+    assert runner_version.FROZEN_VERSION == runner_ws.FROZEN_VERSION == FROZEN[-1][0]
+    assert all(found.reason.strip() for found in runner_version.RAISES.values())
+
+
+def test_the_runner_and_the_hub_ship_the_same_raise_files() -> None:
+    """A byte copy, as `vm_packages.json`: the hub image ships no runner module, so each package carries its own."""
+    hub, runner = runner_version.raise_files(HUB_DIR), runner_ws.raise_files(RUNNER_DIR)
+    assert hub == runner
+    for name in hub:
+        assert (HUB_DIR / name).read_bytes() == (RUNNER_DIR / name).read_bytes(), name
+    assert (HUB_DIR / "README.md").read_bytes() == (RUNNER_DIR / "README.md").read_bytes()
+    assert runner_version.raise_files() == hub  # the package data the hub reads at import is this directory
+    assert runner_ws.raise_files() == runner
+
+
+def test_every_raise_file_is_in_form() -> None:
+    for name in runner_version.raise_files(HUB_DIR):
+        found = runner_version.read_raise(HUB_DIR / name)
+        assert found.kind in (runner_version.VM, runner_version.RULE), name
+        assert found.adr == name.removesuffix(".json")
+
+
+def test_the_runner_version_is_the_frozen_version_plus_the_files_on_both_sides() -> None:
+    files = runner_ws.raise_files(RUNNER_DIR)
+    assert runner_ws.FROZEN_VERSION + len(files) == runner_ws.RUNNER_VERSION
+    assert runner_version.version_of(runner_version.raise_files(HUB_DIR)) == runner_version.RELEASE_VERSION
+    assert runner_version.RELEASE_VERSION == runner_ws.RUNNER_VERSION
+
+
+def test_the_minimum_and_the_review2_version_point_into_the_frozen_raises() -> None:
+    assert runner_version.MINIMUM <= runner_ws.RUNNER_VERSION
+    assert runner_version.MINIMUM in runner_version.RAISES
+    assert runner_version.RAISES[runner_version.MINIMUM].kind == runner_version.VM
+    assert policy.REVIEW2_MODELS_RUNNER in runner_version.RAISES
+
+
+def test_two_raise_files_count_the_same_in_either_order(tmp_path: Path) -> None:
+    """Two pull requests that each add a file: whichever merges first, the release counts both."""
+    first, second = tmp_path / "first", tmp_path / "second"
+    write(first, "ADR-1965.json")
+    write(first, "PR-2059.json")
+    write(second, "PR-2059.json")
+    write(second, "ADR-1965.json")
+    (first / "README.md").write_text("not a raise", encoding="utf-8")
+    for read in (runner_version.raise_files, runner_ws.raise_files):
+        assert read(first) == read(second) == ["ADR-1965.json", "PR-2059.json"]
+    assert runner_version.version_of(runner_version.raise_files(first)) == runner_version.FROZEN_VERSION + 2
+    assert runner_version.version_of(runner_ws.raise_files(second)) == runner_ws.FROZEN_VERSION + 2
+
+
+def test_a_missing_directory_holds_no_raise(tmp_path: Path) -> None:
+    assert runner_version.raise_files(tmp_path / "absent") == []
+    assert runner_ws.raise_files(tmp_path / "absent") == []
+    assert runner_version.version_of([]) == runner_version.FROZEN_VERSION
+
+
+def test_a_raise_file_is_read_with_its_kind_and_reason(tmp_path: Path) -> None:
+    found = runner_version.read_raise(write(tmp_path, "PR-2096.json", {"kind": "vm", "reason": "a new VM order"}))
+    assert found == runner_version.Raise("PR-2096", runner_version.VM, "a new VM order")
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "message"),
+    [
+        ("adr-1965.json", RULE_FILE, "not ADR-<n>.json or PR-<n>.json"),
+        ("ADR-0965.json", RULE_FILE, "not ADR-<n>.json or PR-<n>.json"),
+        ("ADR-1965-b.json", RULE_FILE, "not ADR-<n>.json or PR-<n>.json"),
+        ("ADR-1965.json", ["rule"], "exactly kind and reason"),
+        ("ADR-1965.json", {**RULE_FILE, "number": 12}, "exactly kind and reason"),
+        ("ADR-1965.json", {"kind": "business", "reason": "x"}, "is not vm or rule"),
+        ("ADR-1965.json", {"kind": "rule", "reason": " "}, "1 to 400 characters"),
+        ("ADR-1965.json", {"kind": "rule", "reason": 3}, "1 to 400 characters"),
+        ("ADR-1965.json", {"kind": "rule", "reason": "x" * 401}, "1 to 400 characters"),
+    ],
+)
+def test_a_raise_file_out_of_form_is_refused(tmp_path: Path, name: str, data: object, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        runner_version.read_raise(write(tmp_path, name, data))
+
+
+def test_both_packages_ship_their_raise_files() -> None:
+    data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["setuptools"]
+    for package in ("agent_hub", "agent_runner"):
+        assert f"{runner_version.RAISES_DIR}/*.json" in data["package-data"][package], package

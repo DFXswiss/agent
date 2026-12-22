@@ -113,3 +113,20 @@ The device had not failed: it was online and only waited for its runner's update
 - The successor pins the task's newest complete checkpoint like every successor, so the move waits until the checkpoint of the session's last turn is complete, at most `agent_hub.failover.outdated.CHECKPOINT_WAIT` (10 minutes) after the session began to rest (Review 2 at c8baaac).
 - The operations of the ended sessions still end with the operation error code `device_failed`, whose texts already name a runner below the minimum.
 - `AGENT_HUB_DEVICE_FAILOVER_SECONDS` stays as it is: it bounds the wait for an offline device, while the grace bounds the wait for an online device whose runner is not updated yet.
+
+## Amendment of 2026-12-22: one file per raise
+
+Nine open pull requests each raised `RUNNER_VERSION` to the next number in `runner_version.RAISES` and `ws.py`, so every merge threw the others into conflict.
+
+- The released raises 2 to 11 stay frozen in `agent_hub.device.runner_version.RAISES` with their numbers, decision records, kinds and reasons; `FROZEN_VERSION` (11) is the highest of them, on both sides (`agent_runner.sync.ws.FROZEN_VERSION`).
+- Every later raise is one file of its own in `runner_raises/` of `agent_hub` and, byte for byte, of `agent_runner`: the hub image ships no runner module, so each package carries its copy, as with `vm_packages.json`.
+- The file is named by its decision record or pull request (`ADR-<n>.json`, or `PR-<n>.json` when a file of that decision record exists already) and holds exactly its kind (`vm` or `rule`) and its reason, no number.
+- The runner version of a release is `FROZEN_VERSION` plus the number of raise files, counted once at import on both sides (`ws.RUNNER_VERSION`, `runner_version.RELEASE_VERSION`), so no request reads a file.
+- Version N is the first N raises in merge order; a raise is only ever added, so a released number never changes its meaning, and two pull requests that each add a file merge without a conflict and count the same in either order.
+- A raise file is never removed or renamed, also not by a revert (`tests/platform/test_runner_raises_history.py` against `origin/develop`).
+- `MINIMUM` stays a frozen number that points into `RAISES`, with every rule of ADR-1932.
+- A raise of the kind `vm` that the minimum must follow is merged as a file first; the pull request that raises `MINIMUM` freezes it.
+  It moves that file and every raise file merged before it into `RAISES` under their numbers in merge order, taken from the history of develop, with the file's name as the decision record.
+  In the same change it deletes those files and moves `FROZEN_VERSION` on, so the runner version stays the same.
+- Number constants of the hub that name a runner version (`agent_hub.automerge.rules.policy.REVIEW2_MODELS_RUNNER`) point into the frozen raises (`tests/platform/test_runner_raises.py`).
+- After this change alone the runner still reports 11, so hubs and runners of different releases keep working in any order.
