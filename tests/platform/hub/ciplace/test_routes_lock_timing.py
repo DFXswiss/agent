@@ -26,6 +26,7 @@ The hold and the gap are those of `tests/platform/hub/github/test_head_read_inst
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -52,8 +53,9 @@ BASE = "/v1/device/ci-placements"
 JOB = "job ciplace.place"
 ORDER = "c2VhbGVkLW9yZGVy"
 RESULT = "c2VhbGVkLXJlc3VsdA"
-SETTLE_TRIES = 400
-"""Polls at most while waiting for the job (each sent into a hold or a gap): far more than its rounds need."""
+SETTLE_SECONDS = 60.0
+"""How long the measurement waits at most for the job to decide the requests beside the holds."""
+POLL_PAUSE_SECONDS = 0.05
 
 
 @dataclass
@@ -157,11 +159,18 @@ def under_the_lock(  # noqa: PLR0915 - every path in turn, each sent into a hold
             return made
 
         def settled(ids: list[str], done: Callable[[dict[str, Any]], bool]) -> list[dict[str, Any]]:
-            for _ in range(SETTLE_TRIES):
+            until = time.monotonic() + SETTLE_SECONDS
+            while True:
                 answers = post("/poll", {"ids": ids})["placements"]
                 if all(done(item) for item in answers):
                     return list(answers)
-            raise AssertionError("the job did not decide the requests beside the holds")
+                if time.monotonic() > until:
+                    break
+                time.sleep(POLL_PAUSE_SECONDS)  # as a source polls: every few seconds, here faster
+            raise AssertionError(
+                f"the job did not decide the requests beside the holds: {answers}, {background.rounds} rounds,"
+                f" failures {background.failures}"
+            )
 
         worker.start()
         try:

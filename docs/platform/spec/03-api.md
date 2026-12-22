@@ -4971,21 +4971,24 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Only from a device assigned to the session's workgroup for a session whose pull-request link is registered (else `403 forbidden`), only while the feature `ci_check_anywhere` is on (else the route does not exist).
 - Endpoint: `POST /v1/device/ci-placements` **(ML-20, ADR-2020)**
   - Right: device
-  - Request → Response: `{session_id, cpus, ticket, epoch, order_sealed}` → `{id, state, reason, target_id, result_sealed}` or `{state: "no_room"}`: the controller's device hands a CI check to the hub, which places it on the first eligible device with room in the same call (ADR-1452 order); `no_room` writes nothing.
-    `ticket` is the digest of the check's key, `order_sealed` the order under the workgroup key of `epoch` (04-crypto.md section 4.11e, at most 16 KiB); a repeated ticket answers its placement, so a device whose answer was lost asks again with the same ticket.
-    The target is told `reconcile {}`.
+  - Request → Response: `{session_id, cpus, ticket, epoch, order_sealed}` → `{id, state, reason, target_id, result_sealed}`: the controller's device hands a CI check to the hub, which stores the request (`requested`, `target_id` null) and answers it.
+    The hub's job `ciplace.place` places it on the first eligible device with room (ADR-1452 order), outside the request, or ends it `gone` with `no_room` when none has room (spec 16 §18.1a, `agent_hub.ciplace.jobs`).
+    `ticket` is the digest of the check's key, `order_sealed` the order under the workgroup key of `epoch` (04-crypto.md section 4.11e, at most 16 KiB); a repeated ticket answers its row as it stands, so a device whose answer was lost asks again with the same ticket.
+    The job tells the target `reconcile {}` once it placed the check.
+    No route of a placed check takes or waits for the global audit lock (ADR-1191); their write log rows wait for their place in the audit chain while another transaction holds it (`agent_hub.audit.readwait`).
 - Endpoint: `POST /v1/device/ci-placements/poll` **(ML-20, ADR-2020)**
   - Right: device
-  - Request → Response: `{ids}` (1 to 50) → `{placements}`: the states of the caller's placements, `result_sealed` only with `ended`; another device's ID is left out.
-    A `placed` check whose target has been offline for 120 s is placed anew (or `gone` with `lost`), a `running` one whose target has been offline for 900 s ends `gone` with `vm_lost`; both counted from the time the target went offline (its `disconnected_at`, or its last heartbeat when that is stale), never from the placement's age.
-    One request places at most one check anew (the next request the next one), and every change is conditional on the state it read, so a report that came in between is never overwritten.
+  - Request → Response: `{ids}` (1 to 50) → `{placements}`: the states of the caller's placements (`requested` until the job placed it), `result_sealed` only with `ended`; another device's ID is left out; reads only.
+    The job places a `placed` check whose target has been offline for 120 s anew (or ends it `gone` with `lost`) and ends a `running` one whose target has been offline for 900 s `gone` with `vm_lost`; both counted from the time the target went offline (its `disconnected_at`, or its last heartbeat when that is stale), never from the placement's age.
+    The job decides each row under its row lock and reads it again there, so a report that came in between is never overwritten.
 - Endpoint: `POST /v1/device/ci-placements/cancel` **(ML-20, ADR-2020)**
   - Right: device
-  - Request → Response: `{id, reason}` (`superseded`, `closed`, `stopped`) → the placement: a `placed` check ends at once (`ended`, reason `cancelled`), a `running` one is cancelled by its target, which reads the cancel in its order.
+  - Request → Response: `{id, reason}` (`superseded`, `closed`, `stopped`, `withdrawn`) → the placement: a `requested` or `placed` check ends at once (`ended`, reason `cancelled`), a `running` one is cancelled by its target, which reads the cancel in its order.
+    `withdrawn` (the source's own fallback after a request was not placed in time) ends only a `requested` check (`gone`, reason `withdrawn`) and leaves any other as it is.
     `404 not_found` for a placement that is not the caller's.
 - Endpoint: `POST /v1/device/ci-placements/report` **(ML-20, ADR-2020)**
   - Right: device
-  - Request → Response: `{id, state, result_sealed?}` → `{state, cancel}`: the target's report - `running`, `ended` with the sealed result (at most 32 KiB, only with `ended`), or `refused` (its VM was refused before it existed, ADR-1774 §1.4: the hub places the check on the next eligible device in the same transaction, else it is `gone` with `refused` and runs on its controller's device).
+  - Request → Response: `{id, state, result_sealed?}` → `{state, cancel}`: the target's report - `running`, `ended` with the sealed result (at most 32 KiB, only with `ended`), or `refused` (its VM was refused before it existed, ADR-1774 §1.4: the check is `requested` again and the job places it on the next eligible device, else it is `gone` with `refused` and runs on its controller's device).
     A report that does not fit the placement's state changes nothing; `404 not_found` for a check never placed on the caller (`agent_hub.ciplace.store.report`).
 - Endpoint: `GET /v1/device/pr-watch` **(ADR-608)**
   - Right: device:wg

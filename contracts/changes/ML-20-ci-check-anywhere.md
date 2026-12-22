@@ -50,9 +50,11 @@ in the audit chain while another transaction holds it (`agent_hub.audit.readwait
 
 ## Behaviour of the job `ciplace.place` (no change of a message)
 
-- Every 2 s, at most 20 rows a round: the requests, then the placements whose target is offline. The offline bounds
-  (120 s placed, 900 s running) count from the time the target went offline, never from the placement's age. Each row
-  is decided in its own transaction under its row lock (`FOR UPDATE SKIP LOCKED`), the placement lock only tried.
+- Every 2 s, at most 20 rows a round: the requests, then the placements whose target is offline.
+  The offline bounds (120 s placed, 900 s running) count from the time the target went offline, never from the
+  placement's age.
+  Each row is decided in its own transaction under its row lock (`FOR UPDATE SKIP LOCKED`), the placement lock only
+  tried.
 - The source polls a `requested` check for at most `place_s` (30 s), then withdraws it and runs the check itself only
   once the hub confirmed the withdrawal (`gone` with `withdrawn`); a check placed meanwhile is followed as placed.
 
