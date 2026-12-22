@@ -43,6 +43,15 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_request_open_call` | gauge | `method`, `route` (1 per open call of ADR-1191 section 5, alarmed apart) |
 | `agent_hub_urgency_holds` | gauge | `urgency` (`low`, `normal`, `high`: open holds of live sessions, ADR-1148) |
 | `agent_hub_urgency_holds_total` | counter | `urgency` (every hold so far; the rows are never deleted) |
+| `agent_hub_github_requests_total` | counter | `exit`, `caller`, `resource`, `endpoint`, `outcome`, `status` |
+| `agent_hub_github_request_count_failures_total` | counter | - (requests the counter above could not count) |
+| `agent_hub_github_delivery_bytes_total` | counter | `event` (bytes of the stored deliveries' bodies) |
+
+The last three are kept in the hub process (`agent_hub.github_calls`, `agent_hub.webhooks.sizes`, ADR-2032 package S0):
+cumulative since its start, no statement; the bytes per delivery are `agent_hub_github_delivery_bytes_total` over
+`agent_hub_github_deliveries_total`, which counts the stored deliveries per event already. The alert rule
+`agent-hub-github-deliveries-fill-disk` fires while the free bytes of the data volume would last fewer than 30 days at
+the stored deliveries' bytes per day of the last six hours (W4 of ADR-1937).
 
 The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above 100 ms
 for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).
@@ -338,10 +347,12 @@ def render(
     pulls_reads: Sequence[str] = (),
     timings: timing.Snapshot | None = None,
     holds: Holds | None = None,
+    github_counts: Sequence[str] = (),
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
     failures per device, GitHub budgets, the reads of the core pull requests, the durations of requests and
-    statements and the holds of the urgency rule at Unix time `wall`."""
+    statements, the holds of the urgency rule and the in-process GitHub counters of ADR-2032 S0 (`github_counts`) at
+    Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -366,6 +377,7 @@ def render(
         *_webhook_alarms(apps, owners),
         *pulls_reads,
         *(timing.prom_lines(timings) if timings is not None else []),
+        *github_counts,
         *_holds(holds),
     ]
     return "\n".join(lines) + "\n"
@@ -395,6 +407,9 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
     durations of requests and statements are those since the copy behind the file written before: the copy taken here
     starts the next interval, which the next file shows once this one was written, and a failed write keeps them for
     the next one (`agent_hub.http.timing.Timings.written`)."""
+    from agent_hub import github_calls  # noqa: PLC0415 - the counters of ADR-2032 S0, imported where they are written
+    from agent_hub.webhooks import sizes  # noqa: PLC0415 - as above
+
     now = datetime.fromtimestamp(wall, UTC)
     taken = timing.TIMINGS.snapshot(interval=True)
     budgets = budget_store.views(connection, now)
@@ -416,6 +431,7 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             pulls_reads=[*pull_metrics.READ_SECONDS.lines(), *pull_metrics.READ_FAILURES.lines()],
             timings=taken,
             holds=urgency_holds(connection),
+            github_counts=[*github_calls.CALLS.lines(), *sizes.SIZES.lines()],
         ),
     )
     timing.TIMINGS.written()

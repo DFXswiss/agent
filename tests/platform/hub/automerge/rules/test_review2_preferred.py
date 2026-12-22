@@ -2,8 +2,8 @@
 
 A base names `review2_model` and, beside it, a preferred model with its agent program (`review2_model_preferred`).
 The hub alone decides which one Review 2 must name now (`policy.decide`): the preferred model while the release's
-acceptance artifact names its program accepted and every device the hub gives work takes the decision (ADR-1932
-section 2), else `review2_model`. The device state carries the decision
+acceptance artifact names its program accepted and every device the hub gives gate work takes the decision (ADR-1932
+section 2 as amended on 2026-12-22), else `review2_model`. The device state carries the decision
 (`review2_models`) and the device's gates take it (`review2_decision`), deciding nothing of their own; before the first
 device state they refuse. The acceptance is injected here; the generated artifact itself is tested in
 `tests/platform/hub/agents/test_acceptance_record.py`, the real path through the hub in
@@ -56,8 +56,8 @@ def _no_state() -> Iterator[None]:
 
 
 def accepting(monkeypatch: pytest.MonkeyPatch, accepted: bool, *, gates: bool = True) -> None:
-    """The release's acceptance of the second program, and whether every device takes the hub's decision
-    (`hub.gates_take_decision`, ADR-1932 section 2)."""
+    """The release's acceptance of the second program, and whether every device the hub gives gate
+    work takes the hub's decision (`hub.gates_take_decision`, ADR-1932 section 2 as amended on 2026-12-22)."""
     monkeypatch.setattr(acceptance, "accepted", lambda program: accepted and program == CODEX)
     monkeypatch.setattr(hub, "gates_take_decision", lambda: gates)
 
@@ -128,16 +128,19 @@ class _Unread:
         raise AssertionError("no statement for a preferred model that is not in effect")
 
 
-def test_an_accepted_program_keeps_the_base_model_while_runners_of_the_minimum_get_work(
+def test_an_accepted_program_keeps_the_base_model_while_runners_below_the_review2_version_get_gate_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """ADR-1932 section 2: while the hub gives work to runners whose GitHub gates take the base's `review2_model`
-    themselves (its minimum runner version below `REVIEW2_MODELS_RUNNER`), an accepted program changes nothing. The
-    hub names the base's model everywhere - its own gates, the device state, the coordinator's job and the answer of
-    `github.get_pull_request` - and admits no reviewer of the second program. Before this fix the accepted program
-    alone made the hub name the preferred model, which no review subagent could be started with
-    (DFXswiss/agent#1964)."""
+    """ADR-1932 section 2: while the hub gives gate work to runners whose GitHub gates take the base's `review2_model`
+    themselves (its minimum runner version and `GATE_WORK_MINIMUM` both below `REVIEW2_MODELS_RUNNER`), an accepted
+    program changes nothing. The hub names the base's model everywhere - its own gates, the device state, the
+    coordinator's job and the answer of `github.get_pull_request` - and admits no reviewer of the second program.
+    Before this fix the accepted program alone made the hub name the preferred model, which no review subagent could be
+    started with (DFXswiss/agent#1964). Since the amendment of 2026-12-22 either condition ends it: every runner the hub
+    expects takes `review2_models`, or the hub gives gate work only to such runners (`GATE_WORK_MINIMUM`), while
+    `MINIMUM` stays a VM-only minimum."""
     monkeypatch.setattr(runner_version, "MINIMUM", hub.REVIEW2_MODELS_RUNNER - 1)
+    monkeypatch.setattr(hub, "GATE_WORK_MINIMUM", hub.REVIEW2_MODELS_RUNNER - 1)
     monkeypatch.setattr(acceptance, "accepted", lambda program: program == CODEX)
     assert not hub.gates_take_decision()
     assert not hub.in_effect(CODEX)
@@ -160,15 +163,21 @@ def test_an_accepted_program_keeps_the_base_model_while_runners_of_the_minimum_g
     # a program that is not accepted is pending for that reason first
     monkeypatch.setattr(acceptance, "accepted", lambda _program: False)
     assert hub.decide(hub_base()) == (FABLE, hub.ACCEPTANCE)
-    # once every device the hub gives work takes the decision, the accepted program's model applies
+    # once every device the hub gives gate work takes the decision, the accepted program's model applies: by the gate
+    # work's own minimum (the release of this amendment, `MINIMUM` unchanged) or by `MINIMUM` itself
     monkeypatch.setattr(acceptance, "accepted", lambda program: program == CODEX)
-    monkeypatch.setattr(runner_version, "MINIMUM", hub.REVIEW2_MODELS_RUNNER)
-    assert hub.gates_take_decision()
-    assert hub.in_effect(CODEX)
-    assert hub.decide(hub_base()) == (ASTRA, None)
-    assert hub.decide(hub_base(), lambda program: program == CODEX) == (ASTRA, None)
-    assert hub.decide(hub_base(), lambda _program: False) == (FABLE, hub.ACCEPTANCE)
-    assert state_review2.models() == {"develop": ASTRA}
+    for minimum, gate_work in (
+        (hub.REVIEW2_MODELS_RUNNER - 1, hub.REVIEW2_MODELS_RUNNER),
+        (hub.REVIEW2_MODELS_RUNNER, hub.REVIEW2_MODELS_RUNNER - 1),
+    ):
+        monkeypatch.setattr(runner_version, "MINIMUM", minimum)
+        monkeypatch.setattr(hub, "GATE_WORK_MINIMUM", gate_work)
+        assert hub.gates_take_decision()
+        assert hub.in_effect(CODEX)
+        assert hub.decide(hub_base()) == (ASTRA, None)
+        assert hub.decide(hub_base(), lambda program: program == CODEX) == (ASTRA, None)
+        assert hub.decide(hub_base(), lambda _program: False) == (FABLE, hub.ACCEPTANCE)
+        assert state_review2.models() == {"develop": ASTRA}
 
 
 def test_the_review2_runner_is_the_version_that_takes_the_decision() -> None:

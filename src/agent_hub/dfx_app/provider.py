@@ -87,6 +87,7 @@ import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub import github_calls
 from agent_hub.dfx_app import boundary
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
@@ -341,16 +342,19 @@ class DfxAppProvider:
         dropped (`verify_head_read`)."""
         self._account: Account | None = None
         self._clock = clock
-        self._http = httpx.Client(
-            base_url=api_url,
-            timeout=TIMEOUT_SECONDS,
-            transport=transport,
-            follow_redirects=False,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": API_VERSION,
-                "User-Agent": USER_AGENT,
-            },
+        self._http = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
+            httpx.Client(
+                base_url=api_url,
+                timeout=TIMEOUT_SECONDS,
+                transport=transport,
+                follow_redirects=False,
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": API_VERSION,
+                    "User-Agent": USER_AGENT,
+                },
+            ),
+            github_calls.DFX_APP,
         )
         self.guard = RateGuard()
         self.meter_identity = hub_meter.identity_of(self._app.installation_id)

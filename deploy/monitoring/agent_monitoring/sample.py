@@ -217,6 +217,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
             budgets=(("account:1001", "core", 5000, 4987 - step, wall + 1800.0),),
             fallbacks=(("GET /repos/{r}/commits/*/check-runs", 1 + step),),  # ADR-798 addendum 1
             webhooks=(("events", 12 + step),),
+            owners=(("keeper", "yes", 7 + step), ("keeper", "no", 2)),  # ADR-2032 S0: by the owner's hook
         ),
         # the lanes of the hub client (c92f3ca0): steering requests in flight, a bulk lane that rebuilt its pool once
         hub=(

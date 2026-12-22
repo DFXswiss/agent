@@ -40,7 +40,8 @@ export type Blocker = (typeof BLOCKERS)[number];
 /** Who acts next. */
 export const NEXT = ['person', 'author', 'merge', 'ci', 'release'] as const;
 export type NextActor = (typeof NEXT)[number];
-/** The filter "Age": open for longer than 24 hours, 7 days or 30 days. */
+/** The list's own filter "Age": open for longer than 24 hours, 7 days or 30 days. While the feature `pulls_age_filter`
+ *  is on the query `age` is the page's instead (`core/pulls/age.ts`: `24h`, `3d`, `7d`; ADR-1516 section 11). */
 export const AGES = ['day', 'week', 'month'] as const;
 /** The orders the hub sorts by; the first is its default. */
 export const SORTS = ['newest', 'oldest', 'changed', 'state'] as const;

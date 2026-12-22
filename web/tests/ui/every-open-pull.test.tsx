@@ -3,7 +3,8 @@
 // switch `pulls_one_page` set by the test. The feature and the release pull requests stand in two lists with the hub's
 // totals; each row shows the hub's state, blockers, task and person and who acts next; the filters, the order and the
 // chosen person go to the hub and stand in the address; "Load more" and "Load all" read further pages; the workgroup's
-// linked list keeps its actions below.
+// linked list keeps its actions below. With the switch `pulls_age_filter` the lists take the age of the filter at the
+// top (ADR-1516 section 11) and show no age control of their own.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EVERY_KEYS, MAX_PAGES, queryOf, STATE_TONE } from '../../src/ui/screens/open-pulls/EveryOpenPull';
@@ -265,7 +266,59 @@ describe('every open pull request on the one page', () => {
   });
 });
 
+describe('the list with the age filter at the top (ADR-1516 section 11)', () => {
+  function aged(t: TaskWorld) {
+    act(() =>
+      t.store.update('config', (config) => ({
+        ...config,
+        config: {
+          ...config.config,
+          features: { pulls_one_page: true, pulls_stale_by_person: true, pulls_age_filter: true },
+        } as never,
+      })),
+    );
+  }
+
+  it('takes the age of the filter at the top for both lists and their totals, and shows no age of its own', async () => {
+    const t = await taskWorld();
+    aged(t);
+    const served = scene(t);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?age=3d&oage=week`);
+    const section = await screen.findByTestId('pulls.every');
+    // the page's age goes to the hub, the list's own `oage` of an old link counts for nothing
+    await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe('age=3d'));
+    await waitFor(() => expect(reads(served, 'release').at(-1)!.toString()).toBe('kind=release&age=3d'));
+    expect(within(section).getByTestId('pulls.every.filter')).toHaveAttribute('data-active', '0');
+    expect(section.querySelector('select[data-key="oage"]')).toBeNull();
+    // the totals are the hub's for that age
+    expect(await within(section).findByTestId('pulls.every.feature.total')).toHaveAttribute('data-total', '4');
+    // a choice at the top reads the lists again with it, together with the chosen person
+    fireEvent.click(within(screen.getByTestId('open-pulls.age.choice')).getByTestId('open-pulls.age.choice.7d'));
+    await waitFor(() => expect(reads(served).at(-1)!.get('age')).toBe('7d'));
+    await act(() => router.navigate(`/o/${t.org}/pulls?age=24h&person=${OTHER}`));
+    await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe(`age=24h&person=${OTHER}`));
+    // "All" at the top sends no age
+    fireEvent.click(within(screen.getByTestId('open-pulls.age.choice')).getByTestId('open-pulls.age.choice.'));
+    await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe(`person=${OTHER}`));
+  });
+
+  it('reads the former age=stale as 24h', async () => {
+    const t = await taskWorld();
+    aged(t);
+    const served = scene(t);
+    mount(t, ROUTES, `/o/${t.org}/pulls?age=stale`);
+    await screen.findByTestId('pulls.every');
+    await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe('age=24h'));
+  });
+});
+
 describe('the parts of the list', () => {
+  it('takes the age of the filter at the top while it is there', () => {
+    expect(queryOf({ oage: 'week' }, 'newest', null, 'feature', { age: '3d' }).age).toBe('3d');
+    expect(queryOf({ oage: 'week' }, 'newest', null, 'feature', { age: null }).age).toBe('');
+    expect(queryOf({ oage: 'week' }, 'newest', null, 'feature').age).toBe('week');
+  });
+
   it('builds the hub query from the address and gives every state a tone', () => {
     expect(queryOf({}, 'newest', null, 'feature')).toEqual({
       kind: 'feature',

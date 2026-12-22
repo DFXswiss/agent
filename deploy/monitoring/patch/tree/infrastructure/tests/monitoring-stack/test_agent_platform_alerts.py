@@ -34,6 +34,7 @@ UIDS = [
     "agent-hub-database-growth",
     "agent-hub-data-volume-warning",
     "agent-hub-data-volume-critical",
+    "agent-hub-github-deliveries-fill-disk",
     "agent-runner-vm-broken",
     "agent-runner-store-pool-timeouts",
     "agent-runner-vm-start-failed",
