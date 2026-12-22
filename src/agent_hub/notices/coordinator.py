@@ -32,8 +32,13 @@ from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator import store, texts
 from agent_hub.coordinator.machine import Order, State
 from agent_hub.errors import HubError, busy
+from agent_hub.supervision.rules import DELIVERY_BOUND
 
 KIND = "coordinator"
+HOLD = DELIVERY_BOUND
+"""How long a delivered job holds the next job of its task at most while no later transition of the session comes
+(`_next`): the bound the hub's supervision gives a wake for its delivery, which the machine's delivery wait reuses as
+well (`machine._unconfirmed`, ADR-1417 addendum "No silent stall")."""
 LINE = "the coordinator of the task's pull request has a job for this session."
 LOCK_WAIT_MS = 50
 _NEWEST = (
@@ -42,16 +47,26 @@ _NEWEST = (
 )
 _UNDELIVERED = "jsonb_typeof({state} -> 'order' -> 'delivered_at') = 'null'"
 """A state with a job whose `delivered_at` is not set (`null` only for an order object that names it so)."""
+_HELD = (
+    " AND NOT EXISTS (SELECT 1 FROM (SELECT tm.driver_state AS v UNION ALL SELECT o.value FROM"
+    f" jsonb_each(coalesce(tm.driver_state -> '{store.OTHERS}', '{{}}'::jsonb)) o) d"
+    " WHERE d.v -> 'order' ->> 'session_id' = s.id::text"
+    " AND (d.v -> 'order' ->> 'delivered_at')::timestamptz >= coalesce(e.entered, '-infinity'::timestamptz)"
+    " AND (d.v -> 'order' ->> 'delivered_at')::timestamptz > %s)"
+)
+"""A task whose job was delivered to the session after the hub received the session's newest transition, within
+`HOLD`: that job's turn still runs (`_next`), so the task is left out in the statement itself and takes no room of the
+limit (Review 1 of #2055)."""
 _LISTED = (
-    "SELECT tm.task_id, tm.driver_state, s.id,"
-    # when the hub received the session's newest transition (the hub's clock, as `delivered_at`): a job delivered after
-    # it has its turn still running
-    " (SELECT max(st.received_at) FROM hub.session_transition st WHERE st.session_id = s.id)"
+    "SELECT tm.task_id, tm.driver_state, s.id, e.entered"
     f" FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
+    # when the hub received the session's newest transition (the hub's clock, as `delivered_at`)
+    " JOIN LATERAL (SELECT max(st.received_at) AS entered FROM hub.session_transition st"
+    " WHERE st.session_id = s.id) e ON true"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND s.device_id = %s AND s.state = ANY(%s)"
     f" AND ({_UNDELIVERED.format(state='tm.driver_state')} OR EXISTS (SELECT 1 FROM"
     f" jsonb_each(coalesce(tm.driver_state -> '{store.OTHERS}', '{{}}'::jsonb)) o"
-    f" WHERE {_UNDELIVERED.format(state='o.value')}))"
+    f" WHERE {_UNDELIVERED.format(state='o.value')})){_HELD}"
     # the task with the oldest undelivered job first, its own or one under `others`
     f" ORDER BY LEAST(CASE WHEN {_UNDELIVERED.format(state='tm.driver_state')} THEN"
     " tm.driver_state -> 'order' ->> 'at' END, (SELECT min(o.value -> 'order' ->> 'at') FROM"
@@ -69,15 +84,18 @@ def _states(value: dict[str, Any]) -> list[State]:
     return found + [State.of(item) for item in (value.get(store.OTHERS) or {}).values() if isinstance(item, dict)]
 
 
-def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
+def listed(connection: Any, device: UUID, limit: int, now: datetime) -> list[dict[str, Any]]:
     """At most `limit` jobs the device is to hand now (module docstring), the oldest first: the room the route's answer
     leaves (`routes._listed`); none for a `limit` below one. One job of a task at a time (`_next`): a task with several
     open pull requests that each have a job hands its oldest one, and the next one only once the session's turn of that
-    job has ended (ADR-1417 section 3: one bounded job at a time; Review 2 of #1958)."""
-    rows = connection.execute(_LISTED, (store.MODE, device, list(store.TURN_ENDED), max(limit, 0))).fetchall()
+    job has ended, or `HOLD` after its delivery at the latest (ADR-1417 section 3: one bounded job at a time; Review 2
+    of #1958, Review 1 of #2055). A held task is left out by the statement (`_HELD`), so it takes no room of `limit`."""
+    since = now - HOLD
+    params = (store.MODE, device, list(store.TURN_ENDED), since, max(limit, 0))
+    rows = connection.execute(_LISTED, params).fetchall()
     found: list[tuple[datetime, dict[str, Any]]] = []
     for _task, value, session, entered in rows:
-        state = _next(_states(value), session, entered)
+        state = _next(_states(value), session, entered, since)
         if state is None:
             continue
         order = cast(Order, state.order)
@@ -95,17 +113,21 @@ def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
     return [item for _at, item in found[: max(limit, 0)]]
 
 
-def _next(states: list[State], session: UUID, entered: datetime | None) -> State | None:
+def _next(states: list[State], session: UUID, entered: datetime | None, since: datetime) -> State | None:
     """The state whose job the task's session is to take now: none while a job of the task was delivered to this
-    session after the hub received its newest transition (`entered`, the hub's clock as `delivered_at`) - that job's
-    turn still runs, and a second prompt would end it early (Review 2 of #1958); a job counted delivered by its result
-    (`machine._unconfirmed`, no session) holds nothing -; else the state of the task's oldest undelivered job."""
+    session after the hub received its newest transition (`entered`, the hub's clock as `delivered_at`) and after
+    `since` (`HOLD` before now) - that job's turn still runs, and a second prompt would end it early (Review 2 of
+    #1958); a job counted delivered by its result (`machine._unconfirmed`, no session) holds nothing, and a hold ends
+    after `HOLD` also when no later transition comes (a report written after the transition that ended the turn, a
+    prompt that started no turn; Review 1 of #2055) -; else the state of the task's oldest undelivered job. The
+    statement leaves the held tasks out already (`_HELD`); this is the same rule on the row read."""
     delivered = [
         s.order.delivered_at
         for s in states
         if s.order is not None and s.order.delivered_at is not None and s.order.session_id == session
     ]
-    if delivered and (entered is None or max(delivered) >= entered):
+    newest = max(delivered) if delivered else None
+    if newest is not None and newest > since and (entered is None or newest >= entered):
         return None
     waiting = [s for s in states if s.order is not None and s.order.delivered_at is None]
     return min(waiting, key=lambda s: cast(Order, s.order).at) if waiting else None

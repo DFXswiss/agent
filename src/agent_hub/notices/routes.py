@@ -85,7 +85,7 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
     # guard's notices of open pull requests (ADR-1517) the room left after both, the supervision's wakes (ADR-1490) the
     # room left after all three, and the rest are listed with a later fetch once these are delivered
     found = monitor.listed(connection, device)
-    found += coordinator.listed(connection, device, LIST_MAX - len(found))
+    found += coordinator.listed(connection, device, LIST_MAX - len(found), now)
     found += pull.listed(connection, device, LIST_MAX - len(found), switches)
     return [*found, *supervision.listed(connection, device, LIST_MAX - len(found), now)]
 

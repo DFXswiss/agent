@@ -320,6 +320,8 @@ DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and
 - The wait reason of each pull request is its own: auto-merge's read reason of exactly that pull request.
 - Each pull request's jobs reach the session as today, each its own prompt, but one job of the task at a time (`notices.coordinator.listed`, `_next`).
   The session gets the task's oldest undelivered job, and none while a job delivered to it has its turn still running (no transition of the session received since that delivery), so a second job never ends the turn of the first early, as section 3 asks.
+  The hold ends at the latest `DELIVERY_BOUND` (15 minutes, `notices.coordinator.HOLD`) after the delivery, also when no later transition comes - a delivery report the hub wrote after the transition that ended the turn, or a prompt that started no turn.
+  A held task is left out by the listing's statement, so it takes no room of the listing's limit.
   The device's report of a delivery finds the job wherever it is kept (`store.delivered`).
 - The audit rows of a pull request besides the task's newest name its `number`; the newest one's rows stay as they are.
 - A wake (addendum "No silent stall") starts at most one session in a pass: once a job of the pass started one, the later jobs of the pass wake nothing (a started session is no ended one).

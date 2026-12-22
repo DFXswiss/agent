@@ -1034,15 +1034,52 @@ def test_a_session_gets_one_job_of_its_task_at_a_time(ops: Ops) -> None:
     assert second["id"] != first["id"]
     assert second["id"] in {str(older.order.id), str(newest.order.id)}
     # a job counted delivered by its result names no session: it holds nothing
+    since = later - coordinator_notices.HOLD
     states = [
         replace(older, order=replace(older.order, delivered_at=store.in_ms(later), session_id=None)),
         newest,
     ]
-    assert coordinator_notices._next(states, UUID(session), None) == newest
-    assert coordinator_notices._next([newest], UUID(session), None) == newest
+    assert coordinator_notices._next(states, UUID(session), None, since) == newest
+    assert coordinator_notices._next([newest], UUID(session), None, since) == newest
     delivered = replace(newest, order=replace(newest.order, delivered_at=store.in_ms(later), session_id=UUID(session)))
-    assert coordinator_notices._next([delivered], UUID(session), None) is None  # delivered, no transition reported
-    assert coordinator_notices._next([delivered], UUID(session), later + timedelta(seconds=1)) is None  # none waits
+    waiting = [delivered, replace(older, order=replace(older.order, delivered_at=None))]
+    assert coordinator_notices._next(waiting, UUID(session), None, since) is None  # delivered, no transition reported
+    assert coordinator_notices._next([delivered], UUID(session), later + timedelta(seconds=1), since) is None
+    # Review 1 of #2055: the hold ends `HOLD` after the delivery also when no later transition comes
+    assert coordinator_notices._next(waiting, UUID(session), None, store.in_ms(later)) == waiting[1]
+
+
+def test_a_held_task_takes_no_room_of_the_listing(ops: Ops) -> None:
+    """Review 1 of #2055: a task whose delivered job's turn still runs is left out by the listing's statement, so a
+    task with a job to hand that sorts after it is listed even at a limit of 1; `HOLD` after the delivery the held task
+    is listed again although no transition of its session came."""
+    now = _now(ops)
+    held, held_session = _on(ops)
+    _pull(ops, held)  # two pull requests: one job delivered, the other's job waits behind it
+    _another(ops, held, _second_repo(ops), NUMBER + 5, "e" * 40)
+    _session(ops, held_session, "idle")
+    _sweep(ops, now)
+    [first] = _jobs(ops)
+    _post(ops, first["id"], held_session)  # delivered: its turn runs, no transition since
+    ready, ready_session = _on(ops)
+    third = str(uuid7())  # repository names are unique per organization: a third one for the second task
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, 'invented-org/invented-third', now(), 'ok', 60, false)",
+        third,
+        ops.desk.org,
+    )
+    _another(ops, ready, third, NUMBER + 9, "f" * 40)
+    _session(ops, ready_session, "idle")
+    _sweep(ops, now + timedelta(minutes=1))  # a later job: the held task sorts before it
+    device = UUID(str(ops.device.id))
+    clock = _now(ops)  # the hub's clock, which wrote the delivery
+    with transaction(ops.hub.pool) as connection:
+        [only] = coordinator_notices.listed(connection, device, 1, clock)
+        late = clock + coordinator_notices.HOLD + timedelta(seconds=1)
+        after = coordinator_notices.listed(connection, device, 10, late)
+    assert only["session_id"] == ready_session  # the held task took no room
+    assert {item["session_id"] for item in after} == {held_session, ready_session}  # the hold ended by its bound
 
 
 def test_the_listing_gives_the_oldest_job_first_of_every_pull_request(ops: Ops) -> None:
@@ -1068,8 +1105,8 @@ def test_the_listing_gives_the_oldest_job_first_of_every_pull_request(ops: Ops) 
         early,
     )
     with transaction(ops.hub.pool) as connection:
-        [first] = coordinator_notices.listed(connection, UUID(str(ops.device.id)), 1)
-        both = coordinator_notices.listed(connection, UUID(str(ops.device.id)), 10)
+        [first] = coordinator_notices.listed(connection, UUID(str(ops.device.id)), 1, now)
+        both = coordinator_notices.listed(connection, UUID(str(ops.device.id)), 10, now)
     kept = machine.State.of(_driver(ops, early)[store.OTHERS]["invented-org/invented-older#7"])
     assert kept.order is not None
     assert first["id"] == str(kept.order.id)  # the oldest job, though it is under `others`
