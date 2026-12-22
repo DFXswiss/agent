@@ -844,6 +844,8 @@ _FINISHED = (
 """The pull request may be finished by the reader's own rows (no GitHub read): Review 1 and Review 2 of exactly its
 current head report no defect, and no check of the head failed (`hub.core_pull`, written from GitHub's webhooks and the
 reconciliation)."""
+FINISHED = _FINISHED
+"""`_FINISHED` for the hub's own decision of finished links (`agent_hub.automerge.hubdecide`), the same condition."""
 _READIED = "(NOT p.draft AND coalesce((f.facts ->> 'draft') = 'true', false))"
 """A person or the platform took it out of draft after the build: the kept facts still say draft."""
 _CHANGED = (
@@ -1003,7 +1005,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
     failure of the budget (`rules.read.HOLDING`) ends the builds of the pass and is raised to the reader, any other
     failure of a pull request is kept as its `failure`. Only pull requests of the repositories of `org_of` are due
     (the reader's repositories in its organization's scope, ADR-1778): any other is neither built nor kept, and takes
-    no place of the pass. The number of builds kept."""
+    no place of the pass. The links of the pull requests a build found finished are then decided by the hub at once
+    (`agent_hub.automerge.hubdecide`, ADR-695 section 10 point 9). The number of builds kept."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
     now = context.clock()
@@ -1019,8 +1022,10 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
             repos=org_of.keys(),
             urgent=urgent,
         )
+    from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
+    finished: list[tuple[UUID, int]] = []
     read = AppRead(app, context.clock)
     assessed = merge_inputs.enabled(context.config.features)
     kept = 0
@@ -1049,6 +1054,12 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
         with transaction(context.pool) as connection:
             keep(connection, org_id, pull, now, built=built, failure=failure)
         kept += 1
+        if built is not None and hubdecide.finished_of(built):
+            finished.append((pull.repo_id, pull.number))
+    if finished:
+        # the hub decides the links of a pull request this pass found finished at once, not at a device's next report
+        # (ADR-695 section 10 point 9)
+        hubdecide.decide_finished(context.pool, context.clock, pulls=finished)
     return kept
 
 
