@@ -1261,6 +1261,11 @@ board).
 - Table: `github_delivery_relay`
   - Columns: `id` smallint PK (= 1), `seq` bigint (the newest stored delivery handed on), `relayed_at` NULL
   - Notes: the one position of the relay `webhooks.relay` in `github_delivery_raw` (ADR-1937 section 4.5), seeded at 0 by its migration and only moved forward; not exported
+- Table: `hub_start` [AO]
+  - Columns: `id` uuid PK, `kind` CHECK in (`start`,`stop`), `at` timestamptz, `version` text (1 to 64 characters), `commit_sha` text (`unknown` or 40 lower-case hex);
+    `clean` boolean NULL (a start only: whether the row before it is a `stop`; NULL for the first row), `oom_kill` bigint NULL (a start only: the container's cgroup v2 `memory.events` `oom_kill`, NULL where it cannot be read); index `hub_start_at` (`at`)
+  - Notes: one row per start of the hub process and per orderly stop of a process that recorded its start (`agent_hub.health.restarts`, hub migration `20261222203500_hub_start`), a few a day; the evidence of the hub's restarts and of the kills for memory (`08-monitoring.md` §3.1);
+    append-only (E-66: the writer may only read and insert, the triggers refuse every change); not exported (no org's data)
 - Table: `github_delivery_count`
   - Columns: (`day`, `outcome` CHECK in (`received`,`refused`,`handoff_failed`), `reason`) PK, `count`
   - Notes: deliveries per UTC day: received by event (every event, `reason` CHECK `^[a-z][a-z0-9_]{0,63}$` NOT VALID since `20261221213000_github_delivery_raw`), refused by reason, stored ones whose hand-off to the pull reader failed by event (`handoff_failed`, hub migration `20261214184152_handoff_failed_count`, ADR-1137 section 3), for the hub's textfile; not exported

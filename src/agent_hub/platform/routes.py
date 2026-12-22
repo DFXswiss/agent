@@ -11,7 +11,7 @@
 - `POST /v1/platform/invites`, `GET /v1/platform/invites` (optional `before`/`limit`), `POST
   /v1/platform/invites/{id}/revoke` (browser, `platform:inviter`): platform invitations (`agent_hub.platform.invites`);
 - `GET /v1/platform/fleet` (browser, `platform:admin`): every device and VM of the platform with operational data
-  only (`agent_hub.platform.fleet`);
+  only (`agent_hub.platform.fleet`), and the hub's own starts (`hub_starts`, `agent_hub.health.restarts`);
 - `PUT /v1/platform/devices/{device}/pause` (browser, `platform:operator`): close a device for new sessions or open it
   again (`agent_hub.platform.pause`); after an opening that changed the device the signal `device.pause`, which
   re-runs the scheduler for its workgroups' waiting sessions (`agent_hub.scheduler.signals`);
@@ -48,6 +48,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.features import DEVICE_RETIREMENT
+from agent_hub.health import restarts
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
@@ -329,6 +330,8 @@ async def _fleet_overview(context: HubContext, now: datetime, online: int) -> by
             orgs={**work_orgs, **device_orgs},
             hidden=hidden,
         )
+        # the hub's own starts, counted from the memory of the process (agent_hub.health.restarts, no statement)
+        body["hub_starts"] = restarts.STATE.served(now)
         return fleet.encode(body)
 
     return await asyncio.to_thread(answer)

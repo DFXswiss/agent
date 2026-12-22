@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["role", "text"],
+    ["granted_seq", "integer"],
+    ["revoked_seq", "integer"]
+  ],
+  "primary_key": ["user_id", "role"],
+  "closed": [
+    ["role", ["inviter", "operator", "support"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

@@ -1,0 +1,7 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["granted_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

@@ -1,0 +1,7 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["announced_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

@@ -1,0 +1,36 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["actor_id", "uuid"],
+    ["repo", "text"],
+    ["number", "integer"],
+    ["head_sha", "text"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["answer", "jsonb"],
+    ["at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "repo",
+    "answer"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "columns": [
+      "the pinned answer of a session's github.merge (ADR-1905, migration 20261221135740_merge_operation)"
+    ],
+    "append_only": [
+      "the pinned answer of a session's github.merge, once per operation (ADR-1905, migration",
+      "20261221135740_merge_operation)"
+    ],
+    "plaintext_allowed": [
+      "the same repository of a session's merge request, pinned with its operation (ADR-1905, migration",
+      "20261221135740_merge_operation)",
+      "the hub's own answer to that registration: the merge request it asked (IDs, repository, number, base, head, state",
+      "and the hub's codes) or a refusal code - written by the hub, never a text of a person or of the repository"
+    ]
+  }
+}

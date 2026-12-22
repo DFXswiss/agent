@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["active", "boolean"],
+    ["name", "text"],
+    ["changed_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "support (KOR-56, ADR-096, migration 0038)"
+    ]
+  }
+}

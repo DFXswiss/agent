@@ -1,0 +1,55 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["user_id", "uuid"],
+    ["kem_pub", "bytea"],
+    ["sig_pub", "bytea"],
+    ["state", "text"],
+    ["bundle_ct", "bytea"],
+    ["label_ct", "bytea"],
+    ["claim_hash", "bytea"],
+    ["claim_misses", "integer"],
+    ["source", "text"],
+    ["source_net", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["expires_at", "timestamp with time zone"],
+    ["confirmed_at", "timestamp with time zone"],
+    ["claimed_at", "timestamp with time zone"],
+    ["last_used_at", "timestamp with time zone"],
+    ["revoked_at", "timestamp with time zone"],
+    ["replaces", "uuid"],
+    ["remote", "boolean"],
+    ["nonce", "bytea"],
+    ["handover_ct", "bytea"],
+    ["own_identity", "boolean"],
+    ["held_identity", "boolean"],
+    ["gen", "integer"],
+    ["cert", "bytea"],
+    ["user_ct", "bytea"],
+    ["session_id", "uuid"],
+    ["revoked_reason", "text"],
+    ["device_id", "uuid"],
+    ["device_sig", "bytea"],
+    ["handover_sig", "bytea"],
+    ["vm_claim", "text"],
+    ["vm_claim_at", "timestamp with time zone"],
+    ["vm_claim_outcome", "text"],
+    ["vm_claim_missing_since", "timestamp with time zone"]
+  ],
+  "unique": [
+    "user_id, gen) WHERE (gen IS NOT NULL"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "delegated agent access (KOR-24, ADR-056, migration 0010)",
+      "KOR-42, migration 0017",
+      "KOR-57, migration 0026 (ADR-082)",
+      "KOR-57, migration 0032 (ADR-082 section 6)",
+      "ADR-320 section 4, migration 20261212103500_orchestrator_vm_claim"
+    ],
+    "unique": [
+      "ADR-432, migration 0087_agents_alongside"
+    ]
+  }
+}
