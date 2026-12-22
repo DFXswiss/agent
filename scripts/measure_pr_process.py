@@ -660,8 +660,9 @@ def merge_base_operations(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def audit_steps(rows: Sequence[Mapping[str, Any]], actions: Mapping[str, str]) -> dict[str, Any]:
-    """The coordinator mode's steps (`task.mode_driver`), its reasons of `start` (a row with `reason`, written once per
-    new reason while the step stays `start`, ADR-1417 section 2) and the records of each named hook, counted."""
+    """The coordinator mode's steps (`task.mode_driver`), its reasons (a row with `reason`: the reason of `start`, of a
+    wait without a job or of a job, written once per new reason in a row of its own after the row of the step or job,
+    ADR-1417 section 2 and the addenda of 2026-12-21) and the records of each named hook, counted."""
     driver = [
         row_details(row)
         for row in rows

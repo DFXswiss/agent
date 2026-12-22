@@ -4403,6 +4403,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_read_yet",
                         "undelivered",
                         "session_ended",
+                        "checks_pending",
+                        "checks_held",
+                        "light_missing",
+                        "auto_fix",
+                        "conflict_list",
+                        "rerun_pending",
+                        "turn_open",
                     ],
                 }
             ],
