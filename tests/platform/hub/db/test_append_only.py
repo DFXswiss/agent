@@ -648,6 +648,15 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("core_pull", "core_pull_changed", "O", 1 | 2 | 4 | 16, "core_pull_changed"))
     expected.append(("core_check", "core_check_changed", "O", 1 | 4 | 16, "core_pull_changed_by"))
     expected.append(("core_review", "core_review_changed", "O", 1 | 4 | 16, "core_pull_changed_by"))
+    # and the order key of a session and the numbers of the open sessions, enabled always (V57, migration
+    # 20261222182519_session_active_order): the key before an insert of a session and, deferred to the commit, after
+    # each added transition; the delta rows of the numbers after each statement (0 = statement) that inserts, updates
+    # or deletes sessions
+    expected.append(("session", "session_active_at", "A", 1 | 2 | 4, "session_active_at"))
+    expected.append(("session_transition", "session_transition_active_at", "A", 1 | 4, "session_transition_active_at"))
+    expected.append(("session", "session_open_delta", "A", 4, "session_open_delta"))
+    expected.append(("session", "session_open_delta_change", "A", 16, "session_open_delta"))
+    expected.append(("session", "session_open_delta_delete", "A", 8, "session_open_delta"))
     # and the core pull request of a link's auto-merge setting: before the insert of the setting and after the insert of
     # a task link (ADR-695 section 1 amendment of 2026-12-22, migration 20261222193551_pr_link_auto_merge_pull)
     expected.append(("pr_link_auto_merge", "pr_link_auto_merge_pull", "O", 1 | 2 | 4, "pr_link_auto_merge_pull"))
