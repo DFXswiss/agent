@@ -886,7 +886,12 @@ def dispatch(
     ):
         return _close(db, key, now, operation=req.operation_id)
     if req.kind == "run":
-        return _dispatch_run(db, device, req, now, online, task=task, key=key)
+        answer = _dispatch_run(db, device, req, now, online, task=task, key=key)
+        if answer.get("state") == "placed" and answer.get("placement_state") == "placed" and not answer.get("duplicate"):
+            # the target learns of its attempt at once, not with its next periodic reconcile: the hint goes out after
+            # the commit (`Effects.flush` of the route), as the report and the cancel hint the other device
+            effects.hint(answer["device_id"], "reconcile", {})
+        return answer
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         raise HubError("request_invalid")
     need = memory_mib(req.cpus, vm_class)

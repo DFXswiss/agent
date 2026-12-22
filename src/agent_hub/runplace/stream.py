@@ -239,8 +239,13 @@ class Channels:
         return sum(1 for item in self.transfers.values() for end in item.ends.values() if end.sink is sink)
 
     async def _expire(self, found: Transfer, reason: str, audit: Audit) -> None:
-        if self.transfers.get((found.placement, found.phase)) is found:
-            await self._close(found, reason, audit=audit)
+        """The timer's end of a transfer. The callback only schedules this coroutine, so the second end may pair the
+        transfer in between: the pair timer (`unpaired`) then ends nothing, the paired transfer keeps its own timer."""
+        if self.transfers.get((found.placement, found.phase)) is not found:
+            return
+        if reason == "unpaired" and found.paired:
+            return
+        await self._close(found, reason, audit=audit)
 
     async def _close(self, found: Transfer, reason: str, *, audit: Audit) -> None:
         if self.transfers.pop((found.placement, found.phase), None) is not found:

@@ -1292,6 +1292,22 @@ def test_a_start_that_lands_while_the_one_core_rule_judges_the_run_keeps_it_runn
     assert state == "running"
 
 
+def test_a_placement_hints_its_target_at_once(scene: Moves, published: Any) -> None:
+    """Review 2 of #1776 on ff37061: the target of a new attempt gets the hint `reconcile` after the work start's
+    commit, so it reads its orders at once instead of with its next periodic reconcile; a repeated poll of the live
+    attempt places nothing and hints nothing more."""
+    from tests.platform.hub.capacity.test_moves import reconciles  # noqa: PLC0415
+
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    before = {device.id: reconciles(published, device) for device in (scene.short, scene.room)}
+    answer = poll(scene, session, op).json()
+    target = _target_of(scene, answer)
+    assert reconciles(published, target) == before[target.id] + 1
+    poll(scene, session, op)
+    assert reconciles(published, target) == before[target.id] + 1
+
+
 def test_a_poll_of_a_run_that_places_nothing_never_waits_for_the_placement_lock(scene: Moves) -> None:
     """Review 2 of #1776 on 35a511f: the poll of a run ticket with a live attempt (every 2 s while the workspace
     streams) and of a closed one (every 5 s while the run runs) place nothing, so they answer without the placement lock

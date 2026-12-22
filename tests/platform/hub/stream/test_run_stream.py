@@ -598,6 +598,26 @@ def test_a_transfer_closed_twice_is_closed_once() -> None:
     asyncio.run(body())
 
 
+def test_the_pair_timer_that_fires_as_the_transfer_pairs_ends_nothing() -> None:
+    """Review 2 of #1776 on ff37061: the pair timer's callback only schedules `_expire`, so the second end may pair the
+    transfer before it runs. The late `unpaired` then ends nothing: no `run.closed` and no audit row with a reason the
+    contract does not hold; the paired transfer stays with its own timer, and a later `expired` still ends it."""
+    scene, source, target = Scene(), Sink(A), Sink(B)
+
+    async def body() -> None:
+        await scene.pair(source, target)
+        found = scene.channels.transfers[(PLACEMENT, "workspace")]
+        before = (source.kinds(), target.kinds(), list(scene.audit))
+        await scene.channels._expire(found, "unpaired", scene.record)  # the pair timer's coroutine, run late
+        assert (source.kinds(), target.kinds(), scene.audit) == before
+        assert scene.channels.transfers[(PLACEMENT, "workspace")] is found
+        await scene.channels._expire(found, "expired", scene.record)
+        assert (PLACEMENT, "workspace") not in scene.channels.transfers
+        assert target.frames[-1]["reason"] == "expired"
+
+    asyncio.run(body())
+
+
 @pytest.mark.parametrize(("role", "phase"), [("observer", "workspace"), ("source", "logs")])
 def test_an_end_of_an_unknown_role_or_phase_is_not_found(role: str, phase: str) -> None:
     """`stream.admitted` refuses a role or phase outside its lists before it reads anything, whatever reached it."""
