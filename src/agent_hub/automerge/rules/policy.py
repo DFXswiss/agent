@@ -19,10 +19,10 @@ make a switch change a second line. Nothing of the hub's facts reads it.
 **The decision of the Review 2 model** (ADR-1882, rule E-76): the copy reads a base's preferred model and its program
 (`review2_model_preferred`) as the device reads them, and the hub alone decides which model Review 2 must name now
 (`decide`): the preferred model while the release's acceptance artifact names its program accepted
-(`agent_hub.agents.acceptance.accepted`) and every device the hub gives work takes the decision (ADR-1932 section 2,
-`gates_take_decision`), else the base's `review2_model`. Every reader of the hub takes the decided
-model (`Policy.review2_model`), and the device takes it from the device state (`decisions`,
-`agent_hub.sessions.review2`; `agent_runner.github.review2_decision`).
+(`agent_hub.agents.acceptance.accepted`) and every device the hub gives gate work takes the decision (ADR-1932
+section 2 as amended on 2026-12-22, `gates_take_decision`, `GATE_WORK_MINIMUM`), else the base's `review2_model`.
+Every reader of the hub takes the decided model (`Policy.review2_model`), and the device takes it from the device
+state (`decisions`, `agent_hub.sessions.review2`; `agent_runner.github.review2_decision`).
 
 Failures of a read: `guard_of` turns a failed read into `failure` exactly where the device's `automerge.guard_of` did,
 except the codes of `read.HOLDING`, which it re-raises (`read.is_holding`).
@@ -64,10 +64,22 @@ ACCEPTANCE = "acceptance"
 """Why a preferred Review 2 model is pending (`decide`): the acceptance artifact does not name its program."""
 GATES = "gates_on_device"
 """Why a preferred Review 2 model of an accepted program is pending (`decide`, ADR-1932 section 2): a device the hub
-gives work may still run GitHub gates that ignore `review2_models` and take the base's `review2_model` themselves."""
+gives gate work (a runner below `GATE_WORK_MINIMUM`) may still run GitHub gates that ignore `review2_models` and take
+the base's `review2_model` themselves."""
 REVIEW2_MODELS_RUNNER = 7
 """The runner version from which a device's GitHub gates take the hub's `review2_models` (ADR-1882,
 `agent_hub.device.runner_version.RAISES`)."""
+GATE_WORK_MINIMUM = 6
+"""The lowest runner version the hub gives gate work - a Ready or a merge whose reviews a device would judge (ADR-1932,
+amendment of 2026-12-22 "The gates are central"). A release constant, the single source of the refusals of gate work;
+unlike `agent_hub.device.runner_version.MINIMUM` it holds back no other work, so `MINIMUM` stays a VM-only minimum.
+`github.merge` needs `merge_target` (check H3d, runner version 7) and the hub orders no device an auto-merge attempt
+(WP-29a), but a runner of version 6 still gets a session's `github.update_pull_request` and the `ready` order of
+auto-merge, which its own Ready rule judges with the base's `review2_model`: so this is 6 today, and
+`gates_take_decision` is false. It rises to 7 (`REVIEW2_MODELS_RUNNER`) in the same change that makes check H3e
+(`agent_hub.operations.readying`) and auto-merge (`agent_hub.automerge.store`) refuse that gate work to a runner below
+it, after the runner's Ready rule is gone (WP-29b, #1939);
+`tests/platform/hub/automerge/rules/test_review2_gates_central.py` fails until then."""
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
 HELD_KEYS = frozenset({"enabled", "never"})
 WAIVER_KEYS = frozenset({"prefix", "accounts"})
@@ -158,19 +170,28 @@ class Decidable(Protocol):
 
 
 def gates_take_decision() -> bool:
-    """Whether every device the hub gives work takes its Review 2 decision (ADR-1932 section 2): the hub's minimum
-    runner version (`agent_hub.device.runner_version.MINIMUM`) is at least `REVIEW2_MODELS_RUNNER`. Below it, a device
-    of the minimum runs GitHub gates that take the base's `review2_model` themselves, so the preferred model cannot take
-    effect. The change that moves the gates to the hub (ADR-1932 section 3, WP-29) replaces this condition."""
+    """Whether every device the hub gives gate work takes its Review 2 decision (ADR-1932 section 2 as amended on
+    2026-12-22, "The gates are central"): a fact of this release, never of the database, so the decision changes only
+    with a release and the paths that follow it (`agent_hub.sessions.review2`, `agent_hub.pulls.reader`,
+    `agent_hub.openpulls.store.review2_due`) act once on the change. True when every runner the hub expects takes
+    `review2_models` (`agent_hub.device.runner_version.MINIMUM` at least `REVIEW2_MODELS_RUNNER`), or when the hub gives
+    gate work only to such runners (`GATE_WORK_MINIMUM` at least `REVIEW2_MODELS_RUNNER`): a runner from
+    `REVIEW2_MODELS_RUNNER` takes the hub's model, one of this release decides no Ready and no merge at all (WP-29), and
+    a runner below `GATE_WORK_MINIMUM` gets no Ready and no merge to judge. False today: `MINIMUM` and
+    `GATE_WORK_MINIMUM` are both 6, so the hub decides the base's own `review2_model`.
+    `tests/platform/hub/automerge/rules/test_review2_gates_central.py` holds both halves once `GATE_WORK_MINIMUM` rises:
+    no runner module of this release decides Ready, and each gate-work path refuses a runner below
+    `GATE_WORK_MINIMUM`."""
     from agent_hub.device import runner_version  # noqa: PLC0415 - kept out of the module's import graph
 
-    return runner_version.MINIMUM >= REVIEW2_MODELS_RUNNER
+    return runner_version.MINIMUM >= REVIEW2_MODELS_RUNNER or GATE_WORK_MINIMUM >= REVIEW2_MODELS_RUNNER
 
 
 def in_effect(program: str) -> bool:
     """Whether the preferred Review 2 model of `program` applies now: its program is accepted
-    (`agent_hub.agents.acceptance.accepted`) and every device takes the decision (`gates_take_decision`). The one
-    condition of `decide` and of the review subagent of the accepted program (`agent_hub.agents.review_child`)."""
+    (`agent_hub.agents.acceptance.accepted`) and every device the hub gives gate work takes the decision (ADR-1932
+    section 2 as amended on 2026-12-22, `gates_take_decision`). The one condition of `decide` and of the review
+    subagent of the accepted program (`agent_hub.agents.review_child`)."""
     return _pending(program, None) is None
 
 
@@ -186,8 +207,8 @@ def decide(base: Decidable, accepted: Accepted | None = None) -> tuple[str | Non
     """`(model, pending)`: the model Review 2 into `base` must name now and why the preferred one does not apply
     (ADR-1882 section 1 as amended by ADR-1932 section 2, module docstring): the preferred model while it is in effect
     (`in_effect`), else the base's `review2_model` with the reason `ACCEPTANCE` (its program is not accepted) or
-    `GATES` (a device the hub gives work does not take the decision); never both, so a Review 2 of the other model
-    never counts at the same time."""
+    `GATES` (a device the hub gives gate work does not take the decision); never both, so a Review 2 of the other
+    model never counts at the same time."""
     if base.review2_preferred is None or base.review2_program is None:
         return base.review2_model, None
     pending = _pending(base.review2_program, accepted)

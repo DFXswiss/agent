@@ -54,13 +54,14 @@ word, refuses it. Reads and background work wait below their floor (`Budget.floo
 holds, else `FLOOR_READ` (15 %, the write reserve) and `RESERVE_SHARE` (40 %) of the limit. Below
 `FAIR_FROM` (50 %), and only while the budget is used faster than its window passes (`Budget.behind`: less of it left
 than of the hour), a session that spent more than its even part of the window (`Budget.fair`: the limit without the
-write reserve, split between the sessions of every daemon that spent a request of their own in it - background work
-done for a session is not counted) waits, so one busy session cannot use up what the others need, and nobody waits
-while the budget lasts to the reset. A held request fails `rate_limited` with the seconds to the reset (for the fair
-share: until the budget is on pace again; below a floor of the hub: at most until the hub's view that named the floor
-runs out, `Budget.recheck`, since the hub decides its floors anew every few seconds and they fall with the time left),
-counts as a hold of its lane (`Budget.waited`) and writes them into the step's note: the pipeline holds or waits the
-step and goes on by itself at that time - the scheduler admits it then or holds it again -, the keeper skips its round.
+write reserve, split between the sessions of every daemon that spent a read of their own in it - neither background
+work done for a session nor a write is counted) waits, so one busy session cannot use up what the others need, and
+nobody waits while the budget lasts to the reset. A held request fails `rate_limited` with the seconds to the reset
+(for the fair share: until the budget is on pace again; below a floor of the hub: at most until the hub's view that
+named the floor runs out, `Budget.recheck`, since the hub decides its floors anew every few seconds and they fall with
+the time left), counts as a hold of its lane (`Budget.waited`) and writes them into the step's note: the pipeline
+holds or waits the step and goes on by itself at that time - the scheduler admits it then or holds it again -, the
+keeper skips its round.
 
 **Shared view** (ADR-1051 section 2, `Shared`, `github.budgets`): every central executor counts against the same
 budget of an identity, but each daemon sees only GitHub's answers to its own requests. Each daemon reports its budgets
@@ -352,9 +353,9 @@ def keeps(path: str, raw: bytes, *, app: bool = False) -> bool:
 class Shared:
     """The hub's view of one budget across every daemon of its identity (module docstring, "Shared view"; ADR-1051
     section 2): GitHub's `limit`, the lowest `remaining` and the `reset` of the window of the word GitHub gave last
-    (among equally new words the earliest) any daemon reported, the `sessions` of all daemons that spent a request of
-    their own in it, the remaining below which each lane waits (`floors`, `read` and `background`; a write never
-    waits) and the floors of the window that follows the reset
+    (among equally new words the earliest) any daemon reported, the `sessions` of all daemons that spent a read of
+    their own in it (neither background work nor writes count), the remaining below which each lane waits (`floors`,
+    `read` and `background`; a write never waits) and the floors of the window that follows the reset
     (`following`: held operations go on at the reset, all at once, before the next view arrives), whether the hub
     raised the low alarm (`low`), and the wall-clock time until which the view holds (`until`: the hub's `valid_for`
     after the answer arrived). `spent` is what this daemon counted since the view arrived: it is taken from
@@ -447,11 +448,13 @@ class Budget:
     def spend(self, kind: str, session: str | None, lane: str = "read") -> None:
         """One counted request of `lane` and `session` in the current window: counted for the next report and taken
         from the hub's view; background work done for a session (`keeper`, `outcomes`) is not the session's own and
-        is not counted for its fair share."""
+        is not counted for its fair share, and neither is a write: the fair share (`fair`) splits the limit without
+        the write reserve between the sessions' reads, and a write never waits, so a session that commits, pushes or
+        comments a lot does not lose its reads to its writes (incident of 2026-12-22)."""
         self.counted[lane] = self.counted.get(lane, 0) + 1
         if self.shared is not None:
             self.shared.spent += 1
-        if session is not None and kind not in BACKGROUND_KINDS:
+        if session is not None and kind not in BACKGROUND_KINDS and lane != "write":
             self.spent[session] = self.spent.get(session, 0) + 1
 
     def waited(self, lane: str, seconds: float) -> None:
@@ -478,7 +481,8 @@ class Budget:
 
     def fair(self, now: float | None = None) -> float:
         """A session's even part of the window: the limit without the write reserve `FLOOR_READ`, split between the
-        sessions that spent a request in it - on every daemon while the hub's view holds (`Shared.sessions`)."""
+        sessions that spent a read of their own in it (`spend`: neither background work nor writes count) - on every
+        daemon while the hub's view holds (`Shared.sessions`)."""
         found = None if now is None else self.view(now)
         sessions = max(len(self.spent), 0 if found is None else found.sessions)
         return (self.limit or (0 if found is None else found.limit)) * (1 - FLOOR_READ) / max(sessions, 1)

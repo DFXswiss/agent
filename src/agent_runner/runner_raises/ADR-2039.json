@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "a runner without ADR-2039 ignores conflict_free_start and opens branches and pull requests with merge conflicts"}

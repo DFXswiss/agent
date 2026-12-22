@@ -31,6 +31,15 @@ A moved target branch never changes that and is never a reason to wait, to pause
 A task that will change a repository opens its draft pull request **before any code is written**.
 Its first step is: create the feature branch from the base, create **one signed initial commit** (an empty commit is allowed), **push** it, and **open a draft pull request**.
 Only then does the task write files in that checkout.
+The feature branch starts from the freshly fetched head of the base branch the pull request will target, as a rule the repository's working branch (for example `develop`, or the default branch where there is none), never from an older commit and as a rule never from another pull request's branch.
+The same page or the same files are no reason to stack.
+Stacking is allowed only when the work is impossible without another open pull request's unmerged code and that pull request is free of conflicts at that moment (`mergeable` freshly read true); the stacked pull request still targets the base branch, never the other pull request's branch.
+When that pull request has a conflict, or its `mergeable` stays unknown after reading it again, the work does not stack: whatever part needs none of its code is done from the base branch, and for the rest the work names which pull request must be free of conflicts or merged first, or a person is asked.
+The stacked pull request's text names the lower pull request under `Depends on`, which commits belong to it, and the merge order `after <repo>#<n>`.
+It stays a draft, without a review comment, Ready or merge, until the lower pull request is merged and the upper branch is brought over; then the lower one is dropped from `Depends on`.
+Its own change is written and pushed as usual; once only its closing process is left, the work on it stops with a note that the pull request waits for `<repo>#<n>`, and resumes once the lower one is merged.
+After the lower pull request's (squash) merge the upper branch is brought over by merging the base branch into it with a signed merge commit (on agent.dfx.swiss `github.merge_base`), never by a rebase; in each conflict the base side wins for the lower pull request's content, and the diff against the base must then show only the pull request's own change.
+`mergeable` is read right after the draft is opened and after every push; only `true` passes, and a conflict is resolved before further work.
 A task that only reads or researches opens no pull request.
 That initial commit is the task's **first signed task commit**: where another document says the draft is published immediately after the first signed task commit (for example `AGENTS.md` and the agent-base line of `CONTRIBUTING.md`), it means this initial commit, made before any code.
 
