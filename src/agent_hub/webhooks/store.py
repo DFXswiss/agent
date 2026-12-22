@@ -10,8 +10,9 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
   to the new secret without a gap. At most `MAX_ACTIVE` hooks are active at once.
 - `retire_hook`: ends a hook now (its row stays, E-66).
 - `active_secrets`: the hooks a delivery may be signed with at `now`, newest first (bounded by `MAX_ACTIVE`), with
-  their kind, an `app` hook's App and whether the delivery's installation is bound to it by a public organization of
-  the platform - in the one statement the route made before (`ACTIVE_SECRETS`, which says what that unverified
+  their kind and an `app` hook's App - the one statement the route made before (`ACTIVE_SECRETS`).
+- `bound`: after the signature verified, `RAW_LOCK` and whether a public organization of the platform bound the
+  delivery's installation to the `app` hook's App, in one statement (`BOUND_LOCK`, which says what that unverified
   binding protects and what not).
 - `store_raw`: stores an accepted delivery of any event completely, in the clear, in one statement (ADR-1937 section
   4.4, `hub.github_delivery_raw`): `seq` one above the highest under `RAW_LOCK`, so commit order is `seq` order and the
@@ -30,7 +31,8 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
   migration `20261222181539_github_hook_kind`).
 - `next_raw`, `NEXT_RAW`: the relay reads the kind of a stored delivery's hook in the statement that reads the row.
 - `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery.
-- `hooks`: the list for an operator (never the secret).
+- `hooks`: the list for an operator (never the secret); its statement stays develop's until the repair of V65
+  (DFXswiss/agent#2114) is on develop, so it names no kind yet (Review 1 of #2092).
 - `measure`: what the monitoring textfile shows (`agent_hub.storage.textfile`).
 """
 
@@ -80,7 +82,7 @@ through an `app` hook."""
 
 OWNER, APP = "owner", "app"
 """The kinds of a hook (`hub.github_hook.kind`, ADR-1937 section 4.3): an `owner` hook speaks for its owner, an `app`
-hook for the bound installations of its App (`Hook.installations`)."""
+hook for the installations a public organization bound to its App (`bound`, `BOUND_LOCK`)."""
 
 
 @dataclass(frozen=True)
@@ -91,9 +93,6 @@ class Hook:
     kind: str = OWNER
     app_id: int | None = None
     """The App of an `app` hook (`hub.github_hook.app_id`), None for an `owner` hook."""
-    bound: bool = False
-    """For an `app` hook: whether the installation the delivery names is bound to its App by a public organization of
-    the platform (`ACTIVE_SECRETS`); always False for an `owner` hook."""
 
 
 @dataclass(frozen=True)
@@ -139,9 +138,11 @@ STORE_RAW = (
 )
 
 
-def store_raw(connection: Any, raw: Raw, now: datetime) -> int | None:
-    """Store an accepted delivery completely (module docstring); its `seq`, None for a delivery ID stored already."""
-    connection.execute(RAW_LOCK)
+def store_raw(connection: Any, raw: Raw, now: datetime, *, locked: bool = False) -> int | None:
+    """Store an accepted delivery completely (module docstring); its `seq`, None for a delivery ID stored already.
+    `locked`: the transaction holds `RAW_LOCK` already (`bound`)."""
+    if not locked:
+        connection.execute(RAW_LOCK)
     row = connection.execute(
         STORE_RAW,
         (
@@ -197,20 +198,34 @@ def _active(now: datetime) -> tuple[str, dict[str, Any]]:
 
 
 ACTIVE_SECRETS = (
-    "SELECT h.id, h.owner, h.secret, h.kind, h.app_id, h.kind = 'app' AND EXISTS (SELECT 1 FROM hub.github_app a"
-    " JOIN hub.credential c ON c.id = a.identity_id JOIN hub.org o ON o.id = c.owner_id"
-    " WHERE a.app_id = h.app_id AND a.installation_id = %(installation)s AND c.kind = 'github'"
-    " AND c.owner_kind = 'org' AND NOT o.private) FROM hub.github_hook h WHERE {where}"
-    " ORDER BY h.created_at DESC, h.id DESC LIMIT %(n)s"
+    "SELECT id, owner, secret, kind, app_id FROM hub.github_hook WHERE {where}"
+    " ORDER BY created_at DESC, id DESC LIMIT %(n)s"
 )
-"""The active hooks, newest first, and for an `app` hook whether the installation the delivery names is bound to its
-App, in the same statement: the webhook route reads the hooks once, as before, and adds no statement for the kinds
-(ADR-2032 section 9). The membership is one lookup per active `app` hook in the partial index
-`github_app_installations` (`app_id`, `installation_id`), so its cost does not grow with the bindings.
+"""The active hooks, newest first, with their kind and an `app` hook's App: the one statement the webhook route makes
+before the signature is verified, as before the kinds (ADR-2032 section 9); nothing of the delivery is read for it."""
 
-The installation is the delivery's `installation.id` before its signature is verified. It is a lookup key only and safe
-so: it decides nothing by itself - the HMAC over the whole body decides which hook, if any, signed the delivery, and the
-route reads `bound` only of that hook; a forger who names any installation gets `401 signature_invalid` all the same.
+
+def active_secrets(connection: Any, now: datetime) -> list[Hook]:
+    """The hooks that verify a delivery at `now`, newest first, each with its kind and an `app` hook's App
+    (`ACTIVE_SECRETS`)."""
+    where, params = _active(now)
+    rows = connection.execute(ACTIVE_SECRETS.format(where=where), {**params, "n": MAX_ACTIVE}).fetchall()
+    return [
+        Hook(UUID(str(row[0])), str(row[1]), bytes(row[2]), str(row[3]), None if row[4] is None else int(row[4]))
+        for row in rows
+    ]
+
+
+BOUND_LOCK = (
+    "SELECT pg_advisory_xact_lock(hashtext('hub.github_delivery_raw')), EXISTS (SELECT 1 FROM hub.github_app a"
+    " JOIN hub.credential c ON c.id = a.identity_id JOIN hub.org o ON o.id = c.owner_id"
+    " WHERE a.app_id = %s AND a.installation_id = %s AND c.kind = 'github' AND c.owner_kind = 'org' AND NOT o.private)"
+)
+"""`RAW_LOCK` and, in the same statement, whether a public organization of the platform has bound `installation` to
+the App (`bound`): the first statement of the store transaction of an `app` hook's delivery, after its signature was
+verified, so the route keeps its statements and reads the binding only for a delivery GitHub signed. One lookup in
+the partial index `github_app_installations` (`app_id`, `installation_id`), so its cost does not grow with the
+bindings.
 
 The binding is no proof (ADR-2032 S2, Review 1 of #2092): `hub.github_app.installation_id` is the choice an active
 admin of a public organization made with `PUT /v1/github-identities/{id}/installation`, written without a GitHub call
@@ -223,24 +238,10 @@ delivery is never handed to the pull reader (`relay.APP_HOOK_HANDOFF`); the plat
 sealed in their feed; an operator sees counts."""
 
 
-def active_secrets(connection: Any, now: datetime, installation: int | None = None) -> list[Hook]:
-    """The hooks that verify a delivery at `now`, newest first, each with its kind, an `app` hook's App and whether
-    `installation` (the delivery's `installation.id`, a lookup key only) is bound to it (`ACTIVE_SECRETS`)."""
-    where, params = _active(now)
-    rows = connection.execute(
-        ACTIVE_SECRETS.format(where=where), {**params, "n": MAX_ACTIVE, "installation": installation}
-    ).fetchall()
-    return [
-        Hook(
-            UUID(str(row[0])),
-            str(row[1]),
-            bytes(row[2]),
-            str(row[3]),
-            None if row[4] is None else int(row[4]),
-            bool(row[5]),
-        )
-        for row in rows
-    ]
+def bound(connection: Any, app_id: int, installation: int) -> bool:
+    """Take `RAW_LOCK` and answer whether `installation` is bound to the App `app_id` (`BOUND_LOCK`); the caller then
+    stores with `store_raw(..., locked=True)` or counts the refusal in the same transaction."""
+    return bool(connection.execute(BOUND_LOCK, (app_id, installation)).fetchone()[1])
 
 
 ROTATES = {
@@ -383,31 +384,24 @@ def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LI
     }
 
 
-LISTED_HOOKS = (
-    "SELECT h.id, h.owner, h.created_at, h.retired_at, count(d.seq), max(d.received_at), h.kind, h.app_id"
-    " FROM hub.github_hook h LEFT JOIN hub.github_delivery d ON d.hook_id = h.id GROUP BY h.id"
-    " ORDER BY h.created_at DESC, h.id DESC LIMIT %s"
-)
-"""The operator's list (`hooks`): it counts every feed row of each listed hook, so it grows with the feed - over
-100 ms at a million feed rows before ADR-2032 S2 as after it, the violation V65 of `hub-call-inventory.md`."""
-
-
 def hooks(connection: Any, now: datetime) -> tuple[list[dict[str, Any]], bool]:
-    """The hooks, newest first, at most `MAX_LISTED`, with their kind (and an `app` hook's App), their deliveries and
-    their last one (never the secret), and whether older ones were left out (`LISTED_HOOKS`)."""
-    rows = connection.execute(LISTED_HOOKS, (MAX_LISTED + 1,)).fetchall()
+    """The hooks, newest first, at most `MAX_LISTED`, with their deliveries and their last one (never the secret), and
+    whether older ones were left out."""
+    rows = connection.execute(
+        "SELECT h.id, h.owner, h.created_at, h.retired_at, count(d.seq), max(d.received_at) FROM hub.github_hook h"
+        " LEFT JOIN hub.github_delivery d ON d.hook_id = h.id GROUP BY h.id ORDER BY h.created_at DESC, h.id DESC"
+        " LIMIT %s",
+        (MAX_LISTED + 1,),
+    ).fetchall()
     found = []
-    for hook_id, owner, created, retired, count, last, kind, app_id in rows[:MAX_LISTED]:
+    for hook_id, owner, created, retired, count, last in rows[:MAX_LISTED]:
         item: dict[str, Any] = {
             "id": str(hook_id),
             "owner": str(owner),
-            "kind": str(kind),
             "created_at": format_time(created),
             "active": retired is None or retired > now,
             "deliveries": int(count),
         }
-        if app_id is not None:
-            item["app_id"] = int(app_id)
         if retired is not None:
             item["retired_at"] = format_time(retired)
         if last is not None:

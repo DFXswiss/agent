@@ -5,9 +5,12 @@ statements and time, and every other statement S2 changed stays within 100 ms at
 20 of them active (`store.MAX_ACTIVE`; 2 `app` hooks), the signing hook the oldest active one, so it is compared last;
 5,000 or 50,000 bindings of the hooks' App (`hub.github_app` on company GitHub records of an organization) and 5,000
 of another App. The same number of deliveries is sent through an `owner` hook (the path of before) and through an
-`app` hook for a bound installation, and `REFUSED` deliveries of an unbound installation through the `app` hook. The
-installation is one lookup in the statement that reads the hooks (`store.ACTIVE_SECRETS`), so its cost does not grow
-with the bindings; printed per path the statements per request by shape and the plan of that statement.
+`app` hook for a bound installation, and `REFUSED` deliveries of an unbound installation through the `app` hook and
+forged ones of 1 MiB with a wrong signature. The installation is checked after the signature, one lookup in the store
+transaction's first statement with the order's lock (`store.BOUND_LOCK`), so its cost does not grow with the bindings
+and a forged delivery is never parsed; printed per path the statements per request by shape and the plan of that
+statement. Asserted: 10 statements per stored delivery through either kind, 9 per refusal of an unbound installation,
+8 per forged delivery.
 
 `test_the_relay_hands_on_with_the_hook_s_kind_from_its_one_read`: the job `webhooks.relay` over `RELAYED` deliveries
 through each kind at 100,000 stored deliveries; the kind comes from the read of the row (`store.NEXT_RAW`), so an
@@ -17,8 +20,8 @@ read) and one more, the count of the skipped hand-off.
 `test_the_other_statements_s2_changed_stay_within_the_bound`: `GET /v1/device/github-events` (`store.FEED_HOOKS`),
 `POST /v1/device/github-budgets` and `GET /v1/platform/github-budgets` (`github_budgets.store.ACTIVE_HOOKS` and
 `owners`) and `POST /v1/platform/github-hooks` (`store.ROTATES`, the insert) at 400 hooks and `FEED_ROWS` rows of the
-feed spread over them, 200 owners' words of 5 devices; `GET /v1/platform/github-hooks` (`store.hooks`) only as its
-statement's plan and time (`HOOK_LIST`, the recorded violation V65).
+feed spread over them, 200 owners' words of 5 devices. `GET /v1/platform/github-hooks` is not measured here: this
+pull request leaves its statement as develop has it until its repair (V65, DFXswiss/agent#2114) is on develop.
 
 Each request is timed as ADR-1191 section 2 says (`Timer` around the app's whole stack), each statement by the hub's
 own figures (`agent_hub.http.timing.TIMINGS`); the bound holds for every single request and statement."""
@@ -69,6 +72,8 @@ STORED = 100_000
 FEED_ROWS = 1_000_000
 CALLS = 50
 ROUTE = "github/webhooks"
+FORGED_BYTES = 1024 * 1024
+"""A forged delivery of the largest body the route reads (`routes.MAX_BODY`)."""
 
 HOOKS = f"""
 INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by, retired_at, kind, app_id)
@@ -145,14 +150,6 @@ def plan(owner: psycopg.Connection[Any], statement: str, params: Any) -> list[st
     return [str(row[0]).strip() for row in rows if any(word in str(row[0]) for word in keep)]
 
 
-HOOK_LIST = store.LISTED_HOOKS
-"""The list of `GET /v1/platform/github-hooks` (`store.hooks`): at `FEED_ROWS` rows it is over 100 ms on develop before
-ADR-2032 S2 as after it (S2 only adds the kind and the App to its columns), the violation V65 of
-`docs/platform/hub-call-inventory.md`. A hub statement over the bound fails any test
-(`tests/platform/hub/statement_budget.py`), so this test does not call the route at that volume: it measures the
-statement's plan and time on the owner's own connection and prints them."""
-
-
 def within(found: timing.Timings, name: str, durations: dict[str, list[float]]) -> None:
     """Print and assert ADR-1191's bound for every measured request and every statement under `name`."""
     for label, values in durations.items():
@@ -203,36 +200,56 @@ def test_the_webhook_route_keeps_its_statements_and_time_with_the_hook_kinds(
     quiet(migrated_db, "hub.github_hook", "hub.credential", "hub.github_app")
     found, timer = measured(monkeypatch, watch)
 
-    def deliver(payload: dict[str, Any], hook: dict[str, Any], status: int) -> float:
+    def post(body: bytes, headers: dict[str, str], status: int) -> float:
         before = len(timer.seen)
-        delivery = gh.deliver("push", payload, secret_of(hook))
-        answer = hub.anon.post(PATH, content=delivery.body, headers=delivery.headers, extensions={"contract": False})
+        answer = hub.anon.post(PATH, content=body, headers=headers, extensions={"contract": False})
         assert answer.status_code == status, answer.text
         assert len(timer.seen) == before + 1
         return timer.seen[-1]
 
-    for _ in range(WARM):
+    def deliver(payload: dict[str, Any], hook: dict[str, Any], status: int) -> float:
+        delivery = gh.deliver("push", payload, secret_of(hook))
+        return post(delivery.body, delivery.headers, status)
+
+    def forged(n: int) -> float:
+        """A forged delivery of `FORGED_BYTES`: no JSON, no valid signature; refused `401` after its HMACs only."""
+        body = b"x" * FORGED_BYTES
+        headers = {
+            "Content-Type": "application/json",
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": f"forged-{n}",
+            "X-Hub-Signature-256": gh.signature(b"0" * 64, body),
+        }
+        return post(body, headers, 401)
+
+    for n in range(WARM):
         deliver(app_push("warm-org", BOUND), app_hook, 200)
         deliver(app_push("dfx-org", None), owner_hook, 200)
         deliver(app_push("warm-org", 1), app_hook, 403)
+        forged(n)
     relayed(watch)
     gc.collect()
-    paths: dict[str, tuple[Callable[[], dict[str, Any]], dict[str, Any], int, int]] = {
-        "owner hook, its owner": (lambda: app_push("dfx-org", None), owner_hook, 200, DELIVERIES),
-        "app hook, a bound installation": (lambda: app_push("unhooked-org", BOUND), app_hook, 200, DELIVERIES),
-        "app hook, an unbound installation": (lambda: app_push("unhooked-org", 1), app_hook, 403, REFUSED),
+    paths: dict[str, tuple[Callable[[int], float], int]] = {
+        "owner hook, its owner": (lambda n: deliver(app_push("dfx-org", None), owner_hook, 200), DELIVERIES),
+        "app hook, a bound installation": (lambda n: deliver(app_push("u-org", BOUND), app_hook, 200), DELIVERIES),
+        "app hook, an unbound installation": (lambda n: deliver(app_push("u-org", 1), app_hook, 403), REFUSED),
+        "forged, 1 MiB": (lambda n: forged(WARM + n), REFUSED),
     }
     durations: dict[str, list[float]] = {}
     per_request: dict[str, float] = {}
-    for name, (payload, hook, status, count) in paths.items():
+    for name, (call, count) in paths.items():
         start = shapes(found, ROUTE)
-        durations[name] = [deliver(payload(), hook, status) for _ in range(count)]
+        durations[name] = [call(n) for n in range(count)]
         made = shapes(found, ROUTE) - start
         per_request[name] = sum(made.values()) / count
         print("statements per request", name, per_request[name], {text: n / count for text, n in made.items()})
-    where = store.ACTIVE_SECRETS.format(where="(retired_at IS NULL OR retired_at > %(now)s)")
-    print("plan", app_bindings, plan(owner, where, {"now": now, "n": store.MAX_ACTIVE, "installation": BOUND}))
-    assert per_request["owner hook, its owner"] == per_request["app hook, a bound installation"] == 10
+    print("plan", app_bindings, plan(owner, store.BOUND_LOCK, (APP_ID, BOUND)))
+    assert per_request == {
+        "owner hook, its owner": 10,
+        "app hook, a bound installation": 10,
+        "app hook, an unbound installation": 9,
+        "forged, 1 MiB": 8,
+    }
     within(found, ROUTE, durations)
 
 
@@ -325,7 +342,6 @@ def test_the_other_statements_s2_changed_stay_within_the_bound(
             {"now": now},
         ),
         ("ACTIVE_HOOKS", budget_store.ACTIVE_HOOKS, (now,)),
-        ("HOOK_LIST (V65)", HOOK_LIST, (store.MAX_LISTED + 1,)),
     ):
         print("plan", name, plan(owner, statement, params))
     within(found, "github-", durations)

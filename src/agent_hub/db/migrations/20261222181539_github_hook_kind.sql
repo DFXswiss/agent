@@ -13,8 +13,9 @@
 -- belongs to: it is no owner its deliveries are checked against, and the owner-keyed readers (the feed's hooks, the
 -- budgets' silent owners) read `owner` hooks only.
 --
--- The index `github_app_installations` serves the one lookup of a delivery's installation inside the route's existing
--- read of the active hooks (`agent_hub.webhooks.store.ACTIVE_SECRETS`), so that read stays one statement.
+-- The index `github_app_installations` serves the one lookup of a delivery's installation after its signature verified,
+-- in the first statement of the transaction that stores it (`agent_hub.webhooks.store.BOUND_LOCK`, with the order's
+-- lock), so the route keeps its statements.
 --
 -- `github_delivery_count` takes the outcome `handoff_skipped`: a relayed delivery of an `app` hook that the relay
 -- does not hand to the pull reader on purpose, counted by its reason (`app_hook`,

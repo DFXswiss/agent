@@ -8,29 +8,28 @@
 | `GET /v1/platform/github-hooks` | `platform:admin`: every hook with its deliveries (never a secret) |
 | `POST /v1/platform/github-hooks/{id}/retire` | `platform:operator` |
 
-**A delivery** (`POST /v1/github/webhooks`, body at most `MAX_BODY`, its parse, digest and HMACs off the event loop;
+**A delivery** (`POST /v1/github/webhooks`, body at most `MAX_BODY`, its HMACs, parse and digest off the event loop;
 GitHub's headers `X-GitHub-Event`, `X-GitHub-Delivery`, `X-Hub-Signature-256`), checked in this order - the first
 failure is refused, counted per reason (`store.count`, outcome `refused`, `REFUSALS`) and nothing else is kept. The
-body is parsed before the hooks are read, only so the read can look up the installation it names (a key, never
-trusted before the signature verified):
+body is parsed only after its signature verified, so a forged delivery costs its HMACs and nothing more:
 
 1. the three headers are present and well-formed - the event any name of `deliveries.EVENT_RE`, so every event GitHub
    sends (ADR-1937 section 4.2) -, the content type is JSON (`headers`: `400 request_invalid`);
 2. the signature verifies with the secret of an active hook (`deliveries.signature_valid`; `signature`: `401
    signature_invalid`);
 3. the body is a JSON object (`body`: `400 request_invalid`);
-4. the hook may speak for it (`_refusal`; `owner` or `installation`: `403 forbidden`): an `owner` hook for the GitHub
+4. the hook may speak for it (`_check`; `owner` or `installation`: `403 forbidden`): an `owner` hook for the GitHub
    owner the delivery names (`deliveries.owner_of`), its own (`owner`); since 2026-12-22, while the switch
    `github_hook_kinds` is on (ADR-1937 W2, ADR-2032 S2), an `app` hook
    - for the App webhook's own `ping` when the App it names (`hook.app_id`, `deliveries.ping_app_of`) is the hook's;
      the stored row's owner is then the hook's, the account the App belongs to;
-   - else for the App installation the delivery names (`deliveries.installation_of`) when a public organization of the
-     platform has bound it to the hook's App (`store.Hook.bound`, one lookup in the statement that reads the hooks, so
-     the request makes no statement more; an unverified binding, `store.ACTIVE_SECRETS`) - `installation` without
-     one, so a delivery with no installation (`github_app_authorization`, `security_advisory`, a `ping` of another
-     App) is counted apart from a foreign owner's -, and only when the delivery names an owner (`owner`): the
-     installation events (`deliveries.INSTALLATION_EVENTS`) the account of their installation, every other event as
-     for an `owner` hook;
+   - else for the App installation the delivery names (`deliveries.installation_of`; `installation` when it names
+     none: `github_app_authorization`, `security_advisory`, a `ping` of another App) when a public organization of the
+     platform has bound it to the hook's App - checked after the signature, in the store transaction's first statement
+     with the order's lock (`store.bound`, `store.BOUND_LOCK`, an unverified binding), and refused and counted
+     `installation` in that same transaction when it is not -, and only when the delivery names an owner (`owner`, in
+     that transaction too): the installation events (`deliveries.INSTALLATION_EVENTS`) the account of their
+     installation, every other event as for an `owner` hook;
    while the switch is off every hook is checked as an `owner` hook;
 5. its delivery ID was not stored before (`replay`: `409 id_conflict`; GitHub's own redelivery of a delivery the hub
    kept is a replay as well: the hub has it already).
@@ -74,6 +73,7 @@ from fastapi import Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.crypto.encoding import MAX_SAFE_INTEGER
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -113,7 +113,9 @@ class HookRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     owner: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
     kind: Literal["owner", "app"] = "owner"
-    app_id: int | None = Field(default=None, gt=0, le=deliveries.MAX_BIGINT)
+    app_id: int | None = Field(default=None, gt=0, le=MAX_SAFE_INTEGER)
+    """The App's numeric ID, at most 2^53-1: it reaches the audit chain and every JSON answer, which take only safe
+    integers (`agent_hub.audit.chain`)."""
 
 
 class EmptyRequest(BaseModel):
@@ -142,18 +144,18 @@ def _app_path(hook: store.Hook, kinds: bool) -> bool:
     return kinds and hook.kind == store.APP
 
 
-def _refusal(hook: store.Hook, payload: dict[str, Any], event: str, owner: str | None, kinds: bool) -> str | None:
-    """The reason the hook whose secret verified the delivery may not speak for it, None when it may (module docstring,
-    step 4). An `owner` hook - and every hook while the switch is off - speaks for its own owner (`owner`). An `app`
-    hook speaks for the App webhook's own `ping` that names its App (`hook.app_id`), else only for an installation a
-    public organization bound to its App (`installation` when none is) that names an owner (`owner` when none)."""
+def _check(hook: store.Hook, payload: dict[str, Any], event: str, owner: str | None, kinds: bool) -> str | int | None:
+    """What the route checks of the hook whose secret verified the delivery before it stores it (module docstring,
+    step 4): a refusal reason (`str`), the installation whose binding the store transaction checks (`int`), or None
+    when the hook speaks for it. An `owner` hook - and every hook while the switch is off - speaks for its own owner
+    (`owner`). An `app` hook speaks for the App webhook's own `ping` that names its App (`hook.app_id`), else only for
+    an installation it names (`installation` when it names none) whose binding the store transaction checks."""
     if not _app_path(hook, kinds):
         return None if owner == hook.owner else "owner"
     if event == "ping" and deliveries.ping_app_of(payload) == hook.app_id:
         return None
-    if not hook.bound:
-        return "installation"
-    return None if owner is not None else "owner"
+    installation = deliveries.installation_of(payload)
+    return "installation" if installation is None else installation
 
 
 def _parse(body: bytes) -> tuple[object, bytes]:
@@ -182,25 +184,23 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     body = await request.body()
     now = context.clock()
     kinds = context.config.features.enabled(GITHUB_HOOK_KINDS)
-    # the parse, the digest and the HMACs (one per active secret over up to MAX_BODY) run off the event loop; the
-    # parse comes first only for the installation the hooks' read looks up (a key, nothing trusted before the HMAC)
-    payload, digest = await asyncio.to_thread(_parse, body)
-    lookup = deliveries.installation_of(payload) if kinds and isinstance(payload, dict) else None
-    hooks = await _in_transaction(context, lambda c: store.active_secrets(c, now, lookup))
-    # GitHub signs with the text pasted into its form, which is the secret's hex (the create route answers `hex()`)
+    hooks = await _in_transaction(context, lambda c: store.active_secrets(c, now))
+    # the HMACs (one per active secret over up to MAX_BODY), the parse and the digest run off the event loop; GitHub
+    # signs with the text pasted into its form, which is the secret's hex (the create route answers `secret.hex()`)
     keys = [deliveries.pasted_key(hook.secret) for hook in hooks]
     index = await asyncio.to_thread(deliveries.signature_valid, signature, body, keys)
     if index is None:
         raise await _refuse(context, "signature")
     hook = hooks[index]
+    payload, digest = await asyncio.to_thread(_parse, body)
     if not isinstance(payload, dict):
         raise await _refuse(context, "body")
     app_path = _app_path(hook, kinds)
     owner = deliveries.owner_of(payload, event if app_path else None)
-    reason = _refusal(hook, payload, event, owner, kinds)
-    if reason is not None:
-        raise await _refuse(context, reason)
-    if app_path and owner is None:  # the App webhook's own ping: its row is the App's account's
+    checked = _check(hook, payload, event, owner, kinds)
+    if isinstance(checked, str):
+        raise await _refuse(context, checked)
+    if app_path and checked is None and owner is None:  # the App webhook's own ping: its row is the App's account's
         owner = hook.owner
     raw = store.Raw(
         delivery_id,
@@ -214,13 +214,25 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
         digest,
     )
 
-    def work(connection: Any) -> int | None:
-        seq = store.store_raw(connection, raw, now)
+    def work(connection: Any) -> int | str | None:
+        if checked is not None:  # an `app` hook's installation: its binding under the order's lock, then the owner
+            reason = None
+            if not store.bound(connection, int(hook.app_id or 0), checked):
+                reason = "installation"
+            elif owner is None:
+                reason = "owner"
+            if reason is not None:
+                store.count(connection, "refused", reason, now)
+                return reason
+        seq = store.store_raw(connection, raw, now, locked=checked is not None)
         if seq is not None:
             store.count(connection, "received", event, now)
         return seq
 
     seq = await _in_transaction(context, work)
+    if isinstance(seq, str):  # counted in the store transaction
+        code, status = REFUSALS[seq]
+        raise HubError(code, status=status)
     if seq is None:
         raise await _refuse(context, "replay")
     sizes.SIZES.stored(event, len(body))  # in memory, after the commit: the bytes per day of W4 (ADR-2032 S0)

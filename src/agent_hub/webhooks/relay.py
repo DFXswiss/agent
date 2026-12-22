@@ -56,7 +56,7 @@ APP_HOOK_HANDOFF = False
 """Whether a delivery that came through an `app` hook (ADR-1937 section 4.3, ADR-2032 S2) is handed to the pull reader.
 
 Off until package S5 of ADR-2032: such a delivery is accepted for an installation a public organization of the platform
-bound by its own unverified choice (`store.ACTIVE_SECRETS`), and the pull reader writes what it is handed into the rows
+bound by its own unverified choice (`store.BOUND_LOCK`), and the pull reader writes what it is handed into the rows
 of every organization whose list names the repository, which that organization's members read
 (`agent_hub.pulls.handoff.listed_repos`). So the relay stores it, feeds it to the platform devices' sealed feed like
 every delivery, counts the left-out hand-off (`store.HANDOFF_SKIPPED`, reason `app_hook`) and moves on; the deliveries

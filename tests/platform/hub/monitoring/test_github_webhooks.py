@@ -362,8 +362,9 @@ def test_an_app_hook_stores_a_delivery_for_an_owner_without_an_own_hook(watch: W
         ("refused", "installation"): 4,
         ("handoff_skipped", "app_hook"): 1,
     }
+    # the list names no kind until the repair of its statement (V65, DFXswiss/agent#2114) is on develop
     listed = operator.browser.get("/v1/platform/github-hooks").json()["hooks"]
-    assert [(item["kind"], item.get("app_id")) for item in listed] == [("app", APP_ID)]
+    assert [(item["id"], item["deliveries"], "kind" in item) for item in listed] == [(hook["id"], 1, False)]
 
 
 def app_ping(app_id: int) -> dict[str, Any]:
@@ -461,9 +462,8 @@ def test_an_owner_hook_still_speaks_only_for_its_own_owner_beside_an_app_hook(wa
     own = gh.deliver("push", app_push("dfx-org", None), secret_of(owner_hook))
     assert send(watch, own).status_code == 200
     assert counts(watch) == {("received", "push"): 1, ("refused", "owner"): 1}
-    listed = operator.browser.get("/v1/platform/github-hooks").json()["hooks"]
-    assert sorted(item["kind"] for item in listed) == ["app", "owner"]
-    assert next(item for item in listed if item["kind"] == "owner").get("app_id") is None
+    kinds = watch.desk.rows("SELECT kind, app_id FROM hub.github_hook ORDER BY kind")
+    assert [tuple(row) for row in kinds] == [("app", APP_ID), ("owner", None)]
 
 
 def test_an_app_hook_s_installation_counts_only_while_a_public_organization_binds_it(watch: Watch) -> None:
@@ -513,6 +513,61 @@ def test_an_app_hook_names_its_app_and_an_owner_hook_none(watch: Watch, body: di
     answer = admin(watch).browser.post("/v1/platform/github-hooks", json=body, extensions=NO_CONTRACT)
     assert answer.status_code in (400, 422)
     assert answer.json()["error"] == "request_invalid"
+
+
+@pytest.mark.parametrize("kinds", [True, False])
+def test_a_forged_delivery_is_refused_without_its_body_being_parsed(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, kinds: bool
+) -> None:
+    """Review 1 of #2092 (second pass), fix 1: the body is parsed only after its signature verified, with the switch on
+    and off - a forged delivery, here a body that is no JSON with a wrong signature, costs its HMACs and is `401`; the
+    route never parses it. A signed one is parsed once."""
+    hook = create_app(admin(watch))
+    if not kinds:
+        monkeypatch.setattr(routes, "GITHUB_HOOK_KINDS", "no_such_feature")
+    parsed: list[bytes] = []
+    real = routes._parse
+
+    def counting(body: bytes) -> tuple[object, bytes]:
+        parsed.append(body)
+        return real(body)
+
+    monkeypatch.setattr(routes, "_parse", counting)
+    forged = b"{not json" + b"x" * 1024
+    headers = {
+        "Content-Type": "application/json",
+        "X-GitHub-Event": "push",
+        "X-GitHub-Delivery": "forged-1",
+        "X-Hub-Signature-256": gh.signature(b"0" * 64, forged),
+    }
+    answer = watch.hub.anon.post(PATH, content=forged, headers=headers, extensions=NO_CONTRACT)
+    assert (answer.status_code, answer.json()["error"]) == (401, "signature_invalid")
+    assert parsed == []
+    signed = gh.deliver("ping", app_ping(APP_ID), secret_of(hook))
+    assert post(watch, signed, checked=False).status_code in (200, 403)
+    assert parsed == [signed.body]
+
+
+def test_an_app_id_is_a_safe_integer(watch: Watch) -> None:
+    """Review 1 of #2092 (second pass), fix 2: `app_id` reaches the audit chain and the answers, which take only safe
+    integers: 2^53 is refused `400` before anything is written, 2^53-1 is created and audited."""
+    operator = admin(watch)
+    too_large = operator.browser.post(
+        "/v1/platform/github-hooks",
+        json={"owner": APP_ACCOUNT, "kind": "app", "app_id": 2**53},
+        extensions=NO_CONTRACT,
+    )
+    assert too_large.status_code in (400, 422)
+    assert too_large.json()["error"] == "request_invalid"
+    assert audit_rows(watch.desk, "github_hook.create") == []
+    largest = create_app(operator, 2**53 - 1)
+    assert largest["app_id"] == 2**53 - 1
+    assert audit_rows(watch.desk, "github_hook.create")[-1][3] == {
+        "owner": APP_ACCOUNT,
+        "rotated": 0,
+        "kind": "app",
+        "app_id": 2**53 - 1,
+    }
 
 
 def test_a_new_hook_rotates_only_hooks_of_its_own_kind(watch: Watch) -> None:

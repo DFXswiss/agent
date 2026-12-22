@@ -631,7 +631,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: `hub.github_delivery_count` shows no refusal with the reason `owner` for an installed owner.
 - Removes: nothing.
 - Switch: `github_hook_kinds`.
-- Built on 2026-12-22 (#2092): the App's installations are those that a public organization of the platform chose for the App (`hub.github_app`), looked up in the statement of the active secrets the route already makes, so the route keeps its statements and makes no request to GitHub.
+- Built on 2026-12-22 (#2092): the App's installations are those that a public organization of the platform chose for the App (`hub.github_app`), looked up after the signature verified, in the first statement of the transaction that stores the delivery (with the order's lock), so a stored delivery keeps its 10 statements, nothing of a forged one is parsed, and the route makes no request to GitHub.
   That choice is unverified (Review 1 of #2092); until S5, an `app` hook's deliveries are stored for the mirror's later projection and replay and fed to the platform devices' sealed feed, but never handed to the pull reader (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`), so with S2 alone the deliveries of owners without a hook of their own feed no reader.
   The kind is the column `hub.github_hook.kind` (with `app_id` for an `app` hook), which S1's job can filter on; the runbook is section 2.4 of [hub-operation.md](runbooks/hub-operation.md).
 - Measurement amended on 2026-12-22 (#2092): an `app` hook's delivery without a bound installation (or without one at all, like `github_app_authorization`) is counted with a reason of its own, `installation`, and the App webhook's `ping` is accepted by its `hook.app_id`.

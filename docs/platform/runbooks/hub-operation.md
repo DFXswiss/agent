@@ -204,7 +204,7 @@ While the containment of ADR-1759 section 0 holds, a DEV or STG hub leaves `AGEN
 ### 2.4 Every event through both kinds of webhook (ADR-1937 W2, ADR-2032 S2; added 2026-12-22)
 
 The hub accepts a delivery signed with the secret of an active hook.
-An `owner` hook (every hook before 2026-12-22) speaks only for its own GitHub owner; an `app` hook is the webhook of a GitHub App and, while the hub's switch `github_hook_kinds` is on, speaks for every installation of that App a public organization of the platform has bound (`PUT /v1/github-identities/{id}/installation`).
+An `owner` hook (every hook before 2026-12-22) speaks only for its own GitHub owner; an `app` hook is the webhook of a GitHub App and, while the hub's switch `github_hook_kinds` is on, speaks for an installation of that App that a public organization of the platform has bound (`PUT /v1/github-identities/{id}/installation`).
 That binding is an unverified choice of the organization's admin: the hub calls no GitHub to check it (Review 1 of #2092).
 It protects this much: a delivery is stored only when GitHub signed it with the App's webhook secret, so the installation exists and is the App's, and some public organization of the platform named it.
 It does not prove that the organization owns or installed that installation.
@@ -213,7 +213,7 @@ With S2 alone, the deliveries of owners without a hook of their own are stored f
 An `app` hook's delivery is refused `403` and counted
 - with the reason `installation` when its installation is bound by no public organization, or when it names none - `github_app_authorization`, `security_advisory` and a `ping` that names another App (an App's own `ping` names no installation and is accepted when its `hook.app_id` is the hook's App; its stored row is the App's account's);
 - with the reason `owner` when it names no owner (a repository whose owner login differs from its full name, an installation event without its account).
-The switch is on in DEV only; switching it on for STG and PRD is a one-line change of `src/agent_hub/features.json` in a pull request.
+Switching it on for an environment is a one-line change of `src/agent_hub/features.json` in a pull request.
 Only the owner of the GitHub organizations and of the App can take the steps below; no pull request does them.
 
 **Permissions per event.**

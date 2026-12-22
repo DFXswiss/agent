@@ -191,7 +191,7 @@ def owner_of(payload: Mapping[str, Any], event: str | None = None) -> str | None
 def installation_of(payload: Mapping[str, Any]) -> int | None:
     """The ID of the App installation a delivery of an App's webhook is for (`installation.id`, which GitHub puts into
     every delivery to an App), None without a valid one: an `app` hook accepts a delivery only for an installation of
-    its App that the platform's organizations have bound (`agent_hub.webhooks.routes`, ADR-1937 section 4.3)."""
+    its App that a public organization of the platform has bound (`agent_hub.webhooks.routes`, ADR-1937 section 4.3)."""
     return _bigint(_obj(payload.get("installation")).get("id"))
 
 
