@@ -257,7 +257,7 @@ def _race(owner: psycopg.Connection[Any], repo: UUID, at: datetime) -> tuple[str
             "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
             (uuid4(), ORG, readied, outcome, ran),
         )
-    key, detail = ready.compensation(REPO, 7, HEAD)
+    key, detail = ready.compensation(REPO, 7, HEAD, readied)
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
         " VALUES (%s, %s, %s, 7, %s, 'draft_hold', %s, 'hub', %s, %s)",
@@ -278,6 +278,8 @@ def _change(owner: psycopg.Connection[Any], repo: UUID, to: str, at: datetime) -
 CASES = {
     "races_own_ready_after_record": "done",
     "reader_catches_up_after_its_reconciliation": "done",
+    "second_ready_stale_later": "done",
+    "second_ready_without_a_run": "done",
     "draft_at_record": "stale",
     "ready_again_after_a_draft": "stale",
     "a_ready_later_than_the_claim": "stale",
@@ -307,6 +309,18 @@ def test_a_compensation_never_undoes_a_ready_of_a_person_or_a_reviewed_head(
         _change(owner, repo, "false", ended + timedelta(seconds=5))  # the reader catches up through its own write
     elif case == "reader_catches_up_after_its_reconciliation":
         _change(owner, repo, "false", ended + timedelta(seconds=300))  # far beyond `readying.CLAIM_WINDOW`
+    elif case in ("second_ready_stale_later", "second_ready_without_a_run"):
+        # Review 1 of 2c4f3cb: a session's Ready of the same head accepted while auto-merge's wrote; it ends stale
+        # later or never runs - the compensation still counts from the claim of the Ready that wrote
+        second = _intent(owner, repo, "ready", clock() + timedelta(seconds=1), mode="hub")
+        if case == "second_ready_stale_later":
+            owner.execute(
+                "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+                (uuid4(), ORG, second, "stale", ended + timedelta(seconds=10)),
+            )
+        else:  # held by another process for the whole pass: it never gets a run row before the compensation
+            owner.execute("SELECT pg_advisory_lock(%s, hashtext(%s))", (live.LOCK, second))
+        _change(owner, repo, "false", ended + timedelta(seconds=5))
     elif case == "draft_at_record":
         _change(owner, repo, "true", ended)
     elif case == "ready_again_after_a_draft":
@@ -328,7 +342,10 @@ def test_a_compensation_never_undoes_a_ready_of_a_person_or_a_reviewed_head(
         monkeypatch.setattr(ready, "FactsAssessor", Elsewhere)
     outcome = CASES[case]
     orgs, lifecycle = writers()
-    assert ready.run_pass(hub_pool, ended, orgs) == {outcome: 1}
+    held = {"locked": 1} if case == "second_ready_without_a_run" else {}
+    assert ready.run_pass(hub_pool, ended, orgs) == {outcome: 1, **held}
+    if held:
+        owner.execute("SELECT pg_advisory_unlock_all()")
     assert _runs(owner)[key] == outcome
     assert [write.kind for write in lifecycle.written] == (["draft_hold"] if outcome == "done" else [])
 
@@ -377,7 +394,7 @@ def test_a_ready_github_answers_for_another_head_is_compensated_by_the_job_once(
     if answered != NEXT:
         assert reverts == []
         return
-    expected, detail = ready.compensation(REPO, 7, HEAD)
+    expected, detail = ready.compensation(REPO, 7, HEAD, key)
     assert reverts == [(NEXT, "hub", expected, detail, ended)]
     Fixed.found = dataclasses.replace(CLEAN, review2="missing")  # no clean reviews of the newer head
     again, lifecycle = writers()

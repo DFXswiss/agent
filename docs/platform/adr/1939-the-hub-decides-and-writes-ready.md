@@ -98,8 +98,10 @@ delivery came before the Ready's - the compensation waits (`deferred`, `prflow.r
 below.
 The reader records the newer head leaving draft through the hub's own Ready at its own read time, after the
 compensation was recorded and as late as its reconciliation; that change - the first to false at or after the claim
-of the readied Ready, without an upper bound - is the race's own and never cancels the compensation
+of exactly the Ready that wrote, without an upper bound - is the race's own and never cancels the compensation
 (`prflow.ready.DRAFT_SINCE`): any later Ready of a person or a session needs a change to true first, which counts.
+The compensation names that Ready by its key (`detail.readied_key`), so another Ready of the same head - a session's
+accepted while auto-merge's wrote, stale later or never run - never moves the start.
 Every bound of these statements is an index condition, so also a generic plan of a prepared statement never reads a
 pull request's older history.
 Where a link of auto-merge watches the pull request, the task is told once (`not_ready` with the reason

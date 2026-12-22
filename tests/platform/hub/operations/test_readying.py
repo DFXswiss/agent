@@ -99,13 +99,13 @@ def test_an_older_runner_is_never_refused_and_one_with_the_feature_must_name_the
     assert asked == [False, True]
     unwanted = readying.ReadyFacts(wanted=False)
     assert (
-        readying.decide(None, readying.TYPE, unwanted, org=ORG, wg_id=ORG, task_id=ORG, announced=announced(True))
+        readying.decide(None, readying.TYPE, unwanted, org=ORG, wg_id=ORG, task_id=ORG, announced=announced(True))  # type: ignore[arg-type]
         is None
-    )  # type: ignore[arg-type]
+    )
     assert (
-        readying.decide(None, "github.comment", None, org=ORG, wg_id=ORG, task_id=ORG, announced=announced(True))
+        readying.decide(None, "github.comment", None, org=ORG, wg_id=ORG, task_id=ORG, announced=announced(True))  # type: ignore[arg-type]
         is None
-    )  # type: ignore[arg-type]
+    )
     assert asked == [False, True]
     fact = compat.FACTS["ready_target"]
     assert (fact.when_missing, fact.feature, fact.types) == (compat.GATED, "ready.hub", frozenset())

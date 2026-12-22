@@ -8,7 +8,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -578,13 +578,13 @@ def test_a_reader_row_of_another_organization_is_never_the_tasks(
     is `not_own` before any fact is read."""
     task, session = ops.session()
     seed(ops, task, session)
-    real = readying.pull_store.read_pull
+    real = pull_store.read_pull
 
     def elsewhere(connection: Any, repo_id: UUID, number: int) -> Any:
         found = real(connection, repo_id, number)
         return None if found is None else dataclasses.replace(found, org_id=UUID(int=1))
 
-    monkeypatch.setattr(readying.pull_store, "read_pull", elsewhere)
+    monkeypatch.setattr(pull_store, "read_pull", elsewhere)
     answer = ops.register(ops.request(session, TYPE, ready_target=target())).json()
     assert answer["ready_target"] == {"refused": "not_own"}
     assert intents(ops) == []
@@ -630,7 +630,7 @@ def test_auto_merges_ready_without_kept_facts_or_head_records_nothing(ops: Ops, 
             decision.ready = "k" * 43
             facts_of = None if kept is None else hubfacts.Kept(UUID(int=1), 7, HEAD, {}, True, ())
             automerge_store._readied(connection, decision, before, facts_of, ops.hub.clock(), device=UUID(int=2))
-            assert decision.ready is None
+            assert cast(str | None, decision.ready) is None
             assert decision.events == []
             assert decision.state is not None
             assert decision.state.readied == "before"
@@ -786,8 +786,8 @@ def test_a_compensation_the_job_recorded_from_githubs_answer_is_told_only_once_i
     repo = seed(ops, task, session)
     now = ops.hub.clock()
     newer = "b" * 40
-    org, _ = _readied(ops, repo, now, "claimed", "done")
-    key, detail = ready_job.compensation(REPO, 7, HEAD)
+    org, readied = _readied(ops, repo, now, "claimed", "done")
+    key, detail = ready_job.compensation(REPO, 7, HEAD, str(readied))
     ops.desk.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
         " VALUES (%s, %s, %s, 7, %s, 'draft_hold', %s, 'hub', %s, %s)",

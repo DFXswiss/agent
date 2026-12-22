@@ -95,11 +95,8 @@ NODE = "SELECT node_id FROM hub.core_pull WHERE repo_id = %s AND number = %s"
 """GitHub's node ID of the pull request as the central reader keeps it (`agent_hub.pulls.graphql.Pull.node_id`, E-93;
 the primary key of the reader's row)."""
 DRAFT_SINCE = (
-    "WITH ready AS MATERIALIZED (SELECT i.org_id, i.key FROM hub.core_pull_intent i"
-    " WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.head_sha = %(readied)s AND i.recorded_at <= %(since)s"
-    " AND i.kind = 'ready' AND i.mode = 'hub' ORDER BY i.recorded_at DESC LIMIT 1),"
-    " w AS MATERIALIZED (SELECT min(r.ran_at) AS start FROM hub.core_pull_intent_run r"
-    " WHERE r.org_id = (SELECT ready.org_id FROM ready) AND r.key = (SELECT ready.key FROM ready)),"
+    "WITH w AS MATERIALIZED (SELECT min(r.ran_at) AS start FROM hub.core_pull_intent_run r"
+    " WHERE r.org_id = %(org)s AND r.key = %(readied_key)s),"
     " own AS MATERIALIZED (SELECT c.id FROM hub.core_pull_change c WHERE c.repo_id = %(repo)s"
     " AND c.number = %(number)s AND c.kind = 'draft' AND c.at >= (SELECT w.start FROM w) AND c.to_value = 'false'"
     " ORDER BY c.at, c.id LIMIT 1)"
@@ -110,11 +107,11 @@ DRAFT_SINCE = (
 """A draft change of the pull request the reader saw at or after a compensation was recorded (`since`) that is not the
 race's own (Review 1 of 5e62e4d and of ed870a6): the reader records the newer head leaving draft through the hub's
 Ready at its own read time, after the compensation was recorded and as late as its reconciliation, so the first draft
-change to false at or after the claim of the readied Ready (`own`; the newest hub Ready of `readied`, the
-compensation's `detail.readied_head`, recorded before it - an older Ready of the same head never moves the start) is
-the race's own and is ignored, without an upper bound - any later Ready of a person or a session needs a change to true
-first, which counts, as does any other change to false. Every bound is an index condition (scalar subqueries, so a
-generic plan never reads the pull request's older draft history; `core_pull_intent_pull`, the run's key,
+change to false at or after the claim of exactly the Ready that wrote (`own`; `readied_key`, the compensation's
+`detail.readied_key`, Review 1 of 2c4f3cb - another Ready of the same head, stale later or never run, never moves the
+start) is the race's own and is ignored, without an upper bound - any later Ready of a person or a session needs a
+change to true first, which counts, as does any other change to false. Every bound is an index condition (scalar
+subqueries, so a generic plan never reads the pull request's older draft history; the run's key,
 `core_pull_change_cycle`)."""
 
 
@@ -155,10 +152,11 @@ def _allowed_now(pull: store.Pull | None, row: Sequence[Any]) -> bool:
     return not pull.view.draft and pull.view.head_sha != _readied_head(row)
 
 
-def _readied_head(row: Sequence[Any]) -> str:
-    """The head the hub's Ready was decided for, of a compensation (`detail.readied_head`; empty without it)."""
+def _readied_head(row: Sequence[Any], field: str = "readied_head") -> str:
+    """The head the hub's Ready was decided for, of a compensation (`detail.readied_head`; with `field` `readied_key`
+    the key of exactly the Ready that wrote); empty without it."""
     detail = row[6]
-    found = detail.get("readied_head") if isinstance(detail, dict) else None
+    found = detail.get(field) if isinstance(detail, dict) else None
     return found if isinstance(found, str) else ""
 
 
@@ -177,7 +175,13 @@ def _behind(connection: Any, pull: store.Pull | None, row: Sequence[Any]) -> boo
 
 def _changed(connection: Any, row: Sequence[Any]) -> bool:
     """The reader saw a draft change since the compensation was recorded that is not the race's own (`DRAFT_SINCE`)."""
-    params = {"repo": row[1], "number": int(row[2]), "readied": _readied_head(row), "since": row[7]}
+    params = {
+        "repo": row[1],
+        "number": int(row[2]),
+        "org": row[0],
+        "readied_key": _readied_head(row, "readied_key"),
+        "since": row[7],
+    }
     return bool(connection.execute(DRAFT_SINCE, params).fetchone()[0])
 
 
@@ -275,13 +279,14 @@ def _written(writers: live.OrgWriters, write: live.Write) -> tuple[str, str | No
     return "done", answered if isinstance(answered, str) else None
 
 
-def compensation(full_name: str, number: int, readied: str) -> tuple[str, dict[str, str]]:
+def compensation(full_name: str, number: int, readied: str, readied_key: str) -> tuple[str, dict[str, str]]:
     """The key and detail of the compensation of the hub's Ready of `readied` that reached another head: one per
     readied head whatever head it reached or the reader shows later (Review 1 of ed870a6: a second push follows the
     reader's current head, `_allowed_now`), the same key `readying.revert` records, so it is recorded once by whichever
-    finds it first."""
+    finds it first. The detail names exactly the Ready that wrote (`readied_key`, Review 1 of 2c4f3cb), whose claim
+    `DRAFT_SINCE` counts the race's own change from."""
     key = plan.intent_key(full_name, number, readied, REVERT, "revert")
-    return key, {"origin": "revert", "readied_head": readied}
+    return key, {"origin": "revert", "readied_head": readied, "readied_key": readied_key}
 
 
 def _reverted(connection: Any, row: Sequence[Any], write: live.Write, answered: str, at: datetime) -> bool:
@@ -289,7 +294,7 @@ def _reverted(connection: Any, row: Sequence[Any], write: live.Write, answered: 
     write; the mutation takes no expected head, ADR-1298): one `draft_hold` intent of the mode `hub` for exactly the
     answered head, in the outcome's transaction, for every pull request the hub readied - auto-merge's link or not.
     The next pass writes it back to draft after `_reviewed`. Whether it was new."""
-    key, detail = compensation(write.repo, write.number, write.head_sha)
+    key, detail = compensation(write.repo, write.number, write.head_sha, str(row[5]))
     added = connection.execute(
         store._RECORD,
         (uuid7(), row[0], row[1], int(row[2]), answered, REVERT, key, MODE, json.dumps(detail, sort_keys=True), at),

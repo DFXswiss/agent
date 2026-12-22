@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -669,7 +669,8 @@ def test_the_kept_fact_of_a_persons_hold_for_ready(rules: Rules, hold: dict[str,
     """WP-29b after ADR-1905: the hub keeps a person's hold as the Ready rule reads it (`rules.guard.guarded`,
     `draft_hold.ready_hold`, with the account that decided it), whatever the trusted guard file's lifecycle says."""
     rules.ready_hold = hold
-    rules.config = {**CONFIG, "lifecycle": {**CONFIG["lifecycle"], "enabled": True, "auto_ready": True}}
+    lifecycle = cast(dict[str, Any], CONFIG["lifecycle"])
+    rules.config = {**CONFIG, "lifecycle": {**lifecycle, "enabled": True, "auto_ready": True}}
     assert build(world()).facts[hubfacts.READY_HOLD] == hold
 
 

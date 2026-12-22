@@ -43,6 +43,7 @@ statement budget of the test session (`tests/platform/hub/statement_budget.py`) 
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import os
 from collections.abc import Callable
@@ -157,6 +158,8 @@ OLD_HISTORY = 2_000
 """Older history of the measured pull request #7 (Review 1 of ed870a6): that many draft changes to false and that many
 run hub Ready intents, one in ten of them of `HEAD`, all older than two days by the hub's clock - what a generic plan
 would read whole if a bound were only a filter."""
+READIED_KEY = hashlib.md5(b"old-key-10").hexdigest() + hashlib.md5(b"old-key2-10").hexdigest()
+"""The key of one run hub Ready of `HEAD` of `OLD_HISTORY` (the tenth), whose claim `DRAFT_SINCE` counts from."""
 SINCE_HOURS = 24
 """How far back the measured compensation statements look (the hub's run, the intent's record): they walk the
 measured pull request's changes of that day."""
@@ -332,11 +335,11 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             ),
             "REVERT_RECORDED": (
                 readying.REVERT_RECORDED,
-                (UUID(ops.desk.org), ready_job.compensation(REPO, 7, HEAD)[0]),
+                (UUID(ops.desk.org), ready_job.compensation(REPO, 7, HEAD, READIED_KEY)[0]),
             ),
             "DRAFT_SINCE": (
                 ready_job.DRAFT_SINCE,
-                {"repo": repo, "number": 7, "readied": HEAD, "since": since},
+                {"repo": repo, "number": 7, "org": UUID(ops.desk.org), "readied_key": READIED_KEY, "since": since},
             ),
             "NODE": (ready_job.NODE, (repo, 7)),
         }

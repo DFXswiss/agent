@@ -31,7 +31,8 @@ NEVER = ("PUT", "/merge", "/reviews", "/git/refs")
 
 
 def pull_of(github: GitHub, number: int = 1) -> dict[str, Any]:
-    return next(p for p in github.repo()["pulls"] if p["number"] == number)
+    found: dict[str, Any] = next(p for p in github.repo()["pulls"] if p["number"] == number)
+    return found
 
 
 def never_merges(github: GitHub) -> None:

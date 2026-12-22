@@ -242,7 +242,8 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
 
 
 READIED_BEFORE = (
-    "SELECT i.head_sha, min(r.ran_at), max(r.ran_at), bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed')"
+    "SELECT i.head_sha, min(r.ran_at), max(r.ran_at), bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed'),"
+    " i.key"
     " FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
     " WHERE i.repo_id = %s AND i.number = %s AND i.kind = 'ready' AND i.mode = 'hub' AND i.head_sha <> %s"
     " AND i.recorded_at >= %s GROUP BY i.key, i.head_sha ORDER BY max(r.ran_at) DESC LIMIT 1"
@@ -251,8 +252,8 @@ READIED_BEFORE = (
 `store.LIVE_WINDOW` (an older one ran before the fallback's own bound; Review 1 of ed870a6: a bound of the index, so a
 generic plan never reads the pull request's whole history; `core_pull_intent_hub` or `core_pull_intent_pull`, the
 run's unique key): its head, the time of its claim (the start of the write), the time of its newest row (the end of the
-write for an outcome), whether it was written and whether it has an outcome at all (a claim alone is a write in
-flight)."""
+write for an outcome), whether it was written, whether it has an outcome at all (a claim alone is a write in flight)
+and its key (the compensation's `detail.readied_key`)."""
 REVERT_RECORDED = (
     "SELECT count(DISTINCT i.id), bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed')"
     " FROM hub.core_pull_intent i LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
@@ -325,7 +326,7 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
         return SETTLED if ended else waiting
     if pull.view.head_sha != head_sha:
         return waiting
-    key, detail = ready_job.compensation(pull.full_name, number, head)
+    key, detail = ready_job.compensation(pull.full_name, number, head, str(readied[5]))
     recorded = connection.execute(REVERT_RECORDED, (pull.org_id, key)).fetchone()
     if recorded is not None and recorded[0]:
         if recorded[1]:

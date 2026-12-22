@@ -178,9 +178,16 @@ def test_the_target_and_the_hubs_answer() -> None:
     # release never needs a runner release (ADR-1932); only an answer out of form is no decision
     assert ready_target.parse_refused({"refused": "a_later_reason"}) == "a_later_reason"
     assert ready_target.message("a_later_reason") == f"ready_rule=a_later_reason: {ready_target.UNKNOWN_SENTENCE}"
-    for bad in ({"refused": "Not-A-Reason"}, {"refused": ""}, {"refused": 5}, {"refused": "x", "y": 1}, "x"):
+    refused: tuple[object, ...] = (
+        {"refused": "Not-A-Reason"},
+        {"refused": ""},
+        {"refused": 5},
+        {"refused": "x", "y": 1},
+        "x",
+    )
+    for out_of_form in refused:
         with pytest.raises(ValueError, match="decision"):
-            ready_target.parse_refused(bad)
+            ready_target.parse_refused(out_of_form)
     for reason in ready_target.REFUSED_SENTENCES:
         assert ready_target.message(reason).startswith(f"ready_rule={reason}: ")
     assert ready_target.message(None).startswith("ready_rule=replayed: ")
