@@ -76,7 +76,9 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
    It decides nothing of its own ([E-76](../KONZEPT.md#e-76)): the hub orders it through the device state, the rule is fixed, and the retries are the pipeline's.
    **Its reads of GitHub are allowed only by the owner's exception to [E-93](../KONZEPT.md#e-93)** ("Ausnahme des Auftraggebers (2026-12-22)" there; the owner chose option C on 2026-12-22 after being asked with the options and their consequences: the exception now, the redesign later).
    E-93 lets only the central synchronization read GitHub, and E-93 point 9 lets only the owner decide an exception; this record claims no permission of its own.
-   The exception is limited: only the reads this check needs - the head of the working branch, the heads of the branches involved, the compare, and the trees and file contents of the two sides -, only in `github.create_branch` and `github.create_pull_request` while the switch `conflict_free_start` is on, and no other read.
+   The exception is limited to the reads this check needs, as [05-runner.md](../spec/05-runner.md) names them:
+   the head of the working branch (and the repository read for its default branch, only when the order reaches the default branch), the heads of the branches involved, the compare, the commits and trees of merge base, base tip and head, and the contents of the files both sides changed (blobs or the base's archive).
+   It holds only in `github.create_branch` and `github.create_pull_request` while the switch `conflict_free_start` is on, and it covers no other read.
    It is temporary: the central synchronization replaces these reads together with the implementation of E-93 ([ADR-2032](2032-webhook-deliveries-replace-github-reads.md)).
    Until then it stands as a known, owner-approved deviation under [Offene Abweichungen](../KONZEPT.md#d-offen) (row "E-93 Nur die zentrale Synchronisierung liest GitHub").
 8. **The switch.**
