@@ -14,7 +14,9 @@ another owner (`hub.subscription_quota`). It is an estimate of production's: no 
 Before and after (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"): the base branch has none of
 these calls - the write and the read are new, and its `program_step` read no reading - so this file has no figure on
 the base (`AFTER_ONLY`); the base's figure of `access.program_step` and of the decision of a pinned session is the one
-`test_program_limits_timing.py` measures there with `AGENT_HUB_E87_BEFORE=1`. CI never sets the variable."""
+`test_program_limits_timing.py` measures there with `AGENT_HUB_E87_BEFORE=1`. CI never sets the variable. Since the
+base has these calls, the second test measures the push of a user's reading on the base as well (`BEFORE`), beside
+the reading of an organization that holds the family's record, which only the head has (#1979)."""
 
 from __future__ import annotations
 
@@ -31,11 +33,12 @@ from agent_hub.models import access, limits
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import store
 from agent_hub.usage import binding
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
 from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
-from tests.platform.hub.models.test_program_limits_timing import AFTER_ONLY, BOUND, SEEDED, _estate, _slowest
+from tests.platform.hub.models.test_program_limits_timing import AFTER_ONLY, BEFORE, BOUND, SEEDED, _estate, _slowest
 from tests.platform.hub.quiet import quiet
 
 _READINGS = """
@@ -123,6 +126,10 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
         on_key = limits.sessions_on(connection, [limits.own_key(writer, FAMILY)])
     assert UUID(codex) in on_key, on_key
     figures["POST /v1/device/outbox (quota with family, used up)"] = _slowest(used_up)
+    _report(figures)
+
+
+def _report(figures: dict[str, list[float]]) -> None:
     print(
         "".join(
             f"\nE-87 {name}: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}"
@@ -130,3 +137,66 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
         )
     )
     assert all(max(found) < BOUND for found in figures.values()), figures
+
+
+def _org_holds_the_record(keys: Keys) -> None:
+    """The organization's primary record of the family's subscription (ADR-1882 as amended on 2026-12-21) and its
+    credential key held by the scene's device, which is then the organization's polling device (`polling.poll_owners`
+    of an organization), with a session pinned to the family on the record (its order `shared` with the record's ID)."""
+    from tests.platform.hub.models.test_review_child_org import _pinned_main  # noqa: PLC0415
+
+    _pinned_main(keys)
+    keys.online(keys.device)
+
+
+@pytest.fixture
+def readers(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+    """The volume of `_estate` around the writer's own login and a session pinned to it, and - not on the base - the
+    organization's record with a session on it, loaded as the fixture's setup (`statement_budget.fixture_setup`): its
+    bulk loads are test data, never a call of the hub."""
+    with statement_budget.fixture_setup("readers"):
+        keys.bill.meter.subscribe(keys.bill.scene.writer)
+        _record(keys, "subscription")
+        _estate(keys, owner, _pinned(keys, "subscription"))
+        if not BEFORE:
+            _org_holds_the_record(keys)
+        quiet(migrated_db, *SEEDED)
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+@pytest.mark.usefixtures("readers")
+def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_100_ms(keys: Keys) -> None:
+    """`POST /v1/device/outbox` with a `quota` item that names the family (an open call, ADR-1191 section 5, V2), every
+    single request at the volume of `_estate`: the reading of a user's own login and - since #1979 - of an
+    organization that holds the family's subscription record, each with windows and with `unavailable`. Run on the
+    base branch with `AGENT_HUB_E87_BEFORE=1` for the user's figures before and after (`BEFORE`; the base has no
+    record of an organization of the family, so its forms run only after)."""
+    meter = keys.bill.meter
+    counter = iter(range(1, 10_000))
+
+    def push(owner_id: str, device: Any, *, unavailable: bool = False) -> None:
+        body = _body(keys, -60 + next(counter) / 1000, 40)
+        body["owner_id"] = owner_id
+        if unavailable:
+            del body["windows"]
+            body["unavailable"] = True
+        meter.desk.online(device)
+        assert meter.status("quota", body, device) == ("ok", None)
+
+    writer = keys.bill.scene.writer.id
+    figures = {
+        "POST /v1/device/outbox (quota with family, a user, windows)": _slowest(lambda: push(writer, meter.low)),
+        "POST /v1/device/outbox (quota with family, a user, unavailable)": _slowest(
+            lambda: push(writer, meter.low, unavailable=True)
+        ),
+    }
+    if not BEFORE:
+        org = keys.org
+        figures["POST /v1/device/outbox (quota with family, an organization, windows)"] = _slowest(
+            lambda: push(org, keys.device)
+        )
+        figures["POST /v1/device/outbox (quota with family, an organization, unavailable)"] = _slowest(
+            lambda: push(org, keys.device, unavailable=True)
+        )
+    _report(figures)
