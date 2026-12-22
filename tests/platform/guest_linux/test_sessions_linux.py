@@ -64,15 +64,15 @@ TMUX_SOCKET = "/run/agent-guest/tmux-test.sock"
 CONTROL_TOKEN = "Z3N0MDItbGludXgtY29udHJvbC10b2tlbi0xMjM0NTY3OA"
 CACHE = Path("/var/lib/guest-ci/cache")
 CLAUDE_DIR = TEST_ROOT / "claude-code"
-CLAUDE_VERSION = "2.1.330"
+CLAUDE_VERSION = "2.1.355"
 CLAUDE_PACKAGES = {
     "aarch64": (
-        "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.330.tgz",
-        "5460d42c696670f4fd2a7ec619719edda14a576b28ee3c289b348ade96efbf6d",
+        "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.355.tgz",
+        "eae57362424a75a9fea45cbaa5fa3f932f88e512c9b36296136be90abb3ef4e2",
     ),
     "x86_64": (
-        "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.330.tgz",
-        "40ff30c5768723958032132065e6fcdd1e2dc3a2b3ff9a0bf36c6620ef1c40ef",
+        "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.355.tgz",
+        "b117921a1b74f2c6a3f97325ec3ca185cdc0180ab8d83eeba8441947632f831f",
     ),
 }
 LIMITS = {"memory_max": 1073741824, "cpu_quota": 50, "tasks_max": 64, "runtime_max_sec": 1800}
