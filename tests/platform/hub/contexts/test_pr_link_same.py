@@ -10,7 +10,7 @@ days before."""
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -331,6 +331,79 @@ def test_record_takes_the_oldest_link_and_leaves_one_link_alone(ops: Ops) -> Non
     assert [(change.epoch, change.same) for change in changes] == [(1, (2, tag(2)))]
     assert stored(ops) == [(1, tag(1), 2, tag(2)), (2, tag(2), None, None)]
     assert [row["epoch"] for row in first_page(ops)["items"]] == [2]
+
+
+class Remarked:
+    """A connection that runs `change` - a mark committed elsewhere - right after its unlocked read of the roots
+    (`same._ROOTS_OF`), as a concurrent request would between that read and the locked statement."""
+
+    def __init__(self, connection: Any, change: Any) -> None:
+        self.connection, self.change, self.done = connection, change, False
+
+    def execute(self, query: Any, params: Any = None) -> Any:
+        found = self.connection.execute(query, params)
+        if not self.done and query == same._ROOTS_OF:
+            self.done = True
+            self.change()
+        return found
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.connection, name)
+
+
+def test_a_mark_changed_before_the_lock_locks_the_wider_set_in_one_statement(ops: Ops) -> None:
+    """`same._locked`: the link 2 is marked with link 1 by another request after the unlocked read of the roots; the
+    locked statement finds a root outside its set, rolls back to its savepoint and locks links 1 to 3 in one statement,
+    so all three end marked with the oldest, link 1."""
+    hub, desk, wg = ops.hub, ops.desk, UUID(ops.scene.wg)
+    _first, creator = ops.session()
+    assert link(ops, creator, 1) == (200, {"replayed": False})
+    rotate(ops, 2)
+    rotate(ops, 3)
+    for epoch in (2, 3):
+        _task, session = ops.session()
+        assert link(ops, session, epoch) == (200, {"replayed": False})
+    made(ops, 1, 3 * DAY)
+    made(ops, 2, 2 * DAY)
+    made(ops, 3, DAY)
+    desk.execute("UPDATE hub.pr_link SET same_epoch = 2, same_tag = %s WHERE epoch = 3", tag(2))
+
+    def change() -> None:
+        desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE epoch = 2", tag(1))
+
+    with hub.pool.connection() as connection, connection.transaction():
+        found = same.marked(cast(Any, Remarked(connection, change)), wg, [(3, tag(3)), (2, tag(2))])
+    assert (found.root, found.held) == ((1, tag(1)), frozenset({(1, tag(1)), (2, tag(2)), (3, tag(3))}))
+    assert stored(ops) == [(1, tag(1), None, None), (2, tag(2), 1, tag(1)), (3, tag(3), 1, tag(1))]
+
+
+def test_a_replayed_involvement_row_with_aliases_marks_the_links(ops: Ops) -> None:
+    """A row an older runner registered without `aliases`, sent again by an updated runner with them: a replay that
+    marks the pull request's links, audited `pr.same` by the device."""
+    desk = ops.desk
+    _first, creator = ops.session()
+    assert link(ops, creator, 1) == (200, {"replayed": False})
+    rotate(ops, 2)
+    task, continuer = ops.session()
+    operation, _answer = ops.decide(continuer, "github.merge_base")
+    ops.finish(operation)
+    sent = {
+        "session_id": continuer,
+        "operation_id": operation,
+        "epoch": 2,
+        "tag": tag(2),
+        "role": "resolved_conflicts",
+        "sealed": body(task, continuer, ops.scene.wg, 2),
+    }
+    client = ops.fleet.client(ops.device)
+    assert error(client.post("/v1/device/pr-involvement", json=sent)) == (200, {"replayed": False})
+    assert stored(ops)[1][2:] == (None, None)
+    again = {**sent, "aliases": aliases(1)}
+    assert error(client.post("/v1/device/pr-involvement", json=again)) == (200, {"replayed": True})
+    assert stored(ops)[1] == (2, tag(2), 1, tag(1))
+    assert [(row[0], row[2], row[3]) for row in audit_rows(desk, same.SAME)] == [
+        ("device", tag(2), {"epoch": 2, "same_epoch": 1, "same_tag": tag(1)})
+    ]
 
 
 def test_the_untold_figure_counts_the_counted_link_only(ops: Ops) -> None:

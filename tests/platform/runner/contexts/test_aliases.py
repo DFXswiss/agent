@@ -8,7 +8,7 @@ from typing import Any
 
 from agent_runner.contexts import involvement, prlinks
 from agent_runner.crypto import context as crypto
-from agent_runner.orgs.keys import store_scope_key
+from agent_runner.orgs.keys import load_scope_key, store_scope_key
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
@@ -45,6 +45,24 @@ def test_a_link_names_its_tags_under_the_other_epochs(rig: Rig) -> None:
         sent = ck.store.links[-1]
         assert (sent["epoch"], sent["tag"]) == (3, tag(3, "owner/repo", 8))
         assert sent["aliases"] == [{"epoch": epoch, "tag": tag(epoch, "owner/repo", 8)} for epoch in (2, 1)]
+
+    run(rig, body)
+
+
+def test_an_epoch_whose_key_does_not_open_is_left_out(rig: Rig, monkeypatch: Any) -> None:
+    """A listed epoch whose key the device cannot open (`load_scope_key` answers None) names no alias; the others
+    stay."""
+
+    async def without_two(conn: Any, storage_key: bytes, scope: str, scope_id: str, epoch: int) -> bytes | None:
+        return None if epoch == 2 else await load_scope_key(conn, storage_key, scope, scope_id, epoch)
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await rotated(ck, 2, 3)
+        monkeypatch.setattr("agent_runner.contexts.prlinks.load_scope_key", without_two)
+        assert await prlinks.aliases(ck.contexts, WG, 3, "owner/repo", 8) == [
+            {"epoch": 1, "tag": tag(1, "owner/repo", 8)}
+        ]
 
     run(rig, body)
 
