@@ -1445,7 +1445,7 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    running and the switch `waiting` (`session_active`, `vm.golden_stop_held`); a unit of an ended session holds
    nothing (`vm.golden_stop_strays`) and ends with the stop (ADR-093 addendum of 2026-12-04);
 4. a VM without a paused session to carry over is deleted without a successor (`vm_state` `deleted` without
-   `replaced_by`, `vm.golden_retired`); the workgroup's next session start makes a VM of the newest golden (§3.3 step 4).
+   `replaced_by`, `vm.golden_retired`); the workgroup's next session start makes a VM of the newest golden (§3.3 step 5).
    Otherwise a pool VM of the newest golden, else a clone (no other workgroup's VM is stopped for it), is assigned,
    `runner.golden_switch` records it, and it is stopped again unless a session lives on it; then the old VM is deleted
    (`vm_state` `deleted` with `replaced_by`).
@@ -1458,7 +1458,7 @@ while the session was paused); your workspace starts empty, because the platform
 it …", followed by the repositories to check out and what git did not hold (ADR-072 addendum 2026-12-12; before it, of
 a checkpoint that still carried the workspace: "… your files were carried over"), and the audit
 `session.context_restored` carries `moved: golden`.
-The resume restarts the stopped successor (§3.3 step 3).
+The resume restarts the stopped successor (§3.3 step 4).
 The status goes to the hub with
 `vm_state` (`upgrade`, `null` once current) whenever it changes, only to a hub whose desired state names `vm_switch`
 (an older hub refuses unknown fields).
