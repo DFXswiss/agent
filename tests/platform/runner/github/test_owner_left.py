@@ -2,7 +2,7 @@
 GitHub record only while the owner still writes in the session's workgroup. An owner removed from the organization, or
 one who lost the write right on the workgroup, is nobody whose token may act: the pre-check refuses
 `identity_unavailable` (`acting.OWNER_LEFT`, not held - waiting does not bring the owner back) and GitHub sees no
-request with the token. Against the GitHub double and the real verified log of the rig, as `test_keeper_person.py`
+request with the token. Against the GitHub double and the real verified log of the rig, as `test_watch_edges.py`
 does for the background work.
 
 Red on the state before: the pre-check opened the removed owner's primary record and asked GitHub with its token.
@@ -26,7 +26,7 @@ from ..reconcile.rig import CERT_SEQ, DEVICE, pid
 from ..sessions.kit import ORG, WG, verify_world
 from .conftest import REPO, TOKEN
 from .run10_kit import R10, refused, run10
-from .test_keeper import MINE, SIGNED, keyed_world
+from .watch_kit import MINE, SIGNED, keyed_world
 
 BOB = pid("bob")
 WG_ONE = pid("a/wg/one")

@@ -26,7 +26,7 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Tasks of class `execution:session` | runner-coordination-inventory.md, "Daemon tasks" | `operations`, `prompts`, `guestlink`, `subagents`, `agent_liveness`, `model_fallback`, `usage_merge` | in VM (guest) and hub (ML-06, ML-11) |
 | Tasks of class `execution:support` | `tests/platform/runner_coordination/execution.json` | 16 tasks: `sync`, `ws`, `inbox`, `metrics`, `self-check`, `github_fix_orders` and more | launcher report (load, capacity, health); the rest hub |
 | Tasks of class `credential` | `tests/platform/runner_coordination/execution.json` | `operator_subscriptions`, `quota`, `model_relay`, `dfx_keys` | hub (central executor, ADR-538 P5 to P7) |
-| Coordination tasks of P8 to P11a | `tests/platform/runner_coordination/P8.json` to `P11a.json` | `contexts` (P8), `github_branch_keeper` (P9), `github_approval_gate` (P10), `ci` (P11a) | hub (P8 to P11a) |
+| Coordination tasks of P8 to P11a | `tests/platform/runner_coordination/P8.json` to `P11a.json` | `contexts` (P8), `github_pr_watch` (P9), `github_approval_gate` (P10), `ci` (P11a) | hub (P8 to P11a) |
 | Coordination tasks of P12 | `tests/platform/runner_coordination/P12.json` | `github_budgets`, `github_events`, `github_operator_users`, `telegram` | hub (P12) |
 | Maintenance daemon | `install/daemons.py` `maintenance_plist`, `install/root.py` `maintain` | LaunchDaemon `swiss.dfx.agent-runner.maintenance`, root, every 15 minutes | removed; updates by the release (ADR-2020 section 5) |
 | Updates of an own device | `install/update.py` | root downloads, `installer -pkg`, store clone, way back | removed; owner for own devices (O-2020-4) |
@@ -108,7 +108,8 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 
 The launchd limit key is a removed risk, not only a removed file entry.
 launchd.plist(5) documents that `NumberOfFiles` and `NumberOfProcesses` of `SoftResourceLimits` or `HardResourceLimits` in a system daemon also set `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and `kern.maxprocperuid` for the whole machine.
-The runner's plist carried `SoftResourceLimits.NumberOfFiles` since HOT-61, so by that reading every device installed since then may run with a machine-wide cap of open files for every process, root included: a candidate contributor to the stall of 2026-12-22, not proven.
+The runner's plist carried `SoftResourceLimits.NumberOfFiles` since HOT-61, so by that reading every device installed since then may run with a machine-wide cap of open files for every process, root included.
+On the device of the stall of 2026-12-21 (UTC) it did not after the reboot: with the key still in the plist, `kern.maxfiles` was 245760, so the candidate is not supported for that stall, though not refuted ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), Context, "What the device data prove").
 Pull request #2031 (ML-02) removes every launchd limit key of the platform's plists and lets each daemon lower its own limits with `setrlimit` at its start; no plist of the launcher carries one either (ADR-2020 D-2020-12).
 
 ## Periodic jobs
@@ -316,7 +317,7 @@ No package introduces or keeps a start that is possible only on the caller's own
   - Release first: no, the hub only
   - Owner: no
 - Package: ML-04
-  - Title: The launcher program with the limits L1 to L10 and their tests (ADR-2020 section 6), built and signed by the release, installed nowhere
+  - Title: The launcher program with the limits L1 to L10 and their tests (ADR-2020 section 6), the watchdog's snapshot of a stall included (D-2020-17), built and signed by the release, installed nowhere
   - Depends on: ML-03
   - Release first: no
   - Owner: no; the language is D-2020-1

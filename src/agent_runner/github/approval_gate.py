@@ -1112,5 +1112,5 @@ async def run(context: Any) -> None:
             swept = gate.clock()
         try:
             await run_once(context, policy, sweep=sweep)
-        except Exception as exc:  # a failing round is logged and the loop goes on, as the keeper's
+        except Exception as exc:  # a failing round is logged and the loop goes on, as the watch's
             _line(context, f"round_crashed error={type(exc).__name__}")
