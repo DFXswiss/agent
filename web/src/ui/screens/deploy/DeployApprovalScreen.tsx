@@ -39,7 +39,7 @@ import { type ApprovalKey, loadApprovalKeys, MAX_KEYS } from '../../../core/rele
 import { requestErrorCode } from '../../../core/requests/client';
 import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { Disclosure } from '../../calm/Disclosure';
-import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
@@ -289,8 +289,8 @@ function NoticeLine({ notice }: { readonly notice: Notice }) {
 
 function Line({ name, value }: { readonly name: string; readonly value: string }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5" data-testid="deploy.line" data-field={name}>
-      <span className="text-xs font-medium text-gray-600">{name}</span>
+    <div className="flex min-w-0 flex-col gap-0.5 md:flex-row md:gap-3" data-testid="deploy.line" data-field={name}>
+      <span className="text-xs font-medium text-gray-600 md:w-32 md:shrink-0">{name}</span>
       <span className={VALUE}>{value}</span>
     </div>
   );
@@ -325,12 +325,12 @@ function KeyRow({ item }: RowProps<KeyItem>) {
   const { key, n, signed, usable, busy, onSign } = item;
   return (
     <div
-      className="flex min-w-0 flex-col gap-1"
+      className="flex min-w-0 flex-col gap-1 md:flex-row md:items-center md:gap-3"
       data-testid="deploy.key"
       data-credential={key.credentialId}
       data-state={signed ? 'signed' : 'unsigned'}
     >
-      <span className={VALUE}>{t('deploy.key', { n, fingerprint: key.fingerprint })}</span>
+      <span className={`${VALUE} md:flex-1`}>{t('deploy.key', { n, fingerprint: key.fingerprint })}</span>
       {signed && (
         <span className="text-sm text-green-800" data-testid="deploy.key.signed">
           {t('deploy.key.signed')}
@@ -354,14 +354,25 @@ function KeyRow({ item }: RowProps<KeyItem>) {
 
 const keyOf = (item: KeyItem): string => item.key.credentialId;
 
-/** The person's approval keys (at most `MAX_KEYS`, the hub's `PER_USER`): the first ten in the shared list of a landing
- *  page (06-web.md section 12.3c, C3), the rest in place behind "{n} more – show", so every key stays reachable. */
+/** The keys shown at rest: a deploy needs two signatures, so three keys give the person a choice while the page stays
+ *  within the height of a landing page (06-web.md section 12.3c, C2; C3 allows up to ten). */
+const KEYS_SHOWN = 3;
+
+/** The person's approval keys (at most `MAX_KEYS`, the hub's `PER_USER`): the first `KEYS_SHOWN` in the shared list of a
+ *  landing page, the rest in place behind "{n} more – show", so every key stays reachable. */
 function KeyList({ items }: { readonly items: readonly KeyItem[] }) {
   const { t } = useI18n();
-  const rest = items.slice(OVERVIEW_LIMIT);
+  const rest = items.slice(KEYS_SHOWN);
   return (
     <>
-      <OverviewList items={items} getKey={keyOf} Row={KeyRow} label={t('deploy.keys')} testId="deploy.keys" />
+      <OverviewList
+        items={items}
+        getKey={keyOf}
+        Row={KeyRow}
+        label={t('deploy.keys')}
+        limit={KEYS_SHOWN}
+        testId="deploy.keys"
+      />
       {rest.length > 0 && (
         <Disclosure summary={t('deploy.keys.rest', { n: rest.length })} testId="deploy.keys.rest">
           <OverviewList
