@@ -5,7 +5,9 @@ each of the owner's tasks, listed only to the device whose hosted orchestrator s
 hub also writes their text, which the device wrote before P4 (`agent_runner.monitor.notices`): an owner's listed
 notices are one prompt (one turn of the orchestrator, not one per notice), keyed by the newest of them, which names
 each task's number and event and what the orchestrator does with it (`prompt`). The prompt carries no content of a
-monitor (ADR-940 section 5): the task's number and the event only.
+monitor (ADR-940 section 5): the task's number and the event only, and for `turn_end` the task's ID in the exact call
+that reads its answer (`task show --task <id>`; the agent tool takes no number, and the session's own platform tools
+read only its own workgroup, so before 2026-12-22 a monitor of another organization could not be found from "#n").
 
 The outcome `delivered` delivers the listed notices with the older undelivered notices of their tasks they superseded
 (`agent_hub.monitorops.notices.delivered`, audited `monitor.notice`); `held` and `refused` change nothing - the notices
@@ -41,8 +43,9 @@ PROMPT_KIND = "monitor.notice"
 the update is the same prompt after it."""
 LINE = "a monitor of the owner has a report for the orchestrator."
 EVENTS = {
-    "turn_end": "Monitor task #{n} ended a turn after a wake or your prompt; read its last answer"
-    " (`agent-platform task show`) and pass it on to the user.",
+    "turn_end": "Monitor task #{n} ended a turn after a wake or your prompt; read its last answer with the tool"
+    ' `run` of the server `orchestrator` and the args `["task", "show", "--task", "{task}"]` (it reads a task of'
+    " every organization of the user) and pass that answer on to the user.",
     "degraded": "Monitor task #{n} is degraded: its check failed. Tell the user; `agent-platform monitor show` names"
     " the error.",
     "stale": "Monitor task #{n} is stale: none of its runs was reported for three intervals. Tell the user.",
@@ -70,7 +73,7 @@ def _line(item: dict[str, Any]) -> str:
     if item.get("text") is not None:
         return MESSAGE.format(text=item["text"])
     number = item["task_number"]
-    return EVENTS[item["event"]].format(n="?" if number is None else str(number))
+    return EVENTS[item["event"]].format(n="?" if number is None else str(number), task=item["task_id"])
 
 
 def prompt(items: list[dict[str, Any]]) -> str:

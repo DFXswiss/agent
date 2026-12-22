@@ -372,6 +372,15 @@ run:
     answer (`agent-platform task show`) and pass it on to the user."
     The orchestrator reads the answer through its
     ordinary reads and writes it into its chat.
+    **Amendment (2026-12-22, task #1635 on Telegram):** a `turn_end` line also names the monitor's task ID, inside the
+    exact call of the agent tool that reads the answer (`run` with `["task", "show", "--task", "<id>"]`). An ID is no
+    content. The agent tool takes no number, and the session's own platform tools read only its own workgroup, so from
+    "#1635" alone an orchestrator in the user's private organization could not find the answer of a DFX monitor.
+    The hub lists a `turn_end` only to a session that serves the orchestrator's tools (its newest agent of the owner is
+    `active` and its claim is not `missing`, `agent_hub.agents.hosted.connected`). A main session the sweep placed
+    without a prompt (ADR-1495 §3) has no agent until the owner's browser approves one (ADR-320 §2). Until then the
+    notice waits, and the other events and the dead-man messages are listed as before. Before, that session answered
+    "the orchestrator tools are missing" over Telegram, and the notice was delivered and gone.
     The mirror of ADR-706 §5 sends every assistant text of the
     orchestrator to the linked Telegram chats, so the ❗ of a monitor reaches the user's Telegram exactly as the
     orchestrator writes it.
