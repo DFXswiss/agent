@@ -23,7 +23,7 @@ The decision text for this ADR, one sentence per line:
 - The hosted orchestrator gets parity with its user: every action the user can do on the platform, in the web or with the agent tool, it can do for that user.
 - It acts with the user's rights and is audited as made by its agent.
 - The allow-list becomes a mirror of the user's rights instead of a fixed short list.
-- Only what must stay with a person is kept from it: the steps that need the user's passkey (approvals, releases to production with two key approvals, account security), each named with its reason.
+- Only what must stay with a person is kept from it: the steps that need the user's passkey (approvals, releases to production with a key approval, account security), each named with its reason.
 
 ## Context
 
@@ -61,7 +61,7 @@ The hub refuses the routes of these steps to every agent paired to a platform se
 A step that has no hub route of its own (an option of a command) is refused by the tool only, as each item says:
 
 - Adding a passkey or an approval key of the release to production (`passkey add`, the approval passkeys): a WebAuthn ceremony of the person's authenticator.
-- Removing a passkey or an approval key: the account's security and the two-key approval of a release to production stay with the person.
+- Removing a passkey or an approval key: the account's security and the key approval of a release to production stay with the person.
 - Confirming or revoking an agent of the account (`agents confirm`, `agents revoke`): the account's security.
 - A new recovery code, a sealed key bundle or a rotation of the credential key (`recovery new`, `credentials rotate`): the account's security.
 - The owner's confirmation or decision of a held message or mail (`vault confirm`, `vault decide`), and of a session that uses a vault item: an approval of the person.
@@ -78,7 +78,7 @@ The tool also refuses the commands that act on the computer the tool runs on, wh
 They are pairing, registering and recovering an agent, the login program's login and service, a program login, a Telegram sign-in, a mailbox sign-in and terminal windows.
 They are also writing the personal rules into this computer's configuration (`rules sync`) and the options of `github connect` that read this computer's GitHub login or a key file (`--from-gh`, `--private-key`).
 They are also the MCP server and its installation, the community key server, making this computer a device or removing it, writing a device's profile files here (`device profile`), taking over a screen (`vnc`, ADR-106 section 1) and the guest's own command for a Telegram text.
-The release of production itself has no tool yet (CONTRIBUTING.md, two approvals of whitelisted keys); when it gets one, its approval is a step of the person and joins these exceptions.
+The release of production itself has no tool yet (CONTRIBUTING.md, one valid approval from an allowlisted key); when it gets one, its approval is a step of the person and joins these exceptions.
 
 ### 4. What does not change
 

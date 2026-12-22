@@ -210,6 +210,12 @@ protected branches and separate duties live in the device-held workgroup setting
 executor's assessor fails every request on `merge_criteria`, so the hub merges nothing; on, it applies the workgroup's
 own constraints as the hub keeps them (`mergepolicy.engine.HubAssessor.criteria`) and still fails on `merge_criteria`
 while it keeps none; the hub's own conditions never stand for them. No route is behind it."""
+RUN_VM_LIFETIME = "run_vm_lifetime"
+"""A test or CI VM lives at most 90 minutes from its allocation (ADR-1849, `agent_hub.sessions.run_lifetime`): the
+device state names `run_vm_lifetime` (the bound of 5400 s and its windows),
+and the runner ends the setup and the job of a `test.run` or a CI
+check by then on the host's clock, bounds the collection of its output and deletes its VM at once. Off, the device state
+names it null and the runner works as before. No route is behind it."""
 WARM_VM_POOL = "warm_vm_pool"
 """The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
 addendum) and its warm work VMs (`WORKVM_POOL_SIZE`) ready before any demand, as before; off, the device state names
@@ -223,6 +229,25 @@ changes and removes the organization's subscriptions, sees their cases waiting f
 subscriptions to the organization (the routes of `agent_hub.subscriptions.orgowned`). Off, the hub stores no wrap of
 an organization's `cred` scope for a person, an organization's subscription is neither written nor listed, and the
 routes do not exist; records stored while it was on stay stored."""
+FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
+"""The real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md): the
+column RAM with the physical RAM of the host and the RAM in use measured there, the column disk with the used share and
+the free space of the volume the VMs write to, and the disk sums in the total row. The hub only publishes the switch:
+it serves `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch, and off the web shows the table
+as before. No route is behind it."""
+HEAD_READ_INSTALLATION = "head_read_installation"
+"""An organization authorizes one more installation of the same App, on another GitHub account, for the branch head
+read of the central builds alone (ADR-1778 section 9, `agent_hub.dfx_app.provider`, "Head read installation"): the
+route `PUT /v1/github-identities/{id}/head-read-installation`, the verification of that installation in the job
+`dfx_app.verify` and its use by the job `centralbuilds.loop`. Off, the route does not exist, nothing of it is read or
+verified and every head read goes through the organization's chosen installation as before; a stored authorization
+stays stored and is used by nothing."""
+PULLS_ONE_PAGE = "pulls_one_page"
+"""The one complete page "Pull Requests" of an organization (ADR-1516 section 9, the owner's order of 2026-12-21): in
+the web client `/o/:org/pulls` shows every view of the open pull requests and the workgroup pages lead there, and the
+hub takes the query `person` of `GET /v1/workgroups/{wg}/pr-links`, which keeps only the links of that responsible
+person in the rows, `counts` and `stale_people` (`agent_hub.contexts.store.list_links`). Off, the query is no parameter
+of the route and the pages are as before; nothing is recorded behind the switch."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -259,8 +284,12 @@ FEATURES = (
     HUB_PR_MERGE_HANDOFF,
     HUB_PR_LIVE,
     MERGE_CRITERIA_HUB,
+    RUN_VM_LIFETIME,
     WARM_VM_POOL,
     ORG_SUBSCRIPTIONS,
+    FLEET_DEVICE_HARDWARE,
+    HEAD_READ_INSTALLATION,
+    PULLS_ONE_PAGE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

@@ -19,7 +19,8 @@ make a switch change a second line. Nothing of the hub's facts reads it.
 **The decision of the Review 2 model** (ADR-1882, rule E-76): the copy reads a base's preferred model and its program
 (`review2_model_preferred`) as the device reads them, and the hub alone decides which model Review 2 must name now
 (`decide`): the preferred model while the release's acceptance artifact names its program accepted
-(`agent_hub.agents.acceptance.accepted`), else the base's `review2_model`. Every reader of the hub takes the decided
+(`agent_hub.agents.acceptance.accepted`) and every device the hub gives work takes the decision (ADR-1932 section 2,
+`gates_take_decision`), else the base's `review2_model`. Every reader of the hub takes the decided
 model (`Policy.review2_model`), and the device takes it from the device state (`decisions`,
 `agent_hub.sessions.review2`; `agent_runner.github.review2_decision`).
 
@@ -55,6 +56,12 @@ PREFERRED_FIELDS = frozenset({"model", "program"})
 PREFERRED_PROGRAMS = frozenset({"codex-app-server"})
 ACCEPTANCE = "acceptance"
 """Why a preferred Review 2 model is pending (`decide`): the acceptance artifact does not name its program."""
+GATES = "gates_on_device"
+"""Why a preferred Review 2 model of an accepted program is pending (`decide`, ADR-1932 section 2): a device the hub
+gives work may still run GitHub gates that ignore `review2_models` and take the base's `review2_model` themselves."""
+REVIEW2_MODELS_RUNNER = 7
+"""The runner version from which a device's GitHub gates take the hub's `review2_models` (ADR-1882,
+`agent_hub.device.runner_version.RAISES`)."""
 MODEL_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
 HELD_KEYS = frozenset({"enabled", "never"})
 WAIVER_KEYS = frozenset({"prefix", "accounts"})
@@ -144,18 +151,43 @@ class Decidable(Protocol):
     def review2_program(self) -> str | None: ...
 
 
-def decide(base: Decidable, accepted: Accepted | None = None) -> tuple[str | None, str | None]:
-    """`(model, pending)`: the model Review 2 into `base` must name now and why the preferred one does not apply
-    (ADR-1882 section 1, module docstring): the preferred model while its program is accepted
-    (`agent_hub.agents.acceptance.accepted`, or `accepted`), else the base's `review2_model` with the reason
-    `ACCEPTANCE`; never both, so a Review 2 of the other model never counts at the same time."""
+def gates_take_decision() -> bool:
+    """Whether every device the hub gives work takes its Review 2 decision (ADR-1932 section 2): the hub's minimum
+    runner version (`agent_hub.device.runner_version.MINIMUM`) is at least `REVIEW2_MODELS_RUNNER`. Below it, a device
+    of the minimum runs GitHub gates that take the base's `review2_model` themselves, so the preferred model cannot take
+    effect. The change that moves the gates to the hub (ADR-1932 section 3, WP-29) replaces this condition."""
+    from agent_hub.device import runner_version  # noqa: PLC0415 - kept out of the module's import graph
+
+    return runner_version.MINIMUM >= REVIEW2_MODELS_RUNNER
+
+
+def in_effect(program: str) -> bool:
+    """Whether the preferred Review 2 model of `program` applies now: its program is accepted
+    (`agent_hub.agents.acceptance.accepted`) and every device takes the decision (`gates_take_decision`). The one
+    condition of `decide` and of the review subagent of the accepted program (`agent_hub.agents.review_child`)."""
+    return _pending(program, None) is None
+
+
+def _pending(program: str, accepted: Accepted | None) -> str | None:
     from agent_hub.agents import acceptance  # noqa: PLC0415 - kept out of the module's import graph
 
+    if not (acceptance.accepted if accepted is None else accepted)(program):
+        return ACCEPTANCE
+    return None if gates_take_decision() else GATES
+
+
+def decide(base: Decidable, accepted: Accepted | None = None) -> tuple[str | None, str | None]:
+    """`(model, pending)`: the model Review 2 into `base` must name now and why the preferred one does not apply
+    (ADR-1882 section 1 as amended by ADR-1932 section 2, module docstring): the preferred model while it is in effect
+    (`in_effect`), else the base's `review2_model` with the reason `ACCEPTANCE` (its program is not accepted) or
+    `GATES` (a device the hub gives work does not take the decision); never both, so a Review 2 of the other model
+    never counts at the same time."""
     if base.review2_preferred is None or base.review2_program is None:
         return base.review2_model, None
-    if (acceptance.accepted if accepted is None else accepted)(base.review2_program):
+    pending = _pending(base.review2_program, accepted)
+    if pending is None:
         return base.review2_preferred, None
-    return base.review2_model, ACCEPTANCE
+    return base.review2_model, pending
 
 
 @dataclass(frozen=True)

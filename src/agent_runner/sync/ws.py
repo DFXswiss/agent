@@ -73,17 +73,20 @@ WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
-RUNNER_VERSION = 7
-"""The runner version of this release (KONZEPT E-89, ADR-1299), named in `VERSION_HEADER` on every connection: a
-release raises it when its hub needs the runner of that release (2 since ADR-1316 P5: the hub orders attempts with its
-own head key and the head in the clear, which a runner of version 1 never carries out; 3 since ADR-1417: the hub lists
-notices of the kind `coordinator`, which a runner of version 2 drops; 4 since ADR-1517: the hub lists notices of the
-kind `pull`, which a runner of version 3 drops; 5 since ADR-1490: the hub lists notices of the kind `supervision`,
-which a runner of version 4 drops; 6 since ADR-1836: the device state names `work_max_cpus`, the cap of an ordinary
-work VM, which a runner of version 5 ignores; 7 since ADR-1882: the device state names `review2_models`, the hub's
-Review 2 model of each base, which a runner of version 6 ignores). The hub gives a device whose
-running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, kept equal to this by a
-test) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
+RUNNER_VERSION = 8
+"""The runner version of this release (KONZEPT E-89, ADR-1299, ADR-1932), named in `VERSION_HEADER` on every
+connection: a release raises it when its runner carries out something an older runner does not (2 since ADR-1316 P5:
+the hub orders attempts with its own head key and the head in the clear, which a runner of version 1 never carries
+out; 3 since ADR-1417: the hub lists notices of the kind `coordinator`, which a runner of version 2 drops; 4 since
+ADR-1517: the hub lists notices of the kind `pull`, which a runner of version 3 drops; 5 since ADR-1490: the hub lists
+notices of the kind `supervision`, which a runner of version 4 drops; 6 since ADR-1836: the device state names
+`work_max_cpus`, the cap of an ordinary work VM, which a runner of version 5 ignores; 7 since ADR-1882: the device state
+names `review2_models`, the hub's Review 2 model of each base, which a runner of version 6 ignores; 8 since the
+ADR-1417 addendum of 2026-12-21: the device state names the turn rules of a mode in `task_modes` and the hub answers
+the state of a core pull request, which a runner of version 7 ignores and reads from GitHub). The hub gives a
+device whose running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, never above
+this, and raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew
+7) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
 FEATURES = (
     "log.admit",
     "log.org_assign",
@@ -206,6 +209,11 @@ by the relay's task): a capability report, announced only while the installation
 `RELAY_LISTEN` set (`agent_runner.relay.tasks.configured`) - so the hub never names `relay` or `secrets` for an
 executor that cannot serve them; like `CENTRAL_FEATURES`, the hub uses them only for a device a valid central
 certificate names."""
+CENTRAL_HOST = "host.central_executor"
+"""Announced by the central executor's Linux host (`Config.container_host`, ADR-538 sections 1 and 2): a VM on the hub
+host that provides no VM for sessions and is never a runner device. The hub leaves such a device out of the platform's
+device list and its totals (`agent_hub.platform.fleet`, the owner's words of 2026-12-21: "in der geräteliste hat eine
+vm nichts verloren"). A fact of the installation that the runner only reports (rule E-76)."""
 LOGIN_FEATURES = ("subscriptions", "subscriptions.parallel")
 """The features that bring subscription logins to this device (the hub's purposes `subscription_login`,
 `subscription_parallel` and `subscription_screen`, `agent_hub.requests.purposes`), and with them the mailbox check of a
@@ -274,7 +282,8 @@ def features(context: Any) -> tuple[str, ...]:
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
     program was installed. `PROGRAM_LOGIN` follows while the second program's login runs here (`program_login_ready`,
     checked at the same moments, only together with the logins of `LOGIN_FEATURES`, a central executor included).
-    `RELAY_FEATURES` follow while the
+    `CENTRAL_HOST` follows on the central executor's Linux host (`Config.container_host`), which the hub lists in no
+    device list. `RELAY_FEATURES` follow while the
     installation can serve the relay
     (`relay.tasks.configured`), and `CENTRAL_FEATURES` close the list on every device: the hub gives a device those
     functions only while a valid central certificate names it (ADR-538 section 1)."""
@@ -292,9 +301,12 @@ def features(context: Any) -> tuple[str, ...]:
     if getattr(config, "operator_github_token_file", None) is not None:
         found.append(OPERATOR_GITHUB)
     home = getattr(config, "home", None)
+    central_host = bool(getattr(config, "container_host", False))
+    if central_host:
+        found.append(CENTRAL_HOST)  # never a runner device: the hub lists it in no device list
     # the central executor's Linux host runs no CI VM, so it never announces CI checks or the device's part of an image
     # build, whatever lies in its home (ADR-538 sections 1 and 4c)
-    if home is not None and not getattr(config, "container_host", False) and _ci_area(home):
+    if home is not None and not central_host and _ci_area(home):
         found.append(CI_CHECKS)
         # ADR-538 section 4c point 3: the device carries out the central image builds the hub places on it (its CI
         # VMs and the device's end of the archive channel, D-538-6); the hub places one only for a rule the root

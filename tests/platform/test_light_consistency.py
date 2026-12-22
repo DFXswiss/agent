@@ -104,6 +104,7 @@ LISTED = {
         "tests/platform/test_contracts_version.py",
         "tests/platform/test_coverage_config.py",
         "tests/platform/test_derived_files.py",
+        "tests/platform/test_develop_merge_gate.py",
         "tests/platform/test_docs.py",
         "tests/platform/test_environment_twin.py",
         "tests/platform/test_event_bounds.py",
@@ -129,6 +130,7 @@ LISTED = {
         "tests/platform/test_runner_decides_nothing.py",
         "tests/platform/test_runner_only_hosts_vms.py",
         "tests/platform/test_skeleton.py",
+        "tests/platform/test_staging_ci_parity.py",
         "tests/platform/test_text_only.py",
         "tests/platform/test_volume_known_over.py",
         "tests/platform/test_without_person.py",
@@ -271,7 +273,8 @@ def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() ->
 
 
 def test_the_light_job_runs_every_listed_test() -> None:
-    """Every feature gets both suites in check. On push, static takes the web and UI commands."""
+    """Every feature gets both suites in check. A push runs no web or UI command (ADR-1998): the release head gets them
+    in the job `vitest` of platform-web.yml, which the release gate requires before main."""
     steps = check_job()["steps"]
     platform = step_index(steps, run=RUN["platform"])
     python = step_index(steps, uses="actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0")
@@ -281,15 +284,22 @@ def test_the_light_job_runs_every_listed_test() -> None:
     build = step_index(steps, name=BUILD_CHECK)
     assert 0 < python < install < platform < node < web < build
     assert "make platform-web-check" in steps[build]["run"]
-    for index in (python, install, platform, node, web):
+    for index in (python, install, platform, web):
         assert set(steps[index]) <= {"name", "run", "uses", "with"}, steps[index]
+    # a push runs neither web step, so it sets up no Node (ADR-1998)
+    assert set(steps[node]) == {"uses", "if", "with"}
+    assert steps[node]["if"] == "github.event_name != 'push'"
     assert steps[node]["with"]["node-version-file"] == "web/.nvmrc"
-    static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"][-1]
-    for step in (steps[web], static):
-        assert set(step) == {"name", "run"}
-        lines = [line.strip() for line in step["run"].splitlines()]
-        start = lines.index("npm ci --prefix web")
-        assert lines[start + 1 : start + 3] == [RUN["web"], "python3 -I scripts/light_consistency.py ui"]
+    step = steps[web]
+    assert set(step) == {"name", "run"}
+    lines = [line.strip() for line in step["run"].splitlines()]
+    assert lines[0] == 'if [ "$GITHUB_EVENT_NAME" != push ]; then'
+    start = lines.index("npm ci --prefix web")
+    assert lines[start + 1 : start + 3] == [RUN["web"], "python3 -I scripts/light_consistency.py ui"]
+    static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"]
+    assert "light_consistency" not in yaml.safe_dump(static)
+    vitest = yaml.safe_load(WORKFLOW.with_name("platform-web.yml").read_text("utf-8"))["jobs"]["vitest"]["steps"]
+    assert {"run": "npm run test:coverage"} in vitest
 
 
 def test_the_light_job_stays_light() -> None:

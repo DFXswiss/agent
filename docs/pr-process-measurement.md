@@ -57,6 +57,10 @@ Every round after the first is a later head.
 - `guard_review2_final_head`: merged pull requests with a Review 2 comment on their final head, and the share of them whose Review 2 there reported defects.
 - `merge_base_operations` (platform): the operations `github.merge_base` by state and error code.
 - `coordinator_records` (platform): the steps of the audit action `task.mode_driver` of the mode, and the hooks.
+  A row with a `reason` (the hub's reason of `start`, ADR-1417 section 2) counts under `mode_driver_reasons` by its reason, not as a step.
+  So do the rows `undelivered` and `session_ended` of a job (ADR-1417, addendum of 2026-12-21); the row of a new job that keeps the step counts as that step once more.
+  The reasons of a wait without a job count there as well (`checks_pending`, `checks_held`, `light_missing`, `auto_fix`, `conflict_list`, `rerun_pending`, `turn_open`, and auto-merge's read reasons in `checks`; ADR-1417, addendum "Every silent wait names its reason").
+  The row of a new step or job never carries a reason (the reason is a row of its own after it), so every entry into a step counts as that step.
 
 The reads of A38 comments are lighter than the guard's: a comment counts when its block holds one JSON fence with a head, an integer `defects` and lanes.
 

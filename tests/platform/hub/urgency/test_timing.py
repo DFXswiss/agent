@@ -10,9 +10,9 @@ does every statement behind them.
   decision runs right after the answer on the notification worker (`agent_hub.urgency.task_fields`,
   `agent_hub.urgency.signals`); that decision is reported beside the calls, not bound (no call).
 - The statements behind them and behind the attention derivation of a held task (`store.held_sessions`,
-  `store.task_hold`, `store.summary_holds`, `attention.store.refresh`, the decision's read `rule.kept_figure`), each on
-  its own, and the
-  job's pass of one organization (reported, not bound).
+  `store.task_hold`, `store.summary_holds`, `attention.store.refresh`, the decision's read `rule.kept_figure`, the
+  devices of the live main sessions `rule.DEVICES`), each on its own, and the job's pass of one organization and its
+  figures of one organization (`rule.org_figures`; reported, not bound).
 - The calls that decide accesses: placement, consent, a change of the task's model, of the owner's settings, a
   credential store and an outbox push, with several live sessions of one owner in one organization, in two scenarios
   (ADR-1191 section 6: an open call must not become slower). STEADY, every session's order stays as it is in the
@@ -194,6 +194,12 @@ def test_every_call_and_statement_holds_the_bound(
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     # the stored figure (ADR-1148 section 7): the job computes it, the reads only read it
     figures_of = {"urgency.sweep (figures, one organization)": measured(lambda: jobs.figures(keys.hub))}
+    # the figure of one organization narrowed to the devices of its live main sessions (ADR-1148 amendment of
+    # 2026-12-21): the job's work per organization, reported with the job
+    with keys.hub.pool.connection() as connection:
+        figures_of["urgency.rule.org_figures (one organization)"] = measured(
+            lambda: rule.org_figures(connection, UUID(keys.org), now(keys), None)
+        )
     browser = keys.bill.scene.writer.browser
     assert _ok(browser.get(f"/v1/tasks/{task}"))["urgency_hold"]["session_id"] == session
     [held] = _ok(browser.get("/v1/me/subscriptions/summary"))["urgency_holds"]["orgs"]
@@ -221,6 +227,7 @@ def test_every_call_and_statement_holds_the_bound(
             "urgency.rule.kept_figure (the decision's read)": lambda: rule.kept_figure(
                 connection, UUID(keys.org), now(keys), False
             ),
+            "urgency.rule.DEVICES": lambda: connection.execute(rule.DEVICES, {"org": keys.org}).fetchall(),
         }
         for name, call in statements.items():
             with connection.transaction():

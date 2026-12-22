@@ -660,14 +660,22 @@ def merge_base_operations(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def audit_steps(rows: Sequence[Mapping[str, Any]], actions: Mapping[str, str]) -> dict[str, Any]:
-    """The coordinator mode's steps (`task.mode_driver`) and the records of each named hook, counted."""
-    steps = Counter(
-        str(row_details(row).get("step"))
+    """The coordinator mode's steps (`task.mode_driver`), its reasons (a row with `reason`: the reason of `start`, of a
+    wait without a job or of a job, written once per new reason in a row of its own after the row of the step or job,
+    ADR-1417 section 2 and the addenda of 2026-12-21) and the records of each named hook, counted."""
+    driver = [
+        row_details(row)
         for row in rows
         if row.get("action") == "task.mode_driver" and row_details(row).get("mode") == COORDINATOR
-    )
+    ]
+    steps = Counter(str(found.get("step")) for found in driver if "reason" not in found)
+    reasons = Counter(str(found["reason"]) for found in driver if "reason" in found)
     hooks = {name: sum(1 for row in rows if row.get("action") == action) for name, action in sorted(actions.items())}
-    return {"mode_driver_steps": dict(sorted(steps.items())), "hooks": hooks}
+    return {
+        "mode_driver_steps": dict(sorted(steps.items())),
+        "mode_driver_reasons": dict(sorted(reasons.items())),
+        "hooks": hooks,
+    }
 
 
 # --- groups ---

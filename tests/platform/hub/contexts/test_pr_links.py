@@ -618,6 +618,8 @@ def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints
             "titles": {},
             "counts": {"open": 0, "conflict": 0, "untold": 0, "waiting": 0, "stale": 0},
             "stale_people": [],
+            # the open links per person of the one page (the test hub has every feature on, PULLS-ONE-PAGE)
+            "open_people": [],
         },
     )
     tags = [context.pr_link_tag(context.pr_link_key(WK), "o/r", number) for number in range(1, 5)]

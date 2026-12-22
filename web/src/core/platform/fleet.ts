@@ -33,6 +33,7 @@ import {
   isCapacity,
 } from '../org/capacity';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from '../org/runner-version';
+import { type DeviceStartFailures, isDeviceStartFailures } from '../org/start-failures';
 import { withNameHint } from '../org/name-hint';
 import { type DeviceRetirement, isDeviceRetirement } from '../org/retirement';
 import { isRecord } from '../registry';
@@ -75,6 +76,9 @@ export interface FleetDevice extends CapacityFigures {
   readonly stale: boolean;
   /** CPU in use as a share of the device's CPUs (the hub's), null without both or above 100 %. */
   readonly cpu_share: number | null;
+  /** The free space of the volume the device's VMs write to (the hub's `disk_free_bytes`, FLEET-HARDWARE): null when
+   *  the hub has none for it (no positive size, no sample) or an older hub sent none - shown as a dash, never "full". */
+  readonly disk_free_bytes: number | null;
   /** The listed VMs of the device per group (the hub's). */
   readonly group_counts: Readonly<Record<VmGroup, number>>;
   /** The work the device's listed VMs carry now (the hub's), null from an older hub. */
@@ -88,6 +92,9 @@ export interface FleetDevice extends CapacityFigures {
    *  `below_minimum_version` means the hub gives the device no new work ("outdated"); null when an older hub sent none
    *  or the value is malformed (shown as "not known", never as current). The client judges nothing of its own. */
   readonly runner_version: DeviceRunnerVersion | null;
+  /** The start failures the hub counted and whether they take the device out of the placement (rule E-78 point 6,
+   *  task 01a29cae); null or absent when an older hub sent none or the value is malformed. */
+  readonly start_failures?: DeviceStartFailures | null;
 }
 
 /** The runner version of a device when the hub judged it below the minimum (the badge "Outdated"), else null. */
@@ -172,7 +179,17 @@ export interface HardwareTotal {
   readonly cpus_devices: number;
   readonly memory_total_mib: number | null;
   readonly memory_devices: number;
+  /** FLEET-HARDWARE: the sums of the volume size and of the free space over the `disk_devices`, the online devices with
+   *  a fresh free space (the hub's); null while none has one. */
+  readonly disk_total_bytes: number | null;
+  readonly disk_free_bytes: number | null;
+  /** The listed online devices with a fresh free space; null from an older hub, which sends no disk sums (no disk
+   *  total shown). */
+  readonly disk_devices: number | null;
 }
+
+/** The feature switch of the real RAM and disk in the device table (`GET /v1/config`, `features`; FLEET-HARDWARE). */
+export const FLEET_DEVICE_HARDWARE = 'fleet_device_hardware';
 
 export interface Fleet {
   readonly devices: readonly FleetDevice[];
@@ -254,11 +271,13 @@ function device(item: unknown): FleetDevice | null {
     latest,
     stale: item.stale === true || latest === null,
     cpu_share: item.cpu_share,
+    disk_free_bytes: countOrNull(item.disk_free_bytes),
     group_counts: counts,
     active: activeOf(item.active),
     pause: pauseOf(item.pause),
     work_starts: parseWorkStarts(item.work_starts),
     runner_version: isDeviceRunnerVersion(item.runner_version) ? item.runner_version : null,
+    start_failures: isDeviceStartFailures(item.start_failures) ? item.start_failures : null,
   };
 }
 
@@ -328,12 +347,29 @@ function hardwareTotalOf(value: unknown): HardwareTotal | null {
     return null;
   }
   if (!isCountOrNull(value.cpus) || !isCountOrNull(value.memory_total_mib)) return null;
+  const disk = diskTotalOf(value);
   return {
     devices: value.devices,
     cpus: value.cpus,
     cpus_devices: value.cpus_devices,
     memory_total_mib: value.memory_total_mib,
     memory_devices: value.memory_devices,
+    ...disk,
+  };
+}
+
+/** The disk sums of `hardware_total` (FLEET-HARDWARE); all null when the hub sent none (an older hub) or a malformed
+ *  part, so no disk total is shown. */
+function diskTotalOf(
+  value: Record<string, unknown>,
+): Pick<HardwareTotal, 'disk_total_bytes' | 'disk_free_bytes' | 'disk_devices'> {
+  if (!count(value.disk_devices) || !isCountOrNull(value.disk_total_bytes) || !isCountOrNull(value.disk_free_bytes)) {
+    return { disk_total_bytes: null, disk_free_bytes: null, disk_devices: null };
+  }
+  return {
+    disk_total_bytes: value.disk_total_bytes,
+    disk_free_bytes: value.disk_free_bytes,
+    disk_devices: value.disk_devices,
   };
 }
 

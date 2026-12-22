@@ -2415,7 +2415,7 @@ def test_a_finished_draft_is_marked_ready_for_the_ordered_head(monkeypatch: pyte
     assert any("readied" in line for line in lines)
 
 
-@pytest.mark.parametrize("code", ["review1_missing", "review2_defects", "review_head_mismatch", "guard_owns_ready"])
+@pytest.mark.parametrize("code", ["review1_missing", "review2_defects", "review_head_mismatch", "review2_missing"])
 def test_the_ready_rule_refuses_the_hubs_order_without_both_reviews_of_the_head(
     monkeypatch: pytest.MonkeyPatch, code: str
 ) -> None:
@@ -2441,7 +2441,9 @@ def test_the_ready_rule_refuses_the_hubs_order_without_both_reviews_of_the_head(
     assert any(f"ready_refused session_id={TARGET.session_id} code={code}" in line for line in lines)
     text = automerge.tell_text(told[0], REPO, 5)
     assert text is not None
-    assert f"refused it (ready_rule={code}, ADR-1298)" in text
+    assert f"refused it (ready_rule={code}, ADR-1298, ADR-1905)" in text
+    assert "A38 guard owns Ready" not in text  # Review 2 of 1dc41ba: withdrawn by ADR-1905
+    assert "only a person's Ready ends the hold" in text
     assert HEAD in text
     # without `told` (its default): still nothing sent, the refusal only in the log
     quiet_lines: list[str] = []
