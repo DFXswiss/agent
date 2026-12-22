@@ -1148,6 +1148,82 @@ def test_another_organizations_app_never_writes_the_label_of_a_review_1(monkeypa
     assert hub.writes == []
 
 
+def no_app_message(reason: str) -> str:
+    return (
+        "Label ci: the company App must write them, and there is no company App for octo-org on this device"
+        f" ({reason}); nothing was changed in {REPO}."
+    )
+
+
+@pytest.mark.parametrize("refusal", ["revoked", "owner_unknown", "does_not_open"])
+def test_the_task_s_own_app_whose_record_may_not_act_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch, refusal: str
+) -> None:
+    """Review 1 of #2050 at 26d732c: the task's own App names the owner, but the identity rules refuse its record -
+    a revoked author (`identity.unverifiable`), a task owner who is not known (`identity.person`), a record that does
+    not open (`identity.opens` False): `not_this_organization`, nothing written."""
+    hub = Hub(role="pull")
+    device_apps(monkeypatch, [COMPANY_APP])
+    if refusal == "owner_unknown":
+
+        def person(_operation: Any) -> str:
+            raise CheckFailed("identity_forbidden", message="unknown")
+
+        monkeypatch.setattr(identity, "person", person)
+    else:
+
+        async def opens(_context: Any, _operation: Any, record: Any, **_kw: Any) -> bool:
+            if refusal == "revoked":
+                raise identity.unverifiable(record.id, record.owner)
+            return False
+
+        monkeypatch.setattr(identity, "opens", opens)
+    review_ok(monkeypatch)
+    with pytest.raises(OperationFailed) as failed:
+        post(hub, comment_ctx([]))
+    assert failed.value.message == no_app_message(labeller.NOT_THIS_ORGANIZATION)
+    assert hub.writes == []
+
+
+def test_a_record_that_does_not_open_is_passed_over_for_the_next(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The loop of `company_app` moves on: a record of the task's organization that does not open comes first, the
+    task's own App after it writes the label."""
+    hub = Hub(role="pull")
+    with_company_app(monkeypatch, hub, [])
+    device_apps(monkeypatch, [(FOREIGN_APP, TASK_ORG), COMPANY_APP])
+    asked: list[str] = []
+
+    async def opens(_context: Any, _operation: Any, record: Any, **_kw: Any) -> bool:
+        asked.append(record.id)
+        return bool(record.id == record_of(COMPANY_APP).id)
+
+    monkeypatch.setattr(identity, "opens", opens)
+    review_ok(monkeypatch)
+    post(hub, comment_ctx([]))
+    assert asked == [record_of(FOREIGN_APP).id, record_of(COMPANY_APP).id]
+    assert hub.by == [(*LABEL[:2], "app"), (*COMMENT, "t")]
+
+
+@pytest.mark.parametrize("failing", ["loaded", "usable_in"])
+def test_an_unreadable_store_behind_the_identity_rules_is_records_unreadable(
+    monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    hub = Hub(role="pull")
+    device_apps(monkeypatch, [COMPANY_APP])
+
+    async def down(*_args: Any, **_kw: Any) -> Any:
+        raise psycopg.OperationalError("down")
+
+    monkeypatch.setattr(identity, failing, down)
+    review_ok(monkeypatch)
+    log: list[str] = []
+    with pytest.raises(OperationFailed) as failed:
+        post(hub, comment_ctx(log))
+    assert failed.value.message == no_app_message(labeller.RECORDS_UNREADABLE)
+    assert hub.writes == []
+    assert log == ["runner.github labeller apps_unreadable error=OperationalError\n"]
+
+
 def test_the_task_s_own_app_is_chosen_beside_another_organizations(monkeypatch: pytest.MonkeyPatch) -> None:
     hub = Hub(role="pull")
     with_company_app(monkeypatch, hub, [])

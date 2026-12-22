@@ -81,9 +81,13 @@ async def company_app(ctx: OperationContext, repo: str) -> tuple[app.App | None,
     named = [(record, made) for record, made in records if approval_gate.app_for([made], owner) is not None]
     if not named:
         return None, NO_INSTALLATION
-    for record, made in named:
-        if await may_act(ctx, record):
-            return made, ""
+    try:
+        for record, made in named:
+            if await may_act(ctx, record):
+                return made, ""
+    except psycopg.Error as exc:  # the store behind the identity rules (book, enablement) does not read
+        context.log.write(f"runner.github labeller apps_unreadable error={type(exc).__name__}\n")
+        return None, RECORDS_UNREADABLE
     return None, NOT_THIS_ORGANIZATION
 
 
@@ -91,7 +95,8 @@ async def may_act(ctx: OperationContext, record: Identity) -> bool:
     """The operation may act with the company record (the identity rules, `identity.usable_in` and `identity.opens`,
     never a copy of them): the task's own organization's record enabled for the workgroup while the task owner is an
     active member, or the operator's where `identity` allows it - never another organization's - and its author not
-    revoked. A task owner who is not known, or a revoked author, is no record to act with (`CheckFailed`)."""
+    revoked. A task owner who is not known, or a revoked author, is no record to act with (`CheckFailed`); a store
+    that does not read (`psycopg.Error`) is raised to `company_app`, which names it `records_unreadable`."""
     try:
         user = identity.person(ctx.operation)
         book = await identity.loaded(ctx.context)
