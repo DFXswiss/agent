@@ -128,8 +128,15 @@ while the reader shows the readied head, is written back to draft only for a new
 by the race, and is `stale` when the reader saw the readied head leave draft before the newer head (the Ready wrote
 there and the push came later) or someone else's Ready after it (`readying.SEEN_READY`, with the same `CLAIM_WINDOW`
 bound as the fallback).
-A claim without any outcome is seen only by the fallback, so only for a pull request a link of auto-merge watches; a
-pull request no link watches keeps such a newer head ready until a person or the task's next Ready decides it.
+The job owns its claims: it holds the advisory lock of a Ready's key for the whole write (`prflow.ready._held_write`,
+session-level on a connection idle outside every transaction), and each pass first reads the hub Readies of the window
+whose claim is older than `readying.CLAIM_WINDOW` and has no outcome (`prflow.ready.STUCK`, on the partial index
+`core_pull_intent_hub` as the pending page).
+For each whose lock it takes without waiting - no process is still writing - it closes the claim `failed` and records
+the same unclear compensation (`prflow.ready._unsettled`), so a hub stopped after the write is covered for every pull
+request as well; a claim whose lock is held is left alone.
+So ADR-1298 holds for every hub Ready, whether or not a link of auto-merge watches the pull request; only the task's
+tell (`ready_reverted`) needs the link.
 Its answer has three values: `reverted` (the compensation was written, `done`: told once, the mark dropped),
 `settled` (nothing to compensate, or the compensation ended without its write: the mark dropped) and `open` (the
 Ready still in flight, the reader's row does not show the newer head out of draft yet - its delivery of the push may

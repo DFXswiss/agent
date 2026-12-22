@@ -476,6 +476,52 @@ def test_a_ready_whose_outcome_does_not_say_whether_it_wrote_is_compensated_by_t
     )
 
 
+@pytest.mark.parametrize("case", ["race", "ready_then_push", "lock_held"])
+def test_a_claim_without_an_outcome_is_closed_and_compensated_by_the_job(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, case: str
+) -> None:
+    """Review of 5be361f (ADR-1298 without exceptions): a hub Ready was claimed and never got an outcome - the hub
+    stopped, perhaps after the write - on a pull request no auto-merge link watches. A later pass finds the claim older
+    than `readying.CLAIM_WINDOW` (`ready.STUCK`), closes it `failed` under its advisory lock and records the
+    compensation of an unclear Ready, which follows the reader's rules: after a race to a newer head it is written back
+    to draft in the same pass; when the Ready wrote at the readied head before a later push it is `stale`. While the
+    lock is held - a process is still writing (`ready._held_write`) - nothing is closed or recorded."""
+    repo = _seed(owner)
+    claimed = clock()
+    key = _intent(owner, repo, "ready", claimed, mode="hub")
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'claimed', %s)",
+        (uuid4(), ORG, key, claimed),
+    )
+    if case == "ready_then_push":
+        _change(owner, repo, "false", claimed + timedelta(seconds=1))  # the Ready wrote at the readied head
+    _head_change(owner, repo, HEAD, NEXT, claimed + timedelta(seconds=2))
+    if case == "race":
+        _change(owner, repo, "false", claimed + timedelta(seconds=3))  # the race's own
+    owner.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false WHERE repo_id = %s", (NEXT, repo))
+    Fixed.found = dataclasses.replace(CLEAN, review2="missing")  # no clean reviews of the newer head
+    later = claimed + readying.CLAIM_WINDOW + timedelta(seconds=10)
+    orgs, lifecycle = writers()
+    if case == "lock_held":
+        owner.execute("SELECT pg_advisory_lock(%s, hashtext(%s))", (live.LOCK, key))
+        try:
+            assert ready.run_pass(hub_pool, later, orgs) == {"locked": 1}
+        finally:
+            owner.execute("SELECT pg_advisory_unlock(%s, hashtext(%s))", (live.LOCK, key))
+        assert _runs(owner) == {}
+        assert owner.execute("SELECT count(*) FROM hub.core_pull_intent WHERE kind = 'draft_hold'").fetchone() == (0,)
+        assert lifecycle.written == []
+        return
+    found = "done" if case == "race" else "stale"
+    assert ready.run_pass(hub_pool, later, orgs) == {ready.UNSETTLED: 1, found: 1}
+    expected, _ = ready.compensation(REPO, 7, HEAD, key, unclear=True)
+    assert _runs(owner) == {key: "failed", expected: found}
+    assert [(write.kind, write.head_sha) for write in lifecycle.written] == (
+        [("draft_hold", NEXT)] if case == "race" else []
+    )
+    assert ready.run_pass(hub_pool, later, orgs) == {}  # closed once
+
+
 def test_the_lifecycle_writer_answers_the_head_github_marked_ready() -> None:
     """`live.GitHubWriter` asks the Ready's own answer for the head (`pullRequest.headRefOid`, no read of its own,
     E-93) and returns it; an answer without it, or out of form, is None; a `draft_hold` answers None."""

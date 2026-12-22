@@ -24,7 +24,8 @@ Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percenti
 - the statements auto-merge's Ready adds to the report route: `readying.NEWEST` (`failed`) and `readying.COUNT`
   (`ordered`), and the fallback compensation's `readying.READIED_BEFORE`, `readying.REVERT_RECORDED` and
   `readying.SEEN_READY` (`revert`);
-- the job's page of pending intents (`prflow.ready._PENDING`, with its cursor), the node ID it hands the writer
+- the job's page of pending intents (`prflow.ready._PENDING`, with its cursor), its read of stuck claims
+  (`prflow.ready.STUCK`), the node ID it hands the writer
   (`prflow.ready.NODE`) and the draft changes since a compensation was recorded (`prflow.ready.DRAFT_SINCE`);
 - the assessor's statement of the hub's facts (`prflow.facts._FACTS`), which H3e, auto-merge's report and the job run,
   and the assessor as a whole (`FactsAssessor.assess`).
@@ -96,6 +97,7 @@ SCANNED = (
     "pr_involvement",
     "core_pull_task",
     "core_pull_intent ",
+    "core_pull_intent_run",
     "core_pull_facts",
     "core_pull_change",
     "auto_merge_state",
@@ -359,6 +361,14 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
                 {"repo": repo, "number": 7, "org": UUID(ops.desk.org), "readied_key": READIED_KEY, "since": since},
             ),
             "NODE": (ready_job.NODE, (repo, 7)),
+            "STUCK": (
+                ready_job.STUCK,
+                (
+                    ops.hub.clock() - pull_store.LIVE_WINDOW,
+                    ops.hub.clock() - readying.CLAIM_WINDOW,
+                    ready_job.LIMIT,
+                ),
+            ),
         }
         over: list[str] = []
         with ops.hub.pool.connection() as connection:

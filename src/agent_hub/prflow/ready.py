@@ -353,7 +353,7 @@ def _one(
         with transaction(pool) as connection:
             outcome, write = _claim(connection, row, now, writers)
         if write is not None:
-            outcome, answered = _written(writers, write)
+            outcome, answered = _held_write(pool, row, writers, write)
             ended = now if clock is None else max(now, clock())
             with transaction(pool) as connection:
                 connection.execute(live._RUN, (uuid7(), cast(UUID, row[0]), row[5], outcome, ended))
@@ -367,17 +367,96 @@ def _one(
     return "locked" if outcome is None else outcome
 
 
+_HOLD = "SELECT pg_advisory_lock(%s, hashtext(%s))"
+_FREE = "SELECT pg_advisory_unlock(%s, hashtext(%s))"
+
+
+def _held_write(pool: Any, row: Sequence[Any], writers: live.OrgWriters, write: live.Write) -> tuple[str, str | None]:
+    """Step 2 under the claim's advisory lock (`live.LOCK` of the key, session-level on a connection that stays idle
+    outside every transaction while GitHub answers; no request waits for it): while a process is still writing, its
+    lock is held, so a later pass never closes that claim as stuck (`_unsettled`). The lock ends with the write, or
+    with the connection when the process stops."""
+    with pool.connection() as held:
+        held.execute(_HOLD, (live.LOCK, str(row[5])))
+        held.commit()
+        try:
+            return _written(writers, write)
+        finally:
+            held.execute(_FREE, (live.LOCK, str(row[5])))
+            held.commit()
+
+
+STUCK = (
+    "WITH w AS MATERIALIZED (SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail,"
+    " i.recorded_at, i.id FROM hub.core_pull_intent i WHERE i.recorded_at > %s AND i.mode = 'hub'"
+    " AND i.kind = 'ready')"
+    " SELECT w.org_id, w.repo_id, w.number, w.head_sha, w.kind, w.key, w.detail, w.recorded_at, w.id FROM w"
+    " JOIN LATERAL (SELECT c.ran_at FROM hub.core_pull_intent_run c WHERE c.org_id = w.org_id AND c.key = w.key"
+    " AND c.outcome = 'claimed' LIMIT 1) c ON true"
+    " LEFT JOIN LATERAL (SELECT 1 AS ended FROM hub.core_pull_intent_run o WHERE o.org_id = w.org_id"
+    " AND o.key = w.key AND o.outcome <> 'claimed' LIMIT 1) o ON true"
+    " WHERE c.ran_at < %s AND o.ended IS NULL ORDER BY w.recorded_at, w.id LIMIT %s"
+)
+"""The hub Readies of the window (`store.LIVE_WINDOW`, the partial index `core_pull_intent_hub` as `_PENDING`, read
+first) whose claim is older than `readying.CLAIM_WINDOW` and has no outcome (one probe each of the run's keys,
+`core_pull_intent_run_key` and `core_pull_intent_run_outcome`): the hub stopped between the claim and the outcome,
+perhaps after the write (Review of 5be361f: the job owns its claims). It reads the window's hub Readies, as the pending
+page does, never the run table by itself."""
+_OUTCOME = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s AND outcome <> 'claimed'"
+
+
+def _unsettled(pool: Any, row: Sequence[Any], now: datetime) -> str | None:
+    """A claim of a hub Ready without an outcome after `readying.CLAIM_WINDOW` (`STUCK`): under its advisory lock,
+    taken without waiting - held, a process is still writing (`_held_write`) and it is left alone (`locked`) - the job
+    closes its own claim `failed` (an end it cannot name) and records the compensation of a Ready whose outcome does
+    not say whether it wrote (`detail.unclear`, `_reverted`), for every pull request: it waits while the reader shows
+    the readied head, is written back to draft only for a newer head out of draft by the race and is `stale` when
+    `readying.SEEN_READY` shows the Ready wrote at the readied head before a later push. None when another process
+    settled it meanwhile."""
+    org, key = cast(UUID, row[0]), str(row[5])
+    with transaction(pool) as connection:
+        locked = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (live.LOCK, key)).fetchone()
+        if not locked or not locked[0]:
+            return "locked"
+        if connection.execute(_OUTCOME, (org, key)).fetchone() is not None:
+            return None
+        connection.execute(live._RUN, (uuid7(), org, key, "failed", now))
+        pull = store.read_pull(connection, cast(UUID, row[1]), int(row[2]))
+        if pull is not None:
+            head = str(row[3])
+            write = live.Write(pull.full_name, int(row[2]), pull.view.head_ref, head, READY, {}, org=org)
+            _reverted(connection, row, write, head, now, unsure=True)
+    return UNSETTLED
+
+
+UNSETTLED = "unsettled"
+"""The count of a stuck claim the pass closed (`_unsettled`)."""
+
+
 def run_pass(
     pool: Any, now: datetime, writers: live.OrgWriters, clock: Callable[[], datetime] | None = None
 ) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome. Nothing while no organization has a writer. `clock`
-    stamps each outcome at the end of its write (`_one`)."""
+    stamps each outcome at the end of its write (`_one`). First the pass closes its stuck claims (`STUCK`,
+    `_unsettled`), then it carries out the pending intents."""
     if not isinstance(writers, live.OrgWriters) or not writers.available():
         return {}
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` imports this package
+
     start = now - store.LIVE_WINDOW
     after: tuple[Any, Any] = (start, UUID(int=0))
     counted: dict[str, int] = {}
     handled = 0
+    with transaction(pool) as connection:
+        stuck = connection.execute(STUCK, (start, now - readying.CLAIM_WINDOW, LIMIT)).fetchall()
+    for row in stuck:
+        try:
+            name = _unsettled(pool, row, now)
+        except Exception:  # one claim's failure is logged and never stops the pass
+            LOG.exception("prflow.ready stuck key=%s failed", row[5])
+            name = "error"
+        if name is not None:
+            counted[name] = counted.get(name, 0) + 1
     for _ in range(PAGES):
         with transaction(pool) as connection:
             rows = connection.execute(_PENDING, (start, after[0], after[1], LIMIT)).fetchall()
