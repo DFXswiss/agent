@@ -136,13 +136,15 @@ COUNTS = (
 )
 """`COUNT` of every given head in one statement (`attempts_many`, one probe of `core_pull_intent_pull` each)."""
 NEWEST = (
-    f"SELECT k.repo, k.number, k.head, n.* FROM {_HEADS} CROSS JOIN LATERAL (SELECT i.recorded_at,"
+    f"SELECT k.repo, k.number, k.head, n.recorded_at, n.outcome, n.claimed_at, n.written FROM {_HEADS}"
+    " CROSS JOIN LATERAL (SELECT i.recorded_at AS recorded_at,"
     " (SELECT r.outcome FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key"
-    "   AND r.outcome <> 'claimed' LIMIT 1),"
-    " (SELECT max(r.ran_at) FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key),"
+    "   AND r.outcome <> 'claimed' LIMIT 1) AS outcome,"
+    " (SELECT max(r.ran_at) FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
+    " AS claimed_at,"
     " EXISTS (SELECT 1 FROM hub.core_pull_intent d JOIN hub.core_pull_intent_run w ON w.org_id = d.org_id"
     "   AND w.key = d.key AND w.outcome = 'done' WHERE d.repo_id = i.repo_id AND d.number = i.number"
-    "   AND d.head_sha = i.head_sha AND d.kind = 'ready' AND d.mode = 'hub')"
+    "   AND d.head_sha = i.head_sha AND d.kind = 'ready' AND d.mode = 'hub') AS written"
     " FROM hub.core_pull_intent i WHERE i.repo_id = k.repo AND i.number = k.number AND i.head_sha = k.head"
     " AND i.kind = 'ready' AND i.mode = 'hub' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1) n"
 )
