@@ -10,7 +10,8 @@
 import { isRecord } from '../registry';
 import { HubError } from '../net/signedFetch';
 import type { StoreState } from '../store/store';
-import { filterParams, type Overview, OVERVIEWS, rowStatus } from './filters';
+import { browserZone, markRefused, zoneRefused } from '../work/zone';
+import { filterParams, type Overview, OVERVIEWS, parseFilter, rowStatus } from './filters';
 import type { TasksContext } from './pull';
 import { STATUSES, type TaskStatus, URGENCIES, type Urgency } from './tickets';
 import { readWorkStateCounts, type WorkStateCounts } from './workStates';
@@ -83,6 +84,7 @@ export function countsTarget(
   filter: string | null,
   wgs: readonly string[] = [],
   excluded: readonly string[] = [],
+  tz: string | null = null,
 ): string {
   const params = new URLSearchParams();
   const across = orgs.length > 1 || wgs.length > 1;
@@ -91,6 +93,8 @@ export function countsTarget(
   // "Finished today" is a filter of the list alone (DFX-WORK-STATES): the counters name it as `done_today` themselves
   params.delete('done_today');
   for (const wg of wgs) params.append('wg', wg);
+  // the reader's zone for the days of a query (ADR-906 section 6, WM-11), as the list names it
+  if (tz !== null) params.set('tz', tz);
   const target = across ? '/v1/me/tasks/counts' : `/v1/orgs/${encodeURIComponent(orgs[0]!)}/tasks/counts`;
   const query = params.toString();
   return query === '' ? target : `${target}?${query}`;
@@ -105,7 +109,19 @@ export async function loadCounts(
   wgs: readonly string[] = [],
   excluded: readonly string[] = [],
 ): Promise<TaskCounts> {
-  const body = await context.client.request('GET', countsTarget(orgs, filter, wgs, excluded));
+  // a list key with a query (WM-11) names the reader's zone, read again without it when the hub does not list it
+  // and remembered (`core/work/zone.ts`), so the browser's part of the query takes the same UTC day; every other key
+  // asks as before
+  const zone = parseFilter(filter).query != null ? browserZone() : null;
+  const read = (tz: string | null) => context.client.request('GET', countsTarget(orgs, filter, wgs, excluded, tz));
+  let body: unknown;
+  try {
+    body = await read(zone);
+  } catch (error) {
+    if (zone === null || !zoneRefused(error)) throw error;
+    markRefused(zone);
+    body = await read(null);
+  }
   if (!isRecord(body) || !isCount(body.total)) throw new HubError('unavailable', 200);
   const byStatus = countsOf(body.by_status, STATUSES);
   const byUrgency = countsOf(body.by_urgency, URGENCIES);

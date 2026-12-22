@@ -34,7 +34,9 @@ reaches the guest. The handover goes into the VM unopened with the owner's publi
 revoked by its user): the row ends (`ended`: no relay, still no checkpoint) and the guest ends its orchestrator.
 
 `sweep(env)` - at every step: the rows of sessions that ended (or are unknown) are deleted with a checkpoint still due
-for them; the guest of a VM that still runs ends the orchestrator first.
+for them; the guest of a VM that still runs ends the orchestrator first. A parked row stays `TAKEOVER_SECONDS`: the
+`handed_over` row of a main session that ended, whose state is kept here - the next main session of its task takes it
+over (`moves.adopt`, ADR-940 section 7, the owner's decision of 2026-12-22).
 
 Each item ends in an outcome code (also the log line); guest and hub failures of one item never stop the others.
 """
@@ -44,6 +46,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from agent_runner.crypto import agent as agent_format
@@ -68,6 +71,9 @@ HUB_KEY_ID = "pinned"
 REGISTER = "/v1/device/orchestrator-pairings"
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 FAILURES = (GuestError, HubRefusal, HubTransportError, RunnerError)
+TAKEOVER_SECONDS = 86400
+"""How long the row and the kept state of a main session that ended stay for the next main session of its task
+(`moves.adopt`; the hub's `agent_hub.agents.orchestrator.TAKEOVER_BOUND_SECONDS`, ADR-940 section 7)."""
 
 
 @dataclass(frozen=True)
@@ -304,8 +310,10 @@ async def revoked(env: OrchestratorEnv, session_id: str, pairing_id: str) -> str
 
 async def sweep(env: OrchestratorEnv) -> int:
     """Delete the rows of ended sessions (module docstring); the number deleted."""
+    # a parked orchestrator stays for the next main session of its task (`moves.adopt`, ADR-940 section 7)
+    parked_after = env.now() - timedelta(seconds=TAKEOVER_SECONDS)
     async with env.sessions.transaction() as conn:
-        rows = await store.of_ended_sessions(conn)
+        rows = await store.of_ended_sessions(conn, parked_after)
     for row in rows:
         async with env.sessions.transaction() as conn:
             session = await records.get(conn, row.session_id)

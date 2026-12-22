@@ -736,7 +736,11 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale}` over every link the hub keeps as open, not only the page's - kept watch state `conflict`, `untold` past the bound of ADR-608, auto-merge state `waiting` (ADR-695) and `stale` -, read with the same functions as the rows;
     while the feature `pulls_stale_by_person` is on (§4.1, contracts/changes/PR-STALE-BY-PERSON.md) every row of this list also carries `person_id`, the link's responsible person by the hub's one rule (`agent_hub.contexts.store.responsible_sql`: `assignee_id`, else the task's `assignee_id`, else its `owner_id`, an agent read as its user, `agent_hub.tasks.people.PERSON_SQL`);
     and that first page adds `stale_people` `[{person_id,count}]`, per responsible person the number of open links older than 24 hours, the most first and then by `person_id`, counted from the same rows and the same line as `counts.stale`, so the numbers add up to it and every link has a person;
-    that first page reads every open link in one statement, so its rows, `counts` and `stale_people` are of one moment and `counts.stale` and `stale_people` always agree, while a row's `stale` flag is derived with the separately read kept watch state, so a watch state written between the two reads can make a single row differ for that answer, and a later page is read at its own, later moment
+    that first page reads every open link in one statement, so its rows, `counts` and `stale_people` are of one moment and `counts.stale` and `stale_people` always agree, while a row's `stale` flag is derived with the separately read kept watch state, so a watch state written between the two reads can make a single row differ for that answer, and a later page is read at its own, later moment;
+    while the feature `pulls_one_page` is on (contracts/changes/PULLS-ONE-PAGE.md) the query `person` (a user ID, malformed: `400 request_invalid` at `/person`) of `state=open` and `state=obligation` keeps only the links whose responsible person by that rule is that user, in the rows, `next_cursor`, every figure of `counts` and `stale_people` alike;
+    with `task` or without one of those two states `person` is `400 request_invalid`, like an unknown query;
+    while it is on, the first page with `stale_people` also adds `open_people` `[{person_id,count}]`, per responsible person the number of open links, counted from the same rows as `counts`;
+    while it is off `person` is no parameter of the route and is refused like any unknown query
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
   - Right: task:write
   - Request → Response: `{assignee_id:uuid|null}` → `{assignee_id}`: a member sets the responsible person of one link by hand (`hub.pr_link.assignee_id`), or null for the responsible person of its task.
@@ -1374,7 +1378,26 @@ The job `capacity.rebalance` also moves idle main sessions where that makes the 
 
 **Eligible** is a yes or a no before the order, never a rank; a device that fails one point is no candidate, whatever
 its score (`core.judge`, the first failed point in this order): (1) **online** and not closed for new sessions
-(above); (2) **keys** - it holds the wraps it needs; (3) **paid** - not a platform device of an organization whose
+(above); (2) **keys** - it holds the wraps it needs; (2a) **a subscription it opens** (task 01a29cae,
+`agent_hub.scheduler.reach`, `load.with_reach`): for a session whose access preference may reach a subscription
+(`auto` or `subscription`, also as the access kind of a pinned combination of the Claude family), a device that opens
+none of the subscriptions the session may run on - the organization's released ones and the owner's own, for `auto`
+also the owner's own API key - is no candidate while another candidate that is online, holds the keys, meets the
+minimum runner version, is paid and runs the task's model opens one (the session then waits for room there rather than
+fail on a device that opens none); a device opens a record when it holds its owner's key by the rule of the access
+decision (`eligibility.eligible_owners`) and its runner has not refused it since the device's current connection and
+since the record's current version - in an order for a reason of the device (`runner_refused` with the reason
+`missing`, `unreadable` or `record_invalid`, not one any device would give such as `token_expired`, `sealed_use` or
+`model_not_served`: for a released record with that version as `identity`, for an own record stored after the record's
+`updated_at`; no time ends it) or when the runner fetched the
+record in the last 15 minutes (`runner.inbound_rejected` with the source `credential` and the target of the record:
+its ID, or `<owner>:<kind>` for the owner's own subscription or API key; e.g. `wrap_unauthorized`); a platform device
+that reports token files counts as one that opens one; when no candidate opens one, all stay as they are.
+A new main session and the rescheduling of a waiting one (`load.decide`, `scheduler.reschedule`) ask only the device
+the choice without this point falls on (`load.choose_reaching`): only when it opens none are all candidates judged and
+the choice made again, so a device that opens none can stand among the eligible devices of a decision that chose
+another one, and it then counts in the turn among equal devices; the moves and the failover (`load.elsewhere`) judge
+every candidate (`load.with_reach`); (3) **paid** - not a platform device of an organization whose
 credit is used up; (4) **a fresh score** - its stored score was measured at most 30 seconds, two heartbeat intervals,
 before the hub's clock (`LOAD_FRESH_SECONDS`); the hub never falls back to an older score, another figure or a
 default, so a device that never reported a measurement, a device of a runner release before E-71 and a device whose
@@ -1399,7 +1422,12 @@ found starting or being deleted) and an `OperationFailed` code outside the close
 device did not give the session its work VM; `workvm_unavailable` does not count - the answer when it started nothing because work
 VMs are not switched on, not ready or their volume is away, and to a resume whose start failed while that volume was
 away or its instance could not be confirmed gone, which keeps the VM stopped with its disk; the runner's own alert
-`agent-runner-vm-start-failed` fires on that one); each session counts once, so a session that asks
+`agent-runner-vm-start-failed` fires on that one), and sessions that ended `failed` with `model_access_unavailable`
+or `combination_unavailable` before they ever worked whose newest access decision on that device named no access,
+held no eligible subscription and excluded one as `runner_refused` by a refusal of the device's runner that held then,
+for a reason of the device - `missing`, `unreadable` or `record_invalid` (a start without a model access
+because of the device, task 01a29cae; `not_eligible` does not count, it also names a record the hub's verdict does not
+verify); each session counts once, so a session that asks
 again after failed work VM starts counts once - is no candidate while a device that passed the points before has fewer
 than three; when every such device has that many, all stay eligible.
 Nothing is stored for it:
@@ -1409,13 +1437,15 @@ the hub's textfile reports it per device (`agent_hub_device_start_failures`, ale
 `08-monitoring.md`).
 **The platform's next attempt after a failed start goes to another device**: the attempt of
 ADR-371 (`session.recovery_of`, main sessions only) whose failed session had one of those causes before it ever worked
-avoids that session's device - it is left out of the devices points (1)-(8) found eligible over all candidates while
+(a start without a model access because of the device gets that attempt also when its owner holds no model
+credential, `agent_hub.sessions.recovery`) avoids that session's device - it is left out of the devices points (1)-(8) found eligible over all candidates while
 another of them remains, so avoiding never makes a strained or failing device eligible - and takes it again only when
 none remains (`core.choose(avoid=...)`; the log line ends with `avoided=<device>`).
 A work VM whose start failed is
 requested again on the session's own device, a child session whose start failed gets no attempt elsewhere, a session
-that already worked and whose resume failed is neither avoided nor counted, and an operator's chosen device that the failed start was on is avoided like any other (`core.choose(preferred=...,
+that already worked and whose resume failed is not counted, and an operator's chosen device that the failed start was on is avoided like any other (`core.choose(preferred=...,
 avoid=...)`, the log names `preferred=<device>:avoided`).
+A session that already worked and whose resume failed is not avoided either, except one whose resume the hub's watchdog ended (`stalled` with `resuming` before it, §4.6.6, task 01a29cae of 2026-12-22): its attempt avoids the device like a failed start, without being counted (`health.STALLED_RESUME`).
 The targets of ADR-631 (a move, a child) are judged without point (7): their own room test decides.
 The fit also
 gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
@@ -1425,8 +1455,10 @@ Every placement writes the hub's log line `scheduler.placed session= device= sco
 candidates=<device>:<score>,… not_eligible=<device>:<reason>,…` (INFO on the logger `agent_hub.scheduler`, which the
 hub's log configuration writes to stderr): `candidates` names every eligible device with the score the decision used,
 in the order of the decision (the first one is the chosen device); `not_eligible` every other device of the workgroup
-with the first point it failed on - `offline`, `keys`, `unpaid`, `none` (it never reported a score),
-`stale(<seconds>)`, `full`, `refused`, `strained(<strains joined by +>)`, `failing(<start failures>)` - or `-`.
+with the first point it failed on - `offline`, `keys`, `subscriptions` (point 2a; for a new main session and a
+rescheduled one only when the first choice opened none, so the choice was made again), `unpaid`, `none` (it never
+reported a score), `stale(<seconds>)`, `full`, `refused`, `strained(<strains joined by +>)`, `failing(<start
+failures>)` - or `-`.
 In the same transaction the hub decides the model access of the session it places, and of every child session it
 creates (ADR-818 §1, §8; `agent_hub.models.access`): the access order in `hub.session_access`, the decision with every
 candidate in `hub.access_decision` and, on the same logger, the log line `access.chosen session= device= trigger=
@@ -1573,6 +1605,12 @@ score is fresh at the hub's clock, so no client judges the age a second time; `a
 and `session_limit` (an older runner's `sessions_per_vm`, null without a limit).
 The former `cpu_use` (the load
 average against the admission's bound) is removed; a row that carries it is invalid.
+The rows of `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` also carry `start_failures`
+`{count, failing, threshold, window_seconds}` (rule E-78 point 6, task 01a29cae, `agent_hub.scheduler.health.state_json`):
+the starts that failed on the device in the hub's window - also a start without a model access because of the device,
+whose access decision excluded a subscription as `runner_refused` by a refusal of the device's runner for a reason of
+the device (`missing`, `unreadable` or `record_invalid`, §4.6.2 point 8) - and whether they take the device out of the placement of new sessions (`failing`, from `threshold` on,
+while another eligible device fails less); an older hub does not send it.
 
 **Short and room (ADR-631 §1).**
 The scheduler places a *new* session; what a task already has stayed on its device
@@ -1889,7 +1927,10 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   A main session that fails with a reason the platform is responsible for
   (`vm_start_failed`, `guest_unreachable`, `sandbox_failed`, `agent_start_failed`, `agent_exited`, `delivery_failed`,
   `device_offline`, `device_shutdown`, `hook_unavailable`, `vm_set_aside`, `stalled`, `context_overflow` (ADR-064
-  section 1a: the attempt starts a new conversation, `context_refused`), and `model_access_unavailable` while the owner holds a model credential) gets the hub's next attempt, unless a user stopped it, it was `stopping`,
+  section 1a: the attempt starts a new conversation, `context_refused`), `model_access_unavailable` while the owner holds a model credential,
+  and - whatever the owner holds - `model_access_unavailable` or `combination_unavailable` of a start without a model access because of its device
+  (its access decision on the device excluded a subscription as `runner_refused` for a reason of the device and held none eligible,
+  `agent_hub.scheduler.health.device_access`, task 01a29cae; the attempt avoids that device, §4.6.2)) gets the hub's next attempt, unless a user stopped it, it was `stopping`,
   the task is closed or nothing is to be continued: first transition `requested` with
   `platform_recovery`, `session_row.recovery_of`/`recovery_cause`/`recovery_attempt`, and while the attempt waits for
   its time unplaced `session_row.recovery_not_before` (when it continues by itself), audit `session.recovered`.
@@ -1899,6 +1940,9 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   2026-12-04, and likewise a turn the session left for `resuming` or `suspended` without an `idle` (its device
   resumed it again while the turn ran), ADR-371 addendum of 2026-12-11 -, first the last accepted prompt again (`failover_of`
   the failed session, as §4.6.5).
+  It takes that prompt again as well for a turn that ended (`idle`) to wait for a subagent or an operation at work below it, after which the watchdog ended the session's resume, unless a credit, budget, model-quota or model-switch pause came after the turn (task 01a29cae of 2026-12-22).
+  The attempt after a resume the watchdog ended avoids that device while another one is eligible (like a failed
+  start, §4.6.2 point 8, without counting as a start failure).
   Attempt n waits 30 s, 2 min, 10 min (task `scheduling`, reason `recovering`); a
   prompt of a person ends the wait.
   After three attempts in a row since the last session a person caused or the last
@@ -1911,6 +1955,11 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   `sandbox_ready` (10 min), `agent_starting` (15 min), `prompt_delivering` (20 min), `resuming` (20 min): `failed` with
   `stalled` by the hub, `reconcile` to the device, then the automatic next attempt; `stopping` beyond 10 min ends
   `stopped` with `stalled`.
+  A main session whose resume began after its turn had ended (`idle` after its newest `working`) and that the
+  watchdog ends in `resuming` with nothing open - no undelivered prompt, no subagent or operation at work below it -
+  only rests: the task is `idle`, not `failed`, and its next prompt or notice starts a session from the newest
+  checkpoint (as a session whose agent exited after its turn, addendum of 2026-12-14 to ADR-076).
+  A session suspended after its turn for a credit, budget, model-quota or model-switch pause does not rest: its device resumes it for a continuation the hub cannot see, so the task stays `failed`.
   A main session in `prompt_delivering` without a prompt of the queue to deliver waits in its terminal (ADR-544) and is never stalled (`at_terminal`).
   A `resuming` main session of an active monitor whose `resuming` carries no reason (a runner before ADR-1495 section 7) is not ended while a run of that monitor on that session was reported `ok` after the resume began and within the last 20 min and no prompt routed to the session is still undelivered, for at most 60 min after the resume began (`monitor_runs`).
   A named resume (`platform_wake`), a resume for an undelivered prompt (a fixed runner resumes for a prompt of the queue without a reason), one past 60 min, runs that stop reporting `ok` and a mode that is off are a real stall, ended as above and started again by the next attempt.
@@ -2118,7 +2167,8 @@ names its own in `combination_detail` (below).
   combination.
   The one exception is the Review 2 subagent of ADR-1882: a `subagent.request` of a first-program task with the profile
   `review` that names the preferred Review 2 model of an accepted program runs that program with its own combination
-  (`hub.session_combination`); it is refused `combination_unavailable` when the task read production logs or the owner
+  (`hub.session_combination`) while that model is in effect (every device the hub gives work takes the decision,
+  ADR-1932 section 2, `policy.in_effect`); it is refused `combination_unavailable` when the task read production logs or the owner
   holds no own record of the family, and its child registers only its review scope (else `rights_denied`).
   No fallback: the settings `fallback_own_to_dfx`, `fallback_operator_to_platform` and `model_consent` do
   not apply to it.
@@ -2814,7 +2864,9 @@ Its `verdict` is the hub's verdict of the first program's own record (`agent_hub
 Only it carries `program {need}`: what it needs as `need` of `GET /v1/me/subscriptions` names it for a record (`provider_refused` while that key is blocked, `unreadable` for an unreadable reading, else null); it asks the caller to act exactly when that need names a blocker, here and in `subscription_requests` of `GET /v1/me/attention/summary`.
 Switched off the answer shows nothing of the record; the course's read of the caller's samples still returns the samples written while the switch was on, and the hub drops them, as no row is that record.
 The groups of a section, the lines of the preview and the course are per category and provider, so its figure is never in the line of the first program; the totals of a section count every provider of its category.
-The figures depend only on the database (owner rule 2026-12-10): the hub decides itself which records verify (`agent_hub.subscriptions.verdict`: stored header, author key and signature, CK epoch; ADR-082 §9.14: one that does not is in no figure, never usable); what a client could open or load changes no figure, and `skip` and `unloaded` of older clients are accepted and ignored.
+The figures depend only on the database (owner rule 2026-12-10): the hub decides itself which records verify (`agent_hub.subscriptions.verdict`: stored header, author key and signature, CK epoch;
+for a subscription an organization owns the author is a reader of the organization's own key by its verified log and the epoch one of that key, ADR-1892 §2;
+ADR-082 §9.14: one that does not is in no figure, never usable); what a client could open or load changes no figure, and `skip` and `unloaded` of older clients are accepted and ignored.
 `names` per record with a name `<id>:<key>`, `key` the first 16 hex digits of the SHA-256 of the name in lower case – a token file whose label has that key is that record (its reading when the record has none; not listed again); the clients send `names` only for the holder of the platform role `operator` with a granted organization (nobody else has token files); the names stay sealed.
 Category: `workspace` for the primary record, a record whose mirrored use names the pool or an organization, one that does not verify and a token file; `view` for measure only.
 Per subscription its one figure (the product of the shares left of its counted windows – 5 hours and week, a token file its fullest window, with Fable also the week of Fable, of the two weeks only the fuller one binds –, 0 while the hub's state counts it as not usable, `at` its release or the reset of its tightest counted window);
@@ -5023,6 +5075,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: → `{org_id,repositories:[owner/name]}`: the organization of `AGENT_HUB_CORE_REPOS_ORG` and the core repositories the hub lists for it (`core_repo`, not unlisted, with a name; lower case, sorted) for a device assigned to a workgroup of that organization; `org_id` null and an empty list for every other device or without that organization (`agent_hub.pulls.tasks.device_list`).
     The device adds `pull` to `POST /v1/device/pr-involvement` only for a row of an operation of that organization and one of these repositories (the hub decides, E-76); a row of another organization stays opaque.
     Read audit `read.device.core_repos`
+- Endpoint: `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<id>` **(ADR-1417 addendum of 2026-12-21)**
+  - Right: device:wg
+  - Request → Response: `session` (the device's session whose operation reads) → `{kept:true,pull:{number,title,state,draft,head:{ref,sha},base:{ref,sha},mergeable,ci,as_of}}` or `{kept:false,reason}`.
+    One pull request of a core repository as the hub's reader keeps it (`agent_hub.pulls.device_pull`), for a session of the core organization placed on a device assigned to a workgroup of that organization (a session of another organization gets `not_core`, as `pulls.tasks.check_pull`).
+    `kept` only while the repository's reader is `ok`, the newer of the row's read and the repository's last complete reconciliation (`as_of`) is at most 120 s old, an open pull request has GitHub's merge state of its current head, and the session's task has no write running or finished after `as_of` less 5 s.
+    `reason` `not_core`, `session`, `reader`, `not_kept`, `stale`, `mergeable` or `written` otherwise; the device then reads GitHub as before (a brief `github.get_pull_request`, `agent_runner.github.hubpull`).
+    A malformed owner, name or number is `404 not_found`, a missing or malformed `session` `400 request_invalid`.
+    Read audit `read.device.core_pull`
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): a
 > runner device of the platform no longer holds the workgroup key, so it cannot tag, seal and register pull-request
@@ -5104,9 +5164,10 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
 - `item_kind`: `orchestrator_claim` **(ADR-320 §4)**
   - Body: `{session_id,pairing_id,claim:"claimed"|"missing",kept,outcome,at}` (`outcome`: an error code of the last restore the hub ordered, or null)
   - Effect: the claim of the session's active orchestrator in the session's VM as the device measured it (`device:session`: an unknown session `404 not_found`, one of another device `403 forbidden`;
-    a pairing that is not the session's active orchestrator, or a report older than the stored one, changes nothing): stored as `hub.agent.vm_claim` - `claimed`, `missing` (kept:
+    a pairing that is not the session's active orchestrator, a report older than the stored one, or a report of a session that has ended - `stopped` or `failed`, whose parked orchestrator only a takeover moves on, ADR-940 §7 amendment of 2026-12-22 - changes nothing): stored as `hub.agent.vm_claim` - `claimed`, `missing` (kept:
     the hub lists `orchestrators` step `restore`, hints the device `session.orchestrator` when the report makes it list one, and the hosted orchestrator's status is `connecting`) or `lost` (missing with nothing kept, or still `missing` after `RESTORE_BOUND_SECONDS` = 1800 s of ordered restore,
-    counted only while the session is `working` or `idle` from the later of the hub's time of the first `missing` report and the session's last resume, `vm_claim_missing_since`; a paused session is never revoked by the bound: the agent is revoked `session_ended`, its streams closed, the device hinted `session.orchestrator`; without a further report the hub's job `agents.restore_bound` does it);
+    counted only while the session is `working` or `idle` from the later of the hub's time of the first `missing` report and the session's last resume, `vm_claim_missing_since`; a paused session is never revoked by the bound: the agent is revoked `session_ended`, its streams closed, the device hinted `session.orchestrator`;
+    without a further report the hub's job `agents.restore_bound` does it, and the same job revokes a parked orchestrator of the hosted orchestrator whose session ended and that no next main session took over within `TAKEOVER_BOUND_SECONDS` = 86400 s);
     the device view `GET /v1/device/sessions/{id}/orchestrator` names the stored claim as `pairing.claim` (`11-agent-access.md` §11)
 - `item_kind`: `relay_key` **(ADR-538 §3a)**
   - Body: `{session_id,boot_key,at}` (`boot_key` b64u of 32 bytes, the public boot key the session's guest named in its newest start or resume answer; sent by a runner that announced `model.relay`)
@@ -5890,6 +5951,9 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     `body_offset` alone asks for the full answer, `brief: true` with it is `params_invalid`;
     with `body_offset` above 0 the answer continues the body only - one read of the pull request, `files` and `comments` empty, no second read for `mergeable`;
     `mergeable` `true`/`false`/`null` – GitHub computes it asynchronously: an open pull request read with `null` is read again after 1 s and 2 s, still `null` is passed on and means "being checked", never "no conflict" (KOR-48, ADR-084 §2)
+    `hub_read_at?` (ADR-1417 addendum of 2026-12-21, contract change `HUB-PULL-STATE`): only in a brief answer the hub's state of a core pull request gave (`GET /v1/device/core-pulls/{owner}/{name}/{number}`, `kept` true), the time of that state, at most 120 s before the read.
+    Such an answer made no request to GitHub, and its `mergeable_state` is the hub's display word (`dirty`, `draft`, `unstable`, `clean`; `unknown` when closed).
+    A guest without `HUB-PULL-STATE` gets the answer without `hub_read_at`.
 - Type: `github.create_branch`
   - Params: `{repo,branch,from}`
   - Formal checks (runner): allow-list (when set); branch syntax; not protected
@@ -6004,7 +6068,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     500 or more `changed_files` are not Markdown-only without a read (the guard's ceiling, `readme_only.MAX_FILES`); a release pull request of the release automation (`develop` → `staging`, `staging` → `main` from the repository's own branch, opened by a bot) is exempt;
     a rule or file list that cannot be read is `upstream_error` (`FILES_UNREADABLE` for the files), a pull request GitHub does not know whose rule needs the sections `not_found`; `draft` `true` turns the pull request into a draft, `false` marks it ready for review;
     `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head
-    (Review 2 with `defects` 0 and the model the hub decided for the base where the approval policy names one - its `review2_model`, or its preferred model once accepted, ADR-1882 -; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), whoever asks and also where the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905);
+    (Review 2 with `defects` 0 and the model the hub decided for the base where the approval policy names one - its `review2_model`, or its preferred model while in effect, ADR-1932 -; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), whoever asks and also where the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905);
     otherwise `rights_denied` with `ready_rule=<code>: …` and the pointer `/params/draft` (`review_unreadable` - with `decision_missing review2_models` while the device holds no decision of the hub, ADR-1882 -, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`), a read that fails `upstream_error`;
     `labels` as for `github.update_issue` (replaces every label); no field closes, merges or approves – every other key is `params_invalid` (HOT-30)
   - Dedupe fields: – (setting values is idempotent)
@@ -6038,6 +6102,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Params: `{purpose,prompt,model_id?,github_identity?,profile?}` (`github_identity`: the child session's identity, usable by the task owner, else `identity_forbidden`; KOR-47; `profile`: the child's rights profile, within the requesting session's effective rights and never the built-in `orchestrator` (ADR-320 §3) or `task_orchestrator`;
     for the main session of an `orchestrator` task checked against its ceiling without the computed `task_orchestrator` (ADR-1012 §2), else `rights_denied`, ADR-094 §1 – registered as `child_profile`)
   - Formal checks (runner): purpose 1–200, prompt 1–32768 chars; `model_id` from the allowed list of the parent session's access kind (checked by the runner against the model catalog ⇒ `model_not_allowed`);
+    with `profile` `review` a `model_id` outside the packaged catalog passes on to the hub, which admits only the reviewer of ADR-1882 decision 4 and a model of the task's pin (else `params_invalid` for a pinned task, `model_not_allowed` for one without a pin; ADR-1882 amendment of 2026-12-21);
     without it, a subagent of an `orchestrator` task at any depth prefers the organization's `executor_model` - a preference, not required (`session.requested_by_role`, ADR-1012 §4) - and a subagent below one whose request named its own model follows that one, unless a person chose the task's model, which it then runs on; a `model_id` of the request is required
   - Dedupe fields: parent session, sha256(purpose‖prompt)
   - Window: 10 min

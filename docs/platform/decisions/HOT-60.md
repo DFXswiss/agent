@@ -273,6 +273,7 @@ every other end must say why.
     Left open, minor: a rebuild of a source tag already built the same day fails with
     `workvm_image_exists`, and a failing work image build is retried by every maintenance run without backoff; a file
     the workspace replaced by a symlink keeps its old copy in the VM (`plan_push` keeps skipped paths).
+    The release no longer fails on the first of these when the ready image is the one of its sources (16.).
 11. **Review 1 of `c33aa8c` (rejected; run tr-e3be3566298f), both findings fixed.**
     A repetition of `workvm_exec`
     that joined the running mirror then started a full export of its own, and when every export outlasted the budget
@@ -354,3 +355,13 @@ every other end must say why.
     masked units.
     A restart of the runner still leaves
     the final `workvm.run` event of a job that ran across it unwritten, and a test run still ends with it (`restart`).
+16. **Follow-up of 2026-12-21: a release counts an image of its source tag built the same day as built (#1978).**
+    The production release of `c58d5db` planned `workvm=build` because builder modules changed, while the source tag of the work image was unchanged and an image of that tag had been built the same day.
+    The runner refused the build with `workvm_image_exists` on all twelve devices, so the release ended red `image_workvm_failed` (exit 4), cleanup did not run and `components.json` kept the old `workvm` commit, which made every later release plan the same build and fail the same way.
+    `doctor` reported `workvm_image ok current` on every device, so the image in service was the right one.
+    Decision: the release script (`scripts/release/runner_update.py`, `work_image_current`) treats that refusal as built only when `workvm image list` of the release, with the release's templates, says `state=current` for a ready image that carries the release's source tag.
+    It then prints `release.images.workvm state=current build=exists image=<name>`, records the release in `components.json` and goes on green.
+    Every other refusal, and `workvm_image_exists` with a ready image of other sources, without a ready image or with an unreadable list, stays red as before.
+    The runner's build itself is unchanged (`agent_runner/workvm/image.py` still refuses an existing name), so `workvm image build` by hand and the root maintenance, which reads `workvm image list` before it builds, behave as before.
+    The golden needs no such rule: the release builds it without `--tag`, and `golden.Builder._version` then takes the next free version instead of refusing (`golden_exists` applies only to a `--tag` cache build).
+    The retry of a failing work image build without backoff by the root maintenance stays open.

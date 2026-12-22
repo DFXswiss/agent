@@ -566,6 +566,25 @@ def test_subagent_models_come_from_the_catalog_of_any_access_kind() -> None:
     assert failed.message == "The model is not in the model catalog of any model access."
 
 
+def test_a_reviewer_model_outside_the_catalog_passes_on_to_the_hub() -> None:
+    """ADR-1882 decision 4 (amendment of 2026-12-21): the Review 2 request of a first-program session names the
+    preferred model of the accepted second program, which the packaged catalog does not list. Under the profile
+    `review` the runner checks only its syntax and leaves the decision to the hub (H4b); every other profile, a request
+    without one and a session without a recorded access keep the catalog's refusal."""
+    reviewer = with_("subagent.request", model_id="gpt-6.3-astra", profile="review")
+    found = checks.check(request("subagent.request", reviewer))
+    assert (found["model_id"], found["profile"]) == ("gpt-6.3-astra", "review")
+    assert checks.REVIEW_PROFILE == "review"
+    for profile in (None, "development", "read_only"):
+        params = with_("subagent.request", model_id="gpt-6.3-astra", profile=profile)
+        assert refused("subagent.request", params).code == "model_not_allowed", profile
+    unknown = replace(SESSION, model_access=None)
+    assert refused("subagent.request", reviewer, session=unknown).code == "model_not_allowed"
+    # the syntax of the model ID is still the runner's
+    bad = with_("subagent.request", model_id="-not a model", profile="review")
+    assert refused("subagent.request", bad).code == "params_invalid"
+
+
 def test_effective_parameters_normalise_branches_and_take_the_draft_default() -> None:
     params = with_("github.create_pull_request", head="refs/heads/feature/x", base="refs/heads/develop")
     found = checks.check(request("github.create_pull_request", params))
