@@ -204,7 +204,7 @@ Immutable SHA-addressed contents, trees and blobs, and a commit read by SHA when
 ## Attribution patterns
 
 The guard fails a pull request whose title, body or commits carry AI tool attribution: a `Co-Authored-By` trailer whose display name names a configured tool or whose address is a configured noreply address, a session header, a `generated with …` banner that names a tool, or a commit author, committer or login that names a tool or uses a configured noreply address.
-This repository ships no tool names.
+The guard action ships no tool names.
 The adopter supplies them through the action input `attribution_patterns`, which the [example workflow](../examples/a38-guard.yml) binds to the Actions variable `A38_ATTRIBUTION_PATTERNS`:
 
 ```yaml
@@ -246,6 +246,33 @@ That reason takes the same path as an attribution hit: `enforce` posts a failing
 The comment tells maintainers what to configure, and each run also prints one `::error` annotation.
 Closed pull requests and excluded target branches are not scanned and stay unchanged.
 An adopter that keeps an older pin is unaffected until the pin moves.
+
+### The patterns of the approval gate
+
+The approval gate of agent.dfx.swiss makes the guard's assessment itself for the repositories its policy names in `a38.inline` ([ADR-871](platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md), addendum of 2026-12-19).
+It does not depend on the Actions variable: its GitHub App holds no permission to read Actions variables.
+Its patterns are derived from the reviewed list of AI vendor and model names that the platform keeps for its own texts (`src/agent_runner/github/vendor_names.py`, [ADR-657](platform/adr/657-no-vendor-or-model-names-in-github-texts.md)), in `src/agent_runner/github/attribution.py`:
+
+- `tool_tokens`: every name of that list.
+- `session_headers`: `<Name>-Session` for every name.
+- `noreply_emails`: `noreply@<domain>` and `no-reply@<domain>` for every mail domain of that list.
+
+The gate reads the repository's variable `A38_ATTRIBUTION_PATTERNS`, else the organization's, as a workflow's `vars.` would:
+
+- Readable: its entries are added to these lists, key by key and without duplicates; a variable the guard refuses, or a union over the limits above, fails every assessment with the guard's reason.
+- 404 on both: verified absent; the derived lists alone judge.
+- 403 or 401 (the variable may exist and the gate cannot see it), or an answer without a value: unverifiable, and every assessment fails closed with the reason `the prior attribution policy is unverifiable: ...`.
+- The one exception: a 403 of the organization's variable while the approval policy (`src/agent_runner/github/approval-policy.json`) carries `"a38": {"attribution": {"org_variable": "covered", "verified_digest": "<digest>"}}` and `<digest>` is the SHA-256 of the derived lists as they are now.
+  Any change of the derived lists changes the digest and fails closed again until a person verifies again.
+  A readable variable is always added, also with the entry.
+- Any other failure of the read fails the judgment of the pull request, which withdraws an earlier success.
+
+The evidence for that entry needs a central synchronization of `A38_ATTRIBUTION_PATTERNS` into the Agent DB by the hub, which does not exist yet; the gate's App also lacks the permission Variables read.
+Every GitHub read outside the hub's central synchronizer is excluded (KONZEPT E-93), so until that synchronization exists no entry can be recorded, the shipped policy carries none, and a 403 of the organization's variable fails closed.
+
+Every judgment reads the patterns anew; the gate keeps no version of them with a verdict, and the sweep reads no variable itself: it judges a head again when its head changed or after `REJUDGE_S`, as for every other fact.
+A change of the patterns is therefore noticed at the next judgment an event starts for the pull request or after `REJUDGE_S` (plus at most one `SWEEP_S`).
+The composite action and the example workflow are unchanged: an adopter's guard still takes its patterns from the input `attribution_patterns`, and the action ships no tool names.
 
 ### Company accounts need a human co-author
 

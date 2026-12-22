@@ -31,6 +31,7 @@ from agent_hub.models import access, limits
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import store
 from agent_hub.usage import binding
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
@@ -71,22 +72,33 @@ def _body(keys: Keys, seconds: float, used: float) -> dict[str, Any]:
     }
 
 
+@pytest.fixture
+def pinned_estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> str:
+    """The writer's pinned session over the volume of `_estate` and the readings of `_READINGS`, before the test's
+    call; the load runs as marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk inserts are the
+    test's own SQL, reported with the test, not hub work."""
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    _record(keys, "subscription")
+    codex = _pinned(keys, "subscription")
+    with statement_budget.fixture_setup("pinned_estate"):
+        _estate(keys, owner, codex)
+        values = {"now": _now(keys), "device": keys.device.id, "writer": UUID(keys.bill.scene.writer.id)}
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(_READINGS, values)
+        owner.execute("ANALYZE hub.subscription_quota")
+    quiet(migrated_db, *SEEDED, "hub.subscription_quota")  # the seed's checkpoints and autovacuum before the first call
+    return codex
+
+
 @AFTER_ONLY
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_second_programs_quota_statements_answer_within_100_ms_at_production_volume(
-    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+    keys: Keys, pinned_estate: str
 ) -> None:
-    keys.bill.meter.subscribe(keys.bill.scene.writer)
-    _record(keys, "subscription")
-    codex = _pinned(keys, "subscription")
-    _estate(keys, owner, codex)
+    codex = pinned_estate
     writer = UUID(keys.bill.scene.writer.id)
     now = _now(keys)
-    with keys.hub.pool.connection() as connection, connection.transaction():
-        connection.execute(_READINGS, {"now": now, "device": keys.device.id, "writer": writer})
-    owner.execute("ANALYZE hub.subscription_quota")
-    quiet(migrated_db, *SEEDED, "hub.subscription_quota")  # the seed's checkpoints and autovacuum before the first call
     meter = keys.bill.meter
     meter.desk.online(meter.low)  # the polling device of the writer
     counter = iter(range(1, 10_000))
