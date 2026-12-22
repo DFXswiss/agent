@@ -11,9 +11,13 @@ GitHub's last word to it (`Word`: limit, remaining, reset) and what it counted a
 the hub adds those up per minute (`Count`).
 
 **The view** (`merge`): of each daemon's newest word - younger than `FRESH_S` and of a window that has not ended - the
-earliest reset wins and, of the words of that window, the lowest remaining and the highest limit; the sessions are
-those of every daemon in the window. The rates per lane are the requests counted by all daemons in the last `RATE_S`,
-per hour.
+earliest reset wins and, of the words of that window, the limit and remaining of the one word that named the highest
+consumption (limit minus remaining, at equal consumption the lower remaining); the sessions are those of every daemon
+in the window. The consumption of a window never falls, while its remaining rises when GitHub raises the limit within
+the window: the lowest remaining with the highest limit would pair an old remaining with a new limit and hold reads
+below a floor for the rest of the window although GitHub has the budget (ADR-1914 section 2c, owner order of
+2026-12-22). At one limit the highest consumption is the lowest remaining, as before. The rates per lane are the
+requests counted by all daemons in the last `RATE_S`, per hour.
 
 **The floors** (`floors`, decided here, carried out by the daemons): a request of a lane waits while the remaining is
 below the floor of its lane; a write never waits.
@@ -179,8 +183,8 @@ def merge(
         return None
     reset = min(item.reset for item in current)
     window = [item for item in current if item.reset == reset]
-    limit = max(item.limit for item in window)
-    remaining = min(item.remaining for item in window)
+    peak = max(window, key=lambda item: (item.limit - item.remaining, -item.remaining))
+    limit, remaining = peak.limit, peak.remaining
     measured = rates(counts, now)
     shown = [item for item in counts if 0 <= now - item.at < HELD_S]
     held = {lane: sum(item.held.get(lane, 0) for item in shown) for lane in LANES}

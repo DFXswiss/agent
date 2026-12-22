@@ -11,6 +11,7 @@ the operator.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import Callable, Coroutine
 from typing import Any
 
@@ -105,6 +106,24 @@ def test_the_lower_remaining_and_the_earlier_reset_win() -> None:
     nameless = quota.Budget(limit=LIMIT, remaining=6000)
     nameless.shared = shared(3000, reset=3000.0)
     assert nameless.current(now) == (LIMIT, 3000, 3000.0)  # GitHub named no reset to this daemon
+
+
+def test_a_limit_raised_within_the_window_is_never_set_against_the_remaining_before_it() -> None:
+    """Owner order of 2026-12-22 (ADR-1914 section 2c): GitHub raised the installation's limit from 6 750 to 12 500
+    within the window. This daemon's word is GitHub's after the raise (6 000 left, 6 500 used), the hub's view still
+    the word before it (500 left, 6 250 used). The word with the higher consumption wins, so a read goes; the earlier
+    scheduler paired this daemon's 12 500 with the view's 500 and held every read below the floor until the view ran
+    out, again and again until the reset. Red before."""
+    now = 100.0
+    budget = quota.Budget(limit=12500, remaining=6000, reset=3600.0, window=3600.0)
+    budget.shared = shared(500)
+    assert budget.current(now) == (12500, 6000, 3600.0)
+    assert budget.hold("read", "s", now) is None
+    # the other way round: the view names the raise, this daemon still the word before it
+    behind = local(500)
+    behind.shared = dataclasses.replace(shared(6000), limit=12500)
+    assert behind.current(now) == (12500, 6000, 3600.0)
+    assert behind.hold("read", "s", now) is None
 
 
 def test_the_hub_view_alone_names_a_budget_this_daemon_never_asked() -> None:

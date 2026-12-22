@@ -121,6 +121,26 @@ def test_an_older_higher_word_of_the_same_device_never_replaces_a_newer_lower_on
     assert word(watch) == [(6000, following, now)]  # a word of the window before changes nothing
 
 
+def test_a_limit_raised_within_the_window_replaces_the_word_before_it(watch: Watch) -> None:
+    """Owner order of 2026-12-22 (ADR-1914 section 2c): GitHub raised the installation's limit from 6 750 to 12 500
+    within the window, so its remaining rose. The device's word after the raise (6 000 left, 6 500 used) replaces the
+    one before (500 left, 6 250 used): the word with the higher consumption stays, and the view answers 12 500 with
+    6 000. Red before: the device kept the lower remaining with the new limit (12 500 with 500), and the view held every
+    read below its floor until the reset."""
+    device, now = watch.shared, int(watch.now().timestamp())
+    reset = now + 1800
+    assert report(watch, device, {**item(watch, 500), "reset": reset}).status_code == 200
+    raised = report(watch, device, {**item(watch, 6000), "limit": 12500, "reset": reset})
+    assert raised.status_code == 200, raised.text
+    assert watch.desk.rows("SELECT rate_limit, remaining FROM hub.github_budget_word") == [(12500, 6000)]
+    shared = raised.json()["budgets"][0]
+    assert (shared["limit"], shared["remaining"]) == (12500, 6000)
+    assert shared["remaining"] >= shared["floors"]["read"]
+    # the word from before the raise arriving late (the other reporter of the device) changes nothing
+    report(watch, device, {**item(watch, 500), "reset": reset})
+    assert watch.desk.rows("SELECT rate_limit, remaining FROM hub.github_budget_word") == [(12500, 6000)]
+
+
 def test_an_organization_s_device_is_refused_and_a_report_is_checked(watch: Watch) -> None:
     org_device = watch.own
     watch.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", watch.mine.id, org_device.id)
