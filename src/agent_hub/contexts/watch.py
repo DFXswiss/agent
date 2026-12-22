@@ -10,7 +10,8 @@ itself. It decides centrally **who** watches what and keeps the result:
 
 - **Assignment** (`assigned`, `GET /v1/device/pr-watch`): every link of an open task - whatever made it: the task's own
   `github.create_pull_request`, another task's, a person's `pr link` - with a sealed body and no final outcome, and
-  every link with a sealed body whose auto-merge outcome is pending ("Auto-merge"), in a workgroup the device serves, is
+  every link with a sealed body whose auto-merge outcome is pending ("Auto-merge"), and every link of a closed task the
+  hub keeps as open ("Closed tasks"), in a workgroup the device serves, is
   watched by the device of the task's **newest main session**, in whatever state that
   session is (working, idle, suspended, failed, stopped). That device holds the session's records, the person it acts
   for and the workgroup key, so it can open the link and read the pull request with the identity the task's operations
@@ -21,12 +22,12 @@ itself. It decides centrally **who** watches what and keeps the result:
   `conflict` with its opaque `conflict_key`, `checking` (GitHub has not computed it, or the device could not read the
   link this round), `merged` or `closed` - and, when it told a session of the conflict, that session
   (`told_session_id`). An item of a link the device does not watch (unknown link, another device's task, a closed task
-  or a session that is no longer the newest) answers `found: false` and changes nothing. The hub keeps the state in
-  `hub.pr_link_watch` (`checked_at`, `conflict_since`, `told_*`), which `GET /v1/workgroups/{wg}/pr-links`, the single
-  link read and the `link` of the involvement answer (ADR-650, `pr show`) show as `watch`; `checked_at` is the time of
-  the newest report that read the pull request (for a link whose first report was `checking`, the time of that report:
-  the row exists from the first report on), `polled_at` (internal) the time of the newest report at all, which orders
-  the assignment.
+  whose link has an outcome, or a session that is no longer the newest) answers `found: false` and changes nothing.
+  The hub keeps the state in `hub.pr_link_watch` (`checked_at`, `conflict_since`, `told_*`), which
+  `GET /v1/workgroups/{wg}/pr-links`, the single link read and the `link` of the involvement answer (ADR-650, `pr
+  show`) show as `watch`; `checked_at` is the time of the newest report that read the pull request (for a link whose
+  first report was `checking`, the time of that report: the row exists from the first report on), `polled_at`
+  (internal) the time of the newest report at all, which orders the assignment.
 - **A conflict without a live session** (an item with `notice`, the sealed notice text): the hub keeps the notice for
   the task (`hub.pr_link_notice`, one per link, a newer conflict replaces it) and starts a new main session of an open
   task whose newest main session ended `failed` or `stopped` - not one a person stopped (audit `session.control`
@@ -55,11 +56,16 @@ itself. It decides centrally **who** watches what and keeps the result:
   "Pull requests" view updates the row as the device's read arrives; a `checking` of a stored state, a report that
   only confirms a current state and `untold`, and the report of a closed task's link (it changes no stored state)
   send nothing.
-- **Closed tasks** are never reopened by the watch: their links are not assigned and a report of one is `found:
-  false` - except a link whose auto-merge outcome is pending (below), which stays assigned until the device reported
-  that outcome; its report only decides auto-merge and renews the link's `polled_at` (so it moves to the end of the
-  assignment like every reported link): it stores no merge state, keeps no notice, starts no session and audits no
-  `pr.conflict`, so a conflict first reported then counts as new once the task is reopened (`detected`).
+- **Closed tasks** are never reopened by the watch. Their links stay assigned while the hub keeps them open - no
+  outcome and no kept state `merged` or `closed` (`contexts.store.OPEN_FILTER`; amendment of 2026-12-22: a task closed
+  before its pull request ended left the link open for ever, on the "Pull requests" page and in every figure) - and
+  while their auto-merge outcome is pending (below), which keeps the link assigned until the device reported that
+  outcome. A report of such a link decides auto-merge and stores only a pull request that ended (`merged` or `closed`,
+  `_stores`, with its live frame), so the link leaves the open list; any other state only renews the link's
+  `polled_at` (so it moves to the end of the assignment like every reported link): it stores no conflict, keeps no
+  notice, starts no session and audits no `pr.conflict`, so a conflict first reported then counts as new once the task
+  is reopened (`detected`). A link of a closed task that ended is assigned no more (a reopened pull request of a
+  closed task is seen again once a person reopens the task).
   The conflict stays visible where the last report of the open task left it (`watch` of the link) and in `pr
   list`/`pr show`, which read a stored state the hub no longer calls current (older than `CURRENT_S`, `watches`) fresh
   through a device; a person who writes into the task reopens it as always, and its next session is told.
@@ -179,9 +185,10 @@ ITEMS_MAX = 100
 """The items of one report."""
 STATES = ("clean", "conflict", "checking", "merged", "closed")
 ENDED_STATES = ("merged", "closed")
-"""A pull request that ended (a closed one the watch reported may be reopened and stays assigned; a merged one is never
-assigned again, nor is a link with an outcome of `POST /v1/device/pr-outcomes`, `merged` or `closed`, until that
-route reports it open again - except while its auto-merge outcome is pending, module docstring)."""
+"""A pull request that ended (a closed one the watch reported may be reopened and stays assigned while its task is
+open; a merged one is never assigned again, nor is a link with an outcome of `POST /v1/device/pr-outcomes`, `merged` or
+`closed`, until that route reports it open again, nor an ended link of a closed task - except while its auto-merge
+outcome is pending, module docstring)."""
 NEWEST_MAIN = (
     "SELECT s.id, s.state, s.device_id FROM hub.session s WHERE s.task_id = {task} AND s.depth = 0"
     " ORDER BY s.created_at DESC, s.id DESC LIMIT 1"
@@ -327,7 +334,8 @@ _ASSIGNED = (
     " LEFT JOIN hub.session ts ON ts.id = w.told_session_id"
     " WHERE l.wg_id = ANY(%s) AND l.sealed IS NOT NULL"
     f" AND (({_OPEN} AND (l.outcome IS NULL OR (l.outcome = 'closed' AND {HUB_OUTCOME}))"
-    f" AND w.state IS DISTINCT FROM 'merged') OR {_PENDING})"
+    f" AND w.state IS DISTINCT FROM 'merged') OR {_PENDING}"
+    f" OR (NOT {_OPEN} AND l.outcome IS NULL AND (w.state IS NULL OR w.state NOT IN ('merged', 'closed'))))"
     " AND n.device_id = %s ORDER BY w.polled_at ASC NULLS FIRST, l.created_at DESC, l.epoch DESC,"
     ' l.tag COLLATE "C" DESC LIMIT %s'
 )
@@ -350,12 +358,14 @@ text only for the conflict it names and otherwise takes only the person sealed i
 no turn of its own, and `develop` moves while it starts)."""
 _LINK = (
     f"SELECT {_TASK}, CASE WHEN i.task_id IS NULL THEN t.state ELSE 'open' END, n.id, n.state, n.device_id, t.org_id,"
-    f" {_PENDING} FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
+    f" {_PENDING}, l.outcome IS NULL FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
     f" LEFT JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
     " WHERE l.wg_id = %s AND l.epoch = %s AND l.tag = %s"
 )
 """The watching task of a link (its own, else the open task that adopted it, `_WATCHER`), that task's state (an
-adopting task is open), its newest main session, the organization and whether its auto-merge outcome is pending."""
+adopting task is open), its newest main session, the organization, whether its auto-merge outcome is pending and
+whether it has no outcome (a closed task's link without one is watched until it ended, module docstring "Closed
+tasks")."""
 
 
 @dataclass(frozen=True)
@@ -826,8 +836,9 @@ def _watched(connection: Connection, view: DeviceView, device: UUID, item: Item)
 
 
 def _scope_of(device: UUID, item: Item, row: tuple[Any, ...] | None) -> Watched | None:
-    """`_watched`'s rule on a `_LINK` row of the item's link (None: no such link)."""
-    if row is None or (row[1] == "closed" and not row[6]) or row[2] is None or str(row[4]) != str(device):
+    """`_watched`'s rule on a `_LINK` row of the item's link (None: no such link). A closed task's link is found while
+    its auto-merge outcome is pending or it has no outcome (module docstring, "Closed tasks")."""
+    if row is None or (row[1] == "closed" and not (row[6] or row[7])) or row[2] is None or str(row[4]) != str(device):
         return None
     if item.told_session_id is not None and item.told_session_id != str(row[2]):
         return None
@@ -837,7 +848,7 @@ def _scope_of(device: UUID, item: Item, row: tuple[Any, ...] | None) -> Watched 
 
 _LINK_MANY = (
     f"SELECT l.wg_id, l.epoch, l.tag, {_TASK}, CASE WHEN i.task_id IS NULL THEN t.state ELSE 'open' END, n.id,"
-    f" n.state, n.device_id, t.org_id, {_PENDING}"
+    f" n.state, n.device_id, t.org_id, {_PENDING}, l.outcome IS NULL"
     " FROM unnest(%s::uuid[], %s::int[], %s::text[]) k(wg, epoch, tag)"
     " JOIN hub.pr_link l ON l.wg_id = k.wg AND l.epoch = k.epoch AND l.tag = k.tag"
     f" JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
@@ -928,7 +939,8 @@ def _one(
     if scope is None:
         return _not_found(item), [], [], None
     stored = Stored(None, None, False)
-    if scope.task_open:  # a closed task stores nothing of the watch: a reopened task detects the conflict anew
+    # a closed task stores only that its pull request ended (`_stores`): a reopened task detects a conflict anew
+    if _stores(scope, item):
         previous = connection.execute(
             "SELECT conflict_key, state, checked_at FROM hub.pr_link_watch"
             " WHERE wg_id = %s AND epoch = %s AND tag = %s",
@@ -950,6 +962,13 @@ def _one(
         locked=locked,
         prefetched=prefetched,
     )
+
+
+def _stores(scope: Watched, item: Item) -> bool:
+    """Whether the report keeps the item's state on the link's watch row: always for an open task; for a closed task
+    only `merged` or `closed` (module docstring, "Closed tasks"), so the link leaves the open list and its figures
+    (`contexts.store.OPEN_FILTER`) - its conflict, notice and session stay the open task's business."""
+    return scope.task_open or item.state in ENDED_STATES
 
 
 def _not_found(item: Item) -> dict[str, Any]:
@@ -981,8 +1000,9 @@ def _rest(
             connection, key, item.auto_merge, reporter, now=now, prefetched=prefetched
         )
     events: list[str] = []
-    if not scope.task_open:  # a closed task: no notice, no session, no audit, no frame (its stored state stays)
-        return answer, events, merged, None
+    if not scope.task_open:  # a closed task: no notice, no session, no audit; a frame only for an ended pull request
+        ended = item.state in ENDED_STATES and _shown_anew(previous, item, now)
+        return answer, events, merged, Framed(item, scope.org_id, True) if ended else None
     if item.state == "conflict":
         events = _conflict_events(
             connection,
@@ -1049,7 +1069,7 @@ def _batch(
             found[key] = None
             continue
         scopes[key] = scope
-        if scope.task_open:
+        if _stores(scope, item):
             open_items.append((item, scope.task_id))
         else:
             closed.append(item)

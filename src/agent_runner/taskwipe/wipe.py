@@ -42,7 +42,9 @@ or a hub without the route, is the only copy: `upload` holds, it is never delete
 sessions is not written to the outbox, while the outbox still holds an item of the task (`outbox`: by its `task_tag`;
 also an item the hub acknowledged, until the retention prunes it after `outbox.RETAIN_S`, and one held for a newer key
 epoch - the item is sealed with the task's key, and a restored hub may ask for it again), while a pull-request link or
-involvement of its operations is not registered at the hub, and while an auto-merge attempt of the task
+involvement of its operations is not registered at the hub, while a pull request the task opened has not been reported
+ended to the hub (`pulls`: quietly, at most `PULLS_HOLD_S`, never a failure; `PULLS_GATE`), and while an auto-merge
+attempt of the task
 (`runner.auto_merge_attempt`) is not reported (`auto_merge`: an outcome the hub has not taken, or none yet; ADR-695
 section 10). The watch ends such a row: it reports the outcome with the link's next report, and it names its
 unreported rows to the hub after each round (`github.watch.settled`), which answers those it no longer awaits - their
@@ -251,8 +253,28 @@ GATES: tuple[tuple[str, str], ...] = (
         "SELECT 1 FROM runner.auto_merge_attempt WHERE task_id = %(task)s AND reported_at IS NULL"
         " AND NOT EXISTS (SELECT 1 FROM runner.task_wipe w WHERE w.task_id = %(task)s AND w.learned = 'gone')",
     ),
+    # a pull request the task opened whose end the hub has not taken yet (`contexts.outcomes`): only this device reads
+    # it, with the records the wipe deletes; held quietly for at most `PULLS_HOLD_S` (`PULLS_GATE`)
+    (
+        "pulls",
+        "SELECT 1 FROM runner.operation o JOIN runner.context_pr_link l ON l.operation_id = o.id AND l.state = 'done'"
+        " LEFT JOIN runner.pr_outcome p ON p.operation_id = o.id WHERE o.task_id = %(task)s"
+        " AND o.type = 'github.create_pull_request' AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
+        " AND jsonb_typeof(o.result->'number') = 'number' AND jsonb_typeof(o.params->'repo') = 'string'"
+        " AND (p.task_state IS NULL OR p.task_state = 'open')",
+    ),
 )
 """The preconditions of a wipe: each query finds a row while its precondition holds (module docstring)."""
+PULLS_GATE = "pulls"
+"""The gate of the pull requests the task opened whose end the hub has not taken (`GATES`; the work of
+`contexts.outcomes.WORK` whose `task_state` is not final). A person may close a task before its pull request is merged;
+the device that opened it is the only one that can still read it, with the task's records, so the wipe waits for the
+read and its report (2026-12-22: such links stayed open on the hub for ever). It waits quietly - no failure after
+`HOLD_MAX_S`, a pull request may stay open for days - and for at most `PULLS_HOLD_S` after the device saw the task
+closed; then the wipe goes on, and the hub keeps the link open (its state was never read as ended, so it is never
+dropped as finished)."""
+PULLS_HOLD_S = 7 * 86_400.0
+"""How long the gate `pulls` holds a wipe at most (`PULLS_GATE`)."""
 GUEST_GATE = "guest"
 """The precondition the guests answer: a session of the task is still on a workgroup VM that runs or may run again
 (stopped, an older guest, the guest asks to be asked again or did not answer in time; `taskwipe.guest`)."""
@@ -813,13 +835,19 @@ class Wiper:
             await self.note(tasks, [], learned=state)
         return [*learned["closed"], *learned["gone"]]
 
-    async def gate(self, conn: AsyncConnection[Any], task_id: str) -> str | None:
-        """The first precondition that holds for the task, None when none does."""
+    async def gate(self, conn: AsyncConnection[Any], task_id: str, closed_at: datetime | None = None) -> str | None:
+        """The first precondition that holds for the task, None when none does; the gate `pulls` only within
+        `PULLS_HOLD_S` after `closed_at` (the time the device saw the task closed; None: always)."""
         for name, query in GATES:
+            if name == PULLS_GATE and closed_at is not None and self._past_pulls_hold(closed_at):
+                continue
             cursor = await conn.execute(query + " LIMIT 1", {"task": task_id})
             if await cursor.fetchone() is not None:
                 return name
         return None
+
+    def _past_pulls_hold(self, closed_at: datetime) -> bool:
+        return (self.now() - closed_at).total_seconds() >= PULLS_HOLD_S
 
     async def naming(self, row: Row, named: frozenset[str], ask: Ask | None) -> Row:
         """The row as its audits name the task: a task learned `closed` that the desired state no longer names
@@ -858,12 +886,13 @@ class Wiper:
             if row.task_id in listed:
                 raise _Held("listed")
             async with self.pool.connection() as conn:
-                held = await self.gate(conn, row.task_id)
+                held = await self.gate(conn, row.task_id, row.closed_at)
             if held is not None:
                 raise _Held(held)
             await self._wipe(row, audited)
         except _Held as wait:
-            if (self.now() - row.closed_at).total_seconds() < HOLD_MAX_S:
+            # the gate `pulls` waits quietly and ends itself after `PULLS_HOLD_S` (`gate`)
+            if wait.gate == PULLS_GATE or (self.now() - row.closed_at).total_seconds() < HOLD_MAX_S:
                 await self._wait(row, wait.gate)
                 return "waiting"
             await self._fail(row, f"held_{wait.gate}", audited)
@@ -894,7 +923,7 @@ class Wiper:
                 raise _Forgotten
             # the inbox keeps the task's events under this lock: none commits between the mark and the key's end
             await taskseal.lock(conn, task_id)
-            held = await self.gate(conn, task_id)
+            held = await self.gate(conn, task_id, row.closed_at)
             if held is not None:
                 raise _Held(held)
             ids = ids.union(await collect(conn, task_id))

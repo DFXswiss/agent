@@ -2959,7 +2959,9 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   marks reported those the hub answers it no longer awaits - their outcomes taken although the answer was lost, or no
   link waiting for them any more; only a row the hub still awaits holds the wipe, and only of a task recorded
   `closed`: of a task recorded `gone` the hub never ends an attempt, it assigns links only in workgroups the device
-  serves, so its rows hold nothing and go with the wipe) (`taskwipe.wipe.GATES`).
+  serves, so its rows hold nothing and go with the wipe), or a pull request the task opened has not been reported
+  ended to the hub (`pulls`, ADR-776 amendment of 2026-12-22: quietly, never a failure, at most 7 days after the
+  device saw the task closed) (`taskwipe.wipe.GATES`).
   The existing paths end each of them (the step `workvm` deletes the task's VMs at once, §6.3, the Macs are released,
   the final checkpoint is taken and uploaded, §6.6).
 - Then, in this order: the guest of each workgroup VM a session of the task ran on removes the ended session at once,

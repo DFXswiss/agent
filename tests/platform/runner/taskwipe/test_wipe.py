@@ -1171,14 +1171,20 @@ LIVE: dict[str, str] = {
     "pr_involvement": "UPDATE runner.context_pr_involvement SET state = 'pending' WHERE operation_id = %(op_pull)s",
     # an auto-merge outcome the hub has not taken yet (ADR-695 section 10)
     "auto_merge": "UPDATE runner.auto_merge_attempt SET reported_at = NULL WHERE task_id = %(task)s",
+    # a pull request the task opened (a repository and a number the outcomes round reads) whose end the hub has not
+    # taken: the fixture's row of it is read `open`
+    "pulls": "UPDATE runner.operation SET org_id = %(org)s, params = jsonb_build_object('repo', 'octo-org/hello'),"
+    " result = jsonb_build_object('number', 1) WHERE id = %(op_pull)s",
 }
+QUIET = frozenset({wipe.PULLS_GATE})
+"""The gates that wait quietly instead of failing after `HOLD_MAX_S` (`test_a_pull_request_still_open_...`)."""
 
 
 def test_every_precondition_is_tested() -> None:
     assert [name for name, _ in wipe.GATES] == list(LIVE)
 
 
-@pytest.mark.parametrize("gate", list(LIVE))
+@pytest.mark.parametrize("gate", [gate for gate in LIVE if gate not in QUIET])
 def test_a_wipe_waits_while_a_precondition_holds_and_fails_loudly_after_the_hold(
     store_dsn: str, tmp_path: Path, gate: str
 ) -> None:
@@ -1213,6 +1219,62 @@ def test_a_wipe_waits_while_a_precondition_holds_and_fails_loudly_after_the_hold
         assert f"runner.alert task_wipe_failed task_id={ids.task} attempts=1 reason=held_{gate}\n" in (
             rig.log.getvalue()
         )
+
+    run(store_dsn, home, body)
+
+
+def test_a_pull_request_still_open_holds_the_wipe_quietly_until_its_end_was_reported(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Gate `pulls` (ADR-776 amendment of 2026-12-22): a person closed the task while its pull request was still open.
+    Only this device, with the task's records, reads that pull request (`contexts.outcomes`); a wipe right after the
+    close left the hub's link open for ever on the "Pull requests" page. The wipe waits - quietly, also past
+    `HOLD_MAX_S`, no failure and no audit - until the hub took the pull request's end (`task_state`), and at most
+    `PULLS_HOLD_S`. Red on the old state: nothing held the wipe, which deleted the records at once."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        async with rig.pool.connection() as conn, conn.transaction():
+            await conn.execute(LIVE["pulls"], vars(ids))
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "waiting"
+        assert (await rig.row(ids.task)).reason == wipe.PULLS_GATE
+        rig.advance(wipe.HOLD_MAX_S)
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "waiting"
+        waiting = await rig.row(ids.task)
+        assert (waiting.state, waiting.reason, waiting.attempts) == ("waiting", wipe.PULLS_GATE, 0)
+        assert (await rig.audits(), rig.stats.failures) == ([], 0)
+        assert (home / "contexts" / ids.checkpoint).is_dir()  # nothing went
+        # the hub answered that the task is closed for the pull request that ended: the wipe goes on
+        async with rig.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.pr_outcome SET outcome = 'merged', task_state = 'closed' WHERE operation_id = %s",
+                (ids.op_pull,),
+            )
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
+
+    run(store_dsn, home, body)
+
+
+def test_a_pull_request_never_read_as_ended_holds_the_wipe_at_most_the_pulls_hold(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """A pull request whose end is never read (the owner left, the repository is no longer allowed) holds the wipe at
+    most `PULLS_HOLD_S`; then the wipe goes on, and the hub keeps the link open - never dropped as finished."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        async with rig.pool.connection() as conn, conn.transaction():
+            await conn.execute(LIVE["pulls"], vars(ids))
+        await wiper(rig).note([ids.task], [])
+        rig.advance(wipe.PULLS_HOLD_S - 1)
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "waiting"
+        rig.advance(1)
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
 
     run(store_dsn, home, body)
 
@@ -2178,7 +2240,9 @@ def test_every_held_auto_merge_failure_asks_the_hub_again(store_dsn: str, tmp_pa
     run(store_dsn, tmp_path / "home", body)
 
 
-@pytest.mark.parametrize("gate", ["listed", wipe.GUEST_GATE, *(name for name in LIVE if name != "auto_merge")])
+@pytest.mark.parametrize(
+    "gate", ["listed", wipe.GUEST_GATE, *(name for name in LIVE if name != "auto_merge" and name not in QUIET)]
+)
 def test_a_repeated_failure_of_another_gate_asks_the_hub_nothing(store_dsn: str, tmp_path: Path, gate: str) -> None:
     """Only `held_auto_merge` asks the hub on every failure: a repeated failure of any other gate (same reason, no new
     audit) of a task learned `closed` asks nothing and writes no audit."""

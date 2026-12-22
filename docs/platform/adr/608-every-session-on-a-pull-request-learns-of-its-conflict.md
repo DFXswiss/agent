@@ -19,6 +19,12 @@ task `01a2518c-af98-7b51-808d-c693b4c428b2` (ticket number 823, "ADR-538 P4: mov
 functions of #433, #524 and #608 to the central executor"); that finding is handled and fixed there, not here.
 Amended 2026-12-14 (rule E-83): [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) sections 3 and 6 decide that for a pull request of a core repository a device's involvement row (ADR-650 section 1) also carries `pull: {repo, number}` in the clear and that the hub reads that pull request's merge state itself;
 by that decision the links, their tags and the conflict watch of this ADR stay as they are for every pull request, and the watch's reports remain the source of the notices to sessions.
+Amended 2026-12-22 (merged and closed pull requests counted as open on the "Pull requests" page): a link of a closed
+task that the hub keeps as open (no outcome, no kept state `merged` or `closed`) stays assigned to the device of the
+task's newest main session, and a report of it keeps only `merged` or `closed` - no conflict, notice, session or audit,
+the task is never reopened -, so a pull request that ended after its task was closed leaves the open list and every
+figure within the next watch tick; [ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md) (gate `pulls`) keeps
+the device's records of such a task until its own pull requests were reported ended.
 Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (2026-12-14): behind the feature switch `auto_fix_conflicts` the hub orders the fix of a conflict of a task's pull request as priority 1 (its sections 4 to 6), and the assignment item carries `auto_fix {open, fixing}`, whose pull requests get no conflict notice of the device's own (its sections 6 and 13).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)

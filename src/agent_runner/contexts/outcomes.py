@@ -24,8 +24,11 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    link registered before the runner kept its epoch and tag is named under every epoch of the workgroup the device
    holds; the hub answers `found` for the one it knows, which is kept. The hub's answer per task is stored for every
    pull request of the task in the work (`task_state`, `waiting`): `completed` and `closed` end the reports of the
-   task, `open` repeats them next round (the agent may stop working) at no cost of GitHub; a pull request the hub
-   never finds is `unknown` and not reported again. A hub that cannot be reached or refuses is retried next round.
+   task's pull requests that ended - never of one still open, which is read and reported until it ends (a task a
+   person closed before its pull request was merged stayed open on the hub for ever, 2026-12-22) -, `open` repeats
+   them next round (the agent may stop working) at no cost of GitHub; a pull request the hub never finds is `unknown`
+   and not reported again. The wipe of a closed task waits for these reports (`taskwipe.wipe` gate `pulls`).
+   A hub that cannot be reached or refuses is retried next round.
    A merged item always carries the review facts (`reviews`: those read, else `unread`; ADR-1153, `obligations`), for
    a core repository the hub's answer named its pull request in the clear (`pull`), and the obligation whose
    instruction reached the session (`instructed`); the hub's answer names the link's obligation with the session to
@@ -313,6 +316,10 @@ async def _store_answer(
     async with env.sessions.transaction() as conn:
         for pull in pulls:
             state = tasks.get(pull.task_id)
+            if state is not None and state[0] in DONE_STATES and pull.outcome not in FINAL:
+                # a task closed before this pull request ended (a person closed it, or a sibling pull request ended):
+                # it is read and reported again until it ends, else the hub keeps it open for ever
+                continue
             if state is None and pull.operation_id in reported and pull.operation_id not in matched:
                 state = (UNKNOWN, None)
             if state is None:

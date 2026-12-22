@@ -493,6 +493,55 @@ def test_a_pull_request_not_reported_this_round_keeps_its_row(
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_a_pull_request_still_open_of_a_closed_task_is_read_until_it_ended(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """2026-12-22: a task a person closed while one of its pull requests was still open. The hub answers `closed` for
+    the pull request that ended; the other one was marked `closed` with it, never read again and never reported, so
+    the hub kept it open for ever ("Pull requests" page). It is read again after `RECHECK` and reported once it ended.
+    Red on the old state: the open pull request took the task's `closed` and the second round read nothing."""
+    github = start_github(world=world())  # number 1 is still open
+    first_tag = "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrk"
+    second_tag = TAG
+    hub = Hub(state="closed")
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        # the task's other pull request, read merged before (never read again)
+        first = await opened(r, sid, 2, link=(1, first_tag))
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.pr_outcome (operation_id, outcome, outcome_at, checked_at)"
+                " VALUES (%s, 'merged', now(), now())",
+                (first,),
+            )
+        second = await opened(r, sid)
+        env = contexts(r, hub, tmp_path)
+        assert await outcomes.round(env) == 1
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT operation_id, outcome, task_state FROM runner.pr_outcome WHERE operation_id IN (%s, %s)",
+                (first, second),
+            )
+            found = {str(row[0]): (row[1], row[2]) for row in await cur.fetchall()}
+        assert found == {first: ("merged", "closed"), second: ("open", None)}  # not silenced with the task
+        assert [pull.operation_id for pull in await _work(r)] == [second]
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.pr_outcome SET checked_at = checked_at - interval '16 minutes'")
+        merge(github, merged=False)  # closed without a merge
+        assert await outcomes.round(env) == 1
+        assert [(item["tag"], item["outcome"]) for item in hub.sent[-1]["items"]] == [(second_tag, "closed")]
+        assert await _work(r) == []  # both ended and reported: nothing is read any more
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+async def _work(r: R10) -> list[Any]:
+    async with r.ok.env.pool.connection() as conn:
+        return await outcomes.work(conn)
+
+
 @pytest.mark.parametrize(
     "failure",
     [
