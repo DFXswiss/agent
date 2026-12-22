@@ -266,10 +266,10 @@ def _repeats_open(
     resumed it for a continuation the hub cannot see, so nothing is taken and the task stays `failed`.
 
     The same holds for a main session whose agent exited while it rested (`agent_exited` from `idle`, or from a
-    `suspended` the runner wrote when its VM stopped or vanished, `RESTING`) with work below it (task 01a29fc0,
-    2026-12-22: four main sessions waited `idle` for their subagents when their agent ended; the runner stopped the
-    subagents with their parent, nothing woke the task, and it stood `failed` until a person wrote). Without work below
-    it such a session only rests (`rests`), as before."""
+    `suspended` after its turn - by the idle rule, or because its VM stopped or vanished - `RESTING`) with work below
+    it (task 01a29fc0, 2026-12-22: four main sessions waited `idle` for their subagents when their agent ended; the
+    runner stopped the subagents with their parent, nothing woke the task, and it stood `failed` until a person
+    wrote). Without work below it such a session only rests (`rests`), as before."""
     resting = (cause == STALLED and was == RESUMING) or (cause == AGENT_EXITED and was in RESTING)
     if not resting:
         return False
