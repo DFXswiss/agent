@@ -739,9 +739,10 @@ class Head:
         if state == "success" and unstarted:
             return "pending", aggregate.shorten(f"{description}; {len(unstarted)} light not started: {PAUSED}")
         # a held head has no waiting check: `Controller._wait` runs only for a check of a reviewed head, and `reviewed`
-        # never goes back to False (`Controller._advance_runs`), so the held aggregate never gets a reason. Only a queued
-        # check has a `waiting`: `_wait` sets it on a queued check alone, and every start and end clears it (`_start`,
-        # `_take_end`); the cancels of `_end_head` end every check of the head, so its aggregate is not pending.
+        # never goes back to False (`Controller._advance_runs`), so the held aggregate never gets a reason. Only a
+        # queued check has a `waiting`: `_wait` sets it on a queued check alone, and every start and end clears it
+        # (`_start`, `_take_end`); the cancels of `_end_head` end every check of the head, so its aggregate is not
+        # pending.
         why = next((run.waiting[1] for run in self.runs if run.waiting is not None), None)
         if state == "pending" and why is not None:
             return state, fitted(f"{description}: {why}")
@@ -1349,8 +1350,8 @@ class Controller:
         """One audit row `ci.job` through the runner; `place` names it in the controller's own log line (a pull
         request's number). A row the runner does not take because it is away or does not answer in time (`LinkDown`)
         is kept in `unsent` and sent again on every tick until it takes it (`_send_audits`), so no `accepted` or
-        `ended` row is lost while the runner is away; a call that timed out may have been taken, so the hub may get
-        such a row twice. A row the runner refuses (`LinkRefused`) is refused for good and only logged, as before."""
+        `ended` row is lost while the runner is away; each call that timed out may have been taken, so the hub may
+        get such a row once per call that timed out. A row the runner refuses (`LinkRefused`) is refused for good and only logged, as before."""
         stage = detail["stage"]
         try:
             await self._call("audit", task_id=task_id, target_id=target, result=result, detail=dict(detail))

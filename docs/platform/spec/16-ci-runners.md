@@ -2411,7 +2411,7 @@ the rows it writes for a head after the restart carry other targets than its row
 ties the two (the rows share the task; only the `ci.audit` and `ci.audit_failed` lines of the device's log tie both
 targets to the pull request number).
 A row the runner does not take because it is away or does not answer in time is kept by the controller and sent again on every tick until the runner takes it (`Controller.unsent`, the log line `ci.audit ... again=1`; at most 1,000 rows, in memory only); a row the runner refuses is refused for good.
-A call that timed out may have been taken, so the hub may get such a row twice.
+Each call that timed out may have been taken, so the hub may get such a row once per call that timed out.
 Rows the hub stored before this form keep their former targets: the audit chain
 is append-only and nothing rewrites them.
 Roll-out of this form: first `agent-ci` on every device that runs it,
