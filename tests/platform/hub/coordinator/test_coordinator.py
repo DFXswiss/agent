@@ -169,6 +169,58 @@ def _review(ops: Ops, repo: str, run: int, result: str, *, comment: int, at: dat
     )
 
 
+def _review2(ops: Ops, repo: str, result: str, *, comment: int, at: datetime, model: str | None, read: bool) -> None:
+    """A Review 2 comment of the head as the reader keeps it with its model (`model_read`: the model was read)."""
+    defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, model,"
+        " model_read, author, at, read_at) VALUES (%s, %s, %s, %s, %s, 2, %s, %s, %s, %s, %s, 'dev-two', %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        comment,
+        HEAD,
+        result,
+        defects,
+        model,
+        read,
+        at,
+        at,
+    )
+
+
+def test_only_a_newest_review_2_of_the_policy_s_model_counts_and_an_unread_one_holds(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1947 on ea74672f, through `store.step` on the stored rows: where the policy names the model of
+    Review 2 for the base, a newest Review 2 row whose model was never read holds the machine (no job on unread data),
+    a newest valid one of another model makes it order Review 2 again, and one of the model counts."""
+    monkeypatch.setattr(texts, "review2_model", lambda repo, base: "model-a" if base == "develop" else None)
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=501, at=now)
+    _review2(ops, repo, "no_defect", comment=502, at=now, model=None, read=False)  # written before the column
+    _sweep(ops, now)
+    held = _state(ops, task)
+    assert (held.step, held.order) == ("observe", None)  # the model is unknown: no Review 2 job yet
+    ops.desk.execute("UPDATE hub.core_review SET model = 'model-b', model_read = true WHERE comment_id = 502")
+    _sweep(ops, now + timedelta(minutes=1))
+    ordered = _state(ops, task)
+    assert ordered.order is not None
+    assert (ordered.step, ordered.order.kind, ordered.order.base) == ("review_2", "review_2", "develop")
+    assert _post(ops, str(ordered.order.id), session).status_code == 200
+    # an older Review 2 of the model does not stand in for a newer one of another model
+    _review2(ops, repo, "no_defect", comment=500, at=now - timedelta(minutes=5), model="model-a", read=True)
+    _sweep(ops, now + timedelta(minutes=2))
+    assert _state(ops, task).step == "review_2"
+    _review2(ops, repo, "no_defect", comment=503, at=now + timedelta(minutes=3), model="model-a", read=True)
+    _sweep(ops, now + timedelta(minutes=4))
+    assert _state(ops, task).step == "checks"  # the newest Review 2 is of the model: both reviews are clean
+
+
 def _state(ops: Ops, task: str) -> machine.State:
     [(value,)] = ops.desk.rows(
         "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = 'coordinator'", task
@@ -1536,6 +1588,12 @@ def test_the_hub_s_state_stays_at_the_hub(ops: Ops) -> None:
     assert answer.status_code == 200, answer.text
     [mode] = answer.json()["task_modes"]["tasks"][task]
     assert (mode["mode"], mode["driver"]) == ("coordinator", None)
+    # the hub's turn rules of the mode, which the device carries out (ADR-1417 addendum of 2026-12-21)
+    assert mode["turns"] == {
+        "answer_turn_end": False,
+        "quiet_operations": ["browser.close", "mac.release", "subagent.stop", "workvm.release"],
+        "wake_on_stopped_child": False,
+    }
     report = {"step": "woken", "counters": {"runs": 1}, "next_at": None, "at": "2099-01-01T00:00:00.000Z"}
     refused = device.put(f"/v1/device/tasks/{task}/modes/coordinator/driver", json={"driver": report})
     assert refused.status_code == 404

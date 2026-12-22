@@ -1,6 +1,8 @@
 # ADR-1468: In the working mode `coordinator` the hub carries Review 1 and Review 2 over a head whose own diff did not change
 
 Status: Proposed (2026-12-17, decision of the owner); amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 1 and the [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md) addendum of 2026-12-15; builds on [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md).
+Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the runner's pre-check of `github.merge` judges no A38 reviews any more; the hub's merge executor judges them and refuses a carried head with its own reason (`review1`, `review2`).
+The device code `review_rule=review_head_mismatch` of section 6 remains only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no

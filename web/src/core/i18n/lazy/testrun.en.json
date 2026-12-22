@@ -20,6 +20,7 @@
   "reason.vault_helper": "the VM's work image cannot place vault items",
   "reason.vault_refused": "a vault item was refused",
   "reason.device_failed": "the device failed or runs a runner below the minimum version",
+  "reason.lifetime": "the VM's lifetime of 90 minutes ended",
   "reason": "Reason: {reason}",
   "exit": "Exit code {code}",
   "duration": "{seconds} s",

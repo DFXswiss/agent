@@ -15,7 +15,10 @@ develop.
   (`tests/platform/pytest.ini`) and four workers; run it before `npm ci` of the web client, since the hygiene scan walks
   `web/` and skips `node_modules` only after reading its tree.
 - `web`: the listed Vitest files of `web/tests` in the project `node` (no jsdom), after `npm ci` in `web/`.
-- `ui`: both selected jsdom tests on web changes and combined heads. On pushes, `static` runs `web` and `ui`.
+- `ui`: both selected jsdom tests; a dispatch on a feature branch runs them only when the branch changed `web/`
+  against develop or the comparison fails, every other run runs both (`ui_tests`). The job `check` runs `web` and
+  `ui` on a dispatch and in the merge queue; a push runs neither (ADR-1998), and the release head gets both in the job
+  `vitest` of platform-web.yml, which runs every Vitest file.
 
 Every listed file must exist (a renamed test would otherwise drop out of the run unnoticed); the exit code is the one of
 the test run, 2 for a missing file, a wrong argument or an unfit environment. `tests/platform/test_light_consistency.py`
