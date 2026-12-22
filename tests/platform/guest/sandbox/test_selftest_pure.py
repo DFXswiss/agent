@@ -406,6 +406,15 @@ def test_a_truncated_program_or_a_directory_is_refused(tmp_path: Path) -> None:
             probe.check_elf_executable(str(path))
 
 
+def test_a_missing_program_is_enoent_as_execve_reports_it(tmp_path: Path) -> None:
+    dangling = tmp_path / "dangling"
+    dangling.symlink_to(tmp_path / "absent-target")
+    for path in (tmp_path / "absent", dangling):
+        with pytest.raises(OSError, match="does not exist") as info:
+            probe.check_elf_executable(str(path))
+        assert info.value.errno == errno.ENOENT
+
+
 def test_the_layer_is_installed_for_a_static_program_after_its_loader_is_found(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

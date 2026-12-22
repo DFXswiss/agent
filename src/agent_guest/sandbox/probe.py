@@ -371,7 +371,9 @@ SYSTEM_BINARY = "/usr/bin/id"
 def check_elf_executable(path: str) -> None:
     """``ENOEXEC`` unless ``path`` is a regular file with a well-formed ELF header of an executable (``ET_EXEC`` or
     ``ET_DYN``, ELF version 1, a program header table): a malformed or non-ELF program is never taken for a static
-    one."""
+    one. A program that does not exist is ``ENOENT``, as ``execve`` reports it, never ``ENOEXEC``."""
+    if not os.path.exists(path):
+        raise OSError(errno.ENOENT, f"{path} does not exist")
     if not os.path.isfile(path):
         raise OSError(errno.ENOEXEC, f"{path} is not a regular file")
     with open(path, "rb") as fh:
