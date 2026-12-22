@@ -58,7 +58,8 @@ test('the vault collection select shows the chosen collection in full', async ({
     for (const locale of ['de', 'en']) {
       await volume.open('/settings/preferences');
       await saveLanguage(volume.page, locale);
-      await volume.open('/settings/connections');
+      // the vault is a page of its own since the DFX Work design (#1608), no longer a card of Connections
+      await volume.open('/settings/connections/vault');
       const page = volume.page;
       const select = page.getByTestId('vault.collection');
       await select.waitFor({ timeout: 60_000 });
