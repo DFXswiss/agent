@@ -87,8 +87,8 @@ def test_the_executors_report_and_get_one_view_of_each_budget(watch: Watch) -> N
     assert again["remaining"] == 3500  # the lowest word of the window wins
     rates = {"write": 60 * 60.0, "read": 120 * 60.0, "background": 0.0}  # one minute of counts so far
     reset = float(int(watch.now().timestamp()) + 1800)
-    assert again["floors"] == view.floors(6750, reset, rates, watch.now().timestamp(), remaining=3500, spent_reads=120)
-    assert again["following"] == view.floors(6750, reset + 3600, rates, reset, remaining=6750)
+    assert again["floors"] == view.floors(6750, reset, rates, watch.now().timestamp())
+    assert again["following"] == view.floors(6750, reset + 3600, rates, reset)
     rows = watch.desk.rows("SELECT counted_write, counted_read, remaining_min FROM hub.github_budget_count")
     assert sorted(rows) == [(0, 0, 4990), (60, 120, 3500)]
 

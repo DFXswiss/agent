@@ -21,12 +21,7 @@ below the floor of its lane; a write never waits.
 - `read`: the write reserve - what the write lane needs until the reset at its measured rate, plus a margin for what
   the rate does not foresee (a burst of writes, the operations held to a reset): `WRITE_RESERVE_SHARE` (15 %) of the
   limit at the start of the window, falling with the time left to `WRITE_RESERVE_END_SHARE` (5 %) at the reset. Reads
-  never use the margin. The writes' projected demand is reserved wholly only while what is left above the margin
-  covers the projected demand of both person lanes; when it does not, the reads may spend what is left of their share
-  of the window (`read_share`: the limit above the starting reserve, split by the lanes' rates, less the reads counted
-  in the window) and are held once it is spent (incident of 2026-12-22): a step a person waits for is a read as much as
-  a write, and the reads of a finished pull request come before its Ready and merge. The fair share of the daemons
-  (`agent_runner.github.quota.Budget.fair`) still holds a session that spent more than its even part.
+  never use it, so writes never meet GitHub's 0.
 - `background`: the read floor plus what the reads need until the reset at their measured rate, at least
   `BACKGROUND_SHARE` (40 %) of the limit. Background work (the branch keeper, the outcome reads) only uses what the
   steps a person waits for leave over in the window.
@@ -153,45 +148,13 @@ class View:
         }
 
 
-def floors(
-    limit: int,
-    reset: float,
-    rates: Mapping[str, float],
-    now: float,
-    *,
-    remaining: int | None = None,
-    spent_reads: int = 0,
-) -> dict[str, int]:
-    """The floors of the read and the background lane (module docstring). With `remaining` (the view's): while what is
-    left above the margin does not cover both person lanes' projected demand to the reset, the reads may still spend
-    what is left of their share of the window (`read_share`, less `spent_reads`, the reads counted in the window), and
-    the read floor holds them once that is spent - never above the floor of the writes' whole demand, never below the
-    margin. Without `remaining`, the writes' whole demand."""
+def floors(limit: int, reset: float, rates: Mapping[str, float], now: float) -> dict[str, int]:
+    """The floors of the read and the background lane (module docstring)."""
     left = min(max(reset - now, 0.0) / HOUR_S, 1.0)
-    margin = math.ceil(limit * (WRITE_RESERVE_END_SHARE + (WRITE_RESERVE_SHARE - WRITE_RESERVE_END_SHARE) * left))
-    writes, reads = rates.get("write", 0.0) * left, rates.get("read", 0.0) * left
-    read = margin + math.ceil(writes)
-    if remaining is not None and writes + reads > max(remaining - margin, 0):
-        allowance = max(read_share(limit, rates) - spent_reads, 0)
-        read = min(read, max(margin, remaining - allowance + 1))
-    background = max(math.ceil(limit * BACKGROUND_SHARE), read + math.ceil(reads))
+    margin = WRITE_RESERVE_END_SHARE + (WRITE_RESERVE_SHARE - WRITE_RESERVE_END_SHARE) * left
+    read = math.ceil(limit * margin) + math.ceil(rates.get("write", 0.0) * left)
+    background = max(math.ceil(limit * BACKGROUND_SHARE), read + math.ceil(rates.get("read", 0.0) * left))
     return {"read": read, "background": background}
-
-
-def read_share(limit: int, rates: Mapping[str, float]) -> int:
-    """The reads' share of a window when the budget cannot cover both person lanes (module docstring, "The floors";
-    incident of 2026-12-22): the limit above the write reserve at the window's start, split between reads and writes
-    by their measured rates. A fixed share of the window, not of what is left: a share of what is left would fall with
-    every read and never hold one above the margin, and a floor of the writes' whole demand held every read with
-    2 704 of 7 850 left (785 + 3 000 at 6 000 writes an hour, half the window left)."""
-    reads, writes = rates.get("read", 0.0), rates.get("write", 0.0)
-    above = limit - math.ceil(limit * WRITE_RESERVE_SHARE)
-    return math.floor(above * reads / (reads + writes))  # `floors` asks only while the lanes' demand is positive
-
-
-def spent_in_window(counts: Sequence[Count], reset: float, now: float) -> int:
-    """The reads counted by every daemon since the window that ends at `reset` began (`reset - HOUR_S`)."""
-    return sum(item.counted.get("read", 0) for item in counts if reset - HOUR_S <= item.at <= now)
 
 
 def low(limit: int, remaining: int, reset: float, now: float) -> bool:
@@ -231,10 +194,8 @@ def merge(
         sessions=sessions,
         devices=len({item.device for item in current}),
         rates=measured,
-        floors=floors(
-            limit, reset, measured, now, remaining=remaining, spent_reads=spent_in_window(counts, reset, now)
-        ),
-        following=floors(limit, reset + HOUR_S, measured, reset, remaining=limit),
+        floors=floors(limit, reset, measured, now),
+        following=floors(limit, reset + HOUR_S, measured, reset),
         low=low(limit, remaining, reset, now),
         held=held,
         longest=longest,

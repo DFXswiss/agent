@@ -967,6 +967,27 @@ def test_a_build_begun_before_the_request_went_back_ends_its_wait(checkpoints: C
     assert state(checkpoints, ident)[0] == "merged"
 
 
+def test_a_request_assessed_pending_again_goes_back_without_a_second_requeued_row(checkpoints: Checkpoints) -> None:
+    """Review 1 of #2043: a request already waiting for facts that is claimed again - the kept facts looked fresh - and
+    still assessed `facts_pending` goes back to `queued` without an attempt and without a second `requeued` row, due
+    again `FACTS_RECHECK_SECONDS` later."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 97, engine)
+    engine.refuse = (policy.FACTS_PENDING,)
+    run(checkpoints, engine, writer)
+    built(checkpoints, ident)
+    checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)  # claimed and assessed again: still pending
+    now = checkpoints.outbox.hub.clock()
+    assert state(checkpoints, ident)[:3] == ("queued", policy.FACTS_PENDING, 0)
+    assert engine.assessed == [ident, ident]
+    events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT)]
+    assert events == ["queued", "claimed", "requeued", "claimed"]
+    [(looked,)] = checkpoints.outbox.desk.rows("SELECT looked_at FROM hub.merge_request WHERE id = %s", ident)
+    assert looked == now - timedelta(seconds=executor.RECHECK_SECONDS - executor.FACTS_RECHECK_SECONDS)
+    assert writer.calls == []
+
+
 def test_a_request_waiting_for_facts_whose_head_moves_ends_at_the_next_look(checkpoints: Checkpoints) -> None:
     """Review 1 of #2043: the reader builds only the new head's facts, so a request that waited for a build of its
     pinned head would hold the pull request's one live request for 30 minutes. It is claimed at the next look once the
