@@ -138,7 +138,7 @@ def test_the_committed_table() -> None:
     assert seconds
     # a removed or renamed test file leaves the table with it (a new one needs its entry: `affected_tests.unmeasured`)
     missing = sorted(name for name in seconds if not (platform / name).is_file())
-    assert missing == [], "remove these entries of tests/platform/shard_seconds.json (or rename them)"
+    assert missing == [], "remove their files from tests/platform/shard_seconds/ (or rename them)"
     assert all(Path(name).name.startswith("test_") and name.endswith(".py") for name in seconds)
     shards = shard.assign(seconds, 12, seconds)
     loads = [sum(seconds[name] for name, number in shards.items() if number == index) for index in range(1, 13)]
@@ -163,6 +163,73 @@ def test_a_broken_table_stops_the_run(tmp_path: Path, content: str) -> None:
     table.write_text(content, encoding="utf-8")
     with pytest.raises(shard.ShardError, match="seconds"):
         shard.load_seconds(table)
+
+
+def test_the_committed_tables_are_directories_of_one_file_per_test_file() -> None:
+    """The shard table and the timing table hold one file per test file (`SUFFIX` for `.py`), so two pull requests that
+    each add a test file never change the same line."""
+    for table in (shard.SECONDS_FILE, shard.SECONDS_FILE.with_name("timing_seconds")):
+        assert table.is_dir(), table
+        files = sorted(path.relative_to(table).as_posix() for path in table.rglob("*") if path.is_file())
+        assert files
+        assert all(name.endswith(shard.SUFFIX) for name in files)
+        assert sorted(shard.load_seconds(table)) == sorted(name.removesuffix(shard.SUFFIX) + ".py" for name in files)
+    assert not (shard.SECONDS_FILE.parent / "shard_seconds.json").exists()
+    assert not (shard.SECONDS_FILE.parent / "timing_seconds.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "message"),
+    [
+        ("a/test_a.json", "", "holds no seconds"),
+        ("a/test_a.json", "[1]", "as one number"),
+        ("a/test_a.json", '"1"', "as one number"),
+        ("a/test_a.json", "-1", "as one number"),
+        ("a/test_a.json", "true", "as one number"),
+        ("a/test_a.py", "1", "no file of seconds"),
+        ("a/.test_a.json", "1", "no file of seconds"),
+    ],
+)
+def test_a_broken_table_directory_stops_the_run(tmp_path: Path, name: str, content: str, message: str) -> None:
+    table = tmp_path / "seconds"
+    (table / "b").mkdir(parents=True)
+    (table / "b" / "test_b.json").write_text("2.5\n", encoding="utf-8")
+    assert shard.load_seconds(table) == {"b/test_b.py": 2.5}
+    (table / name).parent.mkdir(parents=True, exist_ok=True)
+    (table / name).write_text(content, encoding="utf-8")
+    with pytest.raises(shard.ShardError, match=message):
+        shard.load_seconds(table)
+
+
+def test_the_table_directory_is_written_one_file_per_test_file(tmp_path: Path) -> None:
+    table = tmp_path / "seconds"
+    shard.write_seconds(table, {"a/test_a.py": 3, "test_b.py": 0.5})
+    assert (table / "a" / "test_a.json").read_text(encoding="utf-8") == "3\n"
+    assert shard.load_seconds(table) == {"a/test_a.py": 3.0, "test_b.py": 0.5}
+    shard.write_seconds(table, {"test_b.py": 1.5})  # replaced; the other file stays
+    assert shard.load_seconds(table) == {"a/test_a.py": 3.0, "test_b.py": 1.5}
+    for name, seconds in (("a/test_a.txt", 1.0), ("../test_a.py", 1.0), ("/test_a.py", 1.0), ("test_a.py", -1.0)):
+        with pytest.raises(shard.ShardError, match="no test file"):
+            shard.write_seconds(table, {name: seconds})
+
+
+def test_the_reports_of_a_run_renew_the_table(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """`python3 scripts/pytest_shard.py <table> <report>...` writes every test file of the reports into the table."""
+    table = tmp_path / "seconds"
+    shard.write_seconds(table, {"test_old.py": 9.0, "a/test_a.py": 1.0})
+    reports = [tmp_path / "one.json", tmp_path / "two.json"]
+    reports[0].write_text(json.dumps({"shard": "1/2", "files": {"a/test_a.py": 4.2}}), encoding="utf-8")
+    reports[1].write_text(json.dumps({"shard": "2/2", "files": {"b/test_b.py": 0.3}}), encoding="utf-8")
+    assert shard.main([str(table), *map(str, reports)]) == 0
+    assert "2 test files written" in capsys.readouterr().out
+    assert shard.load_seconds(table) == {"test_old.py": 9.0, "a/test_a.py": 4.2, "b/test_b.py": 0.3}
+    # a test file two reports name, a broken report, no table directory, no report
+    assert shard.main([str(table), str(reports[0]), str(reports[0])]) == 1
+    assert "another report names too" in capsys.readouterr().err
+    (tmp_path / "broken.json").write_text("{}", encoding="utf-8")
+    assert shard.main([str(table), str(tmp_path / "broken.json")]) == 1
+    assert shard.main([str(tmp_path / "absent"), str(reports[0])]) == 2
+    assert shard.main([str(table)]) == 2
 
 
 def test_a_missing_table_stops_the_run(tmp_path: Path) -> None:
