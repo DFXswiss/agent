@@ -102,8 +102,10 @@ The parent's runner starts a child it keeps before any device state lists it, fr
 
 This builds on the amendments "the runner passes the reviewer request on to the hub" and "the reviewer never starts on its parent's device".
 
-- The program missing from the registration answer also reaches every subagent of a task pinned to the second program that starts on its parent's device: it starts without its program as well.
+- Found by reading, without a test: the program missing from the registration answer also reaches every subagent of a task pinned to the second program that starts on its parent's device, which starts without its program as well.
 - The test `tests/platform/hub/models/test_review_2_second_program_path.py` runs one Review 2 from the session's request to the merge gates.
-  It covers the runner's formal check, the hub's registration and the reviewer's own combination, the placement on another device that runs the program, and that device's state as the runner reads it.
+  It covers the runner's formal check, the hub's registration and the reviewer's own combination, the placement on another device that runs the program, and that device's state as the runner's parser reads it.
   It goes on with the hub's record of the model, the A38 record check and the decision of both merge gates; a second test denies the reviewer of a task that holds a dedicated Mac.
+- It runs under the simulated released state of [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2: it forces `policy.gates_take_decision` True, which is False on develop while the minimum runner version is below the one that takes the decision, so the preferred model is not in effect today.
+- The test sets the registration fields `child_model` and `child_profile` itself (the runner's `register.build` does not run), and it builds the order of the runner's model choice from the hub's row; `ordered.model_of` returns the program's model without reading that order, so the step proves that the program and the model reach the runner's parser, not a check of the ordered access.
 - The device's start of the child (`agent_runner.subagents.remote`), the opening of the owner's record on the device (`agent_runner.model.ordered`) and the guest's start of the second program are not part of it.

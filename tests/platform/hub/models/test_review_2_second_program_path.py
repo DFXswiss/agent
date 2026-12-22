@@ -7,20 +7,25 @@ device started without its program (`model_not_served`). Here the request starts
 and the profile the coordinator's real Review 2 job names - and passes, in order:
 
 1. the runner's real formal check with the packaged catalog (`agent_runner.operations.checks.check`);
-2. the registration the runner sends for it (`child_model`, `child_profile`, `agent_runner.operations.register.build`)
-   at the real hub: H4b, the child's own combination, its access order on the owner's own record of the family;
+2. the registration with the fields the runner sends for it (`child_model`, `child_profile`, set by the test from the
+   checked request: the runner's `agent_runner.operations.register.build` and `pipeline._child_model` do not run) at
+   the real hub: H4b, the child's own combination, its access order on the owner's own record of the family;
 3. the placement on another device that runs the second program (`agent_hub.operations.placement.device_for`: never
    the parent's device, whose runner would start the child without its program);
-4. that device's state and the runner's reading of it (`agent_runner.sessions.desired`), the program and the model it
-   starts the child with (`agent_runner.model.ordered.model_of`, `program_fields`);
+4. that device's state and the runner's parsing of it (`agent_runner.sessions.desired`, `program_fields`): the program
+   and the model reach the runner's parser. The order passed to `agent_runner.model.ordered.model_of` is built by the
+   test from the hub's row, and `model_of` returns the program's model without reading it, so this step is no check of
+   the ordered access;
 5. the hub's record of the child's model and the A38 record check against it (KONZEPT E-80,
    `agent_runner.github.a38_models`: provider, the label `GPT-6.3 Astra`, the model number);
 6. the decision both merge gates take (the device's merge rule and the hub's auto-merge rule, `_gates`).
 
-Simulated are only the facts `test_review_child` simulates: the release's acceptance, the owner's record of the family
-and the devices' features. Not part of it: the device's start of the child (`agent_runner.subagents.remote` `_start`),
-the opening of the owner's record on the device (`agent_runner.model.ordered._program_own`) and the guest's start of
-the second program."""
+Simulated are only the facts `test_review_child` simulates: the release's acceptance, the owner's record of the family,
+the devices' features, and `agent_hub.automerge.rules.policy.gates_take_decision`, which `_accepted` forces True - on
+develop it is False (`runner_version.MINIMUM` 6 is below `REVIEW2_MODELS_RUNNER` 7), so the preferred model is not in
+effect today (ADR-1932 section 2); the test runs under the simulated released state. Not part of it: the device's
+start of the child (`agent_runner.subagents.remote` `_start`), the opening of the owner's record on the device
+(`agent_runner.model.ordered._program_own`) and the guest's start of the second program."""
 
 from __future__ import annotations
 
