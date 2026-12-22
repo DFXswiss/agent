@@ -778,14 +778,24 @@ _CHANGED = (
 """The kept facts are not those of the pull request as the reader holds it now - none, another head, or a change of
 the pull request, its checks or its review comments since the build - rather than only older than `REBUILD_S`; the
 `coalesce` makes a row without `source_read_at` changed, so the order never meets a NULL."""
+_FAILED = "(f.failure IS NOT NULL AND f.built_at >= GREATEST(p.read_at, p.changed_at) AND f.built_at >= %(stale)s)"
+"""The last build failed after the reader's newest change and is younger than `REBUILD_S`: built again only as aged
+facts are, never first in every pass (a failing build keeps the old head, so it would look changed for ever)."""
+_UNMERGEABLE = (
+    f"((p.draft AND NOT {_FINISHED}) OR (p.mergeable = 'conflict' AND p.mergeable_current) OR p.ci = 'failure')"
+)
+"""The pull request cannot be merged as it is by the reader's own rows: a draft without clean reviews, a conflict of
+its current state, or a failed check."""
 _RANK = (
-    f"(CASE WHEN {_REQUESTED} THEN 0 WHEN ({_FINISHED} OR {_READIED}) AND {_CHANGED} THEN 1"
-    f" WHEN {_FINISHED} THEN 2 WHEN f.head_sha IS DISTINCT FROM p.head_sha THEN 3 WHEN {_CHANGED} THEN 4 ELSE 5 END)"
+    f"(CASE WHEN {_FAILED} THEN 6 WHEN {_REQUESTED} THEN 0 WHEN ({_FINISHED} OR {_READIED}) AND {_CHANGED} THEN 1"
+    f" WHEN {_FINISHED} THEN 2 WHEN f.head_sha IS DISTINCT FROM p.head_sha THEN 3 WHEN {_CHANGED} THEN 4"
+    f" WHEN {_UNMERGEABLE} THEN 6 ELSE 5 END)"
 )
 """The order of the builds (module docstring, "Due"): 0 a live merge request; 1 a pull request that may be finished
 (`_FINISHED`) or was taken out of draft (`_READIED`) whose kept facts are not current; 2 one that may be finished whose
-facts merely aged; 3 a moved head; 4 any other change; 5 facts that merely aged. Ranks up to `URGENT_RANK` are built
-first in every pass of the reader, before its queued reads (`build_due` with `urgent`)."""
+facts merely aged; 3 a moved head; 4 any other change; 5 facts that merely aged; 6 the aged facts of a pull request
+that cannot be merged anyway (`_UNMERGEABLE`) and a build that failed since the last change (`_FAILED`). Ranks up to
+`URGENT_RANK` are built first in every pass of the reader, before its queued reads (`build_due` with `urgent`)."""
 URGENT_RANK = 2
 URGENT_PER_PASS = 2
 """The builds of ranks up to `URGENT_RANK` at the start of each reader pass (`agent_hub.pulls.reader`)."""

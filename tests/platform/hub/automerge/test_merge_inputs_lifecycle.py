@@ -157,10 +157,10 @@ MANY = 360
 """Open pull requests in the incident of 2026-12-22 (360 of 367 kept facts rows were of open pull requests)."""
 
 
-def _many(scene: Scene) -> None:
-    """`MANY` more open pull requests of the scene's link, each a candidate (an involvement row of the link and a task
+def _many(scene: Scene, count: int = MANY) -> None:
+    """`count` more open pull requests of the scene's link, each a candidate (an involvement row of the link and a task
     link of its own number) without kept facts - all changed."""
-    ids = [str(uuid7()) for _ in range(MANY)]
+    ids = [str(uuid7()) for _ in range(count)]
     with scene.desk.hub.pool.connection() as connection, connection.transaction():
         connection.execute(
             "WITH src AS (SELECT ct.id FROM hub.core_pull_task ct"
@@ -180,6 +180,85 @@ def _many(scene: Scene) -> None:
         )
 
 
+FINISHED = {
+    "review1_on_head": True,
+    "review1_result": "no_defect",
+    "review2_on_head": True,
+    "review2_result": "no_defect",
+    "ci": "success",
+    "draft": False,
+    "mergeable": "clean",
+}
+"""The reader's row of a pull request that may be finished (`hubfacts._FINISHED`)."""
+
+
+def _row(scene: Scene, number: int, **columns: Any) -> None:
+    """Set columns of the reader's row of `number` (the trigger moves `changed_at` as it does for the reader)."""
+    sets = ", ".join(f"{name} = %({name})s" for name in columns)
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            f"UPDATE hub.core_pull SET {sets} WHERE repo_id = %(repo)s AND number = %(number)s",
+            {**columns, "repo": str(scene.repo.id), "number": number},
+        )
+
+
+def _kept(
+    scene: Scene,
+    number: int,
+    *,
+    built: Any,
+    changed: bool,
+    facts: str = "{}",
+    failure: str | None = None,
+) -> None:
+    """Kept facts of `number`, built at `built` for its current head, read before (`changed`) or after the reader's
+    newest change of its row; a `failure` is a build of another head that failed after that change."""
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, facts, failure, built_at,"
+            " source_read_at) SELECT p.repo_id, p.number, p.org_id,"
+            " CASE WHEN %(failure)s::text IS NULL THEN p.head_sha ELSE repeat('d', 40) END, %(facts)s::jsonb,"
+            " %(failure)s, CASE WHEN %(failure)s::text IS NULL THEN %(built)s"
+            " ELSE GREATEST(p.read_at, p.changed_at, %(built)s) + interval '1 second' END,"
+            " p.changed_at + CASE WHEN %(changed)s THEN interval '-1 second' ELSE interval '1 second' END"
+            " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s",
+            {
+                "failure": failure,
+                "facts": facts,
+                "built": built,
+                "changed": changed,
+                "repo": str(scene.repo.id),
+                "number": number,
+            },
+        )
+
+
+def test_every_rank_of_the_builds(scene: Scene) -> None:
+    """`hubfacts._RANK` (incident of 2026-12-22, Review 1 of #2043): a pull request taken out of draft whose facts are
+    not current (1) and a finished one whose facts merely aged (2) are urgent; a moved head - here none built yet -
+    (3), a change (4), aged facts (5), and last the aged facts of one that cannot be merged and a build that failed
+    after the last change (6), however finished it is. Red on the old order: least recently built first."""
+    _many(scene, 6)
+    now = scene.desk.hub.clock()
+    first, readied, changed, aged, red, failed = (support.NUMBER + n for n in range(1, 7))
+    for number in (readied, changed, aged):
+        _row(scene, number, draft=False, ci="success", mergeable="clean")
+    _row(scene, first, **FINISHED)
+    _row(scene, red, draft=False, ci="failure", mergeable="clean")
+    _row(scene, failed, **FINISHED)
+    _kept(scene, first, built=now - timedelta(minutes=10), changed=False)
+    _kept(scene, readied, built=now - timedelta(minutes=1), changed=True, facts='{"draft": true}')
+    _kept(scene, changed, built=now - timedelta(minutes=1), changed=True)
+    _kept(scene, aged, built=now - timedelta(minutes=10), changed=False)
+    _kept(scene, red, built=now - timedelta(minutes=12), changed=False)
+    _kept(scene, failed, built=now - timedelta(minutes=1), changed=False, failure="not_found")
+    with scene.desk.hub.pool.connection() as connection:
+        order = [pull.number for pull in hubfacts.due(connection, now, limit=20)]
+        urgent = [pull.number for pull in hubfacts.due(connection, now, limit=20, urgent=True)]
+    assert order == [readied, first, support.NUMBER, changed, aged, red, failed]
+    assert urgent == [readied, first]
+
+
 def test_a_finished_pull_request_among_hundreds_that_changed_is_built_first(scene: Scene) -> None:
     """Incident of 2026-12-22: 360 open pull requests, nearly all changed, about two builds a minute; agent#1980 was
     finished and its kept facts were of 13:18, before its reviews. Red on the old state: the least recently built came
@@ -188,23 +267,8 @@ def test_a_finished_pull_request_among_hundreds_that_changed_is_built_first(scen
     _many(scene)
     finished = support.NUMBER + 200
     now = scene.desk.hub.clock()
-    scene.desk.execute(
-        "UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', review2_on_head = true,"
-        " review2_result = 'no_defect', ci = 'success', changed_at = %s WHERE repo_id = %s AND number = %s",
-        now,
-        str(scene.repo.id),
-        finished,
-    )
-    scene.desk.execute(
-        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, facts, built_at, source_read_at)"
-        " VALUES (%s, %s, %s, %s, '{\"draft\": true}'::jsonb, %s, %s)",
-        str(scene.repo.id),
-        finished,
-        scene.desk.org,
-        HEAD,
-        now - timedelta(minutes=1),
-        now - timedelta(minutes=1),
-    )
+    _row(scene, finished, **FINISHED)
+    _kept(scene, finished, built=now - timedelta(minutes=1), changed=True)
     with scene.desk.hub.pool.connection() as connection:
         assert len(hubfacts.due(connection, now, limit=MANY + 10)) == MANY + 1  # every one is due
         assert [pull.number for pull in hubfacts.due(connection, now, limit=1)] == [finished]

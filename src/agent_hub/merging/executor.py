@@ -85,7 +85,7 @@ C = requests.COLUMNS
 ID, ORG, WG, REPO, NUMBER, BASE, HEAD = 0, 1, 2, 3, 4, 5, 6
 ACTOR, ORIGIN, GRANT, ORDER, VERSION, STATE, CANCEL, ATTEMPTS, LEASE, CLAIM = 8, 9, 10, 11, 12, 14, 16, 17, 18, 23
 ENQUEUED_AT = 24
-REASON, CREATED = 15, 20
+REASON, CREATED, UPDATED = 15, 20, 21
 FACTS_RECHECK_SECONDS = 5
 """How soon a request that waits for the hub's facts of its head (`policy.FACTS_PENDING`) is assessed again: the reader
 builds the facts of a pull request a live request names first (`agent_hub.automerge.hubfacts.due`), within a few of its
@@ -314,7 +314,34 @@ def _claim(pool: Pool, now: datetime, org: UUID, repo: str, base: str) -> tuple[
                 f"UPDATE hub.merge_request SET looked_at = %s WHERE id = %s RETURNING {C}", (now, row[ID])
             ).fetchone()
             return cast(tuple[Any, ...], looked)
+        if _still_pending(connection, row, now):
+            # no build of its head since it went back: only `looked_at` moves (a bump column - no version, no audit)
+            connection.execute(
+                "UPDATE hub.merge_request SET looked_at = %s WHERE id = %s",
+                (now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS), row[ID]),
+            )
+            return None
         return _running(connection, row, now)
+
+
+_BUILT_SINCE = (
+    "SELECT 1 FROM hub.core_pull_facts f JOIN hub.core_repo r ON r.id = f.repo_id"
+    " WHERE r.org_id = %s AND r.full_name = %s AND f.number = %s AND f.head_sha = %s AND f.built_at > %s LIMIT 1"
+)
+"""A build of the request's head kept after the request went back to wait for its facts (the primary key of
+`hub.core_pull_facts` behind the unique name of `hub.core_repo`)."""
+
+
+def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
+    """The request waits for the hub's facts of its head (`policy.FACTS_PENDING`), no build of that head was kept since
+    it went back (`updated_at`), and its wait has not run out (`FACTS_WAIT_SECONDS`): it is not claimed again, so a
+    wait of many passes writes one `claimed` and one `requeued` row, not one per recheck."""
+    if row[REASON] != policy.FACTS_PENDING or row[CANCEL]:
+        return False
+    if cast(datetime, row[CREATED]) <= now - timedelta(seconds=FACTS_WAIT_SECONDS):
+        return False
+    built = connection.execute(_BUILT_SINCE, (row[ORG], row[REPO], row[NUMBER], row[HEAD], row[UPDATED])).fetchone()
+    return built is None
 
 
 def _take(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> tuple[Any, ...] | None:
@@ -389,8 +416,8 @@ def _facts_pending(assessment: Assessment, row: tuple[Any, ...], now: datetime) 
 
 def _wait_for_facts(connection: Connection, row: tuple[Any, ...], now: datetime) -> None:
     """Back to `queued` without an attempt, due again after `FACTS_RECHECK_SECONDS` (`looked_at` set that far before
-    the recheck of `_DUE`); audited `requeued` only when the request was not waiting for facts already, so a wait of
-    many passes is one audit row."""
+    the recheck of `_DUE`); audited `requeued` only when the request was not waiting for facts already. Until a build
+    of its head is kept it is only looked at, not claimed (`_still_pending`)."""
     looked = now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS)
     done = _update(
         connection,

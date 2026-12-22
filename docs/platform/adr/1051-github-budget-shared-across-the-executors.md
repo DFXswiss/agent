@@ -117,8 +117,9 @@ view, as before this decision.
 
 - **Write** - every write method, every further request of a step that wrote (ADR-798), and now every request of an
   operation type that writes (`quota.WRITE_KINDS`: comment, commit, push, create branch or pull request, update a pull
-  request or an issue, create an issue, merge, merge base, rebase, re-run): a comment's guard reads and a push's
-  pre-check reads no longer hold the write a person waits for.
+  request or an issue, create an issue, merge, merge base, rebase, re-run; and the hub's Ready and dispatch orders since
+  the addendum of 2026-12-22): a comment's guard reads and a push's pre-check reads no longer hold the write a person
+  waits for.
   A write never waits for the scheduler, and it is sent
   once even while the executor's rate gate is closed (`client.GitHubClient._gate_wait`): the gate is a daemon's last
   word, GitHub's own refusal decides.
@@ -128,6 +129,7 @@ view, as before this decision.
   window, falling with the time left to `view.WRITE_RESERVE_END_SHARE` (5 %) at the reset - for what the rate does not
   foresee, such as the operations held to a reset. 15 % is the measured write rate's size: about 600 write methods in
   the busiest hour are 9 % of 6 750, and the margin covers them twice before the measured rate itself is added.
+  When the budget cannot cover both lanes, the reads keep their share of the window (addendum of 2026-12-22).
 - **Background** waits below the read floor plus what the reads need until the reset at their rate, and never below
   `view.BACKGROUND_SHARE` (40 %, 30 % since ADR-798): it only uses what the steps a person waits for leave over.
   Its
@@ -299,6 +301,18 @@ Section 4's table and the Consequences keep the figures before this addendum; wi
 What this does not change: when the reads and writes of an hour need more than the installation's limit, reads still wait; that needs fewer requests or more capacity (follow-up 2).
 The runner's waiting sentence of a held operation and the task overview's text (`reason.github_wait.at`) now name the time of the next check ("checks again at"), since the operation may be held again then.
 The monitoring of section 5 changes meaning: a held request is held once per view now, so `held` counts one hold per recheck, and `_held_longest_seconds` is capped near `view.VALID_FOR_S`; neither shows any more how long an operation waited in all.
+
+### Addendum of 2026-12-22: the reads' share of a short window, and the hub's orders are writes
+
+Measured on 2026-12-22 for the DFX App installation's `core` budget (limit 7 850): about 1 000 writes and 400 reads counted per 10 minutes; from 13:20 to 13:30 UTC 2 704 left with about half the window to the reset, 828 reads held in those 10 minutes and one for 34 minutes; finished pull requests (agent#2034, #2035) waited for reads held in that time.
+The read floor of section 3 was the margin plus the writes' whole demand until the reset: 785 + 3 000 = 3 785, above the 2 704 left, so every read waited for writes the budget could not have covered either.
+Decision, `view.floors`: while what is left above the margin covers the projected demand of both person lanes until the reset, the floor stays as in section 3.
+When it does not, the reads may still spend their share of the window, `view.read_share`: the limit less the reserve at the window's start (15 %), split between the lanes by their measured rates, less the reads every executor counted in the window (`view.spent_in_window`).
+The read floor then holds them once that share is spent, never above the floor of section 3 and never below the margin; the margin stays the write reserve.
+The share is one of the window, not of what is left: a share of what is left would fall with every read, and the reads would drain the budget to the margin view by view.
+With the figures above the reads' share is 1 962 of the hour, and with about 1 200 of them counted, 762 more go before the floor holds them.
+The lanes of section 3 gain two types of work that write (`quota.WRITE_KINDS`): `github.ci_ready` and `github.ci_dispatch`, the hub's orders a device carries out for a finished pull request (`agent_runner.github.automerge.ready`, `dispatch`), whose reads of the head, the draft and the reviews are the pre-checks of the Ready mutation and of the start of the light checks; before, they ran as `other` in the read lane, and a held read lost the hub's order of the head.
+The fair share of section 3 and the background floor are unchanged.
 
 ## Rejected alternatives
 

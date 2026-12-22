@@ -206,7 +206,7 @@ def test_a_finished_pull_request_s_steps_go_with_a_third_of_the_budget_left_and_
     limit, now, reset = 7850, 1800.0, 3600.0
     rates = {"write": 6000.0, "read": 2500.0}
     old = view.floors(limit, reset, rates, now)
-    new = view.floors(limit, reset, rates, now, 2704)
+    new = view.floors(limit, reset, rates, now, remaining=2704, spent_reads=1200)
 
     def budget_with(floors: dict[str, int]) -> quota.Budget:
         found = quota.Budget(limit=limit, remaining=2704, reset=reset, window=reset)

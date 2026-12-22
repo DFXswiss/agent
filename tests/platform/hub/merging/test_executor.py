@@ -907,23 +907,44 @@ def test_a_request_without_fresh_facts_waits_for_them_and_merges_once_they_are_b
     """Incident of 2026-12-22: agent#2035 was finished, and the hub refused three merge requests with
     `assessment_failed`, blocker `facts` ("The hub has no fresh facts of the head."), until a person merged it by hand.
     Red on the old state: the first pass refused it. Now it waits without an attempt, is assessed again within
-    seconds, is audited `requeued` once however many passes it waits, and merges once the facts are there."""
+    seconds once the reader kept a build of its head - only looked at meanwhile, so many passes write one `claimed` and
+    one `requeued` row (Review 1 of #2043) - and merges once the facts are there."""
     engine, writer = Engine(), Writer()
     ident = queued(checkpoints, 92, engine)
     engine.refuse = (policy.FACTS_PENDING,)
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[:3] == ("queued", policy.FACTS_PENDING, 0)
     assert run(checkpoints, engine, writer) == 0  # not in the same second: no busy loop
-    checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
-    run(checkpoints, engine, writer)
+    for _ in range(3):  # no build yet: looked at, never claimed or assessed again
+        checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+        run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[:3] == ("queued", policy.FACTS_PENDING, 0)
-    engine.refuse = ()  # the reader built the facts
+    assert engine.assessed == [ident]
+    engine.refuse = ()  # the reader built the facts of the head
+    built(checkpoints, ident)
     checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident) == ("merged", None, 0, "c" * 40)
     assert writer.calls == [(ident, HEAD, "squash")]
     events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT)]
-    assert events == ["queued", "claimed", "requeued", "claimed", "claimed", "merged"]
+    assert events == ["queued", "claimed", "requeued", "claimed", "merged"]
+
+
+def built(checkpoints: Checkpoints, ident: str) -> None:
+    """A build of the request's head kept now (the reader's `hub.core_pull_facts` row of its pull request)."""
+    now = checkpoints.outbox.hub.clock()
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, facts, built_at, source_read_at)"
+        " SELECT r.id, m.number, r.org_id, m.head_sha, '{}'::jsonb, %s, %s FROM hub.merge_request m"
+        " JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo WHERE m.id = %s"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, built_at = EXCLUDED.built_at",
+        now,
+        now,
+        ident,
+    )
+    assert checkpoints.outbox.desk.rows(
+        "SELECT 1 FROM hub.core_pull_facts f JOIN hub.merge_request m ON m.number = f.number WHERE m.id = %s", ident
+    )
 
 
 def test_a_request_whose_facts_never_come_ends_after_its_wait(checkpoints: Checkpoints) -> None:
