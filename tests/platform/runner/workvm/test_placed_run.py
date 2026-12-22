@@ -319,8 +319,10 @@ def play(
     no_source: bool = False,
     params: Mapping[str, Any] | None = None,
     failing_source: bool = False,
+    lifetimes: Mapping[str, Callable[[], Any]] | None = None,
 ) -> dict[str, Any]:
-    """Run the scene's `test.run` once from `A`: placed through `hub`, or on `A` as built when `hub` is None."""
+    """Run the scene's `test.run` once from `A`: placed through `hub`, or on `A` as built when `hub` is None;
+    `lifetimes`: the hub's run VM lifetime (ADR-1849) per device, else none."""
 
     async def main() -> dict[str, Any]:
         pools = []
@@ -335,6 +337,8 @@ def play(
                 )
             device.vms = WorkVms(device.world.deps(db))
             device.vms.deps.default_cpus = lambda: 1  # the hub's default size in the device state (KONZEPT E-84)
+            if lifetimes is not None and device.id in lifetimes:
+                device.vms.deps.run_lifetime = lifetimes[device.id]
         try:
             keys = {device_id: device.keys() for device_id, device in devices.items()}
             if no_source:
@@ -451,6 +455,37 @@ def test_two_devices_one_device_and_the_built_path_give_the_same_run(scene: dict
     run_events = [body["state"] for _i, kind, body in scene[DEVICE_A].world.events if kind == "test.run"]
     assert run_events == ["running", "passed"] * 3
     assert not [kind for _i, kind, _b in scene[DEVICE_B].world.events if kind == "test.run"]
+
+
+def test_the_target_applies_the_hub_s_lifetime_to_the_placed_run_s_vm(scene: dict[str, Device]) -> None:
+    """ADR-1849 for a placed run: the target holds its VM, so the target reads the hub's lifetime and bounds it; the
+    result the session's device records names that lifetime, as a run on the session's own device does."""
+    from agent_runner.workvm.lifetime import Policy  # noqa: PLC0415
+
+    policy = Policy(limit=5400, finalize=60, teardown=60)
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    result = play(scene, hub, lifetimes={DEVICE_B: lambda: policy})
+    assert result["state"] == "passed"
+    ((stored,),) = rows(scene[DEVICE_A], "SELECT result FROM runner.test_run")
+    assert stored["lifetime"]["limit_seconds"] == 5400
+    assert (stored["lifetime"]["reached"], stored["lifetime"]["cleanup"]) == (False, "deleted")
+
+
+def test_a_target_that_cannot_apply_the_hub_s_lifetime_refuses_and_the_run_goes_elsewhere(
+    scene: dict[str, Device],
+) -> None:
+    """A malformed lifetime on `B` refuses the attempt visibly (`decision_missing`) before any VM; the hub places the
+    run on `A`, and it passes there."""
+    from agent_runner.workvm import lifetime  # noqa: PLC0415
+
+    def malformed() -> Any:
+        raise lifetime.PolicyMissing("no object")
+
+    hub = FakeHub(choose=lambda refused: DEVICE_A if DEVICE_B in refused else DEVICE_B)
+    result = play(scene, hub, lifetimes={DEVICE_B: malformed})
+    assert result["state"] == "passed"
+    assert [attempt["state"] for attempt in hub.attempts.values()] == ["refused", "ended"]
+    assert scene[DEVICE_B].world.started == []
 
 
 def test_a_refusing_target_hands_the_run_to_the_next_device(scene: dict[str, Device]) -> None:

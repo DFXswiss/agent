@@ -54,10 +54,12 @@ class Hub:
     def __init__(self, answers: list[Any]) -> None:
         self.answers = list(answers)
         self.events: list[str] = []
+        self.bodies: list[Mapping[str, Any]] = []
 
     async def post(self, path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
         assert path == target.REPORT
         self.events.append(str(body["event"]))
+        self.bodies.append(dict(body))
         answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
         if isinstance(answer, Exception):
             raise answer
@@ -67,9 +69,11 @@ class Hub:
 class Runs:
     """The parts of `TestRuns` a target uses before and after the job: its work VMs, its store, its scratch."""
 
-    def __init__(self, scratch: Path, *, refuse: Exception | None = None) -> None:
+    def __init__(self, scratch: Path, *, refuse: Exception | None = None, policy: Any = None) -> None:
         self.refuse = refuse
+        self.policy = policy
         self.deleted: list[str] = []
+        self.clock = lambda: 0.0
 
         async def obtain(holder: Any, **_kwargs: Any) -> Any:
             if self.refuse is not None:
@@ -79,7 +83,19 @@ class Runs:
         async def delete(vm: Any, *, reason: str) -> None:
             self.deleted.append(reason)
 
-        self.workvms = SimpleNamespace(obtain=obtain, delete=delete, deps=SimpleNamespace(scratch=scratch))
+        def run_lifetime() -> Any:
+            """The hub's lifetime of a run VM (ADR-1849): none, or `PolicyMissing` raised as the manager does."""
+            if isinstance(self.policy, Exception):
+                raise self.policy
+            return self.policy
+
+        self.workvms = SimpleNamespace(
+            obtain=obtain,
+            delete=delete,
+            deps=SimpleNamespace(scratch=scratch),
+            run_lifetime=run_lifetime,
+            allocated_at=lambda _vm_id: None,
+        )
         self.store = SimpleNamespace(now=lambda: NOW, db=Db())
 
 
@@ -495,6 +511,30 @@ def test_an_end_the_hub_did_not_confirm_is_reported_again_before_each_offer(tmp_
     asyncio.run(made._offer(PLACEMENT, b"sealed", "sig", outcome="passed", answer={"state": "unknown"}))
     assert hub.events == ["ended", "ended"]
     assert made.kept == set()
+
+
+def test_a_lifetime_policy_the_runner_cannot_apply_refuses_the_attempt_before_any_vm(tmp_path: Path) -> None:
+    """ADR-1849 on the target, which holds a placed run's VM: a malformed lifetime of the hub refuses the attempt
+    visibly (`decision_missing`), never runs it with a bound of the device's own or without one, and obtains no VM;
+    the hub gives the run to another device."""
+    from agent_runner.workvm import lifetime  # noqa: PLC0415
+
+    hub = Hub([{"state": "refused"}])
+    obtained: list[str] = []
+    runs = Runs(tmp_path, policy=lifetime.PolicyMissing("no object"))
+    real = runs.workvms.obtain
+
+    async def obtain(holder: Any, **kwargs: Any) -> Any:
+        obtained.append("vm")
+        return await real(holder, **kwargs)
+
+    runs.workvms.obtain = obtain
+    made, logs = make(tmp_path, hub, runs=runs)
+    carry(made)
+    assert hub.events == ["refused"]
+    assert hub.bodies[-1]["reason"] == "decision_missing"
+    assert obtained == []
+    assert any("cause=decision_missing" in line for line in logs)
 
 
 def test_the_lease_is_reported_while_the_vm_starts_and_stops_with_a_refusal(tmp_path: Path) -> None:
