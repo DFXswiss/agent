@@ -106,23 +106,6 @@ def test_restore_into_a_database_that_is_not_empty_is_refused(exported: list[byt
     assert run(target, exported) == "failed not_empty"
 
 
-def test_the_seeded_relay_position_counts_as_empty_and_a_moved_one_does_not(
-    exported: list[bytes], target: HubDatabase
-) -> None:
-    """Migration 20261221213000_github_delivery_raw seeds the GitHub delivery relay's position at 0 (an excluded
-    table, `EXCLUDED_SEEDED`): a freshly migrated target holds it and is still empty; a moved position is not."""
-    seeded = [("(1,0,)",)]
-    assert table_rows(target, "github_delivery_relay") == seeded
-    with target.admin() as admin:
-        admin.execute("UPDATE hub.github_delivery_relay SET seq = 1, relayed_at = now()")
-    assert run(target, exported) == "failed not_empty"
-    assert empty(target)
-    with target.admin() as admin:
-        admin.execute("UPDATE hub.github_delivery_relay SET seq = 0, relayed_at = NULL")
-    assert run(target, exported).startswith("restored ")
-    assert table_rows(target, "github_delivery_relay") == seeded
-
-
 def test_restore_into_an_unmigrated_or_differently_migrated_database_is_refused(
     exported: list[bytes], target: HubDatabase
 ) -> None:
