@@ -40,7 +40,7 @@ Requests the devices counted in the hour 11:00 to 12:00 UTC (`hub.github_budget_
 - The hours 07:00 to 13:00 UTC look alike: 5 800 to 8 400 counted `core` requests of the installation, lowest remaining 361 to 1 579.
 - These figures hold only what the central executors and the CI controller report.
 - The hub counts none of its own requests: `store.record` of `agent_hub.github_budgets` is called only by the device route, so the reader, the merge facts, the release facts and the merge executor are in no figure ([hub.md](github-request-inventory/hub.md), first finding).
-  Amended on 2026-12-22: package S0 (#2065) counts every request of the hub in memory, per exit, caller, endpoint, outcome (`counted`, `not_modified`, `no_answer`) and status (`agent_hub_github_requests_total`, `agent_hub.github_calls`); the figures of this section come from production once it is released (section 11).
+  Amended on 2026-12-22: package S0 (#2065) counts every request of the hub in memory, per exit, caller, resource (`core`, `graphql`, `app`), endpoint, outcome (`counted`, `not_modified`, `no_answer`) and status (`agent_hub_github_requests_total`, `agent_hub.github_calls`); the figures of this section come from production once it is released (section 11).
 - The session operations of the measured hour in the platform's main workgroup were 614 succeeded GitHub operations.
 - By type: `get_pull_request` 158, `bundle` 71, `commit` 64, `checkout` 63, `push` 60, `update_pull_request` 37, `get_checks` 29, `comment` 28, `get_job_logs` 21, `list_pull_requests` 16, `merge_base` 16, `get_issue` 15, `create_pull_request` 14, `create_branch` 10, others 12.
 
@@ -72,7 +72,8 @@ Every request to GitHub leaves through one of these functions, and each part lis
 - The modules that mention GitHub and send nothing are named in each part, so a reviewer can tell a missing row from a module without a request.
 - Three clients send requests that no counter sees: the hub's (all of them), the CI controller's per kind, and the central builds'.
   Amended on 2026-12-22: S0 (#2065) counts all three.
-  The hub's clients of E1 to E5 of [hub.md](github-request-inventory/hub.md) are built on a counted transport, so a request counts where it leaves, answered or not; E6 has no client of its own and counts under the client its call is built on; E7 to E9 run outside the hub and spend no budget of the platform (section 6.1), so they are not counted.
+  The hub's clients of E1 to E5 of [hub.md](github-request-inventory/hub.md) are counted on their own `send` (`github_calls.counted`), so a request counts where it leaves, answered or not, and httpx routes it as before; E6 has no client of its own and counts under the client its call is built on;
+  E7 to E9 run outside the hub and spend no budget of the platform (section 6.1), so they are not counted.
   The CI controller's clients count into one meter of the controller (`agent_ci_github_requests_total`), where before each client counted into a meter of its own that nobody read; the central builds count into the daemon's meter as the type of work `central_build`.
   The Git fetch of an external build rule's source remotes (`central/external.py` `Git.run`, anonymous) is no request of GitHub's API and stays uncounted.
   `tests/platform/hub/test_github_calls_exits.py` fails on an `httpx` client of the hub that is not counted and on a file of E1 to E5 that differs from the table of [hub.md](github-request-inventory/hub.md); `tests/platform/runner/github/test_adr2032_counts.py` fails on a `GitHubClient` of the runner without a read meter.
@@ -567,8 +568,11 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 ### S0: measure the baseline per call site
 
 - Changes: the hub counts its own requests per exit function, endpoint class and outcome, on the instrument of #1914; the CI controller and the central builds report per kind; the bytes of the stored deliveries per day and their alarm (W4).
+  Amended on 2026-12-22: S0 did not build on #1914's instrument, which is not merged: it built a counter per call site in the hub process (`agent_hub.github_calls`, `agent_hub_github_requests_total`) beside the runner's `agent_runner_github_requests_total`, and gave the CI controller and the central builds a meter a textfile shows;
+  #1914 measures each credential's use per hour against its limit and the executors' breakdown, stored on the hub, and composes with S0 without a common line: S0 answers which call site of the hub spends, #1914 how much of which credential is spent.
 - Tests: every exit function of section 1 is counted, checked by a test that fails on an exit without a count.
 - Measurement after the release: the figures F1 to F6 of section 11 replace the derived figures of section 6.
+  Amended on 2026-12-22: not all of them - F4 measures the reader's GraphQL requests, while their points stay the estimate of section 6 until S7 asks `rateLimit { cost }`, and F5 measures the merge facts' REST requests, not the number of builds; the other figures replace their derived values once released (section 11).
 - Removes: nothing.
 - Switch: none; a measurement is no capability.
 - Built on 2026-12-22 by #2065, on develop's own instruments, because #1914 is not merged: the hub's counter is a Prometheus counter of the hub process beside `agent_runner_github_requests_total` (no table, no statement), and the bytes of the stored deliveries per event are counted in memory after the webhook route's commit, with the alarm `agent-hub-github-deliveries-fill-disk`.
@@ -809,16 +813,20 @@ Amended on 2026-12-22: the queries that yield each figure once S0 (#2065) is rel
 
 - F1 and F3: the queries above; they need no change of S0.
 - F2: `sum by (type, endpoint, outcome) (increase(agent_ci_github_requests_total[1h]))` of the CI controller's textfile; it needs the update of the CI controller on its device.
-- F4: `sum by (caller, status) (increase(agent_hub_github_requests_total{endpoint="POST /graphql", outcome="counted"}[1h]))` - the hub's GraphQL requests per job, which is all S0 measures: a query's points are named only in its body when it asks `rateLimit { cost }`, which the reader's queries do not, so the points stay the estimate of section 6 until S7 changes those queries.
-- F5: `sum by (exit, caller, endpoint) (increase(agent_hub_github_requests_total{endpoint!="POST /graphql", outcome="counted"}[1h]))` - the hub's REST requests per job and endpoint; the merge facts are built in the pass of `job pulls.read` (`hubfacts.build_due`), so its REST reads are F5's requests, not a count of builds.
+- F4: `sum by (caller, status) (increase(agent_hub_github_requests_total{resource="graphql", outcome="counted"}[1h]))` - the hub's GraphQL requests per job, which is all S0 measures: a query's points are named only in its body when it asks `rateLimit { cost }`, which the reader's queries do not, so the points stay the estimate of section 6 until S7 changes those queries.
+- F5: `sum by (exit, caller, endpoint) (increase(agent_hub_github_requests_total{resource="core", outcome="counted"}[1h]))` - the hub's REST requests with an installation token per job and endpoint (the App's own limit is `resource="app"`: the token exchanges, `GET /app...`, `GET /repos/{r}/installation`);
+  the merge facts are built in the pass of `job pulls.read` (`hubfacts.build_due`), so its REST reads are F5's requests, not a count of builds.
 - F6: the query above.
 - F7: `sum by (event) (increase(agent_hub_github_delivery_bytes_total[1d]))` (the bodies' bytes as GitHub sent them, in the hub process since its start; the query above reads the same from the table).
 - F11: `sum by (hooked) (increase(agent_runner_github_owner_requests_total{type="keeper"}[1h]))`, `hooked` `yes` or `no` by whether the hub's feed names the owner's webhooks live; it needs the runner's update on the central executors.
 - The central builds: `sum by (endpoint, outcome) (increase(agent_runner_github_requests_total{type="central_build"}[1h]))`, after the runner's update.
+- F8, F9 and F10: unchanged; S0 adds nothing to them, their queries above stand.
 
 ## 12. Parallel work this plan builds on
 
 - #1914 (use per credential, breakdown by endpoint and caller): the instrument of S0; no second counter is built.
+  Amended on 2026-12-22: S0 did not build on #1914's instrument, which is not merged: it built a counter per call site in the hub process (`agent_hub.github_calls`, `agent_hub_github_requests_total`) beside the runner's `agent_runner_github_requests_total`, and gave the CI controller and the central builds a meter a textfile shows;
+  #1914 measures each credential's use per hour against its limit and the executors' breakdown, stored on the hub, and composes with S0 without a common line: S0 answers which call site of the hub spends, #1914 how much of which credential is spent.
 - #1968 (P3), #1965 (P9a), #1970 (P9b): they move the watch, the keeper and the moved-target check to the hub's state; S11 removes what they leave, and S5 tells them from the commit lists of `push` when a head contains its base's tip, so the compare is asked only where the lists cannot prove it.
 - #1948 (a brief pull request read from the hub): the precedent S9 widens.
 - #1939 (Ready on the hub), #1950 (the hub posts review comments): writes whose own deliveries are their confirmation.
