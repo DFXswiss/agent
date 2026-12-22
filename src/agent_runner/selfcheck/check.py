@@ -11,8 +11,10 @@ never depends on a free thread of a pool: start a thread and wait for it (`start
 (`open_pipe`) and start `/usr/bin/true` (`start_process`). A refusal of the system is named by `refused`: `threads`
 (`RuntimeError: can't start new thread`, `threads.exhausted`), `open_files` (`EMFILE`, the process's own limit;
 `files.exhausted`), `open_files_in_system` (`ENFILE`, the system's file table) or `processes` (`EAGAIN`: the
-processes of the runner's account or of the system). Any other failure of a probe is no verdict on the process: it ends
-the round (the supervisor logs it and restarts the task) and never restarts the daemon. CPython raises the same text
+processes of the runner's account or of the system; or `spawner.SpawnRefused` `process_limit`: the device's bound of
+the runner's running helpers is full, which `spawner.run` on the loop's thread answers at once). Any other failure of
+a probe is no verdict on the process: it ends the round (the supervisor logs it and restarts the task) and never
+restarts the daemon. CPython raises the same text
 whatever made `pthread_create` fail: the process's own limit (`kern.num_taskthreads` on macOS), the system's
 (`kern.num_threads`) or memory for a stack. So a `threads` refusal stays `threads` only while the process itself holds
 at least `OWN_SHARE` of its own limit (`threads.count()`, as the system counts them; the limit read once with
@@ -152,6 +154,8 @@ def refused(exc: BaseException) -> str | None:
             return None
         if isinstance(seen, OSError) and seen.errno == errno.EAGAIN:
             return "processes"
+        if isinstance(seen, spawner.SpawnRefused) and seen.name == spawner.REFUSED_LIMIT:
+            return "processes"  # the device's process bound (VM-58) is full: an alarm, never a restart
         seen = seen.__cause__ or seen.__context__
     return None
 

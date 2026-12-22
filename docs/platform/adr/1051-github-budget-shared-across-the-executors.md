@@ -117,8 +117,9 @@ view, as before this decision.
 
 - **Write** - every write method, every further request of a step that wrote (ADR-798), and now every request of an
   operation type that writes (`quota.WRITE_KINDS`: comment, commit, push, create branch or pull request, update a pull
-  request or an issue, create an issue, merge, merge base, rebase, re-run): a comment's guard reads and a push's
-  pre-check reads no longer hold the write a person waits for.
+  request or an issue, create an issue, merge, merge base, rebase, re-run; and the hub's Ready and dispatch orders since
+  the addendum of 2026-12-22): a comment's guard reads and a push's pre-check reads no longer hold the write a person
+  waits for.
   A write never waits for the scheduler, and it is sent
   once even while the executor's rate gate is closed (`client.GitHubClient._gate_wait`): the gate is a daemon's last
   word, GitHub's own refusal decides.
@@ -301,6 +302,17 @@ What this does not change: when the reads and writes of an hour need more than t
 The runner's waiting sentence of a held operation and the task overview's text (`reason.github_wait.at`) now name the time of the next check ("checks again at"), since the operation may be held again then.
 The monitoring of section 5 changes meaning: a held request is held once per view now, so `held` counts one hold per recheck, and `_held_longest_seconds` is capped near `view.VALID_FOR_S`; neither shows any more how long an operation waited in all.
 
+### Addendum of 2026-12-22: the hub's orders for a finished pull request are writes
+
+Measured on 2026-12-22 for the DFX App installation's `core` budget (limit 7 850): about 1 000 writes and 400 reads counted per 10 minutes; from 13:20 to 13:30 UTC 2 704 left with about half the window to the reset, 828 reads held in those 10 minutes and one for 34 minutes; finished pull requests (agent#2034, #2035) waited for reads held in that time.
+The read floor of section 3 was the margin plus the writes' whole demand until the reset: 785 + 3 000 = 3 785, above the 2 704 left.
+The floor stays: a rule that let the reads use part of the writes' projected demand (their share of the window by the lanes' rates) was tried, and the replay of section 4 run with it made writes meet GitHub's 0 in cases where the writes alone fit the budget (for example 1 643 s of write waits and 836 refusals at three times #1052's cut, none before), against the guarantee of section 3.
+Reads wait while an hour needs more than the limit; that needs fewer requests (follow-up 2), not a lower floor.
+What this addendum changes is the lane of what a finished pull request needs from a device, so that a held read no longer stops it.
+The lanes of section 3 gain two types of work that write (`quota.WRITE_KINDS`): `github.ci_ready` and `github.ci_dispatch`, the hub's orders a device carries out for a finished pull request (`agent_runner.github.automerge.ready`, `dispatch`).
+Their reads of the head, the draft and the reviews are the pre-checks of the Ready mutation and of the start of the light checks; before, they ran as `other` in the read lane, and a held read lost the hub's order of the head.
+The fair share of section 3 and the background floor are unchanged.
+
 ### Addendum of 2026-12-22: the floors follow what the lanes really need, and the newest word's window sets them
 
 Observed on 2026-12-22 on the DFX App installation 189561978 (`core`, limit 7 850 per hour), read from `hub.github_budget_count` and `hub.github_budget_word` by the owner's orchestrator: in twenty minutes this budget alone held 3 521 reads and 880 background requests, the longest read for 1 159 s, and writes never; every account budget was 70 to 99 % free.
@@ -320,6 +332,9 @@ So whether the reads at 2 400-3 300 remaining were held by the read floor or by 
 The listed rows alone give a read floor of 3 061 at 14:10, below the 3 299 left.
 The writes' recent rate is a rate of the lane, not of its parts: an operation type that writes counts every request in the write lane (section 3), so a write type's reads also reserve; which requests make up the 250-680 writes per five minutes needs the per-endpoint breakdown of #1914.
 Tests: `tests/platform/hub/test_github_budgets_view.py` (three tests with the day's figures, red on the state before).
+This is not the rule the addendum before rejects: the reads get no share of the writes' projected demand; the writes' demand is taken at their recent pace when that is lower than the hour's, so writes that go on keep their whole reserve.
+The replay of section 4 (`tests/platform/runner/github/test_adr1051_replay.py`) passes unchanged with it: no write waits and GitHub never reaches 0 at any cost and load it runs where the writes alone fit the budget.
+The background floor changes here (paced), which the addendum before leaves unchanged.
 
 ## Rejected alternatives
 

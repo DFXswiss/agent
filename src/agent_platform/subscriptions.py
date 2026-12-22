@@ -867,7 +867,7 @@ def _run_login(
         taken = None
         if screen and found["step"] in ("needs_human", "verify") and needs_screen(account, prepared):
             # the person takes the check over by VNC; then the login goes on by itself (ADR-106)
-            taken = vnc.take_over(account, "login", prepared["id"], prepared["device"], prepared["keys"])
+            taken = vnc.take_over(account, "login", prepared["id"], prepared["device"], prepared["keys"], org=org)
             found = wait(account, prepared, args.wait, STEPS - {"verify"})
         if found["step"] == "authorize":
             show_in_browser(context.environ, found["url"], "authorize the Claude login at")
@@ -1052,8 +1052,9 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     point = None if args.click is None else _point(args.click)
     if point is not None and account.actor != account.user_id:
         raise PlatformError("invalid_argument", reason="human_only")
-    org = None if getattr(args, "org", None) is None else uuid_argument(args.org)
-    prepared = resume(account, args.request, ("claude.login",), org=org)
+    given = None if getattr(args, "org", None) is None else uuid_argument(args.org)
+    prepared = resume(account, args.request, ("claude.login",), org=given)
+    org = prepared["org"]  # also without `--org`: the hub's view names the organization of its login (`resume`)
     view = read(account, prepared)
     before = _newest_frame(view)
     if point is not None or args.relay:

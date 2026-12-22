@@ -26,6 +26,9 @@ from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import TEST_HUB_SEED, HubDatabase, hub_environ
 
 HUB_VARIABLES = ("AGENT_HUB_",)
+NOT_PRODUCTION = "agent-hub: dfx_app.disabled reason=not_production ignored=none\n"
+"""The start line of every hub outside production (ADR-1759 section 0, `agent_hub.dfx_app.boundary.start_line`): the
+test hub's origin is no production origin, and it sets none of the real DFX access settings."""
 
 
 def free_port(offset: int) -> int:
@@ -107,7 +110,9 @@ def test_a_retired_fixed_limit_is_named_once_and_the_hub_starts(
 
     clean_environ.setattr(cli, "serve", serve)
     assert cli.main(["serve"]) == 0
-    assert capsys.readouterr().err == "agent-hub: config.ignored name=AGENT_HUB_VMS_PER_WG reason=fixed_limit_removed\n"
+    assert capsys.readouterr().err == (
+        "agent-hub: config.ignored name=AGENT_HUB_VMS_PER_WG reason=fixed_limit_removed\n" + NOT_PRODUCTION
+    )
     assert started[0].retired == ("AGENT_HUB_VMS_PER_WG",)
 
 
@@ -124,7 +129,9 @@ def test_the_removed_switch_of_the_moves_is_named_once_and_the_hub_starts(
 
     clean_environ.setattr(cli, "serve", serve)
     assert cli.main(["serve"]) == 0
-    assert capsys.readouterr().err == "agent-hub: config.ignored name=AGENT_HUB_CAPACITY_MOVE reason=switch_removed\n"
+    assert capsys.readouterr().err == (
+        "agent-hub: config.ignored name=AGENT_HUB_CAPACITY_MOVE reason=switch_removed\n" + NOT_PRODUCTION
+    )
     assert started[0].retired == ("AGENT_HUB_CAPACITY_MOVE",)
 
 
