@@ -58,10 +58,12 @@ step names its own reason again once the turn ended. A new job or step clears it
 
 **A pull request the hub does not coordinate** (Review 2 of #2041 at a4736c1: with the chosen default every new task
 gets the mode, also one whose pull request is in a repository the hub does not coordinate, where the machine stayed in
-`start` and the session waited for a job that never came): the hub's sweep finds such an open pull request of the task
-and gives it exactly one job `hand_back` (`hand_back`), with the reason `not_coordinated`; the step `handed_back` keeps
-it, so a repeat gives no second job. The job tells the session that it runs the process of that pull request itself,
-as without the mode; the task's other pull requests stay with the hub. It holds whoever chose the mode.
+`start` and the session waited for a job that never came): the hub writes no link of a task to a pull request in such a
+repository, but it keeps the device's involvement row of the task that opened or took over the pull request, under the
+pull request's opaque key. The sweep finds such a row whose pull request has no link (`store.uncoordinated`) and gives
+it exactly one job `hand_back` (`hand_back`), with the reason `not_coordinated`; the step `handed_back` keeps it, so a
+repeat gives no second job. The job tells the session that it runs the process of that pull request itself, as without
+the mode; the task's other pull requests stay with the hub. It holds whoever chose the mode.
 
 A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
 new head comes within `FIX_WAIT` asks the person too. Every number is a constant of version 1 (ADR-1417 section 4).
@@ -744,14 +746,15 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
     return _head(facts, state, now, make_id)
 
 
-def hand_back(state: State, repo: str, number: int, head: str, *, now: datetime, make_id: MakeId) -> State:
-    """The state of a pull request of the task in a repository the hub does not coordinate (module docstring, "A pull
-    request the hub does not coordinate"): one job `hand_back` once, then `handed_back` stays with that job - a repeat
-    gives no second job. `head` is the head the hub holds of it, empty when it holds none."""
-    if state.step == HANDED and (state.repo, state.number) == (repo, number):
+def hand_back(state: State, *, now: datetime, make_id: MakeId) -> State:
+    """The state of a pull request the task opened in a repository the hub does not coordinate (module docstring, "A
+    pull request the hub does not coordinate"): one job `hand_back` once, then `handed_back` stays with that job - a
+    repeat gives no second job. The hub knows that pull request only by its opaque link (its key in `others`), so the
+    state names no repository, number or head."""
+    if state.step == HANDED:
         return state
-    order = Order(id=make_id(), kind=HAND_BACK, head=head, at=now, reason=NOT_COORDINATED)
-    return State(step=HANDED, repo=repo, number=number, head=head, since=now, order=order, wait_reason=NOT_COORDINATED)
+    order = Order(id=make_id(), kind=HAND_BACK, head="", at=now, reason=NOT_COORDINATED)
+    return State(step=HANDED, since=now, order=order, wait_reason=NOT_COORDINATED)
 
 
 def _unconfirmed(facts: Facts, state: State, now: datetime) -> State:

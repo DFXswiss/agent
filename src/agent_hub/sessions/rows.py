@@ -33,8 +33,8 @@ ADR-097 section 1). The ticket fields of ADR-107 (E-41): `status` (`todo`, `inPr
 null without one); a captured task has no session, so its `main_session_id` is null. `handling` is how the task is
 handled (`todo`, `session`, `orchestrator`; ADR-1012 section 1), always sent. `modes` lists the working modes
 that are on for a task (`task_mode`, by name; ADR-098 section 3) and is left out while none is on.
-The mode `coordinator` names the pull requests whose process the hub handed back to the session (`handed_back`,
-`{repo, number}` each, `HANDED_BACK_SQL`; left out while there is none).
+The mode `coordinator` names how many pull requests the hub handed back to the session (`handed_back`,
+`HANDED_BACK_SQL`; left out while there is none).
 A closed task names who booked it as completed (`completed_by`: `user`, `system` or `agent`, HOT-53),
 absent while it is open and for a task closed before the hub recorded it. `no_pr_at` is the "no PR" mark of a task
 that changed a repository without a pull request (contracts/changes/DRAFT-PR.md): the earliest first change its
@@ -166,18 +166,18 @@ is closed (closing the task ends the monitor, ADR-940 sections 1 and 6); NULL fo
 rule of `agent_hub.monitor.store.active` in SQL, and the one derivation of the task row (`MONITOR_STATE_SQL`) and of
 the list `GET /v1/monitors` (`agent_hub.monitor.routes.listed`)."""
 MONITOR_STATE_SQL = f"SELECT {MONITOR_STATE} FROM (SELECT t.id AS id) x {monitor_joins('x.id')}"
+"""SQL over a task `t`: `MONITOR_STATE` in the row's own statement (one LEFT JOIN on `hub.monitor` and the mode, never a
+read per row)."""
 HANDED_BACK_SQL = (
-    "coalesce((SELECT jsonb_build_object('handed_back', jsonb_agg(jsonb_build_object('repo', o.value ->> 'repo',"
-    " 'number', (o.value ->> 'number')::int) ORDER BY o.key)) FROM jsonb_each(CASE WHEN m.mode = 'coordinator'"
+    "coalesce((SELECT jsonb_build_object('handed_back', count(*)) FROM jsonb_each(CASE WHEN m.mode = 'coordinator'"
     " AND jsonb_typeof(m.driver_state -> 'others') = 'object' THEN m.driver_state -> 'others'"
     " ELSE jsonb_build_object() END) o WHERE o.value ->> 'step' = 'handed_back' HAVING count(*) > 0),"
     " jsonb_build_object())"
 )
-"""The pull requests of the mode `coordinator` whose process the hub handed back to the session
-(`agent_hub.coordinator.machine.hand_back`, kept in the driver state's `others` in the step `handed_back`), as the
-field `handed_back` of the mode's entry of `modes`; an empty object for every other mode and while there is none."""
-"""SQL over a task `t`: `MONITOR_STATE` in the row's own statement (one LEFT JOIN on `hub.monitor` and the mode, never a
-read per row)."""
+"""The number of pull requests of the mode `coordinator` whose process the hub handed back to the session
+(`agent_hub.coordinator.machine.hand_back`, kept in the driver state's `others` in the step `handed_back`; the hub knows
+them only by their opaque links), as the field `handed_back` of the mode's entry of `modes`; an empty object for every
+other mode and while there is none."""
 _PR_LINKS_PER_ROW = (
     "NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS DISTINCT FROM 'closed')",
     "(SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id)",

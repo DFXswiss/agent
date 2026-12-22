@@ -350,27 +350,23 @@ describe('the working modes of a task', () => {
     return { t, row };
   }
 
-  it('shows each pull request the hub handed back as a line of its own (ADR-1417)', async () => {
-    const handed = [
-      { repo: 'invented-org/elsewhere', number: 12 },
-      { repo: 'invented-org/other', number: 3 },
-      { repo: '', number: 4 }, // malformed: left out
-    ];
-    await page([mode('coordinator', { handed_back: handed }), mode('a38')]);
-    await waitFor(() => expect(screen.getAllByTestId('task.modes.handed-back')).toHaveLength(2));
-    const lines = screen.getAllByTestId('task.modes.handed-back');
-    expect(lines.map((node) => node.getAttribute('data-pull'))).toEqual([
-      'invented-org/elsewhere#12',
-      'invented-org/other#3',
-    ]);
-    expect(lines[0]).toHaveTextContent(
-      'Coordinator: invented-org/elsewhere#12 is in a repository the hub does not coordinate – handed back, the agent' +
-        ' runs its process itself.',
+  const WITH_COORDINATOR = { modes: [entry('coordinator', 'Coordinator', 'Koordinator'), ...CATALOGUE.modes] };
+
+  it('shows how many pull requests the hub handed back, under the mode title of the catalogue (ADR-1417)', async () => {
+    await page([mode('coordinator', { handed_back: 2 }), mode('a38')], { catalogue: WITH_COORDINATOR, locale: 'de' });
+    await waitFor(() => expect(screen.getByTestId('task.modes.handed-back')).toHaveTextContent(/^Koordinator: /));
+    const line = screen.getByTestId('task.modes.handed-back');
+    expect(line.getAttribute('data-count')).toBe('2');
+    expect(line).toHaveTextContent(
+      'Koordinator: Pull Requests dieser Aufgabe in einem Repository, das der Hub nicht koordiniert: 2 – zurückgegeben,' +
+        ' der Agent führt ihren Ablauf selbst.',
     );
   });
 
-  it('shows no handed-back line while the hub handed nothing back', async () => {
-    await page([mode('coordinator')]);
+  it.each([undefined, 0, -1, 'two'])('shows no handed-back line for %s', async (handed) => {
+    await page([mode('coordinator', handed === undefined ? {} : { handed_back: handed })], {
+      catalogue: WITH_COORDINATOR,
+    });
     await waitFor(() => expect(screen.getAllByTestId('task.modes.title')).toHaveLength(1));
     expect(screen.queryByTestId('task.modes.handed-back')).toBeNull();
   });

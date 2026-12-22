@@ -5447,28 +5447,10 @@
           "$ref": "#/$defs/time"
         },
         "handed_back": {
-          "type": "array",
-          "description": "ADR-1417 addendum The chosen default: only on the mode coordinator, and only while there is one - the pull requests of the task in a repository the hub does not coordinate, whose process the hub handed back to the session with the job hand_back",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "properties": {
-              "repo": {
-                "type": "string",
-                "minLength": 3,
-                "maxLength": 200
-              },
-              "number": {
-                "type": "integer",
-                "minimum": 1
-              }
-            },
-            "required": [
-              "repo",
-              "number"
-            ],
-            "additionalProperties": false
-          }
+          "type": "integer",
+          "description": "ADR-1417 addendum The chosen default: only on the mode coordinator, and only while there is one - how many pull requests the task opened or took over in a repository the hub does not coordinate, whose process the hub handed back to the session with the job hand_back (the hub knows them only by their opaque links)",
+          "minimum": 1,
+          "maximum": 1000000
         }
       },
       "required": [

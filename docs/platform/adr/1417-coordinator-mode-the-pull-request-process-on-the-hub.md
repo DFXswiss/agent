@@ -353,16 +353,22 @@ No mode is on by itself still (ADR-098 section 2): the default is a choice the c
 - The hub switches the mode on at the task's creation as that person's choice (ways `web` and `tool`, ADR-098 section 3), audited `task.mode_on` as before.
 - Every other way to create a task is unchanged and chooses no mode: `task capture`, a task a sentence of an instruction creates, a task the hub creates.
 - A task that already exists keeps its modes; the switch changes nothing for a running task.
-- A pull request of the task in a listed repository the hub does not coordinate (`coordinated` false, auto-merge's `not_core`) goes back to the session, whoever chose the mode (Review 2 of #2041 at a4736c1, the owner's choice of 2026-12-22).
-  Before, the machine stayed in `start` for it and wrote one audit row, while the session's brief told it to end its turn and wait for jobs: a silent stall.
-  Now the hub gives that pull request exactly one job `hand_back` (`agent_hub.coordinator.machine.hand_back`), with the reason `not_coordinated`, and keeps it in the step `handed_back`, so a repeat gives no second job.
-  The job names the reason and tells the session to run the process of that pull request itself, as without the mode: the repository's own rules, Review 1, the light checks, Review 2 and Ready.
-  The task's other pull requests stay with the hub, and the job waits behind another job of the task under the one-job rule.
-  The task page shows each handed-back pull request as a line of its own (`handed_back` of the mode's entry of the task row, `web/src/ui/screens/task/TaskModes.tsx`), so nothing waits unseen.
+- A pull request the task opened or took over that the hub does not coordinate goes back to the session, whoever chose the mode (Review 2 of #2041 at a4736c1, the owner's choice of 2026-12-22).
+  Before, the machine stayed in `start` with the reason `not_tied` for it, while the session's brief told it to end its turn and wait for jobs: a silent stall.
+  The hub writes no link of a task to a pull request in a repository it does not coordinate (`agent_hub.pulls.tasks.link_operation`, ADR-1137 section 6), and this addendum writes none either.
+  What the hub keeps is the device's involvement row of the task with the role `created` or `adopted` (`hub.pr_involvement`, ADR-650), under the pull request's opaque key.
+  An involvement row whose pull request has no link and whose link has no outcome is the case (`agent_hub.coordinator.store.uncoordinated`).
+  It covers a repository with `coordinated` false, an unlisted one, and one of another organization alike: the hub drives none of them.
+  The hub gives that pull request exactly one job `hand_back` (`agent_hub.coordinator.machine.hand_back`), with the reason `not_coordinated`, and keeps it in the step `handed_back` under the pull request's opaque key, so a repeat gives no second job.
+  The job names the reason and tells the session to run the process itself for every pull request of the task that gets no other job of the hub, as without the mode: the repository's own rules, Review 1, the light checks, Review 2 and Ready.
+  The hub knows no repository or number of it, so the job, the audit and the task page name none.
+  The task's pull requests in coordinated repositories stay with the hub, and the job waits behind another job of the task under the one-job rule.
+  The task page shows how many pull requests the hub handed back, under the mode's title (`handed_back` of the mode's entry of the task row, `web/src/ui/screens/task/TaskModes.tsx`), so nothing waits unseen.
   The audit names the job and the reason (`task.mode_driver` with `job` `hand_back`, then `reason` `not_coordinated`).
 - The mode's other effects stay with the task while it is on: the turn rules of `agent_hub.coordinator.turns`, and the supervision and the open-pull guard of ADR-1517, which leave a task in the mode to the hub.
-  For a handed-back pull request the job is that net: the session carries its process on in its own turns, and the task page names it.
+  For a handed-back pull request the job is that net: the session carries its process on in its own turns, and the task page counts it.
 - A task that opens no pull request gets no job; the turn rules and the session's brief of the mode apply to it all the same, and its machine stays in `start` with the reason `not_tied`, audited once.
+  A pull request the session only names in its title, in a repository the hub does not coordinate, leaves no involvement row of the role `created` or `adopted` and so gets no job either; the brief tells the session to run such a pull request's process itself.
 - The owner's condition for switching it on in an environment is the evidence of one task that went from its implementation to a mergeable or merged pull request without any manual steering; switching it on is the one line of `features.json` for that environment (CONTRIBUTING.md).
 
 ## Later

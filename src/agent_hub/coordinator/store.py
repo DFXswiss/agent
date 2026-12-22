@@ -43,11 +43,12 @@
   state keeps `others` (`with_others`). A kept one that is merged or closed is decided once more - the machine's
   `closed`, audited with its number - and stays kept, so its carried runs count for its merged head (`_closed`,
   `carry.covered`).
-- Every pull request of the task in a listed repository the hub does not coordinate (`uncoordinated`, auto-merge's
-  `not_core`) gets exactly one job `hand_back` in the same pass, under the one-job rule, its state kept under `others`
-  in the step `handed_back` (machine docstring, "A pull request the hub does not coordinate"): the hub no longer waits
-  silently in `start` for it. Its rows name its `number`, and its job goes to the device of the task's newest main
-  session also when the task has no pull request the hub keeps.
+- Every pull request the task opened or took over that the hub does not coordinate (`uncoordinated`: a device's
+  involvement row without a link) gets exactly one job `hand_back` in the same pass, under the one-job rule, its state
+  kept under `others` by its opaque link (`HANDED_KEY`) in the step `handed_back` (machine docstring, "A pull request
+  the hub does not coordinate"): the hub no longer waits silently in `start` for it. Its job goes to the device of the
+  task's newest main session also when the task has no pull request the hub keeps; once its link has an outcome it drops
+  out of `others`.
 - `delivered`: the device's outcome `delivered` of a job (`agent_hub.notices.coordinator`), of any pull request of the
   task.
 - The triage of ADR-1467 (`checks_of`, `triage_of`): while the switch `coordinator_check_triage` is on
@@ -122,25 +123,29 @@ _OPEN = _PULLS.format(open=" AND p.state = 'open'")
 OTHERS = "others"
 """The key of the driver state that keeps the state of every other pull request of the task, open or `closed`, by
 `key_of`."""
+HANDED_KEY = "link:"
+"""The prefix of the key in `others` of a pull request the hub hands back: `link:<epoch>:<tag>`, its opaque link
+(`uncoordinated`); never a key of `key_of`."""
 _UNCOORDINATED = (
-    "SELECT DISTINCT ON (r.full_name, ct.number) r.full_name, ct.number, coalesce(p.head_sha, '')"
-    " FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id"
-    " LEFT JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
-    " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
-    " AND r.unlisted_at IS NULL AND NOT r.coordinated AND (p.id IS NULL OR p.state = 'open')"
-    " ORDER BY r.full_name, ct.number"
+    "SELECT i.epoch, i.tag, min(i.at) FROM hub.pr_involvement i WHERE i.task_id = %s"
+    " AND i.role IN ('created', 'adopted') AND NOT EXISTS (SELECT 1 FROM hub.pr_involvement j"
+    " JOIN hub.core_pull_task ct ON ct.id = j.id WHERE j.wg_id = i.wg_id AND j.epoch = i.epoch AND j.tag = i.tag)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag"
+    " AND l.outcome IS NOT NULL)"
+    " GROUP BY i.epoch, i.tag ORDER BY min(i.at), i.epoch, i.tag"
 )
-"""The pull requests of the task in a listed repository the hub does not coordinate (`coordinated` false, auto-merge's
-`not_core`) that are open or whose state the hub does not hold, with the head it holds (empty without one): each gets
-the job `hand_back` once (`uncoordinated`, machine docstring "A pull request the hub does not coordinate"). One in an
-unlisted repository is no pull request of the task any more (the addendum "Every open pull request")."""
+"""The pull requests the task opened or took over that the hub does not coordinate (machine docstring, "A pull request
+the hub does not coordinate"): a device's involvement row of the task with the role `created` or `adopted`
+(`agent_hub.contexts.involvement`), whose pull request no involvement row ever tied to a coordinated repository - the
+hub writes the link of `hub.core_pull_task` under the involvement row's ID only for a listed, coordinated repository of
+the core organization (`agent_hub.pulls.tasks.link_operation`) -, and whose link has no outcome (merged or closed). The
+hub knows such a pull request only by its opaque `(epoch, tag)`; the oldest first."""
 
 
-def uncoordinated(connection: Connection, task_id: UUID) -> list[tuple[str, int, str]]:
-    """The task's pull requests the hub hands back (`_UNCOORDINATED`) as `(repository, number, head)`, the newest
-    first."""
+def uncoordinated(connection: Connection, task_id: UUID) -> list[str]:
+    """The keys in `others` of the task's pull requests the hub hands back (`_UNCOORDINATED`, `HANDED_KEY`)."""
     rows = connection.execute(_UNCOORDINATED, (task_id,)).fetchall()
-    return sorted(((str(row[0]), int(row[1]), str(row[2])) for row in rows), key=lambda item: -item[1])
+    return [f"{HANDED_KEY}{row[0]}:{row[1]}" for row in rows]
 
 
 def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
@@ -579,7 +584,12 @@ def step(
     # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept - but
     # while its delivered job's turn may still run it stays as it was and holds the task's next job (`_one_job`'s rule)
     running = partial(_running, connection, now=now)
-    gone = {key: machine.State.of(value) for key, value in kept.items() if key not in open_keys}
+    # a handed-back pull request that is merged or closed drops out (`_UNCOORDINATED`); `_closed` never takes it
+    gone = {
+        key: machine.State.of(value)
+        for key, value in kept.items()
+        if key not in open_keys and not key.startswith(HANDED_KEY)
+    }
     # only a delivered job whose turn may still run holds: an undelivered one of a closed pull request is never handed
     # (its `closed` ends it), and a kept state of the task's newest pull request beside its own holds nothing
     newest = key_of(read[0].repo, read[0].number) if read is not None else None
@@ -614,16 +624,15 @@ def step(
     return Stepped(after.step, device if told else None)
 
 
-def _handed_back(handed: list[tuple[str, int, str]], kept: dict[str, Any], now: datetime) -> list[Decision]:
-    """The decision of every pull request of the task in a repository the hub does not coordinate (`uncoordinated`):
-    its one job `hand_back`, kept under `others` in the step `handed_back`, so a repeat gives no second job (machine
-    docstring); `step` takes them under the one-job rule like every other decision."""
+def _handed_back(handed: list[str], kept: dict[str, Any], now: datetime) -> list[Decision]:
+    """The decision of every pull request the task opened that the hub does not coordinate (`uncoordinated`): its one
+    job `hand_back`, kept under `others` in the step `handed_back`, so a repeat gives no second job (machine
+    docstring); `step` takes them under the one-job rule like every other decision. Their audit rows name no number:
+    the hub knows none."""
     found: list[Decision] = []
-    for repo, number, head in handed:
-        key = key_of(repo, number)
+    for key in handed:
         was = machine.State.of(kept.get(key))
-        given = machine.hand_back(was, repo, number, head, now=now, make_id=lambda: UUID(uuid7()))
-        found.append(Decision(key, {"number": number}, was, given))
+        found.append(Decision(key, {}, was, machine.hand_back(was, now=now, make_id=lambda: UUID(uuid7()))))
     return found
 
 
@@ -875,7 +884,9 @@ def delivered(
             return False
         other = replace(other, delivered_at=in_ms(now), session_id=session_id)
         kept = {**stored[OTHERS], key: {**value, "order": other.json()}}
-        detail: dict[str, str | int] = {"step": str(value["step"]), "number": int(value["number"])}
+        detail: dict[str, str | int] = {"step": str(value["step"])}
+        if value.get("number") is not None:  # a pull request the hub hands back has none (`HANDED_KEY`)
+            detail["number"] = int(value["number"])
         modes.keep_hub_driver(connection, task, MODE, {**stored, OTHERS: kept}, now=now, delivered=(device, detail))
         return True
     return False

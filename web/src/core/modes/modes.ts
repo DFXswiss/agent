@@ -49,25 +49,14 @@ export interface TaskMode {
   readonly way: ModeWay;
   readonly origin_task: string | null;
   readonly changed_at: string;
-  /** `coordinator` only: the pull requests whose process the hub handed back to the session (ADR-1417, the job
-   *  `hand_back`); absent while there is none. */
-  readonly handed_back?: readonly HandedBack[];
+  /** `coordinator` only: how many pull requests the hub handed back to the session (ADR-1417, the job `hand_back`;
+   *  the hub knows them only by their opaque links); absent while there is none. */
+  readonly handed_back?: number;
 }
 
-/** A pull request of the task the hub does not coordinate, whose process went back to the session. */
-export interface HandedBack {
-  readonly repo: string;
-  readonly number: number;
-}
-
-/** The well-formed entries of `handed_back`; malformed ones are left out. */
-function handedBackOf(value: unknown): readonly HandedBack[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((item): item is Record<string, unknown> => isRecord(item))
-    .filter((item) => isText(item.repo) && Number.isSafeInteger(item.number) && (item.number as number) >= 1)
-    .map((item) => ({ repo: item.repo as string, number: item.number as number }));
-}
+/** A well-formed `handed_back` (a count of at least one), else 0. */
+const handedBackOf = (value: unknown): number =>
+  Number.isSafeInteger(value) && (value as number) >= 1 ? (value as number) : 0;
 
 export const isModeName = (value: unknown): value is string => typeof value === 'string' && MODE_NAME_RE.test(value);
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -93,7 +82,7 @@ export function taskModeOf(value: unknown): TaskMode | null {
   if (!(origin === null || isText(origin)) || !isText(changedAt) || Number.isNaN(Date.parse(changedAt))) return null;
   const found = { mode, version, chosen_by: chosenBy, way, origin_task: origin, changed_at: changedAt };
   const handed = handedBackOf(value.handed_back);
-  return handed.length > 0 ? { ...found, handed_back: handed } : found;
+  return handed > 0 ? { ...found, handed_back: handed } : found;
 }
 
 /** The modes that are on for a task (module comment). */
