@@ -167,7 +167,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "f4eb91d6384de5dcc9b6943c49103613387657d7457e4b8b82a9917b7b19720f",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
-    f"{WF}platform-release-source.yml": "116ca6551fb25cbcc6775bad86620c93d3884d70ed26c53030702968c7d60a65",
+    f"{WF}platform-release-source.yml": "350b660811041598a42e736ae4170cbb49f10a5c61944d7aeade58e232f68672",
     f"{WF}{RELEASE_GATE_FILE}": "ae8c02439080b4cd6ed955c239fa2af104550d490fbbc933ec823611867f2883",
     f"{WF}{RELEASE_SUITES_FILE}": "c6b88c2c1975de9a22ecc4e2c58060cab4b39c516b73da99d51a8818cc400929",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
@@ -262,10 +262,11 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
     # on the newest commit (the owner's words of 2026-12-16: "auf dem neusten commit, da verlange ich grüne ci"); its
     # script keeps the order itself and a superseded run ends green
     RELEASE_GATE_FILE: None,
-    # the release source check has no group either: a second run for the same head (another event of the release pull
-    # request, a re-run, or the approval of a run that waited for approval) cancelled the other one, whose cancelled
-    # check run turned the release pull request red (run 51043233105 of #1997, `ready_for_review`, cancelled by the
-    # approved attempt 2 of the `opened` run 51037535471); every run ends within its minute and reports on its own head
+    # the release source check has no group either: the run of another event of the release pull request for the same
+    # head, or a new attempt of an earlier run of that head (a re-run, or the approval of a run that waited for
+    # approval), cancelled the run in the group, whose cancelled check run turned the release pull request red (run
+    # 51043233105 of #1997, `ready_for_review`, cancelled by the approved attempt 2 of the `opened` run 51037535471);
+    # every run and attempt ends within its minute and reports on its own head
     "platform-release-source.yml": None,
 }
 """Workflows serialized on purpose and today's group (None: no concurrency at all). A group holds one running and one
@@ -390,7 +391,11 @@ PR_EVENTS = frozenset(
 """The events of a pull request (a comment, a review, a run of a pull request) on which a run may start."""
 FORBIDDEN_EVENTS = frozenset({"pull_request_target", "pull_request_review", "pull_request_review_comment"})
 GROUP = "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
-"""The exact concurrency group of the release signal and the release refusal (pull request triggers only)."""
+"""The exact concurrency group `_concurrency_breaches` demands of a workflow with a `pull_request` trigger that is
+neither light, heavy nor serialized: today only the release signal of the consumer example
+(`examples/a38-pr-event.yml`). It was also the group of the release refusal (`platform-release-source.yml`, `REFUSAL`),
+which has no group since #2001 (`SERIALIZED_GROUPS`); the mutation cases `K-release-source-gets-a-group...` give it
+this group and expect a breach."""
 REF_GROUP = "${{ github.workflow }}-${{ github.ref }}"
 """The exact concurrency group of every other workflow that is not serialized (a heavy suite: by branch)."""
 DOCKER = re.compile(r"\bdocker(?:-compose|\s+(?:build|compose|buildx|run))\b")
@@ -850,7 +855,11 @@ RELEASE_WRONG = (
     "runs it on every commit)",
     "every commit of the release PRs into `staging` or `main` (opened",
 )
-"""The unqualified claim (a conflicted release pull request starts no newer run)."""
+"""Wordings no document of the rule may hold: the unqualified claim that every commit of a release pull request starts
+a run (a conflicted release pull request starts no newer run), and the former claims that a newer run of a release
+pull request cancels the older one in a shared group, that a conflicted release pull request leaves a gap no workflow
+closes, and that only a conflicted release pull request is an exception to cancelling (none of its runs is cancelled
+since #2001)."""
 
 
 def test_exactly_these_workflows_run_on_a_release_pull_request() -> None:
