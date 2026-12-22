@@ -149,6 +149,8 @@ The owner's addition of the same day: the capacity view also shows the consumpti
   The breakdown's endpoint set (`agent_runner.github.quota.endpoint_of`) is the runner's, which the hub does not import; a breakdown of the hub's clients needs a fixed endpoint set of the hub and is a change of its own.
   Until then the breakdown's endpoints, callers and tasks cover the executors' requests only, while its `background_share` and the capacity view's `counted` come from `hub.github_budget_hour` and include the hub's own requests of a shared installation (which never use the lane `background`).
 - G4: Git fetches (`git-upload-pack`) do not count against the REST quota and are left out.
+- G6: `hub.github_budget_report` keeps every folded report (Consequences); by the owner's decision of 2026-12-22 the rows are kept for now, neither deleted nor emptied, because the hub does not delete (E-66).
+  The proposal that waits for the owner: delete a report row in the same transaction that folds it.
 
 ## Consequences
 
@@ -158,5 +160,6 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 - `hub.github_budget_report` grows with use: one row per report that the fold needs, never deleted (E-66).
   A row of production's shape (about a dozen budgets with a few dozen labels) takes 1.9 KB stored, a busy one (360 labels) 8.1 KB, one at the contract's maximum 16.9 KB.
   At 1,000 to 2,400 GitHub operations an hour (the DFX workgroup's operation journal), 3 to 7 operations fall into each 10-second report of an active executor, so nearly every report is kept: about 8,640 rows a day per executor, 16 to 70 MB a day and 6 to 26 GB a year per executor.
-  Every kept row is a copy of what the fold wrote into the hours, the breakdown and the defect signal, so keeping it forever is a copy that the bound rule of `agent_hub.storage.bounds` does not allow; deleting or emptying folded rows needs the owner's decision (E-66).
+  Every kept row is a copy of what the fold wrote into the hours, the breakdown and the defect signal, so keeping it forever is a copy that the bound rule of `agent_hub.storage.bounds` does not allow.
+  The owner decided on 2026-12-22 to keep the folded rows for now (gap G6); the proposal to delete a row in the transaction that folds it waits for the owner (E-66).
 - The hub's job writes its own clients' figures every 10 seconds with the same statements, one transaction per pass.
