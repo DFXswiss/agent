@@ -15,7 +15,7 @@ Its pull request #2038 into `develop` had all those conflicts from its first min
 The owner ordered that this can never happen again.
 
 CONTRIBUTING.md already says "Branch from develop"; that rule did not prevent it.
-The platform tells conflicts of pull requests that exist (`agent_runner.github.watch`, `agent_runner.github.keeper`, the hub's state of the core pull requests), but nothing checked a branch or a pull request when it was created.
+At the time of the incident the platform told conflicts of pull requests that existed (`agent_runner.github.watch`, `agent_runner.github.keeper`, the hub's state of the core pull requests), but nothing checked a branch or a pull request when it was created.
 
 ## Decision
 
@@ -25,7 +25,7 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
    Conflicting files refuse the operation with the operation error code `head_conflicts_with_base` (not retryable); its message names up to 20 conflicting files, how many more, and the way out.
    Nothing is created.
 2. **The merge is the platform's existing one.**
-   It is the merge `github.merge_base` and the conflict watch compute (`watch._paths`): the merge base from GitHub's compare, the trees of merge base, base tip and head, `merge3.merge_entries` and the line merge of every file both sides changed (`merge_base.resolve`), reading only the contents of those files.
+   It is the merge `github.merge_base` computes, as the conflict watch did until ADR-1316 P9a: the merge base from GitHub's compare, the trees of merge base, base tip and head (`merge_base.tree_files`), `merge3.merge_entries` and the line merge of every file both sides changed (`merge_base.resolve`), reading only the contents of those files (`merge_base.fill`).
    A head contained in the base tip, or a base tip contained in the head, merges without conflicts and needs no further read; a branch created at the working branch's head needs no compare at all.
    GitHub's `mergeable` cannot serve, as it exists only for a pull request that is already open.
    A task that knows its base names it to `fill`, so a base archive the merge takes is recorded for the task's wipe ([ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md) section 3).
@@ -83,7 +83,7 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
 6. **Not covered.**
    A pull request opened with `gh pr create`, on GitHub's web page or by a local agent outside the platform's operations, and a branch a local agent pushes with git, pass none of these executors.
    The conflict watch still tells a conflict of such a pull request once it is linked to a task.
-   Conflicts that only rename detection shows - a rename against a rename of the same file, a rename against an added file - are not seen by the platform's merge, as in the conflict watch (`watch._paths`); a declared gap (decision of the task's main session, 2026-12-22).
+   Conflicts that only rename detection shows - a rename against a rename of the same file, a rename against an added file - are not seen, as the platform's merge detects no renames (`merge3`), as in `github.merge_base`; a declared gap (decision of the task's main session, 2026-12-22).
    GitHub's own `mergeable` of the opened pull request and the conflict watch remain the later net for them.
 7. **Where it runs.**
    The check runs in the operation's execution, in the runner's executors of the two types, with its outcome in the operation's result or error.

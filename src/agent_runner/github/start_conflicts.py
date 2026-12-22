@@ -21,9 +21,9 @@ While the hub names the order `conflict_free_start` in the device state (the swi
   the base the branch's pull request will target, so the refusal sends a session whose pull request will target
   another base to a person (`human.question`, ADR-2039 section 3).
 
-**The merge** is the one `github.merge_base` and the conflict watch compute (`watch._paths`): the merge base of the base
-tip and the head (`GET /compare/{tip}...{head}`; a head contained in the base tip, or the base tip contained in the
-head, merges without conflicts and costs nothing more), the three trees (`merge_base.tree_files`),
+**The merge** is the one `github.merge_base` computes (as the conflict watch did until ADR-1316 P9a): the merge base of
+the base tip and the head (`GET /compare/{tip}...{head}`; a head contained in the base tip, or the base tip contained
+in the head, merges without conflicts and costs nothing more), the three trees (`merge_base.tree_files`),
 `merge3.merge_entries` and the line merge of every file both sides changed (`merge_base.resolve`), reading only the
 contents of those files
 (`merge_base.fill`: the base's archive when many are missing, else `GET /git/blobs`; a fork head's own contents from the
