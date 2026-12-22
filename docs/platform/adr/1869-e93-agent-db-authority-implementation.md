@@ -5,7 +5,7 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
 
 - [KONZEPT](../KONZEPT.md): [E-93](../KONZEPT.md#e-93), [E-83](../KONZEPT.md#e-83), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
-- Summary: Behind the switch `e93_agent_db_authority` (on in dev and local, off in stg and prd) the hub keeps one stored decision per open pull request of the coordinated core repositories in `hub.core_pull_decision`, assessed with the merge executor's own assessment from the Agent DB only, and re-assesses every open pull request in bounded cycles; the inventory of the GitHub call sites names what the later parts move.
+- Summary: Behind the switch `e93_agent_db_authority` (its environments in `src/agent_hub/features.json`) the hub keeps one stored decision per open pull request of the coordinated core repositories in `hub.core_pull_decision`, assessed with the merge executor's rules of the pull request and its hub-wide gates from the Agent DB only, and re-assesses every open pull request in bounded cycles; the conditions of a single merge request are not part of it yet, and the inventory of the GitHub call sites names what the later parts move.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -24,17 +24,20 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    The hub does not delete (E-66): the writer holds no DELETE, `hub.keep_row()` keeps every overwritten row, and a pass that changes only the times keeps no version.
 2. **The job `evaluation.decide`** (`agent_hub.evaluation.decide`), every 60 s while the switch is on:
    at most 100 open pull requests of the listed, coordinated core repositories per pass, after the cycle's position on the partial index `core_pull_open_number`, so every open pull request is re-assessed in every cycle, without a selection;
-   each by one read by its key and the executor's own `inputs_of`, `assess` and `failing`, so the decision and the executor never disagree on the same data;
+   each by one read by its key and the executor's own `inputs_of`, `assess` and `failing`, so the decision applies exactly the executor's rules of the pull request, with no rule set of its own;
+   the hub-wide gates of the executor's assessor that refuse every request whatever the pull request come first among the blockers and turn `merge` and `person` into `blocked` (`decide.gates`, from develop's own switches and `engine.keeps_criteria`): `assessment_unavailable` while `merge_executor` is off, and `merge_criteria` while `merge_criteria_hub` is off or the hub has no check of the kept constraints (ADR-1316 D-7);
    missing, stale or failed facts are blockers and never trigger a read (point 4); a failed assessment is `unknown` with `assessment_failed`, a `merge` that names another head or a blocker is `unknown` with `decision_contradictory` (fail closed);
    one write by the key; and at most 100 decisions of pull requests that are no longer open per pass are ended, on the partial index `core_pull_decision_live`.
    Nothing in the job reads GitHub.
-3. **The switch** `e93_agent_db_authority`: on in dev and local, off in stg and prd.
+3. **The switch** `e93_agent_db_authority`; its value per environment is in `src/agent_hub/features.json`.
    Off, the job reads and writes nothing; no route and no other job reads the table.
 4. **Every statement stays within 100 ms** (E-87, ADR-1191): each is a point read or write by a key, or bounded by `LIMIT` on a partial index, in a transaction of its own pull request; `tests/platform/hub/evaluation/test_decide_timing.py` measures each call at 3 000 open and 20 000 closed pull requests.
 5. **The inventory** [github-call-inventory.md](../github-call-inventory.md) lists the call sites of GitHub on `develop` and the part that moves each.
 
-## 3. What part 1 does not change
+## 3. What part 1 does not cover or change
 
+- The decision covers the pull request, not a merge request: the conditions the executor checks per request are not in it - the request's origin (a person's request, a merge order, the hub's own paths, `engine.passes`), the workgroup's own kept constraints while `merge_criteria_hub` is on (ADR-1316 D-7, `engine.HubAssessor.criteria`) and the grant, freeze, scope and pin checks of the executor (ADR-1660).
+  A stored `merge` therefore means "the pull request's own rules pass and no hub-wide gate is closed", never "a request would be merged"; part 4 adds these conditions before any consumer treats a stored `merge` as mergeable.
 - No consumer reads the decision yet: the executor still assesses every request itself right before its write (ADR-1688), auto-merge, the orchestration and the coordinator decide as before.
 - The merge executor is untouched: its look after a write (`merged_at`, `queued`, `dequeue`) still reads GitHub; part 2 replaces it.
 - No route of the Agent API is added; part 3 serves the decision.
@@ -47,7 +50,7 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
 2. **Part 3 - the Agent API serves the decision.**
    Routes for the decision of a pull request and the blocked ones of a repository, declared with their rights and read log, answered from the table within 100 ms, with a contract.
 3. **Part 4 - the hub's consumers and remaining readers.**
-   Auto-merge, the orchestration, the coordinator and the executor's pre-write check read the stored decision; `glance`, `coordinator/carry.py`, `coordinator/scope.py`, `centralbuilds` and `dfx_app` read through the synchronizer; an event of the reader re-assesses a pull request at once where one cycle is too slow; the repositories of the overview only get decisions too.
+   First the decision gains the request-level conditions of section 3 (per origin and per workgroup's kept constraints, or a consumer joins them itself from the Agent DB), so a stored `merge` never stands where the executor would refuse on the same data; only then do auto-merge, the orchestration, the coordinator and the executor's pre-write check read the stored decision; `glance`, `coordinator/carry.py`, `coordinator/scope.py`, `centralbuilds` and `dfx_app` read through the synchronizer; an event of the reader re-assesses a pull request at once where one cycle is too slow; the repositories of the overview only get decisions too.
 4. **Part 5 - the runner and the shared clients.**
    The runner's reads move to the Agent API, its writes to the hub's central executors; `agent_platform/githubapp.py`, `prwho.py` and `agent_core/github.py` follow.
 5. **Part 6 - the CLI.**
@@ -65,5 +68,7 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
 ## 6. Evidence
 
 - `tests/platform/hub/evaluation/test_decide.py`: off reads and writes nothing; the decision equals the executor's assessment with every blocker; missing, stale, failed and contradictory data block; one write per open pull request; the cycle's position; a failing pull request never stops the pass.
+  The hub-wide gates follow the executor's switches, and a closed gate never leaves `merge` or `person`.
+- `tests/platform/hub/evaluation/test_decide_db.py`: the job with a real pool on the migrated schema - the stored rows, the verdict CHECK, the gate `merge_criteria`, a history version on a verdict change and none on a pass that changes only the times, and the end of the decision of a closed pull request.
 - `tests/platform/hub/evaluation/test_decide_timing.py`: every statement within 100 ms per call, on the partial indexes.
 - The table is registered in `storage/bounds.py`, `storage/history.py`, `backup/tables.py` and the schema tests; the switch in `features.json`, `features.py`, the config contract and the feature tests.
