@@ -387,7 +387,7 @@ async def taken(
         return session
     # with an order only the ordered access is provisioned (`ordered_target`): `stamp` is the target of this order
     assert order.kind == stamp.access
-    label, key = str(order.label), ordered.key_of(env, wanted, order)
+    label, key = ordered.label_of(wanted, order), ordered.key_of(env, wanted, order)
     if await access.stored_access(env, session) != (label, key):
         # the program the session runs, as its start keeps it (`ordered.provide`): kept once, never replaced, so a
         # renewal never leaves the row without one (`loki.reads.task_outside` counts none as outside)

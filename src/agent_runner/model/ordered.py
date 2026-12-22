@@ -460,6 +460,16 @@ async def _waits(env: Any, desired: Desired, found: Resolved, wait: Wait) -> Non
     )
 
 
+def label_of(desired: Desired, order: Order) -> str:
+    """The access label a provisioning of the order keeps (`runner.session.model_label`): the order's (`operator` for a
+    subscription of the first program's pool), but the access kind for a session of a further program's family - its
+    organization's subscription (`shared`, ADR-1882 as amended) is no entry of the pool, and a renewal under the same
+    order keeps the label its start stored (`_program_own`)."""
+    if provision.family_of(getattr(desired, "agent_program", None)) != provision.CLAUDE:
+        return str(order.kind)
+    return str(order.label)
+
+
 def key_of(env: Any, desired: Desired, order: Order) -> str | None:
     """The access key (`model.limits`) of the access an order names, None for one that cannot run out."""
     if provision.family_of(getattr(desired, "agent_program", None)) != provision.CLAUDE:
@@ -500,7 +510,8 @@ def outcome(env: Any, desired: Desired) -> Resolved | Wait | Unserved | None:
     except Refused as refused:
         return Unserved(refused.reason)
     stamp = Stamp(access=order.kind, owner_id=desired.owner_id)
-    return Resolved(choice=choice, credential={}, stamp=stamp, label=str(order.label), key=key_of(env, desired, order))
+    label = label_of(desired, order)
+    return Resolved(choice=choice, credential={}, stamp=stamp, label=label, key=key_of(env, desired, order))
 
 
 def away(env: Any, model_access: str | None, desired: Desired) -> bool:

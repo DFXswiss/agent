@@ -7,6 +7,8 @@ record ID, never a token or a name.
 `subscription(conn, session)`:
 
 - a session whose access is not `subscription` -> None;
+- a session of a further program's family (`runner.session.agent_program`: its own record or its organization's
+  subscription of the family, ADR-1882 as amended on 2026-12-21) -> None: no Claude record serves it;
 - bound to an entry of the operator's pool (`runner.operator_binding`): a shared subscription `sub-<record ID>` -> that
   record ID; a token file of the operator -> None (a file is no record);
 - not bound, but the last resolution of the session chose the pool (`runner.session.model_label` `operator`): the
@@ -31,7 +33,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.model import limits
+from agent_runner.model import limits, provision
 from agent_runner.model.operator import SHARED_PREFIX
 from agent_runner.sessions.records import LocalSession
 
@@ -93,8 +95,12 @@ async def subscription(conn: AsyncConnection[Any], session: LocalSession) -> str
     bound = await cursor.fetchone()
     if bound is not None:
         return _shared(str(bound[0]))
-    cursor = await conn.execute("SELECT model_label, model_key FROM runner.session WHERE id = %s", (session.id,))
-    label, key = await cursor.fetchone() or (None, None)
+    cursor = await conn.execute(
+        "SELECT model_label, model_key, agent_program FROM runner.session WHERE id = %s", (session.id,)
+    )
+    label, key, program = await cursor.fetchone() or (None, None, None)
+    if program is not None and provision.family_of(program) != provision.CLAUDE:
+        return None  # a further program's own record or its organization's subscription: no Claude record serves it
     if label == POOL_LABEL:
         return _pooled(key)
     return await _own_record(conn, session.owner_id) if await _own_access(conn, session, label) else None

@@ -394,6 +394,42 @@ def test_the_organizations_record_opens_only_as_the_ordered_one(monkeypatch: pyt
         assert asyncio.run(access.org_opened(env, org, "openai_subscription", ORG_RECORD)) == state
 
 
+def test_a_renewal_under_the_organizations_order_keeps_the_label_its_start_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 1 of #1979: a start on the organization's subscription stores the label `subscription` (`_program_own`),
+    and the renewal under the same order (`gateways.taken`) keeps it - never the label of the first program's pool
+    (`operator`); `outcome` names the same label. The first program's shared order keeps `operator`."""
+    from agent_runner.model import gateways, operator  # noqa: PLC0415
+
+    remembered: list[tuple[Any, ...]] = []
+
+    async def remember(_env: Any, *args: Any, program: str | None = None) -> None:
+        remembered.append(args)
+
+    async def stored(_env: Any, _session: Any) -> tuple[str, None]:
+        return ("none", None)
+
+    async def unbind(_context: Any, _session_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(access, "remember", remember)
+    monkeypatch.setattr(access, "stored_access", stored)
+    monkeypatch.setattr(operator, "unbind", unbind)
+    given = orders.Order(seq=4, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
+    env = SimpleNamespace(context=SimpleNamespace(), log=lambda _text: None, wall=lambda: 5000.0, catalog=None)
+    stamp = access.Stamp(access="subscription", owner_id=desired().org_id, version=2)
+    found = access.Resolved(
+        choice=selection.Choice(access="subscription", model_id="m"), credential={}, stamp=stamp, label="subscription"
+    )
+    asyncio.run(ordered._resolved(env, desired(), given, found))
+    session = SimpleNamespace(id=desired().session_id, model_access="subscription")
+    asyncio.run(gateways.taken(env, session, stamp, (desired(), given), None))  # type: ignore[arg-type]
+    assert [args[1] for args in remembered] == ["subscription", "subscription"]
+    assert ordered.label_of(desired(), given) == "subscription"
+    assert ordered.label_of(desired(None, with_program=False), given) == orders.OPERATOR
+
+
 def test_a_renewal_without_the_hubs_entry_or_program_keeps_the_gateways_credential(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
