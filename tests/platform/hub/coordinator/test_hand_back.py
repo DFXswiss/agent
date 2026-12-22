@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -26,6 +26,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.openpulls import store as openpulls
 from agent_hub.sessions.effects import Effects
 from agent_hub.supervision import facts as supervision
+from agent_hub.supervision import rules
 from agent_hub.supervision.facts import HEAD_ROLES
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_pr_involvement import REPO, TAG, ask, done, involve
@@ -283,6 +284,34 @@ def test_a_hand_back_drops_out_once_its_pull_request_has_an_outcome(ops: Ops, co
     assert store.OTHERS not in _driver(ops, task)
     _sweep(ops, now + timedelta(minutes=2))
     assert _hand_backs(ops) == []
+
+
+def test_the_supervision_decides_only_the_handed_back_pull_requests_of_a_task_in_the_mode() -> None:
+    """`rules.case`: the mode runs every pull request of the task but those it handed back, which the supervision
+    decides as a normal task's; without one the task stays resolved, as before the hand-back."""
+    at = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+    handed = rules.Pull(UUID(int=1), CORE, NUMBER, HEAD, None, None, handed=True)
+    driven = rules.Pull(UUID(int=2), CORE, NUMBER + 1, HEAD, None, None)
+    found = rules.Facts(
+        task_open=True,
+        coordinator=True,
+        session_id=UUID(int=3),
+        session_state="idle",
+        person_at=at,
+        turn_ended_at=at + timedelta(minutes=1),
+        stopped=False,
+        interrupted=False,
+        attention=next(iter(rules.QUIET)),
+        running=False,
+        pulls=(handed, driven),
+        unread=False,
+    )
+    later = at + timedelta(hours=1)
+    assert rules.case(found, later) == rules.Case(rules.key_of([handed]), (handed,))
+    assert rules.case(replace(found, pulls=(driven,)), later) == rules.RESOLVED
+    assert rules.case(replace(found, coordinator=False), later) == rules.Case(
+        rules.key_of([handed, driven]), (handed, driven)
+    )
 
 
 def test_the_hand_back_text_names_the_pull_request_as_far_as_the_hub_can() -> None:
