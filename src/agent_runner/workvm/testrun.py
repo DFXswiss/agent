@@ -421,8 +421,10 @@ class TestRuns:
             need = await resources.declared(str(params["command"]), str(params.get("cwd", WORKSPACE)), read)
         except resources.DeclarationError as error:
             raise OperationFailed(error.code, message=resources.printable(str(error))) from None
-        # the one-run test VM is sized as its scope `run`, set here by this executor, never by a caller: the hub's cap
-        # of ordinary work VMs names no such scope, so it keeps the sizes of the class table (ADR-1836)
+        # the one-run test VM is sized as its scope `run`, set here by this executor, never by a caller: it keeps the
+        # sizes of the class table while the hub's cap names no such scope (ADR-1836), and is held to the cap like
+        # every work VM while it does (ADR-2054, `work_vm_one_core_all`): a larger cpus or declaration is
+        # `vm_size_invalid` before the run's VM starts
         choice = self.workvms.size_for(need, requested, scope=RUN_SCOPE)
         if choice is None:  # no size named: the hub's default (a named number of cores always gives a choice)
             return cast(Choice, self.workvms.size_for(None, self.workvms.default_cpus(), scope=RUN_SCOPE))

@@ -24,6 +24,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg import sql
 
 from agent_hub import cli as main_cli
 from agent_hub.audit.chain import AuditRow, append_audit
@@ -1416,8 +1417,9 @@ def test_a_busy_table_ends_the_export_after_its_lock_timeout(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The export waits for a table another session holds exclusively at most `LOCK_TIMEOUT_MS` (here 300 ms; the
-    holder lets go after 30 s, so an export without the timeout would complete instead): `failed lock` for both forms,
+    """The export waits for a table another session holds exclusively at most `LOCK_TIMEOUT_MS` (here 50 ms, within the
+    statement budget of 100 ms that its LOCK TABLE counts against; the holder lets go after 30 s, so an export without
+    the timeout would complete instead): `failed lock` for both forms,
     nothing left behind. The export's transaction sets it, 60 s by default, and only the transaction: the connection
     has its former timeout afterwards."""
     assert vars(export_module)["LOCK_TIMEOUT_MS"] == migrate_module.LOCK_TIMEOUT_MS == 60_000  # the migration's
@@ -1438,7 +1440,7 @@ def test_a_busy_table_ends_the_export_after_its_lock_timeout(
         export_module.write_export(connection, UUID(estate.org), signer, io.BytesIO(), now)
         assert (seen, timeout(connection)) == (["1min"], before)
     assert before != "1min"
-    monkeypatch.setattr(export_module, "LOCK_TIMEOUT_MS", 300)
+    monkeypatch.setattr(export_module, "LOCK_TIMEOUT_MS", 50)
     holder, timer = hold_exclusively(migrated_db, "work_log", 30)
     try:
         started = time.monotonic()
@@ -1465,8 +1467,13 @@ def test_a_deadlock_with_a_migration_ends_the_export_with_failed_lock(
     """A migration holds the last table of the rules, the export waits for it holding the earlier ones, and the
     migration then asks for the first: the deadlock detector ends the export after `deadlock_timeout` (the migration's
     is set higher, so the export's check runs first) with `failed lock`, nothing left behind, and the migration goes
-    on."""
+    on. The export's `deadlock_timeout` is 50 ms (a setting of the test's database, which only a superuser may set), so
+    its waiting LOCK TABLE ends within the statement budget of 100 ms instead of the server's default of 1 s."""
     first, last = RULES[0].table, RULES[-1].table
+    with migrated_db.admin() as admin:
+        admin.execute(
+            sql.SQL("ALTER DATABASE {} SET deadlock_timeout = '50ms'").format(sql.Identifier(migrated_db.name))
+        )
     migration = migrated_db.admin(autocommit=False)
     migration.execute("SET LOCAL deadlock_timeout = '30s'")
     migration.execute(f"LOCK TABLE hub.{last} IN ACCESS EXCLUSIVE MODE")

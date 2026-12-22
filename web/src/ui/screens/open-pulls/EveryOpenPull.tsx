@@ -9,7 +9,9 @@
 // - The filters are the hub's and stand in the address, so a link and a reload show the same view: the repository of
 //   the setting (`orepo`), the state (`ostate`), the age (`oage`) and, while no person is chosen at the top of the
 //   page, the pull requests without a responsible task (`otask=none`); the order (`osort`): newest, oldest, last change
-//   or state. The responsible person of the filter at the top of the page is the lists' `person`.
+//   or state. The responsible person of the filter at the top of the page is the lists' `person`. While the feature
+//   `pulls_age_filter` is on, the age filter at the top is the lists' `age` (`24h`, `3d`, `7d`) and the bar shows no
+//   age of its own (ADR-1516 section 11): one age filter for the whole page.
 // - Each row: the repository and number as the link to the pull request on GitHub (a link the person follows; the page
 //   reads only the Agent API), the title, the author, the responsible task and person or "No task", when it was opened
 //   and changed last, its state in words with its tone, what blocks it in plain words and who acts next.
@@ -74,13 +76,21 @@ const LINK =
 /** The columns of a row from `md`: the pull request, its state and blockers, who acts next, the times. */
 const GRID = 'md:grid md:grid-cols-[minmax(0,2.4fr)_minmax(0,1.6fr)_minmax(0,1.2fr)_minmax(0,0.9fr)] md:gap-x-4';
 
-/** The query of the hub the address names for `kind`, with the person of the filter at the top of the page. */
-export function queryOf(values: Readonly<Record<string, string>>, sort: string, person: string | null, kind: OpenKind) {
+/** The query of the hub the address names for `kind`, with the person of the filter at the top of the page. `top` is the
+ *  age filter at the top while the feature `pulls_age_filter` is on (`{ age }`, null for "All"; ADR-1516 section 11):
+ *  then the list's age is the page's and its own (`oage`) counts for nothing; without `top` the list keeps its own. */
+export function queryOf(
+  values: Readonly<Record<string, string>>,
+  sort: string,
+  person: string | null,
+  kind: OpenKind,
+  top?: { readonly age: string | null },
+) {
   const query: OpenAllQuery = {
     kind,
     repo: values[EVERY_KEYS.repo] ?? '',
     state: values[EVERY_KEYS.state] ?? '',
-    age: values[EVERY_KEYS.age] ?? '',
+    age: top === undefined ? (values[EVERY_KEYS.age] ?? '') : (top.age ?? ''),
     sort,
     // the person at the top of the page wins over "No task", which the bar offers only without a person
     person: person ?? (values[EVERY_KEYS.task] === NO_TASK ? NO_TASK : null),
@@ -89,20 +99,25 @@ export function queryOf(values: Readonly<Record<string, string>>, sort: string, 
 }
 
 /** The section `#open` (module comment). `repos` are the entries of the setting (the repository filter's choices),
- *  `person` the user ID of the filter at the top of the page (null: everyone). */
+ *  `person` the user ID of the filter at the top of the page (null: everyone). `top` is the age filter at the top while
+ *  the feature `pulls_age_filter` is on (`queryOf`): the lists read its age, and the bar shows no age control of its
+ *  own, so the page has one age filter (ADR-1516 section 11); without it the list is the one of section 10. */
 export function EveryOpenPull({
   org,
   person,
   repos,
+  top,
 }: {
   readonly org: string;
   readonly person: string | null;
   readonly repos: readonly string[];
+  readonly top?: { readonly age: string | null };
 }) {
   const { t } = useI18n();
   const { values, set, write } = useUrlFilters(FILTER_KEYS);
   const [sortValue, setSort] = useQueryParam(EVERY_KEYS.sort);
   const sort = (SORTS as readonly string[]).includes(sortValue) ? sortValue : SORTS[0];
+  const own = top === undefined;
   const filters = useMemo((): FilterDef[] => {
     const found: FilterDef[] = [
       {
@@ -115,12 +130,14 @@ export function EveryOpenPull({
         label: t('pulls.every.filter.repo'),
         options: repos.map((value) => ({ value, label: value })),
       },
-      {
+    ];
+    if (own) {
+      found.push({
         key: EVERY_KEYS.age,
         label: t('pulls.every.filter.age'),
         options: AGES.map((value) => ({ value, label: t(`pulls.every.age.${value}`) })),
-      },
-    ];
+      });
+    }
     if (person === null) {
       found.push({
         key: EVERY_KEYS.task,
@@ -129,7 +146,7 @@ export function EveryOpenPull({
       });
     }
     return found;
-  }, [t, repos, person]);
+  }, [t, repos, person, own]);
   return (
     <section
       id="open"
@@ -153,8 +170,8 @@ export function EveryOpenPull({
         testId="pulls.every.filter"
       />
       <SortSelect value={sort} onChange={(value) => setSort(value === SORTS[0] ? null : value)} />
-      <OpenList org={org} query={queryOf(values, sort, person, 'feature')} />
-      <OpenList org={org} query={queryOf(values, sort, person, 'release')} />
+      <OpenList org={org} query={queryOf(values, sort, person, 'feature', top)} />
+      <OpenList org={org} query={queryOf(values, sort, person, 'release', top)} />
     </section>
   );
 }

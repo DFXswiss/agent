@@ -126,6 +126,12 @@ def vm_class(value: object) -> str:
 
 CODE = str(_CATALOGUE["error_code"])
 SENTENCE = str(_CATALOGUE["message"])
+"""The fixed first sentence of a refused size of a session or CI VM: the sizes of the class sold."""
+WORK_CPUS: tuple[int, ...] = tuple(int(cpus) for cpus in _CATALOGUE["work_vm"]["cpus"])
+"""The sizes a work VM is offered in (`work_vm.cpus` of the catalogue, ADR-2054): 1 core only. Whether a larger request
+is refused at run time is the hub's cap (`work_cap`), not this value; no text of a work VM offers another size."""
+WORK_SENTENCE = str(_CATALOGUE["work_vm"]["message"])
+"""The fixed first sentence of a refused size of a work VM (`work_vm.message` of the catalogue, ADR-2054)."""
 CORES_MISSING = "cores missing"
 OLD_NAMES: Mapping[str, int] = CLASSES[M6].legacy_names
 """The former size names and their cores in the class sold, for stored history and an older device configuration
@@ -158,19 +164,33 @@ _REASON_LIMIT = 64
 
 
 class VmSizeInvalid(Exception):
-    """An invalid or missing VM size: `code` is always `vm_size_invalid`, `message` the sentence and the reason."""
+    """An invalid or missing VM size: `code` is always `vm_size_invalid`, `message` the sentence and the reason.
+    `work_reason` is the reason without the sizes of the class (`not_offered` names them for a session or CI VM): a
+    refusal of a work VM names only `WORK_SENTENCE` and it (`work_message`, ADR-2054)."""
 
     code = CODE
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, work_reason: str | None = None) -> None:
         self.reason = reason
+        self.work_reason = reason if work_reason is None else work_reason
         self.message = message(reason)
         super().__init__(self.message)
+
+    @property
+    def work_message(self) -> str:
+        """The message of this refusal for a work VM: `WORK_SENTENCE`, then `work_reason`."""
+        return work_message(self.work_reason)
 
 
 def message(reason: str) -> str:
     """The message of `vm_size_invalid`: the fixed sentence, then the reason."""
     return f"{SENTENCE} {reason}."
+
+
+def work_message(reason: str) -> str:
+    """The message of `vm_size_invalid` for a work VM (ADR-2054): `WORK_SENTENCE`, then the reason - never the sizes
+    of a class, which a work VM is not offered."""
+    return f"{WORK_SENTENCE} {reason}."
 
 
 def _shown(value: object) -> str:
@@ -244,7 +264,7 @@ def cpus(value: object, vm_class: str | None = None) -> int:
     if value is None:
         raise VmSizeInvalid(CORES_MISSING)
     if isinstance(value, bool) or not isinstance(value, int) or value not in offered(vm_class):
-        raise VmSizeInvalid(not_offered(value, vm_class))
+        raise VmSizeInvalid(not_offered(value, vm_class), not_offered(value))
     return value
 
 

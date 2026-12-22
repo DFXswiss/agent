@@ -5,6 +5,7 @@ the contract types `vm_cpus` and `vm_class` and as the closed error lists."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -13,7 +14,7 @@ from agent_hub import vm_size
 from tests.platform.contracts.harness import CONTRACTS, Contracts, load_json
 
 CATALOGUE = CONTRACTS / "vm" / "packages.json"
-KEYS = {"description", "classes", "error_code", "message"}
+KEYS = {"description", "classes", "work_vm", "error_code", "message"}
 CLASS_KEYS = {"sold", "overcommit", "chips", "sizes", "run_disk_gib", "legacy_names"}
 
 
@@ -98,6 +99,23 @@ def test_the_hub_keeps_the_same_catalogue_and_sentence() -> None:
     assert found == kept
     assert document["message"] == vm_size.SENTENCE
     assert document["error_code"] == "vm_size_invalid"
+    assert document["work_vm"] == {"cpus": list(vm_size.WORK_CPUS), "message": vm_size.WORK_SENTENCE}
+
+
+def test_the_work_vm_view_offers_one_core_and_leaves_the_class_table() -> None:
+    """ADR-2054 (owner decision of 2026-12-22, "grössere arbeits vm dürfen gar nicht angeboten werden"): the work-VM
+    view offers exactly 1 core, a size of every class with the RAM and disk of its row, and its sentence names the rule
+    and no larger size; the class table, which this rule does not touch, keeps its rows."""
+    document = load_json(CATALOGUE)
+    assert document["work_vm"]["cpus"] == [1]
+    message = document["work_vm"]["message"]
+    assert "exactly 1 CPU core, 2 GiB RAM and 15 GiB disk" in message
+    assert "KONZEPT E-97" in message
+    assert "ADR-2054" in message
+    for item in document["classes"].values():
+        assert item["sizes"][0] == {"cpus": 1, "memory_mib": 2048, "disk_gib": 15}
+    assert vm_size.SIZES == (1, 2, 4, 8, 12)
+    assert not re.search(r"\b(?:2|4|8|12|16)(?: CPU)? cores?\b|\b1, 2\b", message)
 
 
 @pytest.mark.parametrize("vm_class", ["M6", "M5"])

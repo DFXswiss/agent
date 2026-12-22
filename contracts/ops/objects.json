@@ -1299,10 +1299,10 @@
     },
     "params_workvm_request": {
       "type": "object",
-      "description": "cpus is optional: without it and without a resource declaration of command the VM gets 1 core (KONZEPT E-84 point 2, the default the hub names); with both the larger number is taken (13-work-vm.md section 2.1); the runner refuses an invalid size and a request that names size with vm_size_invalid before any other check; while the hub caps ordinary work VMs (work_max_cpus of the device state, ADR-1836) a larger cpus or declaration is vm_size_invalid as well, and a larger VM of the scope from before the cap is limit_exceeded",
+      "description": "cpus is optional and, when named, 1: a work VM has exactly 1 core (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); any other cpus and a request that names size are vm_size_invalid before any other check; a resource declaration of command above 1 core is vm_size_invalid while the hub caps the scope (work_max_cpus of the device state), and a larger VM of the scope from before the cap is limit_exceeded",
       "properties": {
         "cpus": {
-          "$ref": "#/$defs/vm_cpus"
+          "$ref": "../common.json#/$defs/work_vm_cpus"
         },
         "scope": {
           "$ref": "#/$defs/workvm_scope"
@@ -1761,8 +1761,8 @@
           "maximum": 86400
         },
         "cpus": {
-          "$ref": "#/$defs/vm_cpus",
-          "description": "optional: without it and without a resource declaration of command the run gets 1 core (KONZEPT E-84 point 2, the default the hub names); with both the larger number is taken; the runner refuses an invalid size and a request that names size with vm_size_invalid before any other check"
+          "$ref": "../common.json#/$defs/work_vm_cpus",
+          "description": "optional and, when named, 1: the test VM of a run is a work VM of exactly 1 core (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); any other cpus and a request that names size are vm_size_invalid before any other check; a resource declaration of command above 1 core is vm_size_invalid while the hub caps the scope run"
         },
         "vault": {
           "$ref": "../common.json#/$defs/vault_vm_items"

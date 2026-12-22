@@ -1518,7 +1518,7 @@ class WorkVms:
             raise OperationFailed("limit_exceeded", message=_ascii(f"{SIZE_LIMIT} {error}")) from None
         except vm_size.VmSizeInvalid as error:
             # a size, RAM or disk that is not one of the table of the device's class (ADR-1085 D15)
-            raise OperationFailed(error.code, message=error.message) from None
+            raise OperationFailed(error.code, message=error.work_message) from None
         if choice is not None:
             cap = self.work_cap(scope)
             if cap is not None and choice.cpus > cap.cpus:
@@ -1576,7 +1576,7 @@ class WorkVms:
         `vm_size.DEFAULT_MISSING`: the runner chooses no size itself (ADR-820)."""
         found = self.deps.default_cpus()
         if found is None:
-            raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.DEFAULT_MISSING))
+            raise OperationFailed(vm_size.CODE, message=vm_size.work_message(vm_size.DEFAULT_MISSING))
         return found
 
     def _ran(self, need: Need | None, vm: WorkVm, previous: int | None, command: Any = True) -> Choice | None:
@@ -5663,7 +5663,7 @@ def requested_cpus(params: Mapping[str, Any]) -> int | None:
     try:
         return vm_size.requested(params)
     except vm_size.VmSizeInvalid as error:
-        raise OperationFailed(error.code, message=error.message) from None
+        raise OperationFailed(error.code, message=error.work_message) from None
 
 
 def _cores(cpus: int, vm_class: str | None = None) -> int:

@@ -271,7 +271,9 @@ branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused
 `agent_ci_checks_waiting_by_reason{reason}` (`WAITS`), `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (only checks
 whose Review 1 comment was found, ADR-817), `agent_ci_poll_age_seconds`,
-`agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`; and
+`agent_ci_pickup_seconds_{sum,count}` (queued -> started), `agent_ci_check_seconds_{sum,count}`,
+`agent_ci_github_requests_total{type,endpoint,outcome}` (every GitHub request of the controller by the runner's
+endpoint rule and outcome, `quota.Meter`, ADR-2032 S0); and
 `agent_ci_build_info{commit}` (always 1), the commit the controller runs (`running_commit`: the
 commit `install --source <commit>` built its program environment from; `unknown` when pip did not build the program
 environment from a git commit: a checkout, an editable install, or a `--program` whose environment was built another
@@ -339,6 +341,7 @@ from agent_runner.ci.migrations import MigrationGate
 from agent_runner.ci.repos import CiConfig, Repository
 from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
+from agent_runner.github import quota
 from agent_runner.install.release import COMMIT_RE
 from agent_runner.metrics.textfile import Metric, render
 from agent_runner.workvm.jobs import DISK_FULL
@@ -1013,6 +1016,10 @@ class Metrics:
     started_at: float | None = None
     """When the controller started (its clock): before its first complete poll the poll age counts from here, so a
     controller that never completes one shows a growing age, not 0 (ADR-817, `ci-controller-polls-failing`)."""
+    requests: quota.Meter = field(default_factory=quota.Meter)
+    """The meter of the controller's GitHub clients (`ci.github.AppGitHub.meter`, `main` hands it over; ADR-2032 S0):
+    its requests by type of work, endpoint and outcome, `agent_ci_github_requests_total`, kept for the controller's
+    life whatever client made them."""
 
     @staticmethod
     def observe(pair: list[float], seconds: float) -> None:
@@ -1112,6 +1119,14 @@ class Metrics:
             metrics.append(counter(f"{name}_sum", text, None, 0))
             metrics[-1].samples = [((), round(pair[0], 3))]
             metrics.append(counter(f"{name}_count", text, None, int(pair[1])))
+        requests = Metric(
+            "agent_ci_github_requests_total",
+            "counter",
+            "GitHub requests of the controller by type of work, endpoint and outcome (ADR-2032 S0).",
+        )
+        for (kind, endpoint, outcome), value in sorted(self.requests.calls.items()):
+            requests.add((("type", kind), ("endpoint", endpoint), ("outcome", outcome)), value)
+        metrics.append(requests)
         return render(metrics)
 
 
@@ -3393,7 +3408,7 @@ def main(  # noqa: PLR0911 - one return per command
         RunnerLink(config.socket),
         github,
         line,
-        metrics=Metrics(commit=running_commit()),
+        metrics=Metrics(commit=running_commit(), requests=github.meter),
         app=github.app_slug,
         commands=github.orders,
     )

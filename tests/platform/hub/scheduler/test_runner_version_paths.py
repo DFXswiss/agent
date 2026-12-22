@@ -17,8 +17,10 @@ from uuid import UUID
 import pytest
 
 from agent_hub.device import runner_version
+from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.scheduler import load, reschedule
 from agent_hub.stream import presence
+from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH, request
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -28,6 +30,13 @@ from tests.platform.hub.tasks.support import Desk
 
 MINIMUM = runner_version.MINIMUM
 LOWER, EQUAL, GREATER = str(MINIMUM - 1), str(MINIMUM), str(MINIMUM + 1)
+
+
+@pytest.fixture
+def switches() -> Switches | None:
+    """The work VM starts of this module ask for two cores (`test_work_start.request`): every feature on but the
+    one-core rule of every work VM, which would refuse them at once (ADR-2054, `capacity/test_work_start_cap.py`)."""
+    return feature_switches.without(WORK_VM_ONE_CORE_ALL)
 
 
 def _connect(desk: Desk, device: str, header: str | None) -> None:
