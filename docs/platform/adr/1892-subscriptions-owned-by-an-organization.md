@@ -84,6 +84,9 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - A non-admin member, a former admin and anybody else get `404 not_found` for the record (its existence does not leak), as for another user's record today.
 - A device request (`claude.login`) for an organization's subscription is signed by the admin and accepted by a device only while its verified log names the signer an active admin of the owning organization.
   The hub admits, lists, delivers and keeps such a request by one rule (`_serves` of `agent_hub.requests.store`): the device holds the organization's key while the sender is an active admin - never the sender's own `CK`, so an admin without own access to the device's workgroup is served like any other.
+  The device choice follows the same rule (amendment of 2026-12-22): `GET /v1/me/devices` with a subscription purpose and `org` names for an active admin of `org` the devices that hold its key now (`eligibility.org_key_holders`), with `can`, presence and the runner-version rule as for every row.
+  So an admin the organization admitted without its consent (ADR-060, no own `CK` there) or without own workgroup access finds the device the hub prefers; the tool keeps its own check of the device against the verified log (`devicereq.org_device_keys`).
+  The admin's own `CK` eligibility and every other purpose stay as they were.
 - The routes of this ADR declare the right `org:admin` and check it with `rights.ORG_ADMIN` (`rights.can`, `rights.require`), the existing check, `404 not_found` otherwise.
 - Sessions of the organization use the subscription by its sealed `use`, as before; the release rule of ADR-788 takes an organization as owner when the use names that organization.
 - **Dashboard**: the figure "Action needed" and the case "subscriptions waiting for login or check" (`owner_requests`, the attention list) show an organization's subscription to every active admin of it.
