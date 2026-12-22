@@ -668,12 +668,11 @@ class GitHubClient:
     def _endpoint(self, method: str, target: str) -> str:
         return quota.endpoint_of(method, self._relative(target))
 
-    def count(self, resource: str | None, endpoint: str, outcome: str) -> None:
-        """One request in the daemon's meter (the monitoring textfile) and, for a resource of GitHub's quota, in the
-        budget of this client's identity for the report to the hub (`quota.Budget.tally`, ADR-1914)."""
+    def count(self, resource: str, endpoint: str, outcome: str) -> None:
+        """One request in the daemon's meter (the monitoring textfile) and in the budget of `resource` (`resource_of`)
+        of this client's identity for the report to the hub (`quota.Budget.tally`, ADR-1914)."""
         self.meter.count(endpoint, outcome)
-        if resource is not None:
-            self.gate.budget(resource).tally(endpoint, outcome)
+        self.gate.budget(resource).tally(endpoint, outcome)
 
     def _admit(self, resource: str, method: str) -> str:
         """The budget scheduler's admission (`quota.Budget.hold`): a request its lane may not send now fails

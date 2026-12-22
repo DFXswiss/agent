@@ -688,7 +688,11 @@ def test_the_hub_s_own_requests_never_change_the_executors_view_or_floors(watch:
 
 
 def test_a_failed_write_of_the_hub_meter_keeps_its_figures_for_the_next_pass() -> None:
+    """`Meter.restore` puts back everything a failed pass drained - the counted requests of a reading as well as the
+    holds - and later requests add to what came back."""
     meter = hub_meter.Meter()
+    meter.reading(HUB_APP, "core", limit=5000, remaining=4000, reset=200, lane="write", counted=True)
+    meter.reading(HUB_APP, "core", limit=5000, remaining=3990, reset=200, lane="read", counted=True)
     meter.held(HUB_APP, "core", lane="write", seconds=5)
 
     class Broken:
@@ -698,8 +702,11 @@ def test_a_failed_write_of_the_hub_meter_keeps_its_figures_for_the_next_pass() -
 
     with pytest.raises(AttributeError):
         jobs.flush_hub_meter(Broken(), meter)
+    meter.reading(HUB_APP, "core", limit=5000, remaining=3980, reset=200, lane="read", counted=True)  # after it
     [kept] = meter.drain()
     assert (dict(kept.held), dict(kept.longest)) == ({"write": 1}, {"write": 5})
+    assert dict(kept.counted) == {"write": 1, "read": 2}  # the restored one and the later one add up
+    assert (kept.remaining, kept.read) == (3980, True)
 
 
 def test_the_meter_keeps_github_s_newest_word_and_names_only_installations() -> None:

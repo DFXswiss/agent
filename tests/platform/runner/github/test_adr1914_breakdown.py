@@ -14,6 +14,7 @@ import asyncio
 from typing import Any
 
 import httpx
+import pytest
 
 from agent_runner.github import budgets, quota
 from agent_runner.github.client import GitHubClient, RateGate
@@ -29,6 +30,7 @@ from .test_adr1051_report import (
 )
 
 OTHER_SESSION = "01930099-0000-7000-8000-0000000000b2"
+THIRD_SESSION = "01930099-0000-7000-8000-0000000000c3"
 
 
 def _tally(
@@ -56,6 +58,20 @@ def test_a_budget_counts_by_caller_endpoint_and_outcome_and_counted_per_session(
     calls, sessions = budget.drained_calls()
     assert (len(calls), sessions) == (3, {SESSION: 2})
     assert (budget.calls, budget.session_calls) == ({}, {})
+
+
+def test_a_new_session_beyond_the_kept_ones_gets_no_count_but_its_calls_do(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Budget.tally` keeps the counted requests of at most `SESSIONS_KEPT` sessions per report: a further session gets
+    no entry, a session it keeps still adds, and the requests by type, endpoint and outcome count every one."""
+    monkeypatch.setattr(quota, "SESSIONS_KEPT", 2)
+    budget = quota.Budget()
+    endpoint = "GET /repos/{r}/pulls/*"
+    _tally(budget, "github.get_pull_request", SESSION, endpoint, "counted")
+    _tally(budget, "github.get_pull_request", OTHER_SESSION, endpoint, "counted")
+    _tally(budget, "github.get_pull_request", THIRD_SESSION, endpoint, "counted", times=2)  # beyond the cap
+    _tally(budget, "github.get_pull_request", SESSION, endpoint, "counted")  # a kept session still adds
+    assert budget.session_calls == {SESSION: 2, OTHER_SESSION: 1}
+    assert budget.calls == {("github.get_pull_request", endpoint, "counted"): 5}
 
 
 def test_the_client_counts_on_the_budget_of_its_identity() -> None:

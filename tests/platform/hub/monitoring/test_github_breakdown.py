@@ -95,6 +95,30 @@ def test_a_report_s_breakdown_is_kept_per_hour_and_shown_by_endpoint_caller_and_
     assert [entry["kind"] for entry in hour["callers"]] == ["github.get_checks", "keeper"]
 
 
+def test_session_counts_of_only_unknown_sessions_keep_the_calls_and_count_for_no_task(watch: Watch) -> None:
+    """`_Pass._breakdown` with session counts whose sessions the hub does not know: the calls are kept, no task row is
+    written, and every counted request is `untasked`."""
+    _hour(watch, 0)
+    only = {
+        **item(watch, 5000, counted={"read": 7}),
+        "calls": [
+            call("github.get_pull_request", PULL, "counted", 7),
+            call("github.get_pull_request", PULL, "fresh", 3),
+        ],
+        "session_calls": [{"session": UNKNOWN_SESSION, "count": 7}],
+    }
+    assert report(watch, watch.shared, only).status_code == 200
+    assert watch.desk.rows("SELECT count(*) FROM hub.github_task_hour") == [(0,)]
+    assert watch.desk.rows("SELECT outcome, calls FROM hub.github_call_hour ORDER BY outcome") == [
+        ("counted", 7),
+        ("fresh", 3),
+    ]
+    found = admin(watch).browser.get(BREAKDOWN, params={"identity": "installation:31", "hours": "1"})
+    assert found.status_code == 200, found.text
+    total = found.json()["total"]
+    assert (total["tasks"], total["untasked"], total["outcomes"]["counted"]) == ([], 7, 7)
+
+
 def test_only_platform_admins_read_the_breakdown_and_its_query_is_checked(watch: Watch) -> None:
     query = {"identity": "installation:31"}
     assert watch.world.user().browser.get(BREAKDOWN, params=query).status_code == 403

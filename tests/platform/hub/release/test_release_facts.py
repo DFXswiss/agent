@@ -112,6 +112,78 @@ def test_every_read_of_the_release_facts_is_in_the_hub_meter(monkeypatch: pytest
     assert meter.drain() == []
 
 
+class RenewingTokens(MeteredTokens):
+    """A metered provider that renews its token after each drop and records the drops."""
+
+    def __init__(self, org: str) -> None:
+        super().__init__(org)
+        self.dropped: list[str] = []
+
+    def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
+        super().token(repo, permissions, org=org)
+        return f"t0ken{len(self.dropped)}"
+
+    def drop(self, repo: str, permissions: Mapping[str, str], token: str, *, org: str) -> None:
+        self.dropped.append(token)
+
+
+def test_a_401_drops_the_token_and_asks_again_and_both_answers_are_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Reader.read_one`: GitHub's `401` drops the token, the read asks once more with a new one, and both answers are
+    counted reads of the installation in the hub's meter."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    sent: list[str] = []
+    answers = [httpx.Response(401, json={"message": "Bad credentials"}), httpx.Response(200, json=answer())]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers["Authorization"])
+        return answers.pop(0)
+
+    tokens = RenewingTokens("o")
+    found = facts.Reader(tokens, transport=httpx.MockTransport(handle))
+    assert found.read_one("o", NUMBER).head_sha == HEAD
+    found.close()
+    assert tokens.dropped == ["t0ken0"]
+    assert sent == ["token t0ken0", "token t0ken1"]
+    [taken] = meter.drain()
+    assert (taken.identity, dict(taken.counted)) == ("installation:6080269", {"read": 2})
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [(httpx.ReadTimeout("slow"), "timeout"), (httpx.ConnectError("down"), "unreachable")],
+)
+def test_a_timeout_or_a_transport_error_is_a_fact_error_and_no_answer(
+    failure: Exception, code: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Reader.read_one`: a timeout is `timeout`, any other transport error `unreachable`; neither is an answer the
+    meter counts."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        raise failure
+
+    found = facts.Reader(MeteredTokens("o"), transport=httpx.MockTransport(handle))
+    with pytest.raises(facts.FactError, match=code):
+        found.read_one("o", NUMBER)
+    found.close()
+    assert meter.drain() == []
+
+
+def test_a_200_whose_body_is_no_json_is_a_counted_read_and_a_graphql_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Reader.read_one`: a `200` whose body is not JSON is counted in the meter and refused as `graphql_error`."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    page = httpx.MockTransport(lambda _request: httpx.Response(200, text="<html"))
+    found = facts.Reader(MeteredTokens("o"), transport=page)
+    with pytest.raises(facts.FactError, match="graphql_error"):
+        found.read_one("o", NUMBER)
+    found.close()
+    [taken] = meter.drain()
+    assert (dict(taken.counted), dict(taken.held)) == ({"read": 1}, {})
+
+
 def _kept(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
     return checkpoints.outbox.desk.rows(
         "SELECT head_sha, main_sha, parent_base, parent_head, tree, read_error FROM hub.release_fact"
