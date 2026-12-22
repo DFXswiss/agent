@@ -166,6 +166,25 @@ def test_the_list_of_2026_12_14_is_valid_and_names_no_start() -> None:
     assert prices.runtime_charge(parsed, _held(12), HOUR_MS) == 12 * PER
 
 
+def test_the_list_of_2026_12_22_adds_the_two_5_6_models_at_their_catalog_prices() -> None:
+    """The list of 2026-12-14 with `claude-opus-5-6` and `claude-sonnet-5-6` added at the list prices the model catalog
+    names for them; no start of its own, everything else unchanged."""
+    added = ("claude-opus-5-6", "claude-sonnet-5-6")
+    new = json.loads((REPO / "docs/platform/billing/price-list-2026-12-22.json").read_text(encoding="utf-8"))
+    before = json.loads((REPO / "docs/platform/billing/price-list-2026-12-14.json").read_text(encoding="utf-8"))
+    catalog = json.loads((REPO / "contracts/model-catalog.example.json").read_text(encoding="utf-8"))
+    parsed = prices.parse(new)
+    assert parsed.valid_from is None
+    assert set(parsed.models) == set(prices.parse(before).models) | set(added)
+    for model in added:
+        assert new["tokens"]["models"][model] == catalog["models"][model]["price_per_mtok"]
+    kept = {key: value for key, value in new["tokens"]["models"].items() if key not in added}
+    assert {**new["tokens"], "models": kept} == before["tokens"]
+    assert {key: value for key, value in new.items() if key not in ("tokens", "note")} == {
+        key: value for key, value in before.items() if key not in ("tokens", "note")
+    }
+
+
 def _scene(bill: Bill, document: dict[str, Any]) -> str:
     bill.platform()
     bill.add_prices(document)

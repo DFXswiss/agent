@@ -65,6 +65,10 @@ field says USD.
 - The list of the packages is `docs/platform/billing/price-list-2026-12-14.json`: 0.072 USD per package hour, a dedicated Mac at 12 packages (0.864 USD per hour) and at least 24 hours (20.736 USD), tokens and factors unchanged.
   The price (ADR-1085 D11): a Mac mini M6 (CHF 1299 = USD 1511.78 at 1.1638) and a year of electricity (613.2 kWh at CHF 0.265 = CHF 162.50 = USD 189.12) cost USD 1700.89; over the 26280 package-hours of a year at 25 % utilisation that is 0.0647, divided by 0.9 for the 10 % referral 0.0719, rounded up to 0.072 (check: 26280 × 0.072 × 0.9 = 1702.94).
   It names no `valid_from`: no hub puts it in force, which stays a separate order.
+- `docs/platform/billing/price-list-2026-12-22.json` is that list with the two models the catalog offers since
+  2026-12-22, `claude-opus-5-6` and `claude-sonnet-5-6`, at the provider's list prices (the same as their 5.5 models);
+  everything else as 2026-12-14, no `valid_from`, not in force either (test
+  `test_the_list_of_2026_12_22_adds_the_two_5_6_models_at_their_catalog_prices`).
 - Real cost and computed cost stay apart (owner decision of 2026-12-14): not charged never means not computed.
   The real cost is the charge against the credit above (an M6 Lima VM: packages × `per_package_hour`; a dedicated Mac: `mac_packages` × `per_package_hour`; an M5 Lima VM and every org device: 0).
   The computed cost is the USD equivalent at the market prices (`hub.market_price`, ADR-477 section 7) that `agent_hub.consumption.outbox` records for every valid `runtime` item of every device, class and VM kind, charged or not.
