@@ -1,8 +1,8 @@
 // The organization part of the credential world (ADR-1892): the organization's key with the user's own wrap, its
 // subscriptions as the hub lists them - `A` waits for a check for humans and holds its own mailbox, `B` waits for its
 // mailbox (no name, no mailbox, no need stored yet), `C` waits for a login but does not open here (sealed under
-// another key), `D` is measured and waits for nothing, `GONE` is listed but its record is gone -, `owner_requests`
-// naming `A`, `B` and `C`, and the devices of its key (`orgDevices`).
+// another key), `D` is measured and waits for nothing, `GONE` waits but its record is gone -, `owner_requests`
+// naming `A`, `B`, `C` and `GONE`, and the devices of its key (`orgDevices`).
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { Secret } from '../../../src/core/crypto/secret';
@@ -74,7 +74,7 @@ export async function orgWorld(options: { member?: boolean; on?: boolean; noPlat
       row(GONE, null),
     ],
     rotation_due: true,
-    owner_requests: { count: 3, subscriptions: [A, B, C] },
+    owner_requests: { count: 4, subscriptions: [A, B, C, GONE] },
   };
   t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => answer);
   return { t, hub, key, answer };

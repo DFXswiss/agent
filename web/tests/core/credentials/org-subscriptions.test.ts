@@ -25,7 +25,7 @@ import {
 import { validRequestBody } from '../../../src/core/requests/bodies';
 import { prepareRequest } from '../../../src/core/requests/client';
 import { adminOrgIds, loadOrgSubscriptions, orgWaiting } from '../../../src/core/subscriptions/orgs';
-import { D, ORG_MAILBOX as MAILBOX, orgDevices, orgWorld } from './org-hub';
+import { D, GONE, ORG_MAILBOX as MAILBOX, orgDevices, orgWorld } from './org-hub';
 import { A, B, C } from './sub-hub';
 import type { CredWorld } from './world';
 
@@ -49,17 +49,24 @@ async function sent(t: CredWorld) {
 
 describe("an organization's subscriptions in an admin's browser", () => {
   it('lists the waiting ones to an active admin, opened with the organization key', async () => {
-    const { t } = await orgWorld();
+    const { t, hub } = await orgWorld();
     expect(adminOrgIds(t.store.getState())).toEqual([t.org]);
     expect((await orgKeys(t.context, t.org)).map((item) => item.epoch)).toEqual([1]);
+    const read: string[] = [];
+    const handle = hub.handle.bind(hub);
+    hub.handle = (method, id, body) => {
+      read.push(id);
+      return handle(method, id, body);
+    };
     const found = await loadOrgSubscriptions(t.context, t.org);
     expect(found.rotationDue).toBe(true);
-    // the record that is gone is left out; the one that does not open names its code and nothing of it
+    // only the waiting records are read: the measured one is not; the one that is gone is left out; the one that does
+    // not open names its code and nothing of it
+    expect(read).toEqual([A, B, C, GONE]);
     expect(found.rows.map((row) => [row.key, row.name, row.email, row.mailbox, row.token, row.code])).toEqual([
       [A, 'Tessa', MAILBOX.email, MAILBOX.email, true, null],
       [B, null, 'team@example.com', null, true, null],
       [C, null, null, null, false, 'decrypt_failed'],
-      [D, 'Hugo', 'team@example.com', null, true, null],
     ]);
     // the hub's set, the longest waiting first (no need stored yet counts as the oldest), then by key
     expect(orgWaiting(found).map((row) => [row.key, row.need?.blocker ?? null])).toEqual([
@@ -68,15 +75,15 @@ describe("an organization's subscriptions in an admin's browser", () => {
       [C, 'manual'],
     ]);
     expect(JSON.stringify(found)).not.toContain(MAILBOX.imap_password);
-    // from a hub that names no `owner_requests`: the rows whose need names a blocker
-    expect(orgWaiting({ ...found, asking: null }).map((row) => row.key)).toEqual([A, C]);
   });
 
   it('reads an older answer, an empty list and refuses a malformed one', async () => {
     const { t, answer } = await orgWorld();
     const older = { subscriptions: answer.subscriptions, rotation_due: answer.rotation_due };
     t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => older);
-    expect((await loadOrgSubscriptions(t.context, t.org)).asking).toBeNull();
+    // from a hub that names no `owner_requests`: the rows whose need names a blocker
+    const fromOlder = await loadOrgSubscriptions(t.context, t.org);
+    expect([fromOlder.asking, fromOlder.rows.map((row) => row.key)]).toEqual([null, [A, C]]);
     t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({ ...answer, owner_requests: { count: 0 } }));
     expect((await loadOrgSubscriptions(t.context, t.org)).asking).toBeNull();
     t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({ subscriptions: [], rotation_due: false }));

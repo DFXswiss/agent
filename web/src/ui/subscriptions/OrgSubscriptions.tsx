@@ -18,6 +18,8 @@ import {
   type OrgSubscriptions as Loaded,
   orgWaiting,
 } from '../../core/subscriptions/orgs';
+import { CopyButton } from '../calm/CopyButton';
+import { COPIED_MS } from '../calm/NameWithId';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -186,11 +188,17 @@ function OrgSection({
         {t('subscription-login.org.title')} – <OrgName org={org} />
       </h2>
       {state.found.rotationDue && (
-        <p className="px-4 text-sm text-gray-700" data-testid="orgsubs.rotation">
-          {t('subscription-login.org.rotation-due', {
-            command: `agent-platform subscriptions org-rotate --org ${org}`,
-          })}
-        </p>
+        // in words what an admin does; the command (with the organization's ID) only behind its copy control (C9)
+        <div className="flex flex-wrap items-center gap-2 px-4 text-sm text-gray-700" data-testid="orgsubs.rotation">
+          <span>{t('subscription-login.org.rotation-due')}</span>
+          <CopyButton
+            text={`agent-platform subscriptions org-rotate --org ${org}`}
+            label={t('subscription-login.org.rotation-copy')}
+            status={{ copied: t('calm.copy-id.copied'), failed: t('calm.copy-id.failed') }}
+            resetMs={COPIED_MS}
+            testId="orgsubs.rotation.copy"
+          />
+        </div>
       )}
       {shown.length > 0 && (
         <ul className="flex flex-col divide-y divide-gray-100" data-testid="orgsubs.list">

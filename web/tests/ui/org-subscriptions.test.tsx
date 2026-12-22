@@ -41,7 +41,16 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     expect(within(row(B)).queryByTestId('orgsubs.row.need')).toBeNull();
     expect(within(row(C)).getByTestId('orgsubs.row.unopened')).toHaveAttribute('data-code', 'decrypt_failed');
     expect(within(row(C)).queryByTestId('orgsubs.row.login')).toBeNull();
-    expect(screen.getByTestId('orgsubs.rotation')).toHaveTextContent(`subscriptions org-rotate --org ${t.org}`);
+    // the rotation in words, the command with the organization's ID only behind its copy control (calm pages C9)
+    expect(screen.getByTestId('orgsubs.rotation')).toHaveTextContent('waits for a rotation');
+    expect(screen.getByTestId('orgsubs.rotation')).not.toHaveTextContent(t.org);
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: (text: string) => Promise.resolve(void copied.push(text)) },
+      configurable: true,
+    });
+    fireEvent.click(screen.getByTestId('orgsubs.rotation.copy'));
+    await waitFor(() => expect(copied).toEqual([`agent-platform subscriptions org-rotate --org ${t.org}`]));
     expect(screen.queryByTestId('orgsubs.show-all')).toBeNull();
     fireEvent.click(within(row(A)).getByTestId('orgsubs.row.login'));
     await waitFor(() => expect(d.sent).toHaveLength(1));

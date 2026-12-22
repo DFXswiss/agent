@@ -6,12 +6,12 @@
 //   none while the switch is off. Nobody else sees anything of an organization's subscriptions.
 // - `loadOrgSubscriptions`: `GET /v1/orgs/{org}/subscriptions` - the rows with reading and need as the own list has
 //   them (`listedItems`), `owner_requests` (the keys of the ones that ask an admin to act, by the rule of the tile
-//   "Needs a decision", so the page lists exactly what the tile counts) and `rotation_due` -, then each record opened
-//   with the organization's key (`orgKeys`, `openSubscription` with `org`) for what only an admin may read: its name,
-//   address, own mailbox and whether it holds a token. A record that does not open keeps the hub's need and names its
-//   code; it is never logged in from here.
-// - `orgWaiting`: the rows that ask an admin (the hub's `owner_requests`; from an older hub that names none, a row
-//   whose need names a blocker), the longest waiting first.
+//   "Needs a decision", so the page lists exactly what the tile counts) and `rotation_due` -, then only the records that
+//   ask an admin (the hub's `owner_requests`; from an older hub that names none, a row whose need names a blocker)
+//   opened with the organization's key (`orgKeys`, `openSubscription` with `org`) for what only an admin may read: its
+//   name, address, own mailbox and whether it holds a token. A record that does not open keeps the hub's need and names
+//   its code; it is never logged in from here.
+// - `orgWaiting`: those rows, the longest waiting first.
 import { meOrgs } from '../account/session';
 import { isMailbox, openSubscription } from '../credentials/subscriptions';
 import { adminLog, orgKeys } from '../credentials/orgkeys';
@@ -75,7 +75,13 @@ function askingOf(body: Record<string, unknown>): string[] | null {
 export async function loadOrgSubscriptions(context: RequestsContext, org: string): Promise<OrgSubscriptions> {
   const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/subscriptions`);
   if (!isRecord(body) || typeof body.rotation_due !== 'boolean') throw new HubError('unavailable', 200);
-  const listed = listedItems(body);
+  const asking = askingOf(body);
+  // only the records that wait for an admin are read and opened (the section shows no other); from an older hub that
+  // names none, the ones whose need names a blocker
+  const named = asking === null ? null : new Set(asking);
+  const listed = listedItems(body).filter((item) =>
+    named === null ? item.need !== null && item.need.blocker !== null : named.has(item.id),
+  );
   const keys = listed.length === 0 ? [] : await orgKeys(context, org);
   const rows: OrgSubscriptionRow[] = [];
   for (const item of listed) {
@@ -96,14 +102,12 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
       rows.push({ ...base, name: null, email: null, mailbox: null, token: false, code: requestErrorCode(error) });
     }
   }
-  return { org, rows, asking: askingOf(body), rotationDue: body.rotation_due };
+  return { org, rows, asking, rotationDue: body.rotation_due };
 }
 
-/** The rows that ask an admin to act (module comment), the longest waiting first. */
+/** The rows that ask an admin to act (module comment) - the only ones `loadOrgSubscriptions` opens -, the longest
+ *  waiting first. */
 export function orgWaiting(found: OrgSubscriptions): OrgSubscriptionRow[] {
-  const named = found.asking === null ? null : new Set(found.asking);
-  const asks = (row: OrgSubscriptionRow) =>
-    named === null ? row.need !== null && row.need.blocker !== null : named.has(row.key);
   const since = (row: OrgSubscriptionRow) => row.need?.since ?? 0;
-  return found.rows.filter(asks).sort((a, b) => since(a) - since(b) || a.key.localeCompare(b.key));
+  return [...found.rows].sort((a, b) => since(a) - since(b) || a.key.localeCompare(b.key));
 }
