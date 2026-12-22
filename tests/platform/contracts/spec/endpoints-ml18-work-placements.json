@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints of ML-18 (docs/platform/runner-host-inventory.md, second part): the target's report of a placed work VM and the source's cancel of it (03-api.md section 6.1).",
+  "description": "Endpoints of ML-18 (docs/platform/runner-host-inventory.md, second part; feature work_vm_anywhere): the target's report of a placed work VM and the source's cancel of it (03-api.md section 6.1).",
   "rights": [
     "device"
   ],

@@ -791,6 +791,15 @@ class Estate:
                 (self.session, device.id, "0123456789abcdef", now, now + timedelta(minutes=2), now, now),
             ),
             (
+                # the work VM of that start placed on the device and ended when the device deleted it, kept as its
+                # record (ML-18, migration 20261222222426_work_placement)
+                "INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,"
+                " disk_mib, state, created_at, expires_at, accepted_at, started_at, ended_at)"
+                " SELECT %s, w.seq, %s, %s, %s, %s, 2, 4096, 30720, 'ended', %s, %s, %s, %s, %s FROM hub.work_start w"
+                " WHERE w.session_id = %s AND w.ticket = '0123456789abcdef'",
+                (new_id(), self.session, self.task, device.id, device.id, now, now, now, now, now, self.session),
+            ),
+            (
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),

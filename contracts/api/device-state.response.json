@@ -1615,7 +1615,7 @@
         },
         "work_placements": {
           "type": "array",
-          "description": "ML-18 of docs/platform/runner-host-inventory.md, second part (ADR-1774 V1 and V4): the live placements of kind work the hub placed on this device - each the work VM of a session of another device or of this one, which the device obtains, reports (POST /v1/device/work-placements/report) and serves over the placement's stream; a placement the list no longer names is deleted. Sent, also empty, only to a runner that announced work.placed; absent otherwise and from older hubs. Never a command, a workspace or a credential",
+          "description": "ML-18 of docs/platform/runner-host-inventory.md, second part (ADR-1774 V1 and V4): the live placements the hub placed on this device - each the work VM of a session of another device or of this one, which the device obtains, reports (POST /v1/device/work-placements/report) and serves to the session's device; a placement the list no longer names is deleted. Sent, also empty, only while the switch work_vm_anywhere is on and only to a runner that announced work.placed; absent otherwise and from older hubs. Never a command, a workspace or a credential",
           "maxItems": 256,
           "items": {
             "type": "object",

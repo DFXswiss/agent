@@ -1,1 +1,0 @@
-{"kind": "vm", "reason": "an older runner holds no work VM on another device and serves none placed on itself; the hub places a work VM only between devices that announced work.placed"}

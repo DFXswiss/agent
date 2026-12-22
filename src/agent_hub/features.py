@@ -292,9 +292,11 @@ WORK_VM_ANYWHERE = "work_vm_anywhere"
 second part; ADR-1774 V1 and V4, ADR-2020 D-2020-13 and D-2020-14, `agent_hub.workplace.store`): the hub's admission of
 work starts (`POST /v1/device/work-start`) places a start of the kind `work` of a caller that announced `work.placed`
 on the first eligible device with room by the occupancy order, the caller's own device one candidate among the
-others, without moving the session or its task; the target lists it in `work_placements` of its desired state. Off,
-every start of the kind `work` is admitted as before (`agent_hub.capacity.starts`), also for a caller with the feature.
-No route is behind it."""
+others, without moving the session or its task; the target lists it in `work_placements` of its desired state and
+reports it (`POST /v1/device/work-placements/report`), the source ends it (`POST /v1/device/work-placements/cancel`).
+Off, every start of the kind `work` is admitted as before (`agent_hub.capacity.starts`), also for a caller with the
+feature; neither route exists, the desired state has no `work_placements`, and none of it costs a statement. It stays
+off until the session's calls can reach a placed VM between two devices (the stream of #1776, the runner's wiring)."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

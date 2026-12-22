@@ -877,6 +877,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per work VM start a runner asked the hub to admit for a session (ticket, caller and kind), closed and"
             " never deleted; its overwritten grants and closes are kept in row_history (WORK-START, E-66)",
         ),
+        "work_placement": (
+            "record",
+            "one per placement of a work VM start on a device (ML-18, 20261222222426_work_placement), ended once"
+            " (ended, refused, lost or cancelled) and never deleted (E-66); grows with the placed work VMs, at most one"
+            " live per ticket; readers load one ticket's placements or the live ones of one target (indexes"
+            " work_placement_live, work_placement_target)",
+        ),
         "launcher_order": (
             "record",
             "one per order of the minimal VM launcher to a device (start, stop, delete; ADR-2020 section 4, ML-03,"

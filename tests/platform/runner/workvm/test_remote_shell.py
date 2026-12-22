@@ -10,10 +10,12 @@ with the VM on another device whose stream breaks in the middle of the work. The
 `shell(...)` built with the manager's own argv builders and parsers (`agent_runner.workvm.jobs`): the push of the
 workspace (`HELPER apply`) with uncommitted files and their modes, two jobs with their outputs and exit codes, a job
 killed while it runs, the job list, the helper's version and `workvm_sync` from the VM (`HELPER pack`, to a file and to
-an open file). All three give the same answers, byte for byte, and every command ran exactly once in its VM.
+an open file). All three give the same answers, byte for byte, and every command ran exactly once in its VM: the calls
+that reached each VM equal those of the VM's own shell, one by one.
 
-The stream between the two devices is the in-memory stand-in of the phase `calls` of #1776's stream (`Hub`): it hands
-whole records on and records what it saw, which is ciphertext only.
+The stream between the two devices is an in-memory stand-in of the abstract `remote.Link` (`Hub`; the transport
+between real devices follows #1776): it hands whole records on, records what it saw, which is ciphertext, call IDs and
+numbers only, and can break the stream at any record of either side or drop or replay one record.
 """
 
 from __future__ import annotations
@@ -193,24 +195,33 @@ class SimVm:
         return 0, json.dumps(header).encode() + b"\n" + body
 
 
+Tamper = tuple[str, int, str]
+"""`(role, n, what)`: the `n`th record `role` sends over the hub is dropped (`drop`) or handed on twice (`replay`)."""
+
+
 class End:
     """One end of an in-memory stream: whole records each way, `ConnectionError` once the stream broke."""
 
     def __init__(self, hub: Hub, inbox: asyncio.Queue[bytes | None], outbox: asyncio.Queue[bytes | None], role: str):
         self.hub, self.inbox, self.outbox, self.role = hub, inbox, outbox, role
         self.broken = False
+        self.ends: list[End] = []
 
     async def send(self, message: bytes | str) -> None:
         assert isinstance(message, bytes)
         if self.broken:
             raise ConnectionError("broken")
         self.hub.seen.append(message)
-        if self.role == "target":
-            self.hub.answers += 1
-            if self.hub.answers == self.hub.break_at:
-                self.hub.break_stream()
-                raise ConnectionError("broken")
+        self.hub.sent[self.role] += 1
+        count = self.hub.sent[self.role]
+        if count == self.hub.break_at.get(self.role):
+            self.hub.break_stream(self.ends)
+            raise ConnectionError("broken")
+        if self.hub.tamper == (self.role, count, "drop"):
+            return
         await self.outbox.put(message)
+        if self.hub.tamper == (self.role, count, "replay"):
+            await self.outbox.put(message)
 
     async def recv(self) -> bytes | str:
         message = await self.inbox.get()
@@ -220,22 +231,35 @@ class End:
 
 
 class Hub:
-    """The stand-in of the hub's stream (the phase `calls` of #1776): pairs the source's end with the target's
-    `RemoteServer`, hands whole records on, records every record it handed (`seen`) and breaks the stream once at the
-    `break_at`th record of the target (an answer lost on its way)."""
+    """The stand-in of the stream between the devices (an in-memory `remote.Link`): pairs the source's end with the
+    target's `RemoteServer`, hands whole records on, records every record it handed (`seen`) and counts the records of
+    each side (`sent`). It breaks the stream once at the `break_at[role]`th record of that side (a record lost on its
+    way, the sender sees the error), drops or replays one record (`tamper`), and ends the stream for both sides when the
+    target stops serving it (as a real stream closes)."""
 
-    def __init__(self, server: remote.RemoteServer, *, break_at: int | None = None) -> None:
+    def __init__(
+        self,
+        server: remote.RemoteServer,
+        *,
+        break_at: int | None = None,
+        source_break_at: int | None = None,
+        tamper: Tamper | None = None,
+    ) -> None:
         self.server = server
-        self.break_at = break_at
-        self.answers = 0
+        self.break_at = {
+            role: value for role, value in (("target", break_at), ("source", source_break_at)) if value is not None
+        }
+        self.tamper = tamper
+        self.sent: Counter[str] = Counter()
         self.seen: list[bytes] = []
         self.streams = 0
-        self._ends: list[End] = []
 
-    def break_stream(self) -> None:
-        for end in self._ends:
-            end.broken = True
-            end.inbox.put_nowait(None)
+    @staticmethod
+    def break_stream(ends: list[End]) -> None:
+        for end in ends:
+            if not end.broken:
+                end.broken = True
+                end.inbox.put_nowait(None)
 
     @contextlib.asynccontextmanager
     async def opener(self) -> AsyncIterator[remote.Link]:
@@ -243,9 +267,10 @@ class Hub:
         to_source: asyncio.Queue[bytes | None] = asyncio.Queue()
         source = End(self, to_source, to_target, "source")
         target = End(self, to_target, to_source, "target")
-        self._ends = [source, target]
+        source.ends = target.ends = ends = [source, target]
         self.streams += 1
         serving = asyncio.ensure_future(self.server.serve(target))
+        serving.add_done_callback(lambda _done: self.break_stream(ends))
         try:
             yield source
         finally:
@@ -293,25 +318,48 @@ def seal() -> remote.RecordSeal:
     return remote.RecordSeal(remote.new_key(), "0193002d-0000-7000-8000-0000000000d1")
 
 
-def placed(vm: SimVm, scratch: Path, *, break_at: int | None = None) -> tuple[remote.RemoteShell, Hub]:
+def placed(
+    vm: SimVm,
+    scratch: Path,
+    *,
+    break_at: int | None = None,
+    source_break_at: int | None = None,
+    tamper: Tamper | None = None,
+) -> tuple[remote.RemoteShell, Hub]:
     keys = seal()
     server = remote.RemoteServer(vm, keys, scratch=scratch / "kept")
-    hub = Hub(server, break_at=break_at)
+    hub = Hub(server, break_at=break_at, source_break_at=source_break_at, tamper=tamper)
     return remote.RemoteShell(hub.opener, keys), hub
 
 
-def ran_once(vm: SimVm) -> None:
-    """Each job started once and each workspace-changing command ran once in the VM."""
+def ran_once(vm: SimVm, reference: SimVm) -> None:
+    """Each command ran once in the VM: the calls that reached it are exactly those of the VM's own shell
+    (`reference`), one by one and in order - every `apply`, `start`, `wait`, `kill`, `list`, `pack` and `version` once
+    -, each job started once and the workspace's log holds one line."""
+    assert vm.calls == reference.calls
     assert vm.started == Counter(dict.fromkeys(JOBS, 1))
     assert (vm.root / "log").read_text() == "ran-one\n"
-    assert sum(1 for call in vm.calls if call[3] == "apply") == 1
-    assert sum(1 for call in vm.calls if call[3] == "kill") == 1
+
+
+async def counted(tmp_path: Path) -> tuple[dict[str, Any], SimVm, Counter[str]]:
+    """The answers and the VM of the VM's own shell, and the records each side sends for the same work on an unbroken
+    stream (the positions the tests break at)."""
+    reference_vm = SimVm(tmp_path / "reference")
+    reference = await work(reference_vm, tmp_path)
+    vm = SimVm(tmp_path / "counted")
+    shell, hub = placed(vm, tmp_path / "counted-device")
+    assert await work(shell, tmp_path) == reference
+    await shell.close()
+    ran_once(vm, reference_vm)
+    assert hub.streams == 1
+    return reference, reference_vm, hub.sent
 
 
 def test_the_work_goes_on_alike_on_one_device_and_on_two(tmp_path: Path) -> None:
     """The acceptance: the same answers, the same workspace byte for byte with its modes and uncommitted files, the same
     outputs and exit codes, through the VM's own shell, with the placed VM on the session's own device and with the VM
-    on another device whose stream broke while an answer was on its way; every command ran once."""
+    on another device whose stream broke while an answer was on its way; every command ran once in each VM, the calls
+    that reached each VM equal those of the VM's own shell."""
 
     async def scene() -> tuple[dict[str, Any], ...]:
         local_vm = SimVm(tmp_path / "local")
@@ -325,7 +373,7 @@ def test_the_work_goes_on_alike_on_one_device_and_on_two(tmp_path: Path) -> None
         other = await work(other_shell, tmp_path)
         await other_shell.close()
         for vm in (local_vm, same_vm, other_vm):
-            ran_once(vm)
+            ran_once(vm, local_vm)
         assert same_hub.streams == 1
         assert other_hub.streams == 2  # the broken stream was opened again and the call repeated under its ID
         return local, same, other
@@ -345,17 +393,114 @@ def test_the_work_goes_on_alike_on_one_device_and_on_two(tmp_path: Path) -> None
 
 
 def test_a_lost_answer_runs_no_command_twice(tmp_path: Path) -> None:
-    """The stream breaks at every possible answer record in turn: whatever was lost, each job starts once, the
-    workspace's log holds one line and the answers equal those of the VM's own shell."""
+    """The stream breaks at every answer record of the target in turn: whatever was lost, the answers equal those of
+    the VM's own shell and every command reached the VM once (`ran_once`)."""
+
+    async def scene() -> int:
+        reference, reference_vm, sent = await counted(tmp_path)
+        for break_at in range(1, sent["target"] + 1):
+            vm = SimVm(tmp_path / f"vm-{break_at}")
+            shell, hub = placed(vm, tmp_path / f"device-{break_at}", break_at=break_at)
+            assert await work(shell, tmp_path) == reference, break_at
+            await shell.close()
+            ran_once(vm, reference_vm)
+            assert hub.streams == 2, break_at
+        return sent["target"]
+
+    assert asyncio.run(scene()) >= 20
+
+
+def test_a_break_while_the_source_sends_runs_no_command_twice(tmp_path: Path) -> None:
+    """The stream breaks at every record of the source in turn - each `call.open` and each `call.data` of an input (the
+    workspace pushed with `apply`, the specs of the jobs): the call is repeated on a new stream, the answers equal those
+    of the VM's own shell and every command reached the VM once."""
+
+    async def scene() -> int:
+        reference, reference_vm, sent = await counted(tmp_path)
+        for break_at in range(1, sent["source"] + 1):
+            vm = SimVm(tmp_path / f"vm-{break_at}")
+            shell, hub = placed(vm, tmp_path / f"device-{break_at}", source_break_at=break_at)
+            assert await work(shell, tmp_path) == reference, break_at
+            await shell.close()
+            ran_once(vm, reference_vm)
+            assert hub.streams == 2, break_at
+        return sent["source"]
+
+    assert asyncio.run(scene()) >= 15
+
+
+BIG = {"big.bin": (0o644, bytes(range(256)) * 1024)}
+"""A workspace of 256 KiB: its push is a `call.open` and five `call.data` records."""
+
+
+def test_a_dropped_or_replayed_record_counts_the_stream_as_broken(tmp_path: Path) -> None:
+    """The hub stand-in drops or replays one record: a call.out of the target (the source sees a gap or a repeat) and a
+    call.data of the source's input (the target sees it). Each time the stream counts as broken, the call is repeated
+    on a new stream under its ID, and the VM gets the push once with the whole workspace and the version once."""
+
+    async def one(name: str, tamper: Tamper) -> None:
+        vm = SimVm(tmp_path / name)
+        shell, hub = placed(vm, tmp_path / f"{name}-device", tamper=tamper)
+        pushed = await shell(["sudo", "-n", jobs.HELPER, "apply", "."], stdin=tar_of(BIG), timeout=60.0, limit=64)
+        version = jobs.helper_version(await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64))
+        await shell.close()
+        assert (pushed.returncode, version) == (0, 7), name
+        assert [call[3] for call in vm.calls] == ["apply", "version"], name
+        assert (vm.root / "big.bin").read_bytes() == BIG["big.bin"][1], name
+        assert hub.streams == 2, name
 
     async def scene() -> None:
-        reference = await work(SimVm(tmp_path / "reference"), tmp_path)
-        for break_at in (1, 2, 3, 4, 8, 12):
-            vm = SimVm(tmp_path / f"vm-{break_at}")
-            shell, _hub = placed(vm, tmp_path / f"device-{break_at}", break_at=break_at)
-            assert await work(shell, tmp_path) == reference
-            await shell.close()
-            ran_once(vm)
+        # the target's records: the `call.close` of the push (1), then the version's call.out (2) and `call.close` (3)
+        await one("out-dropped", ("target", 2, "drop"))
+        await one("out-replayed", ("target", 2, "replay"))
+        # the source's records: the push's `call.open` (1) and its call.data records (2 to 6)
+        await one("data-dropped", ("source", 3, "drop"))
+        await one("data-replayed", ("source", 3, "replay"))
+        await one("open-replayed", ("source", 1, "replay"))
+
+    asyncio.run(scene())
+
+
+def test_a_record_under_another_number_or_call_does_not_open(tmp_path: Path) -> None:
+    """The call ID and the number are bound into the associated data: a record moved to another number or call by the
+    hub that hands it on does not open."""
+    keys = seal()
+    header = {"call": "1" * 32, "kind": "version", "argv": jobs.version_argv(), "timeout": 5.0, "limit": 64}
+    blob = remote.sealed(keys, "source", 0, remote.OPEN, {**header, "input": False})
+    assert remote.opened(keys, "source", blob)[3] == 0
+    renumbered = blob[:16] + (1).to_bytes(4, "big") + blob[20:]
+    moved = bytes.fromhex("2" * 32) + blob[16:]
+    for forged in (renumbered, moved):
+        with pytest.raises(CryptoError):
+            remote.opened(keys, "source", forged)
+    with pytest.raises(CryptoError):
+        remote.opened(keys, "target", blob)
+
+
+def test_a_broken_send_fails_a_long_wait_at_once(tmp_path: Path) -> None:
+    """A `wait` of up to 10 s is open when another call's send breaks the stream: the wait is failed at once and
+    repeated on the new stream under its ID (the target answers it from the run it already began), long before its own
+    timeout of 40 s and the margin; the job's wait reached the VM once."""
+
+    async def scene() -> None:
+        vm = SimVm(tmp_path / "vm")
+        shell, hub = placed(vm, tmp_path)
+        spec = jobs.start_input("sleep 2", [], None)
+        await shell(jobs.start_argv(JOBS[0], "/workspace", None), stdin=spec, timeout=30.0, limit=4096)
+        begun = time.monotonic()
+        waiting = asyncio.ensure_future(
+            shell(jobs.wait_argv(JOBS[0], None, 4096, 10), stdin=None, timeout=40.0, limit=8192)
+        )
+        await asyncio.sleep(0.2)
+        hub.break_at["source"] = hub.sent["source"] + 1  # the next record of the source breaks the stream
+        version = await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        assert jobs.helper_version(version) == 7
+        view = jobs.parse_wait(await asyncio.wait_for(waiting, 15.0), job_id=JOBS[0], command="sleep 2", limit=4096)
+        assert view.state == "exited"
+        assert time.monotonic() - begun < 10.0
+        assert hub.streams == 2
+        assert [call[3] for call in vm.calls] == ["start", "wait", "version"]
+        await shell.close()
 
     asyncio.run(scene())
 
@@ -374,11 +519,11 @@ def test_a_call_outside_the_list_never_reaches_the_vm(tmp_path: Path) -> None:
             for argv in (["sudo", "-n", "/bin/sh", "-c", "id"], ["sudo", "-n", jobs.HELPER, "apply", "../etc"]):
                 call = "0" * 31 + str(len(argv) % 10)
                 header = {"call": call, "kind": "apply", "argv": argv, "timeout": 5.0, "limit": 10, "input": False}
-                await link.send(keys.seal("source", remote.record(remote.OPEN, header)))
+                await link.send(remote.sealed(keys, "source", 0, remote.OPEN, header))
                 message = await link.recv()
                 assert isinstance(message, bytes)
-                kind, answer, _ = remote.parse_record(keys.open("target", message))
-                assert (kind, answer["error"]) == (remote.REFUSED, "call_refused")
+                kind, answer, _, number = remote.opened(keys, "target", message)
+                assert (kind, answer["error"], number) == (remote.REFUSED, "call_refused", 0)
         assert vm.calls == []
         await shell.close()
 
@@ -417,14 +562,14 @@ def test_a_call_id_whose_answer_was_given_up_is_never_run_again(
         keys = hub.server.seal
         argv = jobs.version_argv()
         last: list[tuple[bytes, Any]] = []
-        async with hub.opener() as link:
-            for call in ("1" * 32, "2" * 32, "1" * 32):
+        for call in ("1" * 32, "2" * 32, "1" * 32):
+            async with hub.opener() as link:  # a call opens once per stream: each repetition comes on a new one
                 header = {"call": call, "kind": "version", "argv": argv, "timeout": 5.0, "limit": 64, "input": False}
-                await link.send(keys.seal("source", remote.record(remote.OPEN, header)))
+                await link.send(remote.sealed(keys, "source", 0, remote.OPEN, header))
                 while True:
                     message = await link.recv()
                     assert isinstance(message, bytes)
-                    kind, answer, _ = remote.parse_record(keys.open("target", message))
+                    kind, answer, _, _number = remote.opened(keys, "target", message)
                     if kind in (remote.CLOSE, remote.REFUSED):
                         last.append((kind, answer.get("error")))
                         break

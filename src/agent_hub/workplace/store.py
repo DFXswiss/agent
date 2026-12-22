@@ -2,82 +2,124 @@
 part; ADR-1774 V1, V3 and V4, ADR-2020 D-2020-13 and D-2020-14; the owner's E-78 sharpening of 2026-12-22: "alle VM
 muessen austauschbar sein, es muss vollstaendig egal sein auf welchem geraet die vm laeuft").
 
-Behind the switch `work_vm_anywhere` (`agent_hub.features.WORK_VM_ANYWHERE`, off in staging and production) a work
-start of kind `work` - the work VM and the browser VM of a session, a subagent's as well - is no longer bound to the
-session's device. The hub judges every eligible device of the task's workgroup with the same checks, the session's own
-device as one candidate among the others (`admit`), and places the start on the first device by the occupancy order of
-ADR-1452 that has room: one row of kind `work` in the placement record of #1776 (`hub.run_placement`, migration
-`20261223090000_work_placement`), and the ticket's grant names that device, which books its RAM there like every grant.
-No session or task moves to place one of its VMs (ADR-1774 section 3): `rebalance.consider` is not called on this path.
+Behind the switch `work_vm_anywhere` (`agent_hub.features.WORK_VM_ANYWHERE`, off in every environment until the calls
+can reach a placed VM) a work start of kind `work` - the work VM and the browser VM of a session, a subagent's as well
+- is no longer bound to the session's device. The hub judges every eligible device of the task's workgroup with the
+same checks, the session's own device as one candidate among the others (`admit`), and places the start on the first
+device by the occupancy order of ADR-1452 that has room: one row of `hub.work_placement` (migration
+`20261222222426_work_placement`), and the ticket's grant names that device, which books its RAM and disk there like
+every grant. No session or task moves to place one of its VMs (ADR-1774 section 3): `rebalance.consider` is not called
+on this path. The module stands on its own: it reads and writes only `hub.work_start`, `hub.work_placement` and what
+every admission reads.
 
 **Who takes part.** A start goes this way only while the switch is on and its caller announced `work.placed`
 (`agent_hub.device.features.WORK_PLACED`); a target must have announced it as well, take part in the organization's
-placements (`agent_hub.runplace.store.PARTICIPANT_SQL`: an active certified platform device or an own device of the
-task's organization, whose keys the source reads from its own verified logs) and have a known class. Every other runner
-keeps today's answers (`agent_hub.capacity.starts`), and the hub places no start on a target without the feature.
+placements (`PARTICIPANT_SQL`: an active certified platform device or an own device of the task's organization, whose
+keys the source reads from its own verified logs) and have a known class. Every other runner keeps today's answers
+(`agent_hub.capacity.starts`), and the hub places no start on a target without the feature.
 
 **The life of a placement** (each step one guarded `UPDATE`; a repetition or a race changes nothing twice):
 
 - `placed`: the target lists it in `work_placements` of its desired state (`orders`) and gets the hint `reconcile`.
-- `accepted`: its physical check obtained the VM (`WorkVms._obtain`, sized by its own class table); the ticket's grant
-  goes back in the same statement (as #1776's `ACCEPTED`), so the boot never holds the target's other starts. A refusal
-  (`refused`) or a lease that ran out before the start (`lost`) ends only this placement: the next poll of the source
-  places the start again with that device left out for `store.REFUSAL_HOLD`.
+- `accepted`: its physical check obtained the VM (sized by its own class table); the ticket's grant goes back in the
+  same statement, so the boot never holds the target's other starts. A refusal (`refused`) or a lease that ran out
+  before the start (`lost`) ends only this placement: the next poll of the source places the start again with that
+  device left out for `REFUSAL_HOLD`.
 - `running`: the VM booted (`started`); the ticket closes, and the source's poll of the closed ticket answers the
-  placement (`closed_answer`), so the source records the target with the VM. From here the session's calls travel over
-  the placement's stream (the phase `calls`, `admitted_calls`; `agent_runner.workvm.remote`), and the target reports
-  `alive` within `store.ATTEMPT_LEASE`. A lease that runs out while running ends the placement `lost`: the source's
-  VM is lost, as a VM whose host went silent on its own device.
+  placement (`closed_answer`), so the source records the target with the VM. The target reports `alive` within
+  `ATTEMPT_LEASE`. A lease that runs out while running ends the placement `lost`: the source's VM is lost, as a VM whose
+  host went silent on its own device.
 - `ended`: the target deleted the VM (`ended`); or `cancelled` by the source (`cancel`: the VM's release or stop, the
   end of its session), or by the hub on the target's next report once the source is gone (`source_gone`: its session
   ended or its task closed; before the start also its ticket's time lapsed).
 
 Only metadata is written: IDs, devices, the size, states, reasons and times. The session's calls, their input and output
-and the workspace pass between the two devices as sealed records on their sockets and are kept nowhere (rule E-67).
+and the workspace pass between the two devices as sealed records (`agent_runner.workvm.remote`) and are kept nowhere
+(rule E-67); the stream that carries them between the devices is not part of this module.
 
 ADR-1191: every function issues a fixed, small number of statements over primary keys or the partial indexes of the
-live placements (`run_placement_live`, `run_placement_target`, `run_placement_source`); `admit` reads the workgroup's
-candidates once and the bookings of the ranked devices in one statement (`room.booked_many`).
+live placements (`work_placement_live`, `work_placement_target`); `admit` reads the workgroup's candidates once and the
+bookings of the ranked devices in three statements (`booked`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import time
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 from agent_hub.capacity import disk, room
+from agent_hub.crypto import ids
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import WORK_PLACED, announced
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, Switches
-from agent_hub.runplace import store
-from agent_hub.scheduler import load
+from agent_hub.scheduler import load, occupancy
+from agent_hub.scheduler.core import Candidate, order
+from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import CLASSES, memory_mib
 
 Connection = Any
-KIND = "work"
 EVENTS = frozenset({"accepted", "refused", "alive", "started", "ended"})
 REASON_CANCEL = frozenset({"released", "stopped", "session_ended", "task_closed", "restart"})
 """Why the source ends its placement (`cancel`): the VM's release or stop, the end of its session or task, or the
 source's restart."""
-SESSION_ENDED = store.SESSION_ENDED
-ATTEMPT_LEASE = store.ATTEMPT_LEASE
-"""How long a target has between two reports of a placement before the hub counts it `lost` (as a placed run's)."""
-REFUSAL_HOLD = store.REFUSAL_HOLD
-"""How long a device that refused or lost a ticket's placement is left out of that ticket's placement."""
-REASON_LOST = store.REASON_LOST
-PHASE = "calls"
-"""The phase of the placement's stream that carries the session's calls (`admitted_calls`)."""
+LIVE = ("placed", "accepted", "running")
+SESSION_ENDED = ("stopping", "stopped", "failed")
+"""The session states in which its placed work VM ends (`source_gone`): only a session that ends."""
+ATTEMPT_LEASE = timedelta(seconds=90)
+"""How long a target has between two reports of a placement before the hub counts it `lost`: three report intervals
+of 30 s."""
+REFUSAL_HOLD = timedelta(seconds=60)
+"""How long a device that refused or lost a ticket's placement is left out of that ticket's placement: long enough for
+the next device to be asked first, never for good."""
+REASON_LOST = "device_lost"
+SOURCE_GONE = "source_gone"
+"""The reason of a placement ended before its start because its source no longer holds its ticket."""
+INELIGIBLE = "ineligible"
+"""The reason of a ticket no device of the workgroup may take as a placed work VM now (`admit`); judged again every
+retry (migration `20261222222426_work_placement` admits it in `hub.work_start.reason`)."""
+SERVING_GAP = 20.0
+"""Real seconds without a request of placed work VMs after which the hub counts itself as having been away (`served`):
+a target reports every 30 s and a source polls a waiting ticket every 2 s, and a hub that was away judges no lease
+before a target could report again."""
+SERVING_SINCE: datetime | None = None
+"""Since when the hub has served requests of placed work VMs without such a gap (`served`); None before the first."""
+_SERVED_AT: float | None = None
+PARTICIPANT_SQL = "d.state = 'active' AND (d.kind = 'platform' OR (d.kind = 'org' AND d.owner_org = %s))"
+"""The devices that may take part in the placed work VMs of an organization's task: active certified platform devices
+(their keys are in every runner's verified platform log) and active own devices of that organization (their keys are in
+its verified membership log, which every device of its workgroups holds) - each judged alike."""
 
 
 def anywhere(db: Connection, switches: Switches | None, device: UUID) -> bool:
     """Whether a start of kind `work` of `device` is placed on any eligible device (module docstring, "Who takes
-    part"): the switch is on and the caller announced `work.placed`. One statement, only while the switch is on."""
+    part"): the switch is on and the caller announced `work.placed`. No statement while the switch is off, one while it
+    is on."""
     return switches is not None and switches.enabled(WORK_VM_ANYWHERE) and announced(db, device, WORK_PLACED)
+
+
+def served(now: datetime, *, tick: float | None = None) -> datetime:
+    """Record a request of placed work VMs at `now` and answer `SERVING_SINCE`: the first request of the process, the
+    first after a silence of more than `SERVING_GAP` real seconds, or one whose clock lies before the time recorded (a
+    new hub clock) begins a new time of serving. In memory, no statement."""
+    global SERVING_SINCE, _SERVED_AT  # noqa: PLW0603 - one value per hub process
+    tick = time.monotonic() if tick is None else tick
+    if SERVING_SINCE is None or _SERVED_AT is None or tick - _SERVED_AT > SERVING_GAP or now < SERVING_SINCE:
+        SERVING_SINCE = now
+    _SERVED_AT = tick
+    return SERVING_SINCE
+
+
+def lapsed(expires_at: datetime, now: datetime) -> bool:
+    """The lease ran out at `now` - and the hub has served without a gap for at least one whole lease, so a hub that was
+    away (restarted or only unreachable) ends no placement before its target could report again."""
+    since = served(now)
+    return expires_at <= now and now >= since + ATTEMPT_LEASE
 
 
 @dataclass(frozen=True)
@@ -102,12 +144,12 @@ def _placement(row: Sequence[Any]) -> Placement:
 
 
 ELIGIBLE_SQL = (
-    "SELECT d.id::text, d.vm_class, EXISTS (SELECT 1 FROM hub.run_placement p WHERE p.work_start = %s"
+    "SELECT d.id::text, d.vm_class, EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = %s"
     " AND p.target = d.id AND p.state IN ('refused', 'lost') AND p.ended_at > %s) FROM hub.device d"
-    f" WHERE d.id = ANY(%s::uuid[]) AND {store.PARTICIPANT_SQL} AND %s = ANY(d.features)"
+    f" WHERE d.id = ANY(%s::uuid[]) AND {PARTICIPANT_SQL} AND %s = ANY(d.features)"
 )
 """The devices that may take a placed work VM of the ticket (`eligible`): one statement over the device's primary key
-and the ticket's placements (`run_placement_ticket`)."""
+and the ticket's placements (`work_placement_ticket`)."""
 
 
 def eligible(
@@ -115,16 +157,75 @@ def eligible(
 ) -> tuple[dict[str, str], dict[str, str]]:
     """`device -> vm_class` of the devices of `devices` and the caller a work VM of the ticket may be placed on - the
     caller among them, judged like every other (rule E-92) - and of those left out only by a refusal or loss of this
-    ticket within `store.REFUSAL_HOLD` (judged again after it, never for good): devices that take part in placements of
+    ticket within `REFUSAL_HOLD` (judged again after it, never for good): devices that take part in placements of
     `org`, of a known class, that announced `work.placed`. Empty while the caller itself is no such device. One
     statement."""
     wanted = sorted({str(item) for item in devices} | {caller})
-    rows = db.execute(ELIGIBLE_SQL, (work_start, now - store.REFUSAL_HOLD, wanted, org, WORK_PLACED)).fetchall()
+    rows = db.execute(ELIGIBLE_SQL, (work_start, now - REFUSAL_HOLD, wanted, org, WORK_PLACED)).fetchall()
     if caller not in {str(row[0]) for row in rows}:
         return {}, {}
     known = [row for row in rows if row[1] is not None and row[1] in CLASSES]
     held = {str(row[0]): str(row[1]) for row in known if row[2]}
     return {str(row[0]): str(row[1]) for row in known if not row[2]}, held
+
+
+def ranked(candidates: Iterable[Candidate], now: datetime) -> list[Candidate]:
+    """The targets of a placed work VM in the order of a decision (ADR-1452, `scheduler.core.order`): online, at the
+    minimum runner version, not an unpaid platform device, with a fresh load score, and without repeated start failures
+    while another one has none (point 8 of `scheduler.core`). Never the points of a new session - its room, its
+    subscription, model or keys - which a work VM does not need (ADR-1774 section 1)."""
+    rows = [
+        (item.load.score, item, item.fit())
+        for item in candidates
+        if item.online and not item.below_minimum and not item.unpaid and item.load is not None and item.load.fresh(now)
+    ]
+    failing = {row[1].device_id for row in rows if row[1].start_failures >= FAILING_THRESHOLD}
+    if failing and len(failing) < len(rows):
+        rows = [row for row in rows if row[1].device_id not in failing]
+    weights = occupancy.weights({row[1].device_id: row[1].cores for row in rows})
+    return [item for _score, item, _fit in order(rows, weights, strain=False)]
+
+
+def booked(db: Connection, devices: Sequence[str], now: datetime) -> dict[str, int]:
+    """`room.booked_mib` of every device of `devices` at once (ADR-1191): one statement for the moves to all of them,
+    one for their open grants and one for their unstarted children, plus `room.need_mib` once per task a move books -
+    never a round of statements per device, so every ranked target is weighed."""
+    from agent_hub.operations.placement import CHILD_MIB  # noqa: PLC0415 - the placement reads `room` at import
+
+    wanted = sorted({str(device) for device in devices})
+    found = dict.fromkeys(wanted, 0)
+    if not wanted:
+        return found
+    rows = db.execute(
+        "SELECT s.release_target::text, s.task_id FROM hub.session s WHERE s.release_target = ANY(%s::uuid[])"
+        " AND s.release_requested_at IS NOT NULL AND s.release_closed_at IS NULL"
+        " UNION ALL SELECT s.device_id::text, s.task_id FROM hub.session s WHERE s.device_id = ANY(%s::uuid[])"
+        " AND s.moved_from IS NOT NULL AND s.vm_id IS NULL AND s.state NOT IN ('stopped', 'failed')",
+        (wanted, wanted),
+    ).fetchall()
+    needs: dict[str, int] = {}
+    for device, task in rows:
+        if str(task) not in needs:
+            needs[str(task)] = room.need_mib(db, task, now)
+        found[str(device)] += needs[str(task)]
+    granted = db.execute(
+        "SELECT target::text, COALESCE(sum(memory_mib), 0) FROM hub.work_start WHERE target = ANY(%s::uuid[])"
+        " AND closed_at IS NULL AND expires_at > %s GROUP BY target",
+        (wanted, now),
+    ).fetchall()
+    for device, mib in granted:
+        found[str(device)] += int(mib)
+    children = db.execute(
+        "SELECT c.device_id::text, count(*) FROM hub.session c LEFT JOIN hub.device_presence d"
+        " ON d.device_id = c.device_id WHERE c.device_id = ANY(%s::uuid[]) AND c.parent_session_id IS NOT NULL"
+        " AND c.state NOT IN ('stopping', 'stopped', 'failed') AND NOT EXISTS (SELECT 1 FROM hub.session_transition t"
+        " WHERE t.session_id = c.id AND t.state = 'vm_ready' AND d.last_heartbeat_at > t.received_at)"
+        " GROUP BY c.device_id",
+        (wanted,),
+    ).fetchall()
+    for device, count in children:
+        found[str(device)] += int(count) * CHILD_MIB
+    return found
 
 
 Verdict = tuple[str, str | None]
@@ -143,12 +244,12 @@ def admit(
     turn: bool,
 ) -> tuple[Verdict, dict[str, Any] | None]:
     """A start of kind `work` placed on any eligible device (module docstring): the same checks for every device, the
-    caller's own among them, in the order of ADR-1452 (`agent_hub.capacity.starts._run_ranked`: the points a VM needs,
-    never those of a new session) - it offers the size in its own class and holds no other open grant
-    (`starts._offering`), is not strained, holds the disk of the size in its class now (`disk.judge` with the hub's
-    reservations), and its reported RAM covers the size and everything booked on it (`room.has_room` with
-    `room.booked_many`, read for every ranked device at once). The first device that passes gets the placement
-    (`place`), also the caller's own device: the VM then takes the same placed path as on any other device.
+    caller's own among them, in the order of ADR-1452 (`ranked`) - it offers the size in its own class and holds no
+    other open grant (`starts._offering`), is not strained, holds the disk of the size in its class now (`disk.judge`
+    with every reservation of the hub, its own workgroup's pending session VMs included: a work VM is no session
+    placement), and its reported RAM covers the size and everything booked on it (`room.has_room` with `booked`, read
+    for every ranked device at once). The first device that passes gets the placement (`place`), also the caller's own
+    device: the VM then takes the same placed path as on any other device.
 
     Without a device now the ticket waits with its reason - `turn` (an older due ticket of the caller), `ineligible` (no
     device may take it: the feature, the keys, the class), `refused` (only a device held back after its refusal could),
@@ -160,7 +261,7 @@ def admit(
     caller = str(device)
     if turn:
         return ("waiting", starts.TURN), None
-    candidates = load.candidates(db, task.wg_id, now, online, run=True)
+    candidates = load.candidates(db, task.wg_id, now, online)
     classes, held = eligible(db, caller, [item.device_id for item in candidates], seq, now, org=task.org_id)
     sized = {
         item.device_id: cls
@@ -169,29 +270,28 @@ def admit(
     }
     if not sized:
         wanted = any(cpus in CLASSES[cls].cpus for cls in held.values())
-        return ("waiting", starts.REFUSED if wanted else starts.INELIGIBLE), None
+        return ("waiting", starts.REFUSED if wanted else INELIGIBLE), None
     offering = starts._offering(db, list(sized), cpus, now)
+    # the occupancy under the placement lock (the caller holds it) and this decision's round, then the reservations
+    # whole: a placed work VM must not take the disk a pending session VM of its own workgroup was promised (#1855)
+    fresh = load.refreshed(db, [item for item in candidates if item.device_id in sized])
+    reserved = disk.reservations(db, list(sized), now)
     sizes: dict[str, tuple[int, int]] = {}
     fits_somewhere = False
-    for item in candidates:
-        cls = sized.get(item.device_id)
-        if cls is None:
-            continue
+    for item in fresh:
+        cls = sized[item.device_id]
         target_disk = disk.clone_mib(item.capacity, disk.need_mib(cpus, cls))
-        if disk.judge(item.capacity, target_disk, reserved=item.reserved) != disk.FITS:
+        if disk.judge(item.capacity, target_disk, reserved=reserved.get(item.device_id, disk.NONE)) != disk.FITS:
             continue
         fits_somewhere = True
         if item.device_id in offering and not item.capacity.strain():
             sizes[item.device_id] = (memory_mib(cpus, cls), target_disk)
-    available = [item for item in candidates if item.device_id in sizes]
-    ranked = starts._run_ranked(load.refreshed(db, available, run=True), now)
-    booked = room.booked_many(db, [item.device_id for item in ranked], now)
-    for item in ranked:
+    order_ = ranked([item for item in fresh if item.device_id in sizes], now)
+    bookings = booked(db, [item.device_id for item in order_], now)
+    for item in order_:
         need, target_disk = sizes[item.device_id]
-        if not room.has_room(item, need, booked[item.device_id]):
+        if not room.has_room(item, need, bookings[item.device_id]):
             continue
-        if disk.judge(item.capacity, target_disk, reserved=item.reserved) != disk.FITS:
-            continue  # the reservations read again after the placement lock (`load.refreshed`): taken meanwhile
         found = place(
             db,
             work_start=seq,
@@ -231,14 +331,13 @@ def place(
     disk_mib: int,
     now: datetime,
 ) -> Placement:
-    """Record a placement of kind `work` of the ticket on `target` and grant the ticket there (module docstring). The
-    caller holds the placement lock and the ticket's row. Two statements."""
-    placement_id = store.new_id()
-    expires = now + store.ATTEMPT_LEASE
+    """Record a placement of the ticket on `target` and grant the ticket there (module docstring). The caller holds the
+    placement lock and the ticket's row. Two statements."""
+    placement_id = UUID(ids.uuid7())
+    expires = now + ATTEMPT_LEASE
     db.execute(
-        "INSERT INTO hub.run_placement (id, kind, work_start, operation_id, session_id, task_id, source, target, cpus,"
-        " memory_mib, disk_mib, state, created_at, expires_at)"
-        " VALUES (%s, 'work', %s, NULL, %s, %s, %s, %s, %s, %s, %s, 'placed', %s, %s)",
+        "INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,"
+        " disk_mib, state, created_at, expires_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'placed', %s, %s)",
         (placement_id, work_start, session_id, task_id, source, target, cpus, memory_mib, disk_mib, now, expires),
     )
     db.execute(
@@ -252,9 +351,8 @@ def place(
 
 
 def answer(found: Placement) -> dict[str, Any]:
-    """The source's answer of a ticket whose work VM is placed (on any device, the caller's own included), in the form
-    of the answer `placed` of #1776 (contracts/api/device-work-start.response.json): no operation, so never a
-    duplicate and no outcome."""
+    """The source's answer of a ticket whose work VM is placed (on any device, the caller's own included):
+    contracts/api/device-work-start.response.json, the answer `placed` of the kind `work`."""
     return _placed(found.id, found.target, found.state, None)
 
 
@@ -264,23 +362,21 @@ def _placed(placement_id: object, target: object, state: str, reason: str | None
         "placement_id": str(placement_id),
         "device_id": str(target),
         "placement_state": state,
-        "duplicate": False,
         "reason": reason,
-        "outcome": None,
     }
 
 
 def source_of(db: Connection, placement_id: UUID) -> UUID:
     """The source device of a placement (one statement over the primary key; the caller found it already)."""
-    row = db.execute("SELECT source FROM hub.run_placement WHERE id = %s", (placement_id,)).fetchone()
+    row = db.execute("SELECT source FROM hub.work_placement WHERE id = %s", (placement_id,)).fetchone()
     assert row is not None
     return UUID(str(row[0]))
 
 
 def live(db: Connection, work_start: int) -> Placement | None:
-    """The ticket's live placement of kind `work`, locked, None without one (one statement, `run_placement_live`)."""
+    """The ticket's live placement, locked, None without one (one statement, `work_placement_live`)."""
     row = db.execute(
-        f"SELECT {_COLUMNS} FROM hub.run_placement WHERE work_start = %s AND kind = 'work'"
+        f"SELECT {_COLUMNS} FROM hub.work_placement WHERE work_start = %s"
         " AND state IN ('placed', 'accepted', 'running') FOR UPDATE",
         (work_start,),
     ).fetchone()
@@ -291,9 +387,9 @@ def settle(db: Connection, found: Placement, now: datetime) -> Placement | None:
     """The live placement as it stands at `now`: one whose lease ran out ends `lost` (before its start the ticket's
     grant goes back, so the next poll places the start again; while running the VM is lost and its ticket stays
     closed). Returns it while it lives."""
-    if not store.lapsed(found.expires_at, now):
+    if not lapsed(found.expires_at, now):
         return found
-    _end(db, found.id, "lost", store.REASON_LOST, now)
+    _end(db, found.id, "lost", REASON_LOST, now)
     if found.state != "running":
         _give_back(db, found.work_start, now)
     return None
@@ -303,7 +399,7 @@ def closed_answer(db: Connection, work_start: int) -> dict[str, Any] | None:
     """The answer of a closed ticket whose VM started on a placement: its newest placement that started (running, or
     how it ended), so the source records the target with its VM; None without one (one statement)."""
     row = db.execute(
-        "SELECT id, target, state, reason FROM hub.run_placement WHERE work_start = %s AND kind = 'work'"
+        "SELECT id, target, state, reason FROM hub.work_placement WHERE work_start = %s"
         " AND started_at IS NOT NULL ORDER BY created_at DESC LIMIT 1",
         (work_start,),
     ).fetchone()
@@ -322,7 +418,7 @@ def _give_back(db: Connection, work_start: int, now: datetime) -> None:
 
 def _end(db: Connection, placement_id: UUID, state: str, reason: str | None, now: datetime) -> bool:
     row = db.execute(
-        "UPDATE hub.run_placement SET state = %s, reason = %s, ended_at = %s"
+        "UPDATE hub.work_placement SET state = %s, reason = %s, ended_at = %s"
         " WHERE id = %s AND state IN ('placed', 'accepted', 'running') RETURNING id",
         (state, reason, now, placement_id),
     ).fetchone()
@@ -333,20 +429,17 @@ def _locked(db: Connection, placement_id: UUID) -> Placement | None:
     """The placement after its ticket's row, both locked: the order of the source's poll (`dispatch`), so a report or a
     cancel that meets a poll of the same ticket waits for it and never deadlocks with it."""
     db.execute(
-        "SELECT 1 FROM hub.work_start WHERE seq = (SELECT work_start FROM hub.run_placement WHERE id = %s"
-        " AND kind = 'work') FOR UPDATE",
+        "SELECT 1 FROM hub.work_start WHERE seq = (SELECT work_start FROM hub.work_placement WHERE id = %s) FOR UPDATE",
         (placement_id,),
     )
-    row = db.execute(
-        f"SELECT {_COLUMNS} FROM hub.run_placement WHERE id = %s AND kind = 'work' FOR UPDATE", (placement_id,)
-    ).fetchone()
+    row = db.execute(f"SELECT {_COLUMNS} FROM hub.work_placement WHERE id = %s FOR UPDATE", (placement_id,)).fetchone()
     return None if row is None else _placement(row)
 
 
 def source_gone(db: Connection, found: Placement, now: datetime) -> str | None:
     """Why the source no longer holds the live placement, None while it does (the hub decides, rule E-76): its task
     closed (`task_closed`), its session ending or ended (`session_ended`), or before the start its ticket's time lapsed
-    (`store.SOURCE_GONE`; the source renews it with every poll). One statement over primary keys."""
+    (`SOURCE_GONE`; the source renews it with every poll). One statement over primary keys."""
     row = db.execute(
         "SELECT w.expires_at, s.state, t.state FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id"
         " JOIN hub.task t ON t.id = s.task_id WHERE w.seq = %s",
@@ -358,8 +451,8 @@ def source_gone(db: Connection, found: Placement, now: datetime) -> str | None:
         return "task_closed"
     if session_state in SESSION_ENDED:
         return "session_ended"
-    if found.state != "running" and store.lapsed(expires, now):
-        return store.SOURCE_GONE
+    if found.state != "running" and lapsed(expires, now):
+        return SOURCE_GONE
     return None
 
 
@@ -371,16 +464,16 @@ def report(  # noqa: PLR0911, PLR0912 - each event, and a placement whose source
     not_found`."""
     if event not in EVENTS:
         raise HubError("request_invalid")
-    store.served(now)
+    served(now)
     found = _locked(db, placement_id)
     if found is None or found.target != device:
         raise HubError("not_found")
-    if found.state not in store.LIVE:
+    if found.state not in LIVE:
         return _state(db, found.id)
     gone = source_gone(db, found, now)
     if gone is not None:
         _end(db, found.id, "cancelled", gone, now)
-        if gone == store.SOURCE_GONE:
+        if gone == SOURCE_GONE:
             db.execute(
                 "UPDATE hub.work_start SET target = NULL, granted_at = NULL, retry_at = %s WHERE seq = %s"
                 " AND closed_at IS NULL",
@@ -392,7 +485,7 @@ def report(  # noqa: PLR0911, PLR0912 - each event, and a placement whose source
                 (now, found.work_start),
             )
         return {"state": "cancelled"}
-    lease = now + store.ATTEMPT_LEASE
+    lease = now + ATTEMPT_LEASE
     if event == "accepted":
         if found.state == "placed":
             db.execute(ACCEPTED, {"now": now, "lease": lease, "id": found.id})
@@ -424,13 +517,13 @@ def report(  # noqa: PLR0911, PLR0912 - each event, and a placement whose source
 
 
 ACCEPTED = (
-    "WITH a AS (UPDATE hub.run_placement SET state = 'accepted', accepted_at = %(now)s, expires_at = %(lease)s"
+    "WITH a AS (UPDATE hub.work_placement SET state = 'accepted', accepted_at = %(now)s, expires_at = %(lease)s"
     " WHERE id = %(id)s AND state = 'placed' RETURNING work_start)"
     " UPDATE hub.work_start w SET target = NULL FROM a WHERE w.seq = a.work_start AND w.closed_at IS NULL"
 )
-"""`placed` becomes `accepted` and the ticket gives its grant back, in one statement by primary keys (as #1776)."""
+"""`placed` becomes `accepted` and the ticket gives its grant back, in one statement by primary keys."""
 STARTED = (
-    "WITH a AS (UPDATE hub.run_placement SET state = 'running', started_at = %(now)s, expires_at = %(lease)s"
+    "WITH a AS (UPDATE hub.work_placement SET state = 'running', started_at = %(now)s, expires_at = %(lease)s"
     " WHERE id = %(id)s AND state = 'accepted' RETURNING work_start)"
     " UPDATE hub.work_start w SET closed_at = %(now)s, target = NULL FROM a"
     " WHERE w.seq = a.work_start AND w.seq = %(seq)s AND w.closed_at IS NULL"
@@ -439,11 +532,11 @@ STARTED = (
 
 
 def _renew(db: Connection, placement_id: UUID, lease: datetime) -> None:
-    db.execute("UPDATE hub.run_placement SET expires_at = %s WHERE id = %s", (lease, placement_id))
+    db.execute("UPDATE hub.work_placement SET expires_at = %s WHERE id = %s", (lease, placement_id))
 
 
 def _state(db: Connection, placement_id: UUID) -> dict[str, Any]:
-    row = db.execute("SELECT state FROM hub.run_placement WHERE id = %s", (placement_id,)).fetchone()
+    row = db.execute("SELECT state FROM hub.work_placement WHERE id = %s", (placement_id,)).fetchone()
     assert row is not None
     return {"state": str(row[0])}
 
@@ -454,10 +547,11 @@ def cancel(db: Connection, device: UUID, *, placement_id: UUID, reason: str, now
     deletes the VM once its orders no longer list the placement."""
     if reason not in REASON_CANCEL:
         raise HubError("request_invalid")
+    served(now)
     found = _locked(db, placement_id)
     if found is None or found.source != device:
         raise HubError("not_found")
-    if found.state in store.LIVE:
+    if found.state in LIVE:
         _end(db, found.id, "cancelled", reason, now)
         db.execute(
             "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE seq = %s AND closed_at IS NULL",
@@ -467,37 +561,26 @@ def cancel(db: Connection, device: UUID, *, placement_id: UUID, reason: str, now
     return {**_state(db, found.id), "target": str(found.target)}
 
 
-def admitted_calls(db: Connection, device: UUID, placement_id: UUID, *, role: str, now: datetime) -> Placement:
-    """The placement an end of the phase `calls` may join (the stream of #1776, `agent_hub.runplace.stream`), judged
-    only from the authenticated device, the role its frame names and the placement's row: `not_found` unless the
-    device is the placement's recorded `source` (role `source`) or `target` (role `target`), the placement runs and its
-    lease lives. One statement over the primary key."""
-    row = db.execute(f"SELECT {_COLUMNS} FROM hub.run_placement WHERE id = %s AND kind = 'work'", (placement_id,))
-    found_row = row.fetchone()
-    if found_row is None or role not in ("source", "target"):
-        raise HubError("not_found")
-    found = _placement(found_row)
-    if (found.source if role == "source" else found.target) != device:
-        raise HubError("not_found")
-    if found.state != "running" or store.lapsed(found.expires_at, now):
-        raise HubError("not_found")
-    return found
-
-
 # -- the source's ticket (`agent_hub.capacity.starts.dispatch`) --------------------------------------------------------
 
 
 PEEK_SQL = (
-    "SELECT w.closed_at IS NOT NULL, w.retry_at > %s, EXISTS (SELECT 1 FROM hub.run_placement p"
-    " WHERE p.work_start = w.seq AND p.kind = 'work' AND p.state IN ('placed', 'accepted', 'running'))"
+    "SELECT w.closed_at IS NOT NULL, w.retry_at > %s, EXISTS (SELECT 1 FROM hub.work_placement p"
+    " WHERE p.work_start = w.seq AND p.state IN ('placed', 'accepted', 'running'))"
     " FROM hub.work_start w WHERE w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s"
 )
 """The unlocked read of a placed work ticket (`unjudged`): closed, before its retry time, with a live placement (the
-primary key and the unique index `run_placement_live`)."""
+ticket's unique key and the unique index `work_placement_live`)."""
 TICKET_SQL = (
     "SELECT seq, cpus, closed_at, retry_at, created_at FROM hub.work_start"
     " WHERE session_id = %s AND ticket = %s AND caller = %s AND kind = %s FOR UPDATE"
 )
+AHEAD_SQL = (
+    "SELECT 1 FROM hub.work_start WHERE closed_at IS NULL AND target IS NULL AND seq < %s AND caller = %s"
+    " AND expires_at > %s AND retry_at BETWEEN %s AND %s AND reason IS DISTINCT FROM %s LIMIT 1"
+)
+"""An older ticket of the same caller that is due (as `agent_hub.capacity.starts.dispatch`: the device's own starts
+keep their order)."""
 
 
 def sizes(cpus: int) -> tuple[int, int]:
@@ -543,8 +626,8 @@ def close(db: Connection, key: tuple[Any, ...], now: datetime) -> dict[str, Any]
     target deletes the VM once its orders no longer list it. A placement that runs is ended by the VM's release
     (`cancel`), never by the close of a ticket that closed at its start. Two statements."""
     db.execute(
-        "UPDATE hub.run_placement p SET state = 'cancelled', reason = 'released', ended_at = %s FROM hub.work_start w"
-        " WHERE p.work_start = w.seq AND p.kind = 'work' AND w.session_id = %s AND w.ticket = %s AND w.caller = %s"
+        "UPDATE hub.work_placement p SET state = 'cancelled', reason = 'released', ended_at = %s FROM hub.work_start w"
+        " WHERE p.work_start = w.seq AND w.session_id = %s AND w.ticket = %s AND w.caller = %s"
         " AND w.kind = %s AND w.closed_at IS NULL AND p.state IN ('placed', 'accepted')",
         (now, *key),
     )
@@ -573,7 +656,7 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
     caller (`refuse`) is no word on a placement - only its target refuses one - and is taken as a poll."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
 
-    store.served(now)
+    served(now)
     need, disk_need = sizes(req.cpus)
     row = db.execute(TICKET_SQL, key).fetchone()
     if row is None:
@@ -595,7 +678,7 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
             return closed_answer(db, seq) or {"state": "closed"}
         found = live(db, seq)
         if found is not None and settle(db, found, now) is not None:
-            db.execute("UPDATE hub.work_start SET expires_at = %s WHERE seq = %s", (now + store.ATTEMPT_LEASE, seq))
+            db.execute("UPDATE hub.work_start SET expires_at = %s WHERE seq = %s", (now + ATTEMPT_LEASE, seq))
             return answer(found)
     # no live placement: whatever target the row still names (a lapsed placement) is void
     db.execute(
@@ -606,7 +689,7 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
         return {"state": "waiting"}
     if not judge:
         raise starts._Judge
-    ahead = db.execute(starts.AHEAD, (seq, device, now, now - starts.RETRY, now, starts.DISK)).fetchone()
+    ahead = db.execute(AHEAD_SQL, (seq, device, now, now - starts.RETRY, now, starts.DISK)).fetchone()
     (result, reason), placed = admit(
         db,
         task,
@@ -638,18 +721,18 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
 
 ORDERS_SQL = (
     "SELECT p.id, p.session_id, p.task_id, t.org_id, t.wg_id, p.source, p.cpus, p.state, p.expires_at"
-    " FROM hub.device d LEFT JOIN (hub.run_placement p JOIN hub.task t ON t.id = p.task_id)"
-    " ON p.target = d.id AND p.kind = 'work' AND p.state IN ('placed', 'accepted', 'running')"
+    " FROM hub.device d LEFT JOIN (hub.work_placement p JOIN hub.task t ON t.id = p.task_id)"
+    " ON p.target = d.id AND p.state IN ('placed', 'accepted', 'running')"
     " WHERE d.id = %s AND %s = ANY(d.features) ORDER BY p.created_at, p.id"
 )
 """`work_placements` of a target's desired state: the device by its primary key, its live placements by
-`run_placement_target` (one statement)."""
+`work_placement_target` (one statement)."""
 
 
 def orders(db: Connection, device: UUID) -> list[dict[str, Any]] | None:
     """`work_placements` of the device's desired state, None for a device that did not announce `work.placed`: its live
-    placements of kind `work` with what it needs to hold the VM - the source to serve and to read the call key from,
-    the session and task the VM is billed to, the cores; never a command, a workspace or a credential."""
+    placements with what it needs to hold the VM - the source to serve and to read the call key from, the session and
+    task the VM is billed to, the cores; never a command, a workspace or a credential."""
     rows = db.execute(ORDERS_SQL, (device, WORK_PLACED)).fetchall()
     if not rows:
         return None

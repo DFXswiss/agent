@@ -1,9 +1,9 @@
 """A work VM starts on any eligible device with room (ML-18 of docs/platform/runner-host-inventory.md, second part;
 `agent_hub.workplace.store`, `agent_hub.capacity.starts.dispatch`; ADR-1774 V1, V3 and V4, ADR-2020 D-2020-13/14).
 
-The scene of #1776's placed runs: the session's device `A` (the scene's `short`) and a second device `B` (`room`) of
-the workgroup, both certified platform devices of the class sold that announced `work.placed`; the test hub runs with
-the switch `work_vm_anywhere` on. A work start of kind `work` - a main session's or a subagent's - goes to the first
+The scene: the session's device `A` (the scene's `short`) and a second device `B` (`room`) of the workgroup, both
+certified platform devices of the class sold that announced `work.placed`; the test hub runs with the switch
+`work_vm_anywhere` on. A work start of kind `work` - a main session's or a subagent's - goes to the first
 eligible device with room by the occupancy order, `A` one candidate among the others, by the same path; no session or
 task moves for it. A caller without the feature, and every caller while the switch is off, keeps today's answers.
 
@@ -13,12 +13,17 @@ kind `work` that waited more than 60 s or got no grant while another device had 
 
 from __future__ import annotations
 
-from typing import Any
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
 from agent_hub.capacity import disk, rebalance, starts
+from agent_hub.device.state import OMIT, StateRequest
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
+from agent_hub.workplace import device_state
 from agent_hub.workplace import store as work
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
@@ -82,8 +87,7 @@ def busy(scene: Moves, device: Actor, count: int = 2) -> None:
 
 def placements(scene: Moves, session: str) -> list[tuple[Any, ...]]:
     return scene.desk.rows(
-        "SELECT kind, target::text, state, reason, operation_id FROM hub.run_placement WHERE session_id = %s"
-        " ORDER BY created_at, id",
+        "SELECT target::text, state, reason FROM hub.work_placement WHERE session_id = %s ORDER BY created_at, id",
         session,
     )
 
@@ -103,14 +107,14 @@ def figure(scene: Moves, since: Any) -> int:
 
 def test_a_full_caller_gets_its_work_vm_on_the_device_with_room(scene: Moves) -> None:
     """The production case of ML-18: the session's device cannot hold the disk, `B` can: `placed` on `B` at once, the
-    ticket's grant names `B`, one placement of kind `work` without an operation, and the session stays where it is."""
+    ticket's grant names `B`, one row of `hub.work_placement`, and the session stays where it is."""
     started = scene.now()
     _, session = scene.task(state="working")
     scene.desk.online(scene.short, FULL)
     answer = poll(scene, session)
     assert (answer["state"], answer["device_id"], answer["placement_state"]) == ("placed", scene.room.id, "placed")
-    assert (answer["duplicate"], answer["outcome"]) == (False, None)
-    assert placements(scene, session) == [("work", scene.room.id, "placed", None, None)]
+    assert sorted(answer) == ["device_id", "placement_id", "placement_state", "reason", "state"]
+    assert placements(scene, session) == [(scene.room.id, "placed", None)]
     assert scene.desk.rows("SELECT target::text FROM hub.work_start WHERE session_id = %s", session) == [
         (scene.room.id,)
     ]
@@ -132,7 +136,7 @@ def test_reversed_the_caller_takes_its_own_work_vm_by_the_same_path(scene: Moves
     busy(scene, scene.room, 3)
     answer = poll(scene, session)
     assert (answer["state"], answer["device_id"]) == ("placed", scene.short.id)
-    assert placements(scene, session) == [("work", scene.short.id, "placed", None, None)]
+    assert placements(scene, session) == [(scene.short.id, "placed", None)]
 
 
 def test_a_subagent_is_placed_like_any_other(scene: Moves) -> None:
@@ -181,6 +185,26 @@ def test_with_the_switch_off_nothing_is_placed(scene: Moves) -> None:
     assert poll(scene, sub) == {"state": "waiting"}
     assert placements(scene, sub) == []
     assert figure(scene, started) == 1
+    # inert while off: no section in the desired state of a device that announced `work.placed`, and neither route
+    assert "work_placements" not in scene.fleet.client(scene.room).get(STATE).json()
+    absent = "0193002d-0000-7000-8000-0000000000d1"
+    assert report(scene, scene.room, absent, "alive").status_code == 404
+    cancelled = scene.fleet.client(scene.short).post(CANCEL, json={"placement_id": absent, "reason": "released"})
+    assert cancelled.status_code == 404
+
+
+def test_the_section_costs_no_statement_while_the_switch_is_off() -> None:
+    """The section `work_placements` of `GET /v1/device/state` reads the switch in memory and issues no statement while
+    it is off (ADR-1191: the desired state, violation V1, must not grow slower by an inert section)."""
+
+    class Refusing:
+        def execute(self, *_args: Any, **_kwargs: Any) -> Any:
+            raise AssertionError("a statement while the switch is off")
+
+    off = SimpleNamespace(features=feature_switches.without(WORK_VM_ANYWHERE))
+    request = StateRequest(cast(Any, Refusing()), UUID(int=1), cast(Any, None), datetime.now(UTC), cast(Any, off))
+    assert device_state.provide(request) == {"work_placements": OMIT}
+    assert not work.anywhere(cast(Any, Refusing()), feature_switches.without(WORK_VM_ANYWHERE), UUID(int=1))
 
 
 def test_no_target_without_the_feature(scene: Moves) -> None:
@@ -266,7 +290,7 @@ def test_a_refusal_hands_the_start_to_the_next_device(scene: Moves) -> None:
     assert report(scene, scene.room, first["placement_id"], "refused", "no_room").json() == {"state": "refused"}
     second = poll(scene, session)
     assert second["device_id"] == third.id
-    assert [row[1:3] for row in placements(scene, session)] == [(scene.room.id, "refused"), (third.id, "placed")]
+    assert [row[:2] for row in placements(scene, session)] == [(scene.room.id, "refused"), (third.id, "placed")]
     assert task
 
 
@@ -280,7 +304,7 @@ def test_a_silent_target_loses_its_placement_and_the_start_is_placed_again(scene
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, ROOMY)
     assert poll(scene, session) == {"state": "waiting"}  # `B` is held back for the ticket after its loss
-    assert placements(scene, session)[0][2:4] == ("lost", work.REASON_LOST)
+    assert placements(scene, session)[0][1:3] == ("lost", work.REASON_LOST)
     scene.desk.hub.clock.advance(int(work.REFUSAL_HOLD.total_seconds()) + 1)
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, ROOMY)
@@ -295,7 +319,7 @@ def test_a_close_before_the_start_ends_the_placement(scene: Moves) -> None:
     scene.desk.online(scene.short, FULL)
     placement = poll(scene, session)["placement_id"]
     assert poll(scene, session, action="close") == {"state": "closed"}
-    assert placements(scene, session)[0][2:4] == ("cancelled", "released")
+    assert placements(scene, session)[0][1:3] == ("cancelled", "released")
     assert report(scene, scene.room, placement, "accepted").json() == {"state": "cancelled"}
 
 
