@@ -143,7 +143,7 @@
   "vm.task": "Aufgabe",
   "vm.task.one": "Aufgabe",
   "vm.unknown": "Nicht bekannt",
-  "summary.work": "Arbeit in Ausführung: {executing} · in der Warteschlange: {queued} · warten auf eine VM: {waiting}",
+  "summary.work": "Arbeit in Ausführung: {executing} · in der Warteschlange: {queued} · warten auf eine VM - Arbeit: {work}, CI: {ci}, Sessions: {session}",
   "summary.pool-ready": "warmer Pool bereit: {count}",
   "summary.tests-executing": "in Ausführung - CI: {ci} · Testlauf: {test_run}",
   "room.queued.kinds": "warten auf eine VM - Arbeit: {work}, CI: {ci}, Sessions: {session}",

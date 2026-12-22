@@ -780,7 +780,7 @@ describe('platform overview: one device', () => {
     const { router } = mount(w, at, '/platform/fleet');
     await screen.findByTestId('platform-fleet.tile.active.hint');
     expect(screen.getByTestId('platform-fleet.tile.active.hint')).toHaveTextContent(
-      'work executing: 0 · queued: 4 · waiting for a VM: 3',
+      'work executing: 0 · queued: 4 · waiting for a VM - work: 2, CI: 1, sessions: 0',
     );
     expect(screen.getByTestId('platform-fleet.tile.vms.hint')).toHaveTextContent('warm pool ready: 2');
     expect(screen.getByTestId('platform-fleet.tile.tests.hint')).toHaveTextContent('executing - CI: 1 · test run: 1');

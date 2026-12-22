@@ -1090,9 +1090,10 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
                   : t('platform-fleet.summary.work', {
                       executing: units.number(work.vms.work.executing),
                       queued: units.number(work.queued),
-                      waiting: units.number(
-                        work.waiting_for_vm.work + work.waiting_for_vm.ci + work.waiting_for_vm.session,
-                      ),
+                      // the hub's three counts as it sends them: the page adds nothing up (E-58)
+                      work: units.number(work.waiting_for_vm.work),
+                      ci: units.number(work.waiting_for_vm.ci),
+                      session: units.number(work.waiting_for_vm.session),
                     }),
               )}
             />

@@ -143,7 +143,7 @@
   "vm.task": "Task",
   "vm.task.one": "Task",
   "vm.unknown": "Not known",
-  "summary.work": "work executing: {executing} · queued: {queued} · waiting for a VM: {waiting}",
+  "summary.work": "work executing: {executing} · queued: {queued} · waiting for a VM - work: {work}, CI: {ci}, sessions: {session}",
   "summary.pool-ready": "warm pool ready: {count}",
   "summary.tests-executing": "executing - CI: {ci} · test run: {test_run}",
   "room.queued.kinds": "waiting for a VM - work: {work}, CI: {ci}, sessions: {session}",

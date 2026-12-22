@@ -3957,7 +3957,7 @@ all still shown, in these places:
   The select "State" of the filter card shows only the listed devices online, limited or offline, without a number.
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
   The hub's `work_state` (contracts/changes/FLEET-ASSIGNMENT.md) adds no tile: its figures are lines of the tiles (C14).
-  Below active sessions: "work executing: n · queued: n · waiting for a VM: n" (work VMs executing, central starts queued at the hub, and the starts waiting on a device for a VM summed over its kinds).
+  Below active sessions: "work executing: n · queued: n · waiting for a VM - work: n, CI: n, sessions: n" (work VMs executing, central starts queued at the hub, and the hub's counts of the starts waiting on a device for a VM per kind; the page adds nothing up).
   Below VMs: "warm pool ready: n", the hub's `hardware_total.pool_ready` of the online devices with a fresh report.
   Below test VMs: "executing - CI: n · test run: n", the test VMs executing now, never counted as work.
   A line the hub does not send (an older hub) is absent, never zero.
