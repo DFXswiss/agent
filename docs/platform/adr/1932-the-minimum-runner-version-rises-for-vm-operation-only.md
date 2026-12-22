@@ -96,3 +96,13 @@ This amendment replaces the condition of section 2 that kept it from taking effe
 6. The evidence of the refusals comes with the change that adds them: tests of the real paths, in which check H3e answers `runner_outdated` to a runner of version 6 and to one of an unknown version, and auto-merge sends such a runner no `ready` order.
 7. The pin of section 2 in `test_runner_minimum_vm_only.py` now holds while `gates_take_decision` is false, instead of while `MINIMUM` is below 7.
    A runner of version 6 keeps its own code (amendment of 2026-12-21, point 3); once `GATE_WORK_MINIMUM` is 7 it no longer judges a Ready, so its own model decides nothing.
+
+## Amendment of 2026-12-22: the hub decides a finished link without a device (pull request #2083)
+
+[ADR-695](695-auto-merge-per-task-and-pull-request.md) section 10 point 9 lets the hub decide auto-merge of a finished link itself, right after a facts build and in a short sweep, besides a device's report.
+That decision gives no device gate work, so the two paths of point 3 of the amendment above stay the only ones and nothing here changes with `GATE_WORK_MINIMUM`.
+
+1. The hub keeps its own decision only when it handed an attempt to its merge executor and nothing is left for a device - no `ready`, no start of the light checks, no notice (`agent_hub.automerge.hubdecide`); every other decision is rolled back and left to the device's next report, so the Ready of a draft and the refusal of `orders_ready` stay on the report's path until WP-29b (#1939).
+2. The executor judges the reviews, the Review 2 model and the light checks of exactly the pinned head as for every other merge (amendment of 2026-12-21, point 1), so no runner decides anything on this path.
+3. Order of the changes: #2083 adds no Ready to the hub, and #1939 moves the Ready; either may be merged first.
+   Once #1939 is on develop, a draft's Ready the hub writes itself may follow the same decision, in a change of its own.

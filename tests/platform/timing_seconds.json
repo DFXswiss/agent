@@ -8,6 +8,7 @@
   "hub/autofix/test_autofix_timing.py": 106.6,
   "hub/automerge/test_decided_report_timing.py": 80.0,
   "hub/automerge/test_handover_report_timing.py": 141.6,
+  "hub/automerge/test_hubdecide_timing.py": 32.3,
   "hub/automerge/test_merge_orders_timing.py": 31.7,
   "hub/automerge/test_opt_out_timing.py": 48.8,
   "hub/automerge/test_read_reasons_candidates_timing.py": 158.7,
