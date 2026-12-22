@@ -199,8 +199,12 @@ def test_the_incident_is_refused_with_its_files_and_current_develop_passes(store
         message = str(refused.message)
         assert f"Conflicting files (1): {APP}." in message
         assert "github.create_branch with from develop" in message
+        # the check does not know the target: a branch for another base goes to a person (ADR-2039 section 3)
+        assert "when your pull request will target develop, create the branch from its current head instead" in message
+        assert "when it will target another base, ask a person with human.question" in message
         assert "its pull request is free of conflicts (mergeable freshly read true)" in message
         assert "name it under Depends on and still open your pull request against develop" in message
+        assert message.index("human.question") < message.index("Conflicting files")
         assert message.isascii()
         assert len(message) <= 1024
         assert "refs/heads/pulls-age-filter-2" not in refs(double)
@@ -591,6 +595,8 @@ def test_a_merge_larger_than_the_platform_computes_is_not_retried(
         assert "it is not retried" in message
         assert "github.create_branch with from develop" in message
         assert "make the change smaller, or resolve the merge with develop locally and push it" in message
+        assert "will target another base than develop: ask a person with human.question" in message
+        assert len(message) <= 1024
         large = await fails(env, "github.create_pull_request", pull("pulls-age-filter"))
         assert (large.code, large.retryable) == ("mergeability_unknown", False)
         assert "refs/heads/w" not in refs(double)

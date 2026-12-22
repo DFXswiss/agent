@@ -17,7 +17,9 @@ While the hub names the order `conflict_free_start` in the device state (the swi
   working branch - the first of the order's `working_branches` that exists, in the hub's order, today `develop` and
   then the default branch (`working_branch`) - must merge into that head without conflicts. A
   starting point that does - another branch or commit as well - stays allowed, and so does one without a common history
-  with it (an orphan branch such as `gh-pages`, which is no work on the working branch).
+  with it (an orphan branch such as `gh-pages`, which is no work on the working branch). The operation does not know
+  the base the branch's pull request will target, so the refusal sends a session whose pull request will target
+  another base to a person (`human.question`, ADR-2039 section 3).
 
 **The merge** is the one `github.merge_base` and the conflict watch compute (`watch._paths`): the merge base of the base
 tip and the head (`GET /compare/{tip}...{head}`; a head contained in the base tip, or the base tip contained in the
@@ -92,10 +94,11 @@ PULL_REFUSED = (
 BRANCH_REFUSED = (
     "The branch {branch} was not created: its starting point {start} ({sha}) does not merge into the current head of"
     " {base} ({tip}) without conflicts, so work that starts there would start with merge conflicts (ADR-2039)."
-    " Next step: create the branch from {base} (github.create_branch with from {base}); stack on {start} only when"
-    " your work is impossible without its unmerged code and its pull request is free of conflicts (mergeable freshly"
-    " read true), name it under Depends on and still open your pull request against {base}."
-    " Conflicting files ({count}): {paths}."
+    " Next step: when your pull request will target {base}, create the branch from its current head instead"
+    " (github.create_branch with from {base}); when it will target another base, ask a person with human.question"
+    " (this check knows only {base}, not your target). Stack on {start} only when your work is impossible without its"
+    " unmerged code and its pull request is free of conflicts (mergeable freshly read true), name it under Depends on"
+    " and still open your pull request against {base}. Conflicting files ({count}): {paths}."
 )
 UNKNOWN_TEXT = (
     "Nothing was created: the platform could not tell whether {head} merges into the current head of {base} without"
@@ -107,7 +110,8 @@ TOO_LARGE = "the merge needs more file reads or a larger tree listing than the p
 TOO_LARGE_STEP = (
     "Repeating it computes the same, so it is not retried: start a new branch from the current head of {base}"
     " (github.create_branch with from {base}) and carry your change over, which always passes; or make the change"
-    " smaller, or resolve the merge with {base} locally and push it, so less of the two sides differs."
+    " smaller, or resolve the merge with {base} locally and push it, so less of the two sides differs. A new branch"
+    " whose pull request will target another base than {base}: ask a person with human.question."
 )
 
 

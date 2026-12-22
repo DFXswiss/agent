@@ -20,7 +20,9 @@ must merge into the current head of the repository's working branch (`develop`, 
 conflicts before anything is written: a starting point that is that head passes at once, any other one is merged with it
 (`start_conflicts.conflicting_paths`) and refused with `head_conflicts_with_base` when files conflict, or
 `mergeability_unknown` when that cannot be told. The commit is resolved in the repository also for a fork, so the merge
-is read there.
+is read there. The operation does not know the base the branch's pull request will target (ADR-2039 section 3): the
+refusal's way out is the working branch's current head for a pull request into the working branch, and a person
+(`human.question`) for one into another base.
 """
 
 from __future__ import annotations

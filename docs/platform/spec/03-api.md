@@ -6032,6 +6032,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     The working branch is the first of the order's `working_branches` that exists, in the hub's order (today `develop`, then `:default`, the default branch); none existing is `not_found`.
     Conflicting files refuse it with `head_conflicts_with_base` (not retryable, the message names up to 20 files and the next step), a merge that cannot be told with `mergeability_unknown`.
     A commit that merges cleanly, one behind the working branch and one without a common history with it stay allowed.
+    The operation does not know the base the branch's pull request will target, so the refusal's next step is: for a pull request into the working branch, create the branch from its current head instead; for one into another base, ask a person with `human.question`; after `mergeability_unknown`, request it again later (ADR-2039 section 3).
 - Type: `github.commit`
   - Params: `{repo,branch,message,paths?,github_identity?,author?,committer?,co_authors?,signing?,merge?,decisions?,allow_empty?}`
   - Formal checks (runner): allow-list (when set); branch not protected; message 1–4096 chars without a trailer-like line `co-authored-by:`, `signed-off-by:` or `committed-by:` (any case, leading spaces allowed;

@@ -33,7 +33,10 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
    Stack only as section 5a says: when the work is impossible without another pull request's unmerged code and that pull request is free of conflicts (`mergeable` freshly read true), branch from it, name it under `Depends on` and still open the pull request against the base branch.
    The message never orders a session to change another task's pull request.
    For a back-merge: a refused back-merge needs a person, whom the session asks with `human.question` (section 5).
-   For a branch: create it from the working branch; stack on the conflicting starting point only once its pull request is free of conflicts, as section 5a says.
+   For a branch: when its pull request will target the working branch, create it from the working branch's current head instead; when it will target another base, ask a person with `human.question`; after `mergeability_unknown`, request it again later.
+   Stack on the conflicting starting point only once its pull request is free of conflicts, as section 5a says.
+   A branch for another base: `github.create_branch` checks against the working branch and does not know the base the branch's pull request will target, so a branch for another base (for example a fix into `main` whose head conflicts with `develop`) can be refused.
+   Branching from the working branch would then carry everything of the working branch into that pull request, so the refusal sends the session to a person instead (decision of the task's main session, 2026-12-22; the same exception as the session rules of #2075).
    `github.merge_base` is no way out before a pull request exists, as it merges into a pull request.
 4. **Unknown is neither clean nor a conflict.**
    A read GitHub did not answer (`unreachable`, a server error) ends the attempt with `mergeability_unknown`, retryable: a read of the base tip, of the head commit, of the working branch or of the merge itself (`start_conflicts.reading`).

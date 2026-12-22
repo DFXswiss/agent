@@ -1389,7 +1389,8 @@ packages that add them.
   - Where: operation (`github.create_pull_request`, `github.create_branch`; while the switch `conflict_free_start` is on)
   - Class: `input`
   - Why it is needed: the head does not merge into the current head of its base - for a new branch the working branch, `develop` or else the default branch - without conflicts, and no branch or pull request may start with merge conflicts (ADR-2039); the message names the conflicting files
-  - Handling: the step the platform starts (E-05): nothing is created; the agent creates a new branch from the current base and carries its own change over; stacking only on a pull request that is free of conflicts, named under `Depends on` and still targeting the base branch (ADR-2039 section 5a); a refused back-merge needs a person (`human.question`)
+  - Handling: the step the platform starts (E-05): nothing is created; the agent creates a new branch from the current base and carries its own change over - a refused `github.create_branch` from the working branch's current head when its pull request will target the working branch, else the agent asks a person (`human.question`, ADR-2039 section 3);
+    stacking only on a pull request that is free of conflicts, named under `Depends on` and still targeting the base branch (ADR-2039 section 5a); a refused back-merge needs a person (`human.question`)
   - Started by: agent
 - Code: `mergeability_unknown`
   - Where: operation (`github.create_pull_request`, `github.create_branch`; while the switch `conflict_free_start` is on)
