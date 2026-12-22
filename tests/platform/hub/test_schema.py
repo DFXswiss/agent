@@ -1239,6 +1239,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("conditions", J),
         ("set_by", U),
         ("set_at", TS),
+        # the core pull request of the link (ADR-695 section 1 amendment of 2026-12-22, migration
+        # 20261222193551_pr_link_auto_merge_pull)
+        ("repo_id", U),
+        ("number", INT),
     ],
     "auto_merge_state": [
         ("wg_id", U),
@@ -3639,6 +3643,9 @@ PLAINTEXT_ALLOWED = {
     # the core repository of a watched link's pull request, a row ID of `core_repo`, kept only for a core repository
     # (ADR-1316 P3, migration 20261221213001_pr_watch_pull; ADR-1137 section 8)
     ("pr_link_watch", "repo_id"),
+    # the core repository of the pull request of a link's auto-merge setting, a row ID of `core_repo`, kept only for a
+    # core repository (ADR-695 section 1 amendment of 2026-12-22, migration 20261222193551_pr_link_auto_merge_pull)
+    ("pr_link_auto_merge", "repo_id"),
     # the stages of a merged core pull request (TASK-GLANCE, migration 20261214173809_core_pull_stages): the
     # repository's row ID, the name of a branch of its release flow and the head the check saw - never a file
     ("core_pull_stage", "repo_id"),
@@ -3835,6 +3842,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("keep_row",),
             ("nonce_owner",),
             ("request_nonce_owner",),
+            # the core pull request of a link's auto-merge setting (ADR-695 section 1 amendment of 2026-12-22,
+            # migration 20261222193551_pr_link_auto_merge_pull)
+            ("pr_link_auto_merge_pull",),
             ("prune_audit_reads",),
             ("prune_browser",),
             ("prune_terminal",),
@@ -4800,6 +4810,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_claimed_now",
         "core_pull_changed",
         "core_pull_changed_by",
+        "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

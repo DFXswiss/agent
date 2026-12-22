@@ -657,6 +657,10 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("session", "session_open_delta", "A", 4, "session_open_delta"))
     expected.append(("session", "session_open_delta_change", "A", 16, "session_open_delta"))
     expected.append(("session", "session_open_delta_delete", "A", 8, "session_open_delta"))
+    # and the core pull request of a link's auto-merge setting: before the insert of the setting and after the insert of
+    # a task link (ADR-695 section 1 amendment of 2026-12-22, migration 20261222193551_pr_link_auto_merge_pull)
+    expected.append(("pr_link_auto_merge", "pr_link_auto_merge_pull", "O", 1 | 2 | 4, "pr_link_auto_merge_pull"))
+    expected.append(("core_pull_task", "core_pull_task_link_pull", "O", 1 | 4, "pr_link_auto_merge_pull"))
     assert sorted(rows) == sorted(expected)
 
 

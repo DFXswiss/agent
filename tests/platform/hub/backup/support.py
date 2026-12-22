@@ -1744,6 +1744,24 @@ class Estate:
                     now,
                 ),
             ),
+            # the link of that involvement row, set `off`, and the row's task link of the core pull request: the setting
+            # row takes that pull request (migration 20261222193551_pr_link_auto_merge_pull), and a restore keeps it
+            (
+                "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+                " VALUES (%s, 1, %s, %s, %s, %s)",
+                (wg, "T" * 42 + "Q", self.task, self.session, now),
+            ),
+            (
+                "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+                " VALUES (%s, 1, %s, 'off', '{}', %s, %s)",
+                (wg, "T" * 42 + "Q", self.session, now),
+            ),
+            (
+                "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role,"
+                " source, at) VALUES ('01930033-0000-7000-8000-0000000006a0', %s, %s, 7, %s, %s,"
+                " '01930033-0000-7000-8000-0000000006a0', 'pushed', 'operation', %s)",
+                (org, core_repo, self.task, self.session, now),
+            ),
             # an attachment of a prompt (ATT-01, ADR-109)
             (
                 "INSERT INTO hub.attachment_object (id, org_id, wg_id, author_id, state, chunks, size, digest,"
