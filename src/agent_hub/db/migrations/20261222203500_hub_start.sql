@@ -1,5 +1,5 @@
 -- 20261222203500_hub_start: one row per start and per orderly stop of the hub process, the evidence of its restarts
--- requires: 20261215135002_event_contents_cleanup
+-- requires: 0001_hub
 --
 -- `hub_start`: append-only, one row `start` per start of the hub process (the job `health.restarts`,
 -- `agent_hub.health.restarts`) and one row `stop` per orderly shutdown of a process that recorded its start. A start
