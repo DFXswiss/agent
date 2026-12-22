@@ -76,12 +76,13 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 145 | 10 | 4 | 159 |
-| medium | 196 | 23 | 13 | 232 |
+| medium | 196 | 23 | 14 | 233 |
 | low | 92 | 23 | 86 | 201 |
-| total | 433 | 56 | 103 | 592 |
+| total | 433 | 56 | 104 | 593 |
 
-592 items in 955 modules; 458 modules decide nothing (their line in the module table names why).
+593 items in 955 modules; 458 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
+On 2026-12-22 the item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) was added with the verdict `stays` by the owner's decision of that day; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -3065,6 +3066,15 @@ covers that.
   - Where: `src/agent_runner/orgs/book.py` `OrgBook.extend_org` (351), `OrgBook._relevant` (308), `OrgBook._clashes` (322), `_founder` (77)
   - Decides: a new copy is stored (founder key pinned on first use) only when it assigns this device under its own certification and the org has platform access; a copy that claims IDs or keys of another copy is refused.
   - Package: -
+- ID: AP-01
+  - Risk: medium
+  - Verdict: stays
+  - Kind: admit, policy-check
+  - Where: `src/agent_runner/orgs/book.py` `admin_member` (411); `src/agent_runner/model/hosted.py` `admin_private_on` (89), `admin_orgs` (96), `private_served` (116); `src/agent_runner/relay/resolver.py` `ExecutorResolver.served` (75), used in `ExecutorResolver._shared` (159); `src/agent_runner/relay/tasks.py` (88)
+  - Decides: an order of an admin's private organization on a subscription of another organization is admitted only while the hub's device state names `subscriptions.admin_private` and the verified logs entitle it (ADR-1907 section 4).
+    Entitled means: the session's organization is private with its owner as the only active user member, and the owner is an active admin of that organization, which the device acts in; else the runner and the central relay refuse it as before (`not_released`, `sealed_use`).
+    A check that protects the device from a dishonest hub against its verified logs (ADR-820 section 3 point 3), kept by the owner's decision of 2026-12-22 (ADR-1907, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md)); the relay's part runs on the central executor, which is central (ADR-820 section 1).
+  - Package: -
 - ID: CR-53
   - Risk: medium
   - Verdict: stays
@@ -5732,7 +5742,7 @@ covers that.
 - Module: `src/agent_runner/model/gateways.py`
   - Items: DV-03, MQ-29, MQ-38, MQ-39, MQ-40, MQ-51
 - Module: `src/agent_runner/model/hosted.py`
-  - Items: MQ-42
+  - Items: AP-01, MQ-42
 - Module: `src/agent_runner/model/journal.py`
   - Items: none - handler registration only
 - Module: `src/agent_runner/model/limits.py`
@@ -5883,7 +5893,7 @@ covers that.
 - Module: `src/agent_runner/orgs/audit.py`
   - Items: none - reports refusals only
 - Module: `src/agent_runner/orgs/book.py`
-  - Items: CR-47, CR-48, CR-49, RV-03
+  - Items: AP-01, CR-47, CR-48, CR-49, RV-03
 - Module: `src/agent_runner/orgs/db.py`
   - Items: none - store session helper
 - Module: `src/agent_runner/orgs/keys.py`
@@ -6087,13 +6097,13 @@ covers that.
 - Module: `src/agent_runner/relay/loop.py`
   - Items: MQ-54
 - Module: `src/agent_runner/relay/resolver.py`
-  - Items: MQ-54
+  - Items: AP-01, MQ-54
 - Module: `src/agent_runner/relay/secrets.py`
   - Items: MQ-54
 - Module: `src/agent_runner/relay/server.py`
   - Items: MQ-54
 - Module: `src/agent_runner/relay/tasks.py`
-  - Items: MQ-54
+  - Items: AP-01, MQ-54
 - Module: `src/agent_runner/relay/wires.py`
   - Items: none - the wires of the providers (a protocol format)
 - Module: `src/agent_runner/requests/__init__.py`

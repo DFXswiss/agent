@@ -20,6 +20,22 @@ The owner ordered on 2026-12-21, verbatim:
 
 The coordinating session recorded the decisions of the same order on 2026-12-21: every access counts (the organization's own subscriptions, the operator's pool granted to it and the subscriptions members own personally and released to it), and the runner and the relay admit it through their own verified logs.
 
+## Owner decision of 2026-12-22: the device keeps its admission check
+
+A review counted the runner's and the relay's check of such an order against their own verified logs (section 4) as a new admission rule on the device under rule E-76 (`REVIEW.md`, "A device decides nothing").
+The owner decided on 2026-12-22, verbatim:
+
+> "agent#1907: yes, runner and central relay keep their admission check of a private-organization order, as a check against a dishonest hub; record it."
+
+- The ground is [ADR-820](820-a-device-decides-nothing.md) section 3 point 3: a cryptographic check that protects the device from a dishonest hub (signatures, the verified log; zero trust) stays on the device.
+  The check decides nothing the hub does not decide first: the hub chooses the record and orders it (section 2).
+  The runner and the relay only refuse an order their verified logs do not entitle: the session's organization private with its owner as the only active user member, the owner an active admin of the other organization, which the device acts in.
+  So a hub that orders a record of an organization the owner is no admin of gets a refusal, not a use.
+- The part of the central relay (`agent_runner.relay.resolver.ExecutorResolver.served`) runs on the central executor, which is central and no device in the sense of ADR-820 section 1; it is recorded with the runner's part because both share `agent_runner.model.hosted.admin_orgs`.
+- The inventory records the check as item AP-01 with the verdict `stays` (`docs/platform/runner-logic-inventory.md`, [additions-admin-private.md](../runner-logic-inventory/additions-admin-private.md)): `agent_runner.orgs.book.admin_member`, `agent_runner.model.hosted.admin_private_on`, `admin_orgs` and `private_served`, and the relay's `ExecutorResolver.served`.
+  None of these names has the shape the guard's scan flags, so `tests/platform/runner_decisions/stays.json` holds no entry for them; the module table names AP-01 for their three modules.
+- The like checks of the hosted orchestrator's private organization (RV-03, `book.private_refusal`) and of the sealed use (MQ-24) keep their verdicts; this decision covers the check of this order only.
+
 ## Context
 
 - ADR-788 section 1: a session of organization O may use exactly the further subscriptions `released_in(connection, [O], platform)` names - those whose use names O while their owner is an active member of O (or O itself owns them, ADR-1892), and the operator's pool while the verified platform log grants it to O.
@@ -62,6 +78,7 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
 - The hub names the switch in the device state: `subscriptions.admin_private` (`contracts/changes/ADR-1907.md`).
 - While it is true, the runner's check of an order (`model.ordered.entry`, the renewal of `model.gateways`) and the central relay (`relay.resolver.ExecutorResolver`) take, besides the session's own organization, every organization `agent_runner.model.hosted.admin_orgs` names.
 - That function reads this device's verified logs only: the session's organization is private with the owner as its only active user member, and the owner is an active admin of the other organization, which this device acts in.
+  It is a check against a dishonest hub under ADR-820 section 3 point 3, kept on the device by the owner's decision of 2026-12-22 (above; inventory item AP-01, verdict `stays`).
 - The runner still requires the hub's row to release the record for that organization (`Pool.lists`), and both still require the sealed use to allow it (`sealed_allows`: named, or the pool by the rule of ADR-090 section 3); nothing else is widened.
 - The relay checked the sealed use against the session's organization only and reads no rows; it now checks it against those organizations as well, with the same sealed-use rule.
 - The field is named only while the switch is on; without it (also from an older hub) the runner and the relay check exactly as before.
@@ -75,7 +92,7 @@ The coordinating session recorded the decisions of the same order on 2026-12-21:
   Only an executor that can still serve the relay counts: an active platform device certified at or before its newest central certificate (the condition of `agent_hub.central.store.executors`, read from `hub.device` and `hub.central_certificate`); a decertified or removed executor no longer holds the feature back.
   What differs from `executors` is that it verifies the certificate and the certification against the platform log under the root key, which no statement can; a stored certificate that no longer verifies would still hold the feature back, never give an order.
   A device without the feature, and a device of the relay while an older executor takes the relay, get exactly the orders they got before.
-  The runner of this change carries out something an older one does not, so its version rises to 8 (`agent_runner.sync.ws.RUNNER_VERSION`, `agent_hub.device.runner_version.RAISES` of the kind `rule`, CONTRIBUTING.md "No work below the minimum runner version").
+  The runner of this change carries out something an older one does not, so its version rises to 9 (`agent_runner.sync.ws.RUNNER_VERSION`, `agent_hub.device.runner_version.RAISES` of the kind `rule`, CONTRIBUTING.md "No work below the minimum runner version"; version 8 is the ADR-1417 addendum of 2026-12-21, merged into develop first).
   The minimum runner version (E-89) stays: since ADR-1932 it rises for VM operation only, and here the hub needs nothing of an older runner or executor - raising it would instead stop all work on every older device, whatever the switch.
 - A session of P runs only on a device that can open the record (`eligible_owners`): a member's record on a device eligible for that member's `CK`, an organization's record on a device that holds the organization's key.
   No key wrap changes.

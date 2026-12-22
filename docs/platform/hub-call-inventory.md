@@ -36,6 +36,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1900: `GET /v1/monitoring/series` is the violation [V58](#v58), until then held in M16; the counts above hold it.
 - Since #1907: `GET /v1/orgs/{org}/models` and `GET /v1/orgs/{org}/quotas` hold as [M66](#m66) (two rows more held and two fewer not measured than the counts above say).
   The figures over 100 ms of the access decision that #1907 measured are added to the violations [V6](#v6), [V7](#v7) and [V33](#v33), the figures of the `usage` item it changes to [V2](#v2) and of the explanation of a session it changes to [V4](#v4), before and after - rows that were violations already.
+- #1907 named its entry M65 until it took `develop` 919f25a7 (#1948 had taken M65 first); the ID is M66.
 - Partly measured: 25 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2), [P5](#p5) and [P9](#p9) without a request over 100 ms).
 - Not measured: 311 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - #1863 named its entries V50 to V52 until it took `develop` 9a84415c (#1844 and #1807 had taken those IDs first), then V53 to V55 until it took `develop` c4647440 (#1762 had taken V53).
