@@ -58,6 +58,7 @@
   "keys.more": "You may set up a second approval passkey here to give a second signature yourself.",
   "keys": "Your approval keys",
   "keys.rest": "{n} more approval keys – show",
+  "keys.capped": "Ten of your {total} approval keys are offered here, the unsigned ones first.",
   "key": "Approval key {n}: {fingerprint}",
   "key.signed": "This key signed this request.",
   "sign.key": "Sign with approval key {n}",

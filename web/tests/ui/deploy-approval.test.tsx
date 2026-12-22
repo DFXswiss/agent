@@ -283,22 +283,37 @@ describe('the approval page', () => {
     expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
   });
 
-  it('shows two approval keys and the rest in place, and a key of the rest signs', async () => {
+  it('offers at most ten approval keys, the unsigned ones first: two at rest and the rest in place', async () => {
     const made = await setup({ keys: 12 });
     const id = await made.propose();
+    // key 1 signed in another tab: it moves behind the unsigned ones
+    made.hub.append(made.target.id, await made.signedBy(id, 0));
     made.page(id);
     await ready();
     expect(screen.getAllByTestId('deploy.keys.item')).toHaveLength(2);
-    expect(screen.getAllByTestId('deploy.key')).toHaveLength(2);
+    expect(screen.getAllByTestId('deploy.sign.key')[0]).toHaveTextContent('Sign with approval key 2');
     const toggle = screen.getByTestId('deploy.keys.rest.toggle');
-    expect(toggle).toHaveTextContent('10 more approval keys');
+    expect(toggle).toHaveTextContent('8 more approval keys');
     fireEvent.click(toggle);
-    expect(screen.getAllByTestId('deploy.keys.rest.list.item')).toHaveLength(10);
+    expect(screen.getAllByTestId('deploy.keys.rest.list.item')).toHaveLength(8);
+    expect(screen.getByTestId('deploy.keys.capped')).toHaveTextContent('Ten of your 12 approval keys');
+    expect(screen.getAllByTestId('deploy.key')).toHaveLength(10);
     const last = screen.getAllByTestId('deploy.sign.key').at(-1)!;
-    expect(last).toHaveTextContent('Sign with approval key 12');
+    // the ten unsigned keys 2 to 11 are offered; key 12 and the signed key 1 are not
+    expect(last).toHaveTextContent('Sign with approval key 11');
+    expect(screen.queryByTestId('deploy.key.signed')).toBeNull();
     fireEvent.click(last);
-    await waitFor(() => expect(count()).toHaveAttribute('data-count', '1'));
+    await waitFor(() => expect(count()).toHaveAttribute('data-count', '2'));
     expect(made.hub.signatures).toHaveLength(1);
+  });
+
+  it('opens every key in place while the person has at most ten', async () => {
+    const made = await setup({ keys: 3 });
+    made.page(await made.propose());
+    await ready();
+    fireEvent.click(screen.getByTestId('deploy.keys.rest.toggle'));
+    expect(screen.getAllByTestId('deploy.keys.rest.list.item')).toHaveLength(1);
+    expect(screen.queryByTestId('deploy.keys.capped')).toBeNull();
   });
 
   it('sets up approval passkeys inline with fewer than two, and reads the page again for a new one', async () => {

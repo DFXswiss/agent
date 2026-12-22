@@ -195,8 +195,8 @@ so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/childr
 `deploy_signatures`: the signature entries of the one open request of the volume deploy target (ADR-849 section 7), each
 verified by the approval page, below the hub's 30 signatures per person and hour.
 `approval_keys`: the active approval passkeys of the joined user (ADR-849 section 5), the hub's `PER_USER`, so the
-approval page shows two of them (`KEYS_SHOWN`) and the rest in place behind its disclosure; public keys only, written
-when the user has joined (`joined`).
+approval page offers ten of them (C3), two at rest (`KEYS_SHOWN`) and eight in place behind its disclosure; public keys
+only, written when the user has joined (`joined`).
 `watchers`: the open watches of the big task (work management, WM-17), the hub's bound per task, by the founder and the
 members (as many as there are), so the detail column shows five and `/o/:org/t/:task/watchers` all.
 `worklogs`: the work logs of the big task (WM-17), every tenth voided, more than one page of the hub's list (200), so

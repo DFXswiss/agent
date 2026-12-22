@@ -35,11 +35,11 @@ import {
 import { readEntries } from '../../../core/deploy/mailbox';
 import { commitUrl, compareUrl, imageOf } from '../../../core/deploy/request';
 import { HubError } from '../../../core/net/signedFetch';
-import { type ApprovalKey, loadApprovalKeys, MAX_KEYS } from '../../../core/release/approvalKeys';
+import { type ApprovalKey, loadApprovalKeys } from '../../../core/release/approvalKeys';
 import { requestErrorCode } from '../../../core/requests/client';
 import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { Disclosure } from '../../calm/Disclosure';
-import { OverviewList } from '../../calm/Overview';
+import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
@@ -358,15 +358,20 @@ const keyOf = (item: KeyItem): string => item.key.credentialId;
  *  of a landing page also for an image request (06-web.md section 12.3c, C2; C3 allows up to ten). */
 const KEYS_SHOWN = 2;
 
-/** The person's approval keys (at most `MAX_KEYS`, the hub's `PER_USER`): the first `KEYS_SHOWN` in the shared list of a
- *  landing page, the rest in place behind "{n} more – show", so every key stays reachable. */
+/** The person's approval keys (at most the hub's 20), at most ten of them as a list of a landing page may hold (06-web.md
+ *  section 12.3c, C3), the unsigned ones first: the first `KEYS_SHOWN` in the shared list, the rest of the ten in place
+ *  behind "{n} more approval keys – show"; with more than ten keys a line there says that ten are offered. */
 function KeyList({ items }: { readonly items: readonly KeyItem[] }) {
   const { t } = useI18n();
-  const rest = items.slice(KEYS_SHOWN);
+  const offeredKeys = [...items.filter((item) => !item.signed), ...items.filter((item) => item.signed)].slice(
+    0,
+    OVERVIEW_LIMIT,
+  );
+  const rest = offeredKeys.slice(KEYS_SHOWN);
   return (
     <>
       <OverviewList
-        items={items}
+        items={offeredKeys}
         getKey={keyOf}
         Row={KeyRow}
         label={t('deploy.keys')}
@@ -380,9 +385,13 @@ function KeyList({ items }: { readonly items: readonly KeyItem[] }) {
             getKey={keyOf}
             Row={KeyRow}
             label={t('deploy.keys')}
-            limit={MAX_KEYS}
             testId="deploy.keys.rest.list"
           />
+          {items.length > offeredKeys.length && (
+            <p className="m-0 pt-2 text-sm text-gray-700" data-testid="deploy.keys.capped">
+              {t('deploy.keys.capped', { total: items.length })}
+            </p>
+          )}
         </Disclosure>
       )}
     </>
