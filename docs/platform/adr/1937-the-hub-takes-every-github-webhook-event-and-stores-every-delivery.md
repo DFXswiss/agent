@@ -110,8 +110,11 @@ A hook gets a kind:
 
 Today a delivery of the App for an owner without a hook of its own is refused with the reason `owner`; with the kind `app` it is stored.
 A delivery without a valid signature is no message of GitHub and stays refused and counted.
-Built on 2026-12-22 (ADR-2032 S2, behind the switch `github_hook_kinds`): "installed the App" is read from the rows the hub already holds, not from GitHub.
-An `app` hook speaks for the installation IDs that an organization of the platform which is not private chose for that App (`hub.github_app`, ADR-1759), read in the same statement as the active secrets; a delivery of another installation, or without one, stays refused with the reason `owner`.
+Built on 2026-12-22 (ADR-2032 S2, #2092, behind the switch `github_hook_kinds`), narrowing "every owner that installed the App": "installed the App" is read from the rows the hub already holds, not from GitHub.
+An `app` hook speaks for an installation that a public organization of the platform chose for that App (`hub.github_app`, ADR-1759), looked up in the same statement as the active secrets.
+A delivery of another installation or without one is refused and counted with the reason `installation`, one that names no owner with `owner`; the App webhook's own `ping` is accepted when its `hook.app_id` is the hook's App.
+That choice is the organization admin's, unverified: it proves that GitHub signed the delivery for an installation of this App and that a public organization named it, not that the organization owns or installed it.
+So until package S5 of ADR-2032 replaces it by GitHub's own installation facts (`gh_installation`), an `app` hook's deliveries are stored, for the mirror's later projection and replay, and fed to the platform devices' sealed feed, but never handed to the pull reader, whose rows the members of an organization read (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`); they are not read.
 An `owner` hook is checked against its owner as before, also while an `app` hook is active, and only one hook of the same kind rotates another.
 
 ### 4.4 Store the complete delivery, in the clear

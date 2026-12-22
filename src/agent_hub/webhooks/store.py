@@ -10,8 +10,9 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
   to the new secret without a gap. At most `MAX_ACTIVE` hooks are active at once.
 - `retire_hook`: ends a hook now (its row stays, E-66).
 - `active_secrets`: the hooks a delivery may be signed with at `now`, newest first (bounded by `MAX_ACTIVE`), with
-  their kind and, for an `app` hook, the installations of its App the organizations of the platform have bound - in
-  the one statement the route made before (`ACTIVE_SECRETS`).
+  their kind, an `app` hook's App and whether the delivery's installation is bound to it by a public organization of
+  the platform - in the one statement the route made before (`ACTIVE_SECRETS`, which says what that unverified
+  binding protects and what not).
 - `store_raw`: stores an accepted delivery of any event completely, in the clear, in one statement (ADR-1937 section
   4.4, `hub.github_delivery_raw`): `seq` one above the highest under `RAW_LOCK`, so commit order is `seq` order and the
   relay never passes a row committed later; a known delivery ID is a replay (None). Append-only (E-66).
@@ -23,8 +24,11 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
   kept there only sealed for the platform key (`sealed_fields`), as the devices read them; the relay writes it, no
   longer the request.
 - `count`: counts a received delivery per UTC day and event (every event, ADR-1937 section 4.2), a refused one per UTC
-  day and reason, and a stored one whose hand-off to the pull reader failed (`HANDOFF_FAILED`,
-  `agent_hub.pulls.handoff`) per UTC day and event (migration `20261214184152_handoff_failed_count`).
+  day and reason, a stored one whose hand-off to the pull reader failed (`HANDOFF_FAILED`,
+  `agent_hub.pulls.handoff`) per UTC day and event (migration `20261214184152_handoff_failed_count`), and a relayed one
+  the relay did not hand to the pull reader on purpose (`HANDOFF_SKIPPED`) per UTC day and reason (`SKIP_REASONS`,
+  migration `20261222181539_github_hook_kind`).
+- `next_raw`, `NEXT_RAW`: the relay reads the kind of a stored delivery's hook in the statement that reads the row.
 - `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery.
 - `hooks`: the list for an operator (never the secret).
 - `measure`: what the monitoring textfile shows (`agent_hub.storage.textfile`).
@@ -65,6 +69,13 @@ RELAY_LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('hub.github_delivery_rel
 """One relay at a time: a try, so a second relay (another hub process) never waits in a statement."""
 HANDOFF_FAILED = "handoff_failed"
 """The outcome of a stored delivery whose hand-off to the pull reader failed; its reason is the event."""
+HANDOFF_SKIPPED = "handoff_skipped"
+"""The outcome of a relayed delivery the relay did not hand to the pull reader on purpose; its reason is one of
+`SKIP_REASONS` (`relay.APP_HOOK_HANDOFF`, ADR-2032 S2)."""
+APP_HOOK = "app_hook"
+SKIP_REASONS = (APP_HOOK,)
+"""The reasons of `HANDOFF_SKIPPED`, a closed set, so the counter stays bounded: `app_hook`, a delivery that came
+through an `app` hook."""
 
 
 OWNER, APP = "owner", "app"
@@ -78,10 +89,11 @@ class Hook:
     owner: str
     secret: bytes
     kind: str = OWNER
-    installations: frozenset[int] = frozenset()
-    """For an `app` hook the installations of its App that an organization of the platform has bound
-    (`hub.github_app.installation_id` of a non-private organization's company GitHub record, as
-    `agent_hub.dfx_app.binding` reads the binding); empty for an `owner` hook."""
+    app_id: int | None = None
+    """The App of an `app` hook (`hub.github_hook.app_id`), None for an `owner` hook."""
+    bound: bool = False
+    """For an `app` hook: whether the installation the delivery names is bound to its App by a public organization of
+    the platform (`ACTIVE_SECRETS`); always False for an `owner` hook."""
 
 
 @dataclass(frozen=True)
@@ -108,7 +120,8 @@ def body_digest(body: bytes) -> bytes:
 
 @dataclass(frozen=True)
 class Stored:
-    """A stored delivery the relay hands on (`next_raw`): its `seq`, IDs, event, body and time of arrival."""
+    """A stored delivery the relay hands on (`next_raw`): its `seq`, IDs, event, body, time of arrival and the kind of
+    the hook it came through."""
 
     seq: int
     delivery_id: str
@@ -116,6 +129,7 @@ class Stored:
     event: str
     body: bytes
     received_at: datetime
+    kind: str = OWNER
 
 
 STORE_RAW = (
@@ -152,16 +166,23 @@ def relay_lock(connection: Any) -> bool:
     return bool(connection.execute(RELAY_LOCK).fetchone()[0])
 
 
+NEXT_RAW = (
+    "SELECT r.seq, r.delivery_id, r.hook_id, r.event, r.body, r.received_at, COALESCE(h.kind, 'owner')"
+    " FROM hub.github_delivery_raw r LEFT JOIN hub.github_hook h ON h.id = r.hook_id"
+    " WHERE r.seq > (SELECT seq FROM hub.github_delivery_relay WHERE id = 1) ORDER BY r.seq LIMIT 1"
+)
+"""The relay's next stored delivery with the kind of its hook, in the one statement that reads it (a join on the hook's
+primary key, ADR-2032 S2): the relay decides the hand-off by the kind without a statement of its own. `hook_id` has no
+foreign key, so a row of a hook the hub does not know is relayed as an `owner` hook's, as every row was before."""
+
+
 def next_raw(connection: Any) -> Stored | None:
-    """The first stored delivery after the relay's position, None when it has handed on every one."""
-    row = connection.execute(
-        "SELECT r.seq, r.delivery_id, r.hook_id, r.event, r.body, r.received_at FROM hub.github_delivery_raw r"
-        " WHERE r.seq > (SELECT seq FROM hub.github_delivery_relay WHERE id = 1) ORDER BY r.seq LIMIT 1"
-    ).fetchone()
+    """The first stored delivery after the relay's position, None when it has handed on every one (`NEXT_RAW`)."""
+    row = connection.execute(NEXT_RAW).fetchone()
     if row is None:
         return None
-    seq, delivery_id, hook_id, event, body, received = row
-    return Stored(int(seq), str(delivery_id), UUID(str(hook_id)), str(event), bytes(body), received)
+    seq, delivery_id, hook_id, event, body, received, kind = row
+    return Stored(int(seq), str(delivery_id), UUID(str(hook_id)), str(event), bytes(body), received, str(kind))
 
 
 def advance(connection: Any, seq: int, now: datetime) -> None:
@@ -176,23 +197,48 @@ def _active(now: datetime) -> tuple[str, dict[str, Any]]:
 
 
 ACTIVE_SECRETS = (
-    "SELECT h.id, h.owner, h.secret, h.kind, CASE WHEN h.kind = 'app' THEN ARRAY(SELECT DISTINCT a.installation_id"
-    " FROM hub.github_app a JOIN hub.credential c ON c.id = a.identity_id JOIN hub.org o ON o.id = c.owner_id"
-    " WHERE a.app_id = h.app_id AND a.installation_id IS NOT NULL AND c.kind = 'github' AND c.owner_kind = 'org'"
-    " AND NOT o.private) END FROM hub.github_hook h WHERE {where} ORDER BY h.created_at DESC, h.id DESC LIMIT %(n)s"
+    "SELECT h.id, h.owner, h.secret, h.kind, h.app_id, h.kind = 'app' AND EXISTS (SELECT 1 FROM hub.github_app a"
+    " JOIN hub.credential c ON c.id = a.identity_id JOIN hub.org o ON o.id = c.owner_id"
+    " WHERE a.app_id = h.app_id AND a.installation_id = %(installation)s AND c.kind = 'github'"
+    " AND c.owner_kind = 'org' AND NOT o.private) FROM hub.github_hook h WHERE {where}"
+    " ORDER BY h.created_at DESC, h.id DESC LIMIT %(n)s"
 )
-"""The active hooks, newest first, and for an `app` hook the bound installations of its App in the same statement
-(the partial index `github_app_installations`): the webhook route reads the hooks once, as before, and adds no
-statement for the kinds (ADR-2032 section 9)."""
+"""The active hooks, newest first, and for an `app` hook whether the installation the delivery names is bound to its
+App, in the same statement: the webhook route reads the hooks once, as before, and adds no statement for the kinds
+(ADR-2032 section 9). The membership is one lookup per active `app` hook in the partial index
+`github_app_installations` (`app_id`, `installation_id`), so its cost does not grow with the bindings.
+
+The installation is the delivery's `installation.id` before its signature is verified. It is a lookup key only and safe
+so: it decides nothing by itself - the HMAC over the whole body decides which hook, if any, signed the delivery, and the
+route reads `bound` only of that hook; a forger who names any installation gets `401 signature_invalid` all the same.
+
+The binding is no proof (ADR-2032 S2, Review 1 of #2092): `hub.github_app.installation_id` is the choice an active
+admin of a public organization made with `PUT /v1/github-identities/{id}/installation`, written without a GitHub call
+(`agent_hub.github.identities.set_installation`). What it protects: a delivery is stored only when GitHub signed it with
+this App's webhook secret - so the installation exists and belongs to this App - and some public organization of the
+platform named that installation. What it does not: it proves neither that the organization owns that installation nor
+that it installed it. That is acceptable until package S5 replaces it by GitHub's own installation facts
+(`gh_installation`, fed by the `installation` deliveries) because storing grants no read right: an `app` hook's
+delivery is never handed to the pull reader (`relay.APP_HOOK_HANDOFF`); the platform devices read its routed fields
+sealed in their feed; an operator sees counts."""
 
 
-def active_secrets(connection: Any, now: datetime) -> list[Hook]:
-    """The hooks that verify a delivery at `now`, newest first, each with its kind and, for an `app` hook, its App's
-    bound installations (`ACTIVE_SECRETS`)."""
+def active_secrets(connection: Any, now: datetime, installation: int | None = None) -> list[Hook]:
+    """The hooks that verify a delivery at `now`, newest first, each with its kind, an `app` hook's App and whether
+    `installation` (the delivery's `installation.id`, a lookup key only) is bound to it (`ACTIVE_SECRETS`)."""
     where, params = _active(now)
-    rows = connection.execute(ACTIVE_SECRETS.format(where=where), {**params, "n": MAX_ACTIVE}).fetchall()
+    rows = connection.execute(
+        ACTIVE_SECRETS.format(where=where), {**params, "n": MAX_ACTIVE, "installation": installation}
+    ).fetchall()
     return [
-        Hook(UUID(str(row[0])), str(row[1]), bytes(row[2]), str(row[3]), frozenset(int(item) for item in row[4] or ()))
+        Hook(
+            UUID(str(row[0])),
+            str(row[1]),
+            bytes(row[2]),
+            str(row[3]),
+            None if row[4] is None else int(row[4]),
+            bool(row[5]),
+        )
         for row in rows
     ]
 
@@ -337,15 +383,19 @@ def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LI
     }
 
 
+LISTED_HOOKS = (
+    "SELECT h.id, h.owner, h.created_at, h.retired_at, count(d.seq), max(d.received_at), h.kind, h.app_id"
+    " FROM hub.github_hook h LEFT JOIN hub.github_delivery d ON d.hook_id = h.id GROUP BY h.id"
+    " ORDER BY h.created_at DESC, h.id DESC LIMIT %s"
+)
+"""The operator's list (`hooks`): it counts every feed row of each listed hook, so it grows with the feed - over
+100 ms at a million feed rows before ADR-2032 S2 as after it, the violation V65 of `hub-call-inventory.md`."""
+
+
 def hooks(connection: Any, now: datetime) -> tuple[list[dict[str, Any]], bool]:
     """The hooks, newest first, at most `MAX_LISTED`, with their kind (and an `app` hook's App), their deliveries and
-    their last one (never the secret), and whether older ones were left out."""
-    rows = connection.execute(
-        "SELECT h.id, h.owner, h.created_at, h.retired_at, count(d.seq), max(d.received_at), h.kind, h.app_id"
-        " FROM hub.github_hook h LEFT JOIN hub.github_delivery d ON d.hook_id = h.id GROUP BY h.id"
-        " ORDER BY h.created_at DESC, h.id DESC LIMIT %s",
-        (MAX_LISTED + 1,),
-    ).fetchall()
+    their last one (never the secret), and whether older ones were left out (`LISTED_HOOKS`)."""
+    rows = connection.execute(LISTED_HOOKS, (MAX_LISTED + 1,)).fetchall()
     found = []
     for hook_id, owner, created, retired, count, last, kind, app_id in rows[:MAX_LISTED]:
         item: dict[str, Any] = {
@@ -370,7 +420,8 @@ def hooks(connection: Any, now: datetime) -> tuple[list[dict[str, Any]], bool]:
 class Measure:
     """The textfile's figures (`agent_hub.storage.textfile`): deliveries by event, refusals by reason (all time), the
     lag of the last `LAG_WINDOW_S` (seconds from the time the payload names to the receipt; the largest and the sum and
-    count, so a rate gives the mean) and the failed hand-offs to the pull reader by event (all time)."""
+    count, so a rate gives the mean), the failed hand-offs to the pull reader by event and the skipped ones by reason
+    (all time)."""
 
     received: tuple[tuple[str, int], ...]
     refused: tuple[tuple[str, int], ...]
@@ -378,6 +429,7 @@ class Measure:
     lag_sum: float
     lag_count: int
     handoff_failed: tuple[tuple[str, int], ...] = ()
+    handoff_skipped: tuple[tuple[str, int], ...] = ()
 
 
 def measure(connection: Any, now: datetime) -> Measure:
@@ -388,6 +440,7 @@ def measure(connection: Any, now: datetime) -> Measure:
     received = [(reason, total) for outcome, reason, total in counted if outcome == "received"]
     refusals = [(reason, total) for outcome, reason, total in counted if outcome == "refused"]
     failed = [(reason, total) for outcome, reason, total in counted if outcome == HANDOFF_FAILED]
+    skipped = [(reason, total) for outcome, reason, total in counted if outcome == HANDOFF_SKIPPED]
     lag = connection.execute(
         "SELECT COALESCE(max(x), 0), COALESCE(sum(x), 0), count(x) FROM (SELECT GREATEST(EXTRACT(EPOCH FROM"
         " (received_at - sent_at)), 0) AS x FROM hub.github_delivery WHERE sent_at IS NOT NULL AND received_at > %s) l",
@@ -400,4 +453,5 @@ def measure(connection: Any, now: datetime) -> Measure:
         float(lag[1]),
         int(lag[2]),
         tuple((str(event), int(count)) for event, count in failed),
+        tuple((str(reason), int(count)) for reason, count in skipped),
     )

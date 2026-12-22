@@ -971,7 +971,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
             "rotated": [{"type": "integer", "minimum": 0, "maximum": 20}],
             "kind": [{"type": "string", "enum": ["owner", "app"]}],
-            "app_id": [{"type": "integer", "minimum": 1}],
+            "app_id": [{"type": "integer", "minimum": 1, "maximum": 9223372036854775807}],
         },
         "required": ["owner", "rotated"],
     },

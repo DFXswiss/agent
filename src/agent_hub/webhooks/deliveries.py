@@ -36,7 +36,9 @@ repositories.
 
 **Installation** (`installation_of`, since 2026-12-22, ADR-1937 W2, ADR-2032 S2): the App installation a delivery of
 an App's webhook names (`installation.id`); an `app` hook accepts a delivery only for an installation of its App that
-the platform's organizations have bound (`routes`).
+a public organization of the platform has bound (`routes`). Through an `app` hook the events of `INSTALLATION_EVENTS`
+speak for their installation's account (`installation_account`), and the App webhook's own `ping`, which names no
+installation, is told by the App it names (`ping_app_of`).
 """
 
 from __future__ import annotations
@@ -84,7 +86,12 @@ _REPO_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$")
 DELIVERY_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 MAX_NUMBER = 2**31 - 1
 MAX_BIGINT = 2**63 - 1
-"""The largest ID of an App installation the hub keeps (`hub.github_app.installation_id`, a PostgreSQL `bigint`)."""
+"""The largest ID of an App installation or an App the hub keeps (`hub.github_app.installation_id`,
+`hub.github_hook.app_id`, PostgreSQL `bigint`)."""
+INSTALLATION_EVENTS = frozenset({"installation", "installation_repositories", "installation_target"})
+"""The App's events about an installation itself, which name no repository and no organization: they are the source of
+the mirror's `gh_installation` and `gh_installation_repo` (plan section 4.1 of `github-request-inventory.md`), and they
+speak for the installation's account (`installation_account`), not for the person who sent them."""
 
 
 @dataclass(frozen=True)
@@ -160,12 +167,15 @@ def _first_number(items: object) -> int | None:
     return None
 
 
-def owner_of(payload: Mapping[str, Any]) -> str | None:
+def owner_of(payload: Mapping[str, Any], event: str | None = None) -> str | None:
     """The GitHub owner the delivery speaks for, in lower case (module docstring). A delivery that names a repository
     speaks for the owner its `full_name` names - the name the delivery is stored and routed by -, and only when
     `repository.owner.login` names the same owner; a repository without a valid `full_name`, or with an owner login
     that differs from it, speaks for nobody (None: refused). Without a repository: `organization.login`, else
-    `sender.login`."""
+    `sender.login`. With `event` (the route names it only for an `app` hook, ADR-2032 S2) an event of
+    `INSTALLATION_EVENTS` speaks for the account of its installation (`installation_account`), never for its sender."""
+    if event in INSTALLATION_EVENTS:
+        return installation_account(payload)
     repository = payload.get("repository")
     if repository is not None:
         name = repo_of(payload)
@@ -182,7 +192,29 @@ def installation_of(payload: Mapping[str, Any]) -> int | None:
     """The ID of the App installation a delivery of an App's webhook is for (`installation.id`, which GitHub puts into
     every delivery to an App), None without a valid one: an `app` hook accepts a delivery only for an installation of
     its App that the platform's organizations have bound (`agent_hub.webhooks.routes`, ADR-1937 section 4.3)."""
-    found = _obj(payload.get("installation")).get("id")
+    return _bigint(_obj(payload.get("installation")).get("id"))
+
+
+def installation_account(payload: Mapping[str, Any]) -> str | None:
+    """The login of the account an installation event is about, in lower case: `installation.account.login`
+    (`installation`, `installation_repositories`), else the top-level `account.login` (`installation_target`); None
+    without a valid one."""
+    for found in (
+        _obj(_obj(payload.get("installation")).get("account")).get("login"),
+        _obj(payload.get("account")).get("login"),
+    ):
+        if isinstance(found, str) and _OWNER_RE.fullmatch(found.lower()):
+            return found.lower()
+    return None
+
+
+def ping_app_of(payload: Mapping[str, Any]) -> int | None:
+    """The App a `ping` of an App's own webhook names (`hook.app_id`, ADR-2032 S2), None without a valid one: GitHub
+    sends that ping when the App's webhook is set and it names no installation."""
+    return _bigint(_obj(payload.get("hook")).get("app_id"))
+
+
+def _bigint(found: object) -> int | None:
     return found if isinstance(found, int) and not isinstance(found, bool) and 0 < found <= MAX_BIGINT else None
 
 

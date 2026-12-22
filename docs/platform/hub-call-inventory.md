@@ -31,6 +31,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
+- Since #2092 (2026-12-22, ADR-2032 S2): `POST /v1/device/github-budgets`, `GET /v1/device/github-events`, `GET /v1/platform/github-budgets` and `POST /v1/platform/github-hooks`, until then not measured, hold as [M69](#m69); `GET /v1/platform/github-hooks`, until then not measured, is the violation [V65](#v65) on develop as with #2092; the counts above leave the five rows out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
@@ -1798,9 +1799,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - ADR-1937 W1 (#1964) takes the hand-off out of the request: the route stores the delivery whole in one insert under its own short lock (`store.RAW_LOCK`) and answers, and the job `webhooks.relay` writes the feed row and the hand-off after the commit, one delivery per transaction, with a try lock that never waits.
   On a work VM with 1 CPU and 2 GiB, the hub started as `agent-hub serve` with its jobs: 688 requests, slowest 65.1 ms, 0 over 100 ms, 10 statements per stored delivery; bursts of 16 × 4 KiB at most 54.8 ms and 4 × 1 MiB at most 65.1 ms; no statement of the route or the relay over 100 ms ([measurements/github-webhooks.md](measurements/github-webhooks.md), "W1 of ADR-1937").
   Measured on a work VM only, so the entry stays as it is until a run of CI measures the call.
-- ADR-2032 S2 (#2092, 2026-12-22) adds no statement: the installations of an `app` hook are read in the statement of the active secrets (`webhooks.store.ACTIVE_SECRETS`), so a stored delivery makes 10 statements through either kind of hook, as before, and a refused one 8.
-  Before (merge base 30d62179) and after, the same seed (400 hooks, 20 active, the signing one compared last; 50,000 company GitHub records with an installation of one App), 300 deliveries through an `owner` hook, two runs each on a work VM with 1 CPU and 2 GiB: slowest request 3.5 and 10.1 ms before, 12.9 and 3.4 ms after; the read of the active secrets at most 1.4 ms before and 1.1 ms after.
-  With two active `app` hooks, one of them bound to 5,000 installations (`tests/platform/hub/monitoring/test_github_webhooks_kinds_timing.py`): slowest request 20.5 ms, that read at most 16.7 ms, no statement over 100 ms.
+- ADR-2032 S2 (#2092, 2026-12-22) adds no statement: whether an `app` hook's delivery names a bound installation is one lookup in the statement of the active secrets (`webhooks.store.ACTIVE_SECRETS`, index `github_app_installations`), with the delivery's `installation.id` as a key only.
+  A stored delivery makes 10 statements through either kind of hook (three transactions: `BEGIN` and `COMMIT` each, the hooks' read, the order's lock, the insert, the count), a refused one 8 (the hooks' read and the count), as before.
+  Before, on develop 17d7b1eb, the same seed (400 hooks, 20 active, the signing one compared last; 100,000 stored deliveries), two runs: 10.0 per stored and 8.0 per refused delivery, slowest stored request 45.6 and 2.6 ms, refused 2.9 and 2.6 ms.
+  After, on the head of #2092 that adds this line, `tests/platform/hub/monitoring/test_github_webhooks_kinds_timing.py` with 5,000 and with 50,000 bindings of the hooks' App, two runs each, slowest request at most 6.6 ms, no statement of the route at 10 ms; the hooks' read 0.13 ms (5,000) and 0.06 ms (50,000) in its plan, one index scan of `github_app_installations` per active `app` hook.
+  The figure 8.1 per refused delivery of an earlier run of #2092 (head 11d8aa3c) was five statements in one of its 50 refused requests: the request pipeline's audit row of the run's first refused request (`BEGIN`, the chain's lock, the newest row, the insert, `COMMIT`), written once; with the refused path warmed first the 50 measured ones make 8.0 each.
+  The relay (job `webhooks.relay`) reads the hook's kind in the read of the stored row (`store.NEXT_RAW`, a join on the hook's key): an `owner` hook's delivery 13.1 statements per relayed delivery before (develop 17d7b1eb) and after; an `app` hook's 11.1 (no hand-off: no read of the listed repositories, no savepoint, one count more); `NEXT_RAW` 0.02 ms at 100,000 stored deliveries.
 
 ### V51
 
@@ -2009,6 +2013,17 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The rollup's new statements at that volume: the pass's `PERSON_HOURS_FILL` median 24.7 to 27.0 ms, slowest 27.3 ms (develop's `HOUR_KINDS_FILL` beside it 25.0 to 27.0 ms, slowest 29.1 ms); one back-fill step of two days, `PERSON_HOURS_RANGE`, median 5.1 to 8.1 ms, slowest 10.5 ms.
 - The call stays a violation until a run of CI measures it within the bound.
 - The record of M18: `range=24h`, 20 warm requests, median 7.5 ms, slowest 10.1 ms (before #1415: median 7.6 ms, slowest 9.5 ms); volume and source as M32 (since #1734 [V34](#v34)), measured by #1415; the worst case of the route is in [08-monitoring.md section 6.3a](spec/08-monitoring.md#63a-used-device-capacity-per-hour-feature-start_device_capacity-adr-1291).
+
+### V65
+
+- Call: `GET /v1/platform/github-hooks` (platform admins), its list `agent_hub.webhooks.store.LISTED_HOOKS`: the newest 101 hooks with the count and the newest time of each one's rows of the feed `hub.github_delivery`.
+- Volume: 400 to 450 hooks and 975,000 to 1,000,000 rows of the feed spread over them; GitHub sent up to 76,049 deliveries a day in the week of 2026-12-15, most of them events of the feed, so a feed of that size is some two weeks of production.
+- Cells over 100 ms, develop 17d7b1eb, two runs of 20 requests: slowest 141.8 and 132.4 ms, median 127.2 and 125.8 ms, the list's statement at most 137.8 and 128.4 ms.
+- With ADR-2032 S2 (#2092, which only adds the hook's kind and App to its columns), 50 requests after 10 warm ones: slowest 151.2 ms, median 144.5 ms, the statement at most 147.3 ms; another run logged the statement 60 times at 129.9 to 167.3 ms.
+  Its plan at 975,000 rows took 195 to 197 ms on the owner's connection: a sequential scan of the whole feed, a hash join and an aggregate of every hook before the 101 newest are taken.
+- Measured: 2026-12-22 by #2092 on a work VM with 1 core and PostgreSQL 16; the plan and its time are printed by `tests/platform/hub/monitoring/test_github_webhooks_kinds_timing.py` (`HOOK_LIST`), which does not call the route at that volume, because a hub statement over the bound fails every test.
+- Cause: `count(d.seq)` and `max(d.received_at)` over every feed row of each hook; the feed is never deleted (E-66), so the list grows with it.
+- Repair: none yet; the newest time is one index read per hook (`github_delivery_hook`, as `store.FEED_HOOKS` reads it), the count needs a count kept per hook instead of one counted at every read. #2092 named this entry V65 after V64; a pull request that took V65 on develop first renumbers it.
 
 ### V61
 
@@ -2441,6 +2456,16 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Per age, slowest request at the client in the two runs: `24h` alone 5.7 and 6.2, with a person 18.8 and 19.9; `3d` alone 5.4 and 5.6, with a person 19.0 and 17.7; `7d` alone 5.4 and 5.1, with a person 18.2 and 21.3.
 - Measured: 2026-12-22 by #2045 on its head after `develop` b4610e73, in `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py`.
 
+### M69
+
+- Calls: the routes whose statements ADR-2032 S2 (#2092) changed besides `POST /v1/github/webhooks` ([V50](#v50)) and `GET /v1/platform/github-hooks` ([V65](#v65)), 50 calls each after 10 warm ones, slowest / p99 / median in ms; 0 of 400 over 100 ms in two runs, which the test asserts for every call and every statement:
+  `GET /v1/device/github-events?after=0` (a platform device; `store.FEED_HOOKS`), `POST /v1/device/github-budgets` (an executor's report with 50 owners; `github_budgets.store.ACTIVE_HOOKS` and `owners`),
+  `GET /v1/platform/github-budgets` (`owners`) and `POST /v1/platform/github-hooks` (`store.ROTATES` and the insert, `owner` and `app` hooks in turn).
+- Volume: 450 hooks (8 active `owner` hooks, an `app` hook), 975,000 rows of the feed spread over them, 200 owners' words of 5 devices.
+- Two runs: the feed 4.2 / 4.2 / 3.0 and 4.0 / 4.1 / 3.0; the report 4.0 / 4.0 / 3.3 and 6.5 / 6.9 / 3.8; the view 3.0 / 3.1 / 2.0 and 5.6 / 6.7 / 2.3; a new hook 4.2 / 4.2 / 3.5 and 4.4 / 4.4 / 3.6; no statement of these routes at 10 ms.
+- Plans at that volume (`EXPLAIN ANALYZE` on the owner's connection): `FEED_HOOKS` 0.10 ms, one `github_delivery_hook` index read per active `owner` hook; `owners` 0.24 to 0.26 ms, `github_hook_owner` per owner and `github_delivery_hook` per hook; `ACTIVE_HOOKS` 0.02 ms over the 450 hooks.
+- Measured: 2026-12-22 by #2092 at the hub (`agent_hub.http.timing`) in `tests/platform/hub/monitoring/test_github_webhooks_kinds_timing.py` on a work VM with 1 core and PostgreSQL 16. #2092 named it M69 after M68; a pull request that took M69 on develop first renumbers it.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -2854,8 +2879,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/device/enroll` | device_enroll | plain | not measured |
 | GET | `/v1/device/fix-orders` | device | plain | violation [V17](#v17) |
 | POST | `/v1/device/fix-orders/{id}` | device | plain | violation [V17](#v17) |
-| POST | `/v1/device/github-budgets` | device | plain | not measured |
-| GET | `/v1/device/github-events` | device | plain | not measured |
+| POST | `/v1/device/github-budgets` | device | plain | holds [M69](#m69) |
+| GET | `/v1/device/github-events` | device | plain | holds [M69](#m69) |
 | GET | `/v1/device/github-identities` | device | plain | not measured |
 | GET | `/v1/device/github-identities/{id}` | device | plain | not measured |
 | PUT | `/v1/device/github-identities/{id}` | device | plain | not measured |
@@ -3143,9 +3168,9 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/platform/devices/{device}/vm-class` | browser | plain | not measured |
 | GET | `/v1/platform/enrollments` | root | plain | not measured |
 | GET | `/v1/platform/fleet` | browser | plain | violation [V43](#v43) |
-| GET | `/v1/platform/github-budgets` | browser | plain | not measured |
-| GET | `/v1/platform/github-hooks` | browser | plain | not measured |
-| POST | `/v1/platform/github-hooks` | browser | plain | not measured |
+| GET | `/v1/platform/github-budgets` | browser | plain | holds [M69](#m69) |
+| GET | `/v1/platform/github-hooks` | browser | plain | violation [V65](#v65) |
+| POST | `/v1/platform/github-hooks` | browser | plain | holds [M69](#m69) |
 | POST | `/v1/platform/github-hooks/{id}/retire` | browser | plain | not measured |
 | GET | `/v1/platform/invites` | browser | plain | not measured |
 | POST | `/v1/platform/invites` | browser | plain | not measured |

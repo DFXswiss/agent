@@ -204,8 +204,15 @@ While the containment of ADR-1759 section 0 holds, a DEV or STG hub leaves `AGEN
 ### 2.4 Every event through both kinds of webhook (ADR-1937 W2, ADR-2032 S2; added 2026-12-22)
 
 The hub accepts a delivery signed with the secret of an active hook.
-An `owner` hook (every hook before 2026-12-22) speaks only for its own GitHub owner; an `app` hook is the webhook of a GitHub App and, while the hub's switch `github_hook_kinds` is on, speaks for every installation of that App an organization of the platform has bound (`PUT /v1/github-identities/{id}/installation`, a non-private organization).
-A delivery of an `app` hook for an installation nobody bound is refused `403` and counted with the reason `owner`, as every App delivery for an owner without a hook of its own was before.
+An `owner` hook (every hook before 2026-12-22) speaks only for its own GitHub owner; an `app` hook is the webhook of a GitHub App and, while the hub's switch `github_hook_kinds` is on, speaks for every installation of that App a public organization of the platform has bound (`PUT /v1/github-identities/{id}/installation`).
+That binding is an unverified choice of the organization's admin: the hub calls no GitHub to check it (Review 1 of #2092).
+It protects this much: a delivery is stored only when GitHub signed it with the App's webhook secret, so the installation exists and is the App's, and some public organization of the platform named it.
+It does not prove that the organization owns or installed that installation.
+So, until package S5 of ADR-2032 replaces the binding by GitHub's own installation facts (`gh_installation`), an `app` hook's deliveries are stored and fed to the platform devices' sealed feed but never handed to the pull reader, whose rows the members of an organization read (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`); operators see only their counts.
+With S2 alone, the deliveries of owners without a hook of their own are stored for the mirror's later projection and replay (S3) and feed no reader.
+An `app` hook's delivery is refused `403` and counted
+- with the reason `installation` when its installation is bound by no public organization, or when it names none - `github_app_authorization`, `security_advisory` and a `ping` that names another App (an App's own `ping` names no installation and is accepted when its `hook.app_id` is the hook's App; its stored row is the App's account's);
+- with the reason `owner` when it names no owner (a repository whose owner login differs from its full name, an installation event without its account).
 The switch is on in DEV only; switching it on for STG and PRD is a one-line change of `src/agent_hub/features.json` in a pull request.
 Only the owner of the GitHub organizations and of the App can take the steps below; no pull request does them.
 
@@ -256,17 +263,20 @@ Take them in this order: an owner whose deliveries so far come only through the 
 2. The App's own webhook (a platform operator and the owner of the App), once the switch `github_hook_kinds` is on in the environment:
    `agent-platform github webhook create --owner <login of the account the App belongs to> --app <the App's numeric ID>` answers the secret once; at GitHub, the App's settings → Webhook: active, URL `<hub origin>/v1/github/webhooks`, that secret.
    A second `app` hook of the same App is a rotation of that App's hooks only; it never ends an `owner` hook.
-   Check: `agent-platform github webhook list` shows the hook of kind `app` with the App's `app_id` and, after the next delivery, a `last_delivery_at`.
+   Check: GitHub's `ping` of the App's webhook is answered `200` (it names the App, `hook.app_id`), and `agent-platform github webhook list` shows the hook of kind `app` with the App's `app_id` and a `last_delivery_at`.
 3. In the App's settings, the permissions of the table above and the subscription to every event the page offers an App.
-   Check: the App's settings list each event of the table as subscribed; the hub's App alarm (`GET /v1/platform/github-budgets`, `apps[].missing`) names no missing event of today's readers.
-4. In every organization that installed the App, accept the new permissions (Settings → GitHub Apps → the App → review the request).
-   Check: a delivery `installation` with the action `new_permissions_accepted` for that installation is stored (`hub.github_delivery_raw`, event `installation`, a read-only query of the operator).
-5. Each organization whose installation the App's webhook should speak for binds it on the platform: an active admin of the organization chooses it with `PUT /v1/github-identities/{id}/installation` (ADR-1759 section 1).
-   Check: `hub.github_delivery_count` shows no new refusal with the reason `owner` for deliveries of that installation (the measurement of ADR-2032 S2).
+   Check: the App's settings list each event of the table as subscribed.
+   The hub's App alarm (`GET /v1/platform/github-budgets`, `apps[].missing`) checks less: only that the App sends the ten events today's readers need (`agent_hub.github_budgets.view.WANTED_EVENTS`, compared with the events an executor read from GitHub's `GET /app`).
+   The other events of the table stay unchecked by the hub until the plan's `GET /v1/platform/github-mirror` (package S1) lists the App with no missing event.
+4. Each organization whose installation the App's webhook should speak for binds it on the platform: an active admin of the organization chooses it with `PUT /v1/github-identities/{id}/installation` (ADR-1759 section 1).
+   Check (read-only, the hub's owner connection), after the installation's next delivery: `SELECT seq, event, action, owner FROM hub.github_delivery_raw WHERE hook_id = '<id of the app hook>' AND convert_from(body, 'UTF8')::jsonb -> 'installation' ->> 'id' = '<installation ID>' ORDER BY seq DESC LIMIT 5` names it.
+   The refusal counter has no key per installation (`hub.github_delivery_count` counts per day, outcome and reason), so it cannot tell one installation's refusals.
+5. In every organization that installed the App, accept the new permissions (Settings → GitHub Apps → the App → review the request); only after step 4, because the hub stores the acceptance only for a bound installation.
+   Check (read-only, the hub's owner connection): `SELECT seq, received_at FROM hub.github_delivery_raw WHERE event = 'installation' AND action = 'new_permissions_accepted' AND convert_from(body, 'UTF8')::jsonb -> 'installation' ->> 'id' = '<installation ID>'` names the acceptance.
 6. Open decision O-3 of the plan (the organization permission "Webhooks", and who sends a redelivery): the owner's to decide; nothing of the platform presumes it.
    If decided yes, it is part of step 3, and its check is the comparison of the organization webhook's deliveries of package S1.
 7. Open decision O-5 of the plan (the webhook of the reader App of ADR-1137): the owner's to decide; nothing of the platform presumes it.
-   If decided yes, deactivate that webhook in the reader App's settings once steps 1 to 4 are done; check: no delivery of that hook's target arrives for an hour (the `X-GitHub-Hook-Installation-Target-ID` header of the stored deliveries).
+   If decided yes, deactivate that webhook in the reader App's settings once steps 1 to 5 are done; check: no delivery of that hook's target arrives for an hour (the `X-GitHub-Hook-Installation-Target-ID` header of the stored deliveries).
 
 ## 3. Database and start
 
