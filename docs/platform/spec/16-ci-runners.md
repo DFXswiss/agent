@@ -2341,6 +2341,13 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    `statuses` is `aggregate` passes the gate as well; it never hides a red status, since the state of the
    head's checks above counts every context's newest status (a heavy check's `failure` behind an `agent/ci` `success`
    of a restarted controller still refuses, step 4).
+   Since WP-29a (RG-04) and ADR-1905 every merge is written by the hub's merge executor, which no device's
+   `merge_gate` reaches: the gate of every merge the executor writes is decided by the hub's declaration
+   `agent_hub.automerge.hubfacts.MERGE_GATE` (repository and the account whose statuses count; empty by default, like
+   `merge_gate`).
+   For a declared repository the hub's facts build runs the same gate (`agent_hub.automerge.rules.gate`), a head it
+   holds has `checks` `failure` in the kept facts, and the executor's assessment refuses it on every path; a device's
+   `merge_gate` gates only its own pre-check of `github.merge` (ADR-1905).
    `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
    earlier definition left on the head shows there until the next head; the gate's refusal names the state the gate
    read.
@@ -2699,7 +2706,8 @@ still name a creator until the hub is updated - nothing is lost, the runner goes
 **D-12 and D-13** are unchanged in substance: only a pull request a session created through `github.create_pull_request` is checked (a person's link is not), and its CI VMs are billed to that session, whose task and workgroup the hub books.
 The one exception since 2026-12-06 is a release rule's pull request (§18.2): it is checked whoever opened it, and its CI VMs are billed to the repository's fixed task and its session.
 What changed is that the creating session may run on another device than the controller.
-The hub therefore accepts from the controller's device a `workvm` metric sample and a `job_memory` item (JOB-TIMELINE) that name a session of a workgroup the device is assigned to on another device, when that session registered a pull-request link (`outbox/handlers_metrics.session_of_workvm`;
+The hub therefore accepts from the controller's device a `workvm` metric sample and a `job_memory` item (JOB-TIMELINE) that name a session of a workgroup the device is assigned to on another device, when that session registered a pull-request link
+(`outbox/handlers_metrics.workvm_session_allowed`, over the row `session_of_workvm` reads for a `job_memory` item and the rows `owners` reads for all samples of a `metrics` item;
 the hub finds such a link by the index `pr_link_session` of hub migration `0079_pr_link_session`); runtime was already booked for a session of a served organization (`billing.outbox.served_session`).
 No log is uploaded any more (ADR-080, addendum of 2026-12-12), and no check is handed to another device (ADR-631, addendum of 2026-12-12).
 

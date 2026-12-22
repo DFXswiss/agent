@@ -122,6 +122,13 @@ def _mine() -> LiteralString:
     )
 
 
+def mine_sql() -> LiteralString:
+    """The common table expressions `mine_tasks`, `open_pulls`, `by_rows`, `by_title` and `mine` of `_mine` (after
+    `ENTRIES` of the statement): the open pull requests of the person of `%(tasks)s` and `%(prefixes)s`, which the full
+    list of every open pull request filters by as well (`agent_hub.pulls.every`, ADR-1516 section 10)."""
+    return _mine()
+
+
 def candidates(connection: Connection, org_id: UUID, person: UUID, wgs: Sequence[UUID]) -> list[UUID]:
     """The tasks whose responsible person is `person` (`agent_hub.tasks.people.PERSON_SQL`: the task's person, else its
     owner, an agent read as its user) in the workgroups `wgs` the caller reads: the person's own subject or one of the

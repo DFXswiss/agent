@@ -3,8 +3,11 @@
 Status: Accepted (2026-12-11; the owner took the decisions of §9 as proposed, built as §10 says)
 Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges itself"; the facts are read on the hub (work package P5), and the hub merges itself once it holds a write credential (P6; the owner decided D-1 for it on 2026-12-18, ADR-1660).
 The condition `criteria` is checked right before the merge call, by the pre-merge check under the merge lock (decision D-7 of ADR-1316).
+Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device merges and no check under the merge lock judges an auto-merge any more; the hub's merge executor merges and applies the kept constraints (status at the end of §10).
 Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): the user's hosted orchestrator sets a pull request's auto-merge for its user like the user (§1); every other session may only set `off`.
 Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) (2026-12-17, section 3): a `merge_queue` rule active on the base allows no merge method, so the hub orders no direct merge there.
+Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the review rule and the light-check rule of `github.merge` (the addenda of 2026-12-14 and 2026-12-15) are no check of the runner's pre-check any more; the hub's merge executor judges them on exactly the pinned head and refuses with its own reasons (`review1`, `review2`, `checks`, ...).
+The device codes `review_rule=<code>` (`review_head_mismatch`, `review2_missing`, ...) and `checks_rule=<code>` remain only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)
@@ -152,6 +155,7 @@ an agent could merge a change that switches its own gate off (decision D2).
 ### 5. Who merges
 
 (Built as §10 says: the hub decides and the watching device carries the merge out; no driver of the runner decides.)
+Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device carries the merge out any more; the hub decides and its merge executor merges (status at the end of §10).
 A driver of the runner (`src/agent_runner/modes/drivers.py`) runs for a task with the mode and for a pull request set
 `on`.
 It wakes on the guard's status, on check events and on pushes (the CI controller already reads them); no model
@@ -394,6 +398,9 @@ The facts themselves are still read by the watching device in this step; that th
 
 The hub builds the facts of a candidate in a core repository itself (`agent_hub.automerge.hubfacts`), with its reader's read-only App (ADR-1137), and keeps them per pull request and head (`hub.core_pull_facts`).
 The reader's writes drive the build: a pull request without a build, a moved head, a change the reader recorded after the build's read, or a build older than five minutes is built again within the reader's next passes, at most five per pass, never on every tick.
+Amendment of 2026-12-22 (#2043): the builds go in the order of `hubfacts._RANK`, and each pass builds up to two of the first ranks before its reconciliation and queued reads, then up to five after them.
+The order: a live merge request; a pull request that may be finished by the reader's own rows (both reviews without defect at its head, no failed check) or was taken out of draft, whose facts are not current; such a one whose facts merely aged; a moved head; any other change; aged facts; and last the aged facts of a pull request that cannot be merged and a build that failed after the last change.
+Before, the least recently built came first, about two builds a minute for 360 open pull requests: a finished pull request waited an hour and more for facts of its current state.
 Such a change is one of the pull request, of a check run or status of its head or of an A38 review comment, by any writer (`hub.core_pull.changed_at`); a reconciliation that changes nothing is none.
 The decision takes the kept facts only while they are fresh: built for exactly the current head without a failure since, at most ten minutes ago, after the reader's newest change of the pull request, and while the reader reads the repository (not throttled, no read error, no failed read but GitHub's rate limit).
 A review that requests changes, a red check or a red guard written after the build therefore gives no order until the next build, and an old build under a held reader none either: the link waits with the reader's state or `not_read_yet`.
@@ -424,6 +431,13 @@ Every order names the head in the clear beside its key (`head_sha` of `attempt`,
 The device's attempt row keeps the head (`runner.auto_merge_attempt.head_sha`), so a merge call whose answer was lost is settled `merged` only by a merge of exactly that head.
 The answer that orders the attempt of a classed link names the class (`change_class`), which the device's merge comment names; a tell of a red guard names its source (`guard_source`).
 The device carries out orders this way until the hub holds a write credential of its own (decision D-1 of ADR-1316, decided by the owner on 2026-12-18 for the merge; ADR-1660 builds the hub's merge executor, and the device's path ends where it runs).
+
+Status of 2026-12-21 (WP-29a, item RG-04 of the runner logic inventory, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): the device's path has ended.
+The hub orders no device to merge; an attempt goes only to its merge executor (ADR-1660).
+A candidate whose attempt the hub cannot hand over waits with the reason why - `executor_unavailable`, `out_of_scope` or `constraints_unjudged` - and is decided again at its next report.
+The runner's `carry_out`, its checks under the merge lock and its merge call are removed; an attempt an older hub still orders is recorded `outdated` with no GitHub write.
+An attempt a device was ordered before the deploy is still reported and settled (`pending_attempt`, `POST /v1/device/auto-merge-attempts`).
+The minimum runner version does not change (contracts/changes/ADR-695.md, "Only the hub's merge executor merges").
 
 ## Addendum of 2026-12-14: Markdown-only and tests-only pull requests
 
@@ -620,6 +634,7 @@ It narrows the merge by default of the owner decision of 2026-12-14: every link 
 The settings of section 1 stay as they are, and `off` on the pull request still wins.
 Section 10 point 2 stays: only a link left `inherit` with its task's mode off carries `by_class`, so a link set `on` or of a task with the mode reports no class and waits `not_eligible` (`not_asked`) until the hub reads the class itself (ADR-1316, P5).
 Since ADR-1316 P5 (ADR-1276, addendum of 2026-12-16) the hub builds the class of every candidate's head itself, so a link set `on` or of a task with the mode is decided by its class as well; `by_class` only makes the order name the class for the device's merge comment, and `not_asked` stays only for kept facts without a class.
+Status of 2026-12-21 (WP-29a, RG-04): no device merges any more, so no order names the class and no merge comment is posted; `by_class` only marks that the link is decided by its class, and the class stays in the audit (`change_class`).
 
 ## Consequences
 

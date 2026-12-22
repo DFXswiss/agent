@@ -113,9 +113,12 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   process holds at least 90 % of its own limit, `kern.num_taskthreads` read once with `/usr/sbin/sysctl`, or when that
   limit is not known - another system, or unreadable on macOS, logged once as `runner.selfcheck thread_limit=unknown`;
   `threads_in_system`: the same below the 90 %; `open_files`: `EMFILE`; `open_files_in_system`: `ENFILE`; `processes`:
-  `EAGAIN` of its `posix_spawn`) counts `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
+  `EAGAIN` of its `posix_spawn`, or the spawner's full process bound, `spawner.SpawnRefused` `process_limit`) counts
+  `agent_runner_device_self_check_failures_total{reason}` and raises the pass alarm
   (`failplace.PassAlarm`: `runner.alert pass_failing area=selfcheck pass=probe reason=<reason>` once, `pass_recovered`
   after three passing rounds in a row).
+  The process bound (`agent_runner.spawner.RUNNING`, inventory item VM-58) lets at most 256 helper processes of the runner run at once; a start beyond waits at most 10 s for a place (on the thread of a running event loop not at all) and is then refused with `spawn_refused process_limit` and the log line `runner.spawn refused reason=process_limit running=<n> limit=<n> program=<name>`.
+  For the self-check that refusal is `processes`, a limit outside the process: the alarm, never a restart.
   Every round first reads the memory the process costs now
   (`agent_runner.procmem`: its physical footprint on macOS, its resident size on Linux): above 4 GiB it counts as
   `memory` and the probes do not run (2026-12-04: a daemon of 5.8 GiB stalled its event loop
@@ -182,7 +185,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   - Purpose: pool VMs and refill state
   - Since ADR-1824: also the state of the hub's switch `warm_vm_pool` the daemon applied last (`warm=on|off|unknown|unreadable`; `refill=off` while it is off or unreadable, `held` while it is unknown)
 - Command: `agent-runner vm replace VM_ID`
-  - Purpose: replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5);
+  - Purpose: replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, delete) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5);
+    paused sessions get a fresh VM of the newest golden, left stopped until a resume; a VM without them gets none (`vm.golden_retired`), and the workgroup's next session start makes its VM;
     from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon`
 - Command: `agent-runner vm cordon VM_ID` / `agent-runner vm uncordon VM_ID`
   - Purpose: close one workgroup VM for new sessions, or open it again: stores the VM in `runner.vm_cordon` (a VM closed already keeps its time) or removes it; the placement passes the VM over for every new session (§3.3 "Closed VMs"), the sessions on it are not touched and the VM drains; the state survives a restart of the runner and ends by itself once the VM is deleted or replaced;
@@ -499,6 +503,7 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   A probe whose start the runner refuses (`spawner.SpawnRefused`) is no
   answer: that round restarts nothing and logs `runner.store probe_refused reason=...` once per reason until the probe
   answers again.
+  `pg_ctl status` ends after 10 s (`store.cluster.STATUS_TIMEOUT`, `StatusTimeout`); such a probe is no answer either and logs `runner.store probe_refused reason=timeout`, and at the daemon's start it is `store_unavailable`.
 - Cost of the durable commits measured on a runner device (Apple silicon,
   internal SSD): one writer 0.10 → 3.8–4.8 ms per commit (≈ 9 600 → 210–260 commits/s), eight writers ≈ 16 000 →
   ≈ 1 100 commits/s through group commit.
@@ -1314,7 +1319,9 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
   observed or immediately when removed from the org.
 - Golden upgrade (ADR-093, §3.6): a workgroup VM keeps its golden version for its lifetime and is replaced by a VM
   of the newest ready golden once it may move – by itself (§3.6) or at the next start of the stopped VM (§3.3 step 4).
-  The new VM is assigned and running before the old one is deleted.
+  The new VM is assigned before the old one is deleted.
+  The switch of §3.6 leaves it stopped until a paused session resumes there, and a VM without paused sessions gets no
+  new VM at all.
   A later main session of the task, and a
   `suspended` session whose VM is gone, continues the original conversation from the task's newest context
   checkpoint (§6.6, ADR-072); only when no checkpoint can be restored does its harness say to read the history with
@@ -1330,6 +1337,7 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
   not resting fail `guest_unreachable`), the row is deleted (`vm.instance_missing`) and the pool task makes a fresh VM
   of the newest golden for the workgroup unless it has a shared VM again (`rebuild_pass`, pool or clone, never by
   stopping another workgroup's VM; recorded in `runner.golden_switch`).
+  A lost VM on which no session waits to continue gets no new VM either (`vm.rebuild_unneeded`).
   A choice that met the missing instance (a
   start or resume, §3.3) goes on with the next candidate or a fresh VM; the sessions continue from their checkpoints
   (§6.6).
@@ -1406,7 +1414,7 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    As the last step, once the VM is stopped and nothing else keeps it, the switch ends the
    resting children (retire hook `release`, `Turns.release`: the same check again under the child's lock, never
    waited for; then the end of `subagent.stop` and of a parent's end, `stopped` at once on the stopped VM, which is
-   not started for it; `vm.golden_released`), judges again and then makes the new VM (step 4).
+   not started for it; `vm.golden_released`), judges again and then goes on with step 4 (the new VM, or none).
    The parent learns it
    at its next prompt: a `subagent.finished` notice of its own for this end (a ping ID distinct from those of the
    child's turns), `get_subagent_result` answers `stopped` with the last turn's `final_text` and `instruction_id`,
@@ -1440,9 +1448,12 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    answer the read (at most 3 passes in a row, then the store decides, `vm.golden_stop_unread`), leaves the VM
    running and the switch `waiting` (`session_active`, `vm.golden_stop_held`); a unit of an ended session holds
    nothing (`vm.golden_stop_strays`) and ends with the stop (ADR-093 addendum of 2026-12-04);
-4. a pool VM of the newest golden, else a clone (no other workgroup's VM is stopped for it), is assigned and
-   running; then the old VM is deleted (`vm_state` `deleted` with `replaced_by`) and `runner.golden_switch` records
-   it.
+4. a VM without a paused session to carry over is deleted without a successor (`vm_state` `deleted` without
+   `replaced_by`, `vm.golden_retired`); the workgroup's next session start makes a VM of the newest golden (§3.3 step 5).
+   Otherwise a pool VM of the newest golden, else a clone (no other workgroup's VM is stopped for it), is assigned,
+   `runner.golden_switch` records it, and it is stopped again unless a session lives on it; then the old VM is deleted
+   (`vm_state` `deleted` with `replaced_by`).
+   So a switch never leaves more running VMs, or more disk and memory promised to running VMs, than it found.
    A failure deletes nothing (`capacity`, `switch_failed`; next attempt after the backoff).
 
 The paused sessions keep their `vm_id`; their next prompt resumes them (§6.3) on a VM of the workgroup – normally the
@@ -1451,6 +1462,7 @@ while the session was paused); your workspace starts empty, because the platform
 it …", followed by the repositories to check out and what git did not hold (ADR-072 addendum 2026-12-12; before it, of
 a checkpoint that still carried the workspace: "… your files were carried over"), and the audit
 `session.context_restored` carries `moved: golden`.
+The resume restarts the stopped successor (§3.3 step 4).
 The status goes to the hub with
 `vm_state` (`upgrade`, `null` once current) whenever it changes, only to a hub whose desired state names `vm_switch`
 (an older hub refuses unknown fields).
@@ -2397,8 +2409,12 @@ wakes its delivery for the next one.
 A credit or model pause interrupts and suspends the session within that time; a
 held prompt whose session stays suspended loses its unused registration without a refusal, and like a held prompt
 after a device restart (`typed` + `suspended`) the runner hands it over again with the resume.
-A held `typed` row is
-sent again only after the session has been `idle` for `TYPED_RETRY_S`, not at every turn end.
+A `typed` row of a `resuming` session is the one its resume has just handed over and is not handed over again at
+once; such a session stays `resuming` until the guest accepts the prompt, so once the row is `TYPED_RETRY_S` old (the
+database clock, its `updated_at`) it goes back to `registered`, and the runner resumes the session and hands the
+prompt over again with the same prompt ID, which the guest takes only once.
+A held `typed` row of an `idle` session is sent again only after the session has been `idle` for `TYPED_RETRY_S`, not
+at every turn end.
 Subagent sessions are
 never told.
 
@@ -4584,25 +4600,26 @@ An item
 may name a closed task's link for the open task that works on it: it is opened with the sealed body and origin the
 item carries, like any link.
 
-**Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
-the watching device measures and carries out (ADR-820).
+**Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge
+and only its merge executor merges (ADR-1660); the watching device merges nothing (WP-29a, RG-04, ADR-1932) and carries
+out only the answer's `ready` and `dispatch` (ADR-820).
 An assignment item with `auto_merge` is a link the hub made a
 candidate, or one whose outcome the hub has not taken yet (also of an ended pull request, a closed task, a link a
 person's setting restarted, a link nothing wants any more, with the workgroup switch off or without a valid merge
-account, ADR-695 §10 point 2): for such a link that may not carry the attempt out (no candidate, or restarted by a
-person's setting) the hub sends `attempt` null with the attempt's ID in `pending_attempt` (and `identity_id` null
-while the workgroup holds it): the device carries nothing out and reads nothing, reports the outcome it stored for that
-ID, and writes an ID it has no row for as `outdated` (it never began it; the row keeps a later order of the ID from
-being carried out) and reports that; an item without it is read and reported exactly as before.
+account, ADR-695 §10 point 2): a hub of WP-29a always sends `attempt` null, and for an attempt a hub before it ordered
+the attempt's ID in `pending_attempt` (and `identity_id` null while the workgroup holds it): the device carries nothing
+out and reads nothing, reports the outcome it stored for that ID, and writes an ID it has no row for as `outdated` (it
+never began it) and reports that; an item without it is read and reported exactly as before.
 A link whose attempt the hub's merge executor carries out (ADR-1660 section 3) comes with `attempt` null and no
 `pending_attempt`: the device carries nothing out and reports no outcome for it; the hub takes the executor's.
 A link the device
 cannot open (no record of its session, no key of its epoch) is reported `checking`; with an `auto_merge` in its form it
 carries nothing out and reads nothing, and the attempt it names (`attempt` or `pending_attempt`) is reported like a
 pending one, with facts null (`unopened_item`).
-A row without an outcome (the daemon stopped during its merge call) is
-settled from the pull request with the merge account (`outcome_of`): while `identity_id` is null, or while the device
-cannot open the link, it is not reported, and nothing merges meanwhile.
+A row without an outcome (a device before WP-29a stopped during its merge call) is
+settled from the pull request with the merge account (`outcome_of`, `merged` only at exactly the head the row
+recorded, else `outdated` with `upstream_error`): while `identity_id` is null, or while the device cannot open the
+link, it is not reported.
 After each round the device names its
 unreported attempt rows (the oldest 100) to the hub (`POST /v1/device/auto-merge-attempts`) and marks reported, also
 without an outcome, exactly those the hub answers it no longer awaits (`settled`: no link is `merging` with them any
@@ -4614,9 +4631,15 @@ Its report item carries `auto_merge {attempt}`: the device reads no facts (ADR-1
 The hub builds the facts of a candidate's head itself (`agent_hub.automerge.hubfacts`, with its reader's read-only App,
 kept in `hub.core_pull_facts`) and decides on them only while they are fresh (03-api.md, `POST /v1/device/pr-watch`).
 The round's reads of a link (an outcome settled from the pull request, the dispatch, the Ready marking) are the type of work `auto_merge` (`automerge.KIND`, set by `watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: background work, held below the background floor and counted as its own consumer.
-An attempt (`carry_out`) is the type of work `auto_merge_attempt` (`automerge.ATTEMPT_KIND`) without a session: its reads under `github.merge`'s lock and the merge call are in the read lane, and as one of `quota.UNFRESH_KINDS` each of its reads asks GitHub.
+There is no type of work of an attempt any more (`auto_merge_attempt` and `automerge.ATTEMPT_KIND` are removed with
+`carry_out`, WP-29a); `quota.UNFRESH_KINDS` holds only `github.merge`.
 An `auto_merge` that misses a field or names no merge account (ADR-820 §4) is no order; the oldest outcome the hub has
 not taken is reported also then.
+An `attempt` an older hub still orders in the assignment or in the answer of a report (`{id, head_key, facts_key,
+merge_method, head_sha}`) is never carried out: the device records it `outdated` when it has no row for it
+(`unbegun`), with no GitHub read or write, and reports it; an assignment without an order in its form records nothing.
+The outcome goes with the link's next report until the hub's answer names the item, or until the hub answers that it no
+longer awaits the attempt.
 An `attempt` the assignment or the answer of a report orders (`{id, head_key, facts_key, merge_method, head_sha}`, and
 `change_class` for a classed link) is carried out once per ID (`runner.auto_merge_attempt`, written before anything
 else with the ordered head, so a restart never repeats it), with the merge account the hub names (`identity_id`, an
@@ -4631,8 +4654,10 @@ the authors and committers of its commits; a breach, or one of them GitHub refus
 `retryable` `GitHubError`: its rate limit, a `5xx`, a network error) ends the attempt `outdated` without a code, which
 the hub does not count against the head.
 Then `github.merge`'s own checks (the workgroup's protected branches, merge criteria and separate duties of ADR-094 for
-the merge account, agent CI's merge gate, the text rule, the A38 review rule and the light checks of the head, the
-migration check against the current tip of the base); only then does the device call `PUT …/pulls/{n}/merge` with
+the merge account, agent CI's merge gate, the text rule, the migration check against the current tip of the base) and,
+until #1938 (WP-29a), the attempt's own re-check of the A38 review rule and the light checks of the head
+(`review_rule.refusal`, `checks_rule.refusal`), which since WP-29c (ADR-1932, amendment of 2026-12-21) are no check of
+`github.merge` any more; only then does the device call `PUT …/pulls/{n}/merge` with
 `sha` = `head_sha` and the ordered `merge_method`; `405` is `refused` `rights_denied`, `409` `refused`
 `merge_outdated`, another failure `refused` `upstream_error` (`github_not_connected` without the merge account); a pull
 request that changed is `outdated` and nothing is called.
@@ -4922,16 +4947,17 @@ Pipeline for every `request_operation`:
    (`keeper.MERGE_TYPE`, `github.keeper_merge`) `contents` write and `pull_requests` read; `github.merge` `contents`
    write and `pull_requests` read (`app.ON_BRANCH`) plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
    and approvals, `checks` and `statuses` for green checks and agent CI's gate);
-   the light-check rule of ADR-1153 always adds `pull_requests`, `checks` and `actions` (`merge.LIGHT_READS`: the pull request, the head's check runs and its workflow runs), whatever the workgroup's criteria say;
-   the review rule of ADR-1153 adds `pull_requests` and `issues` (`merge.REVIEW_READS`: the pull request's files, commits and comments) for every repository the approval policy serves, or every repository when the policy does not load (`merge.review_serves`);
-   the migration check of a base that
-   declares series reads the pull request's files with its `pull_requests` read (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
+   since WP-29c (ADR-1932, amendment of 2026-12-21) the pre-check reads no review comments and no workflow runs - the light-check and review rules of ADR-1153 are the hub's, judged by its merge executor;
+   the migration check and the text check read the pull request's files with its `pull_requests` read, for every repository (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
    `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`), with
    `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it; the
    Ready rule of ADR-1298 reads the pull request, its comments and the trusted file with these and the read token);
    `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
    number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
    review comment, always on a pull request, `pull_requests` write and `contents` read (`app.ON_PULL`);
+   the labels the company App writes for an author on a pull request (`labeller.LABEL_TYPE`, `github.label`)
+   `pull_requests` write (`app.ON_PULL`), with the gate's dispatch of a newly added `ci` also `actions` write
+   (`app.GATE`);
    `github.create_issue` `issues` write; `github.update_issue` `issues` write and `pull_requests` write (`app.EITHER`:
    it closes or reopens a pull request's number with `state` alone); `github.list_issues` `issues` read;
    `github.get_issue` `issues` read and `pull_requests` read (a pull request's number);
@@ -5080,7 +5106,10 @@ Pipeline for every `request_operation`:
     for every body with the local CI report marker anywhere, also inside code, or the name `DFX-LOCAL-CI` (`text_rules.kind` `report`, the guard's `looks_like_report`;
     KONZEPT E-80, `github.a38_report`) first the posting account as above and, in a worker thread, the A38 guard's own report gate: `fetch_pull`, the poster must be the pull request's author, `_active_policy` (the trusted `.github/a38.json` of the base;
     none: the guard's `not_configured` sentence), `readme_only.list_pull_files`, `_report_body_outcome` and, in enforce mode, the order to the defect-free Review 1 of the head (`review_rules_bound`, `_head_committed_at`, `first_review_on_head_at` with the comments, `report_review_order_reason`): posted only when it passes, else `params_invalid` with the guard's reasons;
-    every unreadable fact or error of the guard's code refuses, a transient GitHub failure stays a retryable failure; nothing is posted before the check passed
+    every unreadable fact or error of the guard's code refuses, a transient GitHub failure stays a retryable failure; nothing is posted before the check passed;
+    a defect-free Review 1 of the current head on an open draft without `ci` gets `POST /repos/{r}/issues/{n}/labels {labels: [ci]}` first,
+    written by the company App (`labeller.labeller`, ADR-1145 as amended 2026-12-22: an App whose installation names the owner and whose record the operation may act with by the identity rules,
+    `labeller.may_act` with `identity.usable_in` and `identity.opens`, never another organization's: `not_this_organization`), then the comment with the author's account; a failed comment takes the label back with the App; no company App for the owner on the device, or a refused label, fails `upstream_error` naming the step, the writer and GitHub's status, and nothing is posted
 - Type: `github.create_pull_request`
   - Steps: `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`, MCP status `duplicate` - unless the session opened it itself:
     the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without the answer, then without `existing`; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05), `github.pulls`) → else `POST /repos/{r}/pulls` (a `422` "already exists": the same lookup);
@@ -5097,7 +5126,14 @@ Pipeline for every `request_operation`:
 - Type: `github.update_issue`
   - Steps: `PATCH /repos/{r}/issues/{n}` with the given fields only (`state_reason` with `state`; `labels` replaces all)
 - Type: `github.update_pull_request` (HOT-30)
-  - Steps: `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all)
+  - Steps: `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all) with the session's account when the pre-check found that it may label (`may_label`: triage, push, maintain or admin in the `permissions` of `GET /repos/{r}`);
+    else the company App (`labeller.labeller`) writes exactly the requested difference to the labels of the first `GET` (no further read), label by label:
+    `POST /repos/{r}/issues/{n}/labels {labels: [<name>]}` for each added label, `DELETE /repos/{r}/issues/{n}/labels/{name}` for each removed one, never a replacement of the whole set,
+    plus the gate's dispatch when `ci` is newly added (`app.GATE` only then; the hub's `label_forbidden` of `ci`, ADR-983, holds as before);
+    no difference writes nothing; no company App for the owner on the device fails `upstream_error` naming the step and the reason;
+    an added `ci` is written last, after every other write succeeded;
+    a refused write fails `upstream_error` as `Label <name> refused by <writer>: <call> answered HTTP <status> (<kind>): <GitHub's message>` (masked),
+    followed by `; already written: <+a, -b or nothing>; not written: <the refused write and the rest>.` (the earlier writes stay)
     → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL mutation of the runner, ADR-1298's allowlist: REST cannot change the draft state;
     `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close;
     `markPullRequestReadyForReview` only after the Ready rule passed once more right before it (`ready_rule.check`, ADR-1298: the trusted `.github/pr-guard.json`, then the A38 review comments of the head with `review_rule`; else `rights_denied` with `ready_rule=<code>` and the log line `runner.github ready_refused`) and under its permit (`ready_rule.permit`)

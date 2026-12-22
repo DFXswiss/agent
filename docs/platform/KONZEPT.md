@@ -2315,7 +2315,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub merged nur einen Pull Request, dessen Stand in einer Klasse ohne Wirkung in Produktion liegt; jeden anderen merged eine Person ([ADR-1276](adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)).
 - **Nachtrag (Entscheid des Owners vom 2026-12-21):** Die Regel, dass eine Person einen fertigen Draft aus dem Draft nimmt und dass ein Agent oder eine Session den Merge nie selbst anstösst, ist vollständig aufgehoben ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)).
   Ein berechtigter Agent (Session, lokal verbundener Agent, gehosteter Orchestrator) nimmt einen fertigen Pull Request aus dem Draft und bittet den Hub um den Merge, für seine Person und mit deren Merge-Freigabe; der Executor des Hubs merged genau den festgehaltenen Head, sobald alle Bedingungen gelten.
-  Ein Pull Request ausserhalb der Klassen braucht dafür keinen Klick und keine Zustimmung einer Person, nur weil ein Agent fragt; Freeze, Draft-Hold, Opt-out und Releases bleiben bei der Person, für Freigaben und Merge-Manager gilt der Nachtrag vom 2026-12-22.
+  Ein Pull Request ausserhalb der Klassen braucht dafür keinen Klick und keine Zustimmung einer Person, nur weil ein Agent fragt; Freeze, Draft-Hold, Opt-out und Releases bleiben bei der Person.
+  Für Freigaben und Merge-Manager gilt der Nachtrag vom 2026-12-22.
 - **Nachtrag (Entscheid des Owners vom 2026-12-22):** „diese merge verweigerung darf nicht nochmals passieren, fix das!“, dann zur Regel, dass nur eine Person Merge-Freigaben setzt: „diese regel jetzt entfernen, programmiere selbst!“
   Ein lokal verbundener Agent oder der gehostete Orchestrator setzt und widerruft auf das Wort seiner Person und mit deren Rechten eine Merge-Freigabe in eine Basis, die keine Release-Basis ist, und ernennt und beendet den dafür nötigen Merge-Manager ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), „Amendment (2026-12-22)“).
   Freigaben in `staging` oder `main`, der Freeze und der Release-Weg bleiben bei der Person; ein Agent als Plattform-Session bleibt abgewiesen (`mode_needs_instruction`).
@@ -2344,6 +2345,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (D4: ein eigenes Merge-Konto der Organisation).
 - **Umsetzung:** beauftragt (2026-12-11) – [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §10: der Hub
   entscheidet, das beobachtende Gerät liest die Fakten und führt den Merge aus ([E-76](#e-76)).
+  Stand 2026-12-21 (WP-29a, RG-04, [ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): der
+  Hub liest die Fakten selbst (ADR-1316 P5), und nur sein Merge-Executor merged
+  ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md)); kein Gerät führt einen Merge aus.
 
 <a id="e-61"></a>
 
@@ -4050,6 +4054,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Schreibrechte für Checks, Status und Actions (P10, P11a) bleiben offen.
 - **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, Entscheide D-2 bis D-7 des Orchestrators vom 2026-12-15 im Auftrag des Auftraggebers, D-1 vom Auftraggeber am 2026-12-18 für den Merge entschieden); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md);
   die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
+  Am 2026-12-21 hat der Auftraggeber D-1 vom Merge auf die Schreibvorgänge des Pull-Request-Prozesses erweitert (Review-Kommentare, Label `ci`, Abschlusskommentar, Ready; [ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) Abschnitt 6).
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-88 Koordination auf den Runner-Geräten“).
 
 <a id="e-89"></a>
@@ -4229,7 +4234,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der erwartete Kopf (`sha`) im Merge-Befehl bleibt: er ist Teil des Schreibbefehls und keine Lesung.
   Bestätigt [E-62](#e-62), [E-76](#e-76) und [E-78](#e-78): Ein Gerät liest GitHub für die Plattform nie.
   Hub-Aufrufe, die innerhalb der Anfrage bei GitHub nachlesen, sind zugleich Lücken von [E-87](#e-87) ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5), keine Ausnahmen.
-- **Umsetzung:** offen – ein ADR mit der vollständigen Bestandsaufnahme aller lesenden Stellen und der Aufteilung in Pull Requests ist noch nicht vergeben; die bekannten Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-93 Nur die zentrale Synchronisierung liest GitHub“).
+- **Umsetzung:** teilweise – [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1 (Pull Request #1869) baut je offenem Pull Request der koordinierten Core-Repositories eine gespeicherte Entscheidung mit geprüftem Commit, Regelversion und allen Blockierungsgründen (`hub.core_pull_decision`).
+  Der Job `evaluation.decide` bewertet sie periodisch allein aus der Agent-Datenbank neu (Punkte 5 und 6), nur hinter dem Schalter `e93_agent_db_authority`; seine Umgebungen stehen in `src/agent_hub/features.json`.
+  Die Entscheidung umfasst die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, noch nicht die Bedingungen eines einzelnen Merge-Auftrags; noch liest kein Verbraucher sie.
+  Den Rest von E-93 schließen die Arbeitspakete von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md); die übrigen Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-93 Nur die zentrale Synchronisierung liest GitHub“).
+  Ergänzt am 2026-12-22: Die Bestandsaufnahme jeder Anfrage an GitHub mit dem Entscheid je Lesung und der Aufteilung in Pakete liegt als Vorschlag vor: [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) und [github-request-inventory.md](github-request-inventory.md).
 
 <a id="e-94"></a>
 
@@ -4271,6 +4280,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub nimmt jede Meldung jedes Ereignisses an, die ein aktiver Hook signiert hat, und speichert sie vollständig und im Klartext mit ihren Kopfzeilen in `hub.github_delivery_raw`.
   Die Leser von heute bekommen sie erst nach dem Speichern, außerhalb der Anfrage.
   Die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-94 Jede Webhook-Meldung annehmen und speichern“).
+  Ergänzt am 2026-12-22: Das Nutzen der gespeicherten Meldungen (Schritt 2) hat seinen Entscheid als Vorschlag in [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md).
 
 <a id="e-95"></a>
 
@@ -4589,6 +4599,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P1 ist mit Pull Request #1317 erledigt, P2 mit Pull Request #1318.
     Die Entscheide D-2 bis D-7 hat der Orchestrator am 2026-12-15 (22:15 MEZ, jeweils die empfohlene Option) getroffen, im Auftrag des Auftraggebers vom 2026-12-15 (alle offenen Pull Requests fertigstellen, allein entscheiden); der Auftraggeber kann jeden davon rückgängig machen, ADR-1316 Abschnitt 9.
     D-1 hat der Auftraggeber am 2026-12-18 für den Merge entschieden und am 2026-12-19 festgelegt (P6: die eine bestehende App von DFX Agent über den gemeinsamen Credential-Provider des Hubs, keine eigene Merge-App, ADR-1660); P10 und P11a warten weiter auf ihn, und für sie entsteht kein Code, keine App und kein Schlüssel.
+    Am 2026-12-21 hat der Auftraggeber D-1 auf die Schreibvorgänge des Pull-Request-Prozesses im Arbeitsmodus `coordinator` erweitert: Review-Kommentare, Label `ci`, Abschlusskommentar und Ready ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) Abschnitt 6).
     Die folgende Empfehlung zu D-1 vom 2026-12-15 ist durch den Entscheid des Auftraggebers vom 2026-12-19 abgelöst (die eine App von DFX Agent, keine zweite App).
     Empfehlung zu D-1: Eine zweite GitHub App, die nur der Hub hält, mit genau den nötigen Schreibrechten (Inhalte und Pull Requests für Merge und Bereit-Markieren, Actions für den Start des Gates, Checks und Commit-Status); ihr Schlüssel läge wie der der lesenden App in der Dienstumgebung des Hubs, Anlegen und Installieren wäre ein Schritt des Betreibers.
     D-2: Die Koordination des Hubs umfasst jedes Repository, in dem die Apps des Hubs installiert sind; der Hub hält Repository und Nummer jedes verknüpften Pull Requests im Klartext, wie ADR-1137 für die Core-Repositories.
@@ -4610,21 +4621,26 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Der Text des Harness-Blocks „Hosted orchestrator“ beschreibt noch gebaute Grenzen, und `AGENTS.md` nennt die Regel noch nicht.
     Geschlossen ist G4: Abschnitt 11a von [11-agent-access.md](spec/11-agent-access.md) und die Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) beschreiben den gebauten Stand.
     Geschlossen sind G3 (die Inventur der Operationen findet keine offene Lücke), G6 (`tests/platform/hub/agents/test_local_hosted_parity.py` hält die Gleichstellung fest) und die Merge-Steuerung des gehosteten Orchestrators ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 5).
+    G1 ist hinter dem Schalter `step_confirmation` geschlossen (Entscheid vom 2026-12-19 in ADR-1750 Abschnitt 5): jeder Agent eines Nutzers mit Passkey, lokal oder gehostet, macht diese Schritte nur mit der einmaligen Bestätigung der Person per frischer Passkey-Assertion für genau diese Anfrage; ohne den Schalter bleibt der gebaute Stand.
+    Von G1 offen bleiben `recovery new`, `vnc` und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
   - Schließt: die Lücken G1 bis G7 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), der `test.run`, die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Ein CI-Check läuft auf dem Gerät seines Controllers, die Zugangsdaten eines Builds kommen aus dem Secrets-Socket eines Geräts, ein Checkpoint über der Grössengrenze des Hubs bleibt auf seinem Gerät, und kein Test vergleicht einen Lauf auf einem Gerät mit einem auf zwei Geräten.
+    Nachtrag (Pull Request #1988, Lücke V5 (d), Abweichung, die der Owner entscheidet): Ein Review-Subagent mit eigenem Programm ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md)) kommt nie auf das Gerät des Elternteils, weil dessen Runner ein behaltenes Kind aus der Antwort der Registrierung startet, die kein Programm nennt.
+    Offen, bis die Antwort das Programm unter einem Runner-Feature nennt und der Runner das Kind damit startet.
     Beobachtet am 2026-12-19 (Pull Request #4234 eines DFX-Repositorys): zwei VMs mit je 50 GiB füllten die Quote von 100 GiB des Geräts der Session, frische Test-VMs mit 1 und 2 Kernen passten dort nicht, zwei Starts endeten vor dem Start mit einer Zeitüberschreitung, und eine unabhängige Platzierung gab es nicht.
     Ob ein bestimmtes anderes Gerät in diesem Moment für die Aufgabe geeignet war und Platz hatte, belegen die Aufzeichnungen nicht; andere Runner führten andere Tests von DFX aus.
     `AGENTS.md` nennt die Regel noch nicht.
   - Schließt: die Lücken V1 bis V10 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-93](#e-93) Nur die zentrale Synchronisierung liest GitHub
-  - Gebauter Stand heute (`develop` 6be6841): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
+  - Gebauter Stand nach Teil 1 von ADR-1869 (#1869): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Die Hintergrundsynchronisierung der Core-Repositories ([E-83](#e-83)) gibt es, aber nicht jede Lesung bei GitHub läuft über sie.
     Die Fakten des Auto-Merge und der Prüfung vor dem Merge-Aufruf werden nach [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) Abschnitt 3 teils frisch bei GitHub gelesen, und der Merge-Executor von [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) liest vor einem wiederholten Schreiben und vor `refused`, ob GitHub gemergt hat.
-    Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die vollständige Liste fehlt noch.
-    Die Agent-Datenbank führt je Pull Request noch nicht genau eine gespeicherte Entscheidung mit geprüftem Commit, Regelversion und allen Blockierungsgründen, und die periodische Neubewertung aller offenen Pull Requests ist nicht als Pflicht gebaut.
-  - Schließt: ein ADR mit der Bestandsaufnahme aller lesenden Stellen und je Lücke ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält; Paket noch nicht vergeben
+    Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die Bestandsaufnahme jeder Anfrage steht in [github-request-inventory.md](github-request-inventory.md) ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md)).
+    Gebaut ist [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1: die gespeicherte Entscheidung je offenem Pull Request der koordinierten Core-Repositories und ihre periodische Neubewertung aus der Agent-Datenbank, nur hinter dem Schalter `e93_agent_db_authority` (seine Umgebungen stehen in `src/agent_hub/features.json`).
+    Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit); kein Verbraucher liest sie, die Agent-API bietet sie nicht an, und die Repositories nur der Übersicht haben keine.
+  - Schließt: die Arbeitspakete S0 bis S12 von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), je ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält (die Zuordnung der offenen Punkte von Teil 1 steht in ADR-1869 Abschnitt 4), und das Einschalten des Schalters `e93_agent_db_authority` durch eine Person
 - Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
   - Gebauter Stand nach W1 (#1964): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Gebaut: Der Hub nimmt jedes Ereignis an, auch eines mit Ziffern im Namen (`projects_v2_item`) und eines, das der Code nicht kennt (`deliveries.EVENT_RE`), und speichert jede angenommene Meldung vollständig, unverändert und im Klartext: Kopfzeilen samt Signatur, Inhalt Byte für Byte, Größe und SHA-256 (`hub.github_delivery_raw`, nur Anfügen).
@@ -4634,13 +4650,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Offen (W3): Was GitHub nicht zustellen konnte, holt nichts nach.
     Offen (W4): Die Bytes je Tag und der Platz auf der Platte sind nicht gemessen und lösen keinen Alarm aus.
   - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W2 bis W4 und die Grenze von Abschnitt 4.6
-  - Gebauter Stand heute (`develop` 151a3df): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
-    Der Hub nimmt elf Ereignisse an (`agent_hub.webhooks.deliveries.EVENTS`) und beantwortet jedes andere mit `ignored`, ohne es zu speichern.
-    Ein Ereignisname mit Ziffer (etwa `projects_v2`) wird schon an den Kopfzeilen abgelehnt (`400`, Grund `headers`, `routes._EVENT_RE`).
-    Von einer angenommenen Meldung speichert er Ereignis, Aktion, Meldungs- und Hook-ID, `sent_at` und `received_at` und vier Felder versiegelt (`head_sha`, `number`, `repo`, `state`); den Inhalt verwirft er.
-    Eine Meldung über 1 MiB lehnt er ab, und eine Meldung für einen GitHub-Besitzer ohne eigenen Hook ebenso (Grund `owner`).
-    Was GitHub nicht zustellen konnte, holt nichts nach.
-  - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W1 bis W4
 - Regel / Stelle: [E-95](#e-95) Jedes Abo nur beim zentralen Ausführer
   - Gebauter Stand heute (`develop` b426e32): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Die Wahl des messenden Geräts nimmt für eine Organisation jedes Gerät, das ihren Schlüssel hält, und für eine Person ohne geeigneten zentralen Ausführer die Wahl von vorher (`agent_hub.usage.polling`).

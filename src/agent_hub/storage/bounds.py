@@ -425,6 +425,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "at most one per pull request of a core repository a candidate link names (ADR-1316 P5)",
         ),
+        "core_pull_decision": (
+            "entity",
+            "at most one per pull request of a core repository, its stored decision (E-93, ADR-1869 part 1)",
+        ),
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
@@ -545,7 +549,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_order": (
             "record",
             "per pull request and head the guard of open pull requests leaves unattended at most one notice or start"
-            " per `REPEAT_AFTER` (an hour, about 24 a day), and one `gave_up`, `waits` and `no_task` each; a new head"
+            " per `REPEAT_AFTER` (an hour, about 24 a day), plus one notice or start per head whose Review 2 names"
+            " another model (ADR-1517 section 7), and one `gave_up`, `waits` and `no_task` each; a new head"
             " or a merged or closed pull request ends the series (ADR-1517 section 6)",
         ),
         "core_pull_intent": (
@@ -557,6 +562,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "at most two per organization and recorded intent - the claim before the GitHub write and its outcome, or"
             " one stale record - of the hub's pull request orchestration (ADR-1661 step 5)",
+        ),
+        "core_pull_open_snapshot": (
+            "record",
+            "at most one per organization with an overview setting and slot of 30 minutes"
+            " (`pulls.history.SLOT_SECONDS`, 48 a day), append-only: the history of open pull requests the Pull"
+            " Requests page draws, kept by the owner's order of 2026-12-19 (E-66, #1831)",
+        ),
+        "core_pull_open_person": (
+            "record",
+            "per complete snapshot one row per responsible person and workgroup with open pull requests, append-only"
+            " (E-66, #1831)",
         ),
         "auto_merge_release": ("entity", "one per workgroup with an auto-merge switch (ADR-695)"),
         "auto_merge_order": ("entity", "the merge orders a person set for a workgroup, at most 50 open (ADR-1433)"),
@@ -583,6 +599,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "merge_manager": (
             "entity",
             "the merge managers an admin appointed for an organization, at most 100 live (ADR-1660, 2026-12-18)",
+        ),
+        "step_confirmation": (
+            "record",
+            "one per refused request of an agent on a step of the person, kept by decision (ADR-1750 gap G1, E-66)",
         ),
         "release_request": (
             "entity",

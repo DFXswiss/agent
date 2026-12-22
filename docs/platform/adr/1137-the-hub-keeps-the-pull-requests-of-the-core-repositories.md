@@ -123,6 +123,9 @@ Reads are coalesced per pull request: at most one read per 3 seconds; a delivery
 The hub's job `pulls.reconcile` reads every listed repository completely every 60 seconds, the repositories spread evenly over the minute: every open pull request (100 per page) with the state fields, the head's CI rollup, the comment count and the merge state, the heads and CI of the listed branches and the count of open issues.
 A pull request whose state fields differ from the stored ones is read in full; one the hub holds open but GitHub no longer lists is read by number and stored `merged` or `closed` with its time and who merged it.
 So a lost delivery is corrected within 60 seconds, and without any webhook the data is at most about 65 seconds old.
+Amended on 2026-12-22: the reconciliation runs in the job `pulls.read`, and no job is named `pulls.reconcile`.
+Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes that the stored delivery carries the fact, so the reads this section queues after a delivery end, except the merge state.
+It also proposes that a lost delivery is found on GitHub's list of deliveries within 90 seconds and that this reconciliation becomes the anchor of its section 7.
 
 **The merge state.**
 GitHub answers `UNKNOWN` while it computes the merge state.
@@ -159,6 +162,7 @@ The guard: every query asks GitHub's `rateLimit { remaining resetAt }`.
   - payload-only writes go on (`pull_request` fields, `check_run`, `check_suite` and `status` into `hub.core_check` and the recomputed rollup), because they need no call to GitHub;
   - every read is queued, once per pull request, and no query is sent until `reset_at`;
   - after the reset the reconciliation runs first, one full pass of every repository, and only then the queued reads that pass did not already settle.
+    Amendment of 2026-12-22 (#2043): every pass, also the first after a reset, first builds the auto-merge facts of up to two pull requests that may be finished or that a live merge request names (`hubfacts.URGENT_PER_PASS`, ADR-695, addendum of 2026-12-15, amendment of 2026-12-22); the reconciliation then runs before the queued reads as before.
 - GitHub's secondary limit: a refusal that names a wait (`Retry-After`, or `x-ratelimit-reset` with no remaining points) holds every query for that wait; one that names none holds every query for 60 seconds.
   The reader is `throttled` with `reset_at` meanwhile, and the same rules apply.
 
@@ -336,6 +340,7 @@ The documents of these rules are changed with this ADR (pull request #1137): `KO
 - **A personal access token of a machine user**: broader than the App's per-repository read permissions, bound to an account, not rotated by GitHub.
 - **Webhooks only, without reconciliation**: a lost delivery would stay wrong until the next change; the merge state is never delivered by a webhook.
 - **Storing only the deliveries' payloads**: the merge state, the CI rollup and the review results are in no payload.
+  Amended on 2026-12-22: only the merge state is in no payload; the CI rollup follows from the `check_run`, `check_suite` and `status` deliveries and the review results from the `issue_comment` deliveries, which [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes to use.
 - **The list as a database table edited by an admin**: the owner requires every core repository without a manual step; the document is the one place that declares them.
 
 ## Consequences

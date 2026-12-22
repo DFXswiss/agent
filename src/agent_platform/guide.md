@@ -1281,7 +1281,8 @@ It never merges into `staging` or `main`: such a pull request is reported `relea
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 You need write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
 When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported steps with their exact commands (`  > <who>: <command>`), an admin's `merge manager-set` when the organization has no merge manager, then a merge manager's `merge grant-set` for you, the repository and the base.
-Pass those steps on to your user; never set a grant or appoint a manager yourself, and never take an order's words or a ready pull request for a right.
+Pass those steps on to your user, or carry them out on your user's word and with your user's rights when the base is no release base (ADR-1905, amendment of 2026-12-22).
+Never take an order's words or a ready pull request for a right.
 A `merged` answer carries `verified`: true only once the hub's own row of the pull request shows it merged at exactly the head that was asked for; a merge at another head is `head_mismatch` and never confirmed.
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
 
@@ -1598,6 +1599,7 @@ In a chat program the tool `send_direct_message` does the same as
 
 ```sh
 agent-platform member list --org <org_id>                        # "inherited": an admin reads every workgroup
+agent-platform member access --org <org_id>                      # admins: passkeys, agent pairings, valid browser sessions per member; times only of your own account ("restricted")
 agent-platform member role --org <org_id> --user <user_id> --role admin
 agent-platform member remove --org <org_id> --user <user_id>     # changes the keys: the person reads nothing new
 agent-platform org show --org <org_id>                           # also the invitations with the hub's status: open, opened, registered, settled, accepted
@@ -2407,13 +2409,15 @@ agent-platform passkey remove --id=<credential_id>               # "=": an ID ma
 agent-platform passkey add                                       # opens the settings page: your user adds it
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform release keys                                      # your registered approval keys: fingerprint and allowlist line
-agent-platform release request --wg=<wg> --pull=<number>         # the release's newest proposal, checked, and the hub's approvals
+agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
 agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read
 agent-platform deploy target-retire --wg=<wg> --id=<target>      # kept readable, takes no entry any more
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
+agent-platform confirmations list                                # steps of the person waiting for your user's passkey confirmation
+agent-platform confirmations decline --id <confirmation_id>      # decline one; only your user confirms one, in the web
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
@@ -2535,6 +2539,10 @@ when it cannot tell.
 `agents revoke` disconnects an agent for real: the hub refuses its key at once, it is removed from
 every organization of your user, the keys it could read change and your user's credentials are encrypted again
 (`removed`, `credentials`); revoking yourself first takes you out of every organization (`left`).
+While the hub decides the revocation by your user's step confirmation (switch `step_confirmation`, an account with a
+passkey), `agents revoke --all` and revoking yourself send the confirmed request first and write nothing before the
+decision; your user's other clients and the web then remove the revoked agents from the organizations
+(`cleanup: other_clients`).
 What an agent read
 before stays readable for it.
 
@@ -2671,10 +2679,15 @@ the hub merges, never you), ignore a repository with
 Switching a working mode on, a pull request's auto-merge, a merge order and auto-fix are your user's only in the
 hosted orchestrator; a main orchestrator made from a session is a session there (`mode_needs_instruction`, use the
 operation `task.mode` with the quote of your user's instruction).
-Only the steps that stay with the person are refused (`not_in_session`, whose `next` lists them): the passkey, the
-account's security (recovery, agents, the credential key), the person's approvals (held messages and mails, whether
-they are confirmed, the laptop bridge, the approval keys of a release to production) and the commands that act on the
-computer the tool runs on.
+The steps of the person - removing a passkey, confirming or revoking an agent, rotating the credential key, the
+person's approvals of held messages, mails and sessions and their settings, and `org catch-up --trust` - run here as on
+your user's own computer, and the hub decides them.
+While the switch `step_confirmation` is on, every agent of an account with a passkey, local or hosted, gets
+`confirmation_required` for such a step: tell your user to confirm it in the web (Settings, "Confirmations", with the
+passkey), and the tool waits for the decision and repeats exactly the same request once (ADR-1750 gap G1).
+Only a few steps are still refused here (`not_in_session`, whose `next` lists them): adding a passkey, a new recovery
+code, the laptop bridge and the commands that act on the computer the tool runs on; `agents revoke --all` and
+revoking yourself are refused too while the switch `step_confirmation` does not decide them.
 For such a step tell your user that it is theirs and where they take it (the web, or the agent tool on their own
 computer).
 You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task
