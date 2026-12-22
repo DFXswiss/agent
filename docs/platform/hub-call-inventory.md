@@ -507,6 +507,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Cells over 100 ms: warm, the children of a task, 3 of 12,003 requests in the measurement below (#1395, WM-08): 232.0 ms and 115.9 ms on the page of 200, 126.0 ms on its next page.
 - Until #1447 this entry was M7 (held): the page of 50 without `query` had no request over 100 ms in #1300's measurement and in the volume test's runs 8 to 11 below, and it still had none there.
 - The volume test reads the route without `query` and `order=rank`, so its runs do not measure the read of a task's children, and they do not decide this entry's state.
+- Since WM-11a (#1991) the web client's task overview sends this route and the counters ([M56](#m56)) the hub part of a query a person types, with `tz`.
+- Those are the trees of ADR-906 §6 within their bounds, which the agent tool sends since WM-10, under the timeout `STATEMENT_TIMEOUT_MS` that ADR-906 §6 names an open place under E-87.
+- WM-11a adds no route and changes no statement; it did not measure these trees through the served hub, so no figure here covers a request with `query` beyond the children of a task.
 - The page of 50 (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
 - Measured by #1300 (merged 2026-12-15).
 - The volume test of #1382 listed this call as the violation V13 from 2026-12-16 until its sixth round: its runs 1 to 7 read a page of tasks V7 had just created (25 of 50 in runs 1 to 3, all 50 in runs 5 to 7), without the copies' histories, so they are no evidence for this entry, either way.
