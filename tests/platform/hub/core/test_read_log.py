@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 import time
 from collections.abc import Iterator
@@ -475,6 +476,35 @@ def test_failed_repeat_rows_wait_for_the_next_flush(hub_pool: ConnectionPool[psy
     with pytest.raises(PoolClosed):
         log.flush()
     assert log.pending() == 1
+
+
+def test_the_ended_windows_waiting_for_failed_writes_are_bounded(
+    hub_pool: ConnectionPool[psycopg.Connection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Task 01a29f27: while every repeat write fails, each flush gives the ended windows back to `_ended`, which kept
+    them all (50,000 windows held about 100 MiB in the measurement); at most `max_ended` wait, the oldest are dropped
+    with their repeat counts, and the log names how many."""
+    assert readlog.MAX_ENDED == readlog.MAX_KEYS
+    log = ReadLog(hub_pool, max_ended=2)
+    resources = ("me", "me.devices", "me.agents", "me.audit")
+    for resource in resources:
+        row = make_row(resource=resource)
+        log.admit(row)
+        log.admit(row)
+    assert log.sizes() == (4, 0)
+    hub_pool.close()
+    caplog.set_level(logging.ERROR, logger="agent_hub.readlog")
+    with pytest.raises(PoolClosed):
+        log.flush()
+    assert log.sizes() == (0, 2)
+    assert log.pending() == 2
+    assert [window.first.action for window in log._ended] == ["read.me.agents", "read.me.audit"]
+    assert any("dropped the repeat counts of 2 ended windows beyond 2" in item.getMessage() for item in caplog.records)
+    caplog.clear()
+    with pytest.raises(PoolClosed):
+        log.flush()
+    assert log.sizes() == (0, 2)
+    assert not any("dropped" in item.getMessage() for item in caplog.records)
 
 
 def test_sweeper_writes_expired_windows(hub_pool: ConnectionPool[psycopg.Connection[Any]]) -> None:

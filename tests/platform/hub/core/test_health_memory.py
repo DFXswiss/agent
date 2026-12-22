@@ -12,6 +12,7 @@ import sys
 import textwrap
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -118,13 +119,17 @@ def test_the_line_names_where_the_memory_lies(
     caplog.set_level(logging.INFO, logger="agent_hub.memory")
     assert memory.release_pass(None) is True
     [line] = [record.getMessage() for record in caplog.records]
-    assert line.endswith(" anon_mib=700.0 file_mib=60.0 threads=41 etag_answers=4096 etag_mib=512.0")
+    assert line.endswith(
+        " anon_mib=700.0 file_mib=60.0 threads=41 etag_answers=4096 etag_mib=512.0 read_windows=- read_ended=-"
+    )
     monkeypatch.setattr(memory, "anon_file_bytes", lambda: None)
     monkeypatch.setattr(memory, "thread_count", lambda: None)
     caplog.clear()
-    assert memory.release_pass(None) is True
+    read_log = SimpleNamespace(sizes=lambda: (50_000, 12))
+    assert memory.release_pass(SimpleNamespace(read_log=read_log)) is True
     [line] = [record.getMessage() for record in caplog.records]
     assert " anon_mib=- file_mib=- threads=- etag_answers=4096 " in line
+    assert line.endswith(" read_windows=50000 read_ended=12")
 
 
 def test_the_split_and_the_threads_read_from_proc(tmp_path: Path) -> None:

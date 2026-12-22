@@ -31,7 +31,9 @@ window: every repeat count is committed before the stop ends, in the chain or wa
 keep the lock's queue from ever being empty, the waiting rows reach the chain only once it empties; they are never
 lost and counted in `GET /v1/orgs/{org}/audit/verify` (`reads_waiting`).
 
-Nothing is dropped; a process that is killed (not stopped) loses the repeat counts of its open windows, never the
+Nothing is dropped while the writes succeed; while they keep failing, at most `MAX_ENDED` ended windows wait, and the
+repeat counts of older ones are dropped and counted in the log (their first rows are stored). A process that is killed
+(not stopped) loses the repeat counts of its open windows, never the
 first row of a key, and a stop loses only those of a window whose first row was still being written, which it names
 in the log (`unplaced`). The reads a runner reports through its outbox count in a window whose first row waits like
 in any other (`_recorded`).
@@ -87,6 +89,12 @@ LOG = logging.getLogger("agent_hub.readlog")
 READ_WINDOW_SECONDS = 300.0
 SWEEP_SECONDS = 5.0
 MAX_KEYS = 50_000
+MAX_ENDED = MAX_KEYS
+"""The ended windows whose repeat rows wait to be written (`ReadLog._ended`) at most: while every write fails, each
+sweep ends more windows and gives the failed ones back, and nothing else bounded them (measured: 50,000 windows hold
+about 100 MiB). Beyond the bound the oldest are dropped with their repeat counts and the count is logged
+(`read log: dropped`), as a killed process loses the repeat counts of its open windows; their first rows are stored
+already. Task 01a29f27."""
 FIRST_WAIT_SECONDS = 30.0
 REPEAT_ACTION = "audit.repeat"
 DEFERRABLE = "read."
@@ -216,6 +224,7 @@ class ReadLog:
         window: float = READ_WINDOW_SECONDS,
         sweep: float = SWEEP_SECONDS,
         max_keys: int = MAX_KEYS,
+        max_ended: int = MAX_ENDED,
         first_wait: float = FIRST_WAIT_SECONDS,
         monotonic: Callable[[], float] = time.monotonic,
         clock: Clock = system_clock,
@@ -224,6 +233,9 @@ class ReadLog:
         self.window = window
         self.sweep = sweep
         self._max_keys = max_keys
+        self._max_ended = max_ended
+        self._dropped = 0
+        """Windows dropped from `_ended` beyond `max_ended` since the last line `read log: dropped` (`flush`)."""
         self._first_wait = first_wait
         self._monotonic = monotonic
         self._clock = clock
@@ -243,6 +255,18 @@ class ReadLog:
         """The number of windows whose repeats are not written yet (open or ended)."""
         with self._lock:
             return sum(1 for item in self._open.values() if item.repeats) + len(self._ended)
+
+    def sizes(self) -> tuple[int, int]:
+        """The open windows and the ended ones that wait for their repeat rows, for the line `hub.memory` (two
+        lengths, no walk)."""
+        return len(self._open), len(self._ended)
+
+    def _shed(self) -> None:
+        """Drop the oldest ended windows beyond `max_ended` (`MAX_ENDED`; the caller holds `_lock`)."""
+        excess = len(self._ended) - self._max_ended
+        if excess > 0:
+            self._ended = self._ended[excess:]
+            self._dropped += excess
 
     def admit(self, row: AuditRow, query: str = "") -> None:
         """Record one read (validated now; `query` is its `query_key`): append the first row of its key, or count a
@@ -350,6 +374,7 @@ class ReadLog:
         del self._open[key]
         if window.repeats:
             self._ended.append(window)
+            self._shed()
 
     def _trim(self) -> None:
         while len(self._open) > self._max_keys:
@@ -376,7 +401,18 @@ class ReadLog:
         failure the rows wait for the next call. `final` is the flush of `stop`: it ends every window, as
         `all_windows` does."""
         with self._flushing:
-            return self._flush(all_windows=all_windows or final)
+            try:
+                return self._flush(all_windows=all_windows or final)
+            finally:
+                with self._lock:
+                    dropped, self._dropped = self._dropped, 0
+                if dropped:
+                    LOG.error(
+                        "read log: dropped the repeat counts of %d ended windows beyond %d whose rows could not be"
+                        " written",
+                        dropped,
+                        self._max_ended,
+                    )
 
     def _chain_waiting(self) -> None:
         """Append the rows that wait for their place (any process's) while the audit lock is free
@@ -455,6 +491,7 @@ class ReadLog:
             except BaseException:
                 with self._lock:
                     self._ended = batch[written:] + self._ended
+                    self._shed()
                 raise
             written += len(chunk)
         return written

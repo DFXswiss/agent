@@ -213,24 +213,32 @@ def kept_answers() -> tuple[int, int]:
     return kept_totals()
 
 
+def read_windows(context: Any) -> tuple[int, int] | None:
+    """The read log's open windows and the ended ones that wait for their repeat rows (`ReadLog.sizes`), None for a
+    context without a read log."""
+    found = getattr(context, "read_log", None)
+    return None if found is None else found.sizes()
+
+
 def _mib(value: int | None) -> str:
     return "-" if value is None else f"{value / MIB:.1f}"
 
 
-def release_pass(_context: Any) -> bool:
+def release_pass(context: Any) -> bool:
     """One pass of the job `health.memory_release`: `release`, then its line `hub.memory`; False where nothing ran.
     Besides the figures of the release the line names where the resident memory lies (`anon_file_bytes`), the threads
-    (`thread_count`) and what the ETag caches of the GitHub clients keep (`kept_answers`): figures only, read from the
-    process's own files and counters."""
+    (`thread_count`), what the ETag caches of the GitHub clients keep (`kept_answers`) and the read log's windows
+    (`read_windows`): figures only, read from the process's own files and counters."""
     found = release()
     if found is None:
         return False
     split = anon_file_bytes()
     answers, kept_bytes = kept_answers()
     threads = thread_count()
+    windows = read_windows(context)
     LOG.info(
         "hub.memory resident_mib=%s released_mib=%s malloc_in_use_mib=%s malloc_free_mib=%s ms=%.1f anon_mib=%s"
-        " file_mib=%s threads=%s etag_answers=%d etag_mib=%s",
+        " file_mib=%s threads=%s etag_answers=%d etag_mib=%s read_windows=%s read_ended=%s",
         _mib(found.resident_after),
         _mib(found.released),
         _mib(found.in_use),
@@ -241,5 +249,7 @@ def release_pass(_context: Any) -> bool:
         "-" if threads is None else threads,
         answers,
         _mib(kept_bytes),
+        "-" if windows is None else windows[0],
+        "-" if windows is None else windows[1],
     )
     return True
