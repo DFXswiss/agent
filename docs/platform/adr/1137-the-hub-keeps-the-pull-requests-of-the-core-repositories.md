@@ -6,6 +6,7 @@ decision D-1 of ADR-1316 as the owner took it on 2026-12-18 ([ADR-1660](1660-mer
 The hub keeps every linked pull request of every repository its Apps are installed on (D-2).
 Amended on 2026-12-19 by the owner's decision that every GitHub function of the Agent runs under the one existing App "DFX Agent" (6080269) ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the read-only reader App of section 2 is replaced by "DFX Agent" in the single-App work, without reusing the reader's key, and runs as it is until then.
 That single-App work is [ADR-1759](1759-one-github-app-for-dfx-agent.md): the reader moves to the role `reader` of the hub's one App once its parity is verified, and keeps its separate read-only App only until then.
+Amended by the addendum of 2026-12-21 of [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): `review2` and `merge_ready` count only a Review 2 of the model the approval policy requires for the base (section 5).
 Amended by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) (2026-12-17): the reader also reads the repositories of the core organization's overview setting that `core_repos.json` does not list, with `coordinated` false, and only coordinated repositories take part in A38 coordination and in the summary of section 7.
 
 - [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
@@ -122,6 +123,9 @@ Reads are coalesced per pull request: at most one read per 3 seconds; a delivery
 The hub's job `pulls.reconcile` reads every listed repository completely every 60 seconds, the repositories spread evenly over the minute: every open pull request (100 per page) with the state fields, the head's CI rollup, the comment count and the merge state, the heads and CI of the listed branches and the count of open issues.
 A pull request whose state fields differ from the stored ones is read in full; one the hub holds open but GitHub no longer lists is read by number and stored `merged` or `closed` with its time and who merged it.
 So a lost delivery is corrected within 60 seconds, and without any webhook the data is at most about 65 seconds old.
+Amended on 2026-12-22: the reconciliation runs in the job `pulls.read`, and no job is named `pulls.reconcile`.
+Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes that the stored delivery carries the fact, so the reads this section queues after a delivery end, except the merge state.
+It also proposes that a lost delivery is found on GitHub's list of deliveries within 90 seconds and that this reconciliation becomes the anchor of its section 7.
 
 **The merge state.**
 GitHub answers `UNKNOWN` while it computes the merge state.
@@ -199,6 +203,8 @@ So the copy cannot drift, one test (`tests/platform/hub/pulls/test_a38_review_pa
 A change of `agent_cli.a38_review` that changes one of these answers fails that test until the copy follows; `src/agent_cli/a38_review.py` is a protected path, and nothing in it changes.
 
 Per pull request the row holds `review1` and `review2`: the number of such comments, the result of the newest (`no_defect`, `defects`, `invalid`), the head it names and whether that is the current head (`on_head`).
+Amended by the ADR-1417 addendum of 2026-12-21: where the approval policy names the model of Review 2 for the base, the newest Review 2 comment gives `review2` its result only when it is of that model or invalid, and no older one stands in for it, as the guard chooses it (`pulls.store.counted_review`, ADR-1153 decision 3).
+The same holds for `merge_ready` below, and `hub.core_review` keeps every comment with its model.
 
 **Ready to merge** (the owner's rule, point 4 of the owner's list of 2026-12-14).
 The stored flag is `merge_ready`, and its count is `merge_ready`; there is no other meaning of "ready".
@@ -333,6 +339,7 @@ The documents of these rules are changed with this ADR (pull request #1137): `KO
 - **A personal access token of a machine user**: broader than the App's per-repository read permissions, bound to an account, not rotated by GitHub.
 - **Webhooks only, without reconciliation**: a lost delivery would stay wrong until the next change; the merge state is never delivered by a webhook.
 - **Storing only the deliveries' payloads**: the merge state, the CI rollup and the review results are in no payload.
+  Amended on 2026-12-22: only the merge state is in no payload; the CI rollup follows from the `check_run`, `check_suite` and `status` deliveries and the review results from the `issue_comment` deliveries, which [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes to use.
 - **The list as a database table edited by an admin**: the owner requires every core repository without a manual step; the document is the one place that declares them.
 
 ## Consequences

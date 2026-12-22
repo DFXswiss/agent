@@ -562,7 +562,7 @@ function AuditDetail({ org, row }: { readonly org: string; readonly row: AuditRo
 /** The columns of the audit's card table (module comment): the action as the row's title, its result as the ring with
  *  its word, the time, then the actor (with the agent marker), the target (with the task and the device), the workgroup
  *  and the details (with the referenced event), each left out on a phone. */
-function useAuditColumns(org: string, now: () => number): readonly Column<AuditItem>[] {
+function useAuditColumns(org: string, now: () => number, day: string): readonly Column<AuditItem>[] {
   const { t } = useI18n();
   return useMemo(
     (): readonly Column<AuditItem>[] => [
@@ -707,7 +707,10 @@ function useAuditColumns(org: string, now: () => number): readonly Column<AuditI
         cell: (item) => <AuditDetail org={org} row={item.row} />,
       },
     ],
-    [t, org, now],
+    // `day` is no input of a cell, but the time cells read the clock (`now()`): new columns once the local day changed
+    // render every row again (the table's rows are memoized), so a kept row gets the date in front like a new one
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `day` names the local day the time cells are shown for
+    [t, org, now, day],
   );
 }
 
@@ -791,7 +794,8 @@ function AuditRows(props: {
     [org, rows, names, titles, agents, actorOf],
   );
   const now = useCallback(() => app.tasks.now(), [app]);
-  const columns = useAuditColumns(org, now);
+  // the local day of the hub clock at this render (`useAuditColumns`)
+  const columns = useAuditColumns(org, now, new Date(app.tasks.now()).toDateString());
   const sorted = useTableSort(columns, items, { locale });
   const window = useRowWindow(sorted.rows);
   return (
@@ -806,6 +810,7 @@ function AuditRows(props: {
           sort={sorted.sort}
           onSort={sorted.onSort}
           rowAttributes={attributes}
+          listId={props.listId}
           testId="audit.rows"
         />
       )}

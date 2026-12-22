@@ -26,7 +26,7 @@
 // keyboard, with the head sticky at its top; that frame clips its own content, so a row menu at its end opens into the
 // frame's scrollable area there.
 import '../../core/i18n/lazy/calm';
-import { type ReactNode, useId } from 'react';
+import { memo, type ReactElement, type ReactNode, useId } from 'react';
 import type { ListId } from '../../core/lists/ids';
 import { useI18n } from '../i18n';
 import { Card } from './Card';
@@ -87,6 +87,10 @@ export interface ResponsiveTableProps<T> {
   readonly sort?: TableSort | undefined;
   readonly onSort?: (column: string) => void;
   readonly rowAttributes?: (row: T) => RowAttributes;
+  /** The content equality of two rows of one key (for example `sameValue` of `screens/members/lists.ts`): a row the
+   *  caller built anew with the same content does not render again (`BodyRow`); without it a row renders again
+   *  whenever it is a new object. */
+  readonly same?: (a: T, b: T) => boolean;
   /** From `md` the table takes the width of its cells and scrolls sideways inside its frame `<testId>.frame`. */
   readonly scroll?: boolean;
   /** From `md` the rows scroll inside the frame `<testId>.frame` once they are taller than 480 px, under a head that
@@ -261,6 +265,67 @@ function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean, rounded: b
   return `${base} ${PHONE_CELL} md:border-b md:border-gray-200 md:group-last:border-b-0 md:group-hover:bg-gray-50 ${kind}${wide}${corner}${fill}`;
 }
 
+interface BodyRowProps<T> {
+  readonly row: T;
+  readonly columns: readonly Column<T>[];
+  readonly rowAttributes: ((row: T) => RowAttributes) | undefined;
+  readonly kit: boolean;
+  readonly menu: boolean;
+  readonly rounded: boolean;
+  readonly testId: string;
+  readonly same: ((a: T, b: T) => boolean) | undefined;
+}
+
+/** A row renders again only when a prop changed: its row by `same` (identity without it), every other prop by
+ *  identity. */
+function sameRowProps<T>(before: BodyRowProps<T>, after: BodyRowProps<T>): boolean {
+  const { row: a, ...restBefore } = before;
+  const { row: b, ...restAfter } = after;
+  const rest = Object.keys(restBefore) as (keyof typeof restBefore)[];
+  return (
+    rest.every((key) => Object.is(restBefore[key], restAfter[key])) &&
+    (Object.is(a, b) || (after.same !== undefined && after.same(a, b)))
+  );
+}
+
+/** One row of the body. Memoized (ADR-086 section 1, `sameRowProps`): a window that moves by a page renders only the
+ *  rows that came into it, never again the ones it kept, as long as the caller keeps its columns and `rowAttributes`;
+ *  with `same`, a row the caller built anew with the same content (a further hub page read) does not render again
+ *  either. */
+const BodyRow = memo(function BodyRow<T>(props: BodyRowProps<T>) {
+  const { row, columns, kit, menu, rounded, testId } = props;
+  const { className = '', ...data } = props.rowAttributes?.(row) ?? {};
+  return (
+    <tr
+      role="row"
+      className={
+        kit
+          ? `group relative flex min-w-0 flex-wrap items-center gap-2 border-b border-gray-200 px-4 py-2 last:border-b-0 max-md:hover:bg-gray-50 md:table-row md:border-0 md:p-0${
+              rounded ? ` ${INNER.lastRow}` : ''
+            } ${className}`
+          : `flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white px-4 py-2 md:table-row md:rounded-none md:border-0 md:p-0 ${className}`
+      }
+      data-calm-item=""
+      data-testid={`${testId}.row`}
+      {...data}
+    >
+      {columns.map((column) => (
+        <td
+          key={column.id}
+          role="cell"
+          className={cellClass(column, kit, menu, rounded)}
+          data-testid={`${testId}.cell`}
+          data-column={column.id}
+          data-label={column.header}
+          {...(column.kind !== undefined && { 'data-kind': column.kind })}
+        >
+          {column.kind === 'menu' ? <span className="relative z-[1]">{column.cell(row)}</span> : column.cell(row)}
+        </td>
+      ))}
+    </tr>
+  );
+}, sameRowProps) as <T>(props: BodyRowProps<T>) => ReactElement;
+
 export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
   const { label, columns, rows, getKey, limit = OVERVIEW_LIMIT, sort, onSort, scroll = false } = props;
   const { testId = 'calm.table', footer, card = false, capped = false } = props;
@@ -339,43 +404,19 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
             </td>
           </tr>
         )}
-        {shown.map((row) => {
-          const { className = '', ...data } = props.rowAttributes?.(row) ?? {};
-          return (
-            <tr
-              key={getKey(row)}
-              role="row"
-              className={
-                kit
-                  ? `group relative flex min-w-0 flex-wrap items-center gap-2 border-b border-gray-200 px-4 py-2 last:border-b-0 max-md:hover:bg-gray-50 md:table-row md:border-0 md:p-0${
-                      rounded ? ` ${INNER.lastRow}` : ''
-                    } ${className}`
-                  : `flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white px-4 py-2 md:table-row md:rounded-none md:border-0 md:p-0 ${className}`
-              }
-              data-calm-item=""
-              data-testid={`${testId}.row`}
-              {...data}
-            >
-              {columns.map((column) => (
-                <td
-                  key={column.id}
-                  role="cell"
-                  className={cellClass(column, kit, menu, rounded)}
-                  data-testid={`${testId}.cell`}
-                  data-column={column.id}
-                  data-label={column.header}
-                  {...(column.kind !== undefined && { 'data-kind': column.kind })}
-                >
-                  {column.kind === 'menu' ? (
-                    <span className="relative z-[1]">{column.cell(row)}</span>
-                  ) : (
-                    column.cell(row)
-                  )}
-                </td>
-              ))}
-            </tr>
-          );
-        })}
+        {shown.map((row) => (
+          <BodyRow
+            key={getKey(row)}
+            row={row}
+            columns={columns}
+            rowAttributes={props.rowAttributes}
+            kit={kit}
+            menu={menu}
+            rounded={rounded}
+            testId={testId}
+            same={props.same}
+          />
+        ))}
       </tbody>
       {footer !== undefined && <Footer footer={footer} columns={columns} testId={testId} />}
     </table>

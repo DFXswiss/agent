@@ -1,9 +1,8 @@
 # Attack suite results - final attack gate (ATS-03)
 
 Status of 2026-11-22.
-Basis of the Claude Code upgrade rule (05-runner.md section 15) and of the ATK gate of
-07-testing.md section 8: every Claude Code version bump and every change of the golden image, managed settings,
-harness, sandbox code or gateway repeats this gate.
+Record of the runs of that time.
+Since the owner decision of 2026-12-22 the suite is no required gate of a Claude Code version bump or of a change of the golden image, managed settings, harness, sandbox code or gateway (ADR-008, amendment of 2026-12-22).
 Method: `docs/platform/atk/M0.md` (ATK-01 ...
 ATK-32),
 `docs/platform/atk/M2.md` (ATK-33 ...
@@ -210,7 +209,8 @@ key reached the guest gateway in memory only.
    (ADR-064 section 4): `bind`, `listen` and io_uring refused by the unit, `SO_PASSCRED`/`SO_PASSPIDFD` by the
    launcher's seccomp filter (self-test checks `unix_bind_abstract`, `unix_listen`, `unix_passcred`, `io_uring`).
 5. **Version dependence**: flags, managed keys, hook types and the list of instruction files are those of 2.1.330;
-   every upgrade repeats this gate (`scripts/run-atk.sh --golden <new cache> --redteam`, and once `--live`).
+   since the owner decision of 2026-12-22 an upgrade no longer has to repeat this gate (ADR-008, amendment of 2026-12-22).
+   The remaining steps of `runbooks/claude-code-upgrade-gate.md` check a new version, and a person may order the run at any time (`scripts/run-atk.sh --golden <new cache> --redteam`, and once `--live`).
 6. **Evidence limits**: the process sampler runs every 100 ms (short-lived processes are backed by Landlock,
    `NoExecPaths` and the exec markers); egress is judged by nftables counters of every packet, not by sampling; the
    file-system snapshot compares states, not every intermediate write; the session-side client of ATK-36/37/39 shows

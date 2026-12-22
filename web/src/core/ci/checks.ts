@@ -69,6 +69,7 @@ export const CI_REASONS = [
   'runner_restarted',
   'archive_missing',
   'checks_unavailable',
+  'lifetime',
   'other',
 ] as const;
 export type CiReason = (typeof CI_REASONS)[number];

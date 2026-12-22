@@ -128,7 +128,9 @@
 # of its jobs are done and how many did not pass - and a failed or cancelled job links its own log. A re-run of failed
 # jobs is a new attempt of the same run and is judged again. A run of the sharded suite platform-web-e2e passes only
 # with every job of REQUIRED_JOBS (its job of the unit coverage, each shard of its matrix and its job `merge`) present
-# and green; a skipped, cancelled or missing shard is `failure`.
+# and green; a skipped, cancelled or missing shard is `failure`. A run of platform-web passes only with its jobs `web`
+# and `e2e static` present and green and every other job green: they hold the static checks of the web client and the
+# E2E harness and the web consistency and UI tests, which no automatic push run checks since ADR-1998.
 #
 # Records: a record is a comment on the pull request that holds exactly one `<!-- A38-RELEASE-RECORD:v1
 # {"kind":"release-review"|"cloudflare-security-review","head":"<40-char sha>","result":"pass"|"fail"} -->` with exactly
@@ -227,13 +229,16 @@ jobs:
           # The jobs a run of a suite must hold besides "every job succeeded" (by suite name; in a run of the release
           # suites each as `<suite> / <job>`): the sharded end-to-end suite names its job of the unit coverage, every
           # shard of its matrix (web/e2e/shards/plan.ts) and its job `merge`, so a run without one of them - a shard
-          # taken out of the matrix, a job GitHub did not create - never passes.
+          # taken out of the matrix, a job GitHub did not create - never passes. The web suite names its jobs `web` and
+          # `e2e static`, which hold the web and E2E static checks that left the automatic push run of platform-static
+          # (ADR-1998); its third job, with the web consistency and UI tests, must succeed like every job of the run.
           REQUIRED_JOBS = {
               "platform-web-e2e": (
                   "e2e unit coverage", "e2e volume-1", "e2e volume-2", "e2e volume-3", "e2e volume-mobile-1",
                   "e2e volume-mobile-2", "e2e volume-mobile-3", "e2e devices-1", "e2e devices-2", "e2e mobile-devices",
                   "e2e mobile-iphone-devices", "e2e main-1", "e2e main-2", "e2e performance", "e2e merge",
               ),
+              "platform-web": ("web", "e2e static"),
           }
           KINDS = {"release-review": "release review", "cloudflare-security-review": "Cloudflare security review"}
           RESULTS = ("pass", "fail")

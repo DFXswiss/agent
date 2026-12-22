@@ -2315,7 +2315,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub merged nur einen Pull Request, dessen Stand in einer Klasse ohne Wirkung in Produktion liegt; jeden anderen merged eine Person ([ADR-1276](adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)).
 - **Nachtrag (Entscheid des Owners vom 2026-12-21):** Die Regel, dass eine Person einen fertigen Draft aus dem Draft nimmt und dass ein Agent oder eine Session den Merge nie selbst anstösst, ist vollständig aufgehoben ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)).
   Ein berechtigter Agent (Session, lokal verbundener Agent, gehosteter Orchestrator) nimmt einen fertigen Pull Request aus dem Draft und bittet den Hub um den Merge, für seine Person und mit deren Merge-Freigabe; der Executor des Hubs merged genau den festgehaltenen Head, sobald alle Bedingungen gelten.
-  Ein Pull Request ausserhalb der Klassen braucht dafür keinen Klick und keine Zustimmung einer Person, nur weil ein Agent fragt; Freigaben, Merge-Manager, Freeze, Draft-Hold, Opt-out und Releases bleiben bei der Person.
+  Ein Pull Request ausserhalb der Klassen braucht dafür keinen Klick und keine Zustimmung einer Person, nur weil ein Agent fragt; Freeze, Draft-Hold, Opt-out und Releases bleiben bei der Person.
+  Für Freigaben und Merge-Manager gilt der Nachtrag vom 2026-12-22.
+- **Nachtrag (Entscheid des Owners vom 2026-12-22):** „diese merge verweigerung darf nicht nochmals passieren, fix das!“, dann zur Regel, dass nur eine Person Merge-Freigaben setzt: „diese regel jetzt entfernen, programmiere selbst!“
+  Ein lokal verbundener Agent oder der gehostete Orchestrator setzt und widerruft auf das Wort seiner Person und mit deren Rechten eine Merge-Freigabe in eine Basis, die keine Release-Basis ist, und ernennt und beendet den dafür nötigen Merge-Manager ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), „Amendment (2026-12-22)“).
+  Freigaben in `staging` oder `main`, der Freeze und der Release-Weg bleiben bei der Person; ein Agent als Plattform-Session bleibt abgewiesen (`mode_needs_instruction`).
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -2341,6 +2345,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (D4: ein eigenes Merge-Konto der Organisation).
 - **Umsetzung:** beauftragt (2026-12-11) – [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §10: der Hub
   entscheidet, das beobachtende Gerät liest die Fakten und führt den Merge aus ([E-76](#e-76)).
+  Stand 2026-12-21 (WP-29a, RG-04, [ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): der
+  Hub liest die Fakten selbst (ADR-1316 P5), und nur sein Merge-Executor merged
+  ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md)); kein Gerät führt einen Merge aus.
 
 <a id="e-61"></a>
 
@@ -4047,6 +4054,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Schreibrechte für Checks, Status und Actions (P10, P11a) bleiben offen.
 - **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, Entscheide D-2 bis D-7 des Orchestrators vom 2026-12-15 im Auftrag des Auftraggebers, D-1 vom Auftraggeber am 2026-12-18 für den Merge entschieden); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md);
   die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
+  Am 2026-12-21 hat der Auftraggeber D-1 vom Merge auf die Schreibvorgänge des Pull-Request-Prozesses erweitert (Review-Kommentare, Label `ci`, Abschlusskommentar, Ready; [ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) Abschnitt 6).
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-88 Koordination auf den Runner-Geräten“).
 
 <a id="e-89"></a>
@@ -4077,7 +4085,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   4. **Sichtbar.**
      Die Gerätelisten zeigen `below_minimum_version` mit der laufenden und der erwarteten Version.
   5. **Runner zuerst.**
-     Ein Release, das die Runner-Version erhöht, bringt zuerst seine Runner und danach seinen Hub aus; ein älterer Hub ignoriert die gemeldete Version.
+     Ein Release, das die Mindestversion erhöht, bringt zuerst seine Runner und danach seinen Hub aus; ein älterer Hub ignoriert die gemeldete Version.
+     Ein Release, das nur die Runner-Version erhöht, folgt der üblichen Reihenfolge: sein Hub nimmt die älteren Runner an ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
      Die Regel gilt für jedes Gerät, auch für eines, das einer Organisation gehört: Es aktualisiert sich selbst aus dem veröffentlichten Paket, oder sein Eigentümer installiert es, und bis dahin bekommt es keine neuen Aufträge.
 - **Wortlaut:** „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
 - **Bezug:** Anlass: Am 2026-12-15 lief ein Hub-Release den Runnern voraus, und jeder Kommentar und jede Work-VM der Sessions auf Geräten mit älterem Runner scheiterte.
@@ -4226,6 +4235,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Bestätigt [E-62](#e-62), [E-76](#e-76) und [E-78](#e-78): Ein Gerät liest GitHub für die Plattform nie.
   Hub-Aufrufe, die innerhalb der Anfrage bei GitHub nachlesen, sind zugleich Lücken von [E-87](#e-87) ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5), keine Ausnahmen.
 - **Umsetzung:** offen – ein ADR mit der vollständigen Bestandsaufnahme aller lesenden Stellen und der Aufteilung in Pull Requests ist noch nicht vergeben; die bekannten Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-93 Nur die zentrale Synchronisierung liest GitHub“).
+  Ergänzt am 2026-12-22: Die Bestandsaufnahme jeder Anfrage an GitHub mit dem Entscheid je Lesung und der Aufteilung in Pakete liegt als Vorschlag vor: [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) und [github-request-inventory.md](github-request-inventory.md).
 
 <a id="e-94"></a>
 
@@ -4267,6 +4277,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub nimmt jede Meldung jedes Ereignisses an, die ein aktiver Hook signiert hat, und speichert sie vollständig und im Klartext mit ihren Kopfzeilen in `hub.github_delivery_raw`.
   Die Leser von heute bekommen sie erst nach dem Speichern, außerhalb der Anfrage.
   Die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-94 Jede Webhook-Meldung annehmen und speichern“).
+  Ergänzt am 2026-12-22: Das Nutzen der gespeicherten Meldungen (Schritt 2) hat seinen Entscheid als Vorschlag in [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md).
 
 <a id="e-95"></a>
 
@@ -4585,6 +4596,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P1 ist mit Pull Request #1317 erledigt, P2 mit Pull Request #1318.
     Die Entscheide D-2 bis D-7 hat der Orchestrator am 2026-12-15 (22:15 MEZ, jeweils die empfohlene Option) getroffen, im Auftrag des Auftraggebers vom 2026-12-15 (alle offenen Pull Requests fertigstellen, allein entscheiden); der Auftraggeber kann jeden davon rückgängig machen, ADR-1316 Abschnitt 9.
     D-1 hat der Auftraggeber am 2026-12-18 für den Merge entschieden und am 2026-12-19 festgelegt (P6: die eine bestehende App von DFX Agent über den gemeinsamen Credential-Provider des Hubs, keine eigene Merge-App, ADR-1660); P10 und P11a warten weiter auf ihn, und für sie entsteht kein Code, keine App und kein Schlüssel.
+    Am 2026-12-21 hat der Auftraggeber D-1 auf die Schreibvorgänge des Pull-Request-Prozesses im Arbeitsmodus `coordinator` erweitert: Review-Kommentare, Label `ci`, Abschlusskommentar und Ready ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) Abschnitt 6).
     Die folgende Empfehlung zu D-1 vom 2026-12-15 ist durch den Entscheid des Auftraggebers vom 2026-12-19 abgelöst (die eine App von DFX Agent, keine zweite App).
     Empfehlung zu D-1: Eine zweite GitHub App, die nur der Hub hält, mit genau den nötigen Schreibrechten (Inhalte und Pull Requests für Merge und Bereit-Markieren, Actions für den Start des Gates, Checks und Commit-Status); ihr Schlüssel läge wie der der lesenden App in der Dienstumgebung des Hubs, Anlegen und Installieren wäre ein Schritt des Betreibers.
     D-2: Die Koordination des Hubs umfasst jedes Repository, in dem die Apps des Hubs installiert sind; der Hub hält Repository und Nummer jedes verknüpften Pull Requests im Klartext, wie ADR-1137 für die Core-Repositories.
@@ -4610,6 +4622,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), der `test.run`, die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Ein CI-Check läuft auf dem Gerät seines Controllers, die Zugangsdaten eines Builds kommen aus dem Secrets-Socket eines Geräts, ein Checkpoint über der Grössengrenze des Hubs bleibt auf seinem Gerät, und kein Test vergleicht einen Lauf auf einem Gerät mit einem auf zwei Geräten.
+    Nachtrag (Pull Request #1988, Lücke V5 (d), Abweichung, die der Owner entscheidet): Ein Review-Subagent mit eigenem Programm ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md)) kommt nie auf das Gerät des Elternteils, weil dessen Runner ein behaltenes Kind aus der Antwort der Registrierung startet, die kein Programm nennt.
+    Offen, bis die Antwort das Programm unter einem Runner-Feature nennt und der Runner das Kind damit startet.
     Beobachtet am 2026-12-19 (Pull Request #4234 eines DFX-Repositorys): zwei VMs mit je 50 GiB füllten die Quote von 100 GiB des Geräts der Session, frische Test-VMs mit 1 und 2 Kernen passten dort nicht, zwei Starts endeten vor dem Start mit einer Zeitüberschreitung, und eine unabhängige Platzierung gab es nicht.
     Ob ein bestimmtes anderes Gerät in diesem Moment für die Aufgabe geeignet war und Platz hatte, belegen die Aufzeichnungen nicht; andere Runner führten andere Tests von DFX aus.
     `AGENTS.md` nennt die Regel noch nicht.
@@ -4630,13 +4644,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Offen (W3): Was GitHub nicht zustellen konnte, holt nichts nach.
     Offen (W4): Die Bytes je Tag und der Platz auf der Platte sind nicht gemessen und lösen keinen Alarm aus.
   - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W2 bis W4 und die Grenze von Abschnitt 4.6
-  - Gebauter Stand heute (`develop` 151a3df): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
-    Der Hub nimmt elf Ereignisse an (`agent_hub.webhooks.deliveries.EVENTS`) und beantwortet jedes andere mit `ignored`, ohne es zu speichern.
-    Ein Ereignisname mit Ziffer (etwa `projects_v2`) wird schon an den Kopfzeilen abgelehnt (`400`, Grund `headers`, `routes._EVENT_RE`).
-    Von einer angenommenen Meldung speichert er Ereignis, Aktion, Meldungs- und Hook-ID, `sent_at` und `received_at` und vier Felder versiegelt (`head_sha`, `number`, `repo`, `state`); den Inhalt verwirft er.
-    Eine Meldung über 1 MiB lehnt er ab, und eine Meldung für einen GitHub-Besitzer ohne eigenen Hook ebenso (Grund `owner`).
-    Was GitHub nicht zustellen konnte, holt nichts nach.
-  - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W1 bis W4
 - Regel / Stelle: [E-95](#e-95) Jedes Abo nur beim zentralen Ausführer
   - Gebauter Stand heute (`develop` b426e32): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Die Wahl des messenden Geräts nimmt für eine Organisation jedes Gerät, das ihren Schlüssel hält, und für eine Person ohne geeigneten zentralen Ausführer die Wahl von vorher (`agent_hub.usage.polling`).

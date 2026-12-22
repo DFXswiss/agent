@@ -532,6 +532,7 @@
 - inputs: The workgroup's merge criteria and `separate_duties` (a setting the device reads from its events), the device's own operation rows with their parameters and results, the profile name the device stamped into each verdict.
 - hub knows today: The operation rows without parameters and results (the module says "the hub cannot read" them); not the outcome of the criteria.
   `github.list_reviews` reads the same local rows.
+  Since the ADR-1417 addendum of 2026-12-21 it also lists the verdicts of the session's own task from every device, from the hub's registration of the task's operations and their signed results (`results.task_verdicts`); the merge criteria still read only the local rows.
 - two devices differ: A verdict given by a review session on another device does not count; a session that committed on another device is not seen as a committer, so separation of duties can be bypassed by where sessions run; a merge is refused on one device and allowed on another.
 - verdict: moves
 - why: One party must see all verdicts and commits of a pull request.

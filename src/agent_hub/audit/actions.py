@@ -391,6 +391,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.notices",  # ADR-1316 P4
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_repos",
+        "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",
         "attachment.stored",
@@ -441,6 +442,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.audit",
         "read.org.audit.verify",
         "read.org.billing",
+        "read.org.access",
         "read.org.market_prices",
         "read.org.usage.hours",
         "read.org.costs",

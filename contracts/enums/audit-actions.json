@@ -922,6 +922,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.access",
+      "group": "read"
+    },
+    {
       "action": "read.org.market_prices",
       "group": "read"
     },
@@ -1099,6 +1103,10 @@
     },
     {
       "action": "read.device.core_repos",
+      "group": "read"
+    },
+    {
+      "action": "read.device.core_pull",
       "group": "read"
     },
     {

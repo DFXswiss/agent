@@ -402,6 +402,27 @@ def _row(table: str) -> dict[str, Any]:
             "entry": "{}",
             "received_at": NOW,
         },
+        # a snapshot of the open pull requests and its counts per person (#1831, migration
+        # 20261219191842_core_pull_open_history)
+        "core_pull_open_snapshot": {
+            "id": new(),
+            "org_id": new(),
+            "slot": NOW,
+            "at": NOW,
+            "repos": ["o/r"],
+            "total": 1,
+            "uncounted": 0,
+            "complete": True,
+            "unattributed": 0,
+        },
+        "core_pull_open_person": {
+            "snapshot_id": None,  # the snapshot it counts (`_insert`, foreign key)
+            "org_id": new(),
+            "slot": NOW,
+            "person_id": new(),
+            "wg_id": new(),
+            "open": 1,
+        },
         # one verified release approval (ADR-1821, migration 20261219170459_release_approvals)
         "release_approval": {
             "id": new(),
@@ -486,6 +507,16 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
         row["repo_id"] = _core_repo(connection)
     if table == "release_approval":
         row["release_id"] = _release_request(connection)
+    if table == "core_pull_open_person":
+        snapshot = _row("core_pull_open_snapshot")
+        connection.execute(
+            sql.SQL("INSERT INTO hub.core_pull_open_snapshot ({}) VALUES ({})").format(
+                sql.SQL(", ").join(sql.Identifier(column) for column in snapshot),
+                sql.SQL(", ").join(sql.Placeholder() for _ in snapshot),
+            ),
+            list(snapshot.values()),
+        )
+        row["snapshot_id"] = snapshot["id"]
     connection.execute(
         sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
             sql.Identifier("hub", table),
@@ -496,13 +527,19 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
     )
 
 
+TRUNCATED_WITH = {"core_pull_open_snapshot": "core_pull_open_person"}
+"""An append-only table another one references: PostgreSQL refuses its TRUNCATE for the foreign key before any trigger
+runs, so the TRUNCATE names the referencing table too, after it - the table's own truncate guard fires first."""
+
+
 def _changes(table: str) -> list[sql.Composed]:
     first = next(iter(_row(table)))
     name = sql.Identifier("hub", table)
+    truncated = [name, *(sql.Identifier("hub", other) for other in [TRUNCATED_WITH.get(table)] if other)]
     return [
         sql.SQL("UPDATE {} SET {} = {}").format(name, sql.Identifier(first), sql.Identifier(first)),
         sql.SQL("DELETE FROM {}").format(name),
-        sql.SQL("TRUNCATE {}").format(name),
+        sql.SQL("TRUNCATE {}").format(sql.SQL(", ").join(truncated)),
     ]
 
 
@@ -578,6 +615,9 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # and the combination of a task that never changes, before every update (ADR-1027, migration
     # 20261212110500_agent_combinations)
     expected.append(("task_combination", "task_combination_fixed", "O", 1 | 2 | 16, "task_combination_fixed"))
+    # and the combination of a review child that never changes, before every update (ADR-1882, migration
+    # 20261221084416_session_combination)
+    expected.append(("session_combination", "session_combination_fixed", "O", 1 | 2 | 16, "session_combination_fixed"))
     # and the subject of the one hold of a send before its insert, also for an insert of the previous hub code (ADR-904
     # stages S2a and S2b, migration 20261212090949_hold_subjects)
     expected.append(("vault_send", "vault_send_subject", "O", 1 | 2 | 4, "vault_send_subject"))
