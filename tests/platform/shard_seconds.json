@@ -1770,6 +1770,7 @@
   "runner/vm/test_golden.py": 68.2,
   "runner/vm/test_golden_switch.py": 71.4,
   "runner/vm/test_golden_switch_busy.py": 7.4,
+  "runner/vm/test_golden_switch_capacity.py": 2.4,
   "runner/vm/test_golden_switch_store.py": 3.3,
   "runner/vm/test_guest_stand.py": 6.7,
   "runner/vm/test_hostload.py": 0.0,

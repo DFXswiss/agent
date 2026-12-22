@@ -1255,6 +1255,7 @@ covers that.
   - Kind: schedule, choose, admit, policy-check
   - Where: `src/agent_runner/vm/golden_switch.py` `judge` (188), `GoldenSwitch.run_pass` (249), `GoldenSwitch._switch` (337), `_pause` (425), `_release` (431), `_replace` (474); `src/agent_runner/vm/lifecycle.py` `replacement` (1143); `src/agent_runner/prompts/deliver.py` `Deliverer.pause`
   - Decides: which outdated VM moves when; that idle main sessions are paused for it (the hosted orchestrator's main session only when the hub marks it `orchestrator_kept` and its state is kept here, 2026-12-10), that resting subagents are ended, that a stopped VM is started for fresh checkpoints, and the order (requested VMs first, then by ID).
+    Since the ADR-093 addendum of 2026-12-22 also that a VM without paused sessions gets no successor and that the successor is left stopped.
   - Package: WP-02
 - ID: VM-33
   - Risk: high
@@ -3770,6 +3771,7 @@ covers that.
   - Kind: fallback, schedule, local-state
   - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._lost` (1503), `rebuild_pass` (1543), `_restart_failed` (1252)
   - Decides: that a fresh VM is made for the workgroup when its instance vanished, unless another VM exists; the list of VMs to rebuild is in memory.
+    Since the ADR-093 addendum of 2026-12-22 no VM is made either when no session of the lost VM waits to continue (`vm.rebuild_unneeded`).
   - Package: WP-01
 - ID: VM-31
   - Risk: low
