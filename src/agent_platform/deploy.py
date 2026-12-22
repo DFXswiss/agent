@@ -932,11 +932,12 @@ def deploy_pending(account: Account, wg: str | None = None, now: datetime | None
     because a newer proposal or a deployed status may lie past the cut. A release request (`dfx-agent-release-v1`) is
     left out: its approvals are counted by the hub (ADR-1821, `release request`), never here; an ordinary request of the
     release target is listed like any other. A workgroup whose list of targets was cut is named in `targets_cut`: a
-    request of a target past the cut is not listed."""
+    request of a target past the cut is not listed. A target that is not retired but whose record does not open is
+    named in `unreadable` and lists no request: its mapping and reader key are unknown here."""
     moment = now or _now()
     requests: list[dict[str, Any]] = []
     cut: list[str] = []
-    places, targets_cut, _unreadable = _places(account, wg)
+    places, targets_cut, unreadable = _places(account, wg)
     for place in places:
         box, was_cut = _mailbox(account, place)
         if was_cut:
@@ -946,7 +947,7 @@ def deploy_pending(account: Account, wg: str | None = None, now: datetime | None
             _request_view(place, state) for state in approval.open_requests(box, moment) if not state.request.release
         )
     requests.sort(key=lambda item: (item["not_after"], item["request_id"]))
-    return {"requests": requests, "cut": cut, "targets_cut": targets_cut}
+    return {"requests": requests, "cut": cut, "targets_cut": targets_cut, "unreadable": unreadable}
 
 
 def _refused(error: approval.Refused) -> PlatformError:

@@ -151,7 +151,7 @@ def sign(tool: Tool, request_id: str, key: Path, answer: str = "yes\n") -> tuple
 def pending(tool: Tool) -> list[Json]:
     code, answer = tool.run("deploy", "pending")
     assert code == 0, answer
-    assert (answer["cut"], answer["targets_cut"]) == ([], [])
+    assert (answer["cut"], answer["targets_cut"], answer["unreadable"]) == ([], [], [])
     return list(answer["requests"])
 
 
@@ -568,7 +568,13 @@ def test_a_target_whose_record_does_not_open_stops_signing(
     device = Device(tool, hub, account, label="Seen")
     hidden = Device(tool, hub, account, label="Hidden")
     rid = device.propose(request_text())
+    unseen = hidden.propose(request_text())
     _break_record(hub, hidden)
+    code, answer = tool.run("deploy", "pending")
+    assert code == 0, answer
+    assert answer["unreadable"] == [hidden.id]
+    assert [item["request_id"] for item in answer["requests"]] == [rid]
+    assert unseen != rid
 
     def no_keygen(key_file: str) -> tuple[str, str]:
         raise AssertionError("ssh-keygen ran although a target's record does not open")
