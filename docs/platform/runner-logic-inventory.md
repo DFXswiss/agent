@@ -80,9 +80,10 @@ added what the first reading missed (the `additions-*` files):
 | low | 92 | 23 | 87 | 202 |
 | total | 432 | 57 | 104 | 593 |
 
-593 items in 958 modules; 460 modules decide nothing (their line in the module table names why).
+593 items in 959 modules; 461 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 They were counted again on 2026-12-22, when VM-58 (the device-wide bound of the runner's running processes in `spawner.py`, a line that had said "none - process start mechanics") was added: 958 module lines, one for each module of the device, of which 460 name no item.
+They were counted again on 2026-12-22 after the module line of `src/agent_runner/github/attribution.py` (#1767, it names no item) came in: 959 module lines, of which 461 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
