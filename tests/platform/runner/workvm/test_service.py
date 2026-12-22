@@ -318,6 +318,42 @@ def test_retired_slots_are_the_ones_the_anchor_file_blocks_entirely(tmp_path: Pa
     assert service._account_of(2**31 - 7) is None
 
 
+def test_the_account_of_a_retired_uid_is_asked_in_a_bounded_subprocess() -> None:
+    """2026-12-22: the runner's own `pwd.getpwuid` hung with a stalled directory service, without a time limit. The
+    name is asked with `id -un <uid>` in a subprocess of 10 s; no answer in time (`run_command` answers 1) is
+    unknown."""
+    asked: list[tuple[list[str], float]] = []
+
+    def run(answer: tuple[int, str]) -> Any:
+        def call(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            asked.append((list(argv), timeout))
+            return subprocess.CompletedProcess(list(argv), answer[0], answer[1], "")
+
+        return call
+
+    assert service._account_of(640, run((0, "agentwvm02\n"))) == "agentwvm02"
+    assert service._account_of(640, run((1, ""))) is None  # timed out or unknown
+    assert service._account_of(640, run((0, "\n"))) is None
+    assert asked[0] == (["/usr/bin/id", "-un", "640"], 10.0)
+
+
+def test_the_installed_slots_come_from_the_wrapper_without_a_lookup(tmp_path: Path) -> None:
+    """2026-12-22: every `id -u <account>` of the daemon's start ran into its 10 s limit while the directory service
+    of a production runner device hung (red before: each slot was asked). The UID table the install writes into the
+    wrapper names the installed accounts; only beside an older wrapper are they asked."""
+    slots = accounts.slot_accounts("agent", 4, 47200)
+    text = accounts.wrapper_script({"agentwvm00": 601, "agentwvm01": 602, "agentwvm03": 604})
+    assert accounts.wrapper_accounts(text) == {"agentwvm00": 601, "agentwvm01": 602, "agentwvm03": 604}
+    assert service.installed_slots(slots, lambda: text) == slots[:2]  # from the first one on, as before
+    older = 'user=$(/usr/bin/id -un)\ncase "$user" in\n  agentwvm00|agentwvm01) ;;\n'
+    assert accounts.wrapper_accounts(older) is None
+    assert service.installed_slots(slots, lambda: older) == slots  # asked one by one (`installed`, faked here)
+    wrapper = tmp_path / "wrapper"
+    assert service._wrapper_text(str(wrapper)) == ""
+    wrapper.write_text(text, encoding="utf-8")
+    assert service._wrapper_text(str(wrapper)) == text
+
+
 def test_a_filter_problem_never_gets_the_grace_of_a_missing_watcher() -> None:
     answers = {**healthy(), (*SUDO, "/sbin/pfctl", "-a", "com.apple/000.agent.workvm", "-sr"): (0, "pass all\n")}
     for state in (None, "ok utun4"):

@@ -323,6 +323,17 @@ exec /usr/bin/env -i HOME="$home" LIMA_HOME="$home/lima" PATH='{bindir}:/usr/bin
 """
 
 
+_WRAPPER_CASE = re.compile(r"^  ([0-9]+)\) user=([a-z_][a-z0-9_-]{0,31}) ;;$", re.MULTILINE)
+"""One account line of the UID table of `wrapper_script`."""
+
+
+def wrapper_accounts(text: str) -> dict[str, int] | None:
+    """The slot accounts and their UIDs the UID table of a wrapper of `wrapper_script` names, read from its text with no
+    directory lookup; None for a text without one (a wrapper of an older installation with `id -un`, no wrapper)."""
+    found = {name: int(uid) for uid, name in _WRAPPER_CASE.findall(text)}
+    return found or None
+
+
 _SUDOERS_ARGUMENT = re.compile(r"^[A-Za-z0-9/_.-]+$")
 
 

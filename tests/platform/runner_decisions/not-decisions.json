@@ -380,6 +380,7 @@
     "agent_runner.store.cluster": {
       "DURABLE_POLL_S": "transport",
       "DURABLE_WAIT_S": "transport",
+      "STATUS_TIMEOUT": "transport",
       "admits_without_password": "crypto"
     },
     "agent_runner.store.migrate": {
@@ -524,6 +525,7 @@
       "CRYPT_TIMEOUT": "physics",
       "GUEST_MARGIN": "transport",
       "QUEUE_POLL": "transport",
+      "READY_POLL_S": "transport",
       "SYNC_TIMEOUT": "transport",
       "WAIT_LOG_S": "format",
       "_budget": "transport"

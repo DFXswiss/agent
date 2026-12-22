@@ -121,7 +121,9 @@ def test_device_boot_time_in_the_future_is_zero_uptime(fake_run: FakeRun) -> Non
 def test_lima_home() -> None:
     assert device.lima_home({"LIMA_HOME": "/x"}) == "/x"
     assert device.lima_home({"HOME": "/home/runner"}) == "/home/runner/.lima"
-    assert device.lima_home({}) == os.path.join(os.path.expanduser("~"), ".lima")
+    # without HOME no lookup of the account database in the runner's process (2026-12-22; red before: `~` was looked up)
+    assert device.lima_home({}) == device.NO_HOME == "/var/empty/.lima"
+    assert device.lima_home({"HOME": ""}) == device.NO_HOME
 
 
 # -- VM host side -------------------------------------------------------------------------------------------------

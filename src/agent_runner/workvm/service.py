@@ -38,7 +38,6 @@ import asyncio
 import functools
 import math
 import os
-import pwd
 import shutil
 import subprocess
 import threading
@@ -593,14 +592,29 @@ def installed(slots: Sequence[tuple[int, str, int]]) -> bool:
     return run_command(["/usr/bin/id", "-u", slots[0][1]], 10.0).returncode == 0
 
 
-def installed_slots(slots: Sequence[tuple[int, str, int]]) -> list[tuple[int, str, int]]:
+def _wrapper_text(path: str = accounts.WRAPPER_PATH) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return ""
+
+
+def installed_slots(
+    slots: Sequence[tuple[int, str, int]], wrapper_text: Callable[[], str] = _wrapper_text
+) -> list[tuple[int, str, int]]:
     """The slots whose account exists, from the first one on (HOT-45). The RAM decides how many there could be
     (`accounts.slot_count`), but only `agent-runner workvm install` (root) creates the accounts: a device installed with
     fewer (an older install, less RAM or a larger reserve then) offers those it has instead of failing its boundary
-    check for an account that does not exist, and logs `slots_short` (run `workvm install` again to add the others)."""
+    check for an account that does not exist, and logs `slots_short` (run `workvm install` again to add the others).
+
+    The accounts come from the UID table `workvm install` writes into the slot wrapper (`accounts.wrapper_accounts`),
+    a file read with no directory lookup: on 2026-12-22 a production runner device's directory service answered no
+    lookup for 13 hours, and each `id -u <account>` of the daemon's start ran into its 10 s limit. Only beside a wrapper
+    of an older installation (no table) is each account asked with `id -u`, a subprocess bounded to 10 s."""
+    named = accounts.wrapper_accounts(wrapper_text())
     found: list[tuple[int, str, int]] = []
     for slot in slots:
-        if not installed([slot]):
+        if not (slot[1] in named if named is not None else installed([slot])):
             break
         found.append(slot)
     return found
@@ -613,11 +627,12 @@ def _anchor_text(path: str = firewall.ANCHOR_PATH) -> str:
         return ""
 
 
-def _account_of(uid: int) -> str | None:
-    try:
-        return pwd.getpwuid(uid).pw_name
-    except KeyError:
-        return None
+def _account_of(uid: int, run: Any = run_command) -> str | None:
+    """The name of the account `uid`, asked with `id -un <uid>` in a subprocess bounded to 10 s, never in the runner's
+    own process (a lookup there has no time limit, 2026-12-22); None when it is unknown or no answer came in time."""
+    done = run(["/usr/bin/id", "-un", str(uid)], 10.0)
+    name = done.stdout.strip()
+    return name if done.returncode == 0 and name else None
 
 
 def retired_slots(
