@@ -42,11 +42,12 @@ def test_the_catalogue_names_the_size_table_of_each_class() -> None:
         "overcommit": True,
         "chips": ["M5"],
         "sizes": [
-            {"cpus": 1, "memory_mib": 2048, "disk_gib": 25},
-            {"cpus": 2, "memory_mib": 4096, "disk_gib": 25},
-            {"cpus": 4, "memory_mib": 8192, "disk_gib": 50},
-            {"cpus": 8, "memory_mib": 16384, "disk_gib": 100},
-            {"cpus": 16, "memory_mib": 49152, "disk_gib": 200},
+            # owner decision of 2026-12-19 (#1858): 15 GiB of disk per core, as on M6
+            {"cpus": 1, "memory_mib": 2048, "disk_gib": 15},
+            {"cpus": 2, "memory_mib": 4096, "disk_gib": 30},
+            {"cpus": 4, "memory_mib": 8192, "disk_gib": 60},
+            {"cpus": 8, "memory_mib": 16384, "disk_gib": 120},
+            {"cpus": 16, "memory_mib": 49152, "disk_gib": 240},
         ],
         "legacy_names": {"standard": 4, "large": 8, "xlarge": 16},
     }

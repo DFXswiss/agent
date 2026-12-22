@@ -4,9 +4,11 @@
 // or `decrypt_failed` of the slot) this browser's device key unlocks if the user chose "Remember this browser";
 // otherwise the `prf_missing` guidance of WEB-14 (`ui/prf-missing`: recovery code once, no rotation; remember this
 // browser; a PRF passkey from another device). After an unlock without PRF of a PRF-capable passkey whose slot is
-// missing, the slot is uploaded so the next sign-in needs only the passkey. "Lost your passkeys?" leads to `/recover`.
-// "Stay signed in" (rule E-40, on unless switched off; the choice is kept for this browser in `Prefs`) lets the unlock
-// keep the identity with this browser's device key, so a reload, a new tab or a restart opens without the passkey.
+// missing, the slot is uploaded so the next sign-in needs only the passkey. Only after a sign-in the user started has
+// failed (cancelled or refused) does the page offer "Recover your account" (`/recover`) beside the error; a new attempt,
+// a success and a fresh page hide it again. The page has no "Stay signed in" switch: the sign-in stays signed in as
+// `Prefs` says (rule E-40, on unless switched off for this browser), so the unlock keeps the identity with this
+// browser's device key and a reload, a new tab or a restart opens without the passkey; signing out ends it.
 import { useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { APP_START } from './StartRedirect';
@@ -39,13 +41,7 @@ export function LoginScreen() {
   const target = afterSignIn(params.get('next'), hash, APP_START);
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
   const [status, setStatus] = useState<Status>({ step: 'idle', notice: null });
-  const [stay, setStay] = useState(() => app.prefs.staySignedIn());
   if (unlocked && status.step === 'idle') return <Navigate to={target} replace />;
-
-  const chooseStay = (on: boolean) => {
-    app.prefs.setStaySignedIn(on);
-    setStay(on);
-  };
 
   const finish = async (result: SignIn, identity: Identity) => {
     await app.unlock(identity);
@@ -100,28 +96,16 @@ export function LoginScreen() {
           >
             {status.step === 'working' ? t('login.working') : t('login.submit')}
           </button>
-          <label className="flex min-h-11 items-center gap-2">
-            <input
-              type="checkbox"
-              className="h-5 w-5"
-              checked={stay}
-              onChange={(event) => chooseStay(event.target.checked)}
-              disabled={status.step === 'working'}
-              data-testid="login.stay"
-            />
-            <span>{t('login.stay')}</span>
-          </label>
-          <p className="text-sm text-gray-700" data-testid="login.stay.hint">
-            {t('login.stay.hint')}
-          </p>
           {status.step === 'idle' && status.notice !== null && (
-            <p role="alert" data-testid="login.error">
-              {status.notice}
-            </p>
+            <div className="flex flex-col gap-1">
+              <p role="alert" data-testid="login.error">
+                {status.notice}
+              </p>
+              <Link className="min-h-11 self-start py-2 underline" to="/recover" data-testid="login.recover">
+                {t('recover-shell.login-link')}
+              </Link>
+            </div>
           )}
-          <Link className="min-h-11 self-start py-2 underline" to="/recover" data-testid="login.recover">
-            {t('recover-shell.login-link')}
-          </Link>
         </>
       ) : (
         <PrfMissing

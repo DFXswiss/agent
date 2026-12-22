@@ -628,7 +628,7 @@ def test_a_hand_over_the_hub_no_longer_addresses_here_ends(store_dsn: str) -> No
 def test_the_reconcile_step_takes_and_hands_over(store_dsn: str, acting: bool) -> None:
     async def body(rig: Rig) -> None:
         context = rig.env.context
-        step, channel_step, builds_step, device_step = STEPS
+        step, channel_step, builds_step, device_step, _operations_step = STEPS
         assert (step.order, step.name) == (72, "central_minted")
         assert (channel_step.order, channel_step.name) == (73, "central_channel")
         assert (builds_step.order, builds_step.name) == (74, "central_builds")

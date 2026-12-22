@@ -4,11 +4,12 @@
 // credit and the notification bell) and the account entry with its menu (`AccountMenu`). The state of the live
 // connection is in the account menu, as in the design; the header keeps its polite live region
 // (`ConnectionAnnouncer`), which announces each change while the menu is closed. Signed out, without a sidebar, it spans the
-// page with the brand at its left and the sign-in link at its right. The header holds no navigation (ADR-765): the
+// page with the brand at its left and the sign-in link at its right; on the sign-in page itself (`/login`) that link
+// is left out, the page's own button signs in. The header holds no navigation (ADR-765): the
 // account entry is the one way to the category "Account" (`/settings` and its pages). Its notice row is the next
 // shell-grid item, directly below the bar.
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { headerItems, type HeaderItem } from '../registries/header-items';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -28,6 +29,7 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
   const { t } = useI18n();
   const phase = useStore((state) => state.session.phase, app.store);
   const unlocked = phase === 'unlocked';
+  const onSignIn = useLocation().pathname === '/login';
   const [noticeSlot, setNoticeSlot] = useState<HTMLDivElement | null>(null);
   const Start = items.find((item) => item.id === START_ITEM)?.Component;
   const end = items.filter((item) => item.id !== START_ITEM);
@@ -55,7 +57,7 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
               {unlocked && end.map(({ id, Component }) => <Component key={id} />)}
               {unlocked ? (
                 <AccountMenu />
-              ) : (
+              ) : onSignIn ? null : (
                 <Link
                   className="flex min-h-11 shrink-0 items-center text-blue-800 hover:underline"
                   to="/login"

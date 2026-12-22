@@ -1,10 +1,11 @@
 """The hand-off of a verified webhook delivery to the pull reader (ADR-1137 section 3, "Webhooks").
 
-`post_delivery` (`agent_hub.webhooks.routes`) calls `hand_off_safely` in the transaction that stores the delivery,
-after every check and only for a delivery it stored (never a replay), with the payload it parsed. The payload lives in
-memory for this call only: the stored delivery keeps its routed fields sealed as ADR-798 A1.3a says, and what the hub
-keeps in the clear lies only in the tables of ADR-1137 section 4. A delivery of a repository that is no listed core
-repository (`hub.core_repo` with `unlisted_at` NULL, matched by its `full_name`) changes nothing.
+The relay of the stored deliveries (`agent_hub.webhooks.relay`, ADR-1937 section 4.5) calls `hand_off_safely` after
+the request that stored the delivery has committed, outside that request, in the transaction that writes the
+delivery's row of the feed (`hub.github_delivery`, whose `seq` it passes) and moves the relay's position - only for a
+delivery new in the feed (never a replay), with the payload it parsed from the stored body
+(`hub.github_delivery_raw`). A delivery of a repository that is no listed core repository (`hub.core_repo` with
+`unlisted_at` NULL, matched by its `full_name`) changes nothing.
 
 **Written at once, without a call to GitHub** (the delivery's `seq` in `delivery_seq`, `written_by` `delivery`; every
 change of a pull request's state, head, draft, CI or class is a row of `hub.core_pull_change` with cause `delivery`):
@@ -74,6 +75,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import derive, tasks
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
@@ -312,13 +314,15 @@ def check_of(event: str, payload: Mapping[str, Any]) -> Check | None:
 
 
 def listed_repos(connection: Any, full_name: str) -> list[Repo]:
-    """The listed core repositories named `full_name` (one per organization that lists it)."""
+    """The listed core repositories in effect named `full_name` (one per organization that lists it;
+    `agent_hub.github_access.IN_EFFECT`: a delivery of a repository a save of the overview setting removed is no
+    longer handed to the reader, also before the job `pulls.sync_overview` unlists it)."""
     rows = connection.execute(
         "SELECT r.id, r.org_id, r.default_branch,"
         " COALESCE(array_agg(b.name) FILTER (WHERE b.unlisted_at IS NULL AND b.name IS NOT NULL), '{}'),"
         " r.one_review_authors"
         " FROM hub.core_repo r LEFT JOIN hub.core_branch b ON b.repo_id = r.id"
-        " WHERE r.full_name = %s AND r.unlisted_at IS NULL GROUP BY r.id ORDER BY r.id",
+        " WHERE r.full_name = %s AND r.unlisted_at IS NULL AND " + IN_EFFECT + " GROUP BY r.id ORDER BY r.id",
         (full_name,),
     ).fetchall()
     return [
@@ -540,7 +544,9 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
 
 def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: datetime) -> list[int]:
     """Compute the CI of every pull request and listed branch with `head_sha` again; the open pull requests whose CI
-    state changed."""
+    state changed. Only the rows whose rollup differs are read and locked: the checks of one CI run arrive at once and
+    mostly leave the rollup as it is, so their hand-offs no longer read and lock every pull request of the head in turn
+    under the delivery lock (V50 of docs/platform/hub-call-inventory.md, ADR-1191)."""
     ci, counts = head_ci(connection, repo.id, head_sha)
     connection.execute(
         "UPDATE hub.core_branch SET ci = %s, ci_counts = %s, read_at = %s WHERE repo_id = %s AND head_sha = %s"
@@ -548,9 +554,8 @@ def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: da
         (ci, Jsonb(counts), now, repo.id, head_sha, ci, Jsonb(counts)),
     )
     changed: list[int] = []
-    for old in _pulls(connection, repo, "head_sha = %s", (head_sha,)):
-        if (old["ci"], old["ci_counts"]) == (ci, counts):
-            continue
+    differs = "head_sha = %s AND (ci IS DISTINCT FROM %s OR ci_counts IS DISTINCT FROM %s)"
+    for old in _pulls(connection, repo, differs, (head_sha, ci, Jsonb(counts))):
         store_pull(connection, repo, old["number"], old, values={"ci": ci, "ci_counts": counts}, seq=seq, now=now)
         if old["ci"] != ci and old["state"] == "open":
             changed.append(old["number"])

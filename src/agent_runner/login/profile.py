@@ -56,12 +56,13 @@ def extra_installed(find_spec: Callable[[str], Any] = importlib.util.find_spec) 
     return find_spec(EXTRA_MODULE) is not None
 
 
-def install_steps(home: Path, user: str | None, *, with_package: bool) -> list[list[str]]:
+def install_steps(home: Path, user: str | None, *, with_package: bool, with_browser: bool = True) -> list[list[str]]:
     """The installer commands: Playwright for Python (when missing) and its Chromium into `home/ms-playwright`, run as
-    the runner account `user` through `sudo -u` when the caller is root (None: as the caller)."""
+    the runner account `user` through `sudo -u` when the caller is root (None: as the caller). Without `with_browser`
+    no Chromium comes onto the host (the central executor's Linux host: the browser lives in each login's container)."""
     prefix = [] if user is None else ["sudo", "-u", user, "-H"]
     env = [ENV_PROGRAM, f"PLAYWRIGHT_BROWSERS_PATH={home / BROWSERS_DIR}"]
-    steps = [[*prefix, *env, sys.executable, "-m", EXTRA_MODULE, "install", "chromium"]]
+    steps = [[*prefix, *env, sys.executable, "-m", EXTRA_MODULE, "install", "chromium"]] if with_browser else []
     if with_package:
         steps.insert(0, [*prefix, sys.executable, "-m", "pip", "install", EXTRA_REQUIREMENT])
     return steps
@@ -96,9 +97,16 @@ def apply(
     if automation and not host.under_pytest:
         prepared, name = service.prepare(config, host, user)
         root = host.geteuid() == 0
-        steps = install_steps(prepared.home, name if root else None, with_package=not extra_installed(find_spec))
+        steps = install_steps(
+            prepared.home,
+            name if root else None,
+            with_package=not extra_installed(find_spec),
+            with_browser=not config.container_host,
+        )
         install_extra(steps, run)
-        if root:
+        # the profiler's wrapper comes with a sudoers rule: never on the central executor's Linux host, whose service
+        # account holds no sudo of any kind
+        if root and not config.container_host:
             profiler(name)
     if not config.login_automation_set:
         config = dataclasses.replace(config, login_automation=automation, login_automation_set=True)

@@ -1,0 +1,264 @@
+"""Routes of deploy targets and their sealed mailbox (ADR-849 sections 3.5, 3.6 and 4; 03-api.md section 4.21).
+
+| Route | Caller |
+|---|---|
+| `POST /v1/workgroups/{wg}/deploy-targets` | a member who writes the workgroup (`targets.create`) |
+| `GET /v1/workgroups/{wg}/deploy-targets?before=&limit=` | a member who reads the workgroup: one page, newest first |
+| `GET /v1/deploy-targets/{id}` | a member who reads the target's workgroup |
+| `PUT /v1/deploy-targets/{id}/ask` | a member who writes the workgroup: the people to ask (`targets.set_ask`) |
+| `POST /v1/deploy-targets/{id}/retire` | a member who writes the workgroup (`targets.retire`) |
+| `GET /v1/deploy-targets/{id}/entries?after=&limit=` | the device (section 3.6) or a member who reads the workgroup |
+| `POST /v1/deploy-targets/{id}/proposals` | the device |
+| `PUT /v1/deploy-targets/{id}/status` | the device |
+| `POST /v1/deploy-targets/{id}/signatures` | a member who reads the workgroup |
+
+The device's routes take no browser session: `POST .../proposals` and `PUT .../status` are of the authentication class
+`anon` and authenticate the device by its `X-Deploy-*` headers alone (`entries.authenticate`); `GET .../entries` is
+`anon_or_browser`, so an unsigned request is the device's and a signed one a member's (a browser session or an agent
+of the member). A new entry answers `201 {"seq"}`, its idempotent repeat `200 {"seq"}`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import Callable
+from typing import Annotated, Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+
+from agent_hub.credentials.routes import user_author
+from agent_hub.deploy import entries, targets
+from agent_hub.deploy.targets import NewTarget, Target
+from agent_hub.errors import HubError
+from agent_hub.http.context import Context, CurrentPrincipal, HubContext
+from agent_hub.http.routing import HubRouter
+from agent_hub.orgs import rights
+from agent_hub.orgs.routes import parse_id, user_id
+
+router = HubRouter()
+UUID7 = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+Uuid = Annotated[str, Field(pattern=UUID7)]
+MAX_SAFE_INTEGER = 2**53 - 1
+ENTRY_BYTES = 65536
+"""A request body of the device API (ADR-849 section 3.4, `size_exceeded` 413)."""
+_DECIMAL_RE = re.compile(r"0|[1-9][0-9]{0,15}")
+
+
+class CreateBody(BaseModel):
+    """Body of `POST /v1/workgroups/{wg}/deploy-targets` (the record form is checked by `targets.create`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    record: dict[str, Any]
+    device_sig: str = Field(max_length=256)
+    device_kem: str = Field(max_length=64)
+    reader_kem: str = Field(max_length=64)
+    ask: list[Uuid] = Field(max_length=targets.MAX_ASK)
+
+
+class AskBody(BaseModel):
+    """Body of `PUT /v1/deploy-targets/{id}/ask`."""
+
+    model_config = ConfigDict(extra="forbid")
+    ask: list[Uuid] = Field(max_length=targets.MAX_ASK)
+    expected_version: int = Field(strict=True, ge=1, le=MAX_SAFE_INTEGER)
+
+
+class EmptyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
+    def run() -> T:
+        with context.pool.connection() as connection, connection.transaction():
+            return work(connection)
+
+    return await asyncio.to_thread(run)
+
+
+def _path(text: str, *, write: bool = False) -> UUID:
+    found = parse_id(text)
+    if found is None:
+        raise HubError("forbidden" if write else "not_found")
+    return found
+
+
+def _count(text: str | None, default: int, minimum: int, maximum: int) -> int:
+    """A decimal query parameter within its bounds (`400 request_invalid` otherwise)."""
+    if text is None:
+        return default
+    if _DECIMAL_RE.fullmatch(text) is None or not minimum <= int(text) <= maximum:
+        raise HubError("request_invalid")
+    return int(text)
+
+
+def _member(principal: CurrentPrincipal) -> bool:
+    """A signed request of a member (a browser session or an agent), not the device's unsigned one."""
+    return principal.kind in ("session", "agent")
+
+
+def _request_target(request: Request) -> str:
+    """The request target exactly as received: the raw path and, when sent, the raw query string."""
+    raw = request.scope.get("raw_path") or request.scope["path"].encode("ascii")
+    query = request.scope.get("query_string", b"")
+    text = bytes(raw).decode("latin-1")
+    return text + "?" + bytes(query).decode("latin-1") if query else text
+
+
+async def _device(context: HubContext, request: Request, target: str) -> Target:
+    """The device authentication of ADR-849 section 3.6 over the request as received."""
+    body = await request.body()
+    device = entries.DeviceRequest(
+        method=request.method,
+        request_target=_request_target(request),
+        headers={name: request.headers[name] for name in entries.DEVICE_HEADERS if name in request.headers},
+        body=body,
+    )
+    return await asyncio.to_thread(entries.authenticate, context, target, device)
+
+
+def _seq(appended: entries.Appended) -> JSONResponse:
+    return JSONResponse({"seq": appended.seq}, status_code=201 if appended.created else 200)
+
+
+# --- deploy targets (ADR-849 section 4) ---
+
+
+@router.post("/v1/workgroups/{wg}/deploy-targets", auth="browser", right="wg:write")
+async def create_target(wg: str, body: CreateBody, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+    wg_id, user = _path(wg, write=True), user_id(principal)
+    new = NewTarget(
+        record=body.record,
+        device_sig=body.device_sig,
+        device_kem=body.device_kem,
+        reader_kem=body.reader_kem,
+        ask=[UUID(item) for item in body.ask],
+    )
+
+    def work(connection: Any) -> UUID:
+        author = user_author(connection, principal)
+        return targets.create(connection, wg=wg_id, new=new, author=author, user=user, now=context.clock())
+
+    created = await _in_transaction(context, work)
+    return {"id": str(created)}
+
+
+@router.get(
+    "/v1/workgroups/{wg}/deploy-targets", auth="browser", right="wg:read", read_resource="workgroup.deploy_targets"
+)
+async def list_targets(
+    wg: str, context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    wg_id, user = _path(wg), user_id(principal)
+    count = _count(limit, targets.PAGE_DEFAULT, 1, targets.PAGE_MAX)
+    cursor = None if before is None else parse_id(before)
+    if before is not None and cursor is None:
+        raise HubError("request_invalid")
+    found, more = await _in_transaction(
+        context, lambda c: targets.listing(c, user=user, wg=wg_id, before=cursor, limit=count)
+    )
+    return {"targets": [targets.view(target) for target in found], "more": more}
+
+
+@router.get("/v1/deploy-targets/{id}", auth="browser", right="wg:read", read_resource="deploy_target")
+async def get_target(id: str, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+    target_id, user = _path(id), user_id(principal)
+    found = await _in_transaction(context, lambda c: targets.readable(c, user, target_id))
+    return {"target": targets.view(found)}
+
+
+@router.put("/v1/deploy-targets/{id}/ask", auth="browser", right="wg:write")
+async def put_ask(id: str, body: AskBody, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+    target_id, user = _path(id, write=True), user_id(principal)
+
+    def work(connection: Any) -> int:
+        return targets.set_ask(
+            connection,
+            target_id=target_id,
+            ask=[UUID(item) for item in body.ask],
+            expected_version=body.expected_version,
+            author=user_author(connection, principal),
+            user=user,
+            now=context.clock(),
+        )
+
+    return {"version": await _in_transaction(context, work)}
+
+
+@router.post("/v1/deploy-targets/{id}/retire", auth="browser", right="wg:write")
+async def retire_target(id: str, body: EmptyBody, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+    target_id, user = _path(id, write=True), user_id(principal)
+
+    def work(connection: Any) -> None:
+        author = user_author(connection, principal)
+        targets.retire(connection, target_id=target_id, author=author, user=user, now=context.clock())
+
+    await _in_transaction(context, work)
+    return {}
+
+
+# --- the mailbox (ADR-849 sections 3.5 and 3.6) ---
+
+
+@router.get(
+    "/v1/deploy-targets/{id}/entries",
+    auth="anon_or_browser",
+    right=("anon", "wg:read"),
+    read_resource="deploy_target.entries",
+    read_cursor=("after",),
+)
+async def get_entries(
+    id: str,
+    request: Request,
+    *,
+    context: Context,
+    principal: CurrentPrincipal,
+    after: str | None = None,
+    limit: str | None = None,
+) -> Response:
+    if _member(principal):
+        target_id, user = _path(id), user_id(principal)
+        target = await _in_transaction(context, lambda c: targets.readable(c, user, target_id))
+    else:
+        target = await _device(context, request, id)
+    first = _count(after, 0, 0, MAX_SAFE_INTEGER)
+    count = _count(limit, entries.PAGE_DEFAULT, 1, entries.PAGE_MAX)
+    entries.read_limit(context, target)
+    page = await asyncio.to_thread(entries.page, context, target, after=first, limit=count)
+    return Response(content=page, media_type="application/json")
+
+
+async def _device_entry(context: HubContext, request: Request, id: str, kind: str) -> JSONResponse:
+    target = await _device(context, request, id)
+    entry = entries.parse_entry(await request.body())
+    appended = await asyncio.to_thread(
+        entries.append, context, target_id=target.id, kind=kind, entry=entry, by_user=None
+    )
+    return _seq(appended)
+
+
+@router.post("/v1/deploy-targets/{id}/proposals", auth="anon", right="anon", max_body=ENTRY_BYTES)
+async def post_proposal(id: str, request: Request, context: Context) -> JSONResponse:
+    return await _device_entry(context, request, id, "proposal")
+
+
+@router.put("/v1/deploy-targets/{id}/status", auth="anon", right="anon", max_body=ENTRY_BYTES)
+async def put_status(id: str, request: Request, context: Context) -> JSONResponse:
+    return await _device_entry(context, request, id, "status")
+
+
+@router.post("/v1/deploy-targets/{id}/signatures", auth="browser", right="wg:read", max_body=ENTRY_BYTES)
+async def post_signature(id: str, request: Request, context: Context, principal: CurrentPrincipal) -> JSONResponse:
+    target_id, user = _path(id, write=True), user_id(principal)
+    entry = entries.parse_entry(await request.body())
+
+    def reader(connection: Any, target: Target) -> None:
+        rights.require(connection, user, rights.WG_READ, wg_id=target.wg_id)
+
+    appended = await asyncio.to_thread(
+        entries.append, context, target_id=target_id, kind="signature", entry=entry, by_user=user, user_check=reader
+    )
+    return _seq(appended)

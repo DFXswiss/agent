@@ -1,0 +1,40 @@
+{
+  "request_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "pull": 1830,
+  "approvals": [
+    {
+      "fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "person_id": "0193002d-0000-7000-8000-000000000030",
+      "at": "2026-12-19T09:01:00.000Z"
+    },
+    {
+      "fingerprint": "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "person_id": "0193002d-0000-7000-8000-000000000030",
+      "at": "2026-12-19T09:02:00.000Z"
+    }
+  ],
+  "count": 2,
+  "state": "ordered",
+  "merge_request": {
+    "id": "0193002d-0000-7000-8000-000000000082",
+    "repo": "dfxswiss/agent",
+    "number": 1830,
+    "base": "main",
+    "head_sha": "ffffffffffffffffffffffffffffffffffffffff",
+    "actor_kind": "user",
+    "actor_id": "0193002d-0000-7000-8000-000000000030",
+    "origin": "release",
+    "grant_id": "0193002d-0000-7000-8000-000000000081",
+    "order_id": null,
+    "policy_version": null,
+    "idempotency_key": "release-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "state": "queued",
+    "reason": null,
+    "cancel_requested": false,
+    "attempts": 0,
+    "merge_sha": null,
+    "created_at": "2026-12-18T17:00:00.000Z",
+    "updated_at": "2026-12-18T17:00:00.000Z",
+    "ended_at": null
+  }
+}

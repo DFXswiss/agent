@@ -28,7 +28,7 @@ A declared head of a clean Review 1 or Review 2 still covers the current head wh
 - A path with an empty, `.` or `..` segment, a segment that starts with a dot, a character outside `A-Z a-z 0-9 . _ -`, another case of the directory or another extension is no baseline.
 - A mode or type change (`changed`), a copy, a rename across the directory boundary, and any file outside it - code, configuration, tests, Markdown - make the diff mixed: the carry does not apply.
 - Each baseline is a regular file (git mode `100644`, a blob) at both ends, read from the git trees of the head and of the declared head: no symlink, no executable bit, no submodule; the head's blob is the one the compare names, and so is the declared head's blob of a removed file.
-- Every blob of a changed baseline, at the head and at the declared head (also of a removed and of a replaced file), is a whole PNG file of at most 10 MiB: its stated size, the signature, `IHDR` of 13 bytes first, every chunk with a correct CRC, `IEND` last and nothing after it.
+- Every blob of a changed baseline, at the head and at the declared head (also of a removed and of a replaced file), is a whole PNG file of at most 5 MiB, so its blob answer fits the hub's reader (8 MiB) as well as the device's: its stated size, the signature, `IHDR` of 13 bytes first, every chunk with a correct CRC, `IEND` last and nothing after it.
 - At most 100 baselines change; a larger set is incomplete evidence, while a readable change of any other file makes the diff mixed first.
 - A visual review of exactly the current head against exactly the declared head approved every changed baseline, posted by a trusted account (section 3).
 - The carry keeps reviews that exist: a missing or defective Review 1 or Review 2 of the declared head stays missing or defective.
@@ -94,7 +94,10 @@ The steps and the start of the light checks of a carried head are in `docs/pull-
 
 - A head that only refreshes screenshot baselines costs one visual review instead of two full code reviews.
 - Each judgement of an adopter's pull request with such a head reads the poster's permission, one git tree per segment of each changed directory and side (four for a file directly in `e2e/screenshots/baseline`), and every blob of a changed baseline at both heads; without an approved visual review it reads only the head's commit.
-- The hub decodes and checks those blobs (at most 100 baselines of at most 10 MiB each) in its auto-merge judgement, a background job of the hub and no API call (E-87).
+- The hub decodes and checks those blobs (at most 100 baselines of at most 5 MiB each) in its auto-merge judgement, a background job of the hub and no API call (E-87).
+- The hub reads every blob without keeping its answer in the reader's ETag cache (`hubfacts.AppRead.get`), so no file content stays in the hub process (E-67).
+- Such a read costs budget, so the hub keeps only the PNG verdict of each blob SHA (`guard_reviews.VERDICTS`, at most 4096, no content) and reads each blob once, not on every build of the pull request's facts.
+- A visual review counts also with CRLF line ends, as a comment posted through GitHub's web form has them.
 - A wrong approval of an image is the visual reviewer's defect, as a missed defect is a code reviewer's.
 
 ## Alternatives considered

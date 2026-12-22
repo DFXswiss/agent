@@ -74,17 +74,22 @@ describe('effective access (OrgState)', () => {
   });
 });
 
-describe('the credential key of an organization (KM-35, ADR-078)', () => {
-  it('is read by the assigned devices only and wrapped by them or an active admin', () => {
+describe('the credential key of an organization (KM-35, ADR-078 as amended by ADR-1892)', () => {
+  it('is read by the assigned devices and every active admin, never by a member that is no admin', () => {
     const state = world.state;
     const readers = credReaders([state], world.org);
     expect(readers.has(device.id)).toBe(true);
-    expect([...readers].every((id) => state.member(id)?.kind === 'device')).toBe(true);
+    expect(readers.has(alice.id)).toBe(true);
+    expect(readers.has(carol.id)).toBe(state.isAdmin(carol.id));
+    expect(readers.has(bob.id)).toBe(false);
+    expect([...readers].every((id) => state.member(id)?.kind === 'device' || state.isAdmin(id))).toBe(true);
     expect(credReaders([state], world.org, [device.id]).has(device.id)).toBe(false);
     const slot = { scope: 'cred', scope_id: world.org, epoch: 1, recipient: device.id };
     expect(mayWrapCred([state], slot, alice.id, 1)).toBe(true);
     expect(mayWrapCred([state], slot, bob.id, 1)).toBe(false);
-    expect(mayWrapCred([state], { ...slot, recipient: alice.id }, alice.id, 1)).toBe(false);
+    expect(mayWrapCred([state], { ...slot, recipient: alice.id }, alice.id, 1)).toBe(true);
+    expect(mayWrapCred([state], { ...slot, recipient: alice.id }, device.id, 1)).toBe(true);
+    expect(mayWrapCred([state], { ...slot, recipient: bob.id }, alice.id, 1)).toBe(false);
   });
 });
 

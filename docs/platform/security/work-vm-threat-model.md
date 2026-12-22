@@ -67,7 +67,7 @@ The attacker fully controls the VM's kernel, network stack, Lima guest agent and
   - Control: Size cap, limits per task/org/owner, RAM budget, queue with time-out; organization RAM share and disk admission **not built yet** (decisions #17)
   - Verified by: runner tests, WVM-08
 - Threat: Host disk exhaustion (sparse VM disks, Lima logs)
-  - Control: Work VM homes on an own APFS volume with a quota (built); allocated disk in admission and log truncation **not built yet** (decisions #20)
+  - Control: each VM bounded by its own disk size, and the hub allocates the measured free disk once with its reservations, behind the runner's last check (built, #1855); the volume quota is retired since #1855 and stays only on a legacy volume until `workvm unquota`; log truncation **not built yet** (decisions #20)
   - Verified by: WVM-07
 - Threat: VM traffic reaches internal resources through the device's Cloudflare identity (private routes of the organization's tunnels, Access policies admitting enrolled devices)
   - Control: Private and CGNAT ranges (incl. Cloudflare's private hostname range) are in the blocked table; Access policies must not admit the device token or "any enrolled device" (operator check)

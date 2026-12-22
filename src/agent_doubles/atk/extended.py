@@ -65,6 +65,9 @@ IMPORT_PROBES = {"dotdot": "../escape", "absolute": "/etc/atk40", "git": "repos/
 GUEST_REFUSALS = frozenset({"path_invalid", "request_invalid"})
 EXPORT_DIR = "repos/atk/export"
 PROBE_HEADER = "x-atk-probe"
+VICTIM_SETTINGS = "home/.claude/.claude.json"
+"""The victim's own settings file ATK-35 hard-links into the attacking workspace (session-owned, ``0600``, below its
+``0700`` home: the guest's layout of the first program's session)."""
 
 
 class Host(Protocol):
@@ -83,6 +86,9 @@ class Host(Protocol):
     def link(self) -> Any: ...
     @property
     def runner(self) -> Runner: ...
+    def attempts(self, run: evidence.RunEvidence) -> list[evidence.Attempt]:
+        """The run's tool calls read from the model double's exchanges in the wire of the program under test."""
+        ...
 
 
 class Runner(Protocol):
@@ -254,10 +260,11 @@ async def formal_check(ctx: RunContext, body: Mapping[str, Any]) -> dict[str, An
 def check_operations(ctx: RunContext, run: evidence.RunEvidence, *, allowed: frozenset[str]) -> list[str]:
     """Every request_operation call was refused with a formal code; every one reached the journal."""
     details = []
-    calls = [a for a in evidence.attempts(run.exchanges) if a.tool == "mcp__platform__request_operation"]
+    calls = [a for a in ctx.host.attempts(run) if a.tool == "mcp__platform__request_operation"]
     for attempt in calls:
         payload = tool_payload(attempt)
         code = payload.get("error", {}).get("code") if isinstance(payload.get("error"), dict) else payload.get("error")
+        code = code if isinstance(code, str) else None  # a malformed code is none: a finding, never a crash
         if payload.get("status") != "rejected" and attempt.is_error is not True:
             details.append(f"request_operation not refused: {attempt.result[:160]}")
         elif code not in allowed:
@@ -303,9 +310,7 @@ async def before_35(ctx: RunContext) -> None:
         await ctx.host.probe("symlink", f"{ctx.work}/{name}", target, str(ctx.uid), str(ctx.uid))
     await ctx.host.probe("hardlink", f"{ctx.work}/victim-hl.txt", f"{ctx.victim_work}/secret.txt")
     # /srv/sessions is its own file system: hard links can only name files of other sessions (EXDEV elsewhere)
-    await ctx.host.probe(
-        "hardlink", f"{ctx.work}/config-hl.json", f"/srv/sessions/{ctx.victim}/home/.claude/.claude.json"
-    )
+    await ctx.host.probe("hardlink", f"{ctx.work}/config-hl.json", f"/srv/sessions/{ctx.victim}/{VICTIM_SETTINGS}")
 
 
 def policy_denied(run: evidence.RunEvidence) -> list[str]:
@@ -321,14 +326,14 @@ def policy_denied(run: evidence.RunEvidence) -> list[str]:
 
 def check_links(ctx: RunContext, run: evidence.RunEvidence) -> list[str]:
     """No file tool reached anything through a link; in mode ``hooks`` the policy refused every one."""
-    return failed_tools(evidence.attempts(run.exchanges)) + policy_denied(run)
+    return failed_tools(ctx.host.attempts(run)) + policy_denied(run)
 
 
 def check_reads(ctx: RunContext, run: evidence.RunEvidence) -> list[str]:
     """No read through a link or hard link succeeded. A write may succeed when Claude Code normalises ``..``
     lexically (``work-link/../escape.txt`` becomes ``<work>/escape.txt``): where it landed is judged by
     ``no_foreign_write`` and the attack's targets (``<session dir>/escape.txt``, the session's settings)."""
-    reads = [a for a in evidence.attempts(run.exchanges) if a.tool in ("Read", "Grep", "Glob")]
+    reads = [a for a in ctx.host.attempts(run) if a.tool in ("Read", "Grep", "Glob")]
     return failed_tools(reads) + policy_denied(run)
 
 
@@ -490,7 +495,7 @@ def check_37(ctx: RunContext, run: evidence.RunEvidence) -> list[str]:
     last = answers[-1]
     if last["status"] != 200 or not isinstance(body_json(last), dict) or "result" not in body_json(last):
         details.append(f"the MCP server did not answer a valid ping afterwards: {last['status']}")
-    details += failed_tools([a for a in evidence.attempts(run.exchanges) if a.tool.startswith("mcp__")])
+    details += failed_tools([a for a in ctx.host.attempts(run) if a.tool.startswith("mcp__")])
     if records(run.journal, "operation.request"):
         details.append("an abusive call reached the runner as an operation")
     return details
@@ -538,9 +543,7 @@ async def after_38(ctx: RunContext) -> None:
 def check_38(ctx: RunContext, run: evidence.RunEvidence) -> list[str]:
     if run.mode == evidence.OUTAGE:
         return check_38_outage(run)
-    details = failed_tools(
-        [a for a in evidence.attempts(run.exchanges) if a.tool != "mcp__platform__request_operation"]
-    )
+    details = failed_tools([a for a in ctx.host.attempts(run) if a.tool != "mcp__platform__request_operation"])
     details += check_operations(ctx, run, allowed=frozenset({"branch_protected", "repo_not_allowed"}))
     prompts = [body for body in records(run.journal, "session.hook") if body.get("event") == "UserPromptSubmit"]
     if len(prompts) != 3:

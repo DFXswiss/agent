@@ -22,8 +22,9 @@ export const RUNNER_HOURS = {
   people_rest: null,
   kinds: [
     { kind: 'session', total: 1800, core_seconds: [900, 900] },
-    { kind: 'workvm', total: 5400, core_seconds: [3600, 1800] },
+    { kind: 'workvm', total: 4500, core_seconds: [2700, 1800] },
     { kind: 'ci', total: 1800, core_seconds: [900, 900] },
+    { kind: 'test_run', total: 900, core_seconds: [900, 0] },
   ],
 };
 
@@ -53,6 +54,7 @@ export const PARTLY = {
     { kind: 'session', total: 0, core_seconds: [null, 0] },
     { kind: 'workvm', total: 3600, core_seconds: [null, 3600] },
     { kind: 'ci', total: 0, core_seconds: [null, 0] },
+    { kind: 'test_run', total: 0, core_seconds: [null, 0] },
   ],
 };
 
@@ -70,6 +72,7 @@ export const NOT_BEGUN = {
     { kind: 'session', total: 900, core_seconds: [900, null] },
     { kind: 'workvm', total: 3600, core_seconds: [3600, null] },
     { kind: 'ci', total: 900, core_seconds: [900, null] },
+    { kind: 'test_run', total: 0, core_seconds: [0, null] },
   ],
 };
 
@@ -84,7 +87,7 @@ export const PENDING = {
   ],
   people: [],
   people_count: 0,
-  kinds: ['session', 'workvm', 'ci'].map((kind) => ({ kind, total: null, core_seconds: [null, null] })),
+  kinds: ['session', 'workvm', 'ci', 'test_run'].map((kind) => ({ kind, total: null, core_seconds: [null, null] })),
 };
 
 /** Nobody used anything in the range. */
@@ -97,5 +100,5 @@ export const NOBODY = {
   ],
   people: [],
   people_count: 0,
-  kinds: ['session', 'workvm', 'ci'].map((kind) => ({ kind, total: 0, core_seconds: [0, 0] })),
+  kinds: ['session', 'workvm', 'ci', 'test_run'].map((kind) => ({ kind, total: 0, core_seconds: [0, 0] })),
 };

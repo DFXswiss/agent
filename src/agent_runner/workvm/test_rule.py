@@ -11,8 +11,9 @@ form is a visible failure (`RuleMissing`, `decision_missing test_rule`), never a
 substitutions), drops the prefixes the declarations drop (`resources._strip`: `VAR=value`, `sudo`, `env`, `timeout`,
 `npx`, `uv run`, ..., and `xargs` with its options) and follows `bash -c TEXT` (any shell, also `-lc` and
 `-o pipefail -c`) and every substitution up to `resources.MAX_DEPTH`: `$(...)`, `<(...)` and `>(...)` through the
-tokenizer, and a backtick substitution or a `$(...)` inside double quotes, which the tokenizer keeps as text, through
-`hidden` (with the tokenizer's helpers for parentheses and here-documents). It answers the first simple command the
+tokenizer, and a backtick substitution, a `$(...)` inside double quotes and a process substitution inside a word,
+which the tokenizer keeps as text or misses, through `hidden` (with the tokenizer's helper for here-documents). It
+answers the first simple command the
 rule names, or None. No text is searched: a quoted argument of another command is no command (`grep -rn "pytest"
 docs`), a command that cannot be split (an open quote) is none. `refusal` is the message of the tool error
 `params_invalid` that `WorkVms` answers before any VM is used or started, so the development VM is neither started
@@ -200,23 +201,29 @@ def _substituted(command: str, rule: Rule, depth: int) -> str | None:
 
 def hidden(command: str) -> list[str]:  # noqa: PLR0912 - one branch per kind of character, as `resources._tokens`
     """The commands of the substitutions the shell runs but `resources._tokens` keeps as text: a backtick substitution
-    (`` `pytest` ``, also inside double quotes) and a `$(...)` inside double quotes (`"$(pytest)"`, to its matching
-    parenthesis, `resources._matching`). What the shell does not run is skipped: single-quoted text, a character after
-    a backslash (`` \\`pytest\\` `` is a word), a comment (`#` at the start of a word outside quotes, to the line end)
+    (`` `pytest` ``, also inside double quotes), and the text of every `$(...)`, `<(...)` and `>(...)` when its `)`
+    closes it (`_after_char`): a `$(...)` inside double quotes (`"$(pytest)"`) and a process substitution inside a
+    word (`echo a<(pytest)`), which the tokenizer misses. Every substitution is walked like the rest, also inside
+    double quotes, so its here-documents stay text. What the shell does not run is skipped: single-quoted text, a
+    character after a backslash (`` \\`pytest\\` `` is a word), a comment (`#` at the start of a word outside quotes,
+    to the line end; a line continuation keeps the word state, and a substitution outside quotes is part of its word)
     and the text lines of a here-document (`resources._HEREDOC`, `resources._past_bodies`; also of an unquoted
     delimiter, whose substitutions the shell would run: a limit of ADR-1594). Arithmetic `$((...))` is skipped whole
     and a here-string `<<<` is no here-document, so neither hides the lines after it. An open quote or backtick ends
     the scan (the shell refuses such a line)."""
     found: list[str] = []
     heredocs: list[tuple[str, bool]] = []
+    parens: list[Paren] = []
     double = False
     word_start = True
     index, length = 0, len(command)
     while index < length:
         char = command[index]
         if char == "\\":
+            # a line continuation is removed before the words are split, so the word state goes on unchanged
+            # (`resources._tokens` does the same); any other escaped character is part of a word
+            word_start = word_start and command.startswith("\n", index + 1)
             index += 2
-            word_start = False
         elif char == "'" and not double:
             end = command.find("'", index + 1)
             if end < 0:
@@ -232,11 +239,9 @@ def hidden(command: str) -> list[str]:  # noqa: PLR0912 - one branch per kind of
             found.append(command[index + 1 : closing])
             index, word_start = closing + 1, False
         elif double and command.startswith("$(", index) and not command.startswith("$((", index):
-            matching = resources._matching(command, index + 1)
-            if matching is None:
-                break
-            found.append(command[index + 2 : matching])
-            index = matching + 1
+            # walked like an unquoted one (its here-documents stay text); its `)` resumes the double quotes
+            parens.append(Paren(substitution=True, quoted=True, start=index + 2))
+            double, word_start, index = False, True, index + 2
         elif double:
             index += 1
         elif char == "#" and word_start:
@@ -250,9 +255,39 @@ def hidden(command: str) -> list[str]:  # noqa: PLR0912 - one branch per kind of
                 break
             index, word_start = skipped, False
         else:
-            word_start = char in " \t;&|()<>"
+            word_start, double, inner = _after_char(command, index, parens)
+            if inner is not None:
+                found.append(inner)
             index += 1
     return found
+
+
+@dataclass(frozen=True)
+class Paren:
+    """An open `(` of `hidden`: whether it opened a substitution (`$(`, `<(`, `>(`), whether that substitution stands
+    inside double quotes, and where its text starts."""
+
+    substitution: bool
+    quoted: bool
+    start: int
+
+
+def _after_char(command: str, index: int, parens: list[Paren]) -> tuple[bool, bool, str | None]:
+    """After the unquoted character at `index`: whether the next character starts a word, whether the double quotes
+    resume, and the text of the substitution it closes (None when it closes none). A separator starts a word (blank,
+    `;`, `&`, `|`, `<`, `>`, `(`), and so does a `)` that closes a sub-shell; a `)` that closes a command or process
+    substitution does not: the substitution is part of its word, so a `#` right after it is no comment (`echo
+    $(true)#x` is one word). Its text goes to `program`, because the tokenizer misses a process substitution inside a
+    word (`echo a<(pytest)`) and keeps a substitution inside double quotes as text."""
+    char = command[index]
+    if char == "(":
+        substitution = index > 0 and command[index - 1] in "$<>"
+        parens.append(Paren(substitution=substitution, quoted=False, start=index + 1))
+    elif char == ")" and parens:
+        closed = parens.pop()
+        if closed.substitution:
+            return False, closed.quoted, command[closed.start : index]
+    return char in " \t;&|()<>", False, None
 
 
 def _past_operator(command: str, index: int, heredocs: list[tuple[str, bool]]) -> int | None:

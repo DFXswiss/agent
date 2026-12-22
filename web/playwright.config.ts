@@ -39,6 +39,8 @@ const MOBILE_SPECS = [
   'work-parts.spec.ts',
   // the task page in two columns (ADR-906 section 10, WM-08): one column on a phone
   'task-page.spec.ts',
+  // the query field and the saved filters of the task overview (ADR-906 sections 6 and 10, WM-11) on a phone too
+  'query.spec.ts',
   // the navigation of work management (ADR-906 section 10, WM-18): the page bar of a topic and the header's dialogs
   'work-navigation.spec.ts',
 ].map((name) => `**/e2e/${name}`);

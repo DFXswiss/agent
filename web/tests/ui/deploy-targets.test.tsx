@@ -1,0 +1,256 @@
+// The deploy targets of a workgroup in its settings in jsdom (ADR-849 section 4, `ui/release/DeployTargetsSection.tsx`)
+// against the simulated routes (the hub serves them without a switch): a writer checks a draft, compares the three
+// fingerprints before anything is stored, stores the target and sees the reader line to install; every target with its
+// fingerprints, reader line and people to ask; the people to ask in the shared searchable picker; a retirement behind
+// the confirmation; every failure in words; a reader of the workgroup gets no control.
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { b64uEncode } from '../../src/core/encoding/b64u';
+import { uuid7 } from '../../src/core/encoding/ids';
+import { createI18n } from '../../src/core/i18n';
+import { HubError } from '../../src/core/net/signedFetch';
+import { I18nProvider } from '../../src/ui/i18n';
+import { DeployTargetsSection } from '../../src/ui/release/DeployTargetsSection';
+import { AppEnvProvider } from '../../src/ui/shell/context';
+import { TargetsHub } from '../core/deploy/targets-hub';
+import { device } from '../core/deploy/world';
+import { taskWorld, type TaskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
+
+afterEach(() => cleanup());
+
+async function setup() {
+  const t = await taskWorld();
+  const hub = new TargetsHub(t.client, t.wg, t.me.id);
+  return { t, hub, one: await device() };
+}
+
+function show(t: TaskWorld, writer = true, members: readonly string[] = [t.me.id]) {
+  const app = appStandIn({ store: t.store, tasks: t.context, userId: t.me.id, config: {} });
+  return render(
+    <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+      <I18nProvider value={createI18n('en')}>
+        <DeployTargetsSection org={t.org} wg={t.wg} writer={writer} members={members} />
+      </I18nProvider>
+    </AppEnvProvider>,
+  );
+}
+
+const section = () => screen.getByTestId('release.targets');
+const type = (name: string, value: string) =>
+  fireEvent.change(screen.getByTestId(`release.targets.field.${name}`), { target: { value } });
+
+function fill(one: Awaited<ReturnType<typeof device>>) {
+  type('label', 'Agent hub PRD');
+  type('repository', 'DFXswiss/agent');
+  type('target', 'agent-core/agent-hub');
+  type('deviceSig', one.line);
+  type('deviceKem', b64uEncode(one.kem.publicKey));
+}
+
+describe('the deploy targets section', () => {
+  it('creates a target after the fingerprints were shown, lists it and retires it', async () => {
+    const { t, hub, one } = await setup();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
+    // a field the gate would refuse
+    fill(one);
+    type('target', 'Agent/Hub');
+    fireEvent.click(screen.getByTestId('release.targets.check'));
+    await waitFor(() =>
+      expect(screen.getByTestId('release.targets.create.failed')).toHaveTextContent('not in the form'),
+    );
+    type('target', 'agent-core/agent-hub');
+    // the people to ask: chosen and chosen again
+    const ask = screen.getByTestId('release.targets.field.ask');
+    fireEvent.click(ask);
+    fireEvent.click(ask);
+    fireEvent.click(ask);
+    fireEvent.click(screen.getByTestId('release.targets.check'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.prepared')).toBeVisible());
+    expect(screen.getByTestId('release.targets.prepared.fp.device_sig')).toHaveTextContent(/^SHA256:/);
+    expect(t.client.of(`POST /v1/workgroups/${t.wg}/deploy-targets`)).toHaveLength(0);
+    // back to the form, then check again and store
+    fireEvent.click(screen.getByTestId('release.targets.back'));
+    fireEvent.click(screen.getByTestId('release.targets.check'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.store')).toBeVisible());
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.created_notice')).toBeVisible());
+    const item = screen.getByTestId('release.targets.item');
+    expect(item).toHaveAttribute('data-retired', 'false');
+    expect(within(item).getByTestId('release.targets.what')).toHaveTextContent(
+      'DFXswiss/agent · agent-core/agent-hub · prd · main',
+    );
+    expect(within(item).getByTestId('release.targets.reader_line')).toHaveTextContent(hub.rows[0]!.reader_kem);
+    expect(within(item).getAllByTestId('release.targets.person')).toHaveLength(1);
+    expect(hub.rows[0]!.ask).toEqual([t.me.id]);
+    // a second target, newest first
+    fill(one);
+    type('label', 'Second');
+    fireEvent.click(screen.getByTestId('release.targets.check'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.store')).toBeVisible());
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    await waitFor(() => expect(screen.getAllByTestId('release.targets.item')).toHaveLength(2));
+    // retire the newest, a refusal first
+    const newest = hub.rows[0]!.id;
+    t.client.on(`POST /v1/deploy-targets/${newest}/retire`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    const retire = () => {
+      fireEvent.click(screen.getAllByTestId('release.targets.retire.actions.more')[0]!);
+      fireEvent.click(screen.getByTestId('release.targets.retire'));
+      fireEvent.click(screen.getByTestId('release.targets.retire.confirm.confirm'));
+    };
+    retire();
+    await waitFor(() =>
+      expect(screen.getByTestId('release.targets.retire.failed')).toHaveAttribute('data-code', 'forbidden'),
+    );
+    hub.serve(newest);
+    retire();
+    await waitFor(() =>
+      expect(screen.getAllByTestId('release.targets.item').map((row) => row.dataset.retired)).toEqual([
+        'true',
+        'false',
+      ]),
+    );
+    expect(screen.getAllByTestId('release.targets.state')[0]).toHaveTextContent('Retired');
+    expect(screen.getAllByTestId('release.targets.retire.actions.more')).toHaveLength(1);
+  });
+
+  it('says a failed store, and stores while the list could not be read', async () => {
+    const { t, hub, one } = await setup();
+    t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    show(t, true, []);
+    await waitFor(() =>
+      expect(screen.getByTestId('release.targets.failed')).toHaveAttribute('data-code', 'unavailable'),
+    );
+    expect(screen.queryByTestId('release.targets.field.ask')).toBeNull();
+    fill(one);
+    fireEvent.click(screen.getByTestId('release.targets.check'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.store')).toBeVisible());
+    const route = `POST /v1/workgroups/${t.wg}/deploy-targets`;
+    const stored = t.client.routes.get(route)!;
+    t.client.on(route, () => {
+      throw new HubError('forbidden', 403);
+    });
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    await waitFor(() =>
+      expect(screen.getByTestId('release.targets.create.failed')).toHaveTextContent('was not stored'),
+    );
+    // the hub stores it, but its reply is lost: the same sealed request is sent again and answers the same ID
+    t.client.on(route, (body, target) => {
+      stored(body, target);
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    await waitFor(() => expect(t.client.of(route)).toHaveLength(2));
+    await waitFor(() => expect(screen.getByTestId('release.targets.store')).toBeEnabled());
+    t.client.on(route, stored);
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.created_notice')).toBeVisible());
+    const bodies = t.client.of(route).map((call) => JSON.stringify(call.body));
+    expect(new Set(bodies).size).toBe(1);
+    expect(hub.rows).toHaveLength(1);
+    // the list still says its failure; read again
+    t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => ({ targets: hub.rows, more: false }));
+    fireEvent.click(screen.getByTestId('release.targets.retry'));
+    await waitFor(() => expect(section()).toHaveAttribute('data-status', 'ready'));
+    expect(screen.getAllByTestId('release.targets.item')).toHaveLength(1);
+  });
+
+  it('changes the people to ask, and says a change somebody made meanwhile', async () => {
+    const { t, hub, one } = await setup();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
+    fill(one);
+    fireEvent.click(screen.getByTestId('release.targets.check'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.store')).toBeVisible());
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.item')).toBeVisible());
+    fireEvent.click(screen.getByTestId('release.targets.ask.change'));
+    const person = screen.getByTestId('release.targets.ask.person');
+    fireEvent.click(person);
+    fireEvent.click(person);
+    fireEvent.click(person);
+    fireEvent.click(screen.getByTestId('release.targets.ask.save'));
+    await waitFor(() => expect(screen.getAllByTestId('release.targets.person')).toHaveLength(1));
+    expect(hub.rows[0]!.ask).toEqual([t.me.id]);
+    expect(hub.rows[0]!.version).toBe(2);
+    // somebody else changed it meanwhile: the page read version 2, the hub holds 3
+    hub.rows[0]!.version = 3;
+    fireEvent.click(screen.getByTestId('release.targets.ask.change'));
+    fireEvent.click(screen.getByTestId('release.targets.ask.person'));
+    fireEvent.click(screen.getByTestId('release.targets.ask.save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('release.targets.ask.failed')).toHaveTextContent('changed the people to ask meanwhile'),
+    );
+    hub.client.on(`PUT /v1/deploy-targets/${hub.rows[0]!.id}/ask`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    fireEvent.click(screen.getByTestId('release.targets.ask.save'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.ask.failed')).toHaveTextContent('were not changed'));
+  });
+
+  it('chooses the people to ask in the shared searchable picker, where Enter in the search never submits', async () => {
+    const { t } = await setup();
+    const others = Array.from({ length: 21 }, (_, n) => uuid7(Date.UTC(2026, 11, 1) + n));
+    show(t, true, [t.me.id, ...others]);
+    await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
+    // more members than the picker shows: a search field and the note how many there are
+    expect(screen.getAllByTestId('release.targets.field.ask')).toHaveLength(20);
+    expect(screen.getByTestId('release.targets.field.ask.picker.more')).toBeVisible();
+    const search = screen.getByTestId('release.targets.field.ask.picker.search');
+    fireEvent.change(search, { target: { value: others[20]! } });
+    const [last] = screen.getAllByTestId('release.targets.field.ask');
+    expect(last).toHaveAttribute('data-person', others[20]);
+    expect(screen.getByTestId('release.targets.field.ask.name')).toHaveTextContent(others[20]!);
+    // Enter in the search narrows the list only; another key and Enter elsewhere are the browser's
+    expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false);
+    expect(fireEvent.keyDown(search, { key: 'a' })).toBe(true);
+    expect(fireEvent.keyDown(last!, { key: 'Enter' })).toBe(true);
+    expect(screen.queryByTestId('release.targets.prepared')).toBeNull();
+    fireEvent.click(last!);
+    expect(last).toBeChecked();
+  });
+
+  it('lists a target whose record does not open and offers a reader no control', async () => {
+    const { t, hub, one } = await setup();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
+    fill(one);
+    fireEvent.click(screen.getByTestId('release.targets.check'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.store')).toBeVisible());
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.item')).toBeVisible());
+    cleanup();
+    hub.rows[0]!.record = null;
+    hub.rows[0]!.ask = [];
+    show(t, false);
+    await waitFor(() =>
+      expect(screen.getByTestId('release.targets.unopened')).toHaveAttribute('data-code', 'header_invalid'),
+    );
+    expect(screen.getByTestId('release.targets.ask')).toHaveTextContent('Nobody');
+    expect(screen.getByTestId('release.targets.no_write')).toBeVisible();
+    expect(screen.queryByTestId('release.targets.form')).toBeNull();
+    expect(screen.queryByTestId('release.targets.retire.actions.more')).toBeNull();
+  });
+
+  it('drops an answer that comes after the section was left', async () => {
+    const { t } = await setup();
+    let release: ((value: unknown) => void) | null = null;
+    t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => new Promise((resolve) => (release = resolve)));
+    const view = show(t);
+    await waitFor(() => expect(release).not.toBeNull());
+    view.unmount();
+    release!({ targets: [] });
+    let fail: ((reason: unknown) => void) | null = null;
+    t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => new Promise((_r, reject) => (fail = reject)));
+    const again = show(t);
+    await waitFor(() => expect(fail).not.toBeNull());
+    again.unmount();
+    fail!(new HubError('unavailable', 503));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+});

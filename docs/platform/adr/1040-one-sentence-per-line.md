@@ -40,7 +40,8 @@ Changes to the same line, or to two directly neighbouring lines, still conflict:
 
 ### 2. The check
 
-`scripts/check_markdown.py` runs in the required check `platform-pr-check` (step `python3 -I scripts/check_markdown.py`), which the gate `ci after review 1` dispatches for every pull request, one that changes only Markdown included, and on every push to `develop`, `staging` and `main`.
+`scripts/check_markdown.py` runs in the required check `platform-pr-check` (step `python3 -I scripts/check_markdown.py`) on ordinary pull requests, including Markdown-only changes, and on pushes to `develop`, `staging` and `main`.
+For an ordinary pull request the gate `ci after review 1` reuses a matching dispatch for the current branch and head or starts the check if it is missing (ADR-902).
 It also runs in `make platform-lint` (the light job `platform-static` and the platform check `static`, which runs for a change of Markdown files too: `MARKDOWN_PATHS` of `scripts/agent_ci_check.py`).
 No heavy suite runs it; the gate's pinned script and the start rule of ADR-902 are unchanged.
 It reads every git-tracked `*.md` file (`git ls-files -z -- '*.md'`; outside a git checkout every `*.md` file below the root but `.git` and `node_modules`) and prints one line `<file>:<line>: <rule>: <reason>` per finding.

@@ -1,0 +1,153 @@
+#!/bin/bash
+# The Node.js runtimes of the work image and the explicit choice of one for a job (images/README.md, "Node.js
+# runtimes"). The default runtime (`images/versions.json` `node`) stays the one on PATH; further pinned runtimes lie
+# side by side in /opt/node-v<version>, each installed by images/workvm/provision.sh from its tarball after the
+# SHA-256 check of `images/versions.json` (the digest is kept next to it in `.workvm-tarball.sha256`).
+#
+#   workvm-node list                  every usable runtime: `<version> <directory>`, the default first
+#   workvm-node dir <spec>            the directory of the runtime for <spec>; exit 3 when the image has none
+#   workvm-node exec <spec> -- CMD..  CMD with that runtime's bin first on PATH
+#   workvm-node selftest              the image's own check (image.SMOKE_SCRIPT)
+#
+# <spec> is `default`, a major (`24`), a major.minor (`24.24`) or an exact version (`24.24.0`, `v24.24.0`), as a
+# `.nvmrc` holds it; the newest matching runtime wins. Anything else (`lts/*`, a path, a range) is refused with exit
+# 2: the caller decides then, usually its own verified download.
+#
+# Trust: the places and the owner below are constants of the image, never read from the environment. A runtime counts
+# only when its directory, its bin and its node are owned by root, writable by no one else and no symbolic links, its
+# npm resolves inside the runtime, and its node answers with the version its directory names within NODE_TIMEOUT_S.
+# A runtime that fails any of these is skipped and never stops the others from being listed or chosen.
+set -euo pipefail
+
+DEFAULT_DIR=/usr/local/lib/nodejs
+SIDE_ROOT=/opt
+OWNER=0
+NODE_TIMEOUT_S=10
+NODE_ON_PATH=/usr/local/bin/node
+SPEC_RE='^v?[0-9]+(\.[0-9]+(\.[0-9]+)?)?$'
+
+die() {
+  echo "workvm-node: $2" >&2
+  exit "$1"
+}
+
+owned() {
+  local owner mode
+  owner=$(stat -c %u -- "$1" 2>/dev/null) && mode=$(stat -c %a -- "$1" 2>/dev/null) || return 1
+  [ "$owner" = "$OWNER" ] && [ $((8#$mode & 8#022)) = 0 ]
+}
+
+trusted() {
+  local dir=$1 real npm path
+  [ -d "$dir" ] && [ ! -L "$dir" ] && [ ! -L "$dir/bin" ] && [ ! -L "$dir/bin/node" ] || return 1
+  [ -f "$dir/bin/node" ] && [ -x "$dir/bin/node" ] || return 1
+  for path in "$dir" "$dir/bin" "$dir/bin/node"; do
+    owned "$path" || return 1
+  done
+  # npm of an official tarball is a link to its own lib; it must stay inside the runtime and belong to it as well.
+  real=$(readlink -f -- "$dir") || return 1
+  npm=$(readlink -f -- "$dir/bin/npm" 2>/dev/null) || return 1
+  [[ $npm == "$real"/* ]] && [ -f "$npm" ] && owned "$npm"
+}
+
+# The version a trusted runtime's node answers with, or nothing (a node that fails, hangs or answers garbage).
+answer() {
+  local version
+  version=$(timeout "$NODE_TIMEOUT_S" "$1/bin/node" --version 2>/dev/null) || return 1
+  [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  echo "${version#v}"
+}
+
+# `<version> <dir>` of every usable runtime; the version is what its node says, not its directory's name.
+runtimes() {
+  local dir version
+  if trusted "$DEFAULT_DIR" && version=$(answer "$DEFAULT_DIR"); then
+    echo "$version $DEFAULT_DIR"
+  fi
+  for dir in "$SIDE_ROOT"/node-v*; do
+    [[ $dir =~ /node-v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || continue
+    local named=${BASH_REMATCH[1]}
+    trusted "$dir" || continue
+    version=$(answer "$dir") || continue
+    [ "$version" = "$named" ] || continue
+    echo "$version $dir"
+  done
+}
+
+resolve() {
+  local spec=$1 version dir best='' best_dir=''
+  if [ "$spec" = default ]; then
+    if ! trusted "$DEFAULT_DIR" || ! answer "$DEFAULT_DIR" >/dev/null; then
+      die 3 "the image has no usable default runtime"
+    fi
+    echo "$DEFAULT_DIR"
+    return
+  fi
+  [[ $spec =~ $SPEC_RE ]] || die 2 "unsupported version spec: ${spec@Q} (default, 24, 24.24 or 24.24.0)"
+  spec=${spec#v}
+  while read -r version dir; do
+    [ "$version" = "$spec" ] || [[ $version == "$spec".* ]] || continue
+    if [ -z "$best" ] || [ "$(printf '%s\n%s\n' "$best" "$version" | sort -V | tail -n 1)" = "$version" ]; then
+      best=$version best_dir=$dir
+    fi
+  done < <(runtimes)
+  [ -n "$best_dir" ] || die 3 "the image has no Node.js $spec"
+  echo "$best_dir"
+}
+
+workvm_exec() {
+  local dir
+  dir=$(resolve "$1")
+  shift
+  PATH="$dir/bin:$PATH" exec "$@"
+}
+
+selftest() {
+  local default dir version found
+  SCRATCH=$(mktemp -d)
+  trap 'rm -rf "$SCRATCH"' EXIT
+  default=$(resolve default)
+  [ "$(command -v node)" = "$NODE_ON_PATH" ] || die 1 "node on PATH is not the default runtime"
+  [ "$(readlink -f "$NODE_ON_PATH")" = "$(readlink -f "$default/bin/node")" ] || die 1 "default moved"
+  while read -r version dir; do
+    found=$(resolve "$version")
+    [ "$found" = "$dir" ] || die 1 "exact $version resolves to $found"
+    if [ "$dir" != "$DEFAULT_DIR" ]; then
+      [ "$(resolve "${version%%.*}")" = "$dir" ] || die 1 "major of $version"
+      [ -f "$dir/.workvm-tarball.sha256" ] || die 1 "$dir has no digest record"
+    fi
+    # npm is a script of `env node`: it must run on the chosen runtime, not on the default.
+    [ "$( (workvm_exec "$version" node --version))" = "v$version" ] || die 1 "exec $version"
+    # `npm version --json` names the node that runs npm (process.versions); in an empty directory it writes nothing.
+    [[ "$(cd "$SCRATCH" &&(workvm_exec "$version" npm version --json))" == *"\"node\": \"$version\""* ]] ||
+      die 1 "npm of $version does not run on it"
+  done < <(runtimes)
+  [ "$(runtimes | wc -l)" -ge 2 ] || die 1 "no side-by-side runtime"
+  for spec in 'lts/*' '../x' '24 ' '24.x' ''; do
+    if (resolve "$spec") >/dev/null 2>&1; then die 1 "accepted ${spec@Q}"; fi
+  done
+  echo "workvm-node: selftest passed"
+}
+
+command=${1-}
+case "$command" in
+  list)
+    runtimes
+    ;;
+  dir)
+    [ $# = 2 ] || die 2 "usage: workvm-node dir <spec>"
+    resolve "$2"
+    ;;
+  exec)
+    if [ $# -lt 4 ] || [ "$3" != -- ]; then die 2 "usage: workvm-node exec <spec> -- COMMAND [ARG...]"; fi
+    spec=$2
+    shift 3
+    workvm_exec "$spec" "$@"
+    ;;
+  selftest)
+    selftest
+    ;;
+  *)
+    die 2 "usage: workvm-node list | dir <spec> | exec <spec> -- COMMAND | selftest"
+    ;;
+esac

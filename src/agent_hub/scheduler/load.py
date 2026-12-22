@@ -113,7 +113,7 @@ from agent_hub.features import MAC_BOOKING, MULTI_AGENT, VM_CLASSES, Switches
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
-from agent_hub.scheduler import health, occupancy, settings
+from agent_hub.scheduler import diskroom, health, occupancy, reach, settings
 from agent_hub.scheduler.core import (
     NO_DEVICE,
     OTHER,
@@ -125,6 +125,7 @@ from agent_hub.scheduler.core import (
     Decision,
     Load,
     NoPlacement,
+    Placement,
     Vm,
     choose,
 )
@@ -247,12 +248,15 @@ def _capacity(stored: Any, *, stale: bool) -> Capacity:
 def _vms(connection: Connection, wg_id: UUID | str) -> dict[str, list[Vm]]:
     """The live VMs of the workgroup per device with their occupying sessions, ordered by VM ID."""
     found: dict[str, list[Vm]] = {}
-    for device, vm_id, state, sessions in connection.execute(
+    for device, vm_id, state, sessions, disk_gib in connection.execute(
         "SELECT v.device_id, v.id, v.state, (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id"
-        " AND s.state = ANY(%s)) FROM hub.vm v WHERE v.wg_id = %s AND v.state <> 'deleted' ORDER BY v.id",
+        " AND s.state = ANY(%s)), coalesce(v.disk_gib, 0) FROM hub.vm v WHERE v.wg_id = %s AND v.state <> 'deleted'"
+        " ORDER BY v.id",
         (list(OCCUPYING), wg_id),
     ):
-        found.setdefault(str(device), []).append(Vm(str(vm_id), _state(str(state)), int(sessions)))
+        found.setdefault(str(device), []).append(
+            Vm(str(vm_id), _state(str(state)), int(sessions), int(disk_gib) * 1024)
+        )
     return found
 
 
@@ -281,7 +285,9 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
         " AND e.scope_id = w.org_id)), d.kind, w.org_id, d.load_score, d.load_measured_at,"
         # KONZEPT E-89: the device's runner meets the minimum runner version (unknown does not)
-        f" {runner_version.meets_sql('d')}"
+        f" {runner_version.meets_sql('d')},"
+        # the size and class of a new session VM there (its disk, `Candidate.disk_fits`)
+        f" w.session_vm_cpus, {vm_size.class_sql('d')}"
         " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
@@ -308,6 +314,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
     found = _rows(connection, wg_id, now, online_seconds)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
+    reserved = diskroom.reservations(connection, [str(row[0]) for row in found], now)  # #1855, one statement
     # ADR-1452: the occupancy is not read here (every candidate counts 0): the decision reads it once, after the
     # placement lock (`refreshed`), and a plan made without a lock reads it unlocked (`refreshed(locked=False)`), so a
     # placement runs the count once
@@ -326,13 +333,28 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             start_failures=failed.get(str(row[0]), 0),
             below_minimum=not row[12],
             cores=occupancy.cores(row[1]),
+            session_cpus=int(row[13] or 0),
+            session_disk_mib=_session_disk_mib(row[13], row[14]),
+            # its own workgroup's pending session VMs count in its placement itself (`pending_new`)
+            reserved=reserved.get(str(row[0]), diskroom.NONE).without(wg_id),
+            wg_id=str(wg_id),
+            read_at=now,
         )
         for row in found
     ]
 
 
+def _session_disk_mib(cpus: Any, vm_class: Any) -> int:
+    """The disk of a new session VM of `cpus` cores on a device of `vm_class` in MiB (`vm_size.disk_gib`); 0 when
+    either is unknown (a device without a class takes no placement anyway, `class_allows`)."""
+    if not cpus or vm_class not in vm_size.CLASSES:
+        return 0
+    return vm_size.disk_gib(int(cpus), str(vm_class)) * 1024
+
+
 def refreshed(connection: Connection, found: list[Candidate], *, locked: bool = True) -> list[Candidate]:
-    """`found` with the occupancy of every candidate read after the placement lock (ADR-1452,
+    """`found` with the occupancy and the disk reservations (`diskroom.reservations`, #1855) of every candidate read
+    after the placement lock (ADR-1452,
     `agent_hub.scheduler.occupancy.lock`): every automatic decision calls it right before it chooses, after the row
     locks of its work, so the work placed meanwhile by any path - also in an earlier transaction of the same round
     (`agent_hub.scheduler.reschedule`) - counts. `locked` false: a plan made before the row locks
@@ -342,7 +364,21 @@ def refreshed(connection: Connection, found: list[Candidate], *, locked: bool = 
         return found
     units = occupancy.counts(connection, [item.device_id for item in found], locked=locked)
     round_ = occupancy.next_turn(connection) if locked else -1
-    return [replace(item, occupancy=units.get(item.device_id, 0), turn=round_) for item in found]
+    # the disk promised meanwhile counts too: read again after the lock (#1855), so a session or a work start another
+    # transaction placed since `candidates` read them is never promised the same disk again
+    at = found[0].read_at
+    reserved = {} if at is None else diskroom.reservations(connection, [item.device_id for item in found], at)
+    return [
+        replace(
+            item,
+            occupancy=units.get(item.device_id, 0),
+            turn=round_,
+            reserved=item.reserved
+            if item.read_at is None
+            else reserved.get(item.device_id, diskroom.NONE).without(item.wg_id),
+        )
+        for item in found
+    ]
 
 
 def with_owner(connection: Connection, found: list[Candidate], owner: UUID | str | None) -> list[Candidate]:
@@ -387,8 +423,85 @@ def with_monitor_keys(
 
 def usable(item: Candidate) -> bool:
     """Whether the scheduler may choose the candidate on the points that do not depend on its room: online, with the
-    keys, at the minimum runner version, paid and running the task's model (`agent_hub.scheduler.core`, points 1-3)."""
-    return item.online and item.keys and not item.below_minimum and not item.unpaid and item.runs_model
+    keys, opening a subscription the session may run on, at the minimum runner version, paid and running the task's
+    model (`agent_hub.scheduler.core`, points 1-3)."""
+    return item.online and item.keys and item.reaches and not item.below_minimum and not item.unpaid and item.runs_model
+
+
+def with_reach(
+    connection: Connection,
+    found: list[Candidate],
+    wg_id: UUID | str,
+    owner: UUID | str | None,
+    *,
+    task: UUID | str | None,
+    now: datetime,
+) -> list[Candidate]:
+    """The candidates for a new session of `owner` (of `task`, None before the task is stored): when the session may
+    run on a subscription, a device that opens none of the subscriptions it may run on counts with `reaches` False
+    (`agent_hub.scheduler.reach`, point 2a of `agent_hub.scheduler.core`, task 01a29cae) - only while a candidate the
+    scheduler can choose (`usable`) opens one; else the candidates stay as they are, so the session never waits for a
+    device that may never come (it may wait for room on the devices that open one, which `usable` does not judge).
+    Unchanged without an owner and for a single candidate (there is nothing to choose)."""
+    subscriptions = _reached(connection, found, wg_id, owner, task)
+    return found if subscriptions is None else _marked(connection, found, subscriptions, now)
+
+
+def _reached(
+    connection: Connection,
+    found: list[Candidate],
+    wg_id: UUID | str,
+    owner: UUID | str | None,
+    task: UUID | str | None,
+) -> reach.Subscriptions | None:
+    """What a new session of `owner` may run on (`reach.subscriptions`), None when the reach is not judged: without an
+    owner, for a single candidate, or for a session whose access needs no subscription (`reach.preference`)."""
+    if owner is None or len(found) < 2:
+        return None
+    walked = reach.preference(connection, task, owner)
+    if walked is None:
+        return None
+    [(org,)] = connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg_id,)).fetchall()
+    return reach.subscriptions(connection, org, owner, auto=walked == reach.AUTO)
+
+
+def _marked(
+    connection: Connection, found: list[Candidate], subscriptions: reach.Subscriptions, now: datetime
+) -> list[Candidate]:
+    """`found` with `reaches` False for every usable candidate that opens none of `subscriptions`, while a usable
+    candidate opens one (`with_reach`)."""
+    lacking = reach.lacking(connection, [item.device_id for item in found if usable(item)], subscriptions, now)
+    if not lacking or not any(usable(item) and item.device_id not in lacking for item in found):
+        return found
+    return [replace(item, reaches=False) if item.device_id in lacking else item for item in found]
+
+
+def choose_reaching(
+    connection: Connection,
+    found: list[Candidate],
+    wg_id: UUID | str,
+    owner: UUID | str | None,
+    *,
+    task: UUID | str | None,
+    now: datetime,
+    preferred: str | None = None,
+    avoid: str | None = None,
+) -> Decision:
+    """The placement of a new session (`agent_hub.scheduler.core.choose`) with point 2a judged as `with_reach` judges
+    it, but only where it can change the choice: the device chosen without it is asked alone whether it opens a
+    subscription the session may run on; only when it opens none are all usable candidates judged at once
+    (`_marked`) and the choice made again. So a placement among devices that open one reads the rows of one device
+    (review 1 of #1992 at 7b2fefb2: the judgment of every candidate in every placement made `POST /v1/tasks` about 10 ms
+    slower at the volume of `tests/platform/hub/scheduler/test_placement_routes_timing.py`). The chosen device opens a
+    subscription whenever a usable candidate does, as over `with_reach`'s candidates; only the turn among equal devices
+    (`occupancy.turn`, ranked over the eligible devices) may fall on another of them."""
+    decision = choose(found, now=now, preferred=preferred, avoid=avoid)
+    if not isinstance(decision, Placement):
+        return decision
+    subscriptions = _reached(connection, found, wg_id, owner, task)
+    if subscriptions is None or not reach.lacking(connection, [decision.device_id], subscriptions, now):
+        return decision
+    return choose(_marked(connection, found, subscriptions, now), now=now, preferred=preferred, avoid=avoid)
 
 
 def _monitor_missing(connection: Connection, found: list[Candidate], wg_id: UUID | str, task: UUID | str) -> set[str]:
@@ -589,6 +702,9 @@ def elsewhere(
         rest = [item for item in rest if item.device_id in own]
     # ADR-940 section 5: a monitor's session only where its check's key epochs are held (`with_monitor_keys`)
     rest = with_monitor_keys(connection, rest, wg_id, task_id if session else None)
+    if session:
+        # task 01a29cae: a session only where it can open a subscription it may run on, while a device can
+        rest = with_reach(connection, rest, wg_id, owner, task=task_id, now=now)
     # a task whose program not every runner runs and that has no candidate left: no other device runs the program
     runtime = runtime_of(connection, task_id) if session and not rest else None
     return Inputs(rest, preferred if any(item.device_id == preferred for item in rest) else None, runtime)
@@ -661,4 +777,7 @@ def decide(
         return without_device(connection, wg_id)
     # ADR-940 section 5: a monitor's session only where its check's key epochs are held (`with_monitor_keys`)
     keyed = with_monitor_keys(connection, found.candidates, wg_id, task)
-    return choose(refreshed(connection, keyed), now=now, preferred=found.preferred)
+    # task 01a29cae: only where the session can open a subscription it may run on, while a device can
+    return choose_reaching(
+        connection, refreshed(connection, keyed), wg_id, owner, task=task, now=now, preferred=found.preferred
+    )

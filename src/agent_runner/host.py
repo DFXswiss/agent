@@ -26,6 +26,9 @@ from agent_runner.store.cluster import ClusterTools, device_tools
 CommandRunner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 COMMAND_TIMEOUT_S = 120.0
 LAUNCH_DAEMONS_DIR = Path("/Library/LaunchDaemons")
+SYSTEMD_DIR = Path("/etc/systemd/system")
+RUNTIME_ROOT = Path("/run/user")
+LINGER_DIR = Path("/var/lib/systemd/linger")
 
 
 def run_command(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -75,6 +78,19 @@ def lookup_account(name: str) -> Account | None:
     return Account(uid=entry.pw_uid, gid=entry.pw_gid, home=Path(entry.pw_dir), shell=entry.pw_shell)
 
 
+def account_groups(name: str, gid: int) -> frozenset[str]:
+    """The names of every group of the account `name` (its primary group `gid` included)."""
+    import grp  # noqa: PLC0415
+
+    found: set[str] = set()
+    for member in os.getgrouplist(name, gid):
+        try:
+            found.add(grp.getgrgid(member).gr_name)
+        except KeyError:
+            found.add(str(member))
+    return frozenset(found)
+
+
 def chown(path: Path, uid: int, gid: int) -> None:
     """Change the owner of `path` itself (never the target of a symbolic link)."""
     os.chown(path, uid, gid, follow_symlinks=False)
@@ -105,6 +121,15 @@ class Host:
     chown: Callable[[Path, int, int], None] = chown
     hard_exit: Callable[[int], None] = os._exit
     """How the daemon's exit watchdog ends the process (`lifecycle.ExitWatchdog`)."""
+    systemctl: CommandRunner = field(default_factory=lambda: tool("systemctl"))
+    systemd_dir: Path = SYSTEMD_DIR
+    """Where the central executor's Linux host keeps the runner's system unit (`service`)."""
+    groups: Callable[[str, int], frozenset[str]] = account_groups
+    runtime_root: Path = RUNTIME_ROOT
+    """`/run/user`: the runtime directories of the accounts (the rootless engine's socket of the service account)."""
+    linger_dir: Path = LINGER_DIR
+    """`/var/lib/systemd/linger`: an account listed there keeps its user services (its rootless engine) without a
+    session."""
 
     @property
     def under_pytest(self) -> bool:

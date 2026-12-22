@@ -2,7 +2,9 @@
 
 Every setting is an environment variable `AGENT_RUNNER_<NAME>`, read once at start. A missing required or
 invalid value raises `RunnerError("config_invalid", "<NAME>")`; the value itself is never echoed. The runner
-supports macOS only (R-3.6): any other platform raises `RunnerError("unsupported_os")` before a variable is read.
+supports macOS (R-3.6) and one more host: the central executor's own Linux aarch64 host, only with the explicit setting
+`LOGIN_SANDBOX=container` (ADR-538 sections 1 and 2; `check_platform`). Any other platform raises
+`RunnerError("unsupported_os")` before a variable is read.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import platform as host_platform
 import re
 import stat
 import uuid
@@ -30,8 +33,38 @@ DEFAULT_HOME_RELATIVE = ".local/share/agent-runner"
 DEFAULT_HOME = "~/" + DEFAULT_HOME_RELATIVE
 DEFAULT_LOGIN_ARGV = ("claude", "setup-token")
 DEFAULT_SUBSCRIPTION_LOGIN_ARGV = ("claude", "auth", "login", "--claudeai")
-LOGIN_SANDBOXES = ("vm", "process")
+LOGIN_SANDBOXES = ("vm", "process", "container")
 """The full login of a further subscription (ADR-092 section 1); `--email <address>` is appended when known."""
+CONTAINER_SANDBOX = "container"
+"""`LOGIN_SANDBOX=container`: one container per login on the central executor's Linux host (`login.container`; ADR-538
+section 2). It is the only setting that admits a Linux host, and only on aarch64 (`check_platform`); on macOS it is
+refused."""
+CONTAINER_PLATFORM = "linux"
+CONTAINER_MACHINES = ("aarch64", "arm64")
+"""`platform.machine()` of the Linux host a central executor may run on: aarch64 only."""
+CONTAINER_HOST_REFUSED = (
+    "GOLDEN_TEMPLATE",
+    "WORKVM_TEMPLATE",
+    "WORKVM_SLOTS_SELF",
+    "MAC_MDM_COMMAND",
+    "OPERATOR_SUBSCRIPTION_DIR",
+    "OPERATOR_SUBSCRIPTION_ORGS",
+    "OPERATOR_GITHUB_TOKEN_FILE",
+    "OPERATOR_GITHUB_USERS",
+    "OPERATOR_GITHUB_ORG",
+    "OPENROUTER_KEY_FILE",
+    "OPENROUTER_MANAGEMENT_KEY_FILE",
+)
+"""Settings a host with `LOGIN_SANDBOX=container` refuses (`config_invalid`): it runs no VM, no work VM and no dedicated
+Mac, and holds no operator secret file (central-executor.md sections 1 and 2)."""
+PRIVILEGED_GROUPS = frozenset(
+    {"root", "sudo", "wheel", "admin", "docker", "lxd", "incus-admin", "libvirt", "disk", "shadow"}
+)
+"""Groups that give an account root or the system's Docker engine: the service account of the central executor's Linux
+host is in none of them (`service` refuses to install it, `login.container.check_account` refuses Docker to it)."""
+_CONTAINER_IMAGE_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+"""`LOGIN_CONTAINER_IMAGE`: the local image ID of the login container, `sha256:<64 hex>` (content-addressed: a name or
+tag could be moved to other content)."""
 DEFAULT_CLAUDE_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
 DEFAULT_CLAUDE_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 """Token endpoint and client ID the pinned Claude Code renews its login with (ADR-092 section 2)."""
@@ -127,6 +160,8 @@ NAMES = (
     "CLAUDE_OAUTH_CLIENT_ID",
     "LOGIN_AUTOMATION",
     "LOGIN_SANDBOX",
+    # The image of the login containers of `LOGIN_SANDBOX=container` (ADR-538 section 2)
+    "LOGIN_CONTAINER_IMAGE",
     "GUEST_OPERATOR_ROOT",
     "APPROVAL_GATE",
     "GOLDEN_TEMPLATE",
@@ -145,7 +180,6 @@ NAMES = (
     "WORKVM_KEEP_STOPPED_SECONDS",
     "CPU_LOAD_MAX_PERCENT",
     "WORKVM_POOL_SIZE",
-    "WORKVM_DISK_QUOTA_GIB",
     "WORKVM_QUEUE_SECONDS",
     "WORKVM_SSH_PORT_BASE",
     "WORKVM_TEMPLATE",
@@ -187,11 +221,21 @@ NAMES = (
     "MAC_OPERATORS",
 )
 REMOVED_CAPACITY_SETTINGS = frozenset(
-    {"WORKVM_SLOTS", "WORKVM_MAX_PER_TASK", "WORKVM_MAX_PER_ORG", "WORKVM_MAX_PER_OWNER", "SESSIONS_PER_VM", "MAX_VMS"}
+    {
+        "WORKVM_SLOTS",
+        "WORKVM_MAX_PER_TASK",
+        "WORKVM_MAX_PER_ORG",
+        "WORKVM_MAX_PER_OWNER",
+        "SESSIONS_PER_VM",
+        "MAX_VMS",
+        "WORKVM_DISK_QUOTA_GIB",
+    }
 )
 """Fixed capacity limits that no longer exist (the free resources decide, ADR-075 addendum 2): set in an older
 `runner.env` they are ignored - no `config_invalid` - and named once in the log at the start (`Config.retired`). The
-retired setting `POOL_SIZE` is in `RETIRED_NAMES`."""
+retired setting `POOL_SIZE` is in `RETIRED_NAMES`. `WORKVM_DISK_QUOTA_GIB` (owner order of 2026-12-19, #1855): the
+device's whole usable disk is the hub's to allocate (rule E-76); no aggregate cap of the work VMs' disk stays on the
+device, which keeps only the physical last check of the measured free disk (`WorkVms._disk_fits`)."""
 # Required for the daemon (`run`, `service install`); commands that never talk to the hub load without them.
 HUB_NAMES = frozenset({"HUB_URL", "PLATFORM_ROOT_KEY"})
 
@@ -220,7 +264,6 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     # the cores of the largest work VM of the device (`agent_runner.vm_size`; 16 only on class M5)
     "WORKVM_MAX_CPUS": (8, 1, 16),
     "WORKVM_POOL_SIZE": (1, 0, 16),
-    "WORKVM_DISK_QUOTA_GIB": (0, 0, 1_000_000),
     "WORKVM_QUEUE_SECONDS": (900, 0, 86_400),
     # the pinned SSH ports of the slot accounts: the base and the 250 above it (`firewall.MAX_SLOTS`)
     "WORKVM_SSH_PORT_BASE": (47200, 1024, 65_285),
@@ -414,7 +457,6 @@ class Config:
     workvm_idle_seconds: int = 600
     workvm_keep_stopped_seconds: int = 86_400
     workvm_pool_size: int = 1
-    workvm_disk_quota_gib: int = 0
     workvm_queue_seconds: int = 900
     log_max_mib: int = 256
     workvm_ssh_port_base: int = 47200
@@ -445,7 +487,11 @@ class Config:
     login_sandbox: str = "vm"
     """`LOGIN_SANDBOX`: where the mailbox automation drives its browser (ADR-100 section 3): `vm` - a login VM per
     login (the work VMs), `process` - a Chromium process of the device per login (devices without work VMs, the
-    hermetic end-to-end topology)."""
+    hermetic end-to-end topology), `container` - one container per login on the central executor's Linux aarch64 host
+    (`login.container`, ADR-538 section 2)."""
+    login_container_image: str | None = None
+    """`LOGIN_CONTAINER_IMAGE`: the local image ID (`sha256:<64 hex>`) of the login containers; required with
+    `LOGIN_SANDBOX=container` and refused without it."""
     ignored: tuple[str, ...] = ()
     """Retired settings (`RETIRED_NAMES`) that were set anyway; their values are not read."""
     translated: tuple[str, ...] = ()
@@ -489,11 +535,24 @@ class Config:
         """The encrypted checkpoint cache (KOR-33)."""
         return self.home / "contexts"
 
+    @property
+    def container_host(self) -> bool:
+        """The central executor's Linux host (`LOGIN_SANDBOX=container`): it provides no VM of any kind - no session,
+        work, login, CI or pool VM and no dedicated Mac - and reports no VM capacity, whatever the hub or a central
+        certificate says (ADR-538 sections 1 and 2)."""
+        return self.login_sandbox == CONTAINER_SANDBOX
 
-def check_platform(platform: str) -> None:
-    """Refuse every host except macOS (R-3.6)."""
-    if platform != SUPPORTED_PLATFORM:
-        raise RunnerError("unsupported_os")
+
+def check_platform(platform: str, env: Mapping[str, str] | None = None, machine: str | None = None) -> None:
+    """Refuse every host except macOS (R-3.6) and the central executor's Linux aarch64 host, which only the explicit
+    setting `LOGIN_SANDBOX=container` admits (`env`; `machine` is `platform.machine()`)."""
+    if platform == SUPPORTED_PLATFORM:
+        return
+    sandbox = (env or {}).get(PREFIX + "LOGIN_SANDBOX", "")
+    found = (host_platform.machine() if machine is None else machine).lower()
+    if platform == CONTAINER_PLATFORM and sandbox == CONTAINER_SANDBOX and found in CONTAINER_MACHINES:
+        return
+    raise RunnerError("unsupported_os")
 
 
 def load_config(
@@ -503,15 +562,16 @@ def load_config(
     device_kind: DeviceKind | None = None,
     require: frozenset[str] = HUB_NAMES,
     expand_user: Callable[[str], str] = os.path.expanduser,
+    machine: str | None = None,
 ) -> Config:
     """Validate `AGENT_RUNNER_*` from `env`.
 
     `device_kind` is the kind recorded in the device identity (None before enrollment); it selects the
     `LOGIN_AUTOMATION` and `GUEST_OPERATOR_ROOT` defaults (`on` only for `platform`) and refuses `OPENROUTER_KEY_FILE`
     and `OPENROUTER_MANAGEMENT_KEY_FILE` on org devices. `require` names the variables that must be set (default: the
-    hub settings needed by the daemon).
+    hub settings needed by the daemon). `machine` is `platform.machine()` of the host (tests name it).
     """
-    check_platform(platform)
+    check_platform(platform, env, machine)
     for key in sorted(env):
         known = (*NAMES, *RETIRED_NAMES, *REMOVED_CAPACITY_SETTINGS, *TRANSLATED_NAMES)
         if key.startswith(PREFIX) and key[len(PREFIX) :] not in known:
@@ -523,6 +583,11 @@ def load_config(
     def raw(name: str) -> str:
         return env.get(PREFIX + name, "")
 
+    # first of all: the container sandbox refuses the VM and operator settings before any of them is read
+    sandbox = raw("LOGIN_SANDBOX") or "vm"
+    if sandbox not in LOGIN_SANDBOXES or (sandbox == CONTAINER_SANDBOX and platform != CONTAINER_PLATFORM):
+        raise RunnerError("config_invalid", "LOGIN_SANDBOX")
+    container_image = _container_image(raw, sandbox)
     test_mode = _flag(raw("TEST_MODE"), "TEST_MODE")
     test_pool_empty = _flag(raw("TEST_POOL_EMPTY"), "TEST_POOL_EMPTY")
     if test_pool_empty and not test_mode:
@@ -551,9 +616,6 @@ def load_config(
     automation_raw = raw("LOGIN_AUTOMATION") or ("on" if device_kind == "platform" else "off")
     if automation_raw not in ("on", "off"):
         raise RunnerError("config_invalid", "LOGIN_AUTOMATION")
-    sandbox = raw("LOGIN_SANDBOX") or "vm"
-    if sandbox not in LOGIN_SANDBOXES:
-        raise RunnerError("config_invalid", "LOGIN_SANDBOX")
     operator_root_raw = raw("GUEST_OPERATOR_ROOT") or ("on" if device_kind == "platform" else "off")
     if operator_root_raw not in ("on", "off"):
         raise RunnerError("config_invalid", "GUEST_OPERATOR_ROOT")
@@ -602,6 +664,7 @@ def load_config(
         login_automation=automation_raw == "on",
         login_automation_set=raw("LOGIN_AUTOMATION") != "",
         login_sandbox=sandbox,
+        login_container_image=container_image,
         golden_template=_optional(
             raw("GOLDEN_TEMPLATE"), "GOLDEN_TEMPLATE", require, lambda v: _file(v, "GOLDEN_TEMPLATE")
         ),
@@ -645,6 +708,23 @@ def load_config(
         central_builds=_central_builds(raw, device_kind),
         build_credentials_socket=_credentials_socket(raw, device_kind),
     )
+
+
+def _container_image(raw: Callable[[str], str], sandbox: str) -> str | None:
+    """`LOGIN_CONTAINER_IMAGE` (ADR-538 section 2): required with `LOGIN_SANDBOX=container`, refused without it, the
+    form of `_CONTAINER_IMAGE_RE`. With the container sandbox every setting of `CONTAINER_HOST_REFUSED` is refused as
+    well: that host runs no VM and holds no operator secret file."""
+    value = raw("LOGIN_CONTAINER_IMAGE")
+    if sandbox != CONTAINER_SANDBOX:
+        if value:
+            raise RunnerError("config_invalid", "LOGIN_CONTAINER_IMAGE")
+        return None
+    for name in CONTAINER_HOST_REFUSED:
+        if raw(name):
+            raise RunnerError("config_invalid", name)
+    if not _CONTAINER_IMAGE_RE.fullmatch(value):
+        raise RunnerError("config_invalid", "LOGIN_CONTAINER_IMAGE")
+    return value
 
 
 ARCHIVE_URL_CHARS = 2048
@@ -795,7 +875,6 @@ class _WorkVmSettings(TypedDict):
     workvm_idle_seconds: int
     workvm_keep_stopped_seconds: int
     workvm_pool_size: int
-    workvm_disk_quota_gib: int
     workvm_queue_seconds: int
     workvm_ssh_port_base: int
     workvm_template: Path | None
@@ -819,7 +898,6 @@ def _workvm(
         "workvm_idle_seconds": integers["WORKVM_IDLE_SECONDS"],
         "workvm_keep_stopped_seconds": integers["WORKVM_KEEP_STOPPED_SECONDS"],
         "workvm_pool_size": integers["WORKVM_POOL_SIZE"],
-        "workvm_disk_quota_gib": integers["WORKVM_DISK_QUOTA_GIB"],
         "workvm_queue_seconds": integers["WORKVM_QUEUE_SECONDS"],
         "log_max_mib": integers["LOG_MAX_MIB"],
         "workvm_ssh_port_base": integers["WORKVM_SSH_PORT_BASE"],
@@ -861,6 +939,7 @@ def environment(config: Config) -> dict[str, str]:
         "MAC_MDM_COMMAND": config.mac_mdm_command,
         "MAC_OPERATORS": ",".join(sorted(config.mac_operators)) or None,
         "LOGIN_SANDBOX": None if config.login_sandbox == "vm" else config.login_sandbox,
+        "LOGIN_CONTAINER_IMAGE": config.login_container_image,
         "RELAY_URL": config.relay_url,
         "RELAY_LISTEN": None if config.relay_listen is None else f"{config.relay_listen[0]}:{config.relay_listen[1]}",
         "ARCHIVE_URL": config.archive_url,

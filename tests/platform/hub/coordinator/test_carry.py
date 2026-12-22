@@ -16,13 +16,15 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub import github_access
 from agent_hub.automerge.rules import policy
-from agent_hub.coordinator import carry, machine, store
+from agent_hub.coordinator import carry, machine, scope, store
 from agent_hub.crypto.ids import uuid7
-from agent_hub.features import COORDINATOR_REVIEW_CARRY, Switches
+from agent_hub.features import COORDINATOR_REVIEW1_SCOPE, COORDINATOR_REVIEW_CARRY, Switches
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError
 from agent_hub.tasks import obligations
 from tests.platform.fixtures.a38_review_comments import generate as reviews
+from tests.platform.hub import installation
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
@@ -36,6 +38,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _state,
     _sweep,
 )
+from tests.platform.hub.installation import ORG_B
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.pulls.test_github_app import NOW, Clock, GitHub
 
@@ -45,6 +48,7 @@ MB, MOVED = "3" * 40, "4" * 40
 """The merge base of the older head with the base branch, and a later one after a merge of the moved base."""
 CUT = '<https://api.github.test/x?page=2>; rel="next"'
 ON = Switches("local", frozenset({COORDINATOR_REVIEW_CARRY}))
+SCOPE_ON = Switches("local", frozenset({COORDINATOR_REVIEW1_SCOPE}))
 BASE = "develop"
 PREFIX = f"/repos/{REPO}"
 
@@ -381,6 +385,39 @@ def test_a_repository_read_only_for_the_overview_carries_nothing(ops: Ops) -> No
     ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo)
     with ops.hub.pool.connection() as connection:
         assert carry.due(connection) == ([], store.FIRST)
+
+
+def test_a_task_never_reads_a_core_pull_request_of_another_organization(
+    ops: Ops, app: GitHubApp, github: GitHub
+) -> None:
+    """ADR-1778: the carry-over and the scope of a later Review 1 see only the core pull requests of the task's own
+    organization (`TASK_PULL`), and read only through that organization's own installation (`judge_due`): a task whose
+    linked pull request belongs to another organization's repository is due on neither path, and a task of an
+    organization that holds no installation on the hub is read for by no client - nothing is sent, nothing kept."""
+    task, _session_id, repo, now = _observed(ops)
+    with ops.hub.pool.connection() as connection:
+        [item], _after = carry.due(connection)
+        assert item.org_id == UUID(ops.desk.org)
+        assert len(scope.due(connection)[0]) == 1
+    # the hub's installation belongs to another organization: the task's organization gets nothing read
+    installed = SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=installation.config(ON, org=ORG_B))
+    scoped = github_access.scope_of(installed)
+    assert scoped is not None
+    scoped.set_installed(frozenset({REPO.lower()}))
+    with ops.hub.pool.connection() as connection:
+        scoped.refresh(connection)
+    assert asyncio.run(carry.judge_due(installed, app)) == 0
+    scope._last[0], scope._after[0] = None, store.FIRST
+    ons = SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=installation.config(SCOPE_ON, org=ORG_B))
+    assert asyncio.run(scope.judge_due(ons, app)) == 0
+    assert github.paths() == []
+    assert not _state(ops, task).carry
+    assert _state(ops, task).scope is None
+    # the pull request's repository belongs to another organization: the task does not see it at all
+    ops.desk.execute("UPDATE hub.core_repo SET org_id = %s WHERE id = %s", ORG_B, repo)
+    with ops.hub.pool.connection() as connection:
+        assert carry.due(connection) == ([], store.FIRST)
+        assert scope.due(connection) == ([], store.FIRST)
 
 
 def test_a_pass_judges_keeps_and_the_machine_counts_the_carry(

@@ -40,11 +40,13 @@ deletion took it; neither has a row, and the startup reconciliation deletes it b
 (`VmManager.reconcile`).
 
 `Pool` keeps `POOL_SIZE` (fixed 1 on every device, `agent_runner.config.POOL_SIZE`, ADR-009 addendum) neutral running
-clones: `refill()` (asynchronous, at most 2 clones in parallel, only while a slot is free, never on the hot path),
-`take(...)` (hot path: the oldest pool VM of the ready golden, only for a placement whose `vm_cpus` are the pool's
-`VM_POOL_CPUS` - another size is cloned fresh -, `POST /v1/assign`, row `assigning` -> `running`) and `purge(...)`
-(pool VMs of a retired golden or of another size than `VM_POOL_CPUS` are deleted, so the pool follows the setting,
-HOT-32).
+clones while the hub's device state names warm reserve VMs (`warm_pool`, the switch `warm_vm_pool`, ADR-1824;
+`VmEnv.warm_pool`, `VmEnv.pool_size`); otherwise it keeps none, `take` hands none out and `purge` gives back the ready
+ones, and a session's VM is cloned on demand: `refill()` (asynchronous, at most 2 clones in parallel, only while a
+slot is free, never on the hot path), `take(...)` (hot path: the oldest pool VM of the ready golden, only for a
+placement whose `vm_cpus` are the pool's `VM_POOL_CPUS` - another size is cloned fresh -, `POST /v1/assign`, row
+`assigning` -> `running`) and `purge(...)` (pool VMs of a retired golden or of another size than `VM_POOL_CPUS` are
+deleted, so the pool follows the setting, HOT-32).
 
 `VmEnv` bundles every collaborator (Lima, store, settings, token files, guest client factory, clocks, random
 sources, the `vm_state` sink, the log, the usage of other runner areas and the host facts of the capacity report), so
@@ -74,17 +76,16 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.vm import records
+from agent_runner.vm import diskfit, records
 from agent_runner.vm.capacity import (
     NO_USAGE,
     SLOT_STATES,
     Capacity,
     Usage,
     compute,
-    disk_room_gib,
     vm_footprint_mib,
 )
-from agent_runner.vm.lima import Instance, Lima, LimaError, memory_gib
+from agent_runner.vm.lima import SHARED_PREFIX, Instance, Lima, LimaError, memory_gib
 from agent_runner.vm.lima import blocking as lima_blocking
 from agent_runner.vm.records import GoldenRef, TokenStore, VmRow
 from agent_runner.vm.room import Room
@@ -162,6 +163,60 @@ def _not_central() -> bool:
     return False
 
 
+def _no_warm_pool() -> bool | None:
+    return False
+
+
+def _readable() -> bool:
+    return False
+
+
+WARM_POOL_FIELD = "warm_pool"
+"""The field of the device state that names whether this device keeps warm reserve VMs (ADR-1824)."""
+WARM_POOL_KEY = "warm_pool"
+"""The `runner.sync_state` key with the state of the hub's `warm_pool` the VM manager applied last (`on`, `off`,
+`unknown` or `unreadable`, `warm_pool_state`; written at each change by `VmManager.refill`, absent before its first
+pass): what `pool status` and `status` report, since they run without the daemon's device state."""
+
+
+def warm_pool_size(size: int, warm: str | None) -> int:
+    """The warm VMs a device keeps by the recorded state of the hub's switch (`WARM_POOL_KEY`): `size` only while it is
+    `on`, none otherwise (ADR-1824)."""
+    return size if warm == "on" else 0
+
+
+def warm_pool_named(desired: Mapping[str, Any] | None) -> bool | None:
+    """Whether the hub's device state names warm reserve VMs (`warm_pool`, the switch `warm_vm_pool`, ADR-1824): True
+    only for `true`; None while the daemon has no device state yet (after its start: the pool neither fills nor drains
+    until the hub named it, so a restart never throws a warm VM away nor clones one); False for `false`, for a device
+    state without the field (an older hub) and for any other value - then the device creates VMs only on demand; a value
+    that is no boolean is moreover reported (`warm_pool_unreadable`). The hub decides (rule E-76); the device keeps no
+    reserve of its own."""
+    if desired is None:
+        return None
+    return desired.get(WARM_POOL_FIELD) is True
+
+
+def warm_pool_unreadable(desired: Mapping[str, Any] | None) -> bool:
+    """True when the device state names `warm_pool` with a value that is no boolean (ADR-1824, ADR-820 §4 and §5): the
+    device keeps no reserve, as for false, and says so visibly (`warm_pool_state` `unreadable`, logged with
+    `cause=decision_missing`), never as a silent off. An absent field (an older hub) is no such value."""
+    return desired is not None and WARM_POOL_FIELD in desired and not isinstance(desired[WARM_POOL_FIELD], bool)
+
+
+def warm_pool_state(warm: bool | None, unreadable: bool) -> str:
+    """The state of the hub's switch as the device applies it, logged and recorded (`WARM_POOL_KEY`): `on`, `off`,
+    `unknown` (no device state yet) or `unreadable` (a value that is no boolean, kept off; `warm_pool_unreadable`)."""
+    if unreadable:
+        return "unreadable"
+    return "on" if warm is True else "off" if warm is False else "unknown"
+
+
+def warm_pool_fields(state: str) -> dict[str, str | int]:
+    """The fields of the log line of a change of `state`: an unreadable value is a visible `decision_missing`."""
+    return {"state": state, "cause": "decision_missing"} if state == "unreadable" else {"state": state}
+
+
 async def _no_usage() -> Usage:
     return NO_USAGE
 
@@ -191,6 +246,11 @@ async def _room_unmeasured(_row: VmRow) -> Room:
     return Room(True)
 
 
+def _no_desired() -> Mapping[str, Any] | None:
+    """Without the session service's device state (`vm.tasks` sets it) the hub names no order of the VMs (ADR-1872)."""
+    return None
+
+
 async def _idle_cpu() -> float:
     return 0.0
 
@@ -206,6 +266,12 @@ def _token() -> str:
 def format_time(value: datetime) -> str:
     """`2026-11-21T12:00:00.000Z` (contracts `time`)."""
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.microsecond // 1000:03d}Z"
+
+
+GIB_BYTES = 1024**3
+CONTAINER_FREE = "disk_container_free_mib"
+CONTAINER_GROWTH = "disk_container_growth_mib"
+"""The measured container figures of the heartbeat (`diskfit.Figures.heartbeat`, DISK-MEASURED.md)."""
 
 
 @dataclass(frozen=True)
@@ -299,7 +365,13 @@ class VmEnv:
     """The other areas' measured counters of the heartbeat's capacity that need the daemon's context (their `FIGURES`,
     `registry.capacity_figures`: the disk figures of a work start, WORK-DISK.md); default: none."""
     session_room: Callable[[VmRow], Awaitable[Room]] = _room_unmeasured
+    allocated_of: Callable[[str], int | None] = lambda _name: None
+    """The allocated bytes of an instance directory of this Lima home by its name (`capacity.allocated_bytes`), None
+    when unknown (`diskfit.session_disks`; default: never known, every disk counts its whole nominal size)."""
     """The measured room of a running VM for one more session (`vm.room.checker`; default: room)."""
+    desired: Callable[[], Mapping[str, Any] | None] = _no_desired
+    """The device state of the last reconcile (`SessionEnv.desired`), for the hub's order of the running VMs of a
+    workgroup (`session_vm_order`, `lifecycle.hub_vm_order`, ADR-1872); default: none, the running VMs by ID."""
     placements: dict[str, int] = field(default_factory=dict)
     """Placements of sessions by reason (`agent_runner_vm_placements_total{reason}`, HOT-32)."""
     room_checks: dict[str, int] = field(default_factory=dict)
@@ -314,13 +386,6 @@ class VmEnv:
     # Host facts of the capacity report (None: unknown, the counter is left out).
     cpus: Callable[[], int | None] = _unknown
     disk_free_mib: Callable[[], int | None] = _unknown
-    disk_total_gib: Callable[[], int | None] = _unknown
-    """The size of the VM volume in GiB (`capacity.disk_total_gib`; its APFS container): the bound of the disks the
-    device hands out (`Pool.disk_room_gib`); None: unknown, no bound."""
-    allocated_gib: Callable[[str], int | None] = _not_measured
-    """The GiB the instance of a Lima name really allocated on the VM volume (`capacity.allocated_gib`): what a
-    stopped workgroup VM books in `Pool.disk_room_gib` (ADR-1085 D3, addendum of 2026-12-15); None: not measured, its
-    whole disk counts."""
     measured_used_mib: Callable[[], int | None] = _unknown
     """The memory the host really uses now (`capacity.measured_used_mib`, `vm_stat`); None: unknown, the promise counts
     (ADR-364)."""
@@ -335,16 +400,33 @@ class VmEnv:
     central: Callable[[], bool] = _not_central
     """This installation is a central executor now (`central.role.current`, ADR-538 section 1): it runs no session VM,
     so it keeps no warm one (`pool_size`); default: never."""
+    warm_pool: Callable[[], bool | None] = _no_warm_pool
+    """Whether the hub's device state names warm reserve VMs (`warm_pool_named` of the newest device state, ADR-1824):
+    True keeps `VmSettings.pool_size`, False keeps none and gives back the ready ones, None (no device state yet) holds
+    the pool as it is. Default: False, VMs only on demand."""
+    warm_pool_unreadable: Callable[[], bool] = _readable
+    """Whether the newest device state names `warm_pool` with a value that is no boolean (`warm_pool_unreadable`):
+    `warm_pool` is False then, and the change is logged as `decision_missing`. Default: never."""
 
     def pool_size(self) -> int:
-        """The warm VMs to keep now: `VmSettings.pool_size`, none while this installation is a central executor."""
-        return 0 if self.central() else self.settings.pool_size
+        """The warm VMs to keep now: `VmSettings.pool_size` while the hub names warm reserve VMs (`warm_pool`), none
+        otherwise and none while this installation is a central executor."""
+        if self.central() or self.warm_pool() is not True:
+            return 0
+        return self.settings.pool_size
+
+    def pool_unknown(self) -> bool:
+        """True while the device state has not named `warm_pool` yet (`warm_pool` is None) on a device whose pool would
+        otherwise hold VMs: the pool fills nothing and gives nothing back until the hub named it (`Pool.purge`)."""
+        return not self.central() and self.settings.pool_size > 0 and self.warm_pool() is None
 
     # -- helpers shared by pool and lifecycle ------------------------------------------------------------------
 
     async def emit(self, row: VmRow, **extra: Any) -> None:
         """Report the row's state to the `vm_state` sink (outbox item, 03-api.md section 6.1); `extra` adds the
-        optional `upgrade` or `replaced_by` (ADR-093 section 3)."""
+        optional `upgrade` or `replaced_by` (ADR-093 section 3). `disk_gib` is the row's own disk (`records.disk_of`:
+        the disk of its cores, or of a larger golden its clone got), never the pool size's: the hub reserves a new
+        session VM's disk by it until the device measured it (`agent_hub.scheduler.diskroom`, review 1 of #1855)."""
         await self.sink(
             {
                 "vm_id": row.id,
@@ -353,7 +435,7 @@ class VmEnv:
                 "golden_version": row.golden_version,
                 "cpus": row.cpus,
                 "memory_mib": row.memory_mib,
-                "disk_gib": self.settings.disk_gib,
+                "disk_gib": await records.disk_of(self.db, row.id),
                 "at": format_time(self.now()),
                 **extra,
             }
@@ -599,6 +681,29 @@ def _unassigned(health: Health) -> bool:
     return health.state == "unassigned"
 
 
+GIB = 1024**3
+
+
+async def clone_disk_gib(env: VmEnv, golden: GoldenRef, cpus: int) -> int:
+    """The disk a new VM of `cpus` cores gets as a clone of `golden`: exactly the disk of its cores on the device's
+    class (15 GiB per core, `VmSettings.disk_of`), but never less than the golden's own disk, read from Lima before
+    every clone and never assumed. Lima grows a clone and never shrinks it ("shrinking the disk ... is not
+    supported", every start on class M5 on 2026-12-15): a golden built before the 15 GiB images (a mixed upgrade,
+    until the device built its new golden) gives its clones its larger disk, and the row, the in-flight booking and
+    the disk room count that larger disk (`vm.clone_disk`), never the smaller one of the cores. The same rule as the
+    work VMs' bases (`agent_runner.workvm.manager.WorkVms._clone_disk`)."""
+    wanted = env.settings.disk_of(cpus)
+    # a shared golden cache (`cache-golden-<tag>`, `image adopt`) lies outside the runner's prefix: `get` refuses it,
+    # `shared` reads it, as `golden.Builder.adopt` does; every other golden is the runner's own instance
+    read = env.lima.shared if golden.lima_name.startswith(SHARED_PREFIX) else env.lima.get
+    found = await env.blocking(read, golden.lima_name)
+    base = 0 if found is None else -(-found.disk_bytes // GIB)
+    if base <= wanted:
+        return wanted
+    env.log("vm.clone_disk", {"golden": golden.lima_name, "cpus": cpus, "booked_gib": base, "cores_gib": wanted})
+    return base
+
+
 class Provisioner:
     """Clone + start + health (+ self-test) of one VM (see the module docstring)."""
 
@@ -614,10 +719,12 @@ class Provisioner:
         pool: bool,
         before_clone: Callable[[str], Awaitable[None]] | None = None,
         cpus: int | None = None,
+        disk_gib: int | None = None,
     ) -> str:
         """Provision a VM of `cpus` cores (a size of the device class's table - 1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on
         M5 -, with RAM and disk from that row; None: the pool's `VM_POOL_CPUS`); returns its
-        Lima name. Retries once under a new name, then `vm_start_failed`.
+        Lima name. Retries once under a new name, then `vm_start_failed`. `disk_gib` is the clone's disk as the caller
+        booked it (`clone_disk_gib`); None: read here the same way.
 
         `before_clone(name)` runs before each clone (the hot path records the name in the row first, so the row
         always names the instance that may exist).
@@ -632,9 +739,9 @@ class Provisioner:
                 await before_clone(name)
             guard = env.guard(name)
             try:
-                await self._provision(
-                    golden, name, token, pool=pool, guard=guard, cpus=env.settings.cpus if cpus is None else cpus
-                )
+                cores = env.settings.cpus if cpus is None else cpus
+                disk = await clone_disk_gib(env, golden, cores) if disk_gib is None else disk_gib
+                await self._provision(golden, name, token, pool=pool, guard=guard, cpus=cores, disk_gib=disk)
             except (RunnerError, OSError) as exc:
                 env.start_failures += 1
                 code = exc.code if isinstance(exc, RunnerError) else "vm_files"
@@ -655,7 +762,7 @@ class Provisioner:
         raise RunnerError("vm_start_failed")
 
     async def _provision(
-        self, golden: GoldenRef, name: str, token: str, *, pool: bool, guard: threading.Lock, cpus: int
+        self, golden: GoldenRef, name: str, token: str, *, pool: bool, guard: threading.Lock, cpus: int, disk_gib: int
     ) -> None:
         env = self.env
 
@@ -667,11 +774,11 @@ class Provisioner:
             return run
 
         # cores, RAM and disk of the cores on this device's class (ADR-1085 D3): the golden has the disk of one package,
-        # grown here
+        # grown here; a larger golden of an older build gives its own disk (`clone_disk_gib`)
         sets = [
             f".cpus = {cpus}",
             f'.memory = "{memory_gib(env.settings.memory_of(cpus))}GiB"',
-            f'.disk = "{env.settings.disk_of(cpus)}GiB"',
+            f'.disk = "{disk_gib}GiB"',
         ]
         if pool:
             sets.append(SELFTEST_SET)
@@ -724,10 +831,21 @@ class Pool:
         # check awaits the store, so without it two claimants could both take the last free slot. It is the device's
         # one transaction (`Admission.lock`), so the work VMs never claim the same RAM meanwhile.
         self.slot_lock = env.admission.lock
+        self._pool_disks: dict[str, int] = {}
+        """`pool_disk_gib` per golden version."""
         self.disk_reserved = 0
         """GiB checked under `slot_lock` that the store's rows do not show yet (`VmManager._slot`): the disk of a clone
         until its row holds it, the growth of a restart until it ends. Counted in `disk_room_gib` and, through
         `Admission.pending_disk`, in the work VMs' disk room (`disk_in_flight`)."""
+
+    async def pool_disk_gib(self, golden: GoldenRef) -> int:
+        """The disk a pool VM cloned from `golden` gets (`clone_disk_gib` at the pool's cores), read from Lima once per
+        golden version and kept: the hand-out (`take`) makes no Lima call on the hot path."""
+        found = self._pool_disks.get(golden.version)
+        if found is None:
+            found = await clone_disk_gib(self.env, golden, self.env.settings.cpus)
+            self._pool_disks = {golden.version: found}  # one golden at a time: an older version's figure goes
+        return found
 
     def disk_in_flight(self) -> int:
         """GiB of workgroup VMs in flight that no row shows yet (`disk_reserved` and the pool VMs being filled): the
@@ -736,26 +854,32 @@ class Pool:
         return self.disk_reserved + self.filling * self.env.settings.disk_gib
 
     async def disk_room_gib(self) -> int | None:
-        """The disk a new workgroup VM may still be promised (`capacity.disk_room_gib`, ADR-1085 D3): the VM volume less
-        the host reserve less the disks of every VM of the device that is not deleted - the workgroup VMs' rows, the
-        other areas' VMs (`Usage.disk_gib`) - and of those in flight without a row (the clones of `disk_reserved`, the
-        pool VMs being filled). None: no bound - a device of a class that is not sold (M5: the owner's rule that only
-        the sold class never overbooks the disk, so such a device holds as many VMs as before) or a volume of unknown
-        size. A stopped workgroup VM books what it really allocated (`VmEnv.allocated_gib`,
-        `capacity.booked_disk_gib`): it cannot grow until its restart books the rest. Call it under `slot_lock`."""
-        if vm_size.overcommit(self.env.settings.vm_class):
+        """The device's last physical check of a new workgroup VM's disk, measured (owner order of 2026-12-19, #1855;
+        `agent_runner.vm.diskfit`): the measured free space of the VM volume's container (`VmEnv.disk_free_mib`: what
+        the host and every VM already wrote is out of it, so nothing of that is subtracted again) less what every disk
+        of the device may still take - each workgroup VM row that is neither deleted nor stopped (a stopped VM cannot
+        grow; what it wrote is out of the free space, and its restart books its disk again, `_restart_disk`) with its
+        nominal disk less what it provably wrote on its own (`diskfit.session_disks`: its allocated blocks less its
+        golden's, so a written block counts once), the other areas' VMs (`Usage.disk_gib`) and those in flight without
+        a row (the clones and restarts of `disk_reserved`, the pool VMs being filled) with their whole nominal disk.
+        A device with work VMs reports the container's figures itself (`VmEnv.figures`, the work VM area's
+        `disk_container_free_mib` and `disk_container_growth_mib`, which hold every disk of the device - each work VM
+        less what it wrote on its own beside its slot's base - and the disk in flight): then exactly those, as the hub
+        reads them, so a work VM's written blocks never count twice here either (review 1 of #1855). The same on
+        every device class: no reserve, no volume total and no class exception of the device's own; the hub judges by
+        the same figures. None: the free space is not known (the hub's judgement stands). Call it under `slot_lock`."""
+        measured = await self.env.figures()
+        if CONTAINER_FREE in measured and CONTAINER_GROWTH in measured:
+            return (measured[CONTAINER_FREE] - measured[CONTAINER_GROWTH]) // 1024
+        free = self.env.disk_free_mib()
+        if free is None:
             return None
-        total = self.env.disk_total_gib()
-        if total is None:
-            return None
-
-        async def allocated(lima_name: str) -> int | None:
-            # a walk of one instance directory, never in the pool of `limactl` calls: a clone there may take minutes
-            return await asyncio.to_thread(self.env.allocated_gib, lima_name)
-
-        rows = await records.disk_promised(self.env.db, allocated)
+        found = await records.disks(self.env.db)
+        goldens = await records.golden_names(self.env.db)
+        disks = await asyncio.to_thread(diskfit.session_disks, found, goldens, self.env.allocated_of, GIB_BYTES)
+        rows = -(-sum(disk.growth_bytes for disk in disks) // GIB_BYTES)  # rounded up: never a promised byte too many
         other = (await self.env.other_usage()).disk_gib
-        return disk_room_gib(total, rows + other + self.disk_in_flight())
+        return free // 1024 - (rows + other + self.disk_in_flight())
 
     async def ready_disk_gib(self) -> int:
         """GiB of disk the ready pool VMs hold (state `pool`: unassigned, no workgroup and no session; a VM that boots
@@ -781,8 +905,10 @@ class Pool:
             return finish
         return None
 
-    async def missing(self, golden: GoldenRef | None) -> int:
-        """Clones to start now: up to POOL_SIZE, at most 2 in flight, only into free slots."""
+    async def missing(self, golden: GoldenRef | None, disk_gib: int | None = None) -> int:
+        """Clones to start now: up to POOL_SIZE, at most 2 in flight, only into free slots, and only as many as the
+        measured disk room holds with the disk each clone really gets (`disk_gib`, `clone_disk_gib`: a larger golden's
+        own disk; None: the cores' disk)."""
         if golden is None or self.env.stopping():
             return 0
         ready = len(await records.live(self.env.db, "pool"))
@@ -799,20 +925,27 @@ class Pool:
         found = max(min(wanted, MAX_PARALLEL_FILLS - self.filling, room), 0)
         disk = await self.disk_room_gib() if found else None
         if disk is not None:  # a warm VM's disk is promised like any other (ADR-1085 D3): no clone the disk cannot hold
-            found = min(found, max(disk, 0) // self.env.settings.disk_gib)
+            found = min(found, max(disk, 0) // (disk_gib or self.env.settings.disk_gib))
         return found
 
     async def purge(self, golden: GoldenRef | None) -> int:
         """Delete pool VMs of another golden, of another size than a new VM or booted with another operator-root value
         than the device's now (ADR-465 addendum: a device switched off never hands out a VM that still gives the runner
-        account root); all when there is no golden or the pool is disabled. A pool VM is free by definition, the claim
-        (`expect`) never takes one a session just took."""
+        account root); all when there is no golden or the pool is disabled - also when the hub's device state names no
+        warm reserve VMs (`VmEnv.warm_pool` False, ADR-1824), but not while it has named nothing yet
+        (`VmEnv.pool_unknown`). A pool VM is free by definition, the claim (`expect`) never takes one a session just
+        took, so a VM `take` moved to `assigning` stays with its workgroup."""
         removed = 0
         settings = self.env.settings
-        disabled = self.env.pool_size() == 0
+        disabled = self.env.pool_size() == 0 and not self.env.pool_unknown()
+        wanted = None if golden is None or disabled else await self.pool_disk_gib(golden)
         for row in await records.live(self.env.db, "pool"):
             outdated = golden is None or row.golden_version != golden.version or disabled
-            resized = not settings.current_size(row)
+            # of another disk than a clone of the golden gets now (#1858): a pool VM from before the 15 GiB per core,
+            # or one whose row recorded the cores' disk while its golden was larger, also with the same golden
+            resized = not settings.current_size(row) or (
+                wanted is not None and await records.disk_of(self.env.db, row.id) != wanted
+            )
             switched = not (outdated or resized) and await self.env.operator_root_stale(row.lima_name)
             if (outdated or resized or switched) and await self.env.delete(row, expect=("pool",)) is not None:
                 if resized:
@@ -826,8 +959,10 @@ class Pool:
         """Fill the pool; returns the number of VMs added. A round with a failure ends the refill (retried later)."""
         added = 0
         while True:
+            # the disk a clone of the golden gets, read from Lima before the slot lock (no Lima call under it)
+            disk_gib = None if golden is None else await self.pool_disk_gib(golden)
             async with self.slot_lock:
-                count = await self.missing(golden)
+                count = await self.missing(golden, disk_gib)
                 if count == 0 or golden is None:
                     return added
                 # Each clone boots with `START_CORES` (admission, Release 44): a second one only when the CPU still
@@ -857,8 +992,12 @@ class Pool:
         token = env.random_token()
         if not reserved:
             self.filling += 1
+        larger = 0  # GiB of a golden's larger disk beyond the cores', booked while the clone has no row yet
         try:
-            name = await self.provisioner.create(golden, vm_id=vm_id, token=token, pool=True)
+            disk_gib = await clone_disk_gib(env, golden, env.settings.cpus)
+            larger = disk_gib - env.settings.disk_gib  # no await between: atomic on the event loop
+            self.disk_reserved += larger
+            name = await self.provisioner.create(golden, vm_id=vm_id, token=token, pool=True, disk_gib=disk_gib)
             written = False
             try:
                 env.tokens.write(vm_id, token)
@@ -872,7 +1011,7 @@ class Pool:
                     token_sha256=records.token_hash(token),
                     cpus=env.settings.cpus,
                     memory_mib=env.settings.memory_mib,
-                    disk_gib=env.settings.disk_gib,
+                    disk_gib=disk_gib,
                     created_at=env.now(),
                 )
             except BaseException:
@@ -883,6 +1022,7 @@ class Pool:
                 raise
         finally:
             self.filling -= 1
+            self.disk_reserved -= larger
         # out of `filling` and in the store: it settles from here like a started VM (`Admission.settling_mib`)
         env.admission.settle(vm_footprint_mib(row.memory_mib), row.id)
         await env.emit(row)
@@ -896,13 +1036,20 @@ class Pool:
 
         A pool VM that refuses the assignment or does not answer is deleted and the next one is tried, and so is one
         that booted with another operator-root value than the device's now (`VmEnv.operator_root_stale`).
+
+        None as well while the pool keeps no VM (`VmEnv.pool_size` 0: the hub names no warm reserve VMs, ADR-1824): the
+        session's VM is cloned on demand, and a warm VM left from before goes with the next `purge`.
         """
         env = self.env
-        if cpus is not None and cpus != env.settings.cpus:
+        if (cpus is not None and cpus != env.settings.cpus) or env.pool_size() == 0:
             return None
         while True:
             size = (env.settings.cpus, env.settings.memory_mib)
-            row = await records.take_pool(env.db, golden.version, org_id, wg_id, env.now(), size=size)
+            try:
+                disk = await self.pool_disk_gib(golden)
+            except LimaError:  # the golden's disk is unknown: no pool VM is handed out, the start clones
+                return None
+            row = await records.take_pool(env.db, golden.version, org_id, wg_id, env.now(), size=size, disk_gib=disk)
             if row is None:
                 return None
             try:

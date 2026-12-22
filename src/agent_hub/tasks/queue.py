@@ -17,10 +17,13 @@ received it carries `undelivered {since, reason}`: the person sees on the task -
 `PROMPT_SECONDS` (5 minutes, `agent_hub.failover.watchdog`), after which the watchdog moves an idle or suspended
 session's undelivered prompt to a next attempt; the mark tells the person about it, it changes nothing. `since` is the
 end of the period, `reason` - in this order - `device_offline` (the session's device is offline or there is none),
-`session_held` (the session holds its prompts on purpose: a model-quota wait, a credit or budget stop - the watchdog's
-`HOLDING_REASONS`), `session_working` (another turn of the session still runs), `session_paused` (the session is paused
-or being resumed), `session_starting` (the session is still starting), `not_taken` (the session waits for input and its
-device has not delivered the prompt) or `session_ending` (the session is stopping; the next one takes the prompt).
+`session_held` (the session holds its prompts on purpose: a model-quota wait while the hub's order waits, its
+`wait_until` or the wait of its current access order, a credit or budget stop - the watchdog's `HOLDS_SQL`; a session
+still `suspended` with the reason `model_quota_exhausted` after its wait was lifted holds nothing and is
+`session_paused`, unless its organization's credit is used up), `session_working` (another
+turn of the session still runs), `session_paused` (the session is paused or being resumed), `session_starting` (the
+session is still starting), `not_taken` (the session waits for input and its device has not delivered the prompt) or
+`session_ending` (the session is stopping; the next one takes the prompt).
 
 **Withdraw** (`POST /v1/tasks/{task}/prompts/{event}/withdraw`, `task:write`): only the prompt's author (a user's
 agent acts as its user) may take back a prompt of the queue. One transaction, serialised with the follow-ups of the
@@ -57,6 +60,7 @@ import psycopg
 
 from agent_hub.agents.store import acting_user
 from agent_hub.audit.recorder import unchanged
+from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import PROMPT_WITHDRAW, outdated_devices
 from agent_hub.errors import HubError
@@ -105,15 +109,21 @@ def queued(
     return held, sorted(queue, key=lambda entry: entry[0].scope_seq)
 
 
-def session_states(connection: Connection, session_ids: list[str]) -> dict[str, tuple[str, bool]]:
-    """`(state, holds)` of each of the sessions, by ID; `holds`: it holds its prompts on purpose (a model-quota wait,
-    a credit or budget stop - the rule of `agent_hub.failover.watchdog`)."""
+def session_states(connection: Connection, session_ids: list[str], now: datetime) -> dict[str, tuple[str, bool]]:
+    """`(state, holds)` of each of the sessions, by ID; `holds`: it holds its prompts on purpose - the rule of
+    `agent_hub.failover.watchdog`: a model-quota wait while the hub's order waits, a credit or budget stop, or a session
+    suspended for model quota while its organization's credit is used up (credit first, read only for such sessions)."""
     found = connection.execute(
-        "SELECT id, state, wait_until IS NOT NULL OR COALESCE(state_reason, '') = ANY(%s) FROM hub.session"
-        " WHERE id = ANY(%s::uuid[])",
+        f"SELECT s.id, s.state, {watchdog.HOLDS_SQL}, {watchdog.QUOTA_PAUSED}, s.org_id FROM hub.session s"
+        " WHERE s.id = ANY(%s::uuid[])",
         (list(watchdog.HOLDING_REASONS), sorted(set(session_ids))),
     ).fetchall()
-    return {str(row[0]): (str(row[1]), bool(row[2])) for row in found}
+    paused = {row[4] for row in found if not row[2] and row[3]}
+    exhausted = credit.exhausted_orgs(connection, sorted(paused, key=str), now) if paused else {}
+    return {
+        str(row[0]): (str(row[1]), bool(row[2]) or (bool(row[3]) and exhausted.get(str(row[4]), False)))
+        for row in found
+    }
 
 
 REASON_OF_STATE = {
@@ -146,7 +156,7 @@ def queue_json(connection: Connection, task_id: UUID, now: datetime, window: int
         connection, [device for _p, _s, device in shown if device is not None], now, window
     )
     late = [session for prompt, session, _device in shown if now - prompt.received_at >= UNDELIVERED_AFTER]
-    states = session_states(connection, late) if late else {}
+    states = session_states(connection, late, now) if late else {}
     entries = []
     for prompt, session, device in shown:
         if prompt.event_id in withdrawing:

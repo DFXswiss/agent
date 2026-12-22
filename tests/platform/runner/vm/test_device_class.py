@@ -105,19 +105,20 @@ def test_the_same_class_changes_nothing(tmp_path: Path) -> None:
 def test_every_vm_has_the_ram_and_disk_of_the_device_class() -> None:
     """A workgroup VM and a pool VM (`VmSettings`), and a work, test, browser, login or CI VM and a pool entry
     (`Settings.sizes`) get their cores with the RAM and disk of that size in the table of the device's class (ADR-1085
-    D15): class M5 has disks of its own (25, 25, 50, 100, 200 GiB) and 16 cores with 48 GiB."""
+    D15): class M5 has 15 GiB of disk per core as M6 (owner decision of 2026-12-19, #1858: 15, 30, 60, 120, 240 GiB)
+    and 16 cores with 48 GiB."""
     m5 = VmSettings(
-        cpus=4, memory_mib=8192, disk_gib=50, memory_reserve_mib=None, vm_idle_seconds=600, vm_class=vm_size.M5
+        cpus=4, memory_mib=8192, disk_gib=60, memory_reserve_mib=None, vm_idle_seconds=600, vm_class=vm_size.M5
     )
-    assert (m5.memory_of(2), m5.disk_of(2)) == (4096, 25)
-    assert (m5.memory_of(16), m5.disk_of(16)) == (49152, 200)
+    assert (m5.memory_of(2), m5.disk_of(2)) == (4096, 30)
+    assert (m5.memory_of(16), m5.disk_of(16)) == (49152, 240)
     assert m5.current_size(row(4, 8192))
     assert has_size(row(4, 8192), 4)  # without a class: M6
     assert not has_size(row(16, 32768), 16, vm_size.M5)  # a former 16-core VM of 32 GiB is no M5 size
     work = Settings(
         slots=1, max_cpus=16, idle_seconds=600, queue_seconds=60, ssh_port_base=1, test_mode=True, vm_class="M5"
     )
-    assert (work.sizes[4], work.sizes[16]) == ((4, 8192, 50), (16, 49152, 200))
+    assert (work.sizes[4], work.sizes[16]) == ((4, 8192, 60), (16, 49152, 240))
     assert 12 not in work.sizes  # 12 cores only on M6
     choice = resources.choose(None, 16, max_cpus=16, vm_class=vm_size.M5)
     assert choice is not None
@@ -126,8 +127,9 @@ def test_every_vm_has_the_ram_and_disk_of_the_device_class() -> None:
         resources.choose(None, 12, max_cpus=16, vm_class=vm_size.M5)
     with pytest.raises(vm_size.VmSizeInvalid, match=r"cores not offered on class M6: 16 \(offered: 1, 2, 4, 8, 12\)"):
         resources.choose(None, 16, max_cpus=16, vm_class=vm_size.M6)
-    # a declaration names the disk of its size in the device's class
-    need = resources.parse("cpus=4 disk=50GiB", "ci.sh", 2)
-    assert resources.choose(need, None, max_cpus=8, vm_class=vm_size.M5) is not None
-    with pytest.raises(vm_size.VmSizeInvalid, match="disk 50GiB does not follow from the cores"):
-        resources.choose(need, None, max_cpus=8, vm_class=vm_size.M6)
+    # a declaration names the disk of its size, 15 GiB per core on every class (#1858)
+    need = resources.parse("cpus=4 disk=60GiB", "ci.sh", 2)
+    for vm_class in (vm_size.M5, vm_size.M6):
+        assert resources.choose(need, None, max_cpus=8, vm_class=vm_class) is not None
+    with pytest.raises(resources.DeclarationError, match="disk 50GiB does not follow from the cores"):
+        resources.parse("cpus=4 disk=50GiB", "ci.sh", 2)  # the former M5 disk of 4 cores

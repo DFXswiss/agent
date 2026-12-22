@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-subscriptions.response.json",
+  "title": "GET /v1/orgs/{org}/subscriptions response",
+  "description": "The organization's subscriptions (ADR-1892), each as a row of the owner's list (objects.json subscription_row), for every active admin of the organization; rotation_due: a holder of the current epoch of the organization's credential key is no reader any more, so an admin's client rotates it (POST /v1/orgs/{org}/credentials/rotate).",
+  "type": "object",
+  "properties": {
+    "subscriptions": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/subscription_row"
+      },
+      "minItems": 0,
+      "maxItems": 200
+    },
+    "rotation_due": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "subscriptions",
+    "rotation_due"
+  ],
+  "additionalProperties": false
+}

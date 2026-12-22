@@ -29,6 +29,9 @@ export interface ChartProps {
   /** Theme tokens of the series in their order, for a chart with more series than the chart tokens
    *  (`chart-series-1` … `-4`) that must tell every one apart (a stacked chart); absent, the chart tokens in turn. */
   readonly palette?: readonly SeriesToken[] | undefined;
+  /** A point between two gaps (null values) is drawn as a dot, so a value the hub answered alone stays visible (the
+   *  history of the open pull requests, ADR-1516 section 8); absent, a line chart shows no points. */
+  readonly isolated?: boolean | undefined;
 }
 
 /** The total of every point as the hub sums it, in the order of `ChartData.x`; null where the hub has none (an hour

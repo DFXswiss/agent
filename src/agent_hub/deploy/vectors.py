@@ -7,9 +7,8 @@ reader key with their fingerprints, the three signed texts of the device (hub re
 one entry of each kind with its header, body JSON, HPKE `info`, ephemeral keys and the intermediate values of every
 HPKE setup. Negative cases name the operations of `OPS` and fail with exactly their code.
 
-The tests build the cases at run time. The file `contracts/vectors/deploy-mailbox.json` is written from them once the
-section is registered in `SECTIONS` (step 2 of ADR-849); until then `SECTIONS` is empty, so the generator writes no
-file and `test_vectors_file_is_current` expects none.
+The tests build the cases at run time. The file `contracts/vectors/deploy-mailbox.json` is written from them: step 5 of
+ADR-849 (the hub's device API) registered the section in `SECTIONS`, and the generator's currency test compares it.
 """
 
 from __future__ import annotations
@@ -35,10 +34,10 @@ SIGNED_AT = "2026-12-15T09:00:10Z"
 TARGET = fixed_id("deploy/target")
 REQUEST_TEXT = (
     "dfx-deploy-approval-v1\n"
-    "repository DFXswiss/backend\n"
+    "repository example-org/service\n"
     "environment prd\n"
     "branch main\n"
-    "target prd-host/api/dfx-api\n"
+    "target host-a/api/service\n"
     "commit 0123456789abcdef0123456789abcdef01234567\n"
     "base fedcba9876543210fedcba9876543210fedcba98\n"
     "rollback no\n"
@@ -49,7 +48,7 @@ REQUEST_TEXT = (
 )
 STATUS_TEXT = (
     "dfx-deploy-status-v1\n"
-    "target prd-host/api/dfx-api\n"
+    "target host-a/api/service\n"
     "time 2026-12-15T09:02:00Z\n"
     "deployed fedcba9876543210fedcba9876543210fedcba98\n"
     "request none\n"
@@ -295,7 +294,7 @@ def _wrong_request_entry(keys: Json, signed: Json) -> Json:
 
 def _non_ascii_entry(keys: Json, signed: Json) -> Json:
     """A proposal whose text is not printable ASCII, sealed by hand (`seal_entry` refuses to seal it)."""
-    text = REQUEST_TEXT.replace("DFXswiss", "DFXschweizä")
+    text = REQUEST_TEXT.replace("example-org", "exämple-org")
     header = _header("proposal", "non-ascii", {"not_after": "2026-12-16T09:00:00Z", "request": "0" * 64})
     body = body_json({"sig": signed["proposal"], "text": text, "v": 1})
     ephemeral = x25519_private(fixed("deploy/eph/non-ascii/reader"))
@@ -354,5 +353,5 @@ def build_deploy_mailbox() -> Json:
     }
 
 
-SECTIONS: list[Section] = []
-"""Empty until step 2 of ADR-849 registers `Section("deploy-mailbox", build_deploy_mailbox)`."""
+SECTIONS: list[Section] = [Section("deploy-mailbox", build_deploy_mailbox)]
+"""Registered with step 5 of ADR-849 (the device API): the generator writes `contracts/vectors/deploy-mailbox.json`."""

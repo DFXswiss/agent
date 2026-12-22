@@ -238,7 +238,7 @@ describe('boot', () => {
 });
 
 describe('layout', () => {
-  it('sends anonymous visitors of account routes to the sign-in and shows the sign-in link', async () => {
+  it('sends anonymous visitors of account routes to the sign-in, without the header sign-in link there', async () => {
     const harness = await renderApp('/settings');
     await screen.findByTestId('login.page');
     expect(harness.router.state.location.search).toBe('?next=%2Fsettings');
@@ -249,12 +249,24 @@ describe('layout', () => {
     );
     expect(screen.getByTestId('shell.layout')).not.toHaveClass('md:grid-cols-[4.5rem_minmax(0,1fr)]');
     expect(screen.queryByTestId('shell.sidebar')).toBeNull();
-    expect(screen.getByTestId('shell.signin')).toBeInTheDocument();
+    // the sign-in page signs in with its own button: the header leaves its sign-in link out there
+    expect(screen.queryByTestId('shell.signin')).toBeNull();
     const brand = screen.getByTestId('shell.brand');
     expect(brand.closest('header')).toBe(screen.getByTestId('shell.header'));
     expect(within(brand).getByRole('img', { name: 'DFX' })).toBeInTheDocument();
     expect(brand).toHaveTextContent('Agent');
     expect(screen.queryByTestId('shell.connection.live')).toBeNull();
+  });
+
+  it('keeps the header sign-in link on the other signed-out pages', async () => {
+    const harness = await renderApp('/recover');
+    await screen.findByTestId('recover.page');
+    expect(screen.getByTestId('shell.signin')).toHaveAttribute('href', '/login');
+    await act(async () => {
+      await harness.router.navigate('/login');
+    });
+    await screen.findByTestId('login.page');
+    expect(screen.queryByTestId('shell.signin')).toBeNull();
   });
 
   it('activates the org of the route and shows the blocking state of a blocked org', async () => {

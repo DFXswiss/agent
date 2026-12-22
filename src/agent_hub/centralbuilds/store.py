@@ -7,7 +7,7 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    (`agent_hub.central.store.executors`) or not present (`presence.online_devices`: a live connection with a recent
    heartbeat, the plain presence rule without the minimum runner version, E-89) ends `error` with `executor_lost`; a
    build whose device is not present while it builds or uploads is `lost` and placed again, at most four times per
-   head. A running build is never stopped for a feature or a channel its executor no longer announces. Both are read
+   build. A running build is never stopped for a feature or a channel its executor no longer announces. Both are read
    once per pass for all builds, as the newest record of every rule's reads (`last_reads`), so a pass stays within the
    bound of 100 ms at the volume of V18 (`test_loop_timing.py`).
 2. **Heads.** For every rule in force the job read the head of the rule's branch with the hub's read-only App
@@ -28,7 +28,14 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    the workgroup of the rule's fixed task (`agent_hub.scheduler.load.candidates`: active, online, not closed for new
    work, no central executor, the organization's credit not used up), that announced `ci.central_build`, meets the
    minimum runner version and has room for the rule's cores (a free VM slot and 2 GiB of the VM memory budget per
-   core). Without one the build waits `placing`.
+   core). Without one the build waits `placing`. A build a device gave back with `refused` (`loop.on_refused`, ADR-1774
+   section 1.4: the device refused its VM before it existed) waits `placing` with the reason `refused` and that device
+   in its row, and every placement of its head leaves out each device that refused it within the hold (`refusing`,
+   `refusal_hold`: `AGENT_HUB_REFUSAL_HOLD_SECONDS`, at least two intervals of the loop): just that VM goes to another
+   eligible device, nothing else moves, and while no device can take it, it shows `refused` and is placed as soon as
+   one can. The fourth refused placement ends the build `error` with `refused`, and the next poll judges the same head
+   again (`loop.judged_again`): that placement ran nothing, and the hold keeps the refusing devices out of the new
+   build too.
 5. **Retries.** A step the executor reported `unreachable` is ordered again by the next pass, which raises its attempt
    (`loop.retry`) and tells the executor; the report itself orders nothing new, so the step repeats only with the
    hub's poll, and the sixth report ends the build `error` with `unreachable`.
@@ -44,15 +51,16 @@ executor verifies them and judges a rule's conflict with the other rules against
 version it was never ordered for still reaches it. The device reads its
 builds in `central_builds` (`device_orders`): the build, the executor and its archive channel, the rule's fixed task
 with its organization, workgroup and main session (`with_owners`), the kind of the rule (which fixed build command
-runs), the cores, the time limit, the size limit, the head and the placement - no repository, branch, path, image or
-tag.
+runs), the cores, the time limit, the size limit, the head and the placement, and `replace_refused` (the hub takes
+`refused` with the placement, `REPLACES`) - no repository, branch, path, image or tag.
 
 **Published images** (`published`): the newest `published` row of every external rule with the signed digest and the
 revision tag the executor reported (ADR-538 section 4c, amendment of #1632), which `GET /v1/platform/build-rules`
 lists for the operator next to the rules (`published`), so a consumer pins exactly that digest.
 
 **Reports** (`step_report`, `device_report`): only from the build's executor (a step) or the build's device; a report
-that does not fit the build's state changes nothing. Every row the hub appends writes the audit row
+that does not fit the build's state changes nothing - also a `refused` of another placement, so a late, lost and sent
+again or repeated refusal never moves a later placement. Every row the hub appends writes the audit row
 `central_build.state` with its state and reason (ADR-063: every successful write leaves its own audit row).
 
 **Locks** (E-87, violation V44 of the hub call inventory): the rows of one build are appended one after the other, each
@@ -80,7 +88,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -166,6 +174,24 @@ TASK_OWNERS = (
 """The organization, workgroup and newest main session of the fixed tasks of a device's orders (`with_owners`; the
 primary key of `hub.task`, the sessions of each task)."""
 ANNOUNCED = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'platform' AND %s = ANY(features)"
+REFUSAL_ROWS = 64
+"""The newest rows of a rule `refusing` reads, so the statement reads a fixed number of rows however long the rule's
+history grows. A rule writes at most a few rows per pass of the loop (one placement and its refusal, a step or a retry),
+so every refusal within the default hold - and within several minutes of it - is among them. With a much longer hold
+an older refusal can fall out of them: that device is then judged by its report again earlier, which costs at most
+another refusal of a VM that never ran, never a wrong placement."""
+REFUSALS = (
+    "SELECT DISTINCT r.rule_id::text, b.device_id::text FROM unnest(%s::uuid[], %s::text[]) AS r(rule_id, head)"
+    " CROSS JOIN LATERAL (SELECT head, reason, device_id, at FROM hub.central_build WHERE rule_id = r.rule_id"
+    " ORDER BY n DESC LIMIT %s) AS b"
+    " WHERE b.head = r.head AND b.reason = 'refused' AND b.device_id IS NOT NULL AND b.at > %s"
+)
+"""The devices that refused a VM of a rule's head within the hold (`refusing`): the rule's newest `REFUSAL_ROWS` rows
+through its index (`central_build_rule`), whatever their state - the refusal that sends a build back to `placing` and
+the fourth one, which ends it `error` (`loop.on_refused`), alike."""
+REPLACES = "replace_refused"
+"""The field of every device order by which the hub says it takes `refused` with the placement (`device_orders`,
+`agent_runner.ci.central_build.REPLACES`): a runner reports `refused` only to a hub that sends it."""
 
 
 @dataclass(frozen=True)
@@ -408,10 +434,14 @@ def device_for(
     now: datetime,
     online_seconds: int,
     placed: Mapping[str, tuple[int, int]] | None = None,
+    *,
+    refused: frozenset[str] = frozenset(),
 ) -> str | None:
     """The device a build is placed on (module docstring, point 4); None while none has room. `rule` is the build's own
     rule version (`_versions_of`): its fixed task's workgroup and its cores. `placed` are the builds and cores already
-    placed on each device and not ended, which its report may not count yet: they take their room."""
+    placed on each device and not ended, which its report may not count yet: they take their room. `refused` are the
+    devices that refused a VM of the build's head within the hold (`refusing`, `refusal_hold`): no candidates, whatever
+    their report says."""
     from agent_hub.scheduler import load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
 
     row = connection.execute(TASK_WG, (rule.field("task"),)).fetchone()
@@ -433,6 +463,7 @@ def device_for(
         and not candidate.below_minimum
         and not candidate.unpaid
         and not candidate.refused
+        and candidate.device_id not in refused
         and room(candidate)
     ]
     announced = {
@@ -684,12 +715,18 @@ def _place(
         if build.state in loop.ON_DEVICE and build.device is not None:
             count, cores = placed.get(build.device, (0, 0))
             placed[build.device] = (count + 1, cores + (0 if version is None else int(version.field("cpus"))))
+    held = refusing(
+        connection,
+        [build for build in builds.values() if build.state == loop.PLACING and build.id not in changes.busy],
+        now,
+    )
     for rule_id, build in sorted(builds.items()):
         if build.state != loop.PLACING or build.id in changes.busy:
             continue
         version = own[rule_id]  # a placing build without a held version or owners ended in `_advance`
         assert version is not None
-        device = device_for(connection, version, now, online_seconds, placed)  # its workgroup and cores
+        refused = held.get(rule_id, frozenset())  # ADR-1774 section 1.4: never back to a device that refused it
+        device = device_for(connection, version, now, online_seconds, placed, refused=refused)  # its workgroup, cores
         if device is None:
             continue
         started = loop.place(build, device)
@@ -697,6 +734,39 @@ def _place(
         if changes.place(connection, builds, rule_id, started, now):  # a report took the build: no placement
             count, cores = placed.get(device, (0, 0))
             placed[device] = (count + 1, cores + int(version.field("cpus")))
+
+
+def refusal_hold() -> int:
+    """How long a device that refused a VM of a head stays out of that head's placements, in seconds (`refusing`): the
+    hub's hold after a refusal for lack of capacity, `AGENT_HUB_REFUSAL_HOLD_SECONDS` (`agent_hub.scheduler.settings`,
+    the hold of a refused session's next attempt, bound by the job at every pass), and at least two intervals of the
+    loop (`jobs.INTERVAL_SECONDS`). The job sleeps its interval after a pass ends and reads its clock after the heads,
+    so two passes lie more than one interval apart: a refusal right after a pass would outlast a hold of one interval
+    by less than the next pass's delay (Review 1 at d6b2f1c7). Two intervals always cover the next pass, the one that
+    places the VM elsewhere. The hub cannot see why a device refused (its disk, its admission), and a runner's reported
+    figures change with nearly every heartbeat, so no report ends the hold earlier."""
+    from agent_hub.centralbuilds import jobs  # noqa: PLC0415 - the job imports this module
+    from agent_hub.scheduler import settings  # noqa: PLC0415 - the scheduler imports the central area
+
+    return max(settings.refusal_hold_seconds(), 2 * int(jobs.INTERVAL_SECONDS))
+
+
+def refusing(connection: Connection, placing: list[loop.Build], now: datetime) -> dict[str, frozenset[str]]:
+    """The devices each placing build's placement leaves out, by rule ID, in one statement (`REFUSALS`), none without a
+    placing build: every device that refused a VM of the build's head within the hold (`refusal_hold`) - of this build
+    or of an earlier build of the same head (`loop.judged_again`) - (ADR-1774 section 1.4). So a build goes to an
+    eligible device that did not refuse it, and while there is none it waits `placing` and is placed as soon as a device
+    can take it: another one, or a refusing one once its hold ended."""
+    if not placing:
+        return {}
+    wanted = sorted({(build.rule_id, build.head) for build in placing})
+    since = now - timedelta(seconds=refusal_hold())
+    rules, heads = [rule for rule, _ in wanted], [head for _, head in wanted]
+    rows = connection.execute(REFUSALS, (rules, heads, REFUSAL_ROWS, since)).fetchall()
+    found: dict[str, set[str]] = {}
+    for rule_id, device in rows:
+        found.setdefault(str(rule_id), set()).add(str(device))
+    return {rule_id: frozenset(devices) for rule_id, devices in found.items()}
 
 
 # -- the orders ------------------------------------------------------------------------------------------------------
@@ -812,6 +882,7 @@ def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
                 "head": build.head,
                 "placement": build.placements,
                 "state": build.state,
+                REPLACES: True,  # the hub takes `refused` with this placement (`device_report`, `loop.on_refused`)
             }
         )
     return with_owners(connection, out)
@@ -948,6 +1019,7 @@ def device_report(
         reason=body.get("reason"),
         size=body.get("size"),
         sha256=body.get("sha256"),
+        placement=body.get("placement"),
     )
     if seen is not None:
         seen.append(build if changed is None else changed)

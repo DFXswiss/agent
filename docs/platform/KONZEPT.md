@@ -949,6 +949,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geschärft durch [E-73](#e-73)** (2026-12-08): Die Zahl „netto frei“ je Abo ist auch die Zahl, nach der der Hub
   das Abo einer Session wählt ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
   Seit dem 2026-12-16 nur bei einer vollständigen Messung: der Hub wählt nach dem Produkt aus 5-Stunden-Fenster und Woche, und eine Messung ohne eines der beiden Fenster zählt als ungemessen (ADR-818, Ergänzung).
+  Geändert 2026-12-21 (ADR-818, Ergänzung vom 2026-12-21): ein Fenster, das eine lesbare Messung nicht meldet, zählt als ganz, wie in „Meine Abos“; ungemessen bleibt nur ein Abo ohne Messung oder eines, dessen Messung weder das 5-Stunden-Fenster noch die Woche meldet.
   **Geändert 2026-12-11** (der Owner zur Seite „Meine Abos“: „Die Diagramme sind ja das Spannende.
   Die müssen nach
   oben.
@@ -1231,8 +1232,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ohne Nachteile für die Bedienung) für die Anmeldung um.
 - **Umsetzung:** gebaut – [ADR-102](adr/102-stay-signed-in.md) (KOR-76): der Gerätschlüssel des Browsers
   ([ADR-006](adr/006-passkey-prf-key-management.md)) öffnet die Identität beim Start, die Sitzung erneuert sich mit dem
-  noch gültigen Sitzungsschlüssel (`POST /v1/session/renew`), „Angemeldet bleiben“ auf der Anmeldeseite und in den
-  Einstellungen.
+  noch gültigen Sitzungsschlüssel (`POST /v1/session/renew`), „Angemeldet bleiben“ in den Einstellungen; die
+  Anmeldeseite meldet seit #1823 ohne Schalter angemeldet bleibend an.
 
 <a id="e-41"></a>
 
@@ -2189,6 +2190,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Plattform-Prüfungen `platform`, `legacy`, `web`) starten nie automatisch, nur von Hand (`workflow_dispatch` oder
   der Kommentar `/agent-ci run <Head-SHA>` einer Person mit Schreibrecht); ein neuer Commit bricht die CI des älteren
   sofort ab.
+  Ausnahme seit 2026-12-21 (ADR-1929, unten): auf dem Head des Release-Pull-Requests `staging` → `main` startet der CI-Controller die aufwendigen Plattform-Prüfungen selbst.
   Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen (durch
   ADR-902 ersetzt).
   Das
@@ -2210,6 +2212,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Review-1-Kommentar.
   Aufwendige Prüfungen starten weiter nur von Hand, und ein neuer Commit bricht alles des älteren
   sofort ab.
+  Die eine Ausnahme für die Plattform-Prüfungen ist seit 2026-12-21 der Head des Release-Pull-Requests `staging` → `main` (ADR-1929, unten).
   Ausgenommen sind nur die vom Bot eröffneten Release-Pull-Requests.
   Zwei Grenzen: Erstens wirken eigene
   Änderungen eines Pull Requests an Workflow-Dateien schon vor dem Review 1 (ein neuer oder geänderter Workflow mit
@@ -2262,6 +2265,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die leichten Prüfungen.
   Vor jedem Merge von `staging` → `main` sind auf genau seinem Head jede aufwendige Suite (von
   Hand gestartet), ein Release-Review und das Cloudflare-Security-Review bestanden.
+  Die aufwendigen Plattform-Prüfungen des CI-Controllers startet dort seit 2026-12-21 der Controller selbst (ADR-1929, unten).
   Keine Regel dieses Abschnitts wird
   dadurch aufgehoben oder abgeschwächt.
 - **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
@@ -2275,6 +2279,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ADR-902 ist eng gelockert: eine Aufgabe in der Arbeitsweise `coordinator` startet die leichten Prüfungen ihres eigenen Branches (nie eines Forks) beim Push mit `github.workflow_dispatch`, parallel zu Review 1 und ohne das Label `ci`, solange der Schalter `coordinator_light_on_push` an ist.
   Jeder anderen Aufgabe verweigert der Hub diesen Start (`light_not_coordinated`).
   Die ganze Testsuite und die aufwendigen Prüfungen laufen weiter erst nach dem mängelfreien Review 1, und der CI-Controller hält seine Prüfungen weiter bis dahin an.
+- **Seit 2026-12-21 [ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)** (Entscheid des Owners vom 2026-12-21, wörtlich aus dem Auftrag: „the CI controller starts ALL heavy checks of the base's `.agent/ci.json` on that head by itself“ und „implement in the controller with tests“):
+  Der CI-Controller startet auf dem Head des Release-Pull-Requests `staging` → `main` einer Release-Regel `staging>main` jede aufwendige Prüfung der Basis selbst, einmal pro Head, wie ein Kommentar `/agent-ci run <Head-SHA>`; ein neuer Head ersetzt sie, ein Entwurf ohne das Label `ci` startet keine.
+  Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.
+  Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
 
 <a id="e-60"></a>
 
@@ -2305,6 +2313,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Releases, Pull Requests aus Forks und Änderungen geschützter Pfade bleiben bei einer Person.
 - **Nachtrag (Regel des Owners vom 2026-12-15):** „Auto-Merge ist nur für Tests, Funktionen hinter einem deaktivierten PRD-Schalter oder Bugfixes.“
   Der Hub merged nur einen Pull Request, dessen Stand in einer Klasse ohne Wirkung in Produktion liegt; jeden anderen merged eine Person ([ADR-1276](adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)).
+- **Nachtrag (Entscheid des Owners vom 2026-12-21):** Die Regel, dass eine Person einen fertigen Draft aus dem Draft nimmt und dass ein Agent oder eine Session den Merge nie selbst anstösst, ist vollständig aufgehoben ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)).
+  Ein berechtigter Agent (Session, lokal verbundener Agent, gehosteter Orchestrator) nimmt einen fertigen Pull Request aus dem Draft und bittet den Hub um den Merge, für seine Person und mit deren Merge-Freigabe; der Executor des Hubs merged genau den festgehaltenen Head, sobald alle Bedingungen gelten.
+  Ein Pull Request ausserhalb der Klassen braucht dafür keinen Klick und keine Zustimmung einer Person, nur weil ein Agent fragt; Freeze, Draft-Hold, Opt-out und Releases bleiben bei der Person, für Freigaben und Merge-Manager gilt der Nachtrag vom 2026-12-22.
+- **Nachtrag (Entscheid des Owners vom 2026-12-22):** „diese merge verweigerung darf nicht nochmals passieren, fix das!“, dann zur Regel, dass nur eine Person Merge-Freigaben setzt: „diese regel jetzt entfernen, programmiere selbst!“
+  Ein lokal verbundener Agent oder der gehostete Orchestrator setzt und widerruft auf das Wort seiner Person und mit deren Rechten eine Merge-Freigabe in eine Basis, die keine Release-Basis ist, und ernennt und beendet den dafür nötigen Merge-Manager ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), „Amendment (2026-12-22)“).
+  Freigaben in `staging` oder `main`, der Freeze und der Release-Weg bleiben bei der Person; ein Agent als Plattform-Session bleibt abgewiesen (`mode_needs_instruction`).
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -2330,6 +2344,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (D4: ein eigenes Merge-Konto der Organisation).
 - **Umsetzung:** beauftragt (2026-12-11) – [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §10: der Hub
   entscheidet, das beobachtende Gerät liest die Fakten und führt den Merge aus ([E-76](#e-76)).
+  Stand 2026-12-21 (WP-29a, RG-04, [ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): der
+  Hub liest die Fakten selbst (ADR-1316 P5), und nur sein Merge-Executor merged
+  ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md)); kein Gerät führt einen Merge aus.
 
 <a id="e-61"></a>
 
@@ -2396,7 +2413,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Keine Ausnahme (2026-12-18) – Offene Pull Requests je Repository:**
   - **Wortlaut** (Entscheid des Auftraggebers zum Release #1560, Befund B2, wie der Auftrag ihn weitergab): „NO exceptions for open pull request overview“ · „Apply normal C2 C3 C14 E-61 rules to /o/:org/open-pulls“
   - **Geltungsbereich:** Die Ausnahme vom 2026-12-17 (#1516) ist aufgehoben.
-    Die Seite `/o/:org/open-pulls` ist eine ruhige Seite wie jede andere, ihre ganze Tabelle steht auf der Unterseite `/o/:org/open-pulls/all`.
+    Die Seite `/o/:org/open-pulls` ist eine ruhige Seite wie jede andere, ihre ganze Tabelle steht auf der Unterseite `/o/:org/open-pulls/all`; seit dem Entscheid vom 2026-12-19 (ADR-1516 Abschnitt 5) steht sie unter `/o/:org/pulls`, die ganze Tabelle unter `/o/:org/pulls/repos`, und die alten Adressen leiten dorthin.
     Ihre Zahl der offenen Pull Requests laut GitHub ist eine eigene Kennzahl, nicht die Zahl „Offen“ der Seite „Repositories“ (die nur gezählte Pull Requests der Kern-Repositories nennt); jede steht an genau einem Ort, und keine Seite zeigt die der anderen.
   - **Umsetzung:** [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §4.
 
@@ -2960,6 +2977,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
   **Geändert 2026-12-11** für „Meine Abos“ (`/subscriptions`): die zwei Diagramme stehen offen oben, die Liste ist
   zugeklappt, die Diagramme stehen untereinander in voller Breite – Ausnahmen von C6 und C2 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
+  **Geändert 2026-12-19** für die Übersicht der offenen Pull Requests (`/o/:org/open-pulls`, mit #1828 `/o/:org/pulls`): das Liniendiagramm „Offene Pull Requests im Verlauf“ steht offen ganz oben, über der Zusammenfassung – Ausnahmen von C6 und C14 für diese Seite ([ADR-796](adr/796-calm-pages.md) §10, [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §8).
+  Wortlaut des Auftrags: „line chart at the very top of the unified Pull Requests page /o/:org/pulls“.
 
 <a id="e-71"></a>
 
@@ -3111,6 +3130,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   und die Gründe, die Menschen sehen.
   Unter den Abos, die eine Session nutzen darf, gewinnt das mit dem meisten freien
   Kontingent: seit der Regel des Auftraggebers vom 2026-12-16 (ADR-818, Ergänzung) das höchste ungerundete Produkt aus dem freien Anteil des 5-Stunden-Fensters und der Woche, über eigene, Organisations- und Operator-Abos; eine unvollständige Messung zählt als ungemessen, und laufende Starts entscheiden nur bei Gleichstand.
+  Geändert 2026-12-21 (ADR-818, Ergänzung vom 2026-12-21): ein Fenster, das eine lesbare Messung nicht meldet, zählt als ganz, sodass die Zahl der Wahl für jede lesbare Messung der Zahl „netto frei“ von „Meine Abos“ gleicht.
   Ein Runner-Gerät führt die Entscheidung nur aus; es
   enthält keine Auswahl, keine Rangfolge, keine Schätzung und keine Ausweichreihenfolge.
   Jede Entscheidung ist zentral
@@ -3270,6 +3290,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   den Stand fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
   **Geschärft durch [E-88](#e-88)** (2026-12-15): Für die Koordination entscheidet der Hub nicht nur, er führt sie auch selbst aus; das Gerät führt nur CI-Jobs, Sessions und VMs aus ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
+  **Ausnahme des Owners vom 2026-12-21** ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), [E-59](#e-59)): Auf seine Anordnung „implement in the controller with tests“ startet der CI-Controller die aufwendigen Prüfungen des Release-Pull-Requests `staging` → `main` selbst.
+  Diese Startregel gehört zu EE-02 der Bestandsaufnahme und wandert mit WP-20 an den Hub; sie ist keine Erlaubnis für weitere Regeln auf dem Gerät.
 
 <a id="e-77"></a>
 
@@ -3610,8 +3632,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      `.github/a38.json`) oder nicht.
   3. **Der ganze Standard, nicht nur die Texte.**
      Für jede Aufgabe der Organisation DFX setzt die Plattform den ganzen
-     A38-Standard durch: zuerst der Draft-Pull-Request, nie selbst „Ready“, ein eigener, erzeugter lokaler CI-Bericht
+     A38-Standard durch: zuerst der Draft-Pull-Request, ein eigener, erzeugter lokaler CI-Bericht
      zum aktuellen Head, zwei Review-Datensätze (erster und zweiter Lauf) im genauen A38-Format mit dem echten Modell.
+     Ersetzt durch die Entscheidung des Owners vom 2026-12-21
+     ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)): das frühere „nie selbst
+     ‚Ready‘“ gilt nicht mehr; die Session nimmt ihren fertigen Draft selbst aus dem Draft, sobald Review 1 und ein
+     mängelfreier Review 2 genau den aktuellen Head nennen (ADR-1298), und bittet den Hub um den Merge.
   4. **Fail-closed.**
      Kann eine Prüfung nicht laufen (Parser fehlt, Basis nicht lesbar, kein A38-Manifest, aus dem die
      Jobs folgen), wird abgelehnt, nie ungeprüft gepostet; es gibt keinen stillen Ausweg.
@@ -3639,7 +3665,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   deshalb entscheidet der Hub den Geltungsbereich.
 - **Umsetzung:** teilweise – Punkt 1 (mit dem echten Modell), 2 und 4 für Kommentare und Pull-Request-Texte
   (`agent_runner.github.text_rules`, `text_gate`, `comments`, `a38`, `a38_report`, `a38_models`, `vendor_names`).
-  Offen: Punkt 3 (Einstellung „A38-Standard“ der Organisation im Hub, Draft zuerst und nie selbst „Ready“ als Prüfung
+  Offen: Punkt 3 (Einstellung „A38-Standard“ der Organisation im Hub, Draft zuerst als Prüfung
   der Operationen, die Freigabe-Prüfung von ADR-871 für jedes Repository der Organisation); die Jobs eines
   Repositorys ohne `.github/a38.json` (heute lehnt die Plattform dort jeden Bericht ab, wie der Guard mit
   `not_configured`).
@@ -3801,6 +3827,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Voreinstellung (Entscheid des Auftraggebers vom 2026-12-15, in seinen Worten: „wenn man nichts mitgibt bekommt man 1 Kern“): Eine Anforderung einer VM, die keine Grösse nennt (keine Kerne und keine Ressourcen-Deklaration), bekommt 1 Kern, bei jedem Gast; der Hub gibt diesen Wert vor, das Gerät wendet ihn nur an ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Addendum 2026-12-15).
   3. **Alle Arten gleich.**
      Session-VM, Arbeits-VM, Test-VM, Browser-VM, die VM eines Subagenten, vorbereitete VMs eines Pools und CI-Läufe für GitHub werden in diesem Punkt identisch behandelt.
+     Ergänzung des Auftraggebers vom 2026-12-19, in seinen Worten: „Temporarily restrict ordinary work VMs to exactly 1 vCPU and identify dedicated test and GitHub CI VMs separately in statistics.“
+     Und weiter: „Only platform-verified GitHub CI run VMs and explicit, isolated, one-run-only test VMs (test.run) keep normal multi-core sizing subject to existing limits.“
+     Solange der Schalter `work_vm_one_core` an ist, hat jede gewöhnliche Arbeits-VM (Task- und Session-VM, die VM eines Subagenten, Browser-VM) genau 1 Kern; die Test-VM eines `test.run` und die VM eines CI-Laufs behalten die Grössen der Tabelle (Pull Request 1836, dort ADR-1836).
   4. **Die grösste passt auf die Mindesthardware.**
      Das grösste Paket, 12 Kerne und 24 GiB, passt auf einen M6 Mac Mini mit 32 GB ([E-79](#e-79) Punkt 2 und 3, [A25](#a-25) Punkt 5).
      Seit Punkt 12 soll die grösste Grösse der Klasse M6 allen RAM bekommen, den das Gerät für VMs hat, und ein ganzes Gerät belegen; damit passt sie auf die Mindesthardware.
@@ -3855,7 +3884,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       (c) 2 GiB RAM je Kern für 1 bis 8 Kerne: das sind die heutigen Formen 4/8 und 8/16, und die Geräte halten so viele VMs wie heute (gemessen etwa 152 und 248 vCPU auf 36 Kernen).
       (d) 16 Kerne bekommen 48 GiB: das Gegenstück zu „die grösste Grösse bekommt den RAM, den das Gerät übrig hat“; die Speicherlast der Klasse M5 liegt bei etwa 41 %, und schwere Tests hängen am RAM (etwa 6 GiB je Jest-Worker, etwa 44 GiB für 8 Worker).
       Würden 48 GiB verringern, wie viele solche VMs gleichzeitig passen, bleiben es 32 GiB; das wird geprüft.
-      (e) Festplatte 25, 25, 50, 100 und 200 GiB für 1, 2, 4, 8 und 16 Kerne: die heutigen 50, 100 und 200 GiB; 25 GiB ist die kleinste Festplatte, mit der eine VM arbeitet, das wird geprüft.
+      (e) Festplatte 15, 30, 60, 120 und 240 GiB für 1, 2, 4, 8 und 16 Kerne: 15 GiB je Kern wie auf M6, Entscheid des Owners vom 2026-12-19 (ADR-1085, Nachtrag dieses Tages; vorher 25, 25, 50, 100 und 200 GiB).
       (f) Session-VMs auf M5 haben 4 Kerne und 8 GiB: derselbe RAM wie heute; Sessions brauchen etwa 245 der 49'932 reservierten Kernstunden.
       (g) Bewusst anders als M6: Die Klasse M5 wird wie heute mehrfach vergeben, nie verrechnet, keiner anderen Organisation und nicht auf der Seite angeboten und mit Marktpreisen bewertet; die Klasse M6 soll verkauft werden, ohne mehr Kerne zu vergeben, als ein Gerät hat (entschieden, für die Kerne noch nicht gebaut, Punkt 6).
       (h) Der schwere Backend-Test behält seinen Platz ohne Änderung: 16 Kerne auf M5, auf M6 12 Kerne mit 28 GiB.
@@ -3936,7 +3965,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Kerne der Session-VM je Workgroup, die Preisliste vom 2026-12-14 (nicht in Kraft) und für Punkt 8 die öffentliche Route des Hubs `GET /v1/public/vm-offers` mit den angebotenen Grössen, ihren Preisen und dem Rechner.
   Die Seite selbst (Punkt 8) kommt mit einem eigenen Pull Request.
   Die Klasse eines Geräts folgt seinem Chip (oder der Wahl eines Plattform-Operators); ein Gerät mit einem Chip, den keine Klasse nennt, bekommt keine neue VM.
-  Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers), die Prüfung der 48 GiB und der 25 GiB der Klasse M5 (Punkt 11 d und e),
+  Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers), die Prüfung der 48 GiB der Klasse M5 (Punkt 11 d; die Platte folgt seit dem Nachtrag 2026-12-19 zu ADR-1085 15 GiB je Kern),
   die 12-Kern-VM der Klasse M6 bekommt noch nicht allen RAM des Geräts und belegt es noch nicht allein (der Runner gibt ihr 24 GiB; Punkt 12, ADR-1085 „What stays open“),
   ein Gerät der Klasse M6 vergibt noch nicht höchstens so viele Kerne, wie es hat (die Zulassung zählt RAM und Festplatte; Punkt 6 und 11 g, ADR-1085 „What stays open“),
   das Entfernen der Zuweisungen anderer Organisationen an die Geräte der Klasse M5, die der Scheduler dort nicht mehr bedient (eine Änderung am laufenden Hub); die Auszahlung des Referrals gehört zu [E-85](#e-85) (Pull Request #1104); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
@@ -4033,9 +4062,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-15
 - **Regel:**
   1. **Eine Runner-Version je Release.**
-     Jedes Release hat eine Runner-Version, eine ganze Zahl; der Hub eines Releases erwartet die Version seines eigenen Releases als Mindestversion.
-     Die Zahl steht einmal im Repository (`agent_runner.sync.ws.RUNNER_VERSION`, gleich `agent_hub.device.runner_version.MINIMUM`), nie in einer Einstellung eines Geräts oder einer Umgebung und nie hinter einem Schalter.
-     Ein Release erhöht sie, wenn sein Hub den Runner dieses Releases braucht.
+     Jedes Release hat eine Runner-Version, eine ganze Zahl (`agent_runner.sync.ws.RUNNER_VERSION`); der Hub eines Releases erwartet eine Mindestversion (`agent_hub.device.runner_version.MINIMUM`), die nie über der Version seines eigenen Releases liegt.
+     Beide stehen einmal im Repository, nie in einer Einstellung eines Geräts oder einer Umgebung und nie hinter einem Schalter.
+     Ergänzt am 2026-12-21 ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)), in den Worten des Auftraggebers: „sowas hat nichts auf einem runner software verloren, runner sind lim vm runner, sie lassen eine lim vm laufen“.
+     Die Mindestversion steigt nur für den Betrieb von Lima-VMs (starten, stoppen, dimensionieren, verbinden), nie für eine Geschäftsregel; `runner_version.RAISES` nennt zu jeder Runner-Version Grund und Art (`vm` oder `rule`), und ein Test verweigert eine Mindestversion der Art `rule`.
   2. **Der Runner meldet, der Hub entscheidet** ([E-76](#e-76)).
      Der Runner nennt seine Version bei jeder Verbindung seines Live-Kanals; ein Runner, der keine nennt, ist älter als diese Regel und liegt unter jeder Mindestversion.
   3. **Keine Aufträge unter der Mindestversion.**
@@ -4043,12 +4073,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Auch ein neuer Prompt, eine neue Anweisung an einen Subagenten und die Läufe und Weckrufe eines Monitors sind Aufträge: Für sie gilt das Gerät wie ein Gerät, das offline ist.
      Als zentraler Ausführer übernimmt es keine Funktion.
      Die ruhende Session macht als Nachfolgerin auf einem Gerät mit der Mindestversion weiter, aus dem neuesten Checkpoint, wie nach einem Geräteausfall; ein Subagent dort endet wie einer auf einem ausgefallenen Gerät.
+     Ergänzt am 2026-12-21 ([ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md), Ergänzung vom 2026-12-21): Ein Release oder ein Runner-Rollout beendet keine ruhende Session.
+     Sie bleibt zwei Stunden auf ihrem Gerät (`agent_hub.failover.outdated.GRACE`), gezählt ab der ersten Verbindung, die der Hub unter der Mindestversion beurteilt hat, und nimmt ihre zurückgehaltene Anweisung dort an, sobald der Runner die Mindestversion meldet.
+     Erst danach zieht der Hub sie um, mit dem eigenen Grund `runner_not_updated` statt `device_failed`, denn das Gerät ist nicht ausgefallen.
+     Arbeit eines Monitors (ein Weckruf, ein fälliger Lauf, eine Nachricht an den gehosteten Orchestrator) wartet nicht auf diese Frist: Eine ruhende Session mit solcher Arbeit zieht sofort um.
+     Der Umzug wartet, bis der Checkpoint ihres letzten Arbeitsschritts vollständig ist, höchstens zehn Minuten (`agent_hub.failover.outdated.CHECKPOINT_WAIT`), und die Nachfolgerin stellt genau diesen wieder her.
      Was dort läuft, wird nicht beendet.
      Arbeit ohne anderes Gerät wartet sichtbar mit `device_outdated` und wird nie auf das alte Gerät gelegt.
   4. **Sichtbar.**
      Die Gerätelisten zeigen `below_minimum_version` mit der laufenden und der erwarteten Version.
   5. **Runner zuerst.**
-     Ein Release, das die Runner-Version erhöht, bringt zuerst seine Runner und danach seinen Hub aus; ein älterer Hub ignoriert die gemeldete Version.
+     Ein Release, das die Mindestversion erhöht, bringt zuerst seine Runner und danach seinen Hub aus; ein älterer Hub ignoriert die gemeldete Version.
+     Ein Release, das nur die Runner-Version erhöht, folgt der üblichen Reihenfolge: sein Hub nimmt die älteren Runner an ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
      Die Regel gilt für jedes Gerät, auch für eines, das einer Organisation gehört: Es aktualisiert sich selbst aus dem veröffentlichten Paket, oder sein Eigentümer installiert es, und bis dahin bekommt es keine neuen Aufträge.
 - **Wortlaut:** „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
 - **Bezug:** Anlass: Am 2026-12-15 lief ein Hub-Release den Runnern voraus, und jeder Kommentar und jede Work-VM der Sessions auf Geräten mit älterem Runner scheiterte.
@@ -4138,7 +4174,122 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die zurückgezogene Weitergabe über eine Kopie des Arbeitsverzeichnisses am Hub bleibt zurückgezogen ([E-67](#e-67)).
   Ändert die Bindung der VMs einer Session an deren Gerät ([ADR-059](adr/059-work-vm-on-request.md) Entscheid 11, [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md) „required affinity“) von einer Eigenschaft zu einer Lücke.
   Gilt neben [E-90](#e-90) (vier Umgebungen) und [E-91](#e-91).
-- **Umsetzung:** offen – [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) (Regel, Geltungsbereich, Lücken V1 bis V9, Abnahme mit einem und mit zwei Geräten); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-92 In sich geschlossene VMs und unabhängige Platzierung“).
+- **Umsetzung:** offen – [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) (Regel, Geltungsbereich, Lücken V1 bis V10, Abnahme mit einem und mit zwei Geräten); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-92 In sich geschlossene VMs und unabhängige Platzierung“).
+
+<a id="e-93"></a>
+
+### E-93 – Nur die zentrale Synchronisierung liest GitHub: die Agent-Datenbank ist die einzige Quelle für GitHub-Daten
+
+- **Datum:** 2026-12-19
+- **Regel:** Verbindlich ist die folgende Anforderung.
+  Sie beschreibt den Soll-Zustand der ganzen Plattform, nicht den heutigen Stand (Punkt 9).
+  1. **Nur eine Leserin.**
+     Nur die zentrale, unabhängig laufende Hintergrundsynchronisierung darf GitHub lesen.
+  2. **Nur eine Quelle.**
+     Plattformweit ist die Agent-Datenbank die einzige verbindliche Quelle für GitHub-Daten.
+     Das gilt für sämtliche Dienste und Abläufe, auch ausserhalb des Merge-Prozesses.
+     Frontend, CLI und andere Clients beziehen diese Daten ausschliesslich über die Agent-API, und die Agent-API antwortet dafür allein aus dieser Datenbank.
+     Das Frontend ruft nur die Agent-API auf, auch in jeder Live-Ansicht.
+  3. **Kein anderer Lesepfad.**
+     Direkte, delegierte und über Proxys vermittelte Abfragen, lokale Ersatzquellen, bedarfsabhängiges Nachladen, Fallbacks und von einem Vorgang ausgelöste Lesungen sind ausgeschlossen.
+     Das gilt vor, während und nach jeder Prüfung, für die letzte Freigabe, die Ausführung, jede Wiederholung und die Erfolgskontrolle.
+     Eine Prüfung, eine Freigabe, eine Wiederholung und eine Erfolgskontrolle verwenden ausschliesslich die Agent-Datenbank, und kein Schritt davon löst eine GitHub-Abfrage aus.
+  4. **Fehlende Daten sind ein Grund, kein Anlass zum Lesen.**
+     Fehlende, veraltete oder widersprüchliche Pflichtdaten blockieren die Freigabe.
+     Die Datenbank weist sie als Synchronisierungsgrund aus, und die Blockade löst nie eine Lesung aus; sie endet erst, wenn die Hintergrundsynchronisierung die Daten nachgeführt hat.
+  5. **Neubewertung.**
+     Alle offenen Pull Requests werden periodisch vollständig neu bewertet, ohne Ausnahme und ohne Auswahl.
+     Dazu kommt die zeitnahe Neubewertung bei jeder relevanten Änderung der Datenbank.
+     Beide Wege lesen nur die Agent-Datenbank.
+  6. **Ein Status je Pull Request.**
+     Die Datenbank führt je Pull Request genau eine verbindliche, gespeicherte Entscheidung mit ihrem Status.
+     Sie nennt den geprüften Commit, die Version der angewandten Regeln und sämtliche Blockierungsgründe zugleich, nicht nur den ersten.
+     Jede Ansicht, jede Freigabe und jede Auskunft der Agent-API beruht auf diesem einen Status.
+  7. **Schreiben nur durch zentrale Executoren.**
+     Nur die jeweils zuständigen zentralen Executor-Dienste dürfen autorisierte Schreibbefehle an GitHub senden, und sie nutzen dafür die Quellen und die zentralen Schreiboperationen der Plattform.
+     Kein Client, keine Session und kein Gerät ruft die GitHub-API selbst auf.
+     Der Merge-Executor sendet ausschliesslich den freigegebenen Merge-Befehl, gebunden an genau den geprüften Commit.
+  8. **Erfolg nur über die Datenbank.**
+     Der Merge-Executor liest nach dem Befehl nichts bei GitHub nach.
+     Den Erfolg bestätigen allein die unabhängig synchronisierten Daten in der Agent-Datenbank.
+     Solange sie fehlen, gilt der Befehl als nicht bestätigt, und er wird nie blind wiederholt.
+  9. **Anforderung und Stand sind getrennt.**
+     Die Punkte 1 bis 8 sind die Anforderung.
+     Was der gebaute Stand noch anders macht, ist eine Umsetzungslücke und steht unter [Offene Abweichungen](#d-offen), nie als Ausnahme und nie als Erlaubnis.
+     Eine ältere Aussage, die einen anderen Lesepfad erlaubt oder verlangt, ist durch diese Regel abgelöst, soweit sie ihr widerspricht (Bezug).
+     Keine Ausnahme wird durch einen Text erfunden; sie entscheidet nur der Auftraggeber.
+  10. **Es bleibt.**
+      Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb von 100 ms ([E-87](#e-87), ADR-1191); strengere Grenzen bleiben.
+      Die Synchronisierung läuft ausserhalb des Anfragepfads, und ein Verzug zeigt sich als Synchronisierungsgrund (Punkt 4), nie als Wartezeit eines Aufrufs und nie als angehobene Grenze.
+      Zugangsdaten bleiben nach den Regimen von [E-92](#e-92): eigene Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts), kein Tresor, kein Geheimnis in einem Text, einem Log oder einem Beispiel.
+- **Bezug:** Schärft [E-83](#e-83) (der Hub hält den Zustand der Pull Requests in seiner Datenbank) von den Core-Repositories auf jede GitHub-Information der Plattform und macht die Datenbank zur einzigen Quelle für jeden Verbraucher.
+  Schränkt [E-88](#e-88) ein: Der Hub liest GitHub für die Koordination nur noch mit seiner Hintergrundsynchronisierung; seine Entscheide und Ausführungen lesen nur die Datenbank, und ein Lesefehler wird als Synchronisierungsgrund ausgewiesen statt durch eine weitere Lesung behandelt.
+  Das Schreiben bleibt beim Hub und seinen zentralen Executoren; es gibt weiter keinen Ausweichweg über ein Gerät.
+  Löst ab, soweit sie widersprechen: die Aussage von [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) Abschnitt 3, alle Bedingungen würden frisch unmittelbar vor dem Merge-Aufruf gelesen;
+  die Lesungen von [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) vor einem wiederholten Schreiben, vor `refused` und bei einem Blick auf einen eingereihten Auftrag samt dem Grund `read_failed`;
+  die Prüfung unmittelbar vor dem Merge-Aufruf von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) D-7, soweit sie GitHub liest statt die Datenbank;
+  und die Aussage in [pull-request-lifecycle.md](../pull-request-lifecycle.md), die Plattform habe einen Merge vollendet, sobald GitHub ihn als gemergt melde, soweit sie eine Lesung bei GitHub verlangt.
+  Der erwartete Kopf (`sha`) im Merge-Befehl bleibt: er ist Teil des Schreibbefehls und keine Lesung.
+  Bestätigt [E-62](#e-62), [E-76](#e-76) und [E-78](#e-78): Ein Gerät liest GitHub für die Plattform nie.
+  Hub-Aufrufe, die innerhalb der Anfrage bei GitHub nachlesen, sind zugleich Lücken von [E-87](#e-87) ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5), keine Ausnahmen.
+- **Umsetzung:** offen – ein ADR mit der vollständigen Bestandsaufnahme aller lesenden Stellen und der Aufteilung in Pull Requests ist noch nicht vergeben; die bekannten Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-93 Nur die zentrale Synchronisierung liest GitHub“).
+
+<a id="e-94"></a>
+
+### E-94 – Der Hub nimmt jede Webhook-Meldung an, die GitHub anbietet, und speichert jede vollständig
+
+- **Datum:** 2026-12-21
+- **Regel:** Verbindlich ist die folgende Anforderung.
+  Sie beschreibt den Soll-Zustand, nicht den heutigen Stand (Punkt 5).
+  1. **Jedes Ereignis.**
+     Der Hub abonniert jedes Webhook-Ereignis, das GitHub der Plattform ohne Kosten anbietet, und nimmt jede Meldung davon an.
+     Das gilt auch für ein Ereignis, das heute kein Ablauf nutzt, und für eines, das GitHub erst später einführt.
+  2. **Jede Meldung, vollständig und im Klartext.**
+     Jede angenommene Meldung wird vollständig und unverändert in der Agent-Datenbank gespeichert, mit den Kopfzeilen, die GitHub mitschickt, und im Klartext.
+     Das gilt für jedes Repository und für alles, was die Meldung trägt, auch für Texte und Code-Ausschnitte.
+  3. **Annehmen und Speichern zuerst.**
+     Das Annehmen und Speichern ist der erste Schritt und der wichtigste.
+     Das Nutzen der gespeicherten Meldungen ist ein nachgelagerter Schritt.
+     Kein nachgelagerter Schritt entscheidet darüber, ob eine Meldung angenommen oder gespeichert wird, und sein Fehler verliert keine Meldung.
+  4. **Es bleibt.**
+     Angenommen wird nur eine Meldung, deren Signatur zu einem aktiven Hook gehört.
+     Keine gespeicherte Meldung wird gelöscht ([E-66](#e-66)).
+     Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb von 100 ms ([E-87](#e-87)).
+  5. **Anforderung und Stand sind getrennt.**
+     Die Punkte 1 bis 4 sind die Anforderung.
+     Was der gebaute Stand noch anders macht, ist eine Umsetzungslücke und steht unter [Offene Abweichungen](#d-offen), nie als Ausnahme.
+- **Wortlaut:** „Jeder Webhook, den uns GitHub kostenlos anbietet, nehmen wir, jeden!
+  Jede Message wird gespeichert!
+  Danach müssen diese Informationen nützlich genutzt werden, das ist aber ein nachgelagerter Prozess, das Wichtigste ist Step 1, dass Webhooks von GitHub entgegengenommen und gespeichert werden.“
+  Auf die Frage, wie der Hub die vollständigen Meldungen speichern soll, die auch Texte und Code-Ausschnitte aus privaten Repositories enthalten: „Vollständig im Klartext.“
+  (Entscheid des Auftraggebers vom 2026-12-21; Schreibweise angeglichen.)
+- **Bezug:** Ändert die Option A vom 2026-12-09 ([ADR-798](adr/798-github-limit-never-holds-up-work.md) A1.3a) und 04-crypto.md §7: Der Hub speichert die ganze Meldung im Klartext, für jedes Repository, nicht mehr nur versiegelte Felder ([E-01](#e-01): die jüngere ausdrückliche Aussage gilt).
+  Ändert [E-67](#e-67) für diese Meldungen: Gespeichert wird auch, was GitHub hält, samt den Code-Ausschnitten, die eine Meldung trägt, und auch doppelt (dieselbe Änderung über zwei Webhooks, die neue Tabelle neben `hub.github_delivery`); für alles andere bleibt E-67.
+  Ändert [E-83](#e-83) in einem Satz: Texte (Beschreibung, Kommentare) liegen mit der Meldung auch im Hub, nicht mehr nur bei GitHub.
+  Ändert [A25](#a-25) und [§5 Punkt 2](#k-5-b2) über E-83 hinaus für jedes Repository: Die Hub-Anwendung sieht jede gespeicherte Meldung im Klartext (Vermerk in A25).
+  Ergänzt [E-93](#e-93): Eine Meldung ist keine Lesung bei GitHub; die gespeicherten Meldungen sind der Eingang, aus dem die Agent-Datenbank nachgeführt wird, und die Hintergrundsynchronisierung holt nur nach, was als Meldung fehlt.
+  Erweitert die Ereignisse von [ADR-798](adr/798-github-limit-never-holds-up-work.md) Abschnitt 6 (acht) und A1.1 (elf) auf alle und ändert A1.1 (1 MiB, Prüfung des Besitzers für einen App-Hook), A1.2 (ein Hook gehört einem Besitzer) und A1.7 (einzeln gewählte Ereignisse; der Organisations-Webhook wird nicht mehr gelöscht).
+  [E-66](#e-66) und [E-87](#e-87) bleiben unverändert.
+- **Umsetzung:** teils – [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (Konzept von Schritt 1 und Aufteilung in Pull Requests); gebaut ist das Paket W1 (#1964).
+  Der Hub nimmt jede Meldung jedes Ereignisses an, die ein aktiver Hook signiert hat, und speichert sie vollständig und im Klartext mit ihren Kopfzeilen in `hub.github_delivery_raw`.
+  Die Leser von heute bekommen sie erst nach dem Speichern, außerhalb der Anfrage.
+  Die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-94 Jede Webhook-Meldung annehmen und speichern“).
+
+<a id="e-95"></a>
+
+### E-95 – Jedes Abo misst und erneuert nur der zentrale Ausführer auf dem Hub-Host
+
+- **Datum:** 2026-12-21
+- **Regel:** Jedes Abo, einer Person wie einer Organisation, misst und erneuert nur der zentrale Ausführer auf dem Hub-Host.
+  Sobald ein zentraler Ausführer misst, misst und erneuert kein anderes Gerät ein Abo, weder ein Runner-Gerät der Plattform noch ein Gerät einer Organisation, auch nicht nach dem Entzug des letzten Ausführers.
+  Den Schlüssel der Abos einer Organisation lesen unter den Geräten nur zentrale Ausführer.
+  Es gibt keine Übergangslösung: keine Rückübertragung an eine Person und kein Runner-Gerät mit dem Schlüssel einer Organisation, auch solange die Abos der Organisation nicht gemessen werden.
+- **Wortlaut:** „ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderess“ (Entscheid des Auftraggebers vom 2026-12-21, etwa 20:45 UTC).
+  Dieselben Worte sind die Freigabe des Container-Modus der Logins auf dem Hub-Host (central-executor.md §2).
+- **Bezug:** Schränkt die Ausnahme der Geräte einer Organisation bis D-538-1 ([E-62](#e-62), [A25](#a-25) Punkt 3, Zeile „E-62 Geräte einer Organisation“ in Teil D) für Abos ein.
+  Ändert [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6 und [ADR-538](adr/538-a-runner-is-only-hardware.md) (Nachtrag vom 2026-12-21) und KM-35 des Schlüsselmodells.
+  Die `CK` der Personen, für den Plattformschlüssel versiegelt, verlassen die Runner-Geräte erst mit P5 und P6 von ADR-538.
+- **Umsetzung:** offen – die Aktivierung ist central-executor.md §13, der Code ihr Gate 3.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -4308,7 +4459,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Ausführungsdienst von [E-62](#e-62).
   Schlüssel, mit denen man Inhalte lesen kann, liegen beim Ausführungsdienst;
   die Hub-Anwendung bleibt blind ([§5 Punkt 2](#k-5-b2)), bis der Auftraggeber anders entscheidet.
-  **Geändert durch [E-83](#e-83)** (2026-12-14): Für die Pull Requests der Core-Repositories ist die Hub-Anwendung nicht mehr blind; sie liest sie selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihren Zustand im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)). (2) Ein Gerät
+  **Geändert durch [E-83](#e-83)** (2026-12-14): Für die Pull Requests der Core-Repositories ist die Hub-Anwendung nicht mehr blind; sie liest sie selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihren Zustand im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
+  **Geändert durch [E-94](#e-94)** (2026-12-21): Für jedes Repository sieht die Hub-Anwendung jede gespeicherte Webhook-Meldung von GitHub im Klartext, mit allen Texten und Code-Ausschnitten, die sie trägt ([ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md)). (2) Ein Gerät
   braucht einen Schlüssel, um sich beim Hub anzumelden.
   Er verletzt E-78 Punkt 4 und 5 nicht, solange er nur zeigt,
   dass es ein Gerät der Plattform ist, nichts öffnet und jederzeit ohne Verlust neu ausgestellt werden kann.
@@ -4319,7 +4471,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   die Geräte der Plattform.
   Für eigene Geräte einer Organisation bleiben bis zum Entscheid D-538-1 nur ihre Zuordnung
   zur Organisation und die Funktionen der Zeile „E-62 Geräte einer Organisation“ in Teil D erlaubt; alles Übrige gilt
-  auch dort. (4) Der Grundbetrieb eines Rechners gehört nicht zum Verbotenen, solange er auf allen Geräten derselbe
+  auch dort.
+  Für Abos gilt seit [E-95](#e-95) (2026-12-21) auch dort: Sie misst, erneuert und entschlüsselt (Abos einer Organisation) nur der zentrale Ausführer. (4) Der Grundbetrieb eines Rechners gehört nicht zum Verbotenen, solange er auf allen Geräten derselbe
   ist: Betriebssystem, Fernzugang (auch der des
   Release-Befehls, bis ein Gerät sein Release selbst holt) und Überwachung durch den Betreiber.
   Er führt keine Arbeit der Plattform aus und
@@ -4451,13 +4604,14 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-81](#e-81) Weitere Agentenprogramme
   - Gebauter Stand heute: Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` gebaut (Pull Request #1027), und das zentrale Modell-Relay von ADR-538 §3 ist mit #1030 auf `develop` (nach #1028 und #1029).
     Den Host des zentralen Ausführers hat der Auftraggeber am 2026-12-16 entschieden: den Hub-Host (D-538-2, geändert).
-    Offen sind die Bereitstellung des zentralen Ausführers, das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
+    Offen sind die Bereitstellung des zentralen Ausführers, das Abnahme-Gate von `agy` (`images/atk-gate.json`: `codex_app_server` seit [ADR-1911](adr/1911-the-gate-record-needs-no-committed-run-report.md) `passed` true, `antigravity_cli` `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
     Seit dem Nachtrag vom 2026-12-14 soll Codex genau wie Claude Code laufen (Datensätze unter `CK`, doppelter Weg, ChatGPT-Plan-Login erlaubt, alle Session-Arten ausser dem Fenster); gebaut ist das noch nicht
   - Schließt: [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027, Nachtrag vom 2026-12-14 mit Pull Request #1069); Bereitstellung nach D-538-2, Gate nach ADR-021, Abo-Zugang von Google nach ADR-1027 Abschnitt 12 b; Gleichstellung von Codex: die Pull Requests nach #1069
 - Regel / Stelle: [E-91](#e-91) Gleichstellung lokaler Agenten und des gehosteten Orchestrators
   - Gebauter Stand heute (`develop` d5b9c6c): Der gehostete Orchestrator und ein lokal verbundener Agent desselben Nutzers sind noch nicht gleichgestellt.
-    Der Hub verweigert ihm die Schritte von [ADR-1528](adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) Abschnitt 3, die ein lokaler Agent macht (`ORCHESTRATOR_EXCEPTIONS`), sein Werkzeug jede Option mit einem Pfad (`PATH_OPTIONS`), und seine Session hat nur die Operationen von ADR-1528 Abschnitt 4.
-    Die Texte von [11-agent-access.md](spec/11-agent-access.md) Abschnitt 11a, der Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) und des Harness-Blocks „Hosted orchestrator“ beschreiben noch ältere oder gebaute Grenzen, und `AGENTS.md` nennt die Regel noch nicht.
+    Der Hub verweigert ihm die Schritte von [ADR-1528](adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) Abschnitt 3, die ein lokaler Agent macht (`ORCHESTRATOR_EXCEPTIONS`), sein Werkzeug jeden Pfad einer Option (`PATH_OPTIONS`; die Datei selbst trägt der MCP-Aufruf, Lücke G2), und seine Session hat nur die Operationen von ADR-1528 Abschnitt 4.
+    Der Text des Harness-Blocks „Hosted orchestrator“ beschreibt noch gebaute Grenzen, und `AGENTS.md` nennt die Regel noch nicht.
+    Geschlossen ist G4: Abschnitt 11a von [11-agent-access.md](spec/11-agent-access.md) und die Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) beschreiben den gebauten Stand.
     Geschlossen sind G3 (die Inventur der Operationen findet keine offene Lücke), G6 (`tests/platform/hub/agents/test_local_hosted_parity.py` hält die Gleichstellung fest) und die Merge-Steuerung des gehosteten Orchestrators ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 5).
   - Schließt: die Lücken G1 bis G7 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
@@ -4465,7 +4619,37 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ein CI-Check läuft auf dem Gerät seines Controllers, die Zugangsdaten eines Builds kommen aus dem Secrets-Socket eines Geräts, ein Checkpoint über der Grössengrenze des Hubs bleibt auf seinem Gerät, und kein Test vergleicht einen Lauf auf einem Gerät mit einem auf zwei Geräten.
     Beobachtet am 2026-12-19 (Pull Request #4234 eines DFX-Repositorys): zwei VMs mit je 50 GiB füllten die Quote von 100 GiB des Geräts der Session, frische Test-VMs mit 1 und 2 Kernen passten dort nicht, zwei Starts endeten vor dem Start mit einer Zeitüberschreitung, und eine unabhängige Platzierung gab es nicht.
     Ob ein bestimmtes anderes Gerät in diesem Moment für die Aufgabe geeignet war und Platz hatte, belegen die Aufzeichnungen nicht; andere Runner führten andere Tests von DFX aus.
-  - Schließt: die Lücken V1 bis V9 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben
+    `AGENTS.md` nennt die Regel noch nicht.
+  - Schließt: die Lücken V1 bis V10 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben; `AGENTS.md` ergänzt eine Person
+- Regel / Stelle: [E-93](#e-93) Nur die zentrale Synchronisierung liest GitHub
+  - Gebauter Stand heute (`develop` 6be6841): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
+    Die Hintergrundsynchronisierung der Core-Repositories ([E-83](#e-83)) gibt es, aber nicht jede Lesung bei GitHub läuft über sie.
+    Die Fakten des Auto-Merge und der Prüfung vor dem Merge-Aufruf werden nach [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) Abschnitt 3 teils frisch bei GitHub gelesen, und der Merge-Executor von [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) liest vor einem wiederholten Schreiben und vor `refused`, ob GitHub gemergt hat.
+    Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die vollständige Liste fehlt noch.
+    Die Agent-Datenbank führt je Pull Request noch nicht genau eine gespeicherte Entscheidung mit geprüftem Commit, Regelversion und allen Blockierungsgründen, und die periodische Neubewertung aller offenen Pull Requests ist nicht als Pflicht gebaut.
+  - Schließt: ein ADR mit der Bestandsaufnahme aller lesenden Stellen und je Lücke ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält; Paket noch nicht vergeben
+- Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
+  - Gebauter Stand nach W1 (#1964): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
+    Gebaut: Der Hub nimmt jedes Ereignis an, auch eines mit Ziffern im Namen (`projects_v2_item`) und eines, das der Code nicht kennt (`deliveries.EVENT_RE`), und speichert jede angenommene Meldung vollständig, unverändert und im Klartext: Kopfzeilen samt Signatur, Inhalt Byte für Byte, Größe und SHA-256 (`hub.github_delivery_raw`, nur Anfügen).
+    Der Feed der Plattform-Geräte, der Pull-Leser und der Hinweis an die Geräte bekommen eine Meldung erst nach dem Speichern, außerhalb der Anfrage (Job `webhooks.relay`); ein Fehler dort verliert keine Meldung.
+    Offen (W2): Eine Meldung für einen GitHub-Besitzer ohne eigenen Hook lehnt der Hub weiter ab (Grund `owner`), auch die des App-Webhooks; die Abonnements bei GitHub sind noch nicht auf alle Ereignisse gestellt (Handlungen des Auftraggebers, ADR-1937 Abschnitt 6).
+    Offen (Abschnitt 4.6): Eine Meldung über 1 MiB lehnt er weiter ab (`413`); die Grenze steigt erst nach den Messungen von W1 ([measurements/github-webhooks.md](measurements/github-webhooks.md)), und eine größere Meldung braucht das Schreiben in Teilen.
+    Offen (W3): Was GitHub nicht zustellen konnte, holt nichts nach.
+    Offen (W4): Die Bytes je Tag und der Platz auf der Platte sind nicht gemessen und lösen keinen Alarm aus.
+  - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W2 bis W4 und die Grenze von Abschnitt 4.6
+  - Gebauter Stand heute (`develop` 151a3df): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
+    Der Hub nimmt elf Ereignisse an (`agent_hub.webhooks.deliveries.EVENTS`) und beantwortet jedes andere mit `ignored`, ohne es zu speichern.
+    Ein Ereignisname mit Ziffer (etwa `projects_v2`) wird schon an den Kopfzeilen abgelehnt (`400`, Grund `headers`, `routes._EVENT_RE`).
+    Von einer angenommenen Meldung speichert er Ereignis, Aktion, Meldungs- und Hook-ID, `sent_at` und `received_at` und vier Felder versiegelt (`head_sha`, `number`, `repo`, `state`); den Inhalt verwirft er.
+    Eine Meldung über 1 MiB lehnt er ab, und eine Meldung für einen GitHub-Besitzer ohne eigenen Hook ebenso (Grund `owner`).
+    Was GitHub nicht zustellen konnte, holt nichts nach.
+  - Schließt: [ADR-1937](adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), Pakete W1 bis W4
+- Regel / Stelle: [E-95](#e-95) Jedes Abo nur beim zentralen Ausführer
+  - Gebauter Stand heute (`develop` b426e32): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
+    Die Wahl des messenden Geräts nimmt für eine Organisation jedes Gerät, das ihren Schlüssel hält, und für eine Person ohne geeigneten zentralen Ausführer die Wahl von vorher (`agent_hub.usage.polling`).
+    Unter den Geräten liest jedes einer Arbeitsgruppe der Organisation zugeordnete Gerät ihren Schlüssel (Regel W2), und ein Abo einer Organisation geht nur an eine Session, deren eigenes Gerät ihn hält (`eligible_owners`).
+    Auf dem Hub-Host läuft noch kein zentraler Ausführer.
+  - Schließt: die Pull Requests von Gate 3 aus central-executor.md §13.1, dann die Aktivierung nach §13
 - Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
@@ -4654,7 +4838,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a)
 - Regel / Stelle: [E-62](#e-62) Geräte einer Organisation
   - Gebauter Stand heute: Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen,
-    und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6)
+    und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6).
+    Ziel von [E-95](#e-95) (offen, Zeile „E-95 Jedes Abo nur beim zentralen Ausführer“): Abos misst und erneuert kein solches Gerät, sobald ein zentraler Ausführer misst, und den Schlüssel der Abos einer Organisation liest es nicht mehr
   - Schließt: Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket
 - Regel / Stelle: [E-62](#e-62) Registry-Token des CI-Controllers
   - Gebauter Stand heute: Offene Abweichung; die Ausnahme vom 2026-12-09 ist durch [E-78](#e-78) aufgehoben (kein Token wird mehr eingerichtet).
@@ -4681,7 +4866,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Seit dem Entscheid D-538-2 vom 2026-12-16 läuft der zentrale Ausführer auf dem Hub-Host, nie auf einem Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9); in der Produktion ist noch keiner installiert.
     Wer den Hub-Host beherrscht, erreicht damit die Schlüssel des zentralen Ausführers – den zentralen Plattform-Schlüssel, jeden `CK` und die Schlüssel jeder Organisation mit Plattform-Zugang – und jede Zugangsdaten-Aufzeichnung, die sie öffnen: dieselbe Reichweite wie ein kompromittierter zentraler Ausführer ([ADR-538](adr/538-a-runner-is-only-hardware.md) §8, „Compromised hub host“).
     Getrennt bleiben die Hub-Anwendung und der Ausführer als Prozesse unter eigenen Konten ohne gemeinsamen Schlüssel; die Grenze des Hosts trennt sie nicht mehr.
-    Root auf dem Hub-Host oder ein Prozess, der aus dem Hub, aus dem Ausführer oder aus der Sandbox eines Logins (der in [ADR-538](adr/538-a-runner-is-only-hardware.md) §2 vorgeschlagene Container pro Login: nicht gebaut, offen zur Bestätigung des Auftraggebers; er teilte den Kernel des Hub-Hosts) auf den Host ausbricht, erreicht beide.
+    Root auf dem Hub-Host oder ein Prozess, der aus dem Hub, aus dem Ausführer oder aus der Sandbox eines Logins (dem Container pro Login von [ADR-538](adr/538-a-runner-is-only-hardware.md) §2; er teilt den Kernel des Hub-Hosts) auf den Host ausbricht, erreicht beide.
+    Dieser Container-Modus ist vom Orchestrator am 2026-12-19 nach der stehenden Regel des Auftraggebers bestätigt und als Opt-in-Einstellung gebaut, ungenutzt bis eine Person die Aktivierung auf dem Hub-Host freigegeben hat.
     Das Null-Wissen gegenüber dem Hub ([§5](#k-5)) gilt damit für die Hub-Anwendung, nicht gegen den, der den Hub-Host beherrscht.
   - Schließt: Eine erfasste Ausnahme mit ihrem Grund, kein Paket: der Auftraggeber hat den Ausführer am 2026-12-16 trotz dieser Reichweite dorthin gelegt; ändern kann das nur ein neuer Entscheid des Auftraggebers zu D-538-2.
     Bis dahin mindern die Härtung des Hub-Hosts und die Entzertifizierung des Ausführers mit den Rotationen von ADR-538 §8 den Schaden
@@ -4739,15 +4925,20 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-78](#e-78) Runner-Geräte sind austauschbare VM-Hoster
   - Gebauter Stand heute: Runner-Geräte sind nicht austauschbar: Der CI-Dienst `agent-ci` läuft als eigener Dienst auf einem bestimmten Gerät, mit eigener Konfiguration, eigenem Zustand und dem Schlüssel der GitHub App; ein Image-Build läuft nur auf diesem Gerät und wird nie weitergegeben;
     scheitert der Start einer Arbeits-VM oder einer Kind-Session, gibt der Hub sie keinem anderen Gerät (der Fehlstart zählt aber für das Gerät);
-    scheitert das Fortsetzen einer Session, die schon gearbeitet hat, gibt der Hub sie keinem anderen Gerät und zählt es nicht (nur der nächste Versuch einer Haupt-Session, deren Start scheiterte, bevor sie je arbeitete, geht an ein anderes Gerät, und ein Gerät mit wiederholt gescheiterten Starts bekommt keine neue Arbeit, solange ein anderes sie nehmen kann);
+    scheitert das Fortsetzen einer Session, die schon gearbeitet hat, mit einem Grund, den der Runner selbst meldet, gibt der Hub sie keinem anderen Gerät und zählt es nicht;
+    beendet dagegen der Watchdog des Hubs ein Fortsetzen, das nicht zurückkommt (`stalled`), geht der nächste Versuch an ein anderes Gerät, ohne dass es zählt ([ADR-371](adr/371-stuck-tasks-the-platform-repairs-itself.md), Nachtrag vom 2026-12-22, `health.STALLED_RESUME`)
+    (sonst geht nur der nächste Versuch einer Haupt-Session, deren Start scheiterte, bevor sie je arbeitete, an ein anderes Gerät, und ein Gerät mit wiederholt gescheiterten Starts bekommt keine neue Arbeit, solange ein anderes sie nehmen kann);
     ein Gerät, das dedizierte Macs steuert, hat eine eigene Rolle; Geräte sind einzelnen Organisationen und Workgroups zugeteilt und halten deren Schlüssel, eine Aufgabe läuft nur auf einem zugeteilten; der Geräteschlüssel dient nicht nur der Anmeldung, sondern empfängt auch Schlüssel von Inhalten ([A25](#a-25));
-    ein Checkpoint einer Session über der Grössengrenze des Hubs (32 MiB, [ADR-111](adr/111-bounded-hub-storage.md)) bleibt nur auf seinem Gerät, und die lokale Datenbank des Runners wird nicht vollständig mit dem Hub abgeglichen (etwa `runner.orchestrator_state`, [ADR-320](adr/320-hosted-orchestrator.md), und `runner.ping`); der gehostete Orchestrator bleibt auf seinem Gerät;
+    ein Checkpoint einer Session über der Grössengrenze des Hubs (32 MiB, [ADR-111](adr/111-bounded-hub-storage.md)) bleibt nur auf seinem Gerät, und die lokale Datenbank des Runners wird nicht vollständig mit dem Hub abgeglichen (etwa `runner.orchestrator_state`, [ADR-320](adr/320-hosted-orchestrator.md), und `runner.ping`);
+    der gehostete Orchestrator bleibt auf seinem Gerät – seit dem Entscheid des Owners vom 2026-12-22 ([ADR-940 §7](adr/940-monitor-mode.md), Nachtrag) auch bis zu 24 Stunden nach dem Ende seiner Hauptsitzung,
+    damit die nächste Hauptsitzung derselben Aufgabe auf demselben Gerät sein Pairing ohne neue Freigabe übernimmt ("sealed under his credential key, the same way a VM switch already works");
     ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts);
     ein `test.run` läuft auf dem Gerät seiner Session und ein CI-Check auf dem Gerät seines Controllers, kein anderes Gerät übernimmt sie, weil der Hub keine Kopie des Arbeitsverzeichnisses mehr speichert (seit c3d31e6, [ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md), Nachtrag vom 2026-12-12)
   - Schließt: Weitergabe von Testläufen und CI-Checks an ein Gerät mit Platz: Entscheid des Auftraggebers zwischen einer Weitergabe durch den Hub ohne Speichern und dieser Bindung (offener Punkt 1A/1B des Nachtrags zu ADR-631), danach Paket noch nicht vergeben –
     entschieden am 2026-12-19 durch [E-92](#e-92): die Bindung wird nicht hingenommen, die Weitergabe kommt ohne Kopie am Hub (Lücken V2 und V6 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)), Paket noch nicht vergeben;
     CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
-    Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach gescheitertem Fortsetzen auf einem anderen Gerät: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
+    Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach einem gescheiterten Fortsetzen, das der Runner selbst meldet, auf einem anderen Gerät: Paket noch nicht vergeben;
+    Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
 - Regel / Stelle: [E-79](#e-79), [E-84](#e-84) Mindesthardware und Preis
   - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine Grösse aus der Tabelle ihrer Klasse (M6: 1, 2, 4, 8, 12 Kerne; M5: 1, 2, 4, 8, 16); die einzige Grössenangabe einer Anforderung sind die Kerne, ohne sie 1 Kern ([E-84](#e-84) Punkt 2).
     Die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys nennt ihre Kerne (`cpus`, Pull Request #1173: `platform` 8, `legacy` 8, `static` 4, `web` 8; Grössen, die jede Klasse anbietet, sodass jeder Check auf jeder Geräteklasse läuft, E-78).
@@ -4756,7 +4947,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die 12-Kern-VM der Klasse M6 bekommt 24 GiB statt allen RAM des Geräts und belegt es nicht allein (E-84 Punkt 12); die öffentliche Route `GET /v1/public/vm-offers` nennt für 12 Kerne deshalb 24 GiB, den RAM des ganzen Geräts erst mit dem Nachfolgepaket.
     Ein Gerät der Klasse M6 kann mehr Kerne vergeben, als es hat (E-84 Punkt 6 und Punkt 11 g): Die Zulassung zählt RAM und Festplatte, nicht die Kerne.
     Die beiden Mac Studio der Klasse M5 sind auch anderen Organisationen zugewiesen; der Scheduler bedient dort nur noch die Workgroups der Organisation, der sie gehören, sobald der Hub-Schalter `vm_classes` an ist (E-84 Punkt 11, [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D12).
-    Die Grössentabelle der Klasse M5 hat die lokale Session im Auftrag des Auftraggebers festgelegt (E-84 Punkt 11); die 48 GiB der Grösse 16 und die 25 GiB Festplatte der kleinen Grössen werden noch geprüft
+    Die Grössentabelle der Klasse M5 hat die lokale Session im Auftrag des Auftraggebers festgelegt (E-84 Punkt 11); die 48 GiB der Grösse 16 werden noch geprüft (die Platte: 15 GiB je Kern, Nachtrag 2026-12-19 zu ADR-1085)
   - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation: Entscheid des Auftraggebers; Tabelle der Klasse M5: Prüfung, Änderung nur durch den Auftraggeber; Abrechnung: eigener Auftrag des Auftraggebers;
     12-Kern-VM mit allem RAM: Paket noch nicht vergeben (eigene Zulassung im Runner); keine Kerne über die des Geräts in der Klasse M6: Paket noch nicht vergeben (Zählung der Kerne in der Zulassung); Zuweisungen an die Geräte der Klasse M5: Änderung am laufenden Hub durch den Auftraggeber, danach Einschalten des Schalters `vm_classes` (eine Zeile in `src/agent_hub/features.json`)
 - Regel / Stelle: Ideen 27–47, §16

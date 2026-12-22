@@ -19,7 +19,7 @@
   "entry.hold": "refused – the hub tries again, here or on another device",
   "reason.cpu": "CPU busy",
   "reason.memory": "Not enough RAM",
-  "reason.disk": "Not enough disk (disk quota)",
+  "reason.disk": "Not enough free disk",
   "reason.macos": "At most two macOS VMs per Mac",
   "reason.turn": "Behind an earlier request",
   "reason.none": "No shortage reported"

@@ -1945,6 +1945,76 @@
         "wrapped_by": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3"
       },
       "name": "cred_org_admin_by_inheritance_for_device"
+    },
+    {
+      "args": {
+        "current_epoch": 1,
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 27,
+          "name": "main"
+        },
+        "platform": {
+          "count": 11,
+          "name": "platform",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        },
+        "wrap": {
+          "epoch": 1,
+          "recipient_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+          "scope": "cred",
+          "scope_id": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "sig": "f5WoJQo1aaAKR1MR3049RBubZlOUyK4ZhuFjapt-wPGXp1CH4XaofNUtT0b0Wfstry8oZ3geUkGRgOIUsRSABg",
+          "wrap": "yJYhlJzTbdANNWuf-Fx7dWGG5gie3C_keHecyc5vt2Rsk9EUT9dTOgOPPQY0nk-ohG095_fnK_jSNoJt3KMbgFpP8UP9sQRr-yMfKda9MpQ"
+        },
+        "wrapped_by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565"
+      },
+      "name": "cred_org_admin_self"
+    },
+    {
+      "args": {
+        "current_epoch": 1,
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 27,
+          "name": "main"
+        },
+        "platform": {
+          "count": 11,
+          "name": "platform",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        },
+        "wrap": {
+          "epoch": 1,
+          "recipient_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+          "scope": "cred",
+          "scope_id": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "sig": "4n8ShzZ5avH9Hwrr3R7sF5jrS0dysY2j2_0sIzTNXx2lOqb-aCbVeHcq3D56K90dw-nXZVAvVoEjAGzHyh15DA",
+          "wrap": "Hypo0CSxQsNkuOhEBROAKGsCu0_RMfyMNwCf5u5C9Eaznzx9x_W2J77oKPEAKkyQQQK7HjiYmKPi7gIvbKP87iGVmLtSqUM_FdbDeGe_1lU"
+        },
+        "wrapped_by": "01a1ee56-5e00-740b-8803-c7ea5d113b0f"
+      },
+      "name": "cred_org_device_for_admin"
+    },
+    {
+      "args": {
+        "current_epoch": 1,
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 13,
+          "name": "edge"
+        },
+        "wrap": {
+          "epoch": 1,
+          "recipient_id": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
+          "scope": "cred",
+          "scope_id": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "sig": "LIJnI0ftwzyRiwo3y9RObfTL-GZkJidjhuRlMVLFaW7HFBz_lIvgImptMb12VqkN1gxUe4JQpxz5vMWbkdGHCg",
+          "wrap": "wXsinG4bawTiOO-oyjhevJD0flvluA8XSYkB_1z8KmpUGoawsqRqf1fY6lI_lkAS0mY3Gc2yBSFPVY_EaHNC2F4zSFMc3wEPtfNs1oNXiV0"
+        },
+        "wrapped_by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565"
+      },
+      "name": "cred_org_admin_for_other_admin"
     }
   ],
   "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
@@ -2553,6 +2623,28 @@
         "current_epoch": 1,
         "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
         "log": {
+          "count": 13,
+          "name": "edge"
+        },
+        "wrap": {
+          "epoch": 1,
+          "recipient_id": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72",
+          "scope": "cred",
+          "scope_id": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "sig": "irPRDm9nRyCBvJBASczIaMoGELVz8drZDLmPzA-_Zhs0wJlTIUY1ijB6cftibp0zLrTGLRAiTL_-ionEA1YVAw",
+          "wrap": "NthqUUAQ7Z-FCS2abIHIacY9pJIV6qi4KV9MROy41lo_UNVeYNmk5r96jmX5-8Ju4fVz10Q-QomMMdJbMxUc2L4zjoz4YUD8hVyCPJjHaJM"
+        },
+        "wrapped_by": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3"
+      },
+      "error": "wrap_unauthorized",
+      "name": "cred_org_member_is_no_recipient",
+      "op": "check_cred_wrap"
+    },
+    {
+      "args": {
+        "current_epoch": 1,
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
           "count": 27,
           "name": "main"
         },
@@ -2563,16 +2655,16 @@
         },
         "wrap": {
           "epoch": 1,
-          "recipient_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+          "recipient_id": "01a1ee56-5e00-7b9f-84a7-ee811cbbfda3",
           "scope": "cred",
           "scope_id": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
-          "sig": "f5WoJQo1aaAKR1MR3049RBubZlOUyK4ZhuFjapt-wPGXp1CH4XaofNUtT0b0Wfstry8oZ3geUkGRgOIUsRSABg",
-          "wrap": "yJYhlJzTbdANNWuf-Fx7dWGG5gie3C_keHecyc5vt2Rsk9EUT9dTOgOPPQY0nk-ohG095_fnK_jSNoJt3KMbgFpP8UP9sQRr-yMfKda9MpQ"
+          "sig": "LIJnI0ftwzyRiwo3y9RObfTL-GZkJidjhuRlMVLFaW7HFBz_lIvgImptMb12VqkN1gxUe4JQpxz5vMWbkdGHCg",
+          "wrap": "wXsinG4bawTiOO-oyjhevJD0flvluA8XSYkB_1z8KmpUGoawsqRqf1fY6lI_lkAS0mY3Gc2yBSFPVY_EaHNC2F4zSFMc3wEPtfNs1oNXiV0"
         },
         "wrapped_by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565"
       },
       "error": "wrap_unauthorized",
-      "name": "cred_org_admin_is_no_recipient",
+      "name": "cred_org_removed_admin_is_no_recipient",
       "op": "check_cred_wrap"
     },
     {
@@ -9637,6 +9729,12 @@
             "recipient_id": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
             "scope": "cred",
             "scope_id": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc"
+          },
+          {
+            "epoch": 1,
+            "recipient_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "scope": "cred",
+            "scope_id": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc"
           }
         ],
         "owner": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
@@ -9650,6 +9748,12 @@
             "recipient_id": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
             "scope": "cred",
             "scope_id": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc"
+          },
+          {
+            "epoch": 1,
+            "recipient_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "scope": "cred",
+            "scope_id": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc"
           }
         ],
         "owner": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
@@ -9661,6 +9765,12 @@
           {
             "epoch": 1,
             "recipient_id": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+            "scope": "cred",
+            "scope_id": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc"
+          },
+          {
+            "epoch": 1,
+            "recipient_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
             "scope": "cred",
             "scope_id": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc"
           }

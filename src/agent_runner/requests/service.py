@@ -196,6 +196,11 @@ class RequestClosed(Exception):
         self.expected_seq = expected_seq
 
 
+ORG_KINDS = frozenset({"claude.login", "mailbox.check"})
+"""The kinds whose sealed body may name an organization as `owner` (ADR-1892): the login and the mailbox check of the
+organization's subscription, by an active admin."""
+
+
 @dataclass(frozen=True)
 class Incoming:
     """A verified and decrypted request."""
@@ -523,22 +528,46 @@ class RequestService:
 
     # --- verification ------------------------------------------------------------------------------------------
 
-    def user_principal(self, book: OrgBook, user: str) -> tuple[Principal, str]:
-        """The requester - an active user, or any active agent of one that is not revoked - of an acting org that
-        makes this device eligible for the owner's `CK`, and the owner (the user, or the agent's user)."""
-        orgs = book.acting_orgs()
-        states = [log.state for org in orgs if (log := book.log(org)) is not None]
-        excluded = {device for org in orgs for device in book.excluded(org)}
+    def requester(self, book: OrgBook, user: str) -> Principal:
+        """The requester - an active user, or any active agent of one that is not revoked - of an acting org."""
+        states = [log.state for org in book.acting_orgs() if (log := book.log(org)) is not None]
         principal = next(
             (found for state in states if (found := state.member(user)) is not None and found.kind in (USER, AGENT)),
             None,
         )
         if principal is None or principal.id in revoked_agents(states):
             raise Refused("key_unknown", log_dependent=True)
+        return principal
+
+    def user_principal(self, book: OrgBook, user: str) -> tuple[Principal, str]:
+        """The requester (`requester`) of an acting org that makes this device eligible for the owner's `CK`, and the
+        owner (the user, or the agent's user)."""
+        orgs = book.acting_orgs()
+        states = [log.state for org in orgs if (log := book.log(org)) is not None]
+        excluded = {device for org in orgs for device in book.excluded(org)}
+        principal = self.requester(book, user)
         owner = principal.parent or principal.id
         if self.device_id not in cred_readers(states, owner, excluded):
             raise Refused("device_not_assigned", log_dependent=True)
         return principal, owner
+
+    def org_owner(self, book: OrgBook, user: str, body: dict[str, Any]) -> str | None:
+        """The organization a request of `ORG_KINDS` names in its sealed body (`owner`, ADR-1892): the requester (a
+        user, or an agent of one that is not revoked) is an active admin of it in this device's verified log, and the
+        device reads the organization's credential key; None for a request without `owner`. The hub admitted the
+        request for the organization only while its switch `org_subscriptions` is on."""
+        org = body.get("owner")
+        if org is None:
+            return None
+        log = book.log(org) if isinstance(org, str) else None
+        if log is None:
+            raise Refused("device_not_assigned", log_dependent=True)
+        state = log.state
+        if not state.is_admin(user) or user in revoked_agents([state]):
+            raise Refused("forbidden", log_dependent=True)
+        if self.device_id not in cred_readers([state], org, book.excluded(org)):
+            raise Refused("device_not_assigned", log_dependent=True)
+        return str(org)
 
     async def verify(self, request_id: str, envelope: object) -> Incoming:
         try:
@@ -553,7 +582,15 @@ class RequestService:
         book = book_for(self.context)
         async with session(self.context.pool) as conn:
             await book.ensure_loaded(conn)
-        principal, owner = self.user_principal(book, str(header["user"]))
+        org_request = str(header["kind"]) in ORG_KINDS
+        try:
+            principal, owner = self.user_principal(book, str(header["user"]))
+        except Refused as refused:
+            # an admin's request about an organization's subscription (ADR-1892) needs the organization's key on this
+            # device, not the admin's own `CK`: the requester is checked again with the body (`org_owner`)
+            if not org_request or refused.code != "device_not_assigned":
+                raise
+            principal, owner = self.requester(book, str(header["user"])), ""
         try:
             plaintext = request_format.open_request(
                 self.context.identity.keys.kem_key(), envelope, b64u_decode(principal.sig)
@@ -572,6 +609,12 @@ class RequestService:
             body = None
         if not isinstance(body, dict):
             raise Refused("request_invalid")
+        org = self.org_owner(book, str(header["user"]), body) if org_request else None
+        if org is not None:
+            # the handlers see the request of the organization as its owner's: the body without the field
+            owner, body = org, {key: value for key, value in body.items() if key != "owner"}
+        elif not owner:
+            raise Refused("device_not_assigned", log_dependent=True)
         return Incoming(
             id=request_id,
             user=str(header["user"]),

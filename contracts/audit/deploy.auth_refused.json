@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/deploy.auth_refused.json",
+  "title": "audit detail deploy.auth_refused",
+  "description": "detail of audit rows with action deploy.auth_refused: the hub refused a device request of a deploy target after its forms (ADR-849 sections 3.6 and 8), at most once per target and minute. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "target": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "time_skew",
+        "signature_invalid",
+        "nonce_replayed"
+      ]
+    }
+  },
+  "required": [
+    "target",
+    "reason"
+  ],
+  "additionalProperties": false
+}

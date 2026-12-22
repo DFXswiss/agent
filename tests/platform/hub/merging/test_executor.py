@@ -22,6 +22,7 @@ from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import executor, jobs, policy, requests
 from agent_hub.merging.github_writer import AppWriter, WriterError
+from tests.platform.hub import installation
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import (
     HEAD,
@@ -199,7 +200,9 @@ def test_the_real_writer_merges_a_once_with_one_pinned_put_and_never_mints_for_b
     before = row_of(checkpoints, other)
     ident = queued(checkpoints, 52, engine)
     github.answers[("PUT", "/repos/dfxswiss/agent/pulls/52/merge")] = (200, {"merged": True, "sha": "c" * 40}, {})
-    writer = AppWriter(HubTokens(lambda: made), transport=httpx.MockTransport(github.handler))
+    writer = AppWriter(
+        HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler)
+    )
     assert run(checkpoints, engine, writer) == 1  # type: ignore[arg-type]
     assert run(checkpoints, engine, writer) == 0  # type: ignore[arg-type]
     assert state(checkpoints, ident) == ("merged", None, 0, "c" * 40)
@@ -723,7 +726,9 @@ def test_the_automatic_door_refuses_what_a_person_would_be_refused(checkpoints: 
         return caught.value.code, caught.value.detail
 
     assert refused(base="main") == ("request_invalid", {"pointers": ["/base"]})
-    assert refused(repo="dfxswiss/other") == ("request_invalid", {"pointers": ["/repo"]})
+    # a repository the organization does not keep is refused like an unknown pull request (its scope decides)
+    assert refused(repo="dfxswiss/other", key="auto-key-other-repo")[0] == "not_found"
+    assert refused(repo="not a name", key="auto-key-bad-name") == ("request_invalid", {"pointers": ["/repo"]})
     assert refused(head_sha="d" * 40)[1] == {"reason": "idempotency_mismatch"}
     assert refused(key="auto-key-other")[1] == {"reason": "duplicate"}
     assert refused(wg=uuid7(), key="auto-key-elsewhere")[0] == "not_found"
@@ -948,12 +953,22 @@ def test_the_job_wires_the_shared_provider_once_and_stays_fail_closed_without_it
     # another object under the name (for example a dict of OAuth tokens) is no provider: no writer
     for other in ({"dfxswiss/agent": "t"}, SimpleNamespace(token=lambda repo, permissions: "t"), "t"):
         assert jobs.tokens_of(SimpleNamespace(github_tokens=other)) is None
-    assert jobs.wire(SimpleNamespace(github_tokens={"dfxswiss/agent": "t"})) is False
+    # also on a hub with the organization's installation (ADR-1778), whose record does not make it the token source
+    installed = SimpleNamespace(config=installation.config(features), github_tokens={"dfxswiss/agent": "t"})
+    assert jobs.wire(installed) is False
     assert isinstance(policy.writer(), policy.Unconfigured)
-    tokens = SimpleNamespace(token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None)
-    context = SimpleNamespace(
-        pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=features), github_tokens=tokens
+    tokens = SimpleNamespace(
+        token=lambda repo, permissions: "t", drop=lambda repo, permissions, token: None, installed=frozenset
     )
+    # the provider without the organization it acts for wires nothing (ADR-1778)
+    unorganized = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=installation.config(features, org=None))
+    unorganized.github_tokens = tokens
+    assert jobs.wire(unorganized) is False
+    # the provider's path needs nothing of the reader App (no `AGENT_HUB_GITHUB_APP_*`, record or API setting)
+    context = SimpleNamespace(
+        pool=hub.pool, clock=hub.clock, config=installation.config(features, github_api_url=None), github_tokens=tokens
+    )
+    context.config.github_app = None
     assert jobs.tokens_of(context) is tokens
     monkeypatch.setattr(executor, "run_pass", lambda pool, clock: 0)
     assert jobs.execute(context) == 0

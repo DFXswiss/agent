@@ -255,6 +255,16 @@ def run_limactl(
         return subprocess.CompletedProcess([binary, *argv], EXIT_TIMEOUT, "", _TIMED_OUT)
 
 
+NO_VMS = _NOT_INSTALLED + " (no VM on this host)"
+
+
+def refused_limactl(argv: Sequence[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+    """The `limactl` of the central executor's Linux host (`Config.container_host`): it runs nothing and answers every
+    call as a missing `limactl` (`LimaNotInstalled`), so no VM of any kind starts there, also when a `limactl`
+    happens to be installed (ADR-538 sections 1 and 2)."""
+    return subprocess.CompletedProcess(["limactl", *argv], EXIT_NOT_FOUND, "", NO_VMS)
+
+
 def parse_version(text: str) -> tuple[int, int, int]:
     """`(major, minor, patch)` from `limactl --version` output; `LimaVersionError` when it is not recognised."""
     match = _VERSION_RE.search(text)

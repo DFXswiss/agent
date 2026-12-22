@@ -76,14 +76,21 @@ def _strings(path: Path) -> Iterator[tuple[int, str]]:
             yield node.lineno, "".join(str(part) for part in parts)
 
 
-def _sql() -> Iterator[tuple[str, int, str]]:
+def _sql(only: set[str] | None = None) -> Iterator[tuple[str, int, str]]:
+    """The rule checks every source. Rechecking its exceptions only needs to parse their named sources."""
     for source in SOURCES:
         for path in sorted(source.rglob("*.py")):
+            name = str(path.relative_to(ROOT))
+            if only is not None and name not in only:
+                continue
             for line, text in _strings(path):
-                yield str(path.relative_to(ROOT)), line, text
+                yield name, line, text
         for path in sorted(source.rglob("migrations/*.sql")):
+            name = str(path.relative_to(ROOT))
+            if only is not None and name not in only:
+                continue
             # without its `--` comments, which are prose
-            yield str(path.relative_to(ROOT)), 1, re.sub(r"--[^\n]*", "", path.read_text(encoding="utf-8"))
+            yield name, 1, re.sub(r"--[^\n]*", "", path.read_text(encoding="utf-8"))
 
 
 def _is_sql(name: str, text: str) -> bool:
@@ -153,7 +160,7 @@ def test_no_code_depends_on_the_position_of_a_column() -> None:
 
 def test_every_allowed_select_star_is_still_there_and_examined() -> None:
     """Each exception names a string the check examines and would report without it."""
-    texts = [(name, text) for name, _line, text in _sql()]
+    texts = [(name, text) for name, _line, text in _sql({file for file, _ in ALLOWED})]
     for file, snippet in ALLOWED:
         matching = [text for name, text in texts if name == file and snippet in text]
         assert matching, (file, snippet)

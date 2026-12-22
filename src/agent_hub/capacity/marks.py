@@ -75,6 +75,7 @@ import psycopg
 from agent_hub.agents import hosted
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import SessionReleaseBody
@@ -238,7 +239,7 @@ def listing(connection: Connection, session_ids: list[str]) -> dict[str, dict[st
         "SELECT s.id, s.release_cut, s.release_event_id, s.release_requested_at FROM hub.session s"
         f" WHERE s.id = ANY(%s::uuid[]) AND {OPEN_SQL} AND s.release_outcome IS NULL"
         " AND s.state NOT IN ('stopping', 'stopped', 'failed')",
-        (session_ids,),
+        (uuid_array(session_ids),),
     ).fetchall():
         item: dict[str, Any] = {
             "reason": REASON,
@@ -257,7 +258,7 @@ def held(connection: Connection, session_ids: list[str]) -> set[str]:
     return {
         str(row[0])
         for row in connection.execute(
-            f"SELECT s.id FROM hub.session s WHERE s.id = ANY(%s::uuid[]) AND {HELD_SQL}", (session_ids,)
+            f"SELECT s.id FROM hub.session s WHERE s.id = ANY(%s::uuid[]) AND {HELD_SQL}", (uuid_array(session_ids),)
         ).fetchall()
     }
 

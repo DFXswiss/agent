@@ -61,6 +61,7 @@ REASONS = (
     "credit_exhausted",
     "restart",
     "failed",
+    "resized",
 )
 KBPS_DEFAULT, KBPS_MIN, KBPS_MAX = 1000, 100, 10000
 SECONDS_DEFAULT, SECONDS_MAX = 60, 3600

@@ -13,6 +13,7 @@
   "reason.credit_exhausted": "Guthaben aufgebraucht",
   "reason.restart": "Runner neu gestartet",
   "reason.failed": "fehlgeschlagen",
+  "reason.resized": "auf 1 Kern ersetzt",
   "card.implicit": "Von einem Browser-Werkzeug geöffnet",
   "card.page": "Seite",
   "card.actions": "Aktionen: {count}",
