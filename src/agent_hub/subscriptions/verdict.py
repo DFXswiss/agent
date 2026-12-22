@@ -15,9 +15,17 @@ A record is `verified` when every check below passes, else `unverifiable`:
    section 9.5, ADR-432), or a device of a membership the owner entered by its own consent and that is anchored,
    assigned to a workgroup the owner has explicit access to, without the platform devices the verified platform log
    excludes (`PlatformState.excluded`, ADR-471) - with the signing key that log names for it. An owner without an
-   organization has no such reader;
+   organization has no such reader. A record an **organization** owns (`owner_kind = org`, ADR-1892) has no identity
+   of its own as a writer: its writers are the readers of the organization's own `cred` scope by the organization's
+   verified log, the same rule (`cred_readers` of that log, `agent_hub.wraps.rules.org_cred_readers` with `admins`) -
+   its active admins, their agents no log revokes, and its active devices assigned to one of its workgroups without
+   the excluded platform devices (KM-35 as amended by ADR-1892) - each with the signing key that log names for it. A
+   member that is no admin, a former admin, a revoked agent, a device outside its workgroups and anybody of another
+   organization is none. Like that rule and the stored wraps of admins (`store_wraps`), this does not read the switch
+   `org_subscriptions`: the switch governs who creates and manages such records, not whether a stored one verifies;
 3. the stored signature verifies under that key (`agent_hub.crypto.credential.verify_credential`);
-4. the record's epoch is an epoch of the owner's `CK` the hub holds (`hub.scope_epoch`, scope `cred`).
+4. the record's epoch is an epoch of the owner's `CK` the hub holds (`hub.scope_epoch`, scope `cred`; for an
+   organization the epochs of its credential key).
 
 These are the checks a client makes before it opens the record (`openSubscription` and `authorKey` of the web:
 `activeAgentKey`, `deviceKeys` and `credReaders`), as far as they need no secret key; whether the client holds the key
@@ -42,8 +50,10 @@ import psycopg
 
 from agent_hub.credentials.records import (
     IDENTITY_COLUMNS,
+    ORG,
     SUBSCRIPTION,
     Identity,
+    Owner,
     identity_key,
     identity_of,
     record_json,
@@ -53,7 +63,7 @@ from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.log.platform import PlatformState
 from agent_hub.log.wraps import cred_readers
-from agent_hub.orgs.logs import member_orgs, verified_log
+from agent_hub.orgs.logs import member_orgs, org_row, verified_log
 
 Connection = psycopg.Connection[Any]
 VERIFIED, UNVERIFIABLE = "verified", "unverifiable"
@@ -101,7 +111,7 @@ def _author_key(connection: Connection, owner: UUID, author: str, writers: Write
         author_id = UUID(author)
     except ValueError:
         return None
-    if author_id == owner:
+    if author_id == owner and not writers.org:
         return identity_key(connection, owner)
     found = writers.readers().get(str(author_id))
     return None if found is None else b64u_decode(found)
@@ -110,13 +120,15 @@ def _author_key(connection: Connection, owner: UUID, author: str, writers: Write
 @dataclass
 class Writers:
     """The writers of one owner's records as one read looks them up (module docstring): every author once, the
-    readers of the owner's `CK` once, when the first device author comes; `platform` the verified platform state."""
+    readers of the owner's `CK` once, when the first device author comes; `platform` the verified platform state;
+    `org` the owner is an organization (ADR-1892)."""
 
     connection: Connection
     owner: UUID
     platform: PlatformState | None
     keys: dict[str, bytes | None] = field(default_factory=dict)
     found: dict[str, str] | None = None
+    org: bool = False
 
     def key(self, author: str) -> bytes | None:
         """The signing key of `author` when it is a writer of the owner's records, else None (`_author_key`)."""
@@ -127,9 +139,13 @@ class Writers:
     def readers(self) -> dict[str, str]:
         """The readers of the owner's `CK` besides the owner by the verified logs of the owner's organizations - its
         active, not revoked agents and the devices of the reader rule - each with the signing key (b64u) the log names
-        for it (module docstring)."""
+        for it; for an organization the readers of its own `cred` scope by its own verified log (module docstring)."""
         if self.found is None:
-            orgs = member_orgs(self.connection, self.owner)
+            if self.org:
+                found = org_row(self.connection, self.owner)
+                orgs = [] if found is None else [found]
+            else:
+                orgs = member_orgs(self.connection, self.owner)
             states = [verified_log(self.connection, org, self.platform).state for org in orgs]
             platform = self.platform
             excluded: frozenset[str] = frozenset()
@@ -157,7 +173,7 @@ def verdict(
     author = _author(identity)
     if author is None:
         return UNVERIFIABLE
-    key = (writers or Writers(connection, identity.owner.id, platform)).key(author)
+    key = (writers or Writers(connection, identity.owner.id, platform, org=identity.owner.kind == ORG)).key(author)
     if key is None:
         return UNVERIFIABLE
     epoch = _signed_epoch(identity.header_text, identity.ct, identity.sig, key)
@@ -225,7 +241,8 @@ def _verdicts(
     connection: Connection, owner: UUID, identities: list[Identity], platform: PlatformState | None, epochs: set[int]
 ) -> dict[UUID, str]:
     """`verdicts` with the owner's epochs read already (`_epochs_of`)."""
-    writers = Writers(connection, owner, platform)
+    org = any(identity.owner == Owner(owner, ORG) for identity in identities)
+    writers = Writers(connection, owner, platform, org=org)
     return {identity.id: verdict(connection, identity, epochs, writers) for identity in identities}
 
 

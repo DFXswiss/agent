@@ -2732,6 +2732,7 @@ Deltas of different subscriptions are not merged.
   meaning no agent ran (`capacity_exhausted`, `model_outdated`, `device_failed`;
   `agent_hub.sessions.derive.ran_no_agent_sql`, as for `resume_from`), so a start that failed otherwise before its
   restore may let the hub offer the checkpoint once more - two failures from it still retire it for good.
+  A session the hub ended `runner_not_updated` before it worked is skipped the same way (`derive.NO_AGENT_REASONS`).
   The `failed` transition of such a start names the checkpoint it had restored
   (`restored_object`, only to a hub whose device state sends `restore_reports`), and the hub then does not offer it as
   `context` but names it in `context_refused {object_id}`; the runner takes the emergency path at once, without
@@ -3751,7 +3752,8 @@ Log: `runner.central channel_reported`.
 
 Not moved by step P2: the quotas of the operator's token files (§10.8), the platform key's spend and the DFX key
 issuer (§10.9) stay on the devices that hold those files until step P3; devices of an organization hand nothing over
-and are candidates of the election as before (D-538-1).
+and are candidates of the election only for an owner no central executor is eligible for (D-538-1, amended by
+the owner's order of 2026-12-21, "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderes").
 
 ### 10.6a What a subscription needs (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben")
 
@@ -5140,8 +5142,9 @@ its lane: writes always (and every further request of a step that sent a write t
 not the mint of an App token), background work (keeper, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
 only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
 even part of the window (a session's own operation requests; background work for it is not counted); a held request
-is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again - (held
-or waited by the pipeline, §12 step 3).
+is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again, below a
+floor of the hub's view at most until that view runs out (`quota.Budget.recheck`, ADR-1051 addendum of 2026-12-21),
+when the scheduler admits it or holds it again - (held or waited by the pipeline, §12 step 3).
 The repository and the checks of a commit named by its SHA are answered from
 the kept answer for 5 min and 60 s (never for the gates of `github.merge`, never a repository answer without push
 permission - except a GitHub App's, which writes what its installation grants, never by that answer, so its read
@@ -5758,7 +5761,8 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   walks no kinds, and no entry of the parent stands in for the decision - the parent's recorded access only fills
   the preference field of the child's start.
   A given `model_id` must be in the catalog of some access kind (the
-  pre-check of the operation, `model_not_allowed`); the runner sends it with the registration (`child_model`, only
+  pre-check of the operation, `model_not_allowed`), except under the rights profile `review`, whose model outside the
+  catalog the hub decides alone (ADR-1882 amendment of 2026-12-21); the runner sends it with the registration (`child_model`, only
   to a hub with `subscriptions.api >= 6`), the hub decides the access for it as a required model, and the runner
   starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
   it (`access_refused` `model_not_served`) and never replaces the model.
@@ -6301,6 +6305,19 @@ The state is kept again whenever the read differs from the kept one
 (another VM, another pairing, other bytes: `state_sha256`, migration `20261212103501_orchestrator_claim`), so a move
 never restores the state of the claim's time.
 The row never leaves the device.
+**Takeover by the next main session** (the owner's decision of 2026-12-22, ADR-940 §7 amendment): the sweep of
+`orchestrator.work` keeps the `handed_over` row of a main session that ended, and its kept state, for
+`work.TAKEOVER_SECONDS` (24 hours) after the session's `ended_at`; later it is forgotten as before.
+A hub `restore` for a new main session that has no row here is `moves.adopt`.
+The device takes the parked row over only when its own rows agree: the same task and owner, both main sessions, the old
+one ended within the bound, the state kept for the ordered pairing and that owner, and `work.fit` holds for the new
+session.
+The state then opens under the ended session's AAD only, the new VM imports it, and the row and a state sealed anew
+under the new session's AAD belong to the new session; `claimed` is reported.
+A new session that does not run reports nothing, and the hub's next order retries.
+A failure of the guest reports `missing` with the state kept, and the hub's restore bound ends one that keeps failing.
+A refusal by the device's own rows, or a state it cannot open, reports `missing` with nothing kept, and the hub revokes
+the agent.
 The retire hook vouches for a paused
 orchestrator session whose state is kept for the pairing it holds, so the golden switch moves it although it has no
 context checkpoint; every other session with a handed-over orchestrator it holds with `checkpoint_missing`, a hold that

@@ -174,6 +174,7 @@ The owner, 2026-12-16, about how the kind of a pull request is decided, verbatim
 - The device's merge comment names only `markdown` and `tests`: the order carries `change_class` only for those, since a new word in the order would need a new runner version (ADR-1299); the class of a `bugfix` or `feature_off` merge is in the audit (`change_class`).
 - Waiting pull requests: the hub rebuilds the facts of every candidate at least every 5 minutes (`hubfacts.REBUILD_S`) and after every new review comment, so a finished bug fix or switched feature merges without a new push once its text carries the declaration and Review 1 and Review 2 of its head confirm it.
 - The merge itself stays the hub's work: no session merges (the central merge order of the hub, a task of its own).
+  Since [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21) an authorized session asks the hub's executor for the merge of a pull request in no class, under its task owner's grant; the classes decide only the hub's own merges.
 - Built in: `agent_hub.automerge.declared`, `hubfacts.head_class`, `conditions.CLASSES` and `CLASS_REASONS`, migration `20261216185925_auto_merge_declared_classes`, `contracts/changes/ADR-1276.md`, the web client's and the agent tool's lists of class reasons.
 
 ## Alternatives considered

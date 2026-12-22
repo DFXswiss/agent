@@ -4,7 +4,8 @@
   `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` (`org:member` and a live merge manager, never a session):
   `grants`.
 - `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`), `POST /v1/workgroups/{wg}/merge-requests` and
-  `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`, never a session): `requests`.
+  `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`, never a session; a session asks through its
+  operation `github.merge`, `requests.for_task`, ADR-1905): `requests`.
 - `GET /v1/orgs/{org}/merge-freeze` (`org:member`) and `PUT /v1/orgs/{org}/merge-freeze` (`org:member` and a live
   merge manager, never a session): `freeze`.
 - `GET /v1/orgs/{org}/merge-managers` (`org:member`), `POST /v1/orgs/{org}/merge-managers` and
@@ -14,8 +15,10 @@
   intents the hub's pull request orchestration recorded and their runs (`agent_hub.prflow.view`). It is served here
   because `agent_hub/prflow/routes.py` is the release chain the planner imports, not a router.
 
-An agent that acts as a session (`modes.choice.session_agent`) is refused `403 mode_needs_instruction` on every write;
-the user's hosted orchestrator acts for its user (ADR-1528). Every route reads and writes the hub's own tables only.
+An agent that acts as a session (`modes.choice.session_agent`) is refused `403 mode_needs_instruction` on every write,
+so it never grants itself a right, freezes merges, asks for a release or cancels another request; it asks for the merge
+of its own task's pull request through its operation `github.merge` (ADR-1905, `requests.for_task`). The user's hosted
+orchestrator acts for its user (ADR-1528). Every route reads and writes the hub's own tables only.
 """
 
 from __future__ import annotations

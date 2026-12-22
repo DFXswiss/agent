@@ -52,7 +52,14 @@ Amended 2026-12-19 (pull request #1846, step P4 part 6): the two proposals of pu
 They are: (1) on the hub host each subscription login runs in its own container (not built when confirmed; pull request #1860 has since built it as an opt-in setting); (2) the hub host is neither enrolled nor certified until that container mode is built, and since pull request #1860 until a person has approved its activation on the hub host.
 The owner may reverse both.
 Where the key of [ADR-1252](1252-dfx-debug-with-the-platforms-own-hardware-key.md) is plugged in stays open: its hardware placement on the production Mac is the operator's.
-The same pull request builds the execution part of the central executor (section 4b point 8) and registers its reconcile step, which acts only while a valid central certificate names the installation; by decision (2) no executor is certified in production, so the step makes no call there.
+Amended 2026-12-21 (owner, pull request #1962): the owner approved the activation on the hub host with the words (verbatim) "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderess"; this is the person's approval of the container mode that decision (2) waits for, and it ends the hold (central-executor.md section 13 orders the activation).
+The same words decide for the subscriptions, without an interim.
+Once a central executor takes the measurement, no device but a central executor - platform runner device or device of an organization - is elected to measure or renew any owner's subscriptions.
+That holds also for an owner no central executor is eligible for and also after the last executor was decertified: the fallback of section 7 step P2 ("an owner no central executor is eligible for, and every owner without a central executor, keeps the election of before") ends in both its cases once a central executor took the measurement.
+An organization's subscriptions are measured and renewed by a central executor only, and its credential key is read among devices only by central executors ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6 as amended).
+This narrows the exception of section 6 and D-538-1 for every subscription.
+The `CK` of persons sealed for the platform key stays on the runner devices until P5 and P6, which remain the steps that remove it; they are not built, and this is an open point of the owner's order, not an accepted interim (central-executor.md section 13.11).
+The same pull request #1846 builds the execution part of the central executor (section 4b point 8) and registers its reconcile step, which acts only while a valid central certificate names the installation; by decision (2) no executor was certified in production, so the step made no call there; that hold ended on 2026-12-21 (amendment above, central-executor.md section 13).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -1400,8 +1407,10 @@ path is removed only after every running session moved over by itself.
    and where:** the operator's token files with their quota, the platform key's spend and the DFX key issuer stay on
    the runner devices that hold these files until P3 imports them as records; a client may still address a login or a
    check to a runner device it names itself (the hub only prefers the central executor) until the strip (P6); devices
-   of an organization are outside (section 6, D-538-1): they are candidates of the election as before, finish their
-   own renewals and hand nothing over.
+   of an organization are outside (section 6, D-538-1): they are candidates of the election only for an owner no
+   central executor is eligible for, finish their own renewals and hand nothing over.
+   Amended 2026-12-21 by the owner's order of 2026-12-21, "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderes": once a central executor is eligible for an owner, only central executors
+   are candidates, devices of an organization included (ADR-1892 section 6).
 4. **P3 central model relay**: on platform devices (devices of an organization keep their provisioning until D-538-1,
    section 6) new sessions and every renewal of a running session's provisioning get a relay grant
    (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model

@@ -193,11 +193,12 @@ section 5) is a record of the past, not output beside the successor."""
 
 def session_device(connection: Connection, header: Mapping[str, object]) -> str | None:
     """E7: the device the header's session runs on, if the session belongs to the header's task and workgroup. A
-    session the hub moved off a failed device (`stopped` with `device_failed`, ADR-087 section 4) has no device for an
-    event the device stamped after the move: what a cut-off device produced beside the successor never reaches the
-    task (earlier events of that session are still taken, and so are `LATE_KINDS`)."""
+    session the hub moved off a failed device (`stopped` with `device_failed`, ADR-087 section 4) or off an outdated one
+    (`stopped` with `runner_not_updated`, `agent_hub.failover.outdated`) has no device for an event the device stamped
+    after the move: what a cut-off device produced beside the successor never reaches the task (earlier events of that
+    session are still taken, and so are `LATE_KINDS`)."""
     record = connection.execute(
-        "SELECT device_id, state = 'stopped' AND state_reason IS NOT DISTINCT FROM 'device_failed', ended_at"
+        "SELECT device_id, state = 'stopped' AND state_reason IN ('device_failed', 'runner_not_updated'), ended_at"
         " FROM hub.session WHERE id = %s AND task_id = %s AND wg_id = %s",
         (header["session"], header["task"], header["scope_id"]),
     ).fetchone()

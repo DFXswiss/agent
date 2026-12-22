@@ -20,6 +20,18 @@ every hub process) ends a session that stays longer:
   again while it ran, `working` -> `resuming`, unless a later prompt replaced it, `recovery.cut_by_platform`, ADR-371
   addendum of 2026-12-11); only when that
   does not help either does the task count as stuck.
+- **A resume of a resting session that does not end** (task 01a29cae, 2026-12-22: `idle` -> `suspended` ->
+  `resuming`, and 20 minutes later `stalled` on a device that was online throughout; a resume that answers `retry`
+  after its `resuming` transition leaves the session `resuming`, and no caller retries it by itself - the prompt
+  delivery only for a prompt of the queue, a terminal wake only when a person opens the terminal, the continuations of
+  a credit or model pause only for a recorded pause, and the runner's notice callers (pull request watch, keeper,
+  moved target, auto-fix) resume only a `suspended` session and skip a `resuming` one, `agent_runner.prompts.resume`):
+  ended the same way, and the attempt
+  goes to another device while one is eligible (`agent_hub.scheduler.health.avoided`). When the session's turn ended
+  to wait for a subagent or an operation at work below it, the attempt takes its last instruction again
+  (`recovery._repeats_open`); when nothing of it is open, the task rests like an idle task and its next prompt or
+  notice starts a session from the newest checkpoint (`recovery.resume_stalled`) - it never stands `failed` for it,
+  except after a credit, budget, model-quota or model-switch pause, whose continuation only the device holds.
 - **Not stalled:** a main session in `prompt_delivering` without a prompt of the queue to deliver - it started without
   a first prompt (`POST /v1/tasks` with `start`, KONZEPT E-56) and its Claude Code waits in its terminal for the person
   of the window, however long that takes (`at_terminal`).

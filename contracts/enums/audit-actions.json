@@ -62,6 +62,10 @@
       "group": "agent"
     },
     {
+      "action": "agent.takeover",
+      "group": "agent"
+    },
+    {
       "action": "agent.register",
       "group": "agent"
     },
@@ -1279,6 +1283,10 @@
     },
     {
       "action": "github.installation",
+      "group": "credential"
+    },
+    {
+      "action": "github.head_read_installation",
       "group": "credential"
     },
     {
