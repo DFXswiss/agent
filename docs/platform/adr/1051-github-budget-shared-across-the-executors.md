@@ -296,11 +296,11 @@ The replay of section 4, run once with every floor hold to the reset and once wi
 | #1052's cut, 2.5 times | 1 947 of 2 138, 1 653 s, 1 833 s, 3 600 s | 2 118 of 2 138, 1 567 s, 1 460 s, 3 600 s |
 | Calibrated hour, today's load | 796 of 855, 1 683 s, 1 822 s, 3 600 s | 854 of 855, 1 579 s, 1 478 s, 3 598 s |
 
-So the waits of reads are 15 to 30 % shorter, and none is removed while an hour needs more than the installation's limit: GitHub's remaining ends each measured hour at about 5 % of the limit.
+So the mean wait of the reads is 15 %, 5 % and 6 % shorter in the three cases, and the median of the reads that waited 32 %, 20 % and 19 % shorter, while more reads wait at all (410 to 444, 1 947 to 2 118, 796 to 854: a short hold ends sooner, so more reads meet the floor once); none is removed while an hour needs more than the installation's limit: GitHub's remaining ends each measured hour at about 5 % of the limit (corrected by Review 2 of #1906, which said "15 to 30 % shorter").
 Section 4's table and the Consequences keep the figures before this addendum; with it, the row of #1052's measured cut at twice today's load reads 948 s instead of 997 s.
 What this does not change: when the reads and writes of an hour need more than the installation's limit, reads still wait; that needs fewer requests or more capacity (follow-up 2).
 The runner's waiting sentence of a held operation and the task overview's text (`reason.github_wait.at`) now name the time of the next check ("checks again at"), since the operation may be held again then.
-The monitoring of section 5 changes meaning: a held request is held once per view now, so `held` counts one hold per recheck, and `_held_longest_seconds` is capped near `view.VALID_FOR_S`; neither shows any more how long an operation waited in all.
+The monitoring of section 5 changes meaning: a held request is held once per view now, so `held` counts one hold per recheck, and `_held_longest_seconds` is capped near `view.VALID_FOR_S` for a hold below the hub's floors (and, since the addendum of 2026-12-22 below, below the daemon's own floors at `quota.OWN_FLOOR_RECHECK_S`), while the rate gate's holds at GitHub's own 0 still last to the reset; neither shows any more how long an operation waited in all.
 
 ### Addendum of 2026-12-22: the hub's orders for a finished pull request are writes
 
@@ -347,6 +347,14 @@ The sessions a daemon reports to the hub (`budgets.collect`) are those that read
 No floor, lane, rate or reserve changes.
 The replay of section 4 gives the same figures before and after (for example #1052's cut at twice today's load: 444 of 1 710 reads waited, longest 948 s, 337 holds by the fair share): it spreads the operations of each type evenly over 55 sessions, so none of its sessions passes its share by its writes; a task whose session writes much more than it reads is not in it.
 Tests: `tests/platform/runner/github/test_adr1051_budget.py` (a session with more writes than its even part keeps its reads, red on the state before with a read held for 539 s); `test_adr1051_report.py` and `test_adr798_budget.py` now count the reads alone.
+
+### Addendum of 2026-12-22: a hold below the daemon's own floors is checked again too
+
+Review 2 of #1906 (the addendum of 2026-12-21) found that a read held below the daemon's own floors still waited to the reset: the addendum of 2026-12-21 reasoned that asking again before the reset would find the same, which is wrong once a view of the hub arrives.
+The daemon's own floors hold only while no view of the hub does - at its start before the first answer, while the hub is out of reach, for a budget the hub has no view of yet - and it reports every few seconds, so the next answer may name lower floors (600 of 5 000 left held a read 2 600 s, while a view 10 s later admitted it).
+Decision: such a hold lasts at most `quota.OWN_FLOOR_RECHECK_S` (60 s, as long as a view of the hub holds), never past the reset; a held request sends nothing to GitHub, and the pipeline's margin keeps it from a busy loop.
+The fair share's pace wait is not capped by a view's end (Review 2's defect 2 was about the merged head of #1906; `Budget.hold` on develop computes it apart from `recheck`, pinned by `test_the_fair_share_counts_the_sessions_of_every_daemon`).
+Tests: `tests/platform/runner/github/test_adr1051_budget.py` (`test_without_a_view_of_the_hub_a_floor_is_checked_again_within_a_view_s_life`, red on the state before with 840 s; the own-floor expectations of the other tests follow).
 
 ## Rejected alternatives
 

@@ -121,6 +121,10 @@ WINDOW_S = 3600.0
 DEFAULT_WAIT_S = 60.0
 """The wait when GitHub named no reset or `Retry-After`: of a held request, and of the client's refusals
 (`client.DEFAULT_RETRY_AFTER_S` is this value)."""
+OWN_FLOOR_RECHECK_S = 60.0
+"""The longest hold below the daemon's own floors (`Budget.recheck`): as long as a view of the hub holds
+(`agent_hub.github_budgets.view.VALID_FOR_S`), since the daemon reports every few seconds and the next answer may bring
+a view with lower floors."""
 WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "auto_merge"})
 """Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch and the
@@ -488,18 +492,21 @@ class Budget:
         return (self.limit or (0 if found is None else found.limit)) * (1 - FLOOR_READ) / max(sessions, 1)
 
     def recheck(self, wait: float, now: float) -> float:
-        """The wait of a request held below a floor (`hold`): the time to the reset while the floors are this daemon's
-        own, but at most until the hub's view that named them runs out (`Shared.until`) while they are the hub's -
-        the same condition as `floors`: a view that has not run out, and either its window has not ended or it names
-        the floors of the following one. The hub's floors fall with the time left in the window (the margin from 15 %
-        to 5 % of the limit, the write lane's need until the reset), and the hub decides them anew every `NEXT_S`
-        (ADR-1051 section 2), so a hold to the reset on one view of them could outlast them (incident of
-        2026-12-21). The daemon's own floors are fixed shares of the limit while the remaining only falls in a
-        window, so their hold ends at the reset. A view about to run out makes no busy loop: the pipeline adds its own
-        margin before it checks a held operation again (`operations.pipeline.QUOTA_MARGIN_S`, `QUOTA_MIN_WAIT_S`)."""
+        """The wait of a request held below a floor (`hold`): at most until the hub's view that named the floors runs
+        out (`Shared.until`) while they are the hub's - the same condition as `floors`: a view that has not run out,
+        and either its window has not ended or it names the floors of the following one - and at most
+        `OWN_FLOOR_RECHECK_S` while they are the daemon's own. The hub's floors fall with the time left in the window
+        (the margin from 15 % to 5 % of the limit, the write lane's need until the reset), and the hub decides them anew
+        every `NEXT_S` (ADR-1051 section 2), so a hold to the reset on one view of them could outlast them (incident
+        of 2026-12-21). The daemon's own floors hold only while no view of the hub does (its start before the first
+        answer, a hub out of reach, a budget the hub has no view of yet); the next report may bring a view with lower
+        floors within seconds, so their hold no longer lasts to the reset either (Review 2 of #1906, defect 1). A
+        short hold makes no busy loop: a held request sends nothing to GitHub, and the pipeline adds its own margin
+        before it checks a held operation again (`operations.pipeline.QUOTA_MARGIN_S`; the minimum
+        `QUOTA_MIN_WAIT_S` applies to a hold of a running step, not to the pre-check)."""
         found = self.shared
         if found is None or found.until <= now or (found.reset <= now and not found.following):
-            return wait
+            return min(wait, OWN_FLOOR_RECHECK_S)
         return min(wait, found.until - now)
 
     def hold(self, lane: str, session: str | None, now: float) -> float | None:
