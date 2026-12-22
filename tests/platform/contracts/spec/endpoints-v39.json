@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by the repair of the inventory entry V39 (ADR-1191; ADR-906 section 2): the state of the sub-tasks that follow a task to another topic after the request; 03-api.md section 4.6. It belongs to the feature work_management.",
+  "rights": [
+    "task:read"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/follow",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

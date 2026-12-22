@@ -11,7 +11,8 @@
   nothing and writes nothing. A running request whose lease ran out returns to `queued` with one more attempt.
 - **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`; a
   freeze puts it back to `queued` without an attempt; else it ends `refused` with `rights_lost`, `grant_revoked`,
-  `order_ended`, `switch_off`, `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`, `assessment_unavailable`,
+  `order_ended`, `switch_off`, `opt_out` (a request of auto-merge's paths whose pull request has a link set `off`,
+  `requests.PULL_OFF`), `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`, `assessment_unavailable`,
   `policy_changed`, or `assessment_failed` when the decision engine does not pass exactly this head with the pinned
   policy version - with the reason of the workgroup's own criteria instead when they refuse exactly the head
   (`branch_protected`, `checks_not_green`, `approvals_missing`; `policy.HEAD_CRITERIA`, ADR-1316 D-7). The checks run
@@ -219,16 +220,27 @@ def _requeue(connection: Connection, row: tuple[Any, ...], reason: str, now: dat
     requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None)
 
 
+def _opted_out(connection: Connection, row: tuple[Any, ...]) -> bool:
+    """Whether any link of the request's pull request is set `off` (`requests.PULL_OFF`)."""
+    found = connection.execute(
+        f"SELECT {requests.PULL_OFF}", {"org": row[ORG], "repo": row[REPO], "number": row[NUMBER]}
+    ).fetchone()
+    return bool(found and found[0])
+
+
 def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> str | None:
     """Why the request's authority is gone, None while it holds: for a person `wg:write` (which needs an active
-    membership of the organization) and the pinned grant; for the hub's own paths the workgroup's auto-merge switch and,
-    for a merge order, that the order is still open."""
+    membership of the organization) and the pinned grant; for the hub's own paths the workgroup's auto-merge switch,
+    for a merge order that the order is still open, and for auto-merge's paths that no link of the pull request is set
+    `off` (`requests.PULL_OFF`, checked again right before the write: an opt-out holds for the pull request)."""
     wg, actor, grant, order = row[WG], row[ACTOR], row[GRANT], row[ORDER]
     if actor is None:
         if connection.execute(_SWITCH_OFF, (wg,)).fetchone() is not None:
             return "switch_off"
         if order is not None and connection.execute(_ORDER_OPEN, (order, wg)).fetchone() is None:
             return "order_ended"
+        if row[ORIGIN] in requests.AUTOMATIC and _opted_out(connection, row):
+            return "opt_out"
         return None
     if not rights.can(connection, actor, rights.WG_WRITE, wg_id=wg):
         return "rights_lost"

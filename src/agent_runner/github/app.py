@@ -66,7 +66,7 @@ for exactly the permissions of the endpoints its path calls (`WANTED`), as GitHu
 (a public one answers every read to any token, so a missing read permission shows only there); a draft change of
 `github.update_pull_request` also writes `contents` (`writes_of`, `DRAFT`). Every write of the App that brings a change
 below `.github/workflows/` widens the scope by `workflows: write` (`widened`, `EXTRA`, `ops.widened_client`): a push,
-a new branch, `github.merge`, the forced move of `github.rebase` and the keeper's merge, each decided from the commits
+a new branch, `github.merge` and the forced move of `github.rebase`, each decided from the commits
 between the ref's old and new tip (`push.workflows_between`), a `github.commit` whose tree entries reach there
 (`touches_workflows`, decided by its pre-check) and each replayed tree of `github.rebase` that does (`rebase._upload`):
 GitHub gates both the move of such a ref and `POST /git/trees` with such an entry (`403 Resource not accessible by
@@ -170,7 +170,6 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     # parameters or the merge's gates add is read (`scope_of`), what a draft change adds is written (`writes_of`).
     **dict.fromkeys(("github.create_branch", "github.commit", "github.push", "github.rebase"), BRANCH),
     "github.merge_base": ON_BRANCH,  # the pull request's head and base (`GET /pulls/{n}`), then git objects
-    "github.keeper_merge": {**BRANCH, "pull_requests": "read"},  # the open pull requests and a pull request's files
     # the pre-check's GET /pulls/{n} and contents (the pull request text rule, the migration declaration); the gates'
     # reads come from the settings (`reading`). Since ADR-1905 the device writes no merge (`merge_answer`): read only
     "github.merge": {**META, "contents": "read", "pull_requests": "read"},
