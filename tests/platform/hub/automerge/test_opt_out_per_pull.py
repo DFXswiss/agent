@@ -160,6 +160,51 @@ def test_an_off_holds_from_every_link_but_a_merged_one_of_the_same_core_pull_req
         assert found["state"] == "merging", found
 
 
+def task_link(checkpoints: Checkpoints, key: tuple[str, int, str], task: str, number: int) -> None:
+    """A newer `pushed` involvement row of the link `key` with its task link of core pull request `number`."""
+    desk = checkpoints.outbox.desk
+    involvement, session = uuid7(), uuid7()
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'pushed', %s, now() + interval '1 hour', now())",
+        involvement,
+        *key,
+        task,
+        session,
+        SEALED,
+    )
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', now() + interval '1 hour')",
+        involvement,
+        desk.org,
+        _mapped(checkpoints, TAG),
+        number,
+        task,
+        session,
+        involvement,
+    )
+
+
+def test_the_setting_row_follows_the_task_links_of_its_link(checkpoints: Checkpoints) -> None:
+    """Review 2 of #2085 at 982bf3ce: the setting row keeps its link's core pull request
+    (`hub.pr_link_auto_merge_pull()`), so the check probes the pull request. An `off` set while its link has no task
+    link yet holds once the task link arrives; a link whose newer task link names another pull request holds that one
+    and no longer the first."""
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value="off", mapped=False)
+    desk = checkpoints.outbox.desk
+    assert desk.rows("SELECT repo_id, number FROM hub.pr_link_auto_merge WHERE epoch = 2") == [(None, None)]
+    task_link(checkpoints, key, task, NUMBER)
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found == {"state": "waiting", "reason": None, "attempt": None}
+    assert requests(checkpoints) == []
+    task_link(checkpoints, key, task, NUMBER + 1)
+    assert desk.rows("SELECT number FROM hub.pr_link_auto_merge WHERE epoch = 2") == [(NUMBER + 1,)]
+    [after] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert after["state"] == "merging", after
+
+
 def test_an_off_of_another_workgroups_link_stays(checkpoints: Checkpoints) -> None:
     """The person's setting takes back only the `off` of links of its own workgroup: an `off` of a link of another
     workgroup of the same pull request stays and still holds it."""

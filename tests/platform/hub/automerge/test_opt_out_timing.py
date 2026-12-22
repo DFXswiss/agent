@@ -5,8 +5,9 @@ volume that made the first form of `store.PULL_OFF` cost the square of a pull re
 The workgroup of `test_pr_links_timing.py` (6,000 links, 400 open, 40 tasks), each link with `INVOLVEMENTS` involvement
 rows and their task links of one core pull request, 30 links per pull request with two of them open (sessions of one
 task), every `UNMAPPED_EVERY`-th link without task links (the worst case of a link's probe), a tenth of the links set
-`off` and a tenth `on`, and `ENDED_OFF` ended links of other workgroups set `off` on the same pull requests (Review 2
-of #2085 at 2791950c: the cases its first form grew with).
+`off` and a tenth `on`, `ENDED_OFF` ended links of other workgroups set `off` on the same pull requests (Review 2
+of #2085 at 2791950c: the cases its first form grew with), and `HELD_UNMAPPED` open links of other workgroups set `off`
+without task links (Review 2 of #2085 at 982bf3ce: the case the set of every held pull request grew with).
 
 Measured, each call asserted below 100 ms (ADR-1191 section 1): the open counts of the workgroup's open list
 (`contexts.store._OPEN_COUNTS`, `WAITING_SQL` over every open link - the statement of `GET
@@ -14,9 +15,11 @@ Measured, each call asserted below 100 ms (ADR-1191 section 1): the open counts 
 `tests/platform/hub/contexts/test_pr_links_timing.py`, and at this volume of involvement rows it is slower than
 100 ms on develop already, hub-call-inventory V36), the links of a report of 50 links (`store.links`, `_LINKS`
 with `PULL_OFF`), the executor's check before its write and the opt-out of `github.merge`
-(`merging.requests.PULL_OFF`, `OPT_OUT`), and the take-back of a person's `inherit` (`store._TAKE_BACK`, rolled back
-after each call). Every hub statement of the test is held to 100 ms by `tests/platform/hub/statement_budget.py` as
-well. The maximum, 99th percentile and median of each are printed only as an aid for reports."""
+(`merging.requests.PULL_OFF`, `OPT_OUT`), the take-back of a person's `inherit` (`store._TAKE_BACK`, rolled back
+after each call), and a new involvement row with its task link of a link with a setting row, whose trigger
+`core_pull_task_link_pull` keeps the row's pull request (rolled back after each call). Every hub statement of the
+test is held to 100 ms by `tests/platform/hub/statement_budget.py` as well. The maximum, 99th percentile and median
+of each are printed only as an aid for reports."""
 
 from __future__ import annotations
 
@@ -43,9 +46,13 @@ UNMAPPED_EVERY = 3
 """Every third link has no task link of a core pull request (a repository the hub does not keep as core): its rows are
 the worst case of the link's probe (Review 2 of #2085 at 2791950c)."""
 ENDED_OFF = 20_000
-"""Ended links set `off` beside the workgroup's own, each with its task link: `OFF_PULLS` leaves out the `merged` ones
-at the link's primary key and holds the `closed` ones (every `CLOSED_EVERY`-th, a `closed` may be stale)."""
+"""Ended links set `off` beside the workgroup's own, each with its task link: `off_at` leaves out the `merged` ones at
+the link's primary key and holds the `closed` ones (every `CLOSED_EVERY`-th, a `closed` may be stale)."""
 CLOSED_EVERY = 10
+HELD_UNMAPPED = 5_000
+"""Open links of other workgroups set `off`, each with `NEWEST_ROWS` involvement rows and no task link (a repository the
+hub does not keep as core): the set of every pull request held `off` walked all their rows; the probe of a pull request
+never meets them (Review 2 of #2085 at 982bf3ce)."""
 CALLS, WARM = 200, 20
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEEDED = (
@@ -96,7 +103,10 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
         (INVOLVEMENTS, wg),
     )
     # their task links: the links `i` of one `2 * OPEN_EVERY` name the same pull request (`1 + i / 30`), so two open
-    # links share each pull request, as sessions of one task; every `UNMAPPED_EVERY`-th link has none
+    # links share each pull request, as sessions of one task; every `UNMAPPED_EVERY`-th link has none. No setting row
+    # exists yet, so the trigger `core_pull_task_link_pull` would change nothing here: the bulk insert skips it (each
+    # setting row below takes its pull request from its insert trigger, as the hub's writes do)
+    owner.execute("ALTER TABLE hub.core_pull_task DISABLE TRIGGER core_pull_task_link_pull")
     owner.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
         f" at) SELECT v.id, %s, %s, 1 + s.i / {2 * OPEN_EVERY}, v.task_id, v.session_id, {V7}, 'pushed', 'operation',"
@@ -124,9 +134,29 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
         " v.at FROM hub.pr_involvement v WHERE v.wg_id <> %s",
         (org, repo, wg),
     )
+    owner.execute("ALTER TABLE hub.core_pull_task ENABLE TRIGGER core_pull_task_link_pull")
     owner.execute(
         "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
         " SELECT wg_id, epoch, tag, 'off', '{}', %s, now() FROM hub.pr_link WHERE outcome IS NOT NULL AND wg_id <> %s",
+        (scene.writer.id, wg),
+    )
+    # the open links of other workgroups held `off` without task links (`HELD_UNMAPPED`)
+    owner.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        f" SELECT {V7}, 1, {TAG.format(i='(i + 2000000)')}, (%s::uuid[])[1 + i %% %s], {V7}, now()"
+        " FROM generate_series(1, %s) i",
+        (tasks, TASKS, HELD_UNMAPPED),
+    )
+    owner.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        f" SELECT {V7}, l.wg_id, l.epoch, l.tag, l.task_id, l.session_id, 'pushed', repeat('A', 379),"
+        " now() - make_interval(secs => j), now() FROM hub.pr_link l CROSS JOIN generate_series(1, %s) j"
+        " WHERE l.wg_id <> %s AND l.outcome IS NULL",
+        (requests.NEWEST_ROWS, wg),
+    )
+    owner.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " SELECT wg_id, epoch, tag, 'off', '{}', %s, now() FROM hub.pr_link WHERE outcome IS NULL AND wg_id <> %s",
         (scene.writer.id, wg),
     )
     owner.execute(
@@ -212,6 +242,35 @@ def test_holding_an_off_for_the_pull_request_stays_below_100_ms(
                 raise psycopg.Rollback  # each call measures the same rows
 
         measured["the take-back of a person's inherit"] = timed(take_back)
+        held_keys = [
+            (str(wg), int(epoch), str(tag))
+            for wg, epoch, tag in desk.rows(
+                "SELECT wg_id, epoch, tag FROM hub.pr_link_auto_merge WHERE wg_id = %s ORDER BY tag LIMIT 50", scene.wg
+            )
+        ]
+        repo_id = desk.rows("SELECT id FROM hub.core_repo WHERE full_name = %s", REPO)[0][0]
+
+        def task_link() -> Any:
+            # a new involvement row and its task link of a link with a setting row: the trigger
+            # `core_pull_task_link_pull` sets the row's pull request anew (rolled back after each call)
+            wg, epoch, tag = held_keys[next(found) % len(held_keys)]
+            row = uuid7()
+            with connection.transaction():
+                connection.execute(
+                    "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at,"
+                    " created_at) SELECT %s, wg_id, epoch, tag, task_id, session_id, 'pushed', repeat('A', 379), now(),"
+                    " now() FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s",
+                    (row, wg, epoch, tag),
+                )
+                connection.execute(
+                    "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id,"
+                    " role, source, at) SELECT id, %s, %s, 9999, task_id, session_id, id, 'pushed', 'operation', at"
+                    " FROM hub.pr_involvement WHERE id = %s",
+                    (desk.org, repo_id, row),
+                )
+                raise psycopg.Rollback  # each call measures the same rows
+
+        measured["the task link of a link with a setting row"] = timed(task_link)
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {

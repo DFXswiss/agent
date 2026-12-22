@@ -455,17 +455,18 @@ class Link:
         return self.state is not None and self.state.state == MERGING
 
 
-OFF_PULLS = merge_requests.OFF_PULLS
 PULL_OFF = (
-    "COALESCE(("
-    + merge_requests.NEWEST_PULL.format(alias="m", wg="{link}.wg_id", epoch="{link}.epoch", tag="{link}.tag")
-    + f") IN ({OFF_PULLS}), false)"
+    "EXISTS (SELECT 1 FROM ("
+    + merge_requests.NEWEST_ROW.format(alias="m", wg="{link}.wg_id", epoch="{link}.epoch", tag="{link}.tag")
+    + ") mp WHERE "
+    + merge_requests.off_at("q", "mp.repo_id", "mp.number")
+    + ")"
 )
 """Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`,
-`WAITING_SQL`): the link's pull request (its newest involvement row, `merging.requests.NEWEST_PULL`) is one of
-`OFF_PULLS` - every link not `merged` of every session, task and workgroup the hub keeps for the same core pull
-request, under every key epoch (the pull
-request's side of `merging.requests.PULL_OFF`); false for a link the hub keeps no core pull request of. An opt-out
+`WAITING_SQL`): the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
+`merging.requests.NEWEST_ROW`), probed for a link not `merged` set `off` of any session, task and workgroup the hub
+keeps for the same core pull request, under every key epoch (`merging.requests.off_at`, the pull request's side of
+`merging.requests.PULL_OFF`); false for a link the hub keeps no core pull request of. An opt-out
 holds for the pull request, the strictest setting wins (incident of 2026-12-22: DFXswiss/app#1981 was merged under a
 merge order through an older session's link left `inherit` while the newest one was `off`)."""
 _LINKS = (
@@ -1793,21 +1794,21 @@ def restarts(state: State | None) -> bool:
     return state.state != WAITING or state.refusals > 0 or state.facts_key is not None
 
 
-_NEWEST_PULL = merge_requests.NEWEST_PULL
 _TAKE_BACK = (
     "UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
-    " FROM hub.pr_link ol WHERE ol.wg_id = os.wg_id AND ol.epoch = os.epoch AND ol.tag = os.tag"
-    " AND os.setting = 'off' AND os.wg_id = %(wg)s AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
-    " AND ("
-    + _NEWEST_PULL.format(alias="o", wg="os.wg_id", epoch="os.epoch", tag="os.tag")
-    + ") = ("
-    + _NEWEST_PULL.format(alias="m", wg="%(wg)s", epoch="%(epoch)s", tag="%(tag)s")
-    + ") RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
+    " FROM hub.pr_link ol, ("
+    + merge_requests.NEWEST_ROW.format(alias="m", wg="%(wg)s", epoch="%(epoch)s", tag="%(tag)s")
+    + ") mp WHERE ol.wg_id = os.wg_id AND ol.epoch = os.epoch AND ol.tag = os.tag"
+    " AND os.repo_id = mp.repo_id AND os.number = mp.number AND os.setting = 'off' AND os.wg_id = %(wg)s"
+    " AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
+    " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
 )
 """A person's `on` or `inherit` of a link takes back every `off` of the other links of the same pull request in the same
 workgroup (`PULL_OFF`): an `off` holds for the pull request, so the person's newer word for it holds for it as well, and
 the agent tool's `pr auto-merge ... inherit`, which sets the task's newest link, frees a pull request an older link
-held. An `off` of a link of another workgroup stays: the person has no say there."""
+held. An `off` of a link of another workgroup stays: the person has no say there. The other links are found by the
+pull request their setting row keeps (`merging.requests.off_at`), one probe of the partial index
+`pr_link_auto_merge_off`."""
 
 
 def _take_back_offs(

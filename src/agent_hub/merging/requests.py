@@ -419,14 +419,14 @@ the rule by which `agent_hub.pulls.tasks` finds the responsible task; a `read`, 
 it the task's own (Review 2 of 1dc41ba)."""
 NEWEST_ROWS = 50
 """The newest involvement rows of a link `NEWEST_PULL` looks at for one with a task link."""
-NEWEST_PULL = (
-    "SELECT {alias}ct.repo_id::text || ':' || {alias}ct.number"
+_NEWEST_FROM = (
     " FROM (SELECT {alias}i.id, {alias}i.at FROM hub.pr_involvement {alias}i"
     " WHERE {alias}i.wg_id = {wg} AND {alias}i.epoch = {epoch} AND {alias}i.tag = {tag}"
     f" ORDER BY {{alias}}i.at DESC, {{alias}}i.id DESC LIMIT {NEWEST_ROWS}) {{alias}}newest"
     " JOIN hub.core_pull_task {alias}ct ON {alias}ct.id = {alias}newest.id"
     " ORDER BY {alias}newest.at DESC, {alias}newest.id DESC LIMIT 1"
 )
+NEWEST_PULL = "SELECT {alias}ct.repo_id::text || ':' || {alias}ct.number" + _NEWEST_FROM
 """The core pull request of a link as `<repo_id>:<number>`: that of its newest involvement row with a task link, as the
 decision ties a link to its pull request (`agent_hub.automerge.hubfacts.kept_many`, `agent_hub.automerge.reads`) - a
 person's `asked` row (`pr fix-conflicts`) or a row of a device with an older core list has none, so the newest row alone
@@ -435,21 +435,34 @@ probe of `pr_involvement_pull` and at most `NEWEST_ROWS` of the primary key of `
 of the link's rows (Review 2 of #2085 at 2791950c: walking every row cost one probe per row); a link with no task link
 among them (a repository the hub does not keep as core, another organization) neither holds nor is held. `{alias}`
 prefixes the aliases, `{wg}`, `{epoch}` and `{tag}` name the link."""
-OFF_PULLS = (
-    "SELECT ("
-    + NEWEST_PULL.format(alias="o", wg="os.wg_id", epoch="os.epoch", tag="os.tag")
-    + ") FROM hub.pr_link_auto_merge os JOIN hub.pr_link ol ON ol.wg_id = os.wg_id AND ol.epoch = os.epoch"
-    " AND ol.tag = os.tag AND ol.outcome IS DISTINCT FROM 'merged' WHERE os.setting = 'off'"
-)
-"""The core pull requests of every link set `off` that is not `merged`, each as `<repo_id>:<number>` (`NEWEST_PULL`): a
-merged pull request is final and holds nothing any more, while a link's `closed` may be stale - a pull request closed
-and reopened keeps it until the device reads it again, or for ever without a device (Review 1 of #2085 at e06df2f9) -
-so it still holds.
-Uncorrelated, so a statement builds it once as a hashed set, whatever the number of links it decides (Review 2 of #2085:
-joined per link, the first form cost the square of a pull request's involvement rows)."""
+NEWEST_ROW = "SELECT {alias}ct.repo_id, {alias}ct.number" + _NEWEST_FROM
+"""`NEWEST_PULL` as the row `(repo_id, number)`, for a probe of the pull request (`off_at`). The database keeps the same
+on a link's setting row (`hub.pr_link_auto_merge.repo_id`, `number`; `hub.pr_link_auto_merge_pull()` of migration
+`20261222193551_pr_link_auto_merge_pull`, which repeats this statement)."""
+
+
+def off_at(alias: str, repo: str, number: str) -> str:
+    """Whether a link set `off` and not `merged` holds the core pull request `repo` `number` (SQL expressions): a
+    setting row `off` that keeps this pull request as its link's (`NEWEST_ROW`, kept on the row by the database), one
+    probe of the partial index `pr_link_auto_merge_off` and the primary key of `hub.pr_link` per link of the pull
+    request set `off` - never the set of every link held `off` in the hub nor every involvement row of the pull
+    request (Review 2 of #2085 at 982bf3ce). A merged pull request is final and holds nothing any more, while a
+    link's `closed` may be stale - a pull request closed and reopened keeps it until the device reads it again, or for
+    ever without a device (Review 1 of #2085 at e06df2f9) - so it still holds. A row keeps its pull request when newer
+    involvement rows without a task link push the task link out of `NEWEST_ROWS`: the `off` holds on. `alias`
+    prefixes the aliases."""
+    a = alias
+    return (
+        f"EXISTS (SELECT 1 FROM hub.pr_link_auto_merge {a}s JOIN hub.pr_link {a}l ON {a}l.wg_id = {a}s.wg_id"
+        f" AND {a}l.epoch = {a}s.epoch AND {a}l.tag = {a}s.tag AND {a}l.outcome IS DISTINCT FROM 'merged'"
+        f" WHERE {a}s.repo_id = {repo} AND {a}s.number = {number} AND {a}s.setting = 'off')"
+    )
+
+
 PULL_OFF = (
-    "EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s"
-    f" AND r.id::text || ':' || %(number)s::text IN ({OFF_PULLS}))"
+    "EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND "
+    + off_at("p", "r.id", "%(number)s")
+    + ")"
 )
 """Whether any link the hub keeps for the pull request `repo` (its full name as the hub keeps it) `number` of the
 organization `org` is set `off`: of every session and task, under every key epoch it was tagged with (a key rotation
