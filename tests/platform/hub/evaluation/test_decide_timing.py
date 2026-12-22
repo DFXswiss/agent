@@ -1,0 +1,126 @@
+"""U-HUB-evaluation (timing, ADR-1191): every statement of the job `evaluation.decide` stays within 100 ms on each
+single call, on a real PostgreSQL, at a volume above the core repositories' real one.
+
+The job runs outside every request, but each of its statements runs in a transaction of its own and holds rows a
+request may need, so each one is bounded like a request's (ADR-1191 section 3). Seeded: `CLOSED` closed pull requests
+numbered below the `OPEN` open ones (the read of the open ones must not walk them), the kept facts and a live decision
+of every open one, and `ENDED_LIVE` live decisions of closed pull requests that the job ends `decide.ENDED_BATCH` at a
+time. The plans of the two bounded statements must use the partial indexes `core_pull_open_number` and
+`core_pull_decision_live`. Measured: the read of the open pull requests from the start and from the middle, the read of
+one pull request by its key, the write of its decision (a changed verdict, so its history row is written too) and the
+end of the ended decisions - every call, never an average.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.crypto.ids import uuid7
+from agent_hub.evaluation import decide
+from agent_hub.mergepolicy import engine
+from tests.platform.hub.conftest import FixedClock, HubDatabase
+from tests.platform.hub.quiet import quiet
+
+SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_facts", "hub.core_pull_decision")
+"""The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+BOUND = 0.100
+CALLS = 20
+OPEN = 3_000
+CLOSED = 20_000
+ENDED_LIVE = 2_000
+"""Closed pull requests whose decision is still live: more than the job ends in all timed calls together."""
+ORG = UUID("01930000-0000-7000-8000-000000000002")
+
+
+def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
+    repo = UUID(str(uuid7()))
+    now = clock()
+    owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, 'invented-org/invented-volume', now(), 'ok', 60, false)",
+        (repo, ORG),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, closed_at, class, counted, merge_ready, release, read_at, written_by, changed_at)"
+        " SELECT gen_random_uuid(), %s, %s, n, 'Invented change', 'dev-one', false,"
+        " CASE WHEN n > %s THEN 'open' ELSE 'closed' END, 'develop', 'feature', lpad(to_hex(n), 40, '0'), %s, %s,"
+        " CASE WHEN n > %s THEN NULL ELSE %s::timestamptz END, 'waiting', true, false, false, %s, 'reconcile', %s"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, CLOSED, now, now, CLOSED, now, now, now, CLOSED + OPEN),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT %s, n, %s, lpad(to_hex(n), 40, '0'), 'develop', '{\"fork\": false}', true, %s, %s"
+        " FROM generate_series(%s::integer, %s::integer) AS n",
+        (repo, ORG, now, now, CLOSED + 1, CLOSED + OPEN),
+    )
+    # a live decision of every open pull request and of the `ENDED_LIVE` newest closed ones
+    owner.execute(
+        "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, verdict, blockers, rule_version,"
+        " assessed_at) SELECT %s, n, %s, lpad(to_hex(n), 40, '0'), 'blocked', '{review2,checks}', %s, %s"
+        " FROM generate_series(%s::integer, %s::integer) AS n",
+        (repo, ORG, engine.VERSION, now, CLOSED - ENDED_LIVE + 1, CLOSED + OPEN),
+    )
+    owner.execute("ANALYZE hub.core_pull, hub.core_pull_facts, hub.core_repo, hub.core_pull_decision")
+    return repo
+
+
+def _each_call(label: str, call: Callable[[], object]) -> None:
+    call()  # the first call warms the plan cache, as the job's first pass does
+    for index in range(CALLS):
+        started = time.perf_counter()
+        call()
+        took = time.perf_counter() - started
+        assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
+
+
+def _plan(connection: psycopg.Connection[Any], statement: str, params: tuple[Any, ...]) -> str:
+    return " ".join(str(row[0]) for row in connection.execute("EXPLAIN " + statement, params).fetchall())
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_decision_job_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    repo = _seed(owner, clock)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    now = clock()
+    first = writer.execute(decide._OPEN, (*decide.FIRST, decide.BATCH)).fetchall()
+    assert len(first) == decide.BATCH
+    assert (first[0][0], first[0][1]) == (repo, CLOSED + 1)
+    assert "core_pull_open_number" in _plan(writer, decide._OPEN, (*decide.FIRST, decide.BATCH))
+    assert "core_pull_decision_live" in _plan(writer, decide._END, (now, decide.ENDED_BATCH))
+    middle = CLOSED + OPEN // 2
+    _each_call("open", lambda: writer.execute(decide._OPEN, (*decide.FIRST, decide.BATCH)).fetchall())
+    _each_call("open after", lambda: writer.execute(decide._OPEN, (repo, middle, decide.BATCH)).fetchall())
+    found = writer.execute(decide._ROW, (repo, middle)).fetchone()
+    assert found is not None
+    assert found[18] == "open"
+    assert found[19] is True
+    _each_call("row", lambda: writer.execute(decide._ROW, (repo, middle)).fetchone())
+    verdicts = iter(["wait", "blocked"] * CALLS)
+
+    def write() -> None:
+        with writer.transaction():
+            writer.execute(
+                decide._WRITE,
+                (repo, middle, ORG, found[2], None, next(verdicts), ["facts"], engine.VERSION, now, None, None),
+            )
+
+    _each_call("write", write)
+    ended: list[int] = []
+
+    def end() -> None:
+        with writer.transaction():
+            ended.append(writer.execute(decide._END, (now, decide.ENDED_BATCH)).rowcount)
+
+    _each_call("end", end)
+    assert sum(ended) == ENDED_LIVE  # every closed pull request's decision ended, at most a batch per call
+    assert max(ended) == decide.ENDED_BATCH

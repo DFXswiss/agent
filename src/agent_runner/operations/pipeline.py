@@ -63,8 +63,7 @@
    reset), its `pending` answer carries `waiting {reason, until, message}` (`waiting_of`); a guest that knows it
    (`guest_features.WAITING`) gets that answer at once (`_tell_waiting`) and the final one with `operation.finished`;
    the earliest end of a session's quota waits goes to the hub (`session_wait` with `cause: github_quota`,
-   `_report_wait`), whose overview shows `working/github_wait` with that time. `github_waiting()` tells the branch
-   keeper to leave GitHub to these steps.
+   `_report_wait`), whose overview shows `working/github_wait` with that time.
 2. **Registration** (`register.build`, `register.Registrar`): the encrypted `operation.params` event, the dedupe
    tag with the current workgroup epoch (an idempotency key reused for other content is `params_invalid`, KOR-28),
    `local_check` and the error code, stored before the first attempt; posted
@@ -568,9 +567,7 @@ class Pipeline:
         request = checks.CheckRequest(
             op_type=op.type,
             params=op.params,
-            session=session,
             settings=current,
-            catalog=env.catalog,
             connected=connected,
             task_commits=frozenset(commits),
         )
@@ -604,7 +601,7 @@ class Pipeline:
         session = await self._session(op)
         if error is None and session is None:
             error = CheckFailed("not_found", message="The session is not known on this device.").error()
-            # its session is gone: it waits for GitHub no more (`github_waiting`), and the hub learns the session's wait
+            # its session is gone: it waits for GitHub no more (`_quota_until`), and the hub learns the session's wait
             if self._quota_until.pop(op.id, None) is not None or op.session_id in self._reported:
                 await self._report_wait(op.session_id)
         if error is None:
@@ -867,11 +864,6 @@ class Pipeline:
         self.line(f"waiting operation_id={op.id} reason={reason}")
 
     # -- waiting for GitHub (HOT-52) -----------------------------------------------------------------------------
-
-    def github_waiting(self) -> bool:
-        """Some operation waits for GitHub (its quota or an answer): background work (the branch keeper) waits too,
-        so the steps a person waits for get GitHub first after the wait."""
-        return bool(self._quota_until)
 
     def waiting_of(self, op: Operation) -> dict[str, Any] | None:
         """`waiting` of a `pending` answer: why the operation waits for GitHub and when the platform checks it again,

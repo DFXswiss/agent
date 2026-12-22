@@ -117,8 +117,8 @@ START_DEVICE_CAPACITY = "start_device_capacity"
 `GET /v1/monitoring/runner-hours` of `agent_hub.monitoring.runner_hours`, and in the web client the chart "Net free over
 time" of the devices below the one of the subscriptions on the start page and the two hourly charts there and on the
 monitoring page. The recording of `hub.runner_usage_hour`, `hub.runner_usage_hour_kind`,
-`hub.runner_usage_person_day` and `hub.ci_vm` is not behind it: it only adds rows, and a period switched on later must
-already have its history."""
+`hub.runner_usage_person_hour`, `hub.runner_usage_person_day` and `hub.ci_vm` is not behind it: it only adds rows, and
+a period switched on later must already have its history."""
 AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
 """The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
 `agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of
@@ -177,6 +177,13 @@ size, direct or declared, is refused with `vm_size_invalid`, and a larger ordina
 test VMs of `test.run` and the CI VMs keep their sizes; the Claude session hosts, login VMs and dedicated Macs are not
 touched. Off, the device state names `work_max_cpus` null and the sizes are those of the class table. No route is
 behind it."""
+WORK_VM_ONE_CORE_ALL = "work_vm_one_core_all"
+"""Every work VM has exactly one core, the test VM of one `test.run` included (ADR-2054, the owner's decision of
+2026-12-22, `agent_hub.sessions.work_cap`): the device state names `work_max_cpus` 1 also when `work_vm_one_core` is
+off, and `work_cap_scopes` adds the scope `run`; the hub's admission of work starts (`POST /v1/device/work-start`)
+refuses a ticket of the kind `work` above one core with the final answer `impossible` and the reason `cap`, whatever the
+device asks. The rule does not touch the VM of one CI check (kind `ci`), which keeps its cores, or the login VMs. Off,
+the cap is that of `work_vm_one_core` alone. No route is behind it."""
 MERGE_REQUESTS = "merge_requests"
 """Merge grants, merge requests, merge managers and the merge freeze of the hub (ADR-1660, `agent_hub.merging`): the
 eleven routes of `agent_hub.merging.routes` that name it and the filter `target` of `GET /v1/orgs/{org}/audit`
@@ -204,6 +211,11 @@ out the recorded GitHub writes of the orchestration (status, Ready, back to draf
 the writer the hub's start registered for each pull request's own organization (`prflow.live.OrgWriters`), over that
 organization's existing installation and its authorized repository scope; an organization without one is never written
 for. Off, the job reads and writes nothing. No route is behind it."""
+E93_AGENT_DB_AUTHORITY = "e93_agent_db_authority"
+"""KONZEPT E-93, ADR-1869 part 1: the job `evaluation.decide` keeps one stored decision per open pull request of a core
+repository in `hub.core_pull_decision`, assessed as the merge executor assesses (`agent_hub.mergepolicy.engine`) and
+read only from the Agent DB. No consumer reads the decision yet and the executor is unchanged. Off, the job reads and
+writes nothing. No route is behind it."""
 MERGE_CRITERIA_HUB = "merge_criteria_hub"
 """The owner's decision D-7 of ADR-1316 for the hub's own merges (ADR-1660 section 5): the workgroup's merge criteria,
 protected branches and separate duties live in the device-held workgroup settings, which the hub cannot read. Off, the
@@ -255,6 +267,20 @@ the web client `/o/:org/pulls` shows every view of the open pull requests and th
 hub takes the query `person` of `GET /v1/workgroups/{wg}/pr-links`, which keeps only the links of that responsible
 person in the rows, `counts` and `stale_people` (`agent_hub.contexts.store.list_links`). Off, the query is no parameter
 of the route and the pages are as before; nothing is recorded behind the switch."""
+PULLS_AGE_FILTER = "pulls_age_filter"
+"""The age filter of the one page "Pull Requests" (ADR-1516 section 11, the owner's order of 2026-12-22,
+contracts/changes/PULLS-AGE-FILTER.md): the query `age` (`24h`, `3d`, `7d`, `agent_hub.pulls.age`) of
+`GET /v1/orgs/{org}/pulls/open-counts`, `.../open-list`, `.../open-history` and `GET /v1/workgroups/{wg}/pr-links`,
+which keeps only the pull requests open for longer than that; `GET /v1/orgs/{org}/pulls/open-all` takes `24h`, `3d` or
+`7d` as its `age` instead of `day`, `week` and `month` (`agent_hub.pulls.every.PAGE_AGES`), the other set refused at
+`/age`. Off, the query is no parameter of the first four routes and `open-all` keeps `day`, `week` and `month`; the
+snapshots of the open history count their pull requests per age whatever the switch, as data the hub keeps."""
+COORDINATOR_DEFAULT = "coordinator_default"
+"""The working mode `coordinator` as the chosen default of a new task (ADR-1417, addendum "The chosen default", the
+owner's order of 2026-12-21): the web client's field "Working modes" of a new task starts with `coordinator` ticked, and
+the agent tool's `task create` names it unless `--no-coordinator` is given; the person sees it, may untick it, and the
+mode is switched on as that person's choice (ADR-098 sections 2 and 3, ways `web` and `tool`). Off, the field starts
+empty and the tool names only the modes given. The hub only publishes it: no route, no default of the hub."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -285,6 +311,7 @@ FEATURES = (
     PULL_SUPERVISION,
     TESTS_IN_RUN_VM,
     WORK_VM_ONE_CORE,
+    WORK_VM_ONE_CORE_ALL,
     MERGE_REQUESTS,
     MERGE_EXECUTOR,
     HUB_PR_ORCHESTRATION,
@@ -298,6 +325,9 @@ FEATURES = (
     FLEET_DEVICE_HARDWARE,
     HEAD_READ_INSTALLATION,
     PULLS_ONE_PAGE,
+    E93_AGENT_DB_AUTHORITY,
+    PULLS_AGE_FILTER,
+    COORDINATOR_DEFAULT,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

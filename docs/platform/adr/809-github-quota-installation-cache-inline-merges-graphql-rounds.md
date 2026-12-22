@@ -4,6 +4,8 @@ Status: Accepted (2026-12-08); amended by [ADR-1052](1052-one-read-token-per-ins
 (2026-12-12): every client of an App reads one repository with one read token of its installation and repository, so
 all operation types share one key of kept answers (section 1), and the round asks its query again while GitHub
 computes `mergeable` (section 3).
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone, so its merge commit (`keeper.merge_commit`, section 2) and its reads (`keeper.read`, `keeper.run_once`, section 3) no longer exist;
+the GraphQL round of section 3 is the conflict watch's alone (`watch.run_once`), and `github.rebase` keeps the inline texts of section 2.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no

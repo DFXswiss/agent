@@ -132,8 +132,8 @@ view, as before this decision.
 - **Background** waits below the read floor plus what the reads need until the reset at their rate, and never below
   `view.BACKGROUND_SHARE` (40 %, 30 % since ADR-798): it only uses what the steps a person waits for leave over.
   Its
-  types of work (`quota.BACKGROUND_KINDS`): the branch keeper with the conflict watch and the moved-target check
-  (`keeper`) and the outcome reads (`outcomes`); the CI controller's polls (`ci`) were among them until the addendum of
+  types of work (`quota.BACKGROUND_KINDS`): the conflict watch and the moved-target check
+  (`keeper`, the name of the branch keeper, which left the runner with ADR-1316 P9a) and the outcome reads (`outcomes`); the CI controller's polls (`ci`) were among them until the addendum of
   2026-12-15 made them reads of a session of their own.
   The reads of the repository overview of ADR-1035 (`overview`) were among them until their device reader was removed (ADR-1137 section 9).
   Since 2026-12-15 the auto-merge facts of the conflict watch's rounds are among them too (`auto_merge`, `github.automerge.KIND`; before, they ran as `other` in the read lane).
@@ -201,6 +201,8 @@ needs a second installation or Enterprise Cloud - no scheduler makes the reads a
 - Rules (`deploy/monitoring/alerting/agent-platform.yaml`): `agent-hub-github-budget-low` (warning) while less than
   30 % is left more than 15 minutes before the reset; `agent-hub-github-budget-person-held` (critical) on any hold of a
   read or a write in the last 15 minutes.
+  Amended by [ADR-1914](1914-every-github-quota-wait-is-a-defect.md) section 4: `agent-hub-github-budget-person-held` is retired and replaced by the counter rule `agent-hub-github-quota-wait` (critical) on the lanes `write`, `read` and `operation`.
+  `agent-hub-github-quota-wait-background` (warning) covers `background`, so one hold raises one critical alert; the gauge `agent_hub_github_budget_held` stays for the view.
 - The platform: `GET /v1/platform/github-budgets` (platform admins) shows every budget with its rates, floors, holds
   and both alarms; the executor writes the outbox audit `runner.alert` (target `github_budget`, alerts
   `github_person_held` and `github_budget_low`), once per identity, resource and window, where the platform's other
@@ -260,7 +262,7 @@ orders, 16 release compares) while GitHub answered the same installation with 5 
 reset; no check of any repository started, and the controller was rolled back.
 The background floor of section 3 is the read floor plus the reads' whole demand until the reset: on a busy day that is
 more than is left in the window, and a background lane waits for the whole hour.
-That is right for the keeper, the outcome reads and the overview, which nobody waits for; it is wrong for the CI
+That is right for the conflict watch (the keeper until ADR-1316 P9a), the outcome reads and the overview, which nobody waits for; it is wrong for the CI
 controller, whose every poll a person waits for (the checks of a pull request, the release pull requests).
 So the controller's requests (`ci`) are no background work any more: its polls are reads, which wait below the read
 floor (the write reserve) or while the fair share of their session holds them, like a session's reads; its status and
@@ -312,6 +314,41 @@ What this addendum changes is the lane of what a finished pull request needs fro
 The lanes of section 3 gain two types of work that write (`quota.WRITE_KINDS`): `github.ci_ready` and `github.ci_dispatch`, the hub's orders a device carries out for a finished pull request (`agent_runner.github.automerge.ready`, `dispatch`).
 Their reads of the head, the draft and the reviews are the pre-checks of the Ready mutation and of the start of the light checks; before, they ran as `other` in the read lane, and a held read lost the hub's order of the head.
 The fair share of section 3 and the background floor are unchanged.
+
+### Addendum of 2026-12-22: background work is paced, and the newest word's window sets the floors
+
+Observed on 2026-12-22 on the DFX App installation 189561978 (`core`, limit 7 850 per hour), read from `hub.github_budget_count` and `hub.github_budget_word` by the owner's orchestrator: in twenty minutes this budget alone held 3 521 reads and 880 background requests, the longest read for 1 159 s, and writes never; every account budget was 70 to 99 % free.
+Reads stood still at 2 400 to 3 300 of 7 850 remaining (14:10, 14:15, 15:25), and a window ended with 979 left two minutes before its reset (15:55) while 446 reads were held in those five minutes.
+Background work counted 1 852 and 2 679 requests within five minutes at the turn of a window (13:55, 14:55): its floor was 40 % of the limit, so 4 710 were open to it at once, before the reads held to the reset got theirs.
+Two windows of the same installation were reported at once (resets 16:19 and 16:57), and the earliest reset set the floors.
+Decision, two changes of `agent_hub.github_budgets.view`:
+
+- Background work spends at most `view.BACKGROUND_PACE_SHARE` (25 %) of the limit per window, paced over the window.
+  Once what it counted in the window reached that share of the part of the window that has passed (at least a minute's), its floor is the limit until the window has passed further; its floor of 40 % and the reads' need stay as before.
+  The hub counts per minute from the minute's start and a window turns at any second, so the minute the window turns in counts for it in full.
+- The view goes by the window of the word GitHub gave last (`Word.seen`, from `hub.github_budget_word.seen_at`); words of another reset are older readings or another bucket and set no floor.
+  A `Word` built without `seen` counts as given when the hub heard it (every report and `hub.github_budget_word.seen_at` carry it), and among equally new words the earliest reset wins as before.
+
+The read floor stays as section 3 and the addendum before decide: the writes' demand until the reset at the hour's rate plus the margin.
+A write reserve at the lower of the hour's and the last quarter hour's rate was tried and dropped: on the day's figures the writes went on at 247 and 251 per five minutes around 14:10, about 3 000 an hour, so it would not have released those reads, and after a quiet quarter hour it lets the reads spend what writes resuming at the hour's pace need, which the replay of section 4 does not run.
+So the reads held at 2 400 to 3 300 remaining waited for the writes' real demand or for the fair share of section 3, not for a stale rate; the five-minute rows name no cause of a hold, and the listed rows alone give a read floor of 3 061 at 14:10, below the 3 299 left.
+A write type counts every request in the write lane (section 3), so a write type's reads also reserve; which requests make up the 250 to 680 writes per five minutes needs the per-endpoint breakdown of #1914, and fewer writes there lower the reserve (follow-up 2).
+The background floor changes here (paced), which the addendum before leaves unchanged.
+Tests: `tests/platform/hub/test_github_budgets_view.py` (the background, the minute of the turn and the window with the day's figures, red on the state before; a quiet quarter hour keeps the writes' reserve of the hour).
+Tests: `tests/platform/hub/monitoring/test_github_budgets.py` (two devices with two windows through the store: the newest reading's window and its sessions, red on the state before and without `seen_at`).
+
+### Addendum of 2026-12-22: a session's writes are no part of its fair share
+
+The fair share of section 3 is the limit without the write reserve, split between the sessions (`quota.Budget.fair`): a share of the reads.
+`quota.Budget.spend` counted every request of a session for it, its writes included, and `quota.Budget.hold` held the session's reads once that count passed its share.
+So a session that commits, pushes and comments a lot had its reads held behind its own writes, although the writes are reserved apart (the write reserve) and never wait.
+How large that is: on the day of the addendum before, the DFX App installation's `core` budget counted 250 to 680 writes per five minutes, at least 3 000 an hour (250 × 12; 1 000 per 10 minutes, about 6 000 an hour, measured at 13:20 UTC), while the even part of the reads of four sessions is 7 850 × 85 % / 4 = 1 668.
+These are totals of the installation across every session: they bound what one session's writes can reach, and the figures read name no session, so they do not show which session passed its share by its writes; the defect is the rule itself, shown by the test below.
+Decision: `quota.Budget.spend` counts a session's request for its fair share only outside the write lane; a write is still counted for the report and taken from the hub's view as before.
+The sessions a daemon reports to the hub (`budgets.collect`) are those that read in the window, so a session that only wrote does not divide the reads' share either.
+No floor, lane, rate or reserve changes.
+The replay of section 4 gives the same figures before and after (for example #1052's cut at twice today's load: 444 of 1 710 reads waited, longest 948 s, 337 holds by the fair share): it spreads the operations of each type evenly over 55 sessions, so none of its sessions passes its share by its writes; a task whose session writes much more than it reads is not in it.
+Tests: `tests/platform/runner/github/test_adr1051_budget.py` (a session with more writes than its even part keeps its reads, red on the state before with a read held for 539 s); `test_adr1051_report.py` and `test_adr798_budget.py` now count the reads alone.
 
 ## Rejected alternatives
 

@@ -11,6 +11,12 @@ The statements below that D-1 is open, and the exception to E-62 and KM-36 it na
 That single-App work is [ADR-1759](1759-one-github-app-for-dfx-agent.md): one shared credential provider on the hub holds that key; section 9 keeps the question as it was asked.
 Amended 2026-12-16 by [ADR-538](538-a-runner-is-only-hardware.md) section 4c (pull request #1396): for image builds D-6 is narrowed - the build VM receives no registry token and no read token; the central executor reads the code and pushes.
 The loop of the image builds - the heads of the build rules' branches, their queue and the placement of the build VM - is the part of P11b for image builds and runs on the hub; the central executor carries out only the calls with a credential, on the hub's order.
+Work package P9a done by pull request #1965 (2026-12-22, stacked on P3, #1968): the branch keeper (`github/keeper.py`, `github/keeper_migrations.py`, the daemon task `github_branch_keeper`) left the runner as D-4 decided;
+the hub's auto-fix of ADR-1088 detects a conflict and instructs the responsible session, the watch tells every watching session without a GitHub read of its own for a conflict the hub names, and the moved-target check (P9b, D-5) is still open.
+Open from P9a, not done: the keeper's migration notices (`keeper.TEXTS` `FINDINGS`, `BEHIND` and `NO_WORKFLOWS` at the base 647f014, which told an idle or suspended session that the base took its migration number or that its migrations must be renamed) have no counterpart on the hub.
+The hub tells no session of a migration finding today; the device names it only in the status `agent/migrations` (`agent_runner/ci/migrations.py`) and in the refusal of `github.merge` (`agent_runner/github/merge.py:796`, `github/migration_note.py`).
+The notice is dropped until a separate pull request builds it on the hub.
+Sharpened by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): the execution that stays on a runner device runs inside its VMs; on macOS only the launcher of ADR-2020 runs.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-62](../KONZEPT.md#e-62), [E-83](../KONZEPT.md#e-83), [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no
@@ -159,12 +165,14 @@ The inventory lists them with their items:
 - P1: delete the device reader of ADR-1035 (`github/overview.py`, `/v1/device/repo-overview`).
 - P2: `pr show`, `pr list` and `pr fix-conflicts` answer from the hub's state; the request kind `github.pull_status` goes.
 - P3: the watch's state comes from the hub's reader (ADR-1137) instead of the device's reads.
+  Status of 2026-12-21 (pull request #1968): done for the core repositories - the report names a covered link's pull request, the hub serves its own state of the link derived from the reader's row (only for a pull request its records tie to the link's task) and decides when the text is judged again, and the device reads no state of it, also not as a fallback (section 5);
+  a link of another repository waits for the reader of D-2, and the files of a conflict (P9) and, when the hub asks, the pull request, base tip and rule for the text (P7) are still read on the device, so the entries of `P3.json` stay (runner-coordination-inventory.md, "Pull request watch").
 - P4: a generic route for orders from the hub to a session; the hub writes every notice, also those the device writes itself today (the watch's `_told`, `automerge.tell_text` with the device's own notices, the keeper's `notice_of`, the monitor notices).
 - P5: the auto-merge facts are read on the hub, with loud read errors (section 4).
 - P6: the auto-merge is carried out on the hub (with the write credential of D-1, `criteria` as D-7 says); the owner settled D-1 on 2026-12-19, and ADR-1660 builds the hub's merge executor on the shared credential provider of DFX Agent's one App.
 - P7: the pull request text rule runs on the hub.
 - P8: outcomes and obligations of merged pull requests come from the hub's state.
-- P9: the branch keeper and the moved-target check run on the hub (D-4, D-5).
+- P9: the branch keeper and the moved-target check run on the hub (D-4, D-5); P9a, the branch keeper, is done (#1965), except its migration notice to a session, which no hub code replaces yet and stays open (status lines above); P9b, the moved-target check, is open.
 - P10: the approval gate runs as a job of the hub (its check run `agent/approval` with the write credential of D-1; it moves into the hub process as D-3 says); it waits for the owner's decision D-1.
 - P11a: the coordination part of the CI controller moves to the hub (its statuses, check runs and gate dispatches with the write credential of D-1); it waits for the owner's decision D-1.
 - P11b: the CI job queue lives on the hub (WP-20 of ADR-820, E-78); a CI job gets its code as D-6 says.

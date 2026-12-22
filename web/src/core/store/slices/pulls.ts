@@ -247,6 +247,9 @@ export interface PullUntold {
   readonly since: string;
   readonly basis: 'conflict' | 'read' | 'linked';
   readonly reason: string;
+  /** Only with the reason `reader` (ADR-1316 P3): why the hub's reader does not keep the repository current - its
+   *  App, its hold, or its newest failed read with GitHub's code, status, message and the points left. */
+  readonly read?: AutoMergeDetail;
 }
 
 /** The reasons of `pr_untold` (contracts/api/objects.json): the hub's own first, then the device's. */
@@ -256,6 +259,8 @@ export const UNTOLD_REASONS: readonly string[] = [
   'unplaced',
   'device_away',
   'session_ended',
+  'reader',
+  'untied',
   'unreported',
   'untold',
   'unread',
@@ -276,6 +281,9 @@ export const UNTOLD_REASONS: readonly string[] = [
 ];
 
 const UNTOLD_BASES: readonly unknown[] = ['conflict', 'read', 'linked'];
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const PRINTABLE = /^[ -~]{1,200}$/;
+const isCount = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 0;
 
 /** The `untold` of a row or a `pr_watch` frame: null when absent or null (within the bound), the `pr_untold` it
  *  carries, or undefined for another form (the row or the frame is refused). */
@@ -290,7 +298,59 @@ export function parseUntold(value: unknown): PullUntold | null | undefined {
   ) {
     return undefined;
   }
-  return { since: value.since, basis: value.basis as PullUntold['basis'], reason: value.reason };
+  const read = parseReadDetail(value.read);
+  if (read === undefined) return undefined;
+  return {
+    since: value.since,
+    basis: value.basis as PullUntold['basis'],
+    reason: value.reason,
+    ...(read === null ? {} : { read }),
+  };
+}
+
+/**
+ * `auto_merge_read_detail` (ADR-1316 P5; the `read` of the untold reason `reader`, ADR-1316 P3): why the hub has no
+ * facts of the head, or why its reader does not keep a repository current - the source and GitHub's code, status and
+ * message of a failed read, its time, the points remaining, the time the reader reads again and the period of its
+ * reconciliation; null when the hub names none (the key is absent), undefined for anything out of the contract's
+ * form (also null, which the hub never sends).
+ */
+export function parseReadDetail(value: unknown): AutoMergeDetail | null | undefined {
+  if (value === undefined) return null;
+  if (!isRecord(value)) return undefined;
+  const {
+    source,
+    code,
+    status,
+    message,
+    at,
+    remaining,
+    reset_at: resetAt,
+    reconcile_seconds: seconds,
+    ...rest
+  } = value;
+  const ok =
+    Object.keys(rest).length === 0 &&
+    (source === undefined || source === 'hub' || source === 'device') &&
+    (code === undefined || (typeof code === 'string' && /^[a-z_]{1,32}$/.test(code))) &&
+    (status === undefined ||
+      (Number.isSafeInteger(status) && (status as number) >= 100 && (status as number) <= 599)) &&
+    (message === undefined || (typeof message === 'string' && PRINTABLE.test(message))) &&
+    (at === undefined || (typeof at === 'string' && TIME.test(at))) &&
+    (remaining === undefined || isCount(remaining)) &&
+    (resetAt === undefined || (typeof resetAt === 'string' && TIME.test(resetAt))) &&
+    (seconds === undefined || seconds === 60 || seconds === 300);
+  if (!ok) return undefined;
+  return {
+    ...(source === undefined ? {} : { source: source as 'hub' | 'device' }),
+    ...(code === undefined ? {} : { code: code as string }),
+    ...(status === undefined ? {} : { status: status as number }),
+    ...(message === undefined ? {} : { message: message as string }),
+    ...(at === undefined ? {} : { at: at as string }),
+    ...(remaining === undefined ? {} : { remaining: remaining as number }),
+    ...(resetAt === undefined ? {} : { resetAt: resetAt as string }),
+    ...(seconds === undefined ? {} : { reconcileSeconds: seconds as number }),
+  };
 }
 
 /** `pr_watch` of contracts/api/objects.json as a row shows it: the kept state, the hub's time of the read, and the

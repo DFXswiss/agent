@@ -326,6 +326,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_check", ORG_ROWS),
     TableRule("core_review", ORG_ROWS),
     TableRule("core_pull_facts", ORG_ROWS),  # ADR-1316 P5: the facts of auto-merge the hub built
+    TableRule("core_pull_decision", ORG_ROWS),  # E-93, ADR-1869 part 1: the stored decision of a pull request
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
     # the core pull requests a member ignores in their own reads (ADR-1035 amendment 1), after the pull requests
@@ -347,6 +348,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("automation_offer", ORG_ROWS),
     # the place of the job automation.rules in the audit chain: one row of the hub, seeded by its migration
     TableRule("automation_cursor", ALL_ROWS, seeded=True),
+    # the follow of a parent's sub-tasks after its move to another topic (V39): after the task rows it names (foreign
+    # key); a restored running follow is finished by the job of the restored hub
+    TableRule("task_follow", ORG_ROWS),
     # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
     # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended
     # links and removed items are rows too (E-66).
@@ -376,8 +380,9 @@ RULES: tuple[TableRule, ...] = (
     # the model access the hub decided for the org's sessions (ADR-818): the current order of each session and the
     # append-only log of the decisions with their candidates; no foreign key, by their session and organization
     TableRule("session_access", SESSION_ROWS),
-    # the own combination of a review subagent of the second program (ADR-1882): written once, never changed
-    TableRule("session_combination", SESSION_ROWS),
+    # the own combination of a review subagent of the second program (ADR-1882): written once, never changed, so
+    # append-only - its migration grants the writer only SELECT and INSERT, and the rebuild does not lock it
+    TableRule("session_combination", SESSION_ROWS, append_only=True),
     # the boot keys of the org's sessions and the grants of the central model relay sealed to them (ADR-538 section
     # 3a): appended, never changed (E-66)
     TableRule("relay_key", SESSION_ROWS, append_only=True),
@@ -502,6 +507,7 @@ RULES: tuple[TableRule, ...] = (
     # 20261215132200_runner_usage_hour), and the CI VMs the org's sessions bore
     TableRule("runner_usage_hour", WG_ROWS),
     TableRule("runner_usage_hour_kind", WG_ROWS),
+    TableRule("runner_usage_person_hour", WG_ROWS),
     TableRule("runner_usage_person_day", WG_ROWS),
     TableRule("ci_vm", SESSION_ROWS),
     # the test VMs of the org's sessions by the purpose their runner named (ADR-1836)
@@ -521,11 +527,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_use", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("subscription_account", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # HOT-39, ADR-081 section 8
     TableRule("subscription_need", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # SUB-NEED, 05-runner.md 10.6a
-    # the transfer jobs of subscriptions between the org's users and the org, with their items (ADR-1892)
+    # the transfer jobs of subscriptions between the org's users and the org, with their items (ADR-1892); every item of
+    # a job of the org moves a record between the org and one of its users, so the org is its old or its new owner,
+    # read from the item itself (no subquery per row and file)
     TableRule("subscription_transfer", "org_id = %(org)s"),
-    TableRule(
-        "subscription_transfer_item", "transfer_id IN (SELECT id FROM hub.subscription_transfer WHERE org_id = %(org)s)"
-    ),
+    TableRule("subscription_transfer_item", "from_owner = %(org)s OR to_owner = %(org)s"),
     # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
@@ -703,11 +709,17 @@ EXCLUDED: Mapping[str, str] = {
         " has it again within ten seconds"
     ),
     "github_budget_count": "hub-wide counts of the platform's GitHub requests per minute and lane: no org's data",
+    "github_budget_hour": "hub-wide counts of the platform's GitHub requests per hour and lane: no org's data",
+    "github_call_hour": "the platform's GitHub requests per hour by caller, endpoint and outcome: no org's data",
+    "github_task_hour": "the platform's counted GitHub requests per hour and task ID: no org's content",
+    "github_budget_report": "the executors' reports of the platform's GitHub budgets until their fold: no org's data",
+    "github_limit_change": "each change of a GitHub limit of the platform's identities (ADR-1914): no org's data",
+    "github_quota_wait": "hub-wide counts of the waits for the platform's GitHub quotas (ADR-1914): no org's data",
     "github_app_word": "the executors' newest word on the webhook events of the platform's GitHub Apps: no org's data",
     "github_owner_word": "the executors' newest count of open pull requests of the hooked GitHub owners: no org's data",
     "github_budget_window": (
-        "the sessions that spent a request of the platform's GitHub budget per window, for the fair share: no org's"
-        " export, and a past window counts for nothing"
+        "the sessions that spent a read of their own of the platform's GitHub budget per window (neither background"
+        " work nor writes count), for the fair share: no org's export, and a past window counts for nothing"
     ),
     "org_member_span_fill": (
         "the hub-wide cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span),"
@@ -730,6 +742,14 @@ EXCLUDED: Mapping[str, str] = {
         " them (migration 20261218193348_access_pending); the decisions themselves are in session_access and the"
         " audit chain, a restored hub's next changes write such rows again, and the periodic review"
         " (models.access_review) decides again for the live sessions it covers"
+    ),
+    "session_open_count": (
+        "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
+        " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
+    ),
+    "session_open_delta": (
+        "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
+        " hub.session: a restore inserts the sessions, and the triggers count them again as delta rows"
     ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"

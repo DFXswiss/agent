@@ -550,8 +550,8 @@ class GitHubClient:
         token cannot read `GET /user` (`a38.poster_id`); None for any other token."""
         self.app_permissions: dict[str, str] = {}
         """The permissions that App's installation token holds (`app.Grant.permissions`: the scope's narrowed to what
-        the installation grants), so a caller sees a widening the installation does not grant (`keeper.act`); empty
-        for any other token."""
+        the installation grants), so a caller sees a widening the installation does not grant
+        (`push.workflows_between`); empty for any other token."""
         self.app_lacking: tuple[str, ...] = ()
         """What that token lacks of what its operation asked for (`app.Grant.lacking`, `name: level`), so a `403
         Resource not accessible by integration` names it (`reach.permission_refusal`); empty for any other token."""
@@ -668,11 +668,18 @@ class GitHubClient:
     def _endpoint(self, method: str, target: str) -> str:
         return quota.endpoint_of(method, self._relative(target))
 
+    def count(self, resource: str, endpoint: str, outcome: str) -> None:
+        """One request in the daemon's meter (the monitoring textfile) and in the budget of `resource` (`resource_of`)
+        of this client's identity for the report to the hub (`quota.Budget.tally`, ADR-1914)."""
+        self.meter.count(endpoint, outcome)
+        self.gate.budget(resource).tally(endpoint, outcome)
+
     def _admit(self, resource: str, method: str) -> str:
         """The budget scheduler's admission (`quota.Budget.hold`): a request its lane may not send now fails
         `rate_limited` for the scheduler's wait (until the reset, or below a floor of the hub until its view runs out,
-        `quota.Budget.recheck`), noted for the running step (the pipeline holds or waits it; the keeper
-        skips) and counted as a hold of its lane (`quota.Budget.waited`; not for a query with a REST fallback, `_held`).
+        `quota.Budget.recheck`), noted for the running step (the pipeline holds or waits it; the conflict
+        watch skips) and counted as a hold of its lane (`quota.Budget.waited`; not for a query with a REST fallback,
+        `_held`).
         The lane of the admitted request."""
         kind, session = quota.CALLER.get()
         lane = quota.lane_of(method, kind)
@@ -700,7 +707,14 @@ class GitHubClient:
         except httpx.HTTPError as error:
             quota.unavailable()
             raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
+        if response.status_code != 304:  # GitHub counts it: by the owner's hook (ADR-2032 S0; not F11)
+            self._owned(quota.owner_of(self._relative(str(request.url)), request.content))
         return response.status_code, response.headers, b"".join(chunks)
+
+    def _owned(self, owner: str | None) -> None:
+        """One answered request of `owner`'s repository in the meter by whether its webhooks are live
+        (`quota.Meter.owners`, ADR-2032 S0): `_send`, `download` and `upload_pack`."""
+        self.meter.owned(self.cache.hooked(owner, self.wall()))
 
     def _refusal(self, status: int, headers: httpx.Headers, data: object, exhausted: float | None) -> GitHubError:
         message = _message(data)
@@ -730,7 +744,7 @@ class GitHubClient:
         window = quota.fresh_for(method, relative, quota.CALLER.get()[0], live=live) if self.fresh else 0.0
         kept = quota.keeps(relative, cached.raw, app=self.company_app is not None)
         if self.cache.fresh(cached, window, self.wall()) and kept:
-            self.meter.count(endpoint, "fresh")
+            self.count(resource_of(self.api_url + relative), endpoint, "fresh")
             return _from_cache(cached)
         if live and window > 0 and self.cache.fallback(cached, window, self.wall()):
             self.meter.fallback(endpoint)  # no event ended this answer - only its window did (the slow poll)
@@ -767,7 +781,7 @@ class GitHubClient:
         key, fixed = self._cache_key(method, target, params)
         cached = None if key is None else self.cache.get(key)
         if cached is not None and cached.etag is None:
-            self.meter.count(endpoint, "cached")
+            self.count(resource, endpoint, "cached")
             return _from_cache(cached)
         kept = None if cached is None else self._fresh(method, relative, repo, endpoint, cached)
         if kept is not None:
@@ -803,7 +817,7 @@ class GitHubClient:
         if joined is not None:
             shared = await asyncio.shield(joined)
             if shared is not None:
-                self.meter.count(endpoint, "coalesced")
+                self.count(resource, endpoint, "coalesced")
                 return _from_cache(shared)
         future = self.flights.lead(flight)
         answer: quota.Cached | None = None
@@ -841,14 +855,14 @@ class GitHubClient:
             status, answer_headers, raw = await self._send(request, MAX_BODY_BYTES)
             exhausted = self._note_limit(answer_headers, resource)
             if status == 304 and cached is not None:
-                self.meter.count(endpoint, "not_modified")
+                self.count(resource, endpoint, "not_modified")
                 confirmed = replace(
                     cached, at=self.wall(), generation=ask.generation, scope=ask.scope, touched=ask.touched
                 )
                 assert key is not None  # a kept answer has a key
                 self.cache.put(key, confirmed)
                 return _from_cache(cached), confirmed
-            self.meter.count(endpoint, "counted")
+            self.count(resource, endpoint, "counted")
             self.gate.budget(resource).spend(*quota.CALLER.get(), lane=lane)
             if 200 <= status < 300:
                 data = _parse(raw)
@@ -998,9 +1012,10 @@ class GitHubClient:
         try:
             response = await self._client.send(request, stream=True)
             try:
-                self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
+                self.count("core", self._endpoint("GET", self.api_url + path), "counted")
                 self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
                 exhausted = self._note_limit(response.headers)
+                self._owned(quota.owner_of(self._relative(str(request.url)), b""))  # by the owner's hook (ADR-2032 S0)
                 if response.status_code in REDIRECTS:
                     location = response.headers.get("location", "")
                     if not allowed(self.web_url, location):
@@ -1055,6 +1070,7 @@ class GitHubClient:
             response = await self._client.send(request, stream=True)
             try:
                 self.meter.count("POST git-upload-pack", "counted")
+                self._owned(repo.split("/", 1)[0].lower())  # the Git fetch by its owner's hook (ADR-2032 S0)
                 if response.status_code in REDIRECTS:
                     raise GitHubError("invalid_response", status=response.status_code)
                 if not 200 <= response.status_code < 300:

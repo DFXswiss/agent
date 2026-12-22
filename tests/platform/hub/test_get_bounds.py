@@ -172,6 +172,8 @@ BOUNDS: dict[str, str] = {
     "/v1/me/host": "structural: one switch and at most one release per workgroup of the user's private organization",
     # ADR-904 stages S2a/S2b: the held sends waiting for the caller's decision, newest first
     "/v1/me/vault-confirmations": "capped:100",  # agent_hub.vault.hold.MAX_CONFIRMATIONS, the query's LIMIT
+    # ADR-1750 G1: the caller's open step confirmations, `cut` beyond agent_hub.stepconfirm.person.LIST_LIMIT
+    "/v1/me/step-confirmations": "capped:50",
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
     # ADR-1027: one record per model credential kind (closed list) and every valid central executor
@@ -247,6 +249,8 @@ BOUNDS: dict[str, str] = {
     "/v1/operations/{id}": "capped:100",
     "/v1/orgs/{org}": "structural: the membership and the workgroups, complete by design (ADR-086 section 2)",
     "/v1/orgs/{org}/attention": "paged",
+    # ADR-1811: a page of members after `after` (`limit` at most agent_hub.orgs.access.PAGE_MAX, 200), the stored totals
+    "/v1/orgs/{org}/access": "paged",
     "/v1/orgs/{org}/attention/summary": "structural: five counters of the org's attention categories",
     "/v1/orgs/{org}/tasks/counts": "structural: seven counters and a total of the org's task dashboard (ADR-108)",
     "/v1/orgs/{org}/main-agents": "paged",
@@ -290,6 +294,8 @@ BOUNDS: dict[str, str] = {
     # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items
     "/v1/orgs/{org}/milestones/{milestone}": "capped:100",
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
+    # inventory V39, agent_hub.workitems.follow: the one follow of the task with two counts, no list
+    "/v1/tasks/{task}/follow": ONE,
     # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/watchers": "paged",
     # ADR-906 section 9 (WM-16b), agent_hub.worklogs.store: `before` and `limit` (LIST_MAX 200)
@@ -331,6 +337,10 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
     "/v1/platform/github-hooks": "capped:100",  # ADR-798 A1.2: the newest hundred hooks
     "/v1/platform/github-budgets": "structural: one row per GitHub identity and resource the executors report",
+    # ADR-1914: at most 168 hours (capacity.MAX_HOURS) of each GitHub identity and resource the executors report
+    "/v1/platform/github-capacity": "structural: at most 168 hours per GitHub identity and resource",
+    # ADR-1914 addendum: one identity, at most 24 hours with at most 25 endpoints, callers and tasks each
+    "/v1/platform/github-capacity/breakdown": "capped:1800",
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",
