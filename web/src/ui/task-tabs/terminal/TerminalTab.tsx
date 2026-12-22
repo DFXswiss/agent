@@ -22,7 +22,7 @@
 // touch screen has no Ctrl+O); the status line then says so and switches back on a click.
 //
 // An ended local session of KONZEPT E-47 (removed by ADR-484) shows its text protocol like every other.
-import { useContext, useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { duration, turnSince } from '../../../core/chat/claude';
 import { loadChat } from '../../../core/chat/actions';
 import { promptCount } from '../../../core/chat/queue';
@@ -37,7 +37,7 @@ import { useI18n } from '../../i18n';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { useOrgView } from '../../screens/tasks/hooks';
 import { useAppEnv } from '../../shell/context';
-import { useComposer } from '../chat/ChatComposer';
+import { ComposerMentions, useComposer } from '../chat/ChatComposer';
 import { ModelAccessCard } from '../chat/ModelAccessCard';
 import { PromptQueue } from '../chat/PromptQueue';
 import { Timeline } from '../chat/Timeline';
@@ -157,6 +157,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
   const { state, userId } = useOrgView(task.org_id);
   const writer = state !== null && userId !== null && state.canWriteWg(userId, task.wg_id);
   const composer = useComposer(task, main);
+  const input = useRef<HTMLDivElement>(null);
   const [detailed, setDetailed] = useState(false);
   const { box, content, away, toNewest } = useFollowEnd();
   // Ctrl+O switches the detailed transcript, as in Claude Code
@@ -270,8 +271,17 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
           <ModelAccessCard task={task} main={main} userId={userId} look="claude" />
           <PromptQueue task={task} writer={writer} prompts={promptCount(items)} look="claude" texts={texts} />
         </div>
-        <div className="px-2 text-sm">
+        <div ref={input} className="px-2 text-sm">
           {writer && <ClaudeInput composer={composer} />}
+          {/* the mentions of the prompt sent here, as the chat says them (WM-17): whom the hub mentioned and skipped, or
+              the failure with "Try again"; the prompt takes the focus back */}
+          {writer && (
+            <ComposerMentions
+              task={task}
+              composer={composer}
+              prompt={() => input.current!.querySelector<HTMLElement>('[data-testid="chat.composer.prompt"]')}
+            />
+          )}
           {!writer && (
             <ClaudeLine color={RULE_COLOR} testId="chat.read-only">
               {t('task.chat.read-only')}

@@ -373,15 +373,16 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         )
         if body.use is not None:
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
-        # the prepared candidate lists that hold the record, in this transaction (ADR-1963 section 2)
-        candidate_rows.rebuild_record(connection, record_id, now)
         account = account_change(connection, user, "credential_changed", now, target=KIND)
         _decide_again(connection, effects, owner.id, record_id, now)
         return change, account, owner.id
 
     change, account, owner_id = await _in_transaction(context, work)
-    # committed: a new epoch of an organization's key moves the lists with its other records (ADR-1963)
-    candidate_rows.moved(owner=owner_id)
+    # committed: the prepared candidate lists that hold the record are built right after the answer, and a new epoch of
+    # an organization's key moves the lists with its other records as well (ADR-1963 section 2, option (b))
+    candidate_rows.moved(record=record_id)
+    if owner_id != user:
+        candidate_rows.moved(owner=owner_id)
     await _after(context, change, owner_id, account)
     effects.flush()
     return {"version": change.version}
@@ -398,15 +399,13 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         change = records.delete_identity(
             connection, identity, actor=actor, now=now, root_key=context.config.platform_root_key
         )
-        # the record's rows go with the release that ended (ADR-1963 section 6)
-        candidate_rows.rebuild_record(connection, record_id, now)
         account = account_change(connection, user, "credential_changed", now, target=KIND)
         _decide_again(connection, effects, identity.owner.id, record_id, now)
         return change, account, identity.owner.id
 
     change, account, owner_id = await _in_transaction(context, work)
-    # committed: a new epoch of an organization's key moves the lists with its other records (ADR-1963)
-    candidate_rows.moved(owner=owner_id)
+    # committed: the record's rows go with the release that ended, right after the answer (ADR-1963 sections 2 and 6)
+    candidate_rows.moved(record=record_id)
     await _after(context, change, owner_id, account)
     effects.flush()
     return {}
@@ -506,6 +505,8 @@ async def put_device_subscription(
         return change
 
     change = await _in_transaction(context, work)
+    # committed: the prepared candidate lists that hold the record are built right after the answer (ADR-1963)
+    candidate_rows.moved(record=record_id)
     await _after(context, change, owner_id, [])
     effects.flush()
     return {"version": change.version}

@@ -71,6 +71,18 @@ function KeyedLink({
 }) {
   // `KEYED` is used only with a scope (`Markdown`)
   const scope = useContext(KeyScopeContext)!;
+  // a mention `@[<name>](user:<id>)` (ADR-906 section 9; WM-17): the name, marked, never a link
+  if (/^user:[0-9a-f-]{36}$/.test(String(href))) {
+    return (
+      <span
+        className="font-medium text-theme-accent-text"
+        data-testid="markdown.mention"
+        data-user={String(href).slice(5)}
+      >
+        {children}
+      </span>
+    );
+  }
   const key = keyOfHref(String(href));
   return key === null ? (
     <Link href={String(href)}>{children}</Link>
@@ -83,8 +95,8 @@ const KEYED: Components = { ...COMPONENTS, a: KeyedLink };
 
 /**
  * While the hub has work management on, a task's key in the text - not in a link or code - is a link to that task
- * (`remarkKeys`, ADR-906 section 2; work package WM-06); off, and for a reader who cannot open the organization's
- * sealed events, the text renders exactly as before.
+ * (`remarkKeys`, ADR-906 section 2; work package WM-06), and a mention reads as the marked name (WM-17); off, and for
+ * a reader who cannot open the organization's sealed events, the text renders exactly as before.
  */
 export default function Markdown({ text }: { readonly text: string }) {
   const scope = useKeyScope();

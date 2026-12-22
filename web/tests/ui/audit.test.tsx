@@ -306,6 +306,9 @@ describe('audit view', () => {
     await waitFor(() => expect(screen.getAllByTestId('audit.row')).toHaveLength(150));
     const list = screen.getByTestId('audit.rows');
     expect(list).toHaveAttribute('data-layout', 'card');
+    // the shared list `audit` (core/lists/ids.ts) with the rows it shows and was given, as the volume checks read it
+    expect(list).toHaveAttribute('data-list', 'audit');
+    expect(list.querySelector('tbody')).toHaveAttribute('data-shown', '150');
     expect(row(300)).toBeInTheDocument();
     expect(within(row(300)).getByTestId('audit.row.task')).toHaveTextContent('Fix the build');
     fireEvent.click(screen.getByTestId('audit.more'));
@@ -332,6 +335,26 @@ describe('audit view', () => {
       expect(params.get('task')).toBeNull();
       expect(params.get('kinds')).toBe('task.meta');
     }
+  });
+
+  it('names the date of a kept row once the local day changed, as of a new row (rows are memoized)', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/scopes/${wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
+    const rows = Array.from({ length: 250 }, (_, i) =>
+      auditRow(250 - i, T0 + 250 - i, { action: 'event.append', wg_id: wg, task_id: TASK }),
+    );
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows, next_before: null }));
+    mountScreen(w);
+    await waitFor(() => expect(screen.getAllByTestId('audit.row')).toHaveLength(MAX_ROWS));
+    const time = (seq: number) => within(row(seq)).getByTestId('audit.row.time').textContent;
+    // today: the time alone
+    expect(time(200)).not.toContain('/');
+    // two days later the window moves: the row it keeps and the row that came in both name their date
+    w.hub.now = T0 + 2 * 86_400_000;
+    fireEvent.click(screen.getByTestId('audit.rows.below'));
+    await waitFor(() => expect(row(1)).toBeInTheDocument());
+    expect(time(1)).toContain('/');
+    expect(time(200)).toContain('/');
   });
 
   it('marks rows written by an agent: the name of an own agent, else "by agent" (11-agent-access.md section 7)', async () => {
@@ -750,6 +773,8 @@ describe('audit task tab', () => {
     const element = <AuditTab orgId={w.org} taskId={TASK} />;
     const { router } = mount(w, [{ path: '/o/:org/t/:task', element }], `/o/${w.org}/t/${TASK}?tab=audit`);
     expect(await screen.findAllByTestId('audit.row')).toHaveLength(1);
+    // the tab's rows are the shared list `task.audit`, not the org's `audit`
+    expect(screen.getByTestId('audit.rows')).toHaveAttribute('data-list', 'task.audit');
     expect(screen.queryByTestId('audit.filter.task')).toBeNull();
     expect(w.client.of(`GET /v1/orgs/${w.org}/audit`)[0]!.target).toContain(`task=${TASK}`);
     fireEvent.change(screen.getByTestId('audit.filter.action'), { target: { value: 'event' } });

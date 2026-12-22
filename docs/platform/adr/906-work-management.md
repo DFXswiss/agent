@@ -2549,9 +2549,84 @@ of work management").
 - *Calm pages* (invariant 13).
   No entry of the calm guard's allow-list; the full list uses the sub-page shell.
 - *Design acceptance.* [design-acceptance/WM-08](../design-acceptance/WM-08/README.md).
-- *Left to later packages:* watchers, notification preferences, time and estimates in the detail column (WM-17), the
-  offer of a rule (WM-15), sprint and points (WM-21), the dates (WM-22) - each a section of `DETAIL_SECTIONS`; the
+- *Left to later packages:* watchers, notification preferences, time and estimates in the detail column (WM-17, built
+  below), the offer of a rule (WM-15), sprint and points (WM-21), the dates (WM-22) - each a section of `DETAIL_SECTIONS`; the
   board's cards open this page (WM-20).
+- *Exceptions to the invariants:* none.
+
+**Built by WM-17: watchers, notifications, mentions and time on the task page** (the web side of sections 9 and 10).
+
+- *What it is.*
+  Two sections of `DETAIL_SECTIONS`: `WatchersField.tsx` (watch and stop watching, the hub's count and the first five watchers, adding a watcher) and `TimeField.tsx` (the hub's estimates and time spent, the sums with the children, changing the estimates, "Log time", the newest five work logs with their sealed notes, "Correct" and "Void").
+  The reads and writes are `web/src/core/work/watchers.ts`, `worklogs.ts` and `preferences.ts`; the client calls the routes of WM-16a and WM-16b and adds no hub route, table or event kind.
+- *The extension point of the notification kinds.*
+  `web/src/core/notifications/work-kinds.ts` maps every kind of the hub's registry to its preference key and its sentence; `core/notifications/text.ts` asks it for every kind it does not render itself.
+  It covers `task.assigned`, `task.status`, `task.changed`, `task.mentioned`, `task.due`, `sprint.state` and `pr.conflict_unfixable`.
+  `web/tests/core/notifications/work-kinds.test.ts` reads the hub's `notification_kinds.py` modules and the contract's `notification_kind`, and fails for a kind without a sentence or a preference key without a switch.
+  WM-14 and WM-15 add their kinds there.
+- *The preferences.*
+  The section "Notifications of tasks" of the page "Preferences" (`ui/settings/sections/work-notifications`), one switch per preference key, a section of the feature.
+- *Mentions.*
+  The chat's prompt offers "Mention a person" while the switch is on: the people of the verified log who read the task's workgroup (`nameable`), inserted as `@[<name>](user:<id>)`.
+  The writer is left out of the picker; the hub would skip a person naming themselves.
+  After the hub stored the prompt the client names them by ID (`POST /v1/tasks/{task}/mentions`) and says "Mentioned" for whom the hub took and "Not mentioned" for whom it skipped; it does not claim that a person was notified, which their preferences decide.
+  Every place that shows a prompt's text - the chat, the Claude Code look, the queued prompts - and a Markdown text show a mention as `@<name>`, never its raw form or the person's ID, and a clipped prompt never cuts a mention in half.
+- *The two new pages* are the full lists `/o/:org/t/:task/watchers` and `/o/:org/t/:task/worklogs`, routes of the feature, entered into the one-place check and measured by the volume gate (`e2e/volume/task-watchers.spec.ts`; the volume data give the big task 200 watchers and 250 work logs).
+- *Settled here because the design left it open.*
+  1. A work log's note is sealed after the hub accepted the log, so a refused log leaves no note; a note that could not be stored is said and stays in the form, to be saved again or left, and the log stands without it; a correction starts from the log and its note.
+  2. A log is sent with an ID chosen once per start, length and replaced log - what the hub compares to know a
+     repetition (`_same` of `worklogs/store.py`) -, so a send after a lost answer is the same log, also with another
+     note or another change of the remaining estimate, which the hub answers with the stored log.
+     The answer carries no mark of a repetition (`_repeated` answers the stored log and the task's time) and the log's
+     `created_at` is on the hub's clock, so the form claims an earlier send only where it is certain: a resend whose
+     "set" the hub did not take (a new log writes "set" in its own transaction) says that the log was already stored by
+     an earlier send and names the remaining estimate; any other resend says that the log is logged and what the
+     remaining estimate is now, with no word about an earlier send.
+     Another start or length is a new log with a new ID.
+  3. A voided log and a replaced log stay in every list, struck through and named; the replaced one reads as voided where its correction is on another page.
+  4. "Correct" and "Void" are offered on a person's own live log to a writer and on every live log to an admin of the organization (D-906-2), in the row's menu (`RowMenu`), "Void" last and in red and asked in the shared confirmation dialog, since it cannot be undone (calm pages C13); the hub judges again.
+  5. The add-a-watcher picker opens on request behind the button "Add a watcher" (calm pages C3/C6: the landing view
+     lists nobody to choose), is a list with its own "Add" button, so its arrow keys never write, and closes by Escape
+     and "Cancel" with the focus back on the button.
+  6. The sentence of a due day names the hub's UTC day as it came (invariant 15).
+  7. The changed fields of `task.changed` are said in words; a field the client cannot name gives the sentence without fields, never a code.
+  8. The notes of a list are read for the rows it renders, and only what is new: the newest page of notes once, an
+     older note by its log's ID batch after batch; a log, a void or a correction reads no page again.
+     The search of the full list covers every note the store holds of the loaded logs; while a search is on, the missing
+     notes of the loaded logs are read as well, and how many are still being read or could not be read is said above
+     the list.
+  9. A mention sent from the terminal tab's prompt is said there as in the chat ("Mentioned", "Not mentioned", or the
+     failure with "Try again").
+  10. A failure to name the people of a prompt is never dropped, whatever order the answers come in.
+      The notice belongs to the last prompt that named people; the failure of an earlier prompt stands above it with
+      its own "Try again", also when it arrives only after the later prompt was sent.
+      An answer that is no failure shows nothing once a later prompt took the notice.
+      At most three earlier notices stand one by one, in the order of their prompts, each keeping its place while it
+      waits and after its answer.
+      Beyond the bound an answered one goes; else the oldest failure moves into one folded line ("{n} earlier mentions
+      could not be named to the hub"), whose one "Try again" names the people of every folded prompt again, each
+      prompt its own request: an answered one leaves the fold, a failed one stays.
+      Only an answered notice is ever dropped, so the page shows at most 3 + 1 lines above the last prompt's notice.
+      A later prompt that names people clears the answered ones and keeps the failures, folded or not
+      (`noticesBefore` and `noticesAfter` of `Mentions.tsx`).
+      The fold has no cap and needs none: it gains at most one entry - the prompt's event and at most 20 people
+      (`MENTION_MAX`) - per prompt the person sent that named people and whose call failed, and the person sends
+      prompts one at a time.
+      The notices belong to the task, not to one composer: an answer that arrives after the person left the chat or the
+      terminal tab is kept, and the task's next composer shows it with its "Try again" (`useMentionNotices`); they are
+      kept per task for the signed-in page load, until the page is loaded anew or the person signs out.
+      So what bounds them is the prompts the person sent in this page load: no failure is lost, and the composer never
+      refuses a prompt for it.
+      While the switch is off they stay hidden and nothing of them is sent; once it is on again they stand as they were.
+  11. One prompt names at most 20 people, the most `POST /v1/tasks/{task}/mentions` takes (`USERS_MAX`); a prompt that
+      names more is not sent, and the composer says calmly how many it names and that some must go - nobody is cut
+      silently.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, no section, no switch, no picker and no page of this package renders, and nothing of it is read or sent; a prompt renders as before.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full lists use the sub-page shell.
+- *Design acceptance.* [design-acceptance/WM-17](../design-acceptance/WM-17/README.md).
+- *Reused and added:* section 13, "WM-17".
 - *Exceptions to the invariants:* none.
 
 **Built by WM-18: the navigation, the header search and "Create"** (pull request #1835; the specification is
@@ -3084,6 +3159,56 @@ three; a package that adds another names it in its pull request.
 - New: the saved filter
   - Existing element: the saved view (ADR-455 §6)
   - Its different job: a view holds the simple filters, columns and mode in a closed form that older clients apply; a filter holds a query text, which a view must not
+
+**WM-17** (the web side of section 9; places of the branch `feature/wm-17-watchers-time`, named with their function).
+
+Every entry below is checked against the branch by a script: the file exists, the line declares the name, and for a
+reused element of the web client a file of the package imports it and uses it beyond the import.
+
+- Reused (as they are):
+  - the hub routes of WM-16a and WM-16b, called over HTTP: `src/agent_hub/watchers/routes.py:104` (`put_watch`), `:139` (`post_mentions`), `src/agent_hub/worklogs/routes.py:128` (`post_worklog`), `src/agent_hub/me/routes.py:499` (`put_user_settings`, which takes `work_notifications`);
+  - the reads and writes of the task client: `web/src/core/tasks/tickets.ts:276` (`putFields`), `web/src/core/tasks/send.ts:571` (`loadTask`), `web/src/core/tasks/org-events.ts:58` (`readEvents`), `:76` (`postEvent`);
+  - the store: `web/src/core/store/slices/me.ts:38` (`setProfile`), `web/src/core/store/slices/readers.ts:119` (`staleReaders`), `web/src/core/store/slices/notifications.ts:187` (`detailText`), `web/src/core/store/slices/pulls.ts:122` (`AUTO_FIX_REASONS`);
+  - work management: `web/src/core/work/transitions.ts:169` (`pageRefusal`), `web/src/core/work/features.ts:19` (`featureOn`), `:33` (`workManagementOn`);
+  - the per-reader object and its read: `web/src/ui/work/hooks.ts:127` (`useReader`);
+  - the calm building blocks: `web/src/ui/calm/FullListPage.tsx:184` (`FullListPage`), `StateLabel.tsx:42` (`StateLabel`), `TimeLabel.tsx:43` (`TimeLabel`), `RowMenu.tsx:23` (`RowMenu`), `web/src/core/calm/time.ts:115` (`exactTime`);
+  - the confirmation of a destructive change: `web/src/ui/screens/members/ActionDialog.tsx:89` (`ActionDialog`);
+  - the searchable picker of a person, on `lists/Picker.tsx`: `web/src/ui/merges/parts.tsx:69` (`PersonPicker`);
+  - the shared parts of the task page: `web/src/ui/screens/task/work/parts.tsx:39` (`refusedText`), `:26` (`useSaid`), `:17` (`useTaskWords`), `:90` (`focusBack`);
+  - the shared parts of work management: `web/src/ui/work/DragDrop.tsx:737` (`PendingMark`), `:795` (`RefusalBox`), `web/src/ui/work/Avatar.tsx:40` (`Avatar`);
+  - the announcements and the failed read: `web/src/ui/a11y/LiveRegion.tsx:14` (`LiveRegion`), `web/src/ui/screens/errors/pages.tsx:61` (`LoadError`);
+  - names: `web/src/ui/names/names.tsx:16` (`personName`), `web/src/ui/screens/tasks/hooks.ts:36` (`useDirectory`), `:28` (`useOrgView`);
+  - the renderer of a prompt's text: `web/src/ui/task-tabs/chat/LinkedText.tsx:14` (`LinkedText`, inside `MentionText`).
+- Changed (existing elements this package extends):
+  - `web/src/core/tasks/tickets.ts:170` (`WorkFields`: `estimate_seconds`, `remaining_seconds`), `web/src/core/tasks/send.ts:181` (`sealWg`: the kind `task.worklog` and a `ref`);
+  - `web/src/core/chat/actions.ts:119` (`sendPromptEvent`: the stored event's ID for the mention), `web/src/core/notifications/text.ts:405` (`notificationNames`: the acting person and the sprint, and whether the switch is off), `:212` (`notificationMessage`: the kinds of the registry, a kind new with work management only while the switch is on);
+  - `web/src/ui/task-tabs/chat/ChatComposer.tsx:76` (`useComposer`: the mentions of a sent prompt, the failures of earlier prompts, the fold's "Try again" and the bound of 20 people), `:181` (`ChatComposer`: the picker and the notice), `web/src/ui/task-tabs/terminal/TerminalTab.tsx:145` (`ClaudeCodeView`: the notice of the mentions below the terminal's prompt);
+  - `web/src/ui/chat-items/prompt.tsx:55` (`Prompt`: a mention as `@<name>`, never cut by the clip, while the switch is on), `web/src/ui/screens/notifications/text.tsx:51` (`NotificationMessage`: the changed fields in words);
+  - every other place of a prompt's text reads a mention as `@<name>` while the switch is on, and renders as before while it is off: `web/src/ui/claude-items/prompt.tsx:26` (`ClaudePrompt`), `web/src/ui/task-tabs/chat/PromptQueue.tsx:115` (`ClaudeQueueRow`); `web/src/ui/lists/Clipped.tsx:41` (`useClipped`: an optional `boundary`, so a clip cuts no mention in half);
+  - the sub-page of the children (WM-08) uses the shared parts of the sub-pages below instead of its own copies: `web/src/ui/screens/task/work/ChildrenScreen.tsx:190` (`ChildrenScreen`: `TaskOfPage`; its first failed read `FailedRead`, with its own words and test IDs, its markup byte-identical to WM-08's);
+  - the end-to-end helper `web/e2e/helpers/whiteboard.ts:80` (`team`: Bob joins through `addReader`);
+  - `web/src/core/store/slices/notifications.ts:15` (`NOTIFICATION_KINDS`: the kinds of work management and `prompt.waiting_for_device`, a gap of develop), `web/src/core/store/slices/readers.ts:81` (`isTimeSums`);
+  - `web/src/ui/screens/task/work/DetailColumn.tsx:124` (`DETAIL_SECTIONS`), `web/src/ui/screens/task/work/parts.tsx:60` (`DetailItem`: `focusRef`, and `wide` for a section across the whole column), `web/src/ui/task-tabs/chat/Markdown.tsx:101` (`Markdown`: a mention as the marked name);
+  - the registries: `web/src/core/work/kinds.ts:31` (`KIND_FEATURES`: its two kinds by the constants below), `web/src/core/lists/ids.ts:3` (`LIST_IDS`: `task.watchers`, `task.worklogs`), `web/src/core/monitoring/views.ts:8` (`VIEW_PATTERNS`: the two routes), `web/src/ui/screens/task/routes.tsx:15` (`routes`: the two pages).
+- Added:
+  - the event kinds: `web/src/core/work/kinds.ts:26` (`SPRINT_PROFILE`), `:28` (`TASK_WORKLOG`);
+  - the registry of the notification kinds: `web/src/core/notifications/work-kinds.ts:68` (`fieldsOf`: the changed fields of a notification), `:91` (`WORK_KINDS`), `:180` (`preferencesOf`), `:189` (`PREFERENCES`), `:192` (`isWorkKind`);
+  - watchers and mentions: `web/src/core/work/watchers.ts:59` (`parseWatcherPage`), `:68` (`loadWatchers`), `:82` (`setWatching`), `:91` (`addWatcher`), `:99` (`nameable`), `:109` (`byName`), `:124` (`mentionText`), `:135` (`mentionClip`), `:145` (`mentionedIn`: every person, never cut), `:157` (`mentionParts`), `:180` (`postMentions`);
+  - time and the logs: `web/src/core/work/worklogs.ts:62` (`parseTaskTime`), `:80` (`rowTime`: the hub's time of a task row), `:119` (`loadWorkLogs`), `:153` (`logProblem`: what keeps a log from being sent), `:190` (`logWork`), `:215` (`writeNote`), `:230` (`voidWorkLog`);
+  - the notes and the durations: `web/src/core/work/worklogs.ts:252` (`noteOf`), `:265` (`notesOf`: the sealed notes of a log and of a list), `:284` (`NotesKnown`), `:298` (`loadNotes`), `:341` (`applyLogChange`), `:356` (`logState`: live, voided or replaced), `:363` (`mayCorrect`), `:378` (`formatDuration`), `:393` (`parseDuration`);
+  - the preferences: `web/src/core/work/preferences.ts:14` (`selectPreferences`), `:35` (`savePreference`), `web/src/ui/settings/sections/work-notifications/index.tsx:35` (`WorkNotificationsSection`: one change saved at a time, the others waiting in line);
+  - the sections: `web/src/ui/screens/task/work/WatchersField.tsx:52` (`useWatcherList`: the hub's count and first watchers), `:73` (`WatchersSection`), `TimeField.tsx:95` (`useLogPages`: a log applied while a page is read stands once), `:149` (`useNotes`), `:197` (`TimeSection`), `:448` (`LogForm`), `:921` (`LogRow`);
+  - the pages: `web/src/ui/screens/task/work/WatchersScreen.tsx:134` (`WatchersScreen`), `WorkLogsScreen.tsx:174` (`WorkLogsScreen`);
+  - the shared parts of the sub-pages of the task page (also used by the children's sub-page of WM-08): `web/src/ui/screens/task/work/TaskOfPage.tsx:24` (`FailedRead`), `:66` (`TaskOfPage`: the retries and their focus belong to the task of the address);
+  - the notices of the mentions of a prompt input: `web/src/ui/task-tabs/chat/Mentions.tsx:83` (`MentionNotices`: with the fold), `:92` (`NO_NOTICES`), `:95` (`EARLIER`: at most three earlier notices one by one), `:120` (`noticesBefore`), `:129` (`noticesAfter`: the rule of the earlier failures and the fold, section 10 item 10);
+  - the notices kept for the task beyond a composer: `web/src/ui/task-tabs/chat/Mentions.tsx:150` (`HeldNotices`), `:161` (`heldNotices`: per task for the signed-in page load, afresh after a sign-out), `:181` (`useMentionNotices`), `:205` (`heldLatest`);
+  - the mention in the prompt: `web/src/ui/task-tabs/chat/Mentions.tsx:213` (`MentionPicker`), `:403` (`MentionNotice`), `MentionText.tsx:11` (`MentionText`), `ChatComposer.tsx:292` (`ComposerMentions`: the notice of both prompt inputs and the folded line);
+  - the end-to-end helper of a further reader: `web/e2e/helpers/whiteboard.ts:60` (`addReader`);
+  - focus after a commit: `web/src/ui/a11y/focusAfter.ts:9` (`useFocusAfter`: the same function on every render, so a page drops a target it no longer wants).
+- New beside an existing element (`REVIEW.md`, "Deviation"):
+  - New: the mention picker of the prompt (`MentionPicker`)
+  - Existing element: the searchable picker (`web/src/ui/lists/Picker.tsx`, `Picker`)
+  - Its different job: `Picker` is a dialog's list of choices, its search shown only beyond its bound and every row a control of its own; the mention picker completes at the caret of the prompt - a combobox whose search field keeps the focus while the arrow keys move the active option and Enter inserts it; it is bounded the same way (eight people and the picker's note of how many match)
 
 **Reused and added by WM-18** (pull request #1835; places as on its branch).
 

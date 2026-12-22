@@ -21,6 +21,7 @@ from agent_hub.models import access
 from agent_hub.notifications import rules
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _session
@@ -119,10 +120,19 @@ def _started(keys: Keys) -> None:
     assert order.wait_until is not None
 
 
-@pytest.mark.timing
-def test_the_outage_notice_answers_within_100_ms_at_production_volume(keys: Keys, migrated_db: HubDatabase) -> None:
-    admins = _estate(keys)
+@pytest.fixture
+def estate(keys: Keys, migrated_db: HubDatabase) -> list[str]:
+    """`_estate` before the test's call as marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk
+    inserts are the test's own SQL, reported with the test, not hub work; the admins."""
+    with statement_budget.fixture_setup("estate"):
+        admins = _estate(keys)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    return admins
+
+
+@pytest.mark.timing
+def test_the_outage_notice_answers_within_100_ms_at_production_volume(keys: Keys, estate: list[str]) -> None:
+    admins = estate
     org = UUID(keys.org)
     served = _plan(keys, rules._SERVED, (org,))
     assert "Limit" in served, served

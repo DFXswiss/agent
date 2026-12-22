@@ -132,6 +132,8 @@ export const VIEW_PATTERNS = {
     '/monitors/all',
     '/o/:org/t/:task/pulls',
     '/o/:org/t/:task/children',
+    '/o/:org/t/:task/watchers',
+    '/o/:org/t/:task/worklogs',
     // the navigation of work management (WM-18): the list of topics and the shell of a topic
     '/o/:org/topics',
     '/o/:org/topics/all',

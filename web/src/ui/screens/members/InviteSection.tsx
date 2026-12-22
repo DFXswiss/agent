@@ -39,7 +39,7 @@ import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
 import { useTableSort } from '../../calm/useTableSort';
 import { DialogActions } from '../../responsive/Sheet';
 import { BUTTON, FIELD, LABEL, PRIMARY } from './ActionDialog';
-import { useRowWindow } from './lists';
+import { sameValue, useRowWindow } from './lists';
 import { PagedNotes } from './PagedNotes';
 import { usePagedList } from './usePagedList';
 import { WindowMoves } from './WindowMoves';
@@ -448,6 +448,8 @@ export function InviteStatuses({
           sort={sorted.sort}
           onSort={sorted.onSort}
           rowAttributes={statusAttributes}
+          // each hub page read builds every entry anew: a row whose content stayed renders not again
+          same={sameValue}
           listId="members.invites"
           testId="members.invites.rows"
         />
