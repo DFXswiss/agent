@@ -28,16 +28,17 @@ from typing import Any
 
 import pytest
 
+from agent_hub.operations import placement
 from agent_runner.github import a38_models
 from agent_runner.model import ordered, orders
 from agent_runner.operations import checks
 from agent_runner.sessions.desired import desired_sessions, program_fields
+from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _order, _pinned, _record
 from tests.platform.hub.models.test_review_child import (
     ASTRA,
     CODEX,
-    ROOM,
     _accepted,
     _gates,
     _instructed,
@@ -48,6 +49,8 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.runner.operations.test_checks import request as check_request
 
 SUBAGENT = "subagent.request"
+ROOM = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * placement.CHILD_MIB}
+"""The capacity of a device with room for a child (`placement.room`), as the scene of `test_review_child` gives it."""
 
 
 def test_one_review_2_runs_from_the_session_through_runner_and_hub_to_the_gates(
