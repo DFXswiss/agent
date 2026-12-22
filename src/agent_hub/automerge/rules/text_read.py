@@ -60,9 +60,9 @@ async def _named(read: GitHubRead, repo: str, params: Mapping[str, str]) -> bool
 async def contributing(read: GitHubRead, repo: str, ref: str | None) -> tuple[str, str] | None:
     """The text and path of the repository's `CONTRIBUTING.md` at `ref` (`pull_text.contributing`), None when it has
     none or its answer is no file. The paths are asked in GitHub's order; `.github/CONTRIBUTING.md` only when the
-    listing of `.github` names it (`_named`): before, every read of a repository that keeps the file elsewhere began
-    with a counted `404` (since 2026-12-22, ahead of package S6 of ADR-2032, which later replaces this read by the
-    mirror)."""
+    listing of `.github` names it (`_named`): before, every `build_due` call with a build of a repository that keeps the
+    file elsewhere began with a counted `404`, and again after `MEMO_S` (since 2026-12-22, ahead of package S6 of
+    ADR-2032, which later replaces this read by the mirror)."""
     params = {} if ref is None else {"ref": ref}
     for path in pull_text.CONTRIBUTING:
         if path.startswith(f"{GITHUB_DIR}/") and not await _named(read, repo, params):

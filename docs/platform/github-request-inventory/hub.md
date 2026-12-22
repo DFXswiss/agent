@@ -151,7 +151,7 @@ One row per distinct call site: one endpoint in one function.
 | H-42 | src/agent_hub/automerge/rules/visual_copy.py | `cover` | REST | `GET …/git/blobs/{sha}` | Same carry | Once per blob SHA, ≤ `MAX_BASELINES` 100, no ETag | Reader, core bucket, always counted (note 1) | PNG verdict per blob, kept without content | Immutable |
 | H-43 | src/agent_hub/automerge/hubfacts.py | `_approvals` | REST | `GET …/pulls/{n}/reviews?per_page=100&page=` | Facts build | Once per build × pages ≤ 10 | Reader, core bucket, 304 free (note 1) | Facts `changes_requested`, `approvals` | Seconds after a review |
 | H-44 | src/agent_hub/automerge/hubfacts.py | `_approvals` | REST | `GET …/collaborators/{login}/permission` | Facts build | Once per approver, ≤ `MAX_APPROVALS` 100 | Reader, core bucket, 304 free (note 1) | Counts only approvers who may write | Minutes |
-| H-45 | src/agent_hub/automerge/rules/text_read.py | `contributing` | REST | `GET …/contents/.github?ref={base}`, then `GET …/contents/{CONTRIBUTING path}?ref={base}` (note 19) | Facts build | Listing, then each asked path, per build | Reader, core bucket, 304 free (note 1) | Fact `wording`: the repository's text rule | Minutes |
+| H-45 | src/agent_hub/automerge/rules/text_read.py | `contributing` | REST | `GET …/contents/.github?ref={base}`, then `GET …/contents/{CONTRIBUTING path}?ref={base}` (note 19) | Facts build | Listing, then each asked path, once per `build_due` call (#2076) | Reader, core bucket, 304 free (note 1) | Fact `wording`: the repository's text rule | Minutes |
 | H-46 | src/agent_hub/automerge/rules/text_read.py | `files` | REST | `GET …/pulls/{n}/files` | Facts build, when the rule needs files | Once per build, same address as H-16 | Reader, core bucket, 304 free (note 1) | Markdown-only exemption of the text rule | Per head |
 | H-47 | src/agent_hub/automerge/hubfacts.py | `head_time` | REST | `GET /repos/{o}/{r}/activity?ref=refs/heads/{branch}` | Facts build | Once per build | Reader, core bucket, 304 free (note 1) | Fact `head_at` (push time) | Per head |
 | H-48 | src/agent_hub/automerge/hubfacts.py | `head_time` | REST | `GET …/commits/{head}` | Facts build, when a push time was found | Once per build | Reader, core bucket, 304 free (note 1) | Fact `head_at` (committer time) | Immutable |
@@ -348,7 +348,7 @@ B is at most 18,000 (`PER_PASS` 5 × 3,600 passes).
 | H-12 | 24 passes per hour × ≤ 5 pulls × ≤ 5 queries = ≤ 600 per hour |
 | H-13 | 60 per hour × rules in force (mostly 304) |
 | H-14 to H-56 | B × the count per build of the inventory table |
-| H-45 | B × counted paths, without the `.github` `404` since 2026-12-22, plus the listing's `200`s (note 19) |
+| H-45 | `build_due` calls × counted paths, without the `.github` `404` since 2026-12-22, plus the listing's `200`s (note 19) |
 | H-42 | Once per new baseline blob SHA |
 | H-57 to H-60 | ≤ 120 passes per hour × ≤ 5 tasks × (2 per run head + 1; 3 for the scope) |
 | H-61 | 120 per hour × open release pulls |

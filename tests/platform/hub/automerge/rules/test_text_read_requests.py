@@ -2,9 +2,9 @@
 contributing`, ahead of package S6 of ADR-2032, which later replaces this read by the mirror): through the hub's real
 App client (`GitHubApp.rest` with its ETag cache, `hubfacts.AppRead`) against a GitHub that answers conditional
 requests as GitHub does - a `304` for an unchanged answer, which counts against no budget, and a `404` for a missing
-path, which counts. Before, every read began with the counted `404` of `.github/CONTRIBUTING.md`; now the listing of
-`.github`, mostly a `304`, decides whether that path is asked. The rule's text is the same in every case (`before`
-reads with today's probe of every path, `_named` always true)."""
+path, which counts. Before, every `build_due` call began with the counted `404` of `.github/CONTRIBUTING.md`; now the
+listing of `.github`, mostly a `304`, decides whether that path is asked. The rule's text is the same in every case
+(`before` reads with today's probe of every path, `_named` always true)."""
 
 from __future__ import annotations
 
@@ -109,7 +109,7 @@ class Reader:
         self.monkeypatch = monkeypatch
 
     def rule(self) -> tuple[tuple[str, str] | None, list[tuple[str, int]]]:
-        """The text and path found by the build of a new pass, and the answers this read got."""
+        """The text and path found by the build of a new `build_due` call, and the answers this read got."""
         found, sent = self.builds(1)
         return found[0], sent
 
@@ -161,7 +161,7 @@ def test_a_root_file_costs_one_counted_request_once_and_none_while_the_tip_stand
     old, old_sent = before.rule()
     assert old == found
     assert old_sent == [(HIDDEN, 404), (ROOT, 200)]
-    # the next reads on the same tip: now nothing counted (two 304s); before one counted 404 each time
+    # the next `build_due` calls on the same tip: now nothing counted (two 304s); before one counted 404 in each call
     for _ in range(3):
         found, sent = now.rule()
         assert (found, sent) == (("Rule one.", ROOT), [(".github", 304), (ROOT, 304)])
