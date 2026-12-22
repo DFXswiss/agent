@@ -6,7 +6,28 @@ organization and a `usage` push of such a session - with the owner an active adm
 `RELEASED` released subscriptions each, among `NOISE` other organizations and as many private ones in the membership
 table. The same decision for a session of one of the admin's organizations (the path that exists already) is measured
 next to it: the figures "before" and "after" of the pull request. The volume is an estimate, not a reading of
-production."""
+production.
+
+**Warm as production is warm.** The scenes write their subscription records with SQL, not through the credential
+routes, so neither of the two places where production makes the signature checks of a record runs for them: the write
+path (`agent_hub.subscriptions.verdict.prepare`, in a worker outside the request) and the job
+`subscriptions.warm_signatures` (`verdict.warm`, right after a start and every hour, pull request #1942). Without them
+the first decision of a scene checks every candidate's signature itself inside the request (180 checks, about 14 ms)
+together with the other costs of a first call, and measures the state right after a restart before that job has run,
+not the warm state the bound of these tests is about: on 174dbc0 that first `POST /v1/tasks` was the slowest of its 20
+in every one of ten runs (84.3 to 202.9 ms; the others 36.6 to 88.4 ms). So each scene runs the job's work,
+`verdict.warm` over every stored record (`_warmed`), after its seed and before the first timed call, and every timed
+call still must stay below `BOUND`.
+
+**The state before the job.** `test_a_new_task_of_the_private_organization_before_the_signature_job` measures that
+state on its own: `BEFORE_JOB` requests of `POST /v1/tasks`, each right after `_restart` of #1942's timing test (the
+hub's process caches emptied, the kept signature checks among them, and new connections), without the job. It is part
+of the known violation V7 that #1942 records for that state (`docs/platform/hub-call-inventory.md`; the owner's
+decisions on #1942 of 2026-12-21 and 2026-12-22: measured and recorded, an open priority 1 defect, never called solved,
+no limit raised; follow-up #1963), so its row in `KNOWN_OVER` makes it decide no verdict of this test: every request is
+measured and printed with its count at 100 ms or more. `tests/platform/test_access_candidates_known_over.py` keeps the
+row honest (its entry and evidence word for word in the inventory), and this test checks the row as the process holds
+it (`known_rows_hold`). No other call or state is listed."""
 
 from __future__ import annotations
 
@@ -19,17 +40,20 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.db.pool import transaction
 from agent_hub.device.features import ADMIN_PRIVATE
 from agent_hub.models import access
 from agent_hub.operations import placement
 from agent_hub.scheduler import settings
-from agent_hub.subscriptions import shared
+from agent_hub.subscriptions import shared, verdict
 from agent_hub.urgency import store as urgency_store
+from tests.platform import test_access_candidates_known_over as known_check
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
+from tests.platform.hub.models.test_access_candidates_timing import Known, _restart
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import usage_body
 from tests.platform.hub.quiet import quiet
@@ -51,6 +75,21 @@ NOISE = 20_000
 """Other organizations with three members each, and as many private organizations of one user each."""
 SEEDED = ("hub.org", "hub.org_member", "hub.credential", "hub.subscription_use", "hub.subscription_quota")
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+BEFORE_JOB = 3
+"""Requests of the series right after a restart before the job (module docstring, "The state before the job")."""
+CALLS = {"POST /v1/tasks": "V7"}
+"""The call of this test that `KNOWN_OVER` may list (`METHOD route`, as the inventory's section "Routes" lists it) with
+its entry in `docs/platform/hub-call-inventory.md`."""
+KNOWN_OVER: dict[tuple[str, str], Known] = {
+    ("POST /v1/tasks", "after a restart before the job"): Known(
+        "V7",
+        "2026-12-22, 174dbc0, 3 of 10 after a restart before the job (the client's measure, the first POST /v1/tasks of"
+        " the private organization's scene before any signature check, ten runs; slowest 202.9 ms)",
+    ),
+}
+"""The one known violation of this test (module docstring, "The state before the job"): the state before the job of
+#1942's recorded known violation V7, an open priority 1 defect, not solved; its follow-up is #1963. Checked by
+`tests/platform/test_access_candidates_known_over.py`."""
 
 _NOISE = """
 WITH o AS (
@@ -78,7 +117,17 @@ def estate(keys: Keys, migrated_db: HubDatabase, bound: None) -> tuple[str, list
     with statement_budget.fixture_setup("estate"):
         found = _estate(keys)
         quiet(migrated_db, *SEEDED)
+    _warmed(keys)
     return found
+
+
+def _warmed(keys: Keys) -> None:
+    """The signature checks of every stored record made before the first timed call, as production has them made by
+    the write path and the job `subscriptions.warm_signatures` (module docstring, "Warm as production is warm"): the
+    job's own work, `verdict.warm`, outside the fixture's setup, so the statement budget judges its statements as a
+    job's."""
+    judged = verdict.warm(lambda: transaction(keys.hub.pool), keys.hub.config.platform_root_key)
+    assert judged >= ADMIN_ORGS * RELEASED, judged
 
 
 def _admin_org(keys: Keys, owner: str) -> str:
@@ -128,14 +177,21 @@ def _estate(keys: Keys) -> tuple[str, list[str], str, str]:
     return private, orgs, session, theirs
 
 
-def _slowest(call: Callable[[], object]) -> float:
-    """The slowest of `TRIES` calls, each measured on its own (ADR-1191 section 2: every single call)."""
-    slowest = 0.0
-    for _ in range(TRIES):
+def _each(call: Callable[[], object], tries: int = TRIES, before: Callable[[], object] = lambda: None) -> list[float]:
+    """The seconds of each of `tries` calls, each measured on its own (ADR-1191 section 2: every single call); `before`
+    runs ahead of each, outside the measure."""
+    found = []
+    for _ in range(tries):
+        before()
         started = time.perf_counter()
         call()
-        slowest = max(slowest, time.perf_counter() - started)
-    return slowest
+        found.append(time.perf_counter() - started)
+    return found
+
+
+def _slowest(call: Callable[[], object]) -> float:
+    """The slowest of `TRIES` calls, each measured on its own (`_each`)."""
+    return max(_each(call))
 
 
 def _plan(keys: Keys, statement: str, params: Any) -> str:
@@ -243,12 +299,20 @@ def _private_scene(keys: Keys) -> str:
 
 
 @pytest.fixture
-def private_estate(keys: Keys, migrated_db: HubDatabase, bound: None) -> str:
-    """`_private_scene`, loaded as the fixture's setup (`statement_budget.fixture_setup`)."""
+def private_cold(keys: Keys, migrated_db: HubDatabase, bound: None) -> str:
+    """`_private_scene`, loaded as the fixture's setup (`statement_budget.fixture_setup`), with no signature check made
+    yet (module docstring, "The state before the job")."""
     with statement_budget.fixture_setup("private_estate"):
         found = _private_scene(keys)
         quiet(migrated_db, *SEEDED)
     return found
+
+
+@pytest.fixture
+def private_estate(keys: Keys, private_cold: str) -> str:
+    """`private_cold` with every signature check made (`_warmed`), as production is warm."""
+    _warmed(keys)
+    return private_cold
 
 
 @pytest.mark.timing
@@ -268,10 +332,61 @@ def test_a_new_task_of_the_private_organization_is_measured(keys: Keys, private_
         _ok(response)
         kinds.append(response.json()["task"]["combination"]["access_kind"])
 
-    figure = _slowest(created)
-    print(f"\nE-87 POST /v1/tasks (private organization): {figure * 1000:.1f} ms; access kinds {sorted(set(kinds))}")
+    found = _each(created)
+    figure = max(found)
+    print(
+        f"\nE-87 POST /v1/tasks (private organization): {figure * 1000:.1f} ms; access kinds {sorted(set(kinds))};"
+        f" every request ms {[round(seconds * 1000, 1) for seconds in found]}"
+    )
     assert set(kinds) == {"subscription"}
     assert figure < BOUND, f"POST /v1/tasks of the private organization: slowest {figure * 1000:.1f} ms"
+
+
+def known_rows_hold() -> None:
+    """The rows of `KNOWN_OVER` as this process holds them pass the light check's row check (`row_problems` of
+    `tests/platform/test_access_candidates_known_over.py`), as in #1942's timing test."""
+    text = known_check.INVENTORY.read_text(encoding="utf-8")
+    problems = [
+        problem
+        for key, row in KNOWN_OVER.items()
+        for problem in known_check.row_problems(key, row.entry, row.evidence, CALLS, text)
+    ]
+    assert problems == [], f"rows of KNOWN_OVER that stand for no known violation: {problems}"
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_new_task_of_the_private_organization_before_the_signature_job(keys: Keys, private_cold: str) -> None:
+    """`POST /v1/tasks` in the private organization's workgroup right after a restart before the job
+    `subscriptions.warm_signatures` has run (module docstring, "The state before the job"): each of `BEFORE_JOB`
+    requests after `_restart`, so its decision checks every candidate's signature itself. Listed in `KNOWN_OVER` as
+    part of #1942's known violation V7 of that state: measured and printed, deciding no verdict; were it not listed, a
+    request at 100 ms or more would fail."""
+    known_rows_hold()
+    writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
+    kinds: list[str] = []
+
+    def created() -> None:
+        response = desk.create(writer)
+        _ok(response)
+        kinds.append(response.json()["task"]["combination"]["access_kind"])
+
+    found = _each(created, BEFORE_JOB, lambda: _restart(keys))
+    call, state = "POST /v1/tasks", known_check.STATES[2]
+    count, slowest = sum(1 for seconds in found if seconds >= BOUND), max(found) * 1000
+    row = KNOWN_OVER.get((call, state))
+    print(
+        f"\nE-87 {call} (private organization), {state}: {slowest:.1f} ms (slowest); every request ms"
+        f" {[round(seconds * 1000, 1) for seconds in found]}"
+    )
+    if row is not None:
+        print(
+            f"E-87 known violation {row.entry} (open priority 1 defect, not solved; follow-up #1963) {call}, {state}:"
+            f" {count} of {len(found)} at 100 ms or more in this run, slowest {slowest:.1f} ms"
+        )
+    assert set(kinds) == {"subscription"}
+    known_rows_hold()  # again right before the verdict: the rows that decide what it leaves out, as held now
+    assert row is not None or count == 0, f"{call}, {state}: {count} of {len(found)} at 100 ms or more"
 
 
 def _ended(keys: Keys) -> str:

@@ -2,7 +2,9 @@
 (`tests/platform/hub/models/test_access_candidates_timing.py`, module docstring "The verdict"; ADR-1191 section 7):
 a listed call and state decides no verdict of that test, so every row of its `KNOWN_OVER` must stand for a recorded
 known violation of the inventory (`docs/platform/hub-call-inventory.md`), as `tests/platform/test_volume_known_over.py`
-keeps the rows of the volume test.
+keeps the rows of the volume test. The same holds for every timing test that lists a state of that known violation the
+same way (`TIMING_TESTS`): `tests/platform/hub/models/test_admin_private_access_timing.py` lists the state before the
+job of an admin's private organization's new task (ADR-1907).
 
 - A row is `(call, state): Known(entry, evidence)`. Its entry is the call's entry in the timing test's `CALLS`, a
   `### Vn` of the inventory's section "Violations", and the section "Routes" marks that method and route
@@ -21,6 +23,7 @@ truthful. A light consistency test: it reads the files with `ast` and text only 
 from __future__ import annotations
 
 import ast
+from pathlib import Path
 
 import pytest
 
@@ -28,6 +31,8 @@ from tests.platform import test_volume_known_over as volume_check
 
 ROOT = volume_check.ROOT
 TIMING_TEST = ROOT / "tests" / "platform" / "hub" / "models" / "test_access_candidates_timing.py"
+TIMING_TESTS = (TIMING_TEST, ROOT / "tests" / "platform" / "hub" / "models" / "test_admin_private_access_timing.py")
+"""Every timing test with such rows (module docstring); each binds its own `CALLS` and `KNOWN_OVER`."""
 INVENTORY = volume_check.INVENTORY
 STATES = ("warm", "after a restart and the job", "after a restart before the job")
 """The states of the timing test's series (its module docstring)."""
@@ -89,8 +94,9 @@ def row_problems(key: tuple[str, str], entry: str, evidence: str, table: dict[st
     return problems
 
 
-def test_every_known_violation_is_a_recorded_violation_of_the_inventory_with_its_evidence() -> None:
-    tree = ast.parse(TIMING_TEST.read_text(encoding="utf-8"))
+@pytest.mark.parametrize("path", TIMING_TESTS, ids=lambda path: path.name)
+def test_every_known_violation_is_a_recorded_violation_of_the_inventory_with_its_evidence(path: Path) -> None:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     rows, table = known_over(tree), calls(tree)
     assert table, "CALLS is read"
     assert rows, "KNOWN_OVER is read"
@@ -103,15 +109,17 @@ def test_every_known_violation_is_a_recorded_violation_of_the_inventory_with_its
     assert problems == []
 
 
-def test_every_call_names_the_entry_its_route_has() -> None:
+@pytest.mark.parametrize("path", TIMING_TESTS, ids=lambda path: path.name)
+def test_every_call_names_the_entry_its_route_has(path: Path) -> None:
     states = volume_check.route_states(INVENTORY.read_text(encoding="utf-8"))
-    table = calls(ast.parse(TIMING_TEST.read_text(encoding="utf-8")))
+    table = calls(ast.parse(path.read_text(encoding="utf-8")))
     unnamed = [name for name, entry in table.items() if f"[{entry}](#{entry.lower()})" not in states.get(name, "")]
     assert unnamed == [], "calls whose route's state in the inventory does not name their entry"
 
 
-def test_known_over_is_bound_once_and_never_changed() -> None:
-    assert volume_check.changes(ast.parse(TIMING_TEST.read_text(encoding="utf-8"))) == []
+@pytest.mark.parametrize("path", TIMING_TESTS, ids=lambda path: path.name)
+def test_known_over_is_bound_once_and_never_changed(path: Path) -> None:
+    assert volume_check.changes(ast.parse(path.read_text(encoding="utf-8"))) == []
 
 
 INVENTORY_SAMPLE = """## Violations
@@ -199,13 +207,15 @@ def test_the_readers_refuse_a_row_without_its_facts() -> None:
     ):
         with pytest.raises(AssertionError):
             known_over(ast.parse(bad))
-    rows = known_over(ast.parse(TIMING_TEST.read_text(encoding="utf-8")))
-    assert all(volume_check.EVIDENCE.match(evidence) for _entry, evidence in rows.values())
+    for path in TIMING_TESTS:
+        rows = known_over(ast.parse(path.read_text(encoding="utf-8")))
+        assert all(volume_check.EVIDENCE.match(evidence) for _entry, evidence in rows.values())
 
 
-def test_the_timing_test_reads_its_rows_from_this_check() -> None:
-    """The timing test checks its rows as the process holds them with this module's `row_problems`, before it measures
+@pytest.mark.parametrize("path", TIMING_TESTS, ids=lambda path: path.name)
+def test_the_timing_test_reads_its_rows_from_this_check(path: Path) -> None:
+    """Each timing test checks its rows as the process holds them with this module's `row_problems`, before it measures
     and before its verdict (`known_rows_hold`)."""
-    text = TIMING_TEST.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8")
     assert "known_check.row_problems(" in text
     assert text.count("    known_rows_hold()\n") + text.count("    known_rows_hold()  #") == 2
