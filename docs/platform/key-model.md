@@ -1425,6 +1425,13 @@ bearing on keys).
     The rule is carried into KM-35; its code is open (KONZEPT part D, row "E-95").
   - Status: carried
   - Section: KM-35
+- Concept: [E-96](KONZEPT.md#e-96)
+  - Bearing on the key model: On the macOS of a runner device runs only a minimal launcher of Lima VMs ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)): a rule on what runs on the device, not on keys.
+    The device key of [A25](KONZEPT.md#a-25) point 2 is the launcher's only key: it shows that the launcher is a device of the platform, opens nothing and can be re-issued without loss.
+    A VM creates its own key at its first boot and signs in with a single-use enrollment code (ADR-2020 D-2020-9); a launcher carries no data of a VM and holds no key of a workgroup, a person or a service.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

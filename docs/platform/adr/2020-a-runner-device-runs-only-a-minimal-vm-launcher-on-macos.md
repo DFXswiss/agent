@@ -112,7 +112,7 @@ The launcher carries out exactly these orders of the hub and nothing else; an or
 That is all.
 The launcher decides nothing (E-76): it does not choose, queue, retry, time out a VM by its own rule, clean up by its own rule or stop a VM because the hub is unreachable.
 A VM keeps running until the hub orders its stop or delete; while the hub is unreachable the launcher keeps its VMs as they are and keeps trying to report.
-It measures only by system calls of the kernel (`sysctl`, `statfs`, `proc_pid_rusage` of its own children), never by starting a program.
+It measures only by these system calls of the kernel, never by starting a program: `sysctl` (cores, memory size), `host_statistics` (CPU and memory use), `statfs` (the free space and size of the volume of its Lima home), `fstatat` (the allocated blocks of each VM's disk) and `proc_pid_rusage` (its own children).
 
 ### 4. Interface to the hub
 
@@ -235,7 +235,7 @@ The owner may reverse each of them.
   The deadline of L4 still kills the group of a stalled short call; a host agent ends only by a stop or delete order.
   No plist of the platform names a launchd limit key (`SoftResourceLimits`, `HardResourceLimits`).
   launchd.plist(5) documents that in a system daemon `NumberOfFiles` and `NumberOfProcesses` also set `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and `kern.maxprocperuid` for the whole machine, so a value too low blocks all of macOS.
-  Pull request #2031 (ML-02) removed every such key from today's plists, the runner's `NumberOfFiles` of HOT-61 included, a candidate contributor to the stall.
+  Pull request #2031 (ML-02, open) removes every such key from today's plists, the runner's `NumberOfFiles` of HOT-61 included, a candidate contributor to the stall.
   At its start the launcher lowers its own `RLIMIT_NPROC`, `RLIMIT_NOFILE` and `RLIMIT_CORE` (0) with `setrlimit`, soft and hard alike; that changes only its own process and the processes it starts.
   `RLIMIT_NPROC` counts every process of the real user ID, so its value is the host agents of every VM the class table of the device allows plus the 4 short calls and a fixed margin.
   `RLIMIT_NOFILE` holds per process and is inherited, so it is sized for one Lima host agent as well as for the launcher, because Lima's Go programs raise their soft limit to the inherited hard one.
@@ -254,7 +254,7 @@ The owner may reverse each of them.
   Reason: this keeps every rule at once - no code at the hub (E-67, ADR-631 addendum of 2026-12-12), the decision of [E-92](../KONZEPT.md#e-92) that the transfer comes without a copy at the hub, the 100 ms bound and no new channel kind (E-87, ADR-1191), and no new process, account, sudo rule or lookup on macOS (E-96) - so it needs no further decision of the owner.
   A tunnel route of its own like the terminal's (`agent_hub.vnc.relay`) would be a new live channel and needs the owner's decision before it is built (ADR-1191 section 5); this design does not use one.
 - **D-2020-14 The placement comes first, in today's runner.**
-  After the owner's second decision of 2026-12-22, the placement packages ML-19 (#1776), ML-17 (the open points of the merged #1845), ML-18 and ML-20 come right after ML-01, with ML-21 and ML-22 of D-2020-15, before every other package.
+  After the owner's second decision of 2026-12-22, the placement packages ML-19 (#1776), ML-17 (#2046, which brings back the reverted #1845, with its open points), ML-18 and ML-20 come right after ML-01, with ML-21 and ML-22 of D-2020-15, before every other package.
   ML-18 to ML-20 therefore change today's runner: its calls into a VM go through the relay when the VM runs on another device, and it runs the calls of another device's session in a VM of its own.
   This counts as a fix of the open deviation of E-78 that the owner ordered first, which E-96 allows until the launcher's package (section 1 point 4): it adds no process, account, sudo rule, file, database or directory lookup on macOS, only frames over the WebSocket the runner already holds, and the relay's ends move unchanged into the guests with ML-06.
   Every text that binds a start to the device its session runs on is today's state, an open deviation, never a rule (section 10); no package introduces or keeps such a start.
@@ -302,10 +302,10 @@ The owner may reverse each of them.
 
 ### 10. What this decision corrects
 
-- KONZEPT: the rule [E-96](../KONZEPT.md#e-96), a line in E-62, E-76, E-78 and E-88 that names it, the row on E-78 and E-96 in part D, in the row on E-78 of part D the packages ML-17 to ML-20 for the placement on another device, in E-78 the owner's dated sharpening of point 6 of 2026-12-22, and in E-71 the owner's dated change of 2026-12-22 (the free capacity, D-2020-15).
+- [KONZEPT](../KONZEPT.md): the rule [E-96](../KONZEPT.md#e-96), a line in E-62, E-76, E-78 and E-88 that names it, the row on E-78 and E-96 in part D, in the row on E-78 of part D the packages ML-17 to ML-20 for the placement on another device, in E-78 the owner's dated sharpening of point 6 of 2026-12-22, and in E-71 the owner's dated change of 2026-12-22 (the free capacity, D-2020-15).
 - Every text that binds a start to the device its session runs on is now marked as today's state, an open deviation, never a rule (D-2020-14).
   These are [05-runner.md](../spec/05-runner.md) section 3.7, [13-work-vm.md](../spec/13-work-vm.md) (the note at its head and section 12.2a), [03-api.md](../spec/03-api.md) (`test.run`) and [16-ci-runners.md](../spec/16-ci-runners.md) (a note at its head for sections 6.6, 17.3, 18.1 and 18.6).
-  They are also ADR-059 (decision 11, addendum 4 point 9), ADR-471, ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284 and ADR-1452, each by a line of its status.
+  They are also ADR-059 (decision 11, addendum 4 point 9), ADR-471, ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284, ADR-1452 and ADR-1882 (its amendment of 2026-12-21: a reviewer never starts on its parent's device), each by a line of its status.
   The code comments that say it are listed in the inventory for the package that changes their code.
 - `CONTRIBUTING.md` and `REVIEW.md`: the rule as their own point; in the point on E-78 the local database is no longer on macOS.
 - [ADR-059](059-work-vm-on-request.md): the slot accounts, the egress watcher and the slot homes on macOS are today's state that this decision removes (open decision O-2020-2 for the boundary).
