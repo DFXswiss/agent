@@ -407,12 +407,14 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
         {**params, "limit": SESSIONS_MAX},
     ).fetchall()
     # the work VMs of every visible session (not only the listed ones) whose newest sample is fresh and raised an alarm:
-    # the newest sample of each from `hub.metric_latest`, its alarms by the sample's key (V57)
+    # the newest sample of each from `hub.metric_latest`, its alarms by the sample's key (V57); only the alarmed ones
+    # probe their session by its key (`OFFSET 0` keeps the probe per row: as a semi-join the planner filtered every
+    # session of the workgroups, 13-19 ms of the overview at 21,000 sessions, against 4 ms this way)
     alarms = connection.execute(
         "SELECT count(*) FROM hub.metric_latest l JOIN hub.metric_sample m ON m.entity_kind = l.entity_kind"
-        " AND m.entity_id = l.entity_id AND m.ts = l.ts WHERE l.entity_kind = 'workvm' AND l.ts >= %(fresh)s"
-        f" AND l.session_id IN (SELECT s.id FROM hub.session s WHERE {_VISIBLE_SESSION})"
-        " AND cardinality(m.mem_alarms) > 0",
+        " AND m.entity_id = l.entity_id AND m.ts = l.ts CROSS JOIN LATERAL (SELECT 1 FROM hub.session s"
+        f" WHERE s.id = l.session_id AND {_VISIBLE_SESSION} OFFSET 0) v WHERE l.entity_kind = 'workvm'"
+        " AND l.ts >= %(fresh)s AND cardinality(m.mem_alarms) > 0",
         params,
     ).fetchone()
     # an aggregate always answers one row
@@ -458,12 +460,17 @@ def usage_rows(connection: Connection, sessions: Iterable[str]) -> dict[str, dic
 
 def overview(connection: Connection, org: UUID, user: UUID, now: datetime, online_seconds: int) -> dict[str, Any]:
     """`GET /v1/monitoring/overview` (module docstring)."""
-    view = org_view(connection, org, user, now, online_seconds)
-    device_latest = latest_samples(connection, "device", (item["device_id"] for item in view.devices))
-    vm_latest = latest_samples(connection, "vm", (vm[0] for vm in view.vms))
-    session_latest = latest_samples(connection, "session", (session[0] for session in view.sessions))
-    workvm_latest = latest_samples(connection, "workvm", (workvm[0] for workvm in view.workvms))
-    usage = usage_rows(connection, (session[0] for session in view.sessions))
+    with connection.transaction():
+        # no JIT: the estimate of the visible sessions' order (a keyed probe of `session_transition` per session) passes
+        # the JIT threshold, and compiling took 10 of its 14 ms at 21,000 sessions of a workgroup
+        # (`agent_hub.monitoring.capacity._no_jit`, `tests/platform/hub/monitoring/test_overview_workvm_timing.py`)
+        connection.execute("SET LOCAL jit = off")
+        view = org_view(connection, org, user, now, online_seconds)
+        device_latest = latest_samples(connection, "device", (item["device_id"] for item in view.devices))
+        vm_latest = latest_samples(connection, "vm", (vm[0] for vm in view.vms))
+        session_latest = latest_samples(connection, "session", (session[0] for session in view.sessions))
+        workvm_latest = latest_samples(connection, "workvm", (workvm[0] for workvm in view.workvms))
+        usage = usage_rows(connection, (session[0] for session in view.sessions))
     devices = []
     for item in view.devices:
         latest = device_latest.get(item["device_id"])
