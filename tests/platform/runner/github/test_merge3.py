@@ -312,3 +312,13 @@ def test_a_known_case_the_line_merge_calls_clean_and_git_does_not(tmp_path: Path
     assert not _git_merges(tmp_path, base, ours, theirs)
     merged, conflicted = merge3.merge_text(base.encode(), ours.encode(), theirs.encode(), LABELS)
     assert (merged, conflicted) == (b"a\na\nreturn\n", False)
+
+
+def test_an_untrusted_conflict_may_be_clean_only_from_the_end() -> None:
+    """`untrusted_only` tries both directions: here the merge over every region conflicts when the lines are matched
+    from the start and is clean when they are matched from the end, so the conflict is only of untrusted regions."""
+    base, ours, theirs = [b"b\n", b"b\n"], [b"b\n"], [b"b\n", b"b\n", b"x\n"]
+    assert merge3._merge_lines(base, ours, theirs, LABELS, anchored=False)[1]
+    assert not merge3._merge_lines(base[::-1], ours[::-1], theirs[::-1], LABELS, anchored=False)[1]
+    assert merge3.merge_text(b"".join(base), b"".join(ours), b"".join(theirs), LABELS)[1]
+    assert merge3.untrusted_only(b"".join(base), b"".join(ours), b"".join(theirs))

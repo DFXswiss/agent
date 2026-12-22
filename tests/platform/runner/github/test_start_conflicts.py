@@ -27,7 +27,8 @@ import pytest
 
 from agent_doubles.github.repos import SeedError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import archives, merge_base, start_conflicts, tarsafe
+from agent_runner.github import archives, merge3, merge_base, start_conflicts, tarsafe
+from agent_runner.github import branches as branches_module
 from agent_runner.github import fork as fork_module
 from agent_runner.github.client import GitHubError
 from agent_runner.github.executors import EXECUTORS
@@ -49,6 +50,7 @@ MANY_FILES = merge_base.BLOB_READS_CHEAP + 1
 """More files changed on both sides than `merge_base.BLOB_READS_CHEAP`: the base's contents come from its archive."""
 RENAMES = "octo-org/renames"
 LINES = "octo-org/lines"
+PROTECT = "octo-org/protect"
 UNTRUSTED = {
     "one.py": ("a = 0\n\nb = 0\n", "a = 1\n\nb = 0\n", "a = 0\n\nb = 2\n"),
     "two.py": ("x0\n}\ny0\n}\n", "x1\n}\ny0\n}\n", "x0\n}\ny1\n}\n"),
@@ -251,12 +253,57 @@ def world() -> dict[str, Any]:
                     {"name": "overlap", "from": "main", "commits": [{"files": {"one.py": "a = 0\n\nb = 9\n"}}]},
                 ],
             },
+            {
+                "full_name": PROTECT,
+                "branches": [
+                    {
+                        "name": "main",
+                        "commits": [
+                            {
+                                "files": {
+                                    "CLAUDE.md": {"target": "a"},
+                                    ".mcp.json": {"target": "x"},
+                                    "AGENTS.md": "a\n",
+                                    ".gitconfig": "g\n",
+                                }
+                            }
+                        ],
+                    },
+                    {
+                        "name": "develop",
+                        "from": "main",
+                        "commits": [
+                            {
+                                "files": {
+                                    "CLAUDE.md": {"target": "b"},
+                                    ".mcp.json": None,
+                                    "AGENTS.md": "b\n",
+                                    ".gitconfig": "x" * (merge3.TEXT_LIMIT + 1),
+                                    "claude.local.md": "x\n",
+                                    "new.txt": "one\n",
+                                }
+                            }
+                        ],
+                    },
+                    # a link changed on both sides
+                    {"name": "p-link", "from": "main", "commits": [{"files": {"CLAUDE.md": {"target": "c"}}}]},
+                    # a regular file against a deleted link: the ancestor is no regular file
+                    {"name": "p-ancestor", "from": "main", "commits": [{"files": {".mcp.json": "{}\n"}}]},
+                    # deleted on the head, changed on the base: it may be a rename
+                    {"name": "p-deleted", "from": "main", "commits": [{"files": {"AGENTS.md": None}}]},
+                    # changed on both sides, the base's version over the text limit
+                    {"name": "p-large", "from": "main", "commits": [{"files": {".gitconfig": "h\n"}}]},
+                    # added on both sides with different lines, no ancestor: a protected one and an ordinary one
+                    {"name": "p-added", "from": "main", "commits": [{"files": {"claude.local.md": "y\n"}}]},
+                    {"name": "added-both", "from": "main", "commits": [{"files": {"new.txt": "two\n"}}]},
+                ],
+            },
         ],
         "installations": [
             {
                 "id": 31,
                 "account": "octo-org",
-                "repositories": [REPO, SECOND, BACK, MANY, RENAMES, LINES],
+                "repositories": [REPO, SECOND, BACK, MANY, RENAMES, LINES, PROTECT],
                 "users": ["octo-user"],
             },
             {"id": 32, "account": "octo-user", "repositories": [FORK], "users": ["octo-user"]},
@@ -276,6 +323,7 @@ SCRATCH: list[Path] = [Path()]
 
 
 ORDER = {"working_branches": ["develop", ":default"]}
+ORDER_NAMES = ("develop", ":default")
 """The hub's order `conflict_free_start` of the device state, as `agent_hub.sessions.conflict_start.order` names it."""
 
 
@@ -665,11 +713,12 @@ def test_a_working_branch_that_cannot_be_read_is_an_invalid_answer() -> None:
         },
     ):
         with pytest.raises(GitHubError) as caught:
-            asyncio.run(start_conflicts.working_branch(Answers(answers), repo))  # type: ignore[arg-type]
+            asyncio.run(start_conflicts.working_branch(Answers(answers), repo, ORDER_NAMES))  # type: ignore[arg-type]
         assert caught.value.kind == "invalid_response"
     found = {develop: missing, f"/repos/{repo}": {"default_branch": "trunk"}}
     found[f"/repos/{repo}/git/ref/heads/trunk"] = {"object": {"sha": "c" * 40}}
-    assert asyncio.run(start_conflicts.working_branch(Answers(found), repo)) == ("trunk", "c" * 40)  # type: ignore[arg-type]
+    named = asyncio.run(start_conflicts.working_branch(Answers(found), repo, ORDER_NAMES))  # type: ignore[arg-type]
+    assert named == ("trunk", "c" * 40)
 
 
 def test_the_working_branch_is_the_first_of_the_hub_s_order_that_exists() -> None:
@@ -683,11 +732,10 @@ def test_the_working_branch_is_the_first_of_the_hub_s_order_that_exists() -> Non
         f"/repos/{repo}/git/ref/heads/trunk": {"object": {"sha": "d" * 40}},
         f"/repos/{repo}/git/ref/heads/develop": {"object": {"sha": "e" * 40}},
     }
-    start_conflicts.take({start_conflicts.FIELD: {"working_branches": ["main-line", "trunk", "develop"]}})
-    assert asyncio.run(start_conflicts.working_branch(Answers(answers), repo)) == ("trunk", "d" * 40)  # type: ignore[arg-type]
-    start_conflicts.take({start_conflicts.FIELD: {"working_branches": ["main-line"]}})
+    names = ("main-line", "trunk", "develop")
+    assert asyncio.run(start_conflicts.working_branch(Answers(answers), repo, names)) == ("trunk", "d" * 40)  # type: ignore[arg-type]
     with pytest.raises(OperationFailed) as caught:
-        asyncio.run(start_conflicts.working_branch(Answers(answers), repo))  # type: ignore[arg-type]
+        asyncio.run(start_conflicts.working_branch(Answers(answers), repo, ("main-line",)))  # type: ignore[arg-type]
     assert caught.value.code == "not_found"
     assert "None of the working branches the platform names (main-line) exists in o/r" in str(caught.value.message)
 
@@ -1003,5 +1051,68 @@ def test_a_line_conflict_next_to_a_binary_one_is_refused(store_dsn: str, double:
         assert refused.code == "head_conflicts_with_base"
         assert str(refused.message).endswith("Conflicting files (2): app.txt, data.bin (binary).")
         assert posted(double) == []
+
+    run(store_dsn, double, body)
+
+
+@pytest.mark.parametrize(
+    ("head", "code", "named"),
+    [
+        ("p-link", "head_conflicts_with_base", "Conflicting files (1): CLAUDE.md."),
+        ("p-ancestor", "head_conflicts_with_base", "Conflicting files (1): .mcp.json."),
+        ("p-deleted", "mergeability_unknown", "Files it cannot judge (1): AGENTS.md."),
+        ("p-large", "mergeability_unknown", "Files it cannot judge (1): .gitconfig."),
+        ("p-added", "head_conflicts_with_base", "Conflicting files (1): claude.local.md."),
+        ("added-both", "head_conflicts_with_base", "Conflicting files (1): new.txt."),
+    ],
+)
+def test_every_shape_of_a_protected_conflict_is_judged_by_its_sides(
+    store_dsn: str, double: GitHub, head: str, code: str, named: str
+) -> None:
+    """ADR-2039 section 2 (`_reclassified`): a link changed on both sides and a regular file against a deleted link (an
+    ancestor that is no regular file) stay `protected` and refuse; a protected name deleted on the head and changed on
+    the base is `modify_delete`, one whose base version is over `merge3.TEXT_LIMIT` is `binary` - both unknown, not
+    retryable. Added on both sides with different lines (no ancestor), a protected and an ordinary file refuse."""
+
+    async def body(env: Env) -> None:
+        failed = await fails(env, "github.create_pull_request", {**pull(head), "repo": PROTECT})
+        assert (failed.code, failed.retryable) == (code, False)
+        assert str(failed.message).endswith(named)
+        assert posted(double) == []
+
+    run(store_dsn, double, body)
+
+
+def test_a_pull_request_into_a_missing_base_is_not_found(store_dsn: str, double: GitHub) -> None:
+    """A base that does not exist is `not_found` with GitHub's own words for the `POST`, before any merge and without
+    the `POST`."""
+
+    async def body(env: Env) -> None:
+        missing = await fails(env, "github.create_pull_request", pull("clean-feature", base="no-such-base"))
+        assert (missing.code, missing.message) == ("not_found", "The head or base branch does not exist.")
+        assert posted(double) == []
+
+    run(store_dsn, double, body)
+
+
+def test_the_order_is_read_once_per_create_branch(
+    store_dsn: str, double: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A device state without the order that arrives while `github.create_branch` runs changes nothing for this
+    attempt: it checks against the working branches it read at its start and names them, never an empty list."""
+    resolved = branches_module.resolve
+
+    async def resolve_then_forget(*args: Any) -> str:
+        found = await resolved(*args)
+        start_conflicts.forget()  # the next device state names no order
+        return found
+
+    monkeypatch.setattr(branches_module, "resolve", resolve_then_forget)
+
+    async def body(env: Env) -> None:
+        refused = await fails(env, "github.create_branch", {"repo": REPO, "branch": "w", "from": "pulls-every-open-pr"})
+        assert refused.code == "head_conflicts_with_base"
+        assert "current head of develop" in str(refused.message)
+        assert "refs/heads/w" not in refs(double)
 
     run(store_dsn, double, body)

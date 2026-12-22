@@ -187,6 +187,12 @@ def forget() -> None:
     _HELD[0] = None
 
 
+def order() -> tuple[str, ...] | None:
+    """The working branches of the newest device state's order, read once by an operation (`ordered`); None for no
+    order."""
+    return _HELD[0]
+
+
 def ordered() -> bool:
     """Whether the newest device state orders the check (module docstring)."""
     return _HELD[0] is not None
@@ -313,11 +319,10 @@ async def _default(client: GitHubClient, repo: str) -> tuple[str, str]:
     return str(default), head
 
 
-async def working_branch(client: GitHubClient, repo: str) -> tuple[str, str]:
-    """`(name, head commit)` of the repository's working branch: the first of the hub's `working_branches` that exists,
-    in the hub's order (`DEFAULT_BRANCH` the default branch); the device adds no name and no order of its own.
-    `not_found` when none of them exists."""
-    names = _HELD[0] or ()
+async def working_branch(client: GitHubClient, repo: str, names: tuple[str, ...]) -> tuple[str, str]:
+    """`(name, head commit)` of the repository's working branch: the first of the hub's `working_branches` `names` (the
+    order the operation read once, `order`) that exists, in the hub's order (`DEFAULT_BRANCH` the default branch); the
+    device adds no name and no order of its own. `not_found` when none of them exists."""
     for name in names:
         if name == DEFAULT_BRANCH:
             return await _default(client, repo)
@@ -332,9 +337,10 @@ async def _common(client: GitHubClient, start: Start) -> str | None:
 
     Both sides are percent-encoded in the path, as `tip` encodes a branch: a fork head's label `<owner>:<branch>` may
     hold `#` or `%` (`rules.branch_valid` allows them), and unencoded the client would cut the path at `#` or decode
-    `%`, so GitHub would compare something else. GitHub answers a compare of refs it cannot relate with `404`; that
-    counts as no common history only because both sides were read as existing just before (the base tip and the head
-    commit by `tip` or `resolve`, the working branch by `working_branch`), so a `404` here never means a missing ref."""
+    `%`, so GitHub would compare something else. GitHub answers a compare of refs it cannot relate with `404`, which
+    counts as no common history. The base tip was always read just before (`tip`, `working_branch`), and so was the
+    head - except a full SHA given as `from` of `github.create_branch`, which `resolve` takes as it is: there a `404`
+    means GitHub knows no such commit, and GitHub refuses the ref with it as well, so nothing is created either way."""
     basehead = f"{quote(start.base_sha, safe='')}...{quote(start.head_label, safe=':/')}"
     try:
         answer = await client.request("GET", f"/repos/{start.repo}/compare/{basehead}")

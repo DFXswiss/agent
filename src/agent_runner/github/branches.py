@@ -60,13 +60,13 @@ async def _head(client: GitHubClient, repo: str, branch: str) -> str | None:
         return None
 
 
-async def _clean_start(ctx: OperationContext, client: GitHubClient, sha: str) -> None:
-    """The starting point `from` (the commit `sha`) merges into the head of the working branch without conflicts
-    (`start_conflicts`, ADR-2039); `head_conflicts_with_base` otherwise. A starting point that is that head passes
-    without a further read."""
+async def _clean_start(ctx: OperationContext, client: GitHubClient, sha: str, names: tuple[str, ...]) -> None:
+    """The starting point `from` (the commit `sha`) merges into the head of the working branch - the first of the
+    order's `names` that exists - without conflicts (`start_conflicts`, ADR-2039); `head_conflicts_with_base`
+    otherwise. A starting point that is that head passes without a further read."""
     repo, branch, source = str(ctx.params["repo"]), str(ctx.params["branch"]), str(ctx.params["from"])
     async with start_conflicts.reading(source, "the working branch"):  # unanswered: `mergeability_unknown`
-        working, head = await start_conflicts.working_branch(client, repo)
+        working, head = await start_conflicts.working_branch(client, repo, names)
     if sha == head:
         return
     start = start_conflicts.Start(repo, working, head, sha, source, repo, sha, for_branch=True)
@@ -109,13 +109,14 @@ async def _made(client: GitHubClient, repo: str, branch: str, sha: str, routed: 
 
 async def create_branch(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     repo, branch, source = str(ctx.params["repo"]), str(ctx.params["branch"]), str(ctx.params["from"])
+    names = start_conflicts.order()  # read once: a device state that arrives meanwhile changes nothing for this attempt
     sha = await resolve(client, repo, source)
-    if start_conflicts.ordered():  # the hub's switch `conflict_free_start` (ADR-2039)
+    if names is not None:  # the hub's switch `conflict_free_start` (ADR-2039)
         if ctx.attempt > 1:  # a lost answer: attempt 1 created it, and no check may say nothing was created
             made = await _made(client, repo, branch, sha, ctx.data.get("fork"))
             if made is not None:
                 return made
-        await _clean_start(ctx, client, sha)
+        await _clean_start(ctx, client, sha, names)
     target, done = repo, {"branch": branch, "sha": sha}
     routed = ctx.data.get("fork")
     if isinstance(routed, dict):
