@@ -235,15 +235,16 @@ write. A Ready of another head counts once claimed; a retry of the readied head 
 `readying.failed`, or H3e and auto-merge on the same head) is returned only once it ended `done` (Review 1 of 463c859
 and c8ead03): while it is only claimed it readies the same head and the race's newer head stays unreviewed, but a
 retry that wrote is a legitimate Ready of the reviewed head, and the App's event and the draft change of a later push
-read together with it are that retry's, not the readied Ready's. Such a retry counts only when no clear compensation
-of it is recorded (`RECORDED_KEYS`, `_other_ready`, Review 1 of 5b8c774): the job records one in the outcome's
-transaction exactly when GitHub answered it with another head, so that retry raced as well and is no legitimate
-Ready of the reviewed head. Bounded by `store.LIVE_WINDOW` before the claim (an intent is claimed at most that long
-after its record); `core_pull_intent_pull` with repository and number, `recorded_at` checked in the index, then the
-run's key."""
+read together with it are that retry's, not the readied Ready's. Such a retry counts only when no compensation of it
+is recorded under either key (`RECORDED_KEYS`, `_other_ready`, Review 1 of 5b8c774 and of fe143f6): the job records
+one in the outcome's transaction whenever GitHub's answer did not name exactly the retry's own head - the clear one
+for an answer with another head, the unclear one for an answer without a head -, so a retry with either is not known
+to have written the reviewed head and is no proven legitimate Ready of it; one without either was answered with its
+own head. Bounded by `store.LIVE_WINDOW` before the claim (an intent is claimed at most that long after its record);
+`core_pull_intent_pull` with repository and number, `recorded_at` checked in the index, then the run's key."""
 RECORDED_KEYS = "SELECT key FROM hub.core_pull_intent WHERE org_id = %s AND key = ANY(%s)"
-"""Which of the given intent keys are recorded (`core_pull_intent_key`): the clear compensations of the done retries
-of the readied head `OTHER_READY` returned."""
+"""Which of the given intent keys are recorded (`core_pull_intent_key`): the compensations, clear and unclear, of the
+done retries of the readied head `OTHER_READY` returned."""
 WRITTEN_BACK = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id"
     " AND r.key = i.key AND r.outcome = 'done' AND r.ran_at >= %s"
@@ -258,16 +259,24 @@ Ready's write made ready is a draft again - two Readies of one head that both ra
 
 def _other_ready(connection: Any, row: Sequence[Any], full_name: str, after: datetime, since: datetime) -> bool:
     """Another hub Ready counts against the evidence of the readied one (`OTHER_READY`): one of another head, or a done
-    retry of the readied head without a clear compensation (`RECORDED_KEYS`, Review 1 of 5b8c774)."""
+    retry of the readied head without a compensation under either key (`RECORDED_KEYS`, Review 1 of 5b8c774 and of
+    fe143f6)."""
     readied_key, readied_head = _readied_head(row, "readied_key"), _readied_head(row)
     found = connection.execute(OTHER_READY, (after, row[1], int(row[2]), since, readied_key, readied_head)).fetchall()
     if any(str(head) != readied_head for _, head in found):
         return True
     if not found:
         return False
-    wanted = {compensation(full_name, int(row[2]), readied_head, str(key))[0]: str(key) for key, _ in found}
+    # both keys of each retry: the clear one (GitHub answered another head) and the unclear one (an answer without a
+    # head, or an outcome that does not say whether it wrote; Review 1 of fe143f6)
+    wanted = {
+        compensation(full_name, int(row[2]), readied_head, str(key), unclear=unsure)[0]: str(key)
+        for key, _ in found
+        for unsure in (False, True)
+    }
     recorded = {str(key) for (key,) in connection.execute(RECORDED_KEYS, (row[0], list(wanted))).fetchall()}
-    return any(key not in recorded for key in wanted)
+    compensated = {wanted[key] for key in recorded}
+    return any(str(key) not in compensated for key, _ in found)
 
 
 def _hub_wrote(connection: Any, row: Sequence[Any], ready_hold: object, full_name: str) -> str | None:
@@ -279,13 +288,13 @@ def _hub_wrote(connection: Any, row: Sequence[Any], ready_hold: object, full_nam
     `CLOCK_SKEW_LIMIT`) and no later than `readying.CLAIM_WINDOW` after its newest run row, while no other hub Ready of
     another head of the pull request was claimed or written after that claim, from `CLOCK_SKEW_LIMIT` before it
     (`OTHER_READY`: the App's event may be that one's, Review 1 of 0ba7ad6; a retry of the readied head counts only
-    once it ended `done`, Review 1 of 463c859 and c8ead03, and only without a clear compensation of its own, Review 1
-    of 5b8c774), and no other compensation of the pull request was written back after the readied Ready's newest run
-    row (`WRITTEN_BACK`: the pull request is a draft again, so two Readies that both raced are written back once;
-    `full_name` names the pull request's repository for the compensation keys; `_superseded`). `DEFERRED` while the
-    fact does not read (a build before it, a timeline that did not read: the intent waits, at most
-    `store.LIVE_WINDOW`); `stale` when a person, another bot or app, or an event outside that window took it out of
-    draft - the hub's Ready never wrote, so it never undoes that Ready; None with the evidence."""
+    once it ended `done`, Review 1 of 463c859 and c8ead03, and only without a compensation of its own under either
+    key, Review 1 of 5b8c774 and of fe143f6), and no other compensation of the pull request was written back after
+    the readied Ready's newest run row (`WRITTEN_BACK`: the pull request is a draft again, so two Readies that both
+    raced are written back once; `full_name` names the pull request's repository for the compensation keys;
+    `_superseded`). `DEFERRED` while the fact does not read (a build before it, a timeline that did not read: the
+    intent waits, at most `store.LIVE_WINDOW`); `stale` when a person, another bot or app, or an event outside that
+    window took it out of draft - the hub's Ready never wrote, so it never undoes that Ready; None with the evidence."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` imports this package
 
     ready = ready_hold.get("ready", "missing") if isinstance(ready_hold, Mapping) else "missing"

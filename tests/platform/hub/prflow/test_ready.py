@@ -529,17 +529,18 @@ def _told(connection: Any, repo: UUID, state: Any, now: datetime) -> tuple[Any, 
     return decision.state, decision.events
 
 
-@pytest.mark.parametrize("gap", [0, 10])
+@pytest.mark.parametrize(("gap", "second"), [(0, NEXT), (10, NEXT), (10, None)])
 def test_two_readies_of_the_head_that_both_race_are_written_back_once(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, gap: int
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, gap: int, second: str | None
 ) -> None:
-    """Review 1 of 5b8c774: two hub Readies of `HEAD` (auto-merge's and a session's), in the same pass or `gap` seconds
-    apart, are both answered `NEXT` by the race, so the job records a clear compensation of each (C1, C2). Each other
-    Ready of the same head that ended `done` has its own clear compensation - it raced as well -, so it is no legitimate
-    Ready against the other one's evidence (`OTHER_READY` with `RECORDED_KEYS`); the first compensation writes `NEXT`
-    back to draft, and the second, finding the pull request written back after its own Ready's write
-    (`WRITTEN_BACK`), ends `stale`: exactly one `draft_hold` is written, the fallback answers `reverted`, and auto-merge
-    tells `ready_reverted` once."""
+    """Review 1 of 5b8c774 and of fe143f6: two hub Readies of `HEAD` (auto-merge's and a session's), in the same pass or
+    `gap` seconds apart; R1 is answered `NEXT` by the race (its clear compensation C1), R2 is answered `NEXT` as well
+    (clear C2) or without a head (`second` None: its unclear compensation C2). A Ready of the same head that ended
+    `done` with a compensation under either key is not known to have written the reviewed head, so it is no
+    legitimate Ready against the other one's evidence (`OTHER_READY` with `RECORDED_KEYS`); the first compensation
+    writes `NEXT` back to draft, and the second ends `stale` (`WRITTEN_BACK`, or R1's App event before R2's own write):
+    exactly one `draft_hold` is written, the fallback answers `reverted`, and auto-merge tells `ready_reverted`
+    once."""
     from agent_hub.automerge import store as automerge_store  # noqa: PLC0415
 
     repo = _seed(owner)
@@ -553,8 +554,10 @@ def test_two_readies_of_the_head_that_both_race_are_written_back_once(
     second_end = start + timedelta(seconds=gap + 2)
     # with a gap, C1 waits in the second pass: the reader still shows the readied head
     expected = {"done": 1, "deferred": 1} if gap else {"done": 2}
-    assert ready.run_pass(hub_pool, start + timedelta(seconds=gap), racing, lambda: second_end) == expected
-    c1, c2 = (ready.compensation(REPO, 7, HEAD, key)[0] for key in (r1, r2))
+    answering = racing if gap == 0 else writers(Lifecycle(answered=second))[0]
+    assert ready.run_pass(hub_pool, start + timedelta(seconds=gap), answering, lambda: second_end) == expected
+    c1 = ready.compensation(REPO, 7, HEAD, r1)[0]
+    c2 = ready.compensation(REPO, 7, HEAD, r2, unclear=second is None)[0]
     keys = owner.execute("SELECT key FROM hub.core_pull_intent WHERE kind = 'draft_hold'").fetchall()
     assert sorted(row[0] for row in keys) == sorted([c1, c2])
     read = second_end + timedelta(seconds=3)

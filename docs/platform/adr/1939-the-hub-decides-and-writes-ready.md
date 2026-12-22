@@ -7,8 +7,9 @@ Moves the Ready rule of [ADR-1298](1298-no-ready-before-review-1-and-review-2.md
 - Deviates from DESIGN.md: no
 - Summary: When a pull request may leave draft is decided by the hub from its own facts, and the hub's own writer marks it ready; a runner only names the target in plaintext and writes no Ready.
   The check is gated on the runner feature `ready.hub`, so the hub and the runners may be released in any order: an older runner, which still decides Ready with its own rule, registers as before and is never refused; the hub's minimum runner version does not change (`MINIMUM` 6).
-  The runner's own version rises from 7 to 8 (`RUNNER_VERSION`, `runner_version.RAISES[8]`, ADR-1932 section 1: it
-  carries out something an older runner does not).
+  The runner's own version rises to 10 (`RUNNER_VERSION`, `runner_version.RAISES[10]`, ADR-1932 section 1: it
+  carries out something an older runner does not); develop took 8 (ADR-1417), and 9 stays reserved for #1970
+  (`runner_version.RESERVED`, the orchestrator's order of the open raises #1970, #1939, #1966).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -188,10 +189,11 @@ unreviewed and is written back.
 A retry of the readied head that ended `done` is such a Ready (Review 1 of c8ead03): it is a legitimate Ready of the
 reviewed head, and the App's event and a draft change of a later push read together with it are its own, so the
 compensation is `stale` and the session's later push is never set back to draft.
-That holds only for a retry without a clear compensation of its own (Review 1 of 5b8c774; `prflow.ready.RECORDED_KEYS`
-probes the clear compensation keys of the candidates `OTHER_READY` returns on `core_pull_intent_key`): the job records
-one in the outcome's transaction exactly when GitHub answered the retry with another head, so such a retry raced as
-well and is no legitimate Ready of the reviewed head.
+That holds only for a retry without a compensation of its own under either key (Review 1 of 5b8c774 and of fe143f6;
+`prflow.ready.RECORDED_KEYS` probes both compensation keys of each candidate `OTHER_READY` returns on
+`core_pull_intent_key`): the job records one in the outcome's transaction whenever GitHub's answer did not name exactly
+the retry's own head - the clear one for an answer with another head, the unclear one for an answer without a head -,
+so such a retry is not known to have written the reviewed head and is no proven legitimate Ready of it.
 Two Readies of one head that both raced therefore never count against each other; and once one compensation has set
 the pull request back to draft after the other Ready's write, the other compensation is `stale`
 (`prflow.ready.WRITTEN_BACK`: `convertPullRequestToDraft` acts on the pull request, not on a head), so the newer head
@@ -271,7 +273,8 @@ A runner of this change ignores an older hub's `ready` order and hands its `read
 
 The hub cannot see the parameters of an older runner's operation, so H3e is gated on the feature (`compat.FACTS`
 `GATED`, as `review_once` of ADR-1145): a registration without `ready_target` from a runner that did not announce
-`ready.hub` - versions 6 and 7 (before this change; this change is version 8) - is decided exactly as before, never refused and never `runner_outdated`; such a
+`ready.hub` - versions 6 to 9 (before this change; this change is version 10) - is decided exactly as before, never
+refused and never `runner_outdated`; such a
 runner still enforces its own old Ready rule on the device, the state before this change, which the runner release of
 this change removes.
 Only a runner that announced `ready.hub` gets H3e: its update without `ready_target` is refused fail closed with the check's own `params_invalid`.

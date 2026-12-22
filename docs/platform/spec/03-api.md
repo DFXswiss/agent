@@ -5734,7 +5734,7 @@ H3e, Ready of a pull request (WP-29b of ADR-1932, ADR-1939, `agent_hub.operation
 `ready.hub` names `ready_target` in every `github.update_pull_request` that passed, sent only to a hub with
 `limits.api` 9 (the device state's `limits.api` is 9 since this change; 8 is ADR-1905's `merge_target`):
 `{wanted:false}`, or for `draft` false on a draft `{wanted:true,repo,number,head_sha,pull:{epoch,tag},actor?:{id,login}}` (`actor`: the GitHub account the operation acts as, a fact the runner names where it knows it).
-No `ready_target` ⇒ `rejected` with `params_invalid` only from a device that announced `ready.hub`; from any other device (runner versions 6 and 7, before this change; this change is runner version 8) the registration is decided as before - the runner keeps its own Ready rule, and hub and runners are released in any order.
+No `ready_target` ⇒ `rejected` with `params_invalid` only from a device that announced `ready.hub`; from any other device (runner versions 6 to 9, before this change; this change is runner version 10) the registration is decided as before - the runner keeps its own Ready rule, and hub and runners are released in any order.
 With `wanted` true the hub decides from its own records and facts, in indexed statements of one pull request
 (ADR-1191): the plaintext repository and number name a pull request the task works on by the hub's own records
 (`hub.core_pull_task` by title or in a working role, as H3d reads it, under every key epoch: the tag decides nothing,

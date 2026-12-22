@@ -60,7 +60,6 @@ ALLOWED = {
     " answer of `review_rule`; never a merge or Ready",
     "agent_runner.github.approval_policy": "the parser of the shipped approval policy, which the hub copies"
     " (`SHIPPED`)",
-    "agent_runner.github.checks_rule": "RG-03: the light-check rule itself; its last caller is `automerge` (WP-29a)",
     "agent_runner.contexts.obligations": "RG-02 remainder: the review facts the hub asks for of a merged pull request"
     " (`read_reviews`, `agent_hub.tasks.obligations`) - a fact the hub asks for, no merge or Ready",
     "agent_runner.github.pulls": "RG-02 remainder: `review2_model` of the answer of `github.get_pull_request`, a hint"
@@ -68,18 +67,20 @@ ALLOWED = {
     "agent_runner.sessions.reconcile": "RG-02 remainder: hands the device state to `review2_decision.take`",
 }
 """The modules that may still read them, with why (module docstring)."""
-PENDING = {
-    "agent_runner.github.automerge": "#1938 (WP-29a, RG-04) removes the device's auto-merge attempt and its re-check",
-    "agent_runner.github.ready_rule": "#1939 (WP-29b, RG-01) removes the runner's Ready rule",
-}
+PENDING: dict[str, str] = {}
 """Modules an open package of WP-29 removes the reads from: allowed until then; the package that removes the last read
 removes the entry, since a stale entry fails like one of `ALLOWED`."""
 
 
 def test_every_runner_version_names_its_reason_and_kind() -> None:
     """Every runner version above 1 up to the one this release ships has an entry, with a decision record, a kind of
-    `KINDS` and a sentence: no version rises without saying why, and whether it is VM operation."""
-    assert set(runner_version.RAISES) == set(range(2, runner_ws.RUNNER_VERSION + 1))
+    `KINDS` and a sentence: no version rises without saying why, and whether it is VM operation. A version an open
+    pull request holds (`RESERVED`, the orchestrator's order of the open raises) has no entry until that one merges, and
+    never one beside its reservation."""
+    assert set(runner_version.RAISES) | set(runner_version.RESERVED) == set(range(2, runner_ws.RUNNER_VERSION + 1))
+    assert not set(runner_version.RAISES) & set(runner_version.RESERVED)
+    assert runner_version.MINIMUM not in runner_version.RESERVED
+    assert all(holder.strip() for holder in runner_version.RESERVED.values())
     for version, found in runner_version.RAISES.items():
         assert found.kind in KINDS, version
         assert found.adr.startswith("ADR-"), version
@@ -197,10 +198,19 @@ def test_no_runner_module_decides_reviews_light_checks_or_a_review2_model() -> N
     rule or the Review 2 decision, or reads a Review 2 model key (module docstring): which reviews and light checks a
     merge or Ready needs, and with which model, is the hub's decision alone, so no business rule needs a runner
     release (ADR-1932). The approval gate's review judgement (`agent_runner.github.approval_gate` through
-    `agent_cli.a38_review`, inventory item EB-01) is a separate item and not in this scan's scope."""
-    found = {name: why for name, package, tree in _modules() if (why := reads(name, tree, package))}
+    `agent_cli.a38_review`, inventory item EB-01) is a separate item and not in this scan's scope. A module of `GATES`
+    counts only while another scanned module uses it (`reading`, as for the shrinking lists): one without any caller
+    decides nothing on the runner (`checks_rule` since WP-29a and WP-29b removed its last callers; it stays the device
+    original of the hub's parity tests)."""
+    modules = list(_modules())
+    found = {name: why for name, package, tree in modules if (why := reads(name, tree, package))}
     assert found, "the scan finds nothing at all: check SRC"
-    outside = {name: why for name, why in found.items() if name not in ALLOWED and name not in PENDING}
+    readers = reading(modules)
+    outside = {
+        name: why
+        for name, why in found.items()
+        if name not in ALLOWED and name not in PENDING and (not _gate(name) or name in readers)
+    }
     assert not outside, outside
 
 
