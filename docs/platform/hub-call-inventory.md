@@ -2365,8 +2365,9 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 
 ### P11
 
-- Call: `POST /v1/device/loki/query`, an open call of ADR-1191 section 5 (a call to the log store inside the request); #2049 replaces the check of the task's sessions with one statement that also tells an access not reported yet from one really outside (`agent_hub.loki.service.OUTSIDE_KIND`), both at the admission and before a result is relayed.
+- Call: `POST /v1/device/loki/query`, an open call of ADR-1191 section 5 (a call to the log store inside the request); #2049 replaces the admission's check of the task's sessions with one statement that also tells an access not reported yet from one really outside (`agent_hub.loki.service.OUTSIDE_KIND`).
 - Its first `EXISTS` is the old check and stops at the first row; its second, which looks for a session really outside, runs only when the first found one.
+- The check before a result is relayed runs that first part alone (`_OUTSIDE_ROW` with `LIMIT 1`), the same scan as the old check, so the withholding path does the base's work.
 - On a refusal for an access not reported yet the admission also reaches its keyed lookup of the attempt in `hub.log_query`, which the admitted path always ran.
 - Volume: 200,030 rows of `hub.session` (40,030 not ended) over 20,001 tasks, the queried task with 30 sessions that have not ended; analyzed before the first timed request.
 - Measured: 2026-12-22 by #2049 at the hub with `HubTime` of `tests/platform/hub/scheduler/test_runner_version_timing.py` (from the request handed to the application to the last byte of its answer), 200 requests per path after 20 warm ones, on one 1-core work VM with PostgreSQL 16.

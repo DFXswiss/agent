@@ -167,7 +167,8 @@ OUTSIDE_KIND = (
     f"SELECT CASE WHEN EXISTS ({_OUTSIDE_ROW}) THEN EXISTS ({_OUTSIDE_ROW} AND ((s.state <> %(resuming)s"
     f" AND s.model_access IS NOT NULL) OR {CLAIM_OPEN} OR {OTHER_PROGRAM})) END"
 )
-"""The one check of the task's sessions (step 4 of the module docstring, also `outside_anthropic`): whether a session
+"""The one check of the task's sessions (step 4 of the module docstring; `outside_anthropic` runs its first part,
+`_OUTSIDE_ROW`, alone): whether a session
 that has not ended is outside - resuming, on no known access, on another access, with an open claim or of another
 program - and, only then, whether one is outside in a way a later report cannot lift: a known access outside, an open
 claim or another program. Each `EXISTS` stops at its first row, and the second runs only when the first found one.
@@ -215,8 +216,10 @@ def released(connection: Connection, wg_id: UUID) -> bool:
 
 def outside_anthropic(connection: Connection, task_id: UUID) -> bool:
     """A session of the task that has not ended runs outside Anthropic, on no known access, is resuming or holds an
-    open claim of a start outside (`CLAIM_OPEN`): the same check as the admission's (`outside_kind`)."""
-    return outside_kind(connection, task_id) is not None
+    open claim of a start outside (`CLAIM_OPEN`): the first part of the admission's check (`OUTSIDE_KIND`), the shared
+    `_OUTSIDE_ROW`, alone; it stops at its first row, and the check before a result is relayed needs no more."""
+    values = {"task": task_id, "ended": list(ENDED), "resuming": RESUMING, "anthropic": list(ANTHROPIC)}
+    return connection.execute(f"{_OUTSIDE_ROW} LIMIT 1", values).fetchone() is not None
 
 
 def outside_kind(connection: Connection, task_id: UUID) -> bool | None:
