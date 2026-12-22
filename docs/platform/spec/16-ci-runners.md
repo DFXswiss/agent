@@ -2178,9 +2178,14 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A
    change of the file in a pull request takes effect after its merge.
    The file is read again on every poll for each followed head (conditional requests; an unchanged file answers
-   `304`), except that a base without the file (`404`, which GitHub counts and the client keeps no answer of) is read
-   once per poll and the miss holds for the rest of that poll (`Controller.missing_definitions`), so a file added to
-   that base during a poll is seen by the next poll; when the base changed it, the head's unfinished checks end (`superseded`,
+   `304`).
+   After a `404` of a base (which GitHub counts and the client keeps no answer of), the rest of the poll gives that
+   miss without a read to the pull requests of that base the controller holds no evidence of a definition for
+   (`Controller.missing_definitions`, `Controller._undefined`); a followed head with a definition, a head with ended
+   runs of an earlier start and a head with an orphan in the ledger read for themselves.
+   So a head accepted later in the same poll - also one that `404` just superseded - is followed without checks until
+   the next poll, which reads the base again.
+   When the base changed the file, the head's unfinished checks end (`superseded`,
    status `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again with the new
    definition.
    Statuses an earlier definition left on the head stay until its next head; the merge gate does not

@@ -102,12 +102,15 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
    JSON pointer of the problem. The file is read again on every poll for each head the controller follows
-   (conditional requests); a base without it (`404`) is read once per poll and the miss holds for the rest of that
-   poll (`missing_definitions`), so a file added to it during a poll is seen by the next poll. When the base
-   changed it, the head's unfinished checks end (`superseded`, their statuses `error` "superseded by a changed
-   .agent/ci.json on the base") and the head is checked again as a new one. The key of each check carries a digest
-   of the definition (`Head.version`), so the runner never joins a check of an earlier definition. Statuses an
-   earlier definition left on the head stay until its next head; the merge gate does not count them.
+   (conditional requests). After a `404` of a base, the rest of the poll gives that miss without a read to the pull
+   requests of the base the controller holds no evidence of a definition for (`missing_definitions`, `_undefined`);
+   a followed head with a definition, a head with ended runs of an earlier start or an orphan in the ledger reads for
+   itself. So a head accepted later in the same poll - also one that `404` just superseded - is followed without
+   checks until the next poll, which reads the base again. When the base changed it, the head's unfinished checks
+   end (`superseded`, their statuses `error` "superseded by a changed .agent/ci.json on the base") and the head is
+   checked again as a new one. The key of each check carries a digest of the definition (`Head.version`), so the
+   runner never joins a check of an earlier definition. Statuses an earlier definition left on the head stay until
+   its next head; the merge gate does not count them.
 4. **Archive**: the head's tarball into the spool (`<spool>/<random>.tar.gz`, `AppGitHub.archive`), deleted when every
    check of the head has ended. Each check gets the status `pending` ("queued") and the head is audited `accepted`.
 5. **Migration numbers** (HOT-54, `migrations.MigrationGate`): every open pull request of a base that declares
@@ -1134,10 +1137,12 @@ class Controller:
     """Repository key -> when `_light_of` read its trusted `lifecycle.light_workflows` (its clock) and the answer;
     read again after `poll_seconds`."""
     missing_definitions: set[tuple[str, str]] = field(default_factory=set)
-    """`(repository key, base)` whose `.agent/ci.json` this poll found missing (`404`): the rest of the poll reads it
-    no more (`_definition`); emptied when a poll begins. A `404` is counted by GitHub and never kept by the client, so
-    each further read of a missing file was a counted request; a found file is read for every pull request as before
-    (an unchanged one answers `304`, not counted). A failed read is not kept."""
+    """`(repository key, base)` whose `.agent/ci.json` this poll found missing (`404`): for the rest of the poll a pull
+    request of that base the controller holds no evidence of a definition for (`_undefined`) takes this miss instead
+    of its own read (`_definition`); emptied when a poll begins. A `404` is counted by GitHub and never kept by the
+    client. A followed head with a definition, a head with ended runs of an earlier start or an orphan in the ledger,
+    and every found file are read as before (an unchanged file answers `304`, not counted). A failed read is not
+    kept."""
     ledger_loaded: bool = False
     ledger_text: str | None = None
     """The ledger as last written (`_save_ledger` writes only a change)."""
@@ -1663,7 +1668,7 @@ class Controller:
         definition could not be read (asked again on the next poll)."""
         if not self._waits(repository, pull.number, pull.head_sha):
             return None
-        read, raw = await self._definition(repository, pull.base_ref)
+        read, raw = await self._definition(repository, pull.base_ref, kept=False)  # its ended runs need a read
         if not read:
             return None
         version = version_of(raw)
@@ -2087,13 +2092,13 @@ class Controller:
         self._drop_archive(head)
         self.log(f"ci.head_ended number={head.number} reason={reason}")
 
-    async def _definition(self, repository: Repository, ref: str) -> tuple[bool, bytes | None]:
-        """`(read, file)`: `.agent/ci.json` on `ref`, read at GitHub for every pull request; a base this poll found
-        without the file (`missing_definitions`) is `(True, None)` for the rest of the poll without a read, so a file
-        added to it during the poll is seen by the next poll. A failed read is `(False, None)`, counted and asked
-        again."""
+    async def _definition(self, repository: Repository, ref: str, *, kept: bool = True) -> tuple[bool, bytes | None]:
+        """`(read, file)`: `.agent/ci.json` on `ref`, read at GitHub. With `kept` - a pull request the controller holds
+        no evidence of a definition for (`_undefined`) - a base this poll found without the file (`missing_definitions`)
+        is `(True, None)` for the rest of the poll without a read, so a file added to it during the poll is seen by the
+        next poll; every other caller reads for itself. A failed read is `(False, None)`, counted and asked again."""
         key = (repository.key, ref)
-        if key in self.missing_definitions:
+        if kept and key in self.missing_definitions:
             return True, None
         try:
             found = await self.github.definition(repository, ref)
@@ -2104,6 +2109,20 @@ class Controller:
         if found is None:
             self.missing_definitions.add(key)
         return True, found
+
+    def _undefined(self, repository: Repository, pull: Pull) -> bool:
+        """Whether the controller holds no evidence of a definition for the pull request's current head, so a miss of
+        its base kept in this poll may stand for its own read (`_definition` with `kept`): no followed head of it with a
+        definition, no ended run of an earlier start for the head (`ended_runs`) and no orphan of the head in the
+        ledger (`orphans`). A head with any of them reads for itself: one `404` of a base that has the file - a
+        transient answer, or a file removed and restored within the poll - must never end their checks for others."""
+        key = (repository.key, pull.number, pull.head_sha)
+        head = self.heads.get((repository.key, pull.number))
+        if head is not None and head.definition is not None:
+            return False
+        if any(ended[:3] == key for ended in self.ended_runs):
+            return False
+        return not any((orphan.repo.lower(), orphan.number, orphan.sha) == key for orphan in self.orphans)
 
     async def _pull(self, repository: Repository, pull: Pull) -> None:
         key = (repository.key, pull.number)
@@ -2172,7 +2191,7 @@ class Controller:
         head = self.heads.get(key)
         if head is None:
             return False
-        read, raw = await self._definition(repository, pull.base_ref)
+        read, raw = await self._definition(repository, pull.base_ref, kept=self._undefined(repository, pull))
         if not read or raw == head.definition:
             head.light = light_allowed(pull)
             await self._pause(head)
@@ -2227,7 +2246,7 @@ class Controller:
         self.heads[(head.repository.key, head.number)] = head
 
     async def _accept(self, repository: Repository, pull: Pull, attribution: Attribution) -> None:
-        read, raw = await self._definition(repository, pull.base_ref)
+        read, raw = await self._definition(repository, pull.base_ref, kept=self._undefined(repository, pull))
         if not read:
             return
         # a release rule's head is not held for a Review 1 comment (`attribution.release_attribution`)
