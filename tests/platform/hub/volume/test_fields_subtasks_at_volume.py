@@ -32,6 +32,9 @@ answer). Every single request and statement is judged: none may take longer than
 - `status`: the story completed and reopened (`todo`);
 - `sprint`: the story into the sprint and back, its sub-tasks following (`agent_hub.workplan.task_fields`); from
   `CAPACITY` tasks on the unit does not fit and the request is refused (`413`), which is the measured request then.
+- `topic-sprint` (only where the unit fits a sprint, at most 49 sub-tasks): the story, planned in the sprint, to topic
+  `B` - it leaves the sprint, and its sub-tasks leave it with it inside the request - and back to `A` and into the
+  sprint, its sub-tasks following into it.
 
 Besides, per count the job's steps: the story moved once, then every step of `agent_hub.workitems.follow.step` until
 the follow is done, each step's time and the statements it owned (`STEP_ROUNDS` moves).
@@ -281,7 +284,7 @@ def cells(scene: Scene, count: int) -> list[tuple[str, int, list[dict[str, Any]]
     fits = count + 1 <= CAPACITY
     moves = [{"topic_id": scene.topic_b}, {"topic_id": scene.topic_a}]
     parents = [{"parent_id": scene.epics[1]}, {"parent_id": scene.epics[0]}]
-    return [
+    found: list[tuple[str, int, list[dict[str, Any]] | None]] = [
         ("topic", 200, moves),
         ("topic-job", 200, moves),
         ("follow", 200, None),
@@ -290,6 +293,16 @@ def cells(scene: Scene, count: int) -> list[tuple[str, int, list[dict[str, Any]]
         ("status", 200, [{"status": "completed"}, {"status": "todo"}]),
         ("sprint", 200, [there, {"sprint_id": None}]) if fits else ("sprint", 413, [there]),
     ]
+    if fits:
+        # the story planned in the sprint (`SPRINT_START`, not measured) moves to another topic: it leaves the sprint,
+        # and its sub-tasks leave it with it inside the request (`agent_hub.workplan.task_fields._follow`, at most
+        # `CAPACITY` - 1 of them); then back into the topic and the sprint, its sub-tasks following into it
+        found.append(("topic-sprint", 200, [{"topic_id": scene.topic_b}, {"topic_id": scene.topic_a, **there}]))
+    return found
+
+
+SPRINT_START = "topic-sprint"
+"""The cell that starts with the story planned in the sprint and ends by taking it out again (`run_cells`)."""
 
 
 def measure(
@@ -429,6 +442,9 @@ def run_cells(
     for count in COUNTS:
         for name, status, bodies in cells(scene, count):
             with served(desk.hub, database) as origin, httpx.Client(base_url=origin, auth=auth, timeout=60) as client:
+                if name == SPRINT_START:
+                    planned = {"sprint_id": scene.sprint}
+                    assert client.put(f"/v1/tasks/{scene.stories[count]}/fields", json=planned).status_code == 200
                 beside: contextlib.AbstractContextManager[list[int]] = (
                     job_beside(database, desk.hub.clock) if name.endswith("-job") else contextlib.nullcontext([])
                 )
@@ -444,6 +460,9 @@ def run_cells(
                     )
                 if name.endswith("-job"):
                     print(f"{name} with {count} sub-tasks: the job moved {sum(moved)} sub-tasks meanwhile")
+                if name == SPRINT_START:
+                    unplanned = {"sprint_id": None}
+                    assert client.put(f"/v1/tasks/{scene.stories[count]}/fields", json=unplanned).status_code == 200
             report(cell)
             found.append(cell)
         with served(desk.hub, database) as origin, httpx.Client(base_url=origin, auth=auth, timeout=60) as client:
