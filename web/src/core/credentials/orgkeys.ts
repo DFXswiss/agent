@@ -84,7 +84,13 @@ export async function orgKeys(context: RequestsContext, org: string): Promise<Or
     if (!Number.isSafeInteger(epoch) || (epoch as number) < 1 || found.has(epoch as number)) continue;
     const record = Object.fromEntries(WRAP_KEYS.map((key) => [key, item[key]]));
     try {
-      const slot = await checkCredWrap(record, String(item.wrapped_by), [log], epoch as number, excluded(context.store, log.state));
+      const slot = await checkCredWrap(
+        record,
+        String(item.wrapped_by),
+        [log],
+        epoch as number,
+        excluded(context.store, log.state),
+      );
       found.set(slot.epoch, { epoch: slot.epoch, key: await unwrapKey(identity.kem, slot, item.wrap as string) });
     } catch {
       // a wrap that does not verify or open is ignored (another one of the epoch may)

@@ -1100,27 +1100,34 @@ def test_the_page_recognition_never_reads_the_markers_of_the_double() -> None:
 
 
 def test_consents_sent_by_the_users_agent_are_ignored() -> None:
+    """The consents of a new account count from a person only (`Incoming.person`): the owner, or for the login of an
+    organization's subscription an active admin with its own identity (ADR-1892), never an agent."""
     lines: list[str] = []
     log = SimpleNamespace(write=lines.append, flush=lambda: None)
     config = SimpleNamespace(login_automation=True)
     stored = requests.Stored("a@x.example", (BOX, "a@x.example"))
     account = {"name": "Ada", "consents": ["terms", "age"]}
 
-    def flow(user: str) -> Any:
+    def flow(user: str, owner: str = "alice") -> Any:
         return SimpleNamespace(
             id="req-1",
-            user="alice",
-            request=SimpleNamespace(user=user),
+            user=owner,
+            request=SimpleNamespace(user=user, person=user in ("alice", "admin")),
             context=SimpleNamespace(config=config, log=log),
         )
 
-    async def main() -> tuple[Any, Any]:
+    async def main() -> tuple[Any, Any, Any]:
         wanted = {"account": account}
-        return await requests._plan(flow("agent"), wanted, stored), await requests._plan(flow("alice"), wanted, stored)
+        return (
+            await requests._plan(flow("agent"), wanted, stored),
+            await requests._plan(flow("alice"), wanted, stored),
+            await requests._plan(flow("admin", owner="org"), wanted, stored),
+        )
 
-    by_agent, by_user = asyncio.run(main())
+    by_agent, by_user, by_admin = asyncio.run(main())
     assert by_agent.account == {"name": "Ada"}
     assert by_user.account == account
+    assert by_admin.account == account
     assert lines == ["runner.login consents_ignored request_id=req-1\n"]
 
 

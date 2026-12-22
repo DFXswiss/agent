@@ -175,7 +175,9 @@ function OrgSection({
       </h2>
       {state.found.rotationDue && (
         <p className="px-4 text-sm text-gray-700" data-testid="orgsubs.rotation">
-          {t('subscription-login.org.rotation-due', { command: `agent-platform subscriptions org-rotate --org ${org}` })}
+          {t('subscription-login.org.rotation-due', {
+            command: `agent-platform subscriptions org-rotate --org ${org}`,
+          })}
         </p>
       )}
       {shown.length > 0 && (

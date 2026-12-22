@@ -212,7 +212,7 @@ async def vnc_open(flow: Flow) -> None:
     if found is None:
         await _fail(flow, "upstream_error")
         return
-    if not flow.request.person:
+    if not flow.person:
         # a screen that waits for a human is taken over by the person only: the owner, or for the login of an
         # organization's subscription an active admin of it with its own identity (ADR-1892), whose `owner` names the
         # organization the login's screen is offered under

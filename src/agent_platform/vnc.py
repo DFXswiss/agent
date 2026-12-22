@@ -361,7 +361,7 @@ async def join(
 
 
 def request(
-    account: Account, device: str, keys: Keys, kind: str, target: str, org: str | None = None
+    account: Account, device: str, keys: Keys, kind: str, target: str, *, org: str | None = None
 ) -> dict[str, Any]:
     """Send `vnc.open {kind, id}` to the device (slot = the target); `org`: the login of that organization's
     subscription (ADR-1892), which the request names (`owner`, `org_id`), so the device of its key serves it."""
@@ -395,7 +395,7 @@ def take_over(
     """Ask the device for the screen, bridge it until it ends and read the device's reason (module docstring); `org`:
     the login of that organization's subscription (`request`)."""
     human_only(account)
-    prepared = request(account, device, keys, kind, target, org)
+    prepared = request(account, device, keys, kind, target, org=org)
     found = wait(account, prepared, seconds, STEPS)
     if found["step"] != "vnc":
         return finish(prepared, found)

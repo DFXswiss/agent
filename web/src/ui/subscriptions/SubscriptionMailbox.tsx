@@ -85,7 +85,8 @@ export function SubscriptionMailbox({
     setFailure(null);
     setCheck(null);
     try {
-      const found = org === undefined ? await subscriptionDevices(app.tasks) : await orgLoginDevices(app.tasks, org, true);
+      const found =
+        org === undefined ? await subscriptionDevices(app.tasks) : await orgLoginDevices(app.tasks, org, true);
       // `parallel` names a preselected device that reads the subscription's own mailbox
       const device = found.parallel ? found.preselected : null;
       // without one: a missing login program is named (such a device takes no mailbox check of a subscription either)

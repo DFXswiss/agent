@@ -3,7 +3,7 @@
 | Route | Right |
 |---|---|
 | `GET /v1/vnc/{request}` (WebSocket) | `owner`: the user of an active `vnc.open` root of the user's own identity |
-| `GET /v1/device/vnc/{request}` (WebSocket) | `device_addressed`: the device of an active `vnc.open` root that serves it |
+| `GET /v1/device/vnc/{request}` (WebSocket) | `device_addressed`: the serving device of an active `vnc.open` root |
 
 The device end is admitted by the rule every device request is kept by (`agent_hub.requests.store.serves`): a device
 eligible for the user's `CK`, or for an admin's `vnc.open` of an organization's login (ADR-1892) a device that holds

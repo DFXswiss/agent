@@ -273,6 +273,11 @@ class Flow:
         return self.request.user
 
     @property
+    def person(self) -> bool:
+        """The requester is a person acting for the owner with its own identity, never an agent (`Incoming.person`)."""
+        return self.request.person
+
+    @property
     def body(self) -> dict[str, Any]:
         return self.request.body
 
@@ -615,15 +620,14 @@ class RequestService:
         if not isinstance(body, dict):
             raise Refused("request_invalid")
         org = self.org_owner(book, str(header["user"]), body) if org_request else None
+        if org is None and not owner:
+            raise Refused("device_not_assigned", log_dependent=True)
+        # the owner itself, or an admin's own identity for the organization's request - never an agent
+        # (`Incoming.person`)
+        person = principal.kind == USER if org is not None else principal.id == owner
         if org is not None:
             # the handlers see the request of the organization as its owner's: the body without the field
             owner, body = org, {key: value for key, value in body.items() if key != "owner"}
-            # an admin's own identity is a person of the organization; an admin's agent is not (`Incoming.person`)
-            person = principal.kind == USER
-        elif not owner:
-            raise Refused("device_not_assigned", log_dependent=True)
-        else:
-            person = principal.id == owner
         return Incoming(
             id=request_id,
             user=str(header["user"]),

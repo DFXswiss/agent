@@ -529,8 +529,10 @@ export async function orgLoginDevices(
   }
   const preselected = devices.some((item) => item.device === listed.preferred) ? listed.preferred : null;
   const chosen = devices.find((item) => item.device === preselected);
+  // why none: a device of the key whose login program is missing, or none of them can run the login; a device the
+  // verified log does not confirm (or none online) names no cause
   let cause: NoDeviceCause = null;
-  if (preselected === null && listed.devices.length > 0 && devices.length === 0)
+  if (preselected === null && listed.devices.length > 0 && !listed.devices.some((item) => item.can.includes(purpose)))
     cause = listed.devices.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true)
       ? 'login_cli_missing'
       : 'device_outdated';
