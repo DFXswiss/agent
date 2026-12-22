@@ -140,6 +140,7 @@ def test_the_requirement_of_a_base_agrees(
     monkeypatch.setattr(approval_policy, "load", lambda: policy)
     monkeypatch.setattr(approval_gate, "rule_of", rule_of)
     monkeypatch.setattr(acceptance, "accepted", lambda program: accepted and program == PROGRAM)
+    monkeypatch.setattr(hub_policy, "gates_take_decision", lambda: True)  # every device takes it (ADR-1932)
     # the device state as the hub builds it (`Policy.decisions`) for the base in force
     in_force = override if override is not None else central
     hub_rule: Any = SimpleNamespace(rule=SimpleNamespace(bases={} if in_force is None else {"develop": in_force}))

@@ -212,8 +212,16 @@ its content moves to a volume without one, with supported commands only (`agent_
 1. Plan (read-only): `sudo env <runner settings> agent-runner workvm unquota`.
    It prints `runner.workvm.unquota.plan action=none|blocked|ready` with the quota, what the homes hold
    (`allocated_bytes`: the blocks the VM disks really hold, as the sparse copy writes them) and the container's free
-   space; `blocked` names every reason (`busy:<accounts>`: work VMs still run; `space`: the container cannot hold the
-   copy and 1 GiB; `leftover`: a volume or the journal of an earlier run).
+   space; `blocked` names every reason (`busy:<accounts>`: slot accounts that still run a VM, Lima or any other
+   program; `open:<processes>`: processes of any account that hold a file open below the homes; `space`: the container
+   cannot hold the copy and 1 GiB; `leftover`: a volume or the journal of an earlier run).
+   macOS's per-user services, which stay in an idle slot account for days after its VM stopped (`distnoted`,
+   `cfprefsd`, `lsd`, `secd`, `mdworker_shared`), are no `busy`.
+   They are `open` only while one of them holds a file open below the homes (for example `secd` its keychain).
+   Such a file would refuse the unmount of the swap after the whole copy, so the plan blocks before the copy.
+   For `open:` with only those names, end the per-user services of the idle slots: for each slot account that runs no
+   VM, `sudo launchctl bootout user/$(id -u <slot account>)`, then plan again.
+   Spotlight and fseventsd on their own entries at the volume root (`.Spotlight-V100`, `.fseventsd`) never block.
    The copy writes only those allocated bytes, never the apparent size of a disk.
    The plan also names the entries macOS keeps itself at the volume root (`skipped`, for example `.fseventsd`).
    They are neither copied nor compared, since the new volume has its own.
@@ -224,8 +232,12 @@ its content moves to a volume without one, with supported commands only (`agent_
    A directory or entry below the homes that cannot be read stops the command with `scan` instead of being skipped.
    The source must be the one volume `AgentWorkVM`, mounted at `/var/agent-workvm` by its UUID; after a reboot
    without it the command refuses (`not_mounted`) and copies nothing.
-2. Stop the work VMs (no slot account may run a process: a running VM would change its disk during the copy; a `pgrep`
-   error counts as running).
+2. Stop the work VMs: a running VM would change its disk during the copy.
+   No slot account may run anything but its per-user services, and no process may hold a file open below the homes.
+   A `pgrep` or `lsof` that fails, also one that cannot start or runs out of time, stops the command with the error
+   `pgrep` or `lsof`; it is never read as idle.
+   The sockets of a running VM (`ha.sock`, `ssh.sock`, `default_ep`/`fd.sock`) block the plan as `special`.
+   Lima removes them when it stops the VM; a stale one is removed by a person (step 1).
 3. `sudo env <runner settings> agent-runner workvm unquota --run`: a new volume without a quota at
    `/var/agent-workvm.open`, and the homes copied entry by entry with `copyfile(3)`.
    The new volume must hold nothing but macOS's own root directories owned by root.
@@ -241,7 +253,8 @@ its content moves to a volume without one, with supported commands only (`agent_
    An error of the file system stops the copy as `copy`.
    Then the copy is checked against a manifest of the source - every path with its kind, size, mode, owner, group,
    flags, modification time, link target, extended attributes, ACL, hard-link group and, for a file, its SHA-256
-   (`verify`) - and the slot accounts checked idle again.
+   (`verify`) - and checked again that the old volume still serves and that nothing uses the homes: no slot account
+   runs anything but its per-user services and no process holds a file open below them (`busy`).
    Each of these stops before the swap: the old volume still serves, untouched, and the copy stays as
    `AgentWorkVMOpen` for a person to look at or remove.
    Before the first device, run the probe `scripts/probes/probe_unquota_copy.py` on a Mac: it runs the same copy
@@ -261,6 +274,9 @@ its content moves to a volume without one, with supported commands only (`agent_
    volume's UUID; then start the runner.
 5. Back, while the old volume is kept, and after `restore_failed`: `agent-runner workvm unquota --rollback` (no work VM
    running).
+   It refuses with `busy` before any rename while a slot account runs anything but its per-user services, or while
+   any process holds a file open on either volume: such a file would refuse an unmount half-way.
+   For idle per-user services that hold a file, end them as in step 1 (`launchctl bootout`), then roll back again.
    It reads the journal and takes each step only where the volumes differ from the state before the swap, so it works
    from any step in between: the copy as `AgentWorkVMOpen` at `/var/agent-workvm.open`, the old volume as
    `AgentWorkVM` at `/var/agent-workvm`, the `fstab` entry naming it.
