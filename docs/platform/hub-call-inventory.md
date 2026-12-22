@@ -34,6 +34,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
 - Since #1891: `GET /v1/monitoring/overview` is the violation [V57](#v57), until then held in M17; the counts above hold it.
 - Since #1900: `GET /v1/monitoring/series` is the violation [V58](#v58), until then held in M16; the counts above hold it.
+- Since #2015: `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts` are the violation [V63](#v63), until then held as M56; the counts above still count them as held (two rows more with a violation and two fewer held than they say).
+- The entries #2025 adds or changes for the same release suites (V57, V60 to V62, V2 and V48) are kept there and not repeated here.
 - Partly measured: 25 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2), [P5](#p5) and [P9](#p9) without a request over 100 ms).
 - Not measured: 311 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - #1863 named its entries V50 to V52 until it took `develop` 9a84415c (#1844 and #1807 had taken those IDs first), then V53 to V55 until it took `develop` c4647440 (#1762 had taken V53).
@@ -81,7 +83,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1668: `POST /v1/telemetry/ui` held as M50, since #1734 the violation [V35](#v35) (counted above; #1660 had taken M49 first); #1668 recounted the rows of the route table after its merge of `develop` c67a7c3, which counts the eight routes of #1660 and the three of #1663 as well (559 rows, 93 measured, 66 held, 328 not measured): a report no longer waits for an advisory lock of its day.
 - Since #1568: the routes ADR-1528 opened to the hosted orchestrator and the four writes of the laptop bridge are partly measured as [P8](#p8), at the volume scene before and after.
 - Since #1496: `PUT /v1/device/credentials/{owner}/{kind}` holds as [M54](#m54) and the open call `POST /v1/me/credentials/rotate` also holds as [M55](#m55); `PUT /v1/me/credentials/{kind}`, which #1496 held as M53, is since #1745 the violation [V48](#v48) (a request over 100 ms on a cold cache on a work VM).
-- Since #1608: `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts` hold as [M56](#m56) (#1608 named it M53, which #1734 had taken first), and [V16](#v16) carries the figures of the list's new filters `work_state` and `done_today`.
+- Since #1608: `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts` held as M56 (#1608 named it M53, which #1734 had taken first; since #2015 the violation [V63](#v63), which keeps M56's record), and [V16](#v16) carries the figures of the list's new filters `work_state` and `done_today`.
 - Since #1632: `POST /v1/device/central-builds/reports`, until then the held entry M12, is the violation [V44](#v44) (a request over 100 ms on a disk whose flush takes 10 ms while other writers of the builds ran).
 - Since #1632: `POST /v1/platform/build-rules`, until then the held entry M24, is the violation [V45](#v45), and `POST /v1/platform/central-secrets`, until then M22, the violation [V46](#v46) (each one request over 100 ms on that disk without overlapping load, its commit's flush).
 - Since #1807: `PUT /v1/github-identities/{id}/installation` is the violation [V52](#v52), until then held in [M59](#m59), because two of its calls in production on 2026-12-19 went over 100 ms in the audit lock statement `42389f250fe9`.
@@ -93,7 +95,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - The newest entries: #1417 and #1419 [M10](#m10), M11 (now [V18](#v18)) and M12 (now [V44](#v44)), #1415 M16 (now [V58](#v58)) to M21 (now [V55](#v55)), #1437 [V34](#v34) (the violation V15 of #1415; its repair is not measured on CI).
 - Further new entries: #1397 M22 (now [V46](#v46)), [M23](#m23) and M24 (now [V45](#v45); their IDs since #1438), #1384 M30 (now V19) and [V33](#v33) (renumbered by #1446 and before by #1440), #1394 [M26](#m26), #1478 the light check of [V33](#v33).
 - Of #1415's entries M19 and M20 are since #1734 the violations [V28](#v28) and [V43](#v43).
-- Renamed since: #1536 M44 (now [V23](#v23), by #1732); #1516 M41 (now [V47](#v47), by #1697 and #1745); #1496 M53 of the credential upload (now [V48](#v48)) and #1608 M53 of the task counters (now [M56](#m56)), both by #1745.
+- Renamed since: #1536 M44 (now [V23](#v23), by #1732); #1516 M41 (now [V47](#v47), by #1697 and #1745); #1496 M53 of the credential upload (now [V48](#v48)) and #1608 M53 of the task counters (M56), both by #1745; the counters are the violation [V63](#v63) since #2015.
 
 ## Violations
 
@@ -539,14 +541,17 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Control, the same method on `GET /v1/me/github-identities` (a route #1447 does not change), three series: 0 of 3,000 over 100 ms, the first requests 62.5 to 86.2 ms, medians 7.3 to 9.2 ms; a route of 8 ms absorbs such a stall, a read of 30 ms does not always.
 - The page of 200 before #1447: median 47.6 ms, 256 of 1,000 over 50 ms; three reads of `hub.pr_link` per row of `TASK_COLUMNS` scanned the table (inside a subquery the planner estimates a task's links as the average over all tasks).
 - That was 25.2 ms of the 200-row statement; #1447 reads the links once for the page (`agent_hub.sessions.rows.pr_links_join`).
-- #1608 adds the filters `work_state` and `done_today` (the tasks closed since the start of the reader's day), measured in [M56](#m56) on head 4907dec at 40,000 and at 100,000 tasks in the workgroup, the page of 50, 1,000 warm requests and 20 on fresh connections each.
+- #1608 adds the filters `work_state` and `done_today` (the tasks closed since the start of the reader's day), measured in [V63](#v63) on head 4907dec at 40,000 and at 100,000 tasks in the workgroup, the page of 50, 1,000 warm requests and 20 on fresh connections each.
 - At 40,000 tasks with `work_state` (each of five values): medians 4.7 to 5.2 ms, slowest 5.8 to 8.5 ms, fresh at most 17.5 ms; with `done_today=UTC` median 3.9 ms, slowest 5.7 ms, fresh at most 13.5 ms.
 - At 100,000 tasks with `work_state`: medians 4.7 to 6.3 ms, slowest 6.4 to 10.0 ms, fresh at most 14.8 ms; with `done_today=UTC` median 4.6 ms, slowest 7.9 ms, fresh at most 14.4 ms; 0 of 12,240 over 100 ms at both volumes.
-- The read with `done_today` took at most 0.8 ms at 40,000 and 1.0 ms at 100,000 tasks, also in the generic plan of the prepared statement ([M56](#m56)); these figures do not change this entry's state, which rests on the children of a task.
+- The read with `done_today` took at most 0.8 ms at 40,000 and 1.0 ms at 100,000 tasks, also in the generic plan of the prepared statement ([V63](#v63)); these figures do not change this entry's state, which rests on the children of a task.
 - Requests of 101.8 to 112.3 ms measured earlier were the measurement's own: a series beside the browser's load of the big task's page, and checkpoints forced by the restore's write-ahead log during the series; the series above ran on the settled database.
 - Measured: 2026-12-16 by #1395 (WM-08), the series above, on the statement #1447 carries.
 - Not known: whether its requests over 100 ms are the code or the machine (none of its statements over 100 ms, the time grew inside and outside the database at once, a stall of the work VM beside one of them); a run on a dedicated runner decides.
 - Repair: none yet; #1447 makes the page of 200 faster (median 47.6 ms before, 26.4 to 34.0 ms after).
+- Since #2015 a row's `time.spent` reads the column `task.spent_seconds`, which the trigger `work_log_spent` keeps equal to the sum of the task's live work logs (migration `20261222131500_task_spent_seconds`), instead of one sum over `hub.work_log` per listed task.
+- A `query` over `time_spent` on this list reads the same column instead of a lookup in `work_log_live` per task of the workgroups; the counters' statement over such a tree took 101 to 118 ms before on the scene of [V63](#v63) with work logs, and its slowest tree 53 to 57 ms after.
+- These changes do not decide this entry's state, which rests on the children of a task.
 
 ### V17
 
@@ -1486,6 +1491,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured: by #1828 on its review fix after 4908065 (one statement for the readable workgroups) on 2026-12-19 in a work VM with 2 cores and PostgreSQL 16, `test_pull_overview_timing.py`; the call stays a violation as the line above says.
 - After #1828 took #1889 (its head 03dfb69, on 2026-12-21 in a work VM with 2 cores and PostgreSQL 16, three runs of 200 requests each): with `person` p95 53.7 ms, slowest 61.0 to 63.3 ms; without it slowest 5.8 to 6.5 ms; 0 over 100 ms, which the test asserts for every request and statement.
 - The slower figure is the test's setup, not the read: since #1889 the test saves the core organization's setting before the timed calls and the job `pulls.sync_overview` writes the reader's list while the first ones run; with the filter measured last the same request was p95 44.0 ms, slowest 46.4 ms, and the request measured first then rose instead.
+- The release suites of staging 5067207e (run 51039713383 of 2026-12-22, job 14 of `platform timing`) had one request with `person` of 136 ms, beside `COMMIT`s of other tests of up to 229 ms.
+- #2015 ran the scene of `test_pull_overview_timing.py` on a work VM with PostgreSQL 16 on 2026-12-22: the count's statement with `person` 33 to 41 ms (median 37 ms), `candidates` with its parameters median 6 ms; no statement over 100 ms, so the request was not reproduced and nothing changed for it.
 
 ### V48
 
@@ -1741,6 +1748,77 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - Without another holder, at the volume above: changed 8.8 / 7.6 / 3.3, the same one again 3.4 / 3.3 / 2.4; the job's statements at most 0.52 ms.
   The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
 
+### V63
+
+- Call: `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts` with a `query` tree (ADR-906 section 6, WM-10), the counters' one grouped read (`agent_hub.tasks.read._counted`); until #2015 held as M56, whose record without a tree follows below.
+- Cells over 100 ms: the release suites of staging 5067207e (run 51039713383 of 2026-12-22, job 11 of `platform timing`, `tests/platform/hub/tasks/test_query_cost.py`): the counters' statement 101 to 1,140 ms over the worst trees of the bounds.
+- Scene: `query_cost_scene.seed`, 40,001 tasks in one workgroup with their attention records, and one task with 999 links, the most a task holds.
+- Causes, found by #2015 on a work VM with 1 core and PostgreSQL 16:
+  - every clause was checked once per task, also fifty copies of one clause, and each `linkedTasks` was a sub-select of its own;
+  - a `linkedTasks` beside `situation` or `overview` sat inside the sub-select the statement runs per task, also under `not` and in a nested group;
+  - `time_spent` summed the work logs per task;
+  - a tree with sub-selects per task passed `jit_above_cost`, and compiling its expressions took longer than the statement: forty-nine handles beside `situation` 200 to 550 ms, in a nested group 1.3 to 3.8 s, the same statements without JIT 46 to 60 ms;
+  - the task of a handle was found by its number alone, a walk through the key `task_org_number` of about 200 index pages per handle.
+- Before, #2015's first head 350d8aa (duplicates checked once, lists of a group merged, the top group's plain clauses outside the sub-select), the route timed whole, slowest of 3 after one warm request:
+  - `not (linkedTasks or situation)` 173 ms, `(linkedTasks or situation) and status` 146 ms, its negation 215 ms;
+  - 49 distinct `linkedTasks` beside `situation` 323 ms (`not in` 350 ms);
+  - 48 of them in a nested group under `not` stopped at 10 s (`413 quota_exceeded`), 47 of them in a group beside `status or overview` 4,841 ms, fifty `situation empty` 90 ms.
+- Before, `develop` f216f78, the same shapes and method: `linkedTasks or situation` 168 ms, the nested and negated ones 145 to 177 ms, fifty `linkedTasks` by handle 141 ms, `linkedTasks and situation x48` 795 ms, 49 distinct `linkedTasks` beside `situation` 5,133 ms (`not in` 8,102 ms), 47 of them beside `status or overview` 2,612 ms, 48 of them in a nested group under `not` stopped at 10 s.
+- The compiler of `develop` f216f78 had six trees over 100 ms on the seeded scene and eight with work logs, the slowest `time_spent and linkedTasks x50` with 921 ms and 3,529 ms (`read.count_tasks`, measured by #2015 on its first head).
+- After, #2015 at 6ac86aa (plain clauses outside the sub-select at every level and as one group, statements of a tree without JIT, a handle by its organization), the same scene and method, 12 requests after one warm request: medians 11 to 59 ms.
+- Its slowest: `49 distinct linkedTasks or situation` 88 ms in one of 12 (median 49 ms) and 95 ms in one of 20 in a second series (median 50 ms), single outliers of the one-core VM; every other shape at most 71 ms.
+- `test_query_cost.py` at 6ac86aa: its 673 requests 11.5 s together, no statement of a request over 100 ms; the slowest requests of the counters 65 ms and 56 ms (the distinct lists beside `situation`); the list with an order or `situation` and `limit=200` took up to 196 ms as a whole request without a statement over 100 ms, which is [V16](#v16).
+- Answers: every counter of every shape is the same answer (`total` and the counts, compared by digest) on `develop` f216f78, 350d8aa and 6ac86aa, where the earlier code answered within its 10 s, and the unit tests compare the merged form with the clauses one by one on the routes.
+- Measured: 2026-12-22 by #2015 on a work VM with 1 core and PostgreSQL 16, each request whole through the hub's application on the scene of `tests/platform/hub/tasks/test_query_cost.py`, and the plans with `EXPLAIN ANALYZE`.
+- Repair: #2015; the call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+- Until #2015 this entry was M56 (held); its record, of the counters without a tree, follows.
+- Calls of #1608 (the design DFX Work): `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts`, each without a filter, with `work_state` set to each of `merge`, `waiting`, `working`, `noagent` and `done`, and with `people=1`.
+- Also `GET /v1/workgroups/{wg}/tasks` (`limit=50`) with `work_state` set to each of the five and with `done_today=UTC`; its row stays the violation [V16](#v16), which these figures do not decide.
+- Measured on the code of head 4907dec; the figures of head 673963a that this entry carried before are replaced, and the two named below are kept for the comparison.
+- The statements #1608 changes: the counters' one grouped read of the tasks and their attention records, with the new column `fresh` (`agent_hub.tasks.read._counted`).
+- The read of `people`, with the join of `hub.task_attention` and its five counts per task state (`agent_hub.tasks.people.PEOPLE_SQL`); since 4907dec it counts per subject first and looks up the agent once per subject, not once per task.
+- The list's filters `work_state` (`work_state_clause` in an `EXISTS`) and `done_today` (`DONE_SINCE_SQL`, `agent_hub.tasks.read.TicketFilter.clauses`); since 4907dec `done_today` reads the IDs of the workgroup's tasks closed since the instant first (`t.id = ANY(ARRAY(...))` over `task_attention_wg`).
+- The filter `work_state` of the counters adds no statement: `count_tasks` applies it to the grouped rows in the process.
+- Method: ADR-1191 sections 1 to 3 and 6, as [M26](#m26).
+- Measure: the hub's own recording (`agent_hub.http.timing`, a fresh recording per request), the route's request and its longest owned statement.
+- The database was quieted first as `tests/platform/hub/quiet.py` does (`VACUUM (ANALYZE)` of the seeded tables, no autovacuum worker, `CHECKPOINT`), and autovacuum stayed off during the measurement.
+- The hub froze its start objects (`freeze_start_heap`, ADR-1300) right before the timed requests; every 200 requests, outside the timed request, the test process's objects were collected and frozen.
+- Cells: 1,000 warm requests of each of the 20 cells, cell by cell, then 20 of each on fresh connections (every idle connection of the hub's pool of production's size closed and replaced, as the volume test does).
+- Every request counted, the first five of each cell included.
+- Volume: 40,000 tasks in one workgroup of the reader's organization, as M26, each with its attention record, seeded in SQL from a task the hub built.
+- Of them 70 % closed (39 of them today), 10 % to do, 5 % idle with a result, 4 % with a question, 2 % waiting for their merge, 4 % working, 3 % failed and 2 % assigned to a person; three responsible people.
+- The kinds are interleaved (the n-th seeded task has the kind of n modulo 1,000), and the 39 newest closed tasks are the ones closed today.
+- `/v1/orgs/{org}/tasks/counts`, warm: without a filter median 11.9 ms, slowest 18.4 ms; with `work_state` medians 11.9 to 12.4 ms, slowest 14.8 to 17.6 ms; with `people=1` median 18.4 ms, slowest 25.7 ms.
+- `/v1/me/tasks/counts`, warm: without a filter median 12.4 ms, slowest 18.1 ms; with `work_state` medians 11.9 to 12.5 ms, slowest 16.3 to 17.8 ms; with `people=1` median 18.4 ms, slowest 24.3 ms.
+- The list, warm: with `work_state` medians 4.7 to 5.2 ms, slowest 5.8 to 8.5 ms; with `done_today=UTC` (39 rows) median 3.9 ms, slowest 5.7 ms.
+- Fresh connections: the counters medians 15.5 to 19.2 ms, slowest 25.8 ms; with `people=1` medians 24.5 and 25.6 ms, slowest 27.9 ms; the list medians 11.7 to 13.5 ms, slowest 17.5 ms.
+- The first five requests of each cell: the counters 11.9 to 17.0 ms, with `people=1` 18.4 to 20.3 ms, the list 4.3 to 8.5 ms.
+- 0 of 20,000 warm and 0 of 400 fresh requests over 100 ms, and no statement over 100 ms.
+- The longest statement 16.6 ms (the counters' grouped read, on a fresh connection), warm 14.6 ms; of `people` 9.0 ms; the list's read at most 2.2 ms, with `done_today` 0.8 ms.
+- Second volume: 100,000 tasks in the same proportions and layout (99 closed today, the page of 50 full), the same method and cells.
+- `/v1/orgs/{org}/tasks/counts`, warm: without a filter median 20.0 ms, slowest 31.1 ms; with `work_state` medians 20.1 to 20.4 ms, slowest 25.3 to 28.0 ms; with `people=1` median 32.3 ms, slowest 41.4 ms.
+- `/v1/me/tasks/counts`, warm: without a filter median 20.4 ms, slowest 26.6 ms; with `work_state` medians 20.4 to 20.5 ms, slowest 26.7 to 27.2 ms; with `people=1` median 32.4 ms, slowest 41.6 ms.
+- The list, warm: with `work_state` medians 4.7 to 6.3 ms, slowest 6.4 to 10.0 ms; with `done_today=UTC` median 4.6 ms, slowest 7.9 ms.
+- Fresh connections: the counters medians 23.0 to 24.1 ms, slowest 29.5 ms; with `people=1` medians 35.5 and 36.7 ms, slowest 39.6 ms; the list medians 10.4 to 13.0 ms, slowest 14.8 ms.
+- The first five requests of each cell: the counters 19.8 to 25.2 ms, with `people=1` 32.5 to 34.6 ms, the list 4.7 to 10.0 ms.
+- 0 of 20,000 warm and 0 of 400 fresh requests over 100 ms, and no statement over 100 ms.
+- The longest statement 27.1 ms (the counters' grouped read, warm); of `people` 16.2 ms; the list's read at most 3.3 ms, with `done_today` 1.0 ms.
+- `done_today` and the plan of a prepared statement: from the sixth request on a connection psycopg prepares the list's read, and PostgreSQL may take its generic plan.
+- On head 673963a that generic plan walked every task of the workgroup along `task_wg` (19.6 ms at 40,000 tasks).
+- On 4907dec both plans read the IDs closed since the instant over `task_attention_wg` and then the tasks by their primary key (`EXPLAIN ANALYZE` of the prepared read with `plan_cache_mode`, median of five runs each).
+- At 40,000 tasks the generic plan took 0.22 ms and the plan for the instant 0.21 ms; at 100,000 tasks 0.31 ms and 0.29 ms.
+- The statement of `people` against the base's (`develop` 2fd7533, without the join and the five counts), at 100,000 tasks, 200 runs each in two rounds on the hub's pool: base median 14.64 and 14.75 ms, head 11.35 and 11.41 ms (on head 673963a 28.8 ms).
+- JIT: the base's estimated cost (248,296) passes `jit_above_cost` (100,000), and its plan compiles (JIT 3.4 to 3.7 ms of 17.6 to 18.0 ms in `EXPLAIN ANALYZE`); the head's estimate is 8,478 and uses no JIT (13.6 to 13.8 ms).
+- At 40,000 tasks the same probe: base median 7.88 and 7.86 ms (with JIT, estimate 100,902), head 6.28 and 6.27 ms (no JIT).
+- The order of the tasks matters for the list with `work_state=done`: a first pair of runs on the same head seeded the kinds in blocks, every open task newer than every closed one.
+- There that cell took a median of 9.5 ms (slowest 13.0 ms, its read 6.2 ms) at 40,000 tasks and 18.5 ms (slowest 23.6 ms, its read 17.6 ms) at 100,000 tasks, because the newest closed tasks lie behind every open task in the list's order.
+- The other cells' medians of those runs lay within 2 ms of the figures above, and 0 of their 40,800 requests went over 100 ms.
+- Machine baseline through the hub's pool, in the runs above: `SELECT 1` median 0.06 ms, slowest 0.51 and 0.49 ms; one task by its primary key median 0.07 ms, slowest 0.47 and 0.51 ms.
+- Read on no rows: per listed task the tables [V16](#v16) names (`pr_link`, `task_key`, `task_mode`, `monitor`, `work_log`), and `hub.agent` in `PEOPLE_SQL`; all are probes by a key.
+- Not measured: a workgroup above 100,000 tasks, and the cold page cache of the operating system.
+- Machine: a work VM with 4 cores and 8 GiB (aarch64), PostgreSQL 16.16 in Docker; the verdict holds for that machine.
+- Measured: 2026-12-18 by #1608 on head 4907dec, with a measuring test outside the repository on a scene seeded in SQL; #1608 named it M53 (#1660 had taken M49, #1668 M50, #1663 M51 and #1687 M52 first), which #1734 had given to [M53](#m53) first; the ID is M56 since #1745.
+
 ## Held
 
 A call held is a call measured per request with no request and no statement over 100 ms in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over 100 ms makes it a violation until a run of CI measures the call within the bound.
@@ -1967,55 +2045,6 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The committed default (`CI_AUDIT_ROWS`, 2,000,000 rows, 8 cores): before up to 357.8 ms (the member's organization target), after at most 4.7 ms per statement without statistics, 4.3 analyzed, and 7.1 ms per call.
 - Measured: 2026-12-18 by #1709 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `tests/platform/hub/merging/test_merge_managers_timing.py` on a work VM with 8 cores and PostgreSQL 16.
 
-### M56
-
-- Calls of #1608 (the design DFX Work): `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts`, each without a filter, with `work_state` set to each of `merge`, `waiting`, `working`, `noagent` and `done`, and with `people=1`.
-- Also `GET /v1/workgroups/{wg}/tasks` (`limit=50`) with `work_state` set to each of the five and with `done_today=UTC`; its row stays the violation [V16](#v16), which these figures do not decide.
-- Measured on the code of head 4907dec; the figures of head 673963a that this entry carried before are replaced, and the two named below are kept for the comparison.
-- The statements #1608 changes: the counters' one grouped read of the tasks and their attention records, with the new column `fresh` (`agent_hub.tasks.read._counted`).
-- The read of `people`, with the join of `hub.task_attention` and its five counts per task state (`agent_hub.tasks.people.PEOPLE_SQL`); since 4907dec it counts per subject first and looks up the agent once per subject, not once per task.
-- The list's filters `work_state` (`work_state_clause` in an `EXISTS`) and `done_today` (`DONE_SINCE_SQL`, `agent_hub.tasks.read.TicketFilter.clauses`); since 4907dec `done_today` reads the IDs of the workgroup's tasks closed since the instant first (`t.id = ANY(ARRAY(...))` over `task_attention_wg`).
-- The filter `work_state` of the counters adds no statement: `count_tasks` applies it to the grouped rows in the process.
-- Method: ADR-1191 sections 1 to 3 and 6, as [M26](#m26).
-- Measure: the hub's own recording (`agent_hub.http.timing`, a fresh recording per request), the route's request and its longest owned statement.
-- The database was quieted first as `tests/platform/hub/quiet.py` does (`VACUUM (ANALYZE)` of the seeded tables, no autovacuum worker, `CHECKPOINT`), and autovacuum stayed off during the measurement.
-- The hub froze its start objects (`freeze_start_heap`, ADR-1300) right before the timed requests; every 200 requests, outside the timed request, the test process's objects were collected and frozen.
-- Cells: 1,000 warm requests of each of the 20 cells, cell by cell, then 20 of each on fresh connections (every idle connection of the hub's pool of production's size closed and replaced, as the volume test does).
-- Every request counted, the first five of each cell included.
-- Volume: 40,000 tasks in one workgroup of the reader's organization, as M26, each with its attention record, seeded in SQL from a task the hub built.
-- Of them 70 % closed (39 of them today), 10 % to do, 5 % idle with a result, 4 % with a question, 2 % waiting for their merge, 4 % working, 3 % failed and 2 % assigned to a person; three responsible people.
-- The kinds are interleaved (the n-th seeded task has the kind of n modulo 1,000), and the 39 newest closed tasks are the ones closed today.
-- `/v1/orgs/{org}/tasks/counts`, warm: without a filter median 11.9 ms, slowest 18.4 ms; with `work_state` medians 11.9 to 12.4 ms, slowest 14.8 to 17.6 ms; with `people=1` median 18.4 ms, slowest 25.7 ms.
-- `/v1/me/tasks/counts`, warm: without a filter median 12.4 ms, slowest 18.1 ms; with `work_state` medians 11.9 to 12.5 ms, slowest 16.3 to 17.8 ms; with `people=1` median 18.4 ms, slowest 24.3 ms.
-- The list, warm: with `work_state` medians 4.7 to 5.2 ms, slowest 5.8 to 8.5 ms; with `done_today=UTC` (39 rows) median 3.9 ms, slowest 5.7 ms.
-- Fresh connections: the counters medians 15.5 to 19.2 ms, slowest 25.8 ms; with `people=1` medians 24.5 and 25.6 ms, slowest 27.9 ms; the list medians 11.7 to 13.5 ms, slowest 17.5 ms.
-- The first five requests of each cell: the counters 11.9 to 17.0 ms, with `people=1` 18.4 to 20.3 ms, the list 4.3 to 8.5 ms.
-- 0 of 20,000 warm and 0 of 400 fresh requests over 100 ms, and no statement over 100 ms.
-- The longest statement 16.6 ms (the counters' grouped read, on a fresh connection), warm 14.6 ms; of `people` 9.0 ms; the list's read at most 2.2 ms, with `done_today` 0.8 ms.
-- Second volume: 100,000 tasks in the same proportions and layout (99 closed today, the page of 50 full), the same method and cells.
-- `/v1/orgs/{org}/tasks/counts`, warm: without a filter median 20.0 ms, slowest 31.1 ms; with `work_state` medians 20.1 to 20.4 ms, slowest 25.3 to 28.0 ms; with `people=1` median 32.3 ms, slowest 41.4 ms.
-- `/v1/me/tasks/counts`, warm: without a filter median 20.4 ms, slowest 26.6 ms; with `work_state` medians 20.4 to 20.5 ms, slowest 26.7 to 27.2 ms; with `people=1` median 32.4 ms, slowest 41.6 ms.
-- The list, warm: with `work_state` medians 4.7 to 6.3 ms, slowest 6.4 to 10.0 ms; with `done_today=UTC` median 4.6 ms, slowest 7.9 ms.
-- Fresh connections: the counters medians 23.0 to 24.1 ms, slowest 29.5 ms; with `people=1` medians 35.5 and 36.7 ms, slowest 39.6 ms; the list medians 10.4 to 13.0 ms, slowest 14.8 ms.
-- The first five requests of each cell: the counters 19.8 to 25.2 ms, with `people=1` 32.5 to 34.6 ms, the list 4.7 to 10.0 ms.
-- 0 of 20,000 warm and 0 of 400 fresh requests over 100 ms, and no statement over 100 ms.
-- The longest statement 27.1 ms (the counters' grouped read, warm); of `people` 16.2 ms; the list's read at most 3.3 ms, with `done_today` 1.0 ms.
-- `done_today` and the plan of a prepared statement: from the sixth request on a connection psycopg prepares the list's read, and PostgreSQL may take its generic plan.
-- On head 673963a that generic plan walked every task of the workgroup along `task_wg` (19.6 ms at 40,000 tasks).
-- On 4907dec both plans read the IDs closed since the instant over `task_attention_wg` and then the tasks by their primary key (`EXPLAIN ANALYZE` of the prepared read with `plan_cache_mode`, median of five runs each).
-- At 40,000 tasks the generic plan took 0.22 ms and the plan for the instant 0.21 ms; at 100,000 tasks 0.31 ms and 0.29 ms.
-- The statement of `people` against the base's (`develop` 2fd7533, without the join and the five counts), at 100,000 tasks, 200 runs each in two rounds on the hub's pool: base median 14.64 and 14.75 ms, head 11.35 and 11.41 ms (on head 673963a 28.8 ms).
-- JIT: the base's estimated cost (248,296) passes `jit_above_cost` (100,000), and its plan compiles (JIT 3.4 to 3.7 ms of 17.6 to 18.0 ms in `EXPLAIN ANALYZE`); the head's estimate is 8,478 and uses no JIT (13.6 to 13.8 ms).
-- At 40,000 tasks the same probe: base median 7.88 and 7.86 ms (with JIT, estimate 100,902), head 6.28 and 6.27 ms (no JIT).
-- The order of the tasks matters for the list with `work_state=done`: a first pair of runs on the same head seeded the kinds in blocks, every open task newer than every closed one.
-- There that cell took a median of 9.5 ms (slowest 13.0 ms, its read 6.2 ms) at 40,000 tasks and 18.5 ms (slowest 23.6 ms, its read 17.6 ms) at 100,000 tasks, because the newest closed tasks lie behind every open task in the list's order.
-- The other cells' medians of those runs lay within 2 ms of the figures above, and 0 of their 40,800 requests went over 100 ms.
-- Machine baseline through the hub's pool, in the runs above: `SELECT 1` median 0.06 ms, slowest 0.51 and 0.49 ms; one task by its primary key median 0.07 ms, slowest 0.47 and 0.51 ms.
-- Read on no rows: per listed task the tables [V16](#v16) names (`pr_link`, `task_key`, `task_mode`, `monitor`, `work_log`), and `hub.agent` in `PEOPLE_SQL`; all are probes by a key.
-- Not measured: a workgroup above 100,000 tasks, and the cold page cache of the operating system.
-- Machine: a work VM with 4 cores and 8 GiB (aarch64), PostgreSQL 16.16 in Docker; the verdict holds for that machine.
-- Measured: 2026-12-18 by #1608 on head 4907dec, with a measuring test outside the repository on a scene seeded in SQL; #1608 named it M53 (#1660 had taken M49, #1668 M50, #1663 M51 and #1687 M52 first), which #1734 had given to [M53](#m53) first; the ID is M56 since #1745.
-
 ### M53
 
 - Call: the read of the UI health counters by platform operators, `GET /v1/platform/ui-health` (`agent_hub.telemetry.store.rows`), since #1733; the reports it sums are the violation [V35](#v35).
@@ -2196,6 +2225,13 @@ These are listed as the owner asked; they are no calls of their own.
 - The rule's measure is the hub call (M1, since #1734 the violation [V30](#v30) for its observed requests over 100 ms); the command as a whole takes 236 ms, p95 251 ms, of it about 202 ms in the tool itself (the import of `agent_platform.cli` about 102 ms, the parser of all commands 18 ms) and 36 ms in its 6 requests.
 - Measured: 2026-12-16 by #1370, against a local hub on loopback.
 - The command as a whole is listed as open in KONZEPT part D by #1370's row, which reached develop with #1370's merge on 2026-12-16, after this file's base a1345c1.
+
+### F3
+
+- What: the read log's statement `SELECT max(id) FROM hub.audit_read_wait WHERE chained_seq IS NULL` (`agent_hub.http.readlog`), named with 106 to 257 ms in jobs 3, 6 and 25 of `platform timing` in the release suites of staging 5067207e (run 51039713383 of 2026-12-22).
+- None of those tests seeds `hub.audit_read_wait`, and in job 25 the same test's `BEGIN` took 112 ms, a statement that does no work.
+- On a work VM with PostgreSQL 16 on 2026-12-22, #2015 measured the statement beside 200,000 freshly chained rows (dead index entries, no vacuum): 10 ms on the first scan, 0.4 ms after.
+- Classified as stalls of the runner (cause C of #2007), not as the cost of the statement; #2015 changes nothing here.
 
 ## Statements
 
@@ -2603,7 +2639,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/me/subscriptions/summary` | browser | plain | violation [V11](#v11) |
 | GET | `/v1/me/subscriptions/usage` | browser | plain | not measured |
 | GET | `/v1/me/subscriptions/usage/hours` | browser | plain | not measured |
-| GET | `/v1/me/tasks/counts` | browser | plain | holds [M56](#m56) |
+| GET | `/v1/me/tasks/counts` | browser | plain | violation [V63](#v63) |
 | GET | `/v1/me/telegram` | browser | plain | not measured |
 | POST | `/v1/me/telegram/test` | browser | plain | violation [V42](#v42) |
 | GET | `/v1/me/vault-confirmations` | browser | plain | not measured |
@@ -2715,7 +2751,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/orgs/{org}/support` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/tasks/counts` | browser | plain | holds [M56](#m56) |
+| GET | `/v1/orgs/{org}/tasks/counts` | browser | plain | violation [V63](#v63) |
 | GET | `/v1/orgs/{org}/topics/work` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/topics/{topic}/boards` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/topics/{topic}/keys/start` | browser | plain | not measured |
