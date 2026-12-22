@@ -109,7 +109,7 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 The launchd limit key is a removed risk, not only a removed file entry.
 launchd.plist(5) documents that `NumberOfFiles` and `NumberOfProcesses` of `SoftResourceLimits` or `HardResourceLimits` in a system daemon also set `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and `kern.maxprocperuid` for the whole machine.
 The runner's plist carried `SoftResourceLimits.NumberOfFiles` since HOT-61, so by that reading every device installed since then may run with a machine-wide cap of open files for every process, root included.
-On the device of the stall of 2026-12-22 it did not: after a reboot with the key still in the plist, `kern.maxfiles` was 245760, so the candidate is refuted for that stall ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), Context, "What the device data prove").
+On the device of the stall of 2026-12-21 (UTC) it did not after the reboot: with the key still in the plist, `kern.maxfiles` was 245760, so the candidate is not supported for that stall, though not refuted ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), Context, "What the device data prove").
 Pull request #2031 (ML-02) removes every launchd limit key of the platform's plists and lets each daemon lower its own limits with `setrlimit` at its start; no plist of the launcher carries one either (ADR-2020 D-2020-12).
 
 ## Periodic jobs
