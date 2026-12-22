@@ -54,7 +54,10 @@ SERIES = 4
 hour of a workspace (`agent_hub.subscriptions.tokens.SERIES`)."""
 HOUR = timedelta(seconds=HOUR_SECONDS)
 DAY = timedelta(days=1)
-_INDEX = "floor(extract(epoch FROM r.ts - %(since)s) / 3600)::int"
+_INDEX = "((date_part('epoch', {line}.ts) - date_part('epoch', %(since)s::timestamptz)) / 3600)::int"
+"""The index of an hour of a line (`{line}`, its hours grouped first) from `since`: both are whole UTC hours, so the
+difference of their epochs in `float8` is an exact multiple of 3600 - computed on the grouped hours, not in `numeric`
+for every row read (`floor(extract(epoch ...))` per row took a sixth of the 90-day read)."""
 TOTALS = (
     "SELECT x.owner_id::text, sum(x.core)::float8 FROM ("
     "SELECT r.owner_id, r.core_seconds AS core FROM hub.runner_usage_person_day r"
@@ -70,22 +73,22 @@ TOTALS = (
 them from `runner_usage_hour`; both add up the same rows, so a person's total is exactly the sum of the person's
 line."""
 LINES = (
-    f"WITH k AS (SELECT {_INDEX} AS i, r.kind, sum(r.core_seconds) AS core FROM hub.runner_usage_hour_kind r"
+    "WITH k AS (SELECT r.ts, r.kind, sum(r.core_seconds) AS core FROM hub.runner_usage_hour_kind r"
     " WHERE r.wg_id = ANY(%(wgs)s::uuid[]) AND r.ts >= %(from)s AND r.ts < %(until)s GROUP BY 1, 2),"
-    f" p AS (SELECT {_INDEX} AS i, r.owner_id, sum(r.core_seconds) AS core FROM hub.runner_usage_hour r"
+    " p AS (SELECT r.ts, r.owner_id, sum(r.core_seconds) AS core FROM hub.runner_usage_hour r"
     " WHERE r.owner_id = ANY(%(shown)s::uuid[]) AND r.wg_id = ANY(%(wgs)s::uuid[]) AND r.ts >= %(from)s"
     " AND r.ts < %(until)s GROUP BY 1, 2),"
-    " h AS (SELECT i, sum(core) AS core FROM k GROUP BY i),"
-    " o AS (SELECT h.i, h.core - coalesce(q.core, 0) AS core FROM h"
-    " LEFT JOIN (SELECT i, sum(core) AS core FROM p GROUP BY i) q ON q.i = h.i)"
-    " SELECT 'kind', k.kind, array_agg(k.i ORDER BY k.i), array_agg(k.core::float8 ORDER BY k.i), sum(k.core)::float8"
-    " FROM k GROUP BY k.kind"
-    " UNION ALL SELECT 'person', p.owner_id::text, array_agg(p.i ORDER BY p.i), array_agg(p.core::float8 ORDER BY p.i),"
-    " sum(p.core)::float8 FROM p GROUP BY p.owner_id"
-    " UNION ALL SELECT 'hours', NULL, array_agg(h.i ORDER BY h.i), array_agg(h.core::float8 ORDER BY h.i),"
-    " sum(h.core)::float8 FROM h HAVING count(*) > 0"
-    " UNION ALL SELECT 'rest', NULL, array_agg(o.i ORDER BY o.i), array_agg(o.core::float8 ORDER BY o.i),"
-    " sum(o.core)::float8 FROM o WHERE %(rest)s HAVING count(*) > 0"
+    " h AS (SELECT ts, sum(core) AS core FROM k GROUP BY ts),"
+    " o AS (SELECT h.ts, h.core - coalesce(q.core, 0) AS core FROM h"
+    " LEFT JOIN (SELECT ts, sum(core) AS core FROM p GROUP BY ts) q ON q.ts = h.ts)"
+    f" SELECT 'kind', k.kind, array_agg({_INDEX.format(line='k')} ORDER BY k.ts),"
+    " array_agg(k.core::float8 ORDER BY k.ts), sum(k.core)::float8 FROM k GROUP BY k.kind"
+    f" UNION ALL SELECT 'person', p.owner_id::text, array_agg({_INDEX.format(line='p')} ORDER BY p.ts),"
+    " array_agg(p.core::float8 ORDER BY p.ts), sum(p.core)::float8 FROM p GROUP BY p.owner_id"
+    f" UNION ALL SELECT 'hours', NULL, array_agg({_INDEX.format(line='h')} ORDER BY h.ts),"
+    " array_agg(h.core::float8 ORDER BY h.ts), sum(h.core)::float8 FROM h HAVING count(*) > 0"
+    f" UNION ALL SELECT 'rest', NULL, array_agg({_INDEX.format(line='o')} ORDER BY o.ts),"
+    " array_agg(o.core::float8 ORDER BY o.ts), sum(o.core)::float8 FROM o WHERE %(rest)s HAVING count(*) > 0"
 )
 """Per kind, per person shown, for everybody and for everybody but the people shown (`rest`, only when asked for) the
 hours with a row (their index from `since`) and their core-seconds, summed exactly in `numeric`, and the line's sum."""
