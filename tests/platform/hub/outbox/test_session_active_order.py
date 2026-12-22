@@ -164,6 +164,28 @@ def test_an_inserted_session_takes_its_newest_transition_and_never_a_given_key(
     assert outbox.desk.rows(_COUNTED) == outbox.desk.rows(_DERIVED) == [(outbox.desk.wg, "", 4)]
 
 
+def test_a_fold_gives_way_to_a_fold_that_holds_the_lock(outbox: Outbox, migrated_db: HubDatabase) -> None:
+    """Only one fold runs at a time: while another transaction holds the fold's advisory lock, `fold_session_counts`
+    answers -1 and leaves every delta row in place; after the lock is released the next fold takes them in."""
+    outbox.session()
+    outbox.session()
+    pending = outbox.desk.rows(_DELTAS)[0][0]
+    assert pending > 0
+    holder = migrated_db.connect(migrated_db.writer_role)
+    try:
+        holder.execute("SELECT pg_advisory_xact_lock(hashtextextended('hub.session_open_fold', 0))")
+        with outbox.hub.pool.connection() as connection:
+            assert fold_session_counts(connection) == -1
+        assert outbox.desk.rows(_DELTAS) == [(pending,)]
+        holder.rollback()
+    finally:
+        holder.close()
+    with outbox.hub.pool.connection() as connection:
+        assert fold_session_counts(connection) == pending
+    assert outbox.desk.rows(_DELTAS) == [(0,)]
+    assert _assert_no_drift(outbox) == outbox.desk.rows(_DERIVED)
+
+
 def _writer(database: HubDatabase) -> psycopg.Connection[Any]:
     """A connection of the hub's writer role whose statements give up after 50 ms of waiting for a lock."""
     connection = database.connect(database.writer_role)
