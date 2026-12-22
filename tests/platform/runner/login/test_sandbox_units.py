@@ -718,6 +718,60 @@ def test_a_round_of_the_check_looks_once_at_a_sandbox_that_observes() -> None:
     assert [body["step"] for body in flow.sent if "step" in body] == ["verify", "verify", "verify"]
 
 
+def test_a_look_the_sandbox_cannot_answer_is_an_unknown_page_and_the_check_goes_on() -> None:
+    """`observe` fails while the page navigates: that round sees an unknown page (no picture), as `classify` does,
+    and the next round goes on."""
+
+    class Flaky(Scripted):
+        def __init__(self, pages_: list[str]) -> None:
+            super().__init__(pages_, picture=SHOT)
+            self.failed = False
+
+        async def observe(self, script: str) -> tuple[str, Picture | None]:
+            if not self.failed:
+                self.failed = True
+                raise SandboxError("navigating")
+            return self.pages[self.index], SHOT
+
+    flow = Flow([None, follow({"click": {"x": 0.1, "y": 0.25}})])
+    box = Flaky([page("challenge"), page("email")])
+    assert check_human(flow, box) == ["verified"]
+    assert box.actions == ["click_at 128.0 200.0"]  # scaled to the page the picture showed, not the unknown one
+    assert box.failed
+
+
+@pytest.mark.parametrize(
+    ("person", "extended", "automation", "found"),
+    [
+        (True, True, True, "plan"),
+        (False, True, True, None),  # an agent's request: the link signs in, no agent gets it
+        (True, False, True, None),  # a client that does not know the step
+        (True, True, False, None),  # no mailbox automation on this device (E-62)
+    ],
+)
+def test_only_a_persons_extended_relay_on_a_device_of_the_mailbox_automation_reads_the_mail(
+    person: bool, extended: bool, automation: bool, found: str | None
+) -> None:
+    flow = SimpleNamespace(
+        request=SimpleNamespace(person=person),
+        context=SimpleNamespace(config=SimpleNamespace(login_automation=automation)),
+    )
+    plan = Plan(BOX, "plan@x.example")
+    got = requests._relay_mailbox(flow, plan, None, extended=extended)  # type: ignore[arg-type]
+    assert got == ((BOX, "plan@x.example") if found == "plan" else None)
+
+
+def test_the_relay_reads_the_own_mailbox_of_the_record_with_its_address() -> None:
+    flow = SimpleNamespace(
+        request=SimpleNamespace(person=True), context=SimpleNamespace(config=SimpleNamespace(login_automation=True))
+    )
+    stored = requests.Stored("rec@x.example", (BOX, "box@x.example"))
+    assert requests._relay_mailbox(flow, None, stored, extended=True) == (BOX, "rec@x.example")  # type: ignore[arg-type]
+    without = requests.Stored(None, (BOX, "box@x.example"))
+    assert requests._relay_mailbox(flow, None, without, extended=True) == (BOX, "box@x.example")  # type: ignore[arg-type]
+    assert requests._relay_mailbox(flow, None, requests.Stored("a@x.example", None), extended=True) is None  # type: ignore[arg-type]
+
+
 def test_the_log_names_the_page_that_ended_the_check() -> None:
     flow = Flow([follow({"click": {"x": 0.5, "y": 0.5}})])
     check_human(flow, Scripted([page("challenge"), page("check_email")], picture=SHOT))

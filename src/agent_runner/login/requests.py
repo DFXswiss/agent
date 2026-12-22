@@ -473,10 +473,10 @@ def _relay_mailbox(
 ) -> tuple[Mailbox, str] | None:
     """The mailbox the device reads the sign-in mail of a relay from, with the address the login must be for (the
     fall-back of 2026-12-22): only for a client that knows the step `mail` (`extended`), a person's request (never an
-    agent's: the link signs in) and a subscription with its own mailbox (or the mailbox of the automatic login's plan).
-    Reading a mail is no browser automation, so `LOGIN_AUTOMATION` does not gate it. None otherwise: the relay runs as
-    before."""
-    if not extended or not flow.request.person:
+    agent's: the link signs in), a subscription with its own mailbox (or the mailbox of the automatic login's plan) and
+    the mailbox automation of §11.3 switched on (`LOGIN_AUTOMATION`; a device with it off reads no subscription's
+    mailbox, E-62). None otherwise: the relay runs as before, and the device announces no watch."""
+    if not extended or not flow.request.person or not flow.context.config.login_automation:
         return None
     if plan is not None:
         return plan.mailbox, plan.email

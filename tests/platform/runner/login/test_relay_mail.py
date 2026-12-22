@@ -181,19 +181,59 @@ def test_another_account_in_the_persons_browser_is_not_stored(
     )
 
 
-def test_the_mail_is_read_also_where_the_login_automation_is_off(
+def test_a_device_without_the_mailbox_automation_reads_no_mailbox_and_promises_nothing(
     store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
 ) -> None:
-    """Reading the sign-in mail is no browser automation: a device with `LOGIN_AUTOMATION` off (the default of a
-    device that is no platform device, which may hold an organization's key) reads it too, so the web's promise holds
-    wherever the device announced the watch."""
+    """The watch belongs to the mailbox automation of §11.3 (E-62: a device with `LOGIN_AUTOMATION` off reads no
+    subscription's mailbox): such a device relays as before and announces no watch, so the web promises no mail."""
     login = doubles()
     hubs: list[SubscriptionHub] = []
 
     async def check(run: Run) -> None:
         first = await _until(run, "authorize")
+        await asyncio.to_thread(_asks_for_the_mail, login, first["url"])
+        await asyncio.sleep(1.0)  # five rounds of `mail_poll`
+        assert [body["step"] for body in run.bodies()] == ["authorize"]
+        assert "relay_mail" not in run.env.log()
+        await run.follow({"code": "abandoned#state"})
+        await run.settle()
+
+    run_request(
+        store_dsn,
+        tmp_path,
+        "claude.login",
+        {"mode": "manual", "extended": True, "subscription_id": RECORD},
+        check,
+        config={"subscription_login_argv": full_argv(login)},
+        automation=False,
+        opts=OPTS,
+        before=_install(login, hubs),
+    )
+
+
+def test_an_unreadable_mailbox_is_logged_once_and_read_again(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mailbox cannot be read for a while (IMAP down): the watch logs it once, reads again every `mail_poll` and
+    hands the link on once the mailbox answers."""
+    login = doubles()
+    hubs: list[SubscriptionHub] = []
+    real = mailcode.newest_link
+    fails = [3]
+
+    def flaky(*args: Any, **kwargs: Any) -> str | None:
+        if fails[0] > 0:
+            fails[0] -= 1
+            raise OSError("connection refused")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(mailcode, "newest_link", flaky)
+
+    async def check(run: Run) -> None:
+        first = await _until(run, "authorize")
         browser = await asyncio.to_thread(_asks_for_the_mail, login, first["url"])
         mail = await _until_mail(run)
+        assert run.env.log().count("runner.login relay_mail_unreadable") == 1
         follow = await run.follow({"code": await asyncio.to_thread(_opens_the_link, login, browser, mail["link"])})
         await run.settle()
         assert run.bodies(follow) == [{"step": "done", "email": USER}]
@@ -205,7 +245,37 @@ def test_the_mail_is_read_also_where_the_login_automation_is_off(
         {"mode": "manual", "extended": True, "subscription_id": RECORD},
         check,
         config={"subscription_login_argv": full_argv(login)},
-        automation=False,
+        automation=True,
+        opts=OPTS,
+        before=_install(login, hubs),
+    )
+
+
+def test_a_mail_without_a_link_hands_on_its_code(store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]) -> None:
+    """The provider's mail carries only a code (no sign-in link): the device answers `mail {code}`, the code the
+    person types on the provider's page."""
+    login = doubles(Scenario(link=False))
+    hubs: list[SubscriptionHub] = []
+
+    async def check(run: Run) -> None:
+        first = await _until(run, "authorize")
+        await asyncio.to_thread(_asks_for_the_mail, login, first["url"])
+        mail = await _until_mail(run)
+        assert set(mail) == {"step", "code"}
+        assert mail["code"] in login.auth.run.mail_codes  # the code of the mail the provider sent
+        assert "runner.login relay_mail kind=code" in run.env.log()
+        assert mail["code"] not in run.env.log()
+        await run.follow({"code": "abandoned#state"})
+        await run.settle()
+
+    run_request(
+        store_dsn,
+        tmp_path,
+        "claude.login",
+        {"mode": "manual", "extended": True, "subscription_id": RECORD},
+        check,
+        config={"subscription_login_argv": full_argv(login)},
+        automation=True,
         opts=OPTS,
         before=_install(login, hubs),
     )

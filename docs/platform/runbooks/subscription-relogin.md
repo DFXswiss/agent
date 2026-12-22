@@ -62,7 +62,9 @@ own key.
 
 Needs (2026-12-22): the hub and the web of the pull request "Fix the human-check loop of the automatic subscription
 login", and on the device that holds the organization's key a runner of that release with a work image built from it
-(the root maintenance builds it after the update, `workvm image list` shows it `current`).
+(the root maintenance builds it after the update, `workvm image list` shows it `current`), with the mailbox automation
+on (`LOGIN_AUTOMATION`, the default of a platform device).
+A device with it off reads no mailbox: the row then shows the plain link without the mail, as in section 2.
 
 ## 1. Automatic login from the agent tool
 
