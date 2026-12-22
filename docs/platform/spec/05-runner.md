@@ -4939,6 +4939,9 @@ Pipeline for every `request_operation`:
    `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
    number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
    review comment, always on a pull request, `pull_requests` write and `contents` read (`app.ON_PULL`);
+   the label `ci` the company App writes for an author on a pull request (`labeller.LABEL_TYPE`, `github.label`)
+   `pull_requests` write (`app.ON_PULL`), with the gate's dispatch of a newly added `ci` also `actions` write
+   (`app.GATE`);
    `github.create_issue` `issues` write; `github.update_issue` `issues` write and `pull_requests` write (`app.EITHER`:
    it closes or reopens a pull request's number with `state` alone); `github.list_issues` `issues` read;
    `github.get_issue` `issues` read and `pull_requests` read (a pull request's number);
@@ -5087,7 +5090,8 @@ Pipeline for every `request_operation`:
     for every body with the local CI report marker anywhere, also inside code, or the name `DFX-LOCAL-CI` (`text_rules.kind` `report`, the guard's `looks_like_report`;
     KONZEPT E-80, `github.a38_report`) first the posting account as above and, in a worker thread, the A38 guard's own report gate: `fetch_pull`, the poster must be the pull request's author, `_active_policy` (the trusted `.github/a38.json` of the base;
     none: the guard's `not_configured` sentence), `readme_only.list_pull_files`, `_report_body_outcome` and, in enforce mode, the order to the defect-free Review 1 of the head (`review_rules_bound`, `_head_committed_at`, `first_review_on_head_at` with the comments, `report_review_order_reason`): posted only when it passes, else `params_invalid` with the guard's reasons;
-    every unreadable fact or error of the guard's code refuses, a transient GitHub failure stays a retryable failure; nothing is posted before the check passed
+    every unreadable fact or error of the guard's code refuses, a transient GitHub failure stays a retryable failure; nothing is posted before the check passed;
+    a defect-free Review 1 of the current head on an open draft without `ci` gets `POST /repos/{r}/issues/{n}/labels {labels: [ci]}` first, written by the company App (`labeller.labeller`, ADR-1145 as amended 2026-12-22), then the comment with the author's account; a failed comment takes the label back with the App; no company App for the owner on the device, or a refused label, fails `upstream_error` naming the step, the writer and GitHub's status, and nothing is posted
 - Type: `github.create_pull_request`
   - Steps: `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`, MCP status `duplicate` - unless the session opened it itself:
     the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without the answer, then without `existing`; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05), `github.pulls`) → else `POST /repos/{r}/pulls` (a `422` "already exists": the same lookup);
@@ -5104,7 +5108,9 @@ Pipeline for every `request_operation`:
 - Type: `github.update_issue`
   - Steps: `PATCH /repos/{r}/issues/{n}` with the given fields only (`state_reason` with `state`; `labels` replaces all)
 - Type: `github.update_pull_request` (HOT-30)
-  - Steps: `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all)
+  - Steps: `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all) with the session's account when the pre-check found that it may label (`may_label`: triage, push, maintain or admin in the `permissions` of `GET /repos/{r}`);
+    else only `ci` changes, written by the company App (`labeller.labeller`: `POST /repos/{r}/issues/{n}/labels {labels: [ci]}` or `DELETE /repos/{r}/issues/{n}/labels/{ci}`, and the gate's dispatch), other labels stay; no company App for the owner on the device fails `upstream_error` naming the step and the reason;
+    a refused step fails `upstream_error` as `<step> refused by <writer>: <call> answered HTTP <status> (<kind>): <GitHub's message>` (masked)
     → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL mutation of the runner, ADR-1298's allowlist: REST cannot change the draft state;
     `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close;
     `markPullRequestReadyForReview` only after the Ready rule passed once more right before it (`ready_rule.check`, ADR-1298: the trusted `.github/pr-guard.json`, then the A38 review comments of the head with `review_rule`; else `rights_denied` with `ready_rule=<code>` and the log line `runner.github ready_refused`) and under its permit (`ready_rule.permit`)

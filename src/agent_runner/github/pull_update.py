@@ -8,10 +8,13 @@ rights profile, approving is no operation at all.
    id and its draft state.
 2. `title` or `body` given: `PATCH /repos/{r}/pulls/{n}` with exactly those fields.
 3. `labels` given: `PATCH /repos/{r}/issues/{n} {labels}` (GitHub keeps a pull request's labels on its issue; the list
-   replaces every label, `[]` removes them all). An account that may not label the repository (the role read: GitHub
-   drops its labels silently) has them written by the company App `dfx-agent` (`labeller.labeller`, the production
-   incident of 2026-12-22), which also sends the gate's dispatch of step 6; a refusal names the step, the writer and
-   GitHub's status (`labeller.refused`).
+   replaces every label, `[]` removes them all) - with the operation's own account when the pre-check found that it
+   may label (`labeller.MAY_LABEL`). An account that may not (the role read: GitHub drops its labels silently) changes
+   no label but `ci`: the company App `dfx-agent` adds it (`POST …/labels`) or removes it (`DELETE …/labels/{name}`)
+   and sends the gate's dispatch of step 6 (`labeller.labeller`, the production incident of 2026-12-22); every other
+   label of the list stays as it is (log line `labels … skipped=may_not_label` when `ci` does not change). A refusal
+   names the step, the writer and GitHub's status (`labeller.refused`); no App on the device fails visibly
+   (`labeller.NO_APP`).
 4. `draft` given and different from the current state: GraphQL `convertPullRequestToDraft` (`true`) or
    `markPullRequestReadyForReview` (`false`) with the node id (`client.graphql`; the REST API cannot change it). The
    same state sends nothing. A GraphQL refusal is `upstream_error`, one of type `NOT_FOUND` `not_found`.
@@ -35,14 +38,16 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from urllib.parse import quote
 
 from agent_runner.github import labeller, ops, ready_rule
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.issues import label_names
-from agent_runner.github.label_names import has_ci
+from agent_runner.github.label_names import has_ci, is_ci, names
 from agent_runner.github.pulls import MAX_TITLE, cut
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
+CI_STEP = "Label ci"
 GATE = "ci-after-review-1.yml"
 """The gate that starts the light checks of a pull request once a Review 1 comment names its head (ADR-902)."""
 NODE_ID_RE = ready_rule.NODE_ID_RE
@@ -80,12 +85,27 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
         await client.request("PATCH", path, body=texts)
     if "labels" not in params:
         return await _rest(ctx, client, repo, number, current, labels=None)
-    async with labeller.labeller(ctx, client, repo) as (writer, who):
+    wanted, held = list(params["labels"]), current.get("labels")
+    if client.company_app is not None or ctx.data.get(labeller.MAY_LABEL) is True:
+        await client.request("PATCH", f"/repos/{repo}/issues/{number}", body={"labels": wanted})
+        return await _rest(ctx, client, repo, number, current, labels=(client, client.company_app or labeller.AUTHOR))
+    adds, removes = has_ci(wanted) and not has_ci(held), has_ci(held) and not has_ci(wanted)
+    if not adds and not removes:  # the account may not label, and `ci` stays as it is: no label is written
+        ctx.context.log.write(
+            f"runner.github labels operation_id={ctx.operation.id} pr={number} skipped=may_not_label\n"
+        )
+        return await _rest(ctx, client, repo, number, current, labels=None)
+    async with labeller.labeller(ctx, client, repo, CI_STEP, gate=adds) as (writer, who):
         try:
-            await writer.request("PATCH", f"/repos/{repo}/issues/{number}", body={"labels": list(params["labels"])})
+            if adds:
+                name = next(str(item) for item in wanted if is_ci(item))
+                await writer.request("POST", f"/repos/{repo}/issues/{number}/labels", body={"labels": [name]})
+            else:
+                name = next(str(item) for item in names(held) if is_ci(item))
+                await writer.request("DELETE", f"/repos/{repo}/issues/{number}/labels/{quote(name, safe='')}")
         except GitHubError as error:
-            raise labeller.refused("Labels", who, error) from None
-        return await _rest(ctx, client, repo, number, current, labels=(writer, who))
+            raise labeller.refused(CI_STEP, who, error) from None
+        return await _rest(ctx, client, repo, number, current, labels=(writer, who) if adds else None)
 
 
 async def _rest(

@@ -18,7 +18,8 @@ back (`label_back`).
 The label and its removal are written by the company App `dfx-agent` (`labeller.labeller` with `always`), the comment
 by the author's own account (the production incident of 2026-12-22: authors with the role read in the repository may
 comment, but GitHub refused their account the label, so no Review 1 of theirs was ever posted; #1920, #1924, #1925,
-#1952, #2010). Without such an App on the device the author's account writes the label, as before. A refused label
+#1952, #2010). Without such an App on the device the operation fails visibly and posts nothing (`labeller.NO_APP`).
+A refused label
 fails `upstream_error` with `Label ci refused by <who>: <call> answered HTTP <status> (<kind>): <GitHub's message>`
 (`labeller.refused`); the log lines name the writer (`label=ci by=<who>`, `label_back=<outcome> by=<who>`)."""
 
@@ -60,20 +61,12 @@ async def add_label(writer: GitHubClient, who: str, repo: str, number: int) -> N
         raise labeller.refused(STEP, who, error) from None
 
 
-async def label_first(
-    client: GitHubClient,
-    repo: str,
-    number: int,
-    checked: a38.Checked,
-    body: str,
-    *,
-    writer: GitHubClient | None = None,
-    who: str = labeller.AUTHOR,
-) -> bool:
-    """`label_wanted` read with `client`, then `add_label` with `writer` (default `client`); True when it was added."""
+async def label_first(client: GitHubClient, repo: str, number: int, checked: a38.Checked, body: str) -> bool:
+    """`label_wanted`, then `add_label` with the same client (an App's client already, or a test's); True when it was
+    added. The executor chooses the writer itself (`comment`, `labeller.labeller`)."""
     if not await label_wanted(client, repo, number, checked, body):
         return False
-    await add_label(writer or client, who, repo, number)
+    await add_label(client, client.company_app or labeller.AUTHOR, repo, number)
     return True
 
 
@@ -113,7 +106,7 @@ async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]
     if not wanted:
         data = await _post(ctx, client, repo, number, body, found=found)
     else:
-        async with labeller.labeller(ctx, client, repo, always=True) as (writer, who):
+        async with labeller.labeller(ctx, client, repo, STEP, always=True) as (writer, who):
             await add_label(writer, who, repo, number)
             ctx.context.log.write(f"runner.github a38_review operation_id={ctx.operation.id} label=ci by={who}\n")
             post_began = time.monotonic()

@@ -140,6 +140,13 @@ def test_retryable_sso_and_access_refusals_keep_their_own_answers() -> None:
     assert ops.failure(GitHubError("not_found", status=404, call="GET /x")).code == "not_found"
 
 
+def test_the_log_line_names_what_is_unknown_as_none() -> None:
+    ctx: Any = SimpleNamespace(operation=SimpleNamespace(id="op"))
+    assert ops.refused_line(ctx, GitHubError("invalid_response")) == (
+        "runner.github github_refused operation_id=op type=none call=none status=none kind=invalid_response\n"
+    )
+
+
 def test_the_executor_fails_with_the_refusal_and_logs_it(monkeypatch: pytest.MonkeyPatch) -> None:
     handle = refusing(403, "Must have admin rights to Repository.")
 
