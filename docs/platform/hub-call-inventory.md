@@ -55,6 +55,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1729: the cancel of a merge request and the revoke of a merge grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81), so six of the eight hold.
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
+- Since #1845: `PUT /v1/tasks/{task}/placement` is partly measured as [P10](#p10) (one row more partly measured and one fewer not measured than the counts above say).
 - Since #1844: `POST /v1/github/webhooks`, until then not measured, is the violation [V50](#v50) (counted above): requests over 100 ms in bursts on a work VM.
 - Since #1754: the new route `GET /v1/orgs/{org}/pr-intents` (ADR-1661, behind `hub_pr_orchestration`) holds as [M57](#m57); the counts above leave it out.
 - Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M60](#m60).
@@ -279,6 +280,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - The warm pool cuts the worst request of distinct devices by about a third, but on this one slow core a warm request took about 15 ms, so eight requests at once do not fit 100 ms: it is CPU time, not the backends' start. The cell is still over 100 ms on this machine; the timing job on GitHub's 4-core runner decides it.
 - Not measured: the volume test `tests/platform/hub/volume/test_hub_calls_at_volume.py` (5.4 million transitions, 12 million audit rows) is a heavy suite and was not run for #1894; its row of `KNOWN_OVER` stays.
 - The route row stays `violation [V1](#v1)`: by this file's rule a run of CI decides.
+- P1, recorded by #1845 (rule E-92, ADR-1774 V5): the parent's device of a task that holds 200,000 ended main sessions of its own (a first scene of `tests/platform/hub/operations/test_child_placement_timing.py`, 300 devices, 1-core work VM, PostgreSQL 16) answered every one of 20 requests over 100 ms.
+  762.6 to 816.2 ms (median 774.3) on `develop` 6be6841, 762.9 to 809.5 ms on the head of #1845, with 20 hub statements over 100 ms on each side; the statements were not traced.
+  It follows the task's own session count, not #1845; no production task is known to hold that many sessions, which is not proven.
+- With the same 200,000 ended sessions spread over 20,000 other tasks (the scene the test keeps, held to the bound there), three alternating rounds at the final code of #1845: slowest 23.9, 24.2 and 25.6 ms on `develop` 6be6841 against 20.4, 19.6 and 19.2 ms with #1845, no statement over 100 ms.
 
 ### V2
 
@@ -534,6 +539,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - After #1654 (same VM, runs on 2fd75332 with the change): the first request with the course 13.2, 15.2 and 15.4 ms, the slowest of its 20 requests 18.7, 15.5 and 16.7 ms; the hub's first summary request 22.5, 20.5 and 29.5 ms, the next 9.3, 14.0 and 16.9 ms.
 - The hub's first summary request is slower because the pool connection runs each of its about 25 statements for the first time (each 2 to 5 times slower once, 11.8 ms of reads against 4.9 ms) and the read log writes the key's first row; it stays measured, and on the slower CI runners it has not been measured yet.
 - State: the call of this test was not over 100 ms at the hub in any run of #1654; the entry stays a violation for the case of 200 subscriptions over 90 days above.
+- #1999 (the hub's verdict of the subscription records an organization owns, ADR-1892) measured the route with `tests/platform/hub/models/test_org_subscription_timing.py`: 120 subscription records an organization owns, each released for its sessions with a reading (`COUNT`), 20 single calls each, the first included, the test client's contract checks after the timer.
+- Measured on 2026-12-22 by #1999 at head e852b199 (the test file is unchanged since), on a work VM with one core and 2 GiB and a local PostgreSQL 16, one run.
+- The slowest single `GET /v1/me/subscriptions/summary` 30.6 ms (the others about 18 to 21 ms); the slowest single `agent_hub.models.access.decide` of a session start 14.6 ms (the others about 10 to 13 ms); the slowest single statement of 1,188: 6.7 ms, the pool's connection reset, no query of the change.
+- The access decision is a function, not a route, and has no entry of its own in this file, so its figure stands here.
+- The verdict of the 120 records took about 9.6 ms cold and about 1 ms warm; #1999 adds one statement per read (`org_row`) and no work per record.
+- These figures are of a work VM, not of CI, and do not touch the case of 200 subscriptions over 90 days above; the entry stays a violation for that case.
 
 ### V14
 
@@ -1202,6 +1213,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The claim's statements on the head: the lock 0.04 ms (slowest 0.43 ms), the read 0.05 ms (slowest 12.32 ms in a disk stall), the insert 0.07 ms (slowest 0.27 ms), against the insert's 0.06 ms before; about 0.1 ms more per registration of a review comment.
 - 0 of 1,000 requests on the head and 0 of 700 on the base over 100 ms, and no statement; the slowest requests were single disk stalls in statements #1842 does not change (`COMMIT`, `INSERT INTO hub.audit`).
 - Measured: 2026-12-19 by #1842 on a work VM with 2 cores and PostgreSQL 16; #1842 repairs nothing of this entry, so its state stays.
+- #1845 (rule E-92) changes the child placement of a `subagent.request` registration (`placement.device_for`, a waiting child without a device); measured with `tests/platform/hub/operations/test_child_placement_timing.py`.
+  Scene: 300 devices, 200,000 ended sessions over 20,000 tasks, 1-core work VM and PostgreSQL 16, 20 requests per case, three alternating rounds on `develop` 6be6841 and #1845, at the hub as `HubTime` takes them.
+- Slowest per round, `develop` 6be6841 / #1845: a child placed 26.0, 25.8, 30.6 / 26.9, 25.0, 31.4 ms; with no device with room (on `develop` placed on the parent's device, with #1845 waiting) 37.4, 38.7, 46.2 / 39.5, 39.2, 41.2 ms; no statement over 100 ms.
 
 ### V34
 
@@ -2279,6 +2293,16 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - Each statement reads by a key: the target by its primary key, an entry's repeat by `(target_id, id)`, the hour's entries of a kind by `deploy_entry_kind`, the next `seq` and a page by the primary key `(target_id, seq)`; the device's nonce is one autocommit insert into `hub.request_nonce`.
 - Partly measured until a run of the test on GitHub's runners measures it.
 
+### P10
+
+- Call: `PUT /v1/tasks/{task}/placement`, which re-runs the scheduler for the task's workgroup inside the request (`agent_hub.placement.routes._put_task`).
+- Since #1845 (rule E-92, ADR-1774 V5) it re-runs it for main sessions only (`reschedule(..., children=False)`, `agent_hub.scheduler.reschedule.MAINS`): the waiting children of the workgroup - attempts after a refusal and first children that wait without a device - are the 15 s job's and the scheduler's signal thread's, so the request does not grow with them (Review 2 of #1845).
+- Volume: 300 devices of the workgroup, 200,000 ended sessions over 20,000 tasks; on the head 20 first children of the task wait without a device, on `develop` 6be6841 none can (it placed them on the parent's device).
+- 20 requests (the writer releases the task's chosen device), slowest per round in three alternating rounds: `develop` 4.5, 4.2 and 5.3 ms, head 4.2, 4.2 and 5.0 ms; no statement over 100 ms.
+- Measured: 2026-12-19 by #1845 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/operations/test_child_placement_timing.py` on a work VM with 1 core and PostgreSQL 16.
+- Partly measured, because the scene has no waiting main session: the request still re-runs the scheduler for every waiting main session of the workgroup, each reading every candidate, so its time grows with them, on `develop` and with #1845 alike (Review 2 of #1845); that case is not measured, and the route is not held until it is.
+- #1845 named it P9, which #1827 took on `develop` first; the ID is P10.
+
 ## Findings
 
 These are listed as the owner asked; they are no calls of their own.
@@ -2914,7 +2938,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/tasks/{task}/operations` | browser | plain | not measured |
 | DELETE | `/v1/tasks/{task}/pin` | browser | plain | not measured |
 | PUT | `/v1/tasks/{task}/pin` | browser | plain | not measured |
-| PUT | `/v1/tasks/{task}/placement` | browser | plain | not measured |
+| PUT | `/v1/tasks/{task}/placement` | browser | plain | partly measured [P10](#p10) |
 | POST | `/v1/tasks/{task}/prompts` | browser | plain | violation [V6](#v6) |
 | POST | `/v1/tasks/{task}/prompts/{event}/withdraw` | browser | plain | violation [V8](#v8) |
 | GET | `/v1/tasks/{task}/queue` | browser | plain | violation [V3](#v3) |
