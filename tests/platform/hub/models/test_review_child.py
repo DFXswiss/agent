@@ -1,8 +1,9 @@
 """ADR-1882 through the real hub: the Review 2 of a normal first-program task on the accepted second program.
 
 Only the facts this change does not own are simulated: the release's acceptance (`acceptance.accepted`, which reads the
-generated artifact), the owner's own record of the family (a row of `hub.credential`) and a device that announces the
-program's runtime (`hub.device.features`). Everything else is the hub's own code against PostgreSQL: the registration
+generated artifact) on a hub whose devices all take the decision (`policy.gates_take_decision`), the owner's own
+record of the family (a row of `hub.credential`) and a device that announces the program's runtime
+(`hub.device.features`). Everything else is the hub's own code against PostgreSQL: the registration
 of `subagent.request` (H4b), the child's placement, its own combination, its access order, the device state, the hub's
 record of the child's model that the review record is checked against (`GET /v1/device/tasks/{task}`), and the
 decision both merge gates take - the hub's (auto-merge facts) and the device's (`review_rule` with the decision of the
@@ -40,8 +41,10 @@ HEAD = "a" * 40
 
 
 def _accepted(monkeypatch: pytest.MonkeyPatch, *, accepted: bool) -> None:
-    """The release's acceptance artifact names the second program accepted (or not): the one simulated release fact."""
+    """The release's acceptance artifact names the second program accepted (or not), on a hub whose every device takes
+    its Review 2 decision (`policy.gates_take_decision`, ADR-1932 section 2): the simulated release facts."""
     monkeypatch.setattr(acceptance, "accepted", lambda program: accepted and program == CODEX)
+    monkeypatch.setattr(hub_policy, "gates_take_decision", lambda: True)
 
 
 def _main(keys: Keys) -> tuple[str, str, Any]:

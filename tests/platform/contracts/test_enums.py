@@ -144,6 +144,9 @@ SPEC_SESSION_FAILURES = (
     " model_outdated"
     # ADR-1027 (contracts/changes/ADR-1027.md): the task's pinned combination cannot run, nothing falls back
     " combination_unavailable"
+    # contracts/changes/RUNNER-NOT-UPDATED.md: a resting session moved off an online device whose runner stayed below
+    # the minimum runner version after a release longer than the hub's grace
+    " runner_not_updated"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -651,6 +654,8 @@ ADR849_DEPLOY_AUDIT = "deploy.target deploy.entry deploy.auth_refused"
 device request (ADR-849 sections 3, 4 and 8, contracts/changes/ADR-849.md)."""
 # ADR-1892: the transfer of subscriptions between a user and an organization
 ADR1892_AUDIT = "subscription.transfer_start subscription.transfer_item"
+ADR940_TAKEOVER_AUDIT = "agent.takeover"
+"""The takeover of a parked hosted orchestrator by the next main session of its task (ADR-940 section 7, 2026-12-22)."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

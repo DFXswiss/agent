@@ -25,8 +25,10 @@ session interrupted because its device failed (ADR-087 section 2) ⇒ `schedulin
 `stopping` and `stopped` ⇒ `idle` (the task waits for the user), `failed` ⇒ `failed` with the session's reason (a
 follow-up prompt creates a new main session, so a failed main session is never "retry pending") - except a main
 session that only rests (`MainSession.rests`, addendum of 2026-12-14 to ADR-076): it failed `agent_exited` after its
-turn had ended and nothing of it is open, so the task is `idle` like after any ended turn and its next prompt, or a
-conflict notice of the pull request watch (`agent_hub.contexts.watch`), starts the new main session.
+turn had ended, or the hub's watchdog ended it `stalled` in a resume that began after its turn had ended
+(`agent_hub.sessions.recovery.resume_stalled`, task 01a29cae of 2026-12-22), and nothing of it is open, so the task
+is `idle` like after any ended turn and its next prompt, or a conflict notice of the pull request watch
+(`agent_hub.contexts.watch`), starts the new main session.
 A due run of the task's monitor starts one as well (`agent_hub.monitorops.placement`, ADR-940 section 3), unless a
 person stopped the session or the monitor itself had started it; no other wake-up starts one yet (the addendum lists
 the open kinds).
@@ -82,9 +84,13 @@ CAPACITY_EXHAUSTED = "capacity_exhausted"
 MODEL_OUTDATED = "model_outdated"
 """The end reason of a start the hub ended on a device without the task's chosen model (ADR-641 section 2 as amended,
 `agent_hub.models.choice.replace_outdated`)."""
-NO_AGENT_REASONS = (CAPACITY_EXHAUSTED, MODEL_OUTDATED, DEVICE_FAILED)
+RUNNER_NOT_UPDATED = "runner_not_updated"
+"""The end reason of a resting session the hub moved off an online device whose runner stayed below the minimum
+runner version (`agent_hub.failover.outdated`), and the reason of its successor's first transition: no device
+failed."""
+NO_AGENT_REASONS = (CAPACITY_EXHAUSTED, MODEL_OUTDATED, DEVICE_FAILED, RUNNER_NOT_UPDATED)
 """End reasons of a session that ran no agent when it ended before it ever worked (`ran_no_agent_sql`): refused for
-lack of capacity, ended for the task's model, or moved off a failed device while it still started."""
+lack of capacity, ended for the task's model, or moved off a failed or outdated device while it still started."""
 
 
 def ran_no_agent_sql(session: str) -> str:
@@ -109,9 +115,21 @@ def model_outdated_sql(failover_of: str) -> str:
     )
 
 
+def runner_not_updated_sql(failover_of: str) -> str:
+    """SQL: the session whose `failover_of` column is `failover_of` (qualified) continues a resting session the hub
+    ended `runner_not_updated` (`agent_hub.failover.outdated`): no device failure and nothing accepted to hand over -
+    the session row says so (`runner_not_updated`) and the device state lists no failover for it
+    (`agent_hub.failover.device_state`)."""
+    return (
+        f"EXISTS (SELECT 1 FROM hub.session moved WHERE moved.id = {failover_of}"
+        f" AND moved.state = 'stopped' AND moved.state_reason = '{RUNNER_NOT_UPDATED}')"
+    )
+
+
 TASK_STATES = (SCHEDULING, STARTING, WORKING, IDLE, FAILED, CLOSED)
 RESTS = "agent_exited"
-"""The failure reason of a main session that may only rest (`MainSession.rests`): the guest found its agent gone."""
+"""The failure reason of a main session that may only rest (`MainSession.rests`): the guest found its agent gone. The
+other one is `stalled` after a resume of a resting session (`agent_hub.sessions.taskstate.RESTING_FAILURES`)."""
 
 
 def step(current: str, new: str) -> str:

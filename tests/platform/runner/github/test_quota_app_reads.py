@@ -480,7 +480,9 @@ def test_an_error_at_a_part_leaves_the_checks_to_rest() -> None:
 
 
 def brief_of(client: GitHubClient, number: int) -> Awaitable[dict[str, Any]]:
-    return pulls.get_pull_request(SimpleNamespace(params={"repo": REPO, "number": number}), client)  # type: ignore[arg-type]
+    # a daemon context without a hub (`sync.runtime` None): the brief read goes to GitHub, as these figures measure
+    ctx = SimpleNamespace(params={"repo": REPO, "number": number}, context=SimpleNamespace(identity=None))
+    return pulls.get_pull_request(ctx, client)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("checks", ["pass", "fail", "pending", "none"])
