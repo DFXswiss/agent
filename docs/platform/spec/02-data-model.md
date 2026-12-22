@@ -1206,11 +1206,11 @@ board).
 - Table: `github_budget_word`
   - Columns: (`identity`, `resource`, `device_id` → `device.id`) PK, `rate_limit`, `remaining`, `reset_at`, `seen_at`, `received_at`
   - Notes: a central executor's newest word on a GitHub budget (ADR-1051, hub migration `20261212160512_github_budgets`; `POST /v1/device/github-budgets`): GitHub's limit, remaining and reset as of its last answer to the executor;
-    replaced by its next report as GitHub's word moves (a later window replaces it, within a window the lower remaining stays, an earlier window changes no figure: the CI controller and its runner's daemon report under one device; `store.WORD_UPSERT`) (class `cursor`); `reset` and `seen` at most 2100-01-01 (`routes.TIMESTAMP_MAX`);
+    replaced by its next report as GitHub's word moves (a later window replaces it, within a window the limit and remaining of the word with the most used stay together - the lower remaining while the limit stays -, an earlier window changes no figure: the CI controller and its runner's daemon report under one device; `store.WORD_UPSERT`) (class `cursor`); `reset` and `seen` at most 2100-01-01 (`routes.TIMESTAMP_MAX`);
     `identity` is `account:<id>`, `installation:<id>`, `app:<id>` or `key:` and a digest; not exported (no org's data)
 - Table: `github_budget_count`
   - Columns: (`identity`, `resource`, `minute`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*`, `longest_*` (per lane `write`, `read`, `background`); index (`minute`)
-  - Notes: the executors' reports added up per minute: counted requests and holds add up, the longest hold and the lowest remaining win (class `additive`); the rates and holds of the hub's view and textfile; not exported
+  - Notes: the executors' reports added up per minute: counted requests and holds add up, the longest hold and the limit and remaining of the word with the most used win (the lowest remaining while the limit stays; class `additive`); the rates and holds of the hub's view and textfile; not exported
 - Table: `github_budget_window`
   - Columns: (`identity`, `resource`, `reset_at`) PK, `sessions` uuid[]
   - Notes: the sessions of every executor that spent a read of their own (neither background work nor writes count) in a window of a budget, for the fair share (class `additive`); not exported

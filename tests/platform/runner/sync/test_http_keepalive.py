@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import socket
 import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -266,7 +267,28 @@ def test_a_failure_on_a_new_connection_is_not_repeated() -> None:
                 await client.aclose()
         assert raised.value.reused is False
         assert raised.value.cause == "RemoteProtocolError"
+        assert raised.value.sent is True  # the hub had the request: it may have carried it out
         assert len(server.requests) == 1
+
+    run(body)
+
+
+def test_a_hub_that_takes_no_connection_never_had_the_request() -> None:
+    """`sent` tells a report whether the hub can have counted it (`github.budgets.exchange`): a refused connection
+    never sent the request."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]  # closed again: nothing listens there
+
+    async def body() -> None:
+        client = _client(f"http://127.0.0.1:{port}", Ed25519PrivateKey.generate())
+        try:
+            with pytest.raises(HubTransportError) as raised:
+                await client.request("POST", "/v1/device/github-budgets", {"budgets": []})
+        finally:
+            await client.aclose()
+        assert (raised.value.reason, raised.value.sent) == ("hub_unreachable", False)
+        assert raised.value.cause == "ConnectError"
 
     run(body)
 

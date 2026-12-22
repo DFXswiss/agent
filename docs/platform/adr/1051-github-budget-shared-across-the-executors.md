@@ -348,6 +348,22 @@ No floor, lane, rate or reserve changes.
 The replay of section 4 gives the same figures before and after (for example #1052's cut at twice today's load: 444 of 1 710 reads waited, longest 948 s, 337 holds by the fair share): it spreads the operations of each type evenly over 55 sessions, so none of its sessions passes its share by its writes; a task whose session writes much more than it reads is not in it.
 Tests: `tests/platform/runner/github/test_adr1051_budget.py` (a session with more writes than its even part keeps its reads, red on the state before with a read held for 539 s); `test_adr1051_report.py` and `test_adr798_budget.py` now count the reads alone.
 
+### Addendum of 2026-12-22: limit and remaining of one word, and a report counted once
+
+Two defects of section 2, found while the held reads of 2026-12-22 were traced; neither was shown in that day's figures.
+
+- **Limit and remaining.** Section 2 merged "the lowest remaining of that window and the highest limit", and a device's row (`store.WORD_UPSERT`) kept the new limit and the lower remaining of the window as well.
+  An App installation's limit grows with its repositories and users (5 000 and 50 for each repository: the DFX App's 7 850 is 57 repositories), so a repository added within a window changes the limit, while GitHub keeps what was used and answers the new limit less it.
+  The view then paired the new limit with the remaining of a word before the change (7 850 with 200 left instead of 3 040), and the read floor held every read.
+  Decision: of a window's words the limit and remaining of the one that shows the most used (`limit - remaining`) count together (`view.limit_and_remaining`), in the view, in a device's row and in the minute's row (`hub.github_budget_count`); what was used only grows in a window, so that word is the newest reading, and while the limit stays this is the lowest remaining as before.
+- **A report counted once.** The hub adds every report's counts to its minutes (`store.record`). A report that went out but whose answer was lost or did not verify gave its counts back (`budgets.give_back`), and the next report carried them again, so the hub counted them twice - and the write reserve of section 3 grows with the counted writes.
+  The CI controller did so after its own time limit of 15 s (`ci.budgets.REPORT_TIMEOUT_S`) while its runner went on with the report up to its control deadline of 60 s and a resend.
+  Decision: a report gives its counts back only when the hub surely did not take it - no hub runtime, a verified refusal, a request that never went out (`HubTransportError.sent`), the controller's `LinkUnreached` or a refusal of its runner other than `hub_unconfirmed`; one that went out without an answer that verifies gives nothing back (`budgets.Unconfirmed`, the runner's line `report_unconfirmed`, the controller's refusal `hub_unconfirmed`, its time limit and a link that broke after the report went out).
+  Such a report's counts may be lost when the hub did not take it after all: a count missing for one report of about 10 s lowers a rate of the hour a little, while a count added twice raised the write reserve; GitHub's own word (`remaining`) is unaffected either way.
+
+No floor, lane, share or runner version changes; a runner before this change still gives back what it may have sent, as before.
+Tests: `tests/platform/hub/test_github_budgets_view.py` and `tests/platform/hub/monitoring/test_github_budgets.py` (a limit raised and lowered within a window in the view, a raised one through the store and its minute), `tests/platform/runner/github/test_adr1051_report.py` and `tests/platform/runner/ci/test_budgets.py` (a report without an answer is not counted twice; one that never went out still gives its counts back), `tests/platform/runner/sync/test_http_keepalive.py` (`sent`); each red on the state before.
+
 ## Rejected alternatives
 
 - **Leases of requests per executor** (the hub hands each executor a number of requests per lane): a burst on one

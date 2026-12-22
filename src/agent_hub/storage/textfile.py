@@ -230,7 +230,7 @@ def _budgets(found: Sequence[view.View]) -> list[str]:
     gauge("limit", "The limit of a GitHub budget as GitHub names it.", [(i, None, i.limit) for i in found])
     gauge(
         "remaining",
-        "The lowest remaining of a GitHub budget the executors report.",
+        "The remaining of a GitHub budget the executors report: of their word with the most used in the window.",
         [(i, None, i.remaining) for i in found],
     )
     gauge(

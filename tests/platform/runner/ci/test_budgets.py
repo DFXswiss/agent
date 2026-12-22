@@ -17,7 +17,7 @@ from agent_runner.ci import budgets as ci_budgets
 from agent_runner.ci import controller
 from agent_runner.ci.area import Area
 from agent_runner.ci.github import APP_PENDING, CI_KIND, CI_SESSION, GitHubUnavailable
-from agent_runner.ci.link import LinkDown, LinkRefused
+from agent_runner.ci.link import LinkDown, LinkRefused, LinkTimeout, LinkUnreached
 from agent_runner.github import budgets as github_budgets
 from agent_runner.github import quota
 from agent_runner.github.client import RateGate
@@ -237,7 +237,12 @@ def test_the_pending_app_gate_is_never_reported_and_gets_no_view_of_the_hub() ->
 
 
 @pytest.mark.parametrize(
-    ("failure", "code"), [(LinkRefused("unknown_op"), "unknown_op"), (LinkDown("FileNotFoundError"), "link_down")]
+    ("failure", "code"),
+    [
+        (LinkRefused("unknown_op"), "unknown_op"),
+        (LinkRefused("hub_unavailable"), "hub_unavailable"),
+        (LinkUnreached("FileNotFoundError"), "link_down"),
+    ],
 )
 def test_a_report_the_runner_did_not_take_gives_its_counts_back(failure: Exception, code: str) -> None:
     found, _link, lines, budget = reporter(failure)
@@ -249,6 +254,37 @@ def test_a_report_the_runner_did_not_take_gives_its_counts_back(failure: Excepti
     found.link = Link(ANSWER)
     asyncio.run(found.report())
     assert lines[-1] == "ci.budgets answered"
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        (LinkRefused("hub_unconfirmed"), "hub_unconfirmed"),
+        (LinkDown("ConnectionResetError"), "link_down"),
+        (LinkTimeout("TimeoutError"), "link_down"),
+    ],
+)
+def test_a_report_the_hub_may_have_counted_gives_nothing_back(failure: Exception, code: str) -> None:
+    """Red on the old state: the runner had sent the report (or went on with it) and the hub had counted it, but the
+    controller gave its counts back and the next report carried them again."""
+    found, _link, lines, budget = reporter(failure)
+    assert asyncio.run(found.report()) is None
+    assert lines == [f"ci.budgets unanswered={code}"]
+    assert budget.counted == {}
+    found.link = Link(ANSWER)
+    asyncio.run(found.report())
+    ((_op, body),) = found.link.calls
+    assert body["budgets"][0]["counted"] == {"write": 0, "read": 0, "background": 0}
+
+
+def test_the_runner_answers_hub_unconfirmed_for_a_report_that_went_out_without_an_answer() -> None:
+    async def exchange(_body: Mapping[str, Any]) -> Mapping[str, Any] | None:
+        raise github_budgets.Unconfirmed("response_invalid")
+
+    body: dict[str, list[Any]] = {"budgets": [], "apps": [], "owners": []}
+    with pytest.raises(LinkRefused, match="hub_unconfirmed"):
+        asyncio.run(area(exchange).handle("budgets", body))
+    assert ci_budgets.UNCONFIRMED == "hub_unconfirmed"
 
 
 def test_nothing_to_report_sends_nothing() -> None:
@@ -328,13 +364,15 @@ class Hanging:
         raise AssertionError("unreachable")
 
 
-def test_a_report_the_runner_does_not_answer_ends_at_its_time_limit_and_gives_its_counts_back() -> None:
+def test_a_report_the_runner_does_not_answer_ends_at_its_time_limit_and_gives_nothing_back() -> None:
+    """The runner goes on with the report after the controller's time limit (its own wait is 60 s and a resend), so
+    the hub may count it; red on the old state, which gave its counts back for the next report to carry again."""
     found, _link, lines, budget = reporter(ANSWER)
     found.link, found.timeout = Hanging(), 0.05
     assert ci_budgets.REPORT_TIMEOUT_S < 60  # below the runner's wait for a hub that does not answer
     assert asyncio.run(asyncio.wait_for(found.report(), 5)) is None
     assert lines == ["ci.budgets unanswered=timeout"]
-    assert budget.counted == {"background": 1}  # carried by the next report
+    assert budget.counted == {}  # not given back
     assert budget.shared is None
 
 

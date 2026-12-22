@@ -147,12 +147,17 @@ class HubTransportError(Exception):
         claimed: str | None = None,
         reused: bool | None = None,
         cause: str | None = None,
+        sent: bool | None = None,
     ) -> None:
         self.reason = reason
         self.status = status
         self.claimed = claimed
         self.reused = reused
         self.cause = cause
+        self.sent = sent
+        """`hub_unreachable`: whether the request began to go out (`_Trace.sent`), None when not told. A request that
+        never went out cannot have reached the hub; one that did may have been carried out although its answer was
+        lost (`github.budgets.exchange`)."""
         super().__init__(reason)
 
     def describe(self) -> str:
@@ -210,6 +215,12 @@ class _Trace:
     @property
     def answered(self) -> bool:
         return "http11.receive_response_headers.complete" in self.events
+
+    @property
+    def sent(self) -> bool:
+        """True once the request's headers began to go out (HTTP/1.1 or HTTP/2): from then on the hub may carry it
+        out, whatever happens to its answer."""
+        return any(name.endswith("send_request_headers.started") for name in self.events)
 
 
 @dataclass(frozen=True)
@@ -580,15 +591,19 @@ class HubClient:
                 lane.pool_timeouts += 1
             stale = isinstance(error, _STALE_ERRORS) and trace.reused is True and not trace.answered
             kind = _StaleConnection if stale else HubTransportError
-            raise kind("hub_unreachable", reused=trace.reused, cause=type(error).__name__) from None
+            raise kind("hub_unreachable", reused=trace.reused, cause=type(error).__name__, sent=trace.sent) from None
         except TimeoutError:
             lane.deadlines += 1
-            raise HubTransportError("hub_unreachable", reused=trace.reused, cause="DeadlineExceeded") from None
+            raise HubTransportError(
+                "hub_unreachable", reused=trace.reused, cause="DeadlineExceeded", sent=trace.sent
+            ) from None
         except RuntimeError:
             if not client.is_closed:
                 raise
             # the lane's pool was built anew while this request waited for it (`_heal`)
-            raise HubTransportError("hub_unreachable", reused=trace.reused, cause="ClientRebuilt") from None
+            raise HubTransportError(
+                "hub_unreachable", reused=trace.reused, cause="ClientRebuilt", sent=trace.sent
+            ) from None
         finally:
             lane.in_flight -= 1
         return signed, status, response.headers, answer

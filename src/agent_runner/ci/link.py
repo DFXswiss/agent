@@ -44,6 +44,10 @@ class LinkDown(Exception):
     """The runner's socket is missing or the connection broke."""
 
 
+class LinkUnreached(LinkDown):
+    """The runner's socket could not be opened: the request never went out."""
+
+
 class LinkTimeout(LinkDown):
     """The runner took the request but did not answer within the call's time: it is there, but busy or hung."""
 
@@ -111,7 +115,7 @@ class RunnerLink:
         try:
             reader, writer = await asyncio.open_unix_connection(str(self.path), limit=LINE_MAX)
         except OSError as error:
-            raise LinkDown(type(error).__name__) from None
+            raise LinkUnreached(type(error).__name__) from None
         try:
             writer.write(_line({**body, "id": ident, "op": op}))
             await writer.drain()

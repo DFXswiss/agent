@@ -10,8 +10,9 @@ installation's `core` budget on their own figures, and the budget reached GitHub
 (`identity_of`: the rate gate's key `account:<id>`, `installation:<id>` or `app:<id>`, any other key only as a digest),
 the resource, GitHub's limit, remaining and reset and the time of that word (`seen`), what the daemon counted, held
 and held longest per lane since its last report (`quota.Budget.drained`) and the sessions that spent a read of
-their own in the window (neither background work nor writes count, `quota.Budget.spend`). A report the hub did not
-take gives its counts back (`give_back`), so the next one carries them.
+their own in the window (neither background work nor writes count, `quota.Budget.spend`). A report the hub surely did
+not take (never sent, refused) gives its counts back (`give_back`), so the next one carries them; one that went out
+without an answer that verifies may have been counted and gives nothing back (`Unconfirmed`).
 
 **The answer** (`take`): the hub's view of each budget across every daemon - limit, remaining, reset, sessions and
 the floors of its lanes - kept on the budget (`quota.Shared`) for `valid_for` seconds. The scheduler goes by it
@@ -163,7 +164,8 @@ def collect(gates: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[Taken]
 
 
 def give_back(taken: list[Taken]) -> None:
-    """A report the hub did not take: its counts go into the next one."""
+    """A report the hub surely did not take (`exchange`): its counts go into the next one. Never for a report the hub
+    may have counted (`Unconfirmed`): the next report would carry them again and the hub would add them twice."""
     for item in taken:
         budget = item.budget
         for lane, count in item.counted.items():
@@ -341,9 +343,16 @@ async def alarm(context: Any, sync: Any, body: Mapping[str, Any], answer: Mappin
     return raised
 
 
+class Unconfirmed(Exception):
+    """A report that went out to the hub without an answer that verifies (`exchange`): the hub may have counted it."""
+
+
 async def exchange(context: Any, body: Mapping[str, Any]) -> Mapping[str, Any] | None:
-    """One report to the hub (`POST /v1/device/github-budgets`) and its alarms; the hub's answer, None when it was
-    not taken (no hub runtime, a refusal, the hub out of reach). The daemon's own report and the CI controller's
+    """One report to the hub (`POST /v1/device/github-budgets`) and its alarms; the hub's answer, None when the hub
+    surely did not take it (no hub runtime, a verified refusal, the request never went out), `Unconfirmed` when it went
+    out and no answer verifies (a lost or broken answer, a deadline after it went out): the hub adds every report's
+    counts to its minutes (`agent_hub.github_budgets.store.record`), so the counts of such a report are not given back
+    (`give_back`) - sent again, they would count twice. The daemon's own report and the CI controller's
     (`agent_runner.ci.area.Area.budgets`) both go through it."""
     sync = runtime(context)
     if sync is None:
@@ -359,9 +368,12 @@ async def exchange(context: Any, body: Mapping[str, Any]) -> Mapping[str, Any] |
             reporter.refused_until = now + events.REFUSED_S
         _line(context, f"runner.github_budgets report_refused status={refused.status}")
         return None
-    except HubTransportError:
-        _line(context, "runner.github_budgets report_failed")
-        return None
+    except HubTransportError as failed:
+        if failed.reason == "hub_unreachable" and failed.sent is not True:
+            _line(context, "runner.github_budgets report_failed")
+            return None
+        _line(context, f"runner.github_budgets report_unconfirmed reason={failed.reason}")
+        raise Unconfirmed(failed.reason) from None
     await alarm(context, sync, body, answer, github_client.settings_for(context).wall())
     return answer
 
@@ -375,7 +387,10 @@ async def report(context: Any) -> float:
     apps = [{"slug": slug, "events": events} for slug, events in sorted(reporter.events.items())]
     if not items and not apps:
         return PERIOD_S
-    answer = await exchange(context, {"budgets": items, "apps": apps, "owners": []})
+    try:
+        answer = await exchange(context, {"budgets": items, "apps": apps, "owners": []})
+    except Unconfirmed:  # the hub may have counted it: its counts are not sent again
+        return PERIOD_S
     if answer is None:
         give_back(taken)
         return PERIOD_S

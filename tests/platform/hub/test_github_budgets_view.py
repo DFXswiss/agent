@@ -81,7 +81,27 @@ def test_a_word_of_an_ended_window_a_stale_or_a_future_word_counts_for_nothing()
     assert view.merge("i", "core", [word("a", 10, at=NOW - 120)], [], sessions=0, now=NOW) is not None
     two = view.merge("i", "core", [word("a", 10), word("a", 20, limit=7000)], [], sessions=0, now=NOW)
     assert two is not None
-    assert (two.limit, two.remaining, two.devices) == (7000, 10, 1)
+    assert (two.limit, two.remaining, two.devices) == (7000, 20, 1)  # the word with the most used: 6 980 of 7 000
+
+
+def test_a_limit_that_changes_within_a_window_is_paired_with_its_own_remaining() -> None:
+    """An App installation's limit grows with its repositories (5 000 and 50 per repository: the DFX App's 7 850 is 57
+    repositories); GitHub keeps what was used in the window. Red on the old state: the highest limit was paired with the
+    lowest remaining of a word before the change (7 850 with 200 left), and the read floor held every read."""
+    raised_at = NOW - 30
+    before = view.Word("a", NOW, 5000, 200, 3600.0, seen=raised_at - 5)  # 4 800 used of the old limit
+    after = view.Word("b", NOW, DFX, 3040, 3600.0, seen=raised_at + 5)  # 4 810 used of the new one
+    found = view.merge("installation:189561978", "core", [before, after], [], sessions=0, now=NOW)
+    assert found is not None
+    assert (found.limit, found.remaining) == (DFX, 3040)
+    assert found.remaining >= found.floors["read"]  # reads go on: 3 040 left above the read floor of the new limit
+    # a limit that falls: the new limit with its own remaining, never the old limit's reserve for it
+    lowered = view.Word("c", NOW, 5000, 140, 3600.0, seen=raised_at + 9)  # 4 860 used of the lower limit
+    found = view.merge("installation:189561978", "core", [before, after, lowered], [], sessions=0, now=NOW)
+    assert found is not None
+    assert (found.limit, found.remaining) == (5000, 140)
+    # while the limit stays, the word with the most used is the one with the lowest remaining
+    assert view.limit_and_remaining([word("a", 3000), word("b", 2500)]) == (LIMIT, 2500)
 
 
 def test_holds_of_a_read_or_a_write_in_the_last_15_minutes_are_the_hard_alarm() -> None:

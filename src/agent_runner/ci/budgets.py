@@ -15,9 +15,12 @@ The reports run in a background task of their own (`run`, started by `controller
 polls, steps and writes never wait for a report, and a report waits for the runner at most `REPORT_TIMEOUT_S`: the
 runner waits for the hub up to its control deadline and one resend, and a hung hub must not hold the next report.
 
-A report the runner did not take (an older runner without the operation, the hub out of reach, the socket down, no
-answer within `REPORT_TIMEOUT_S`) gives its counts back (`github.budgets.give_back`); the controller then goes by
-GitHub's word alone. A change of that state is one log line (`ci.budgets unanswered=<code>`, `ci.budgets answered`).
+A report that surely reached no hub (an older runner without the operation, the hub out of reach before the report went
+out, the runner's socket that does not open) gives its counts back (`github.budgets.give_back`); one the hub may have
+counted gives nothing back, since the hub adds every report's counts and a second send would count them twice: no
+answer within `REPORT_TIMEOUT_S` (the runner goes on with the report), a connection to the runner that broke after the
+report went out, or the runner's `hub_unconfirmed` (`UNCONFIRMED`). Either way the controller then goes by GitHub's word
+alone. A change of that state is one log line (`ci.budgets unanswered=<code>`, `ci.budgets answered`).
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_runner.ci.github import APP_PENDING, GitHubUnavailable
-from agent_runner.ci.link import LinkDown, LinkRefused
+from agent_runner.ci.link import LinkDown, LinkRefused, LinkUnreached
 from agent_runner.github import budgets
 
 OP = "budgets"
@@ -37,6 +40,8 @@ REPORT_TIMEOUT_S = 15.0
 """How long one report waits for the runner's answer (module docstring): longer than a hub that answers at all needs,
 far below the runner's wait for a hub that does not (its control deadline of 60 s and one resend)."""
 TIMEOUT = "timeout"
+UNCONFIRMED = "hub_unconfirmed"
+"""The runner's refusal of a report that went out to the hub without an answer (`github.budgets.Unconfirmed`)."""
 
 
 @dataclass
@@ -91,15 +96,18 @@ class Budgets:
         try:
             answer = await asyncio.wait_for(self.link.call(OP, **body), self.timeout)
         except LinkRefused as refused:
-            budgets.give_back(taken)
+            if refused.code != UNCONFIRMED:
+                budgets.give_back(taken)
             self._state(refused.code)
             return None
-        except LinkDown:
+        except LinkUnreached:
             budgets.give_back(taken)
             self._state("link_down")
             return None
-        except TimeoutError:
-            budgets.give_back(taken)
+        except LinkDown:  # the runner may have taken it and sent it to the hub: not given back
+            self._state("link_down")
+            return None
+        except TimeoutError:  # the runner goes on with it after this time limit: not given back
             self._state(TIMEOUT)
             return None
         found: Mapping[str, Any] = answer
