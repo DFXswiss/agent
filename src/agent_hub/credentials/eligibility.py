@@ -21,7 +21,8 @@ keep the eligibility rule above.
 The same set serves
 
 - `GET /v1/me/devices`: the devices a user may address with device requests, one row per device and org with the
-  workgroups that make it eligible and its presence;
+  workgroups that make it eligible and its presence (for an active admin's subscription purpose with `org` the rows of
+  that organization are its key holders instead, `org_key_holders`, ADR-1892);
 - `GET/PUT /v1/device/credentials/{owner}/{kind}` and `GET/PUT /v1/device/github-identities/{id}`: the device must
   be eligible for the owner;
 - the `credentials` hints and notices after a change of the owner's credentials (`agent_hub.credentials.notices`).
@@ -72,18 +73,24 @@ class EligibleDevice:
     enrolled_at: datetime
 
 
-def eligible_devices(connection: Connection, user_id: UUID | str) -> list[EligibleDevice]:
-    """The eligible devices of a user, one item per device and org, newest enrolment first (then device and org ID
-    descending, 02-data-model.md section 1.5)."""
+def _grouped(found: Iterable[tuple[UUID, str, UUID, UUID, datetime]]) -> list[EligibleDevice]:
+    """Rows `(device, kind, org, wg, enrolled_at)` as one item per device and org, newest enrolment first (then device
+    and org ID descending, 02-data-model.md section 1.5)."""
     grouped: dict[tuple[UUID, UUID], tuple[str, datetime, set[UUID]]] = {}
-    for device_id, kind, org_id, wg_id, enrolled_at in connection.execute(_ELIGIBLE, {"user": user_id}):
-        found = grouped.setdefault((device_id, org_id), (kind, enrolled_at, set()))
-        found[2].add(wg_id)
+    for device_id, kind, org_id, wg_id, enrolled_at in found:
+        entry = grouped.setdefault((device_id, org_id), (kind, enrolled_at, set()))
+        entry[2].add(wg_id)
     items = [
         EligibleDevice(device_id, kind, org_id, tuple(sorted(wgs, key=str)), enrolled_at)
         for (device_id, org_id), (kind, enrolled_at, wgs) in grouped.items()
     ]
     return sorted(items, key=lambda item: (item.enrolled_at, str(item.device_id), str(item.org_id)), reverse=True)
+
+
+def eligible_devices(connection: Connection, user_id: UUID | str) -> list[EligibleDevice]:
+    """The eligible devices of a user, one item per device and org, newest enrolment first (then device and org ID
+    descending, 02-data-model.md section 1.5)."""
+    return _grouped(connection.execute(_ELIGIBLE, {"user": user_id}))
 
 
 def eligible_device_ids(connection: Connection, user_id: UUID | str) -> set[UUID]:
@@ -119,6 +126,16 @@ _ORG_OWNERS = (
     "SELECT DISTINCT w.org_id" + ORG_KEY_HOLDER + " AND d.device_id = %(device)s AND w.org_id = ANY(%(users)s::uuid[])"
 )
 """The organizations among some whose credential key the device holds (`ORG_KEY_HOLDER`, ADR-1892)."""
+_ORG_HOLDERS = "SELECT dv.id, dv.kind, w.org_id, d.wg_id, dv.enrolled_at" + ORG_KEY_HOLDER + " AND w.org_id = %(org)s"
+
+
+def org_key_holders(connection: Connection, org_id: UUID | str) -> list[EligibleDevice]:
+    """The devices that hold an organization's credential key now (`ORG_KEY_HOLDER`, ADR-1892), one item per device
+    with the organization's workgroups it is assigned to, in the order of `eligible_devices`: the devices of
+    `GET /v1/me/devices` for an active admin's login of the organization's subscription (`agent_hub.requests.routes`),
+    whatever the admin's own `CK` eligibility - no consent and no own workgroup access is needed (ADR-1892, the rule
+    `agent_hub.requests.store` admits such a request by)."""
+    return _grouped(connection.execute(_ORG_HOLDERS, {"org": org_id}))
 
 
 def eligible_owners(connection: Connection, device_id: UUID | str, users: Iterable[UUID | str]) -> set[UUID]:
