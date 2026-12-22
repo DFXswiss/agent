@@ -55,6 +55,7 @@
   "hub/models/test_org_subscription_timing.py": 9.7,
   "hub/models/test_program_limits_timing.py": 107.2,
   "hub/models/test_program_quota_timing.py": 98.4,
+  "hub/models/test_rate_limited_timing.py": 7.2,
   "hub/models/test_release_statement_timing.py": 30.4,
   "hub/models/test_review_child_timing.py": 92.9,
   "hub/models/test_subscription_summary_program_timing.py": 156.8,
