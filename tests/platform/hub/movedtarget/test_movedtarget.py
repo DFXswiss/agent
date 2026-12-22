@@ -536,17 +536,17 @@ def test_an_undelivered_answer_does_not_count(ops: Ops) -> None:
     assert [row[2] for row in _events(ops, session) if row[0] == "ordered"] == [1, 1]
 
 
-@pytest.mark.parametrize("page", [store.SCAN_PAGE, 1], ids=["one-page", "page-by-page"])
+@pytest.mark.parametrize("page", [store.SCAN_PAGE_LIMIT, 1], ids=["one-page", "page-by-page"])
 def test_cases_that_wait_for_the_pull_request_state_never_hold_up_newer_ones(
     ops: Ops, monkeypatch: pytest.MonkeyPatch, page: int
 ) -> None:
     """More cases wait for a merge state that is not current than one pass takes: the pass goes on after its last case,
-    so the newer case is answered in the second pass, not never. The same with pages of one case (`store.SCAN_PAGE`,
-    Review 1 of #1970 at d1cbab4): a pass reads page after page, past the decided cases, until it has its cases or
-    reaches the end."""
+    so the newer case is answered in the second pass, not never. The same with pages of one case
+    (`store.SCAN_PAGE_LIMIT`, Review 1 of #1970 at d1cbab4): a pass reads page after page, past the decided cases,
+    until it has its cases or reaches the end."""
     _runner(ops)
     monkeypatch.setattr(jobs, "DECIDE_LIMIT", 2)
-    monkeypatch.setattr(store, "SCAN_PAGE", page)
+    monkeypatch.setattr(store, "SCAN_PAGE_LIMIT", page)
     for _ in range(3):
         _case(ops, current=False)
     _case(ops)

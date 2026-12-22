@@ -79,6 +79,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "monitor",
         "monitoring",
         "monitorops",
+        "movedtarget",
         "notices",
         "notifications",
         "offers",

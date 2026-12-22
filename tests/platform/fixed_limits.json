@@ -23,7 +23,8 @@
    "DECIDE_LIMIT": "page"
   },
   "src/agent_hub/movedtarget/store.py": {
-   "MAX_ANSWERS": "retry"
+   "MAX_ANSWERS": "retry",
+   "SCAN_PAGE_LIMIT": "page"
   },
   "src/agent_hub/subscriptions/orgowned.py": {
    "MAX_ITEMS": "answer",

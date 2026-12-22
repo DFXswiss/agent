@@ -2096,7 +2096,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Volume of the same test: 60,000 rows of `hub.moved_target_event`, 102,001 sessions, 220,000 transitions, 220,000 operations and 100,201 pull request links; the route reads none of them.
 - The job `movedtarget.decide` of the same check (no route), timed on one connection in the same run: the read of undecided cases 4.3 / 3.8 / 2.6, one decision 2.4 / 2.4 / 1.6, its read of the turn before a turn's start (by `session_transition_pkey`) 0.1 / 0.0 / 0.0, its read of the previous counted decision (by `moved_target_event_session`) 0.0 / 0.0 / 0.0.
 - Every parameterised read of the check in a generic plan, with `tests/platform/hub/movedtarget/test_movedtarget_plan_timing.py`: 650,060 rows of `hub.moved_target_event`, 300,030 tasks and sessions, 200,000 transitions and operations, 16 executions with the hub's defaults and 16 with `force_generic_plan` each.
-  No plan reads the table, the tasks, the sessions, the transitions or the operations in a sequential scan; the slowest execution of all is 19.6 ms (the job's read of undecided cases, one page of at most `SCAN_PAGE` 2,000 cases, `store._UNDECIDED`), every other one at most 2.7 ms.
+  No plan reads the table, the tasks, the sessions, the transitions or the operations in a sequential scan; every execution is at most 2.7 ms except the job's read of undecided cases (`store._UNDECIDED`, one page of at most `SCAN_PAGE_LIMIT` 1,000 cases), at most 6.5 ms with about 43,000 decided cases in its window.
+  That read enters `moved_target_event_found` at its cursor, its only bound, in the custom and the generic plan alike; with a second bound `at > since` beside it, the scan began at the cursor's first case and filtered every older case (Review 1 of #1970 at ef2185e measured 60.7 ms).
 - Measured: 2026-12-22 by #1970 (the fixes of Review 1 at d1cbab4).
 
 ## Partly measured

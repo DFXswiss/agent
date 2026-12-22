@@ -19,6 +19,12 @@ a connection with `plan_cache_mode = force_generic_plan` (a setting of that test
 timed from the call to its last row and must stay below `BOUND_MS` - no average, percentile or repetition excuses one.
 The generic plan of each statement (`EXPLAIN (GENERIC_PLAN)`) reads none of the seeded tables in a sequential scan, and
 names the indexes of `INDEXES`; the inserts of the check (`INSERTS`) are planned the same way and not run.
+
+The job's read of undecided cases (`store._UNDECIDED`) runs on every tick of the job: Review 1 of #1970 at ef2185e
+measured it at 60.7 ms in a custom plan, because the scan began at the cursor's first case and filtered every older case
+by a second bound `at > since`. Its cursor is now its only bound, so its plan enters `moved_target_event_found` at the
+cursor (`UNDECIDED_COND`) and reads one page; every execution of it stays below `UNDECIDED_BOUND_MS`, the cursor at the
+start of the window that holds about 43,000 decided cases.
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ import re
 import time
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -47,6 +54,8 @@ LISTED = 30
 EXECUTIONS = 16
 """Executions per connection: the first five custom, from the sixth prepared on the server, then generic plans."""
 BOUND_MS = 100.0
+UNDECIDED_BOUND_MS = 20.0
+UNDECIDED_COND = "Index Cond: (ROW(at, id) > ROW($1, $2))"
 _SEEDED = ("hub.task", "hub.session", "hub.moved_target_event", "hub.session_transition", "hub.operation")
 _SCANNED = re.compile(r"Seq Scan on (moved_target_event|task|session|session_transition|operation)\b")
 _SEED = (
@@ -150,12 +159,8 @@ def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]
         "outbox._SESSION": (outbox._SESSION, (session,)),
         "store._UNDECIDED": (
             store._UNDECIDED,
-            {
-                "since": now - store.SCAN_WINDOW,
-                "after_at": store.FIRST[0],
-                "after_id": store.FIRST[1],
-                "page": store.SCAN_PAGE,
-            },
+            # the cursor at the start of the window, as `store.undecided` moves it there (all ~43,000 cases in reach)
+            {"after_at": now - store.SCAN_WINDOW, "after_id": str(UUID(int=0)), "page": store.SCAN_PAGE_LIMIT},
         ),
         "store._SESSION": (store._SESSION, (session,)),
         "store._TURN_START": (store._TURN_START, (session, now)),
@@ -239,9 +244,18 @@ def test_every_read_of_the_check_stays_within_the_bound_in_its_generic_plan(migr
             if name == "notices._LISTED":
                 assert answered == LISTED, answered
                 print(plan)
+            if name == "store._UNDECIDED":
+                # entered at the cursor in the generic and in the custom plan alike, one page read
+                custom = "\n".join(row[0] for row in default.execute("EXPLAIN " + statement, params).fetchall())
+                assert UNDECIDED_COND in plan, plan
+                assert "Index Cond: (ROW(at, id) > ROW(" in custom, custom
+                assert "(at >" not in custom, custom
+                assert answered == store.SCAN_PAGE_LIMIT, answered
+                print(custom)
+                over += [f"{name} {value:.1f}" for value in by_default + by_force if value >= UNDECIDED_BOUND_MS]
             print(
                 f"{name}: ms max default {max(by_default):.1f}, forced generic {max(by_force):.1f}"
                 f" (median {sorted(by_force)[EXECUTIONS // 2]:.1f})"
             )
             over += [f"{name} {value:.1f}" for value in by_default + by_force if value >= BOUND_MS]
-    assert over == [], f"executions at or over {BOUND_MS} ms: {over}"
+    assert over == [], f"executions at or over {BOUND_MS} ms ({UNDECIDED_BOUND_MS} ms for store._UNDECIDED): {over}"
