@@ -27,7 +27,7 @@ import pytest
 
 from agent_doubles.github.repos import SeedError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import merge_base, start_conflicts
+from agent_runner.github import archives, merge_base, start_conflicts, tarsafe
 from agent_runner.github.client import GitHubError
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.operations.extensions import OperationFailed
@@ -688,6 +688,46 @@ def test_a_base_archive_the_check_takes_is_recorded_for_the_task(
         assert any("/tarball/" in path for path in double.paths())
         used = await env.rows("SELECT task_id::text FROM runner.github_archive_use")
         assert used == [(TASK,)]
+
+    run(store_dsn, double, body)
+
+
+def test_a_base_archive_larger_than_the_platform_reads_is_unknown(
+    store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2039 section 4 (a): an archive of the base larger than `archives.ARCHIVE_LIMIT` is `mergeability_unknown`,
+    not retryable, for both executors; nothing is created."""
+    double = start_github(public=None, world=world())
+    SCRATCH[0] = tmp_path / "tmp"
+    monkeypatch.setattr(archives, "ARCHIVE_LIMIT", 1)
+
+    async def body(env: Env) -> None:
+        large = await fails(env, "github.create_branch", {"repo": MANY, "branch": "w", "from": "wide"})
+        assert (large.code, large.retryable) == ("mergeability_unknown", False)
+        assert "a larger archive of the base than the platform reads" in str(large.message)
+        large = await fails(env, "github.create_pull_request", {**pull("wide"), "repo": MANY})
+        assert (large.code, large.retryable) == ("mergeability_unknown", False)
+        assert "refs/heads/w" not in refs(double, MANY)
+        assert posted(double) == []
+
+    run(store_dsn, double, body)
+
+
+def test_a_refused_archive_ends_as_github_merge_base_ends_it(
+    store_dsn: str, double: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An archive refused as unsafe (`tarsafe.UnsafeArchive`) is `upstream_error` with a message, as `github.merge_base`
+    answers it; nothing is created."""
+
+    async def refused(*_args: Any, **_kwargs: Any) -> Path:
+        raise tarsafe.UnsafeArchive("archive_invalid")
+
+    monkeypatch.setattr(merge_base, "_archive", refused)
+
+    async def body(env: Env) -> None:
+        failed = await fails(env, "github.create_branch", {"repo": MANY, "branch": "w", "from": "wide"})
+        assert (failed.code, failed.message) == ("upstream_error", start_conflicts.ARCHIVE_REFUSED)
+        assert "refs/heads/w" not in refs(double, MANY)
 
     run(store_dsn, double, body)
 

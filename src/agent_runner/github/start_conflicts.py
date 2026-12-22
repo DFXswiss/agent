@@ -50,11 +50,13 @@ before the check answered. A rate limit keeps its own handling (the pipeline hol
 A ref GitHub answers missing (`404`) is no unknown state: a missing head or base of a pull request is `not_found`, as
 GitHub's refusal of the `POST` would be, and a missing working branch makes the next of the hub's order the working
 branch; when none of them exists, the operation fails `not_found` (`NO_WORKING_BRANCH`). A
-merge the platform cannot compute - more file contents than `merge_base.MAX_BLOB_READS`, or a tree GitHub lists only
-truncated - is `mergeability_unknown` as well, not retryable (a repetition would compute the same), with the way out
+merge the platform cannot compute - more file contents than `merge_base.MAX_BLOB_READS`, a tree GitHub lists only
+truncated, or an archive of the base larger than the platform reads (`archives.ARCHIVE_LIMIT`, `snapshot.TooLarge`) -
+is `mergeability_unknown` as well, not retryable (a repetition would compute the same), with the way out
 to request it again later, or to start from the current head of the base, which needs no merge check
 (`TOO_LARGE_STEP`; for a branch only when its pull request will target the working branch, else a person,
-`TOO_LARGE_BRANCH_STEP`).
+`TOO_LARGE_BRANCH_STEP`). An archive refused as unsafe (`tarsafe.UnsafeArchive`) ends as `github.merge_base` ends it:
+`upstream_error` (or the refusal's own code) with `ARCHIVE_REFUSED`.
 
 **Not covered** (ADR-2039 section 6): a pull request opened with `gh pr create`, on GitHub's web page or by a local
 agent outside the platform's operations, and a branch pushed by a local agent: none of them passes these executors.
@@ -70,7 +72,7 @@ from typing import Any
 from urllib.parse import quote
 
 from agent_runner import bulkio
-from agent_runner.github import gitobj, merge3, merge_base, ops, snapshot
+from agent_runner.github import gitobj, merge3, merge_base, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
@@ -117,7 +119,10 @@ UNKNOWN_TEXT = (
 )
 UNANSWERED = "GitHub did not answer a read of the merge"
 UNANSWERED_STEP = "The platform tries again by itself; when it still fails, request the operation again later."
-TOO_LARGE = "the merge needs more file reads or a larger tree listing than the platform makes"
+TOO_LARGE = (
+    "the merge needs more file reads, a larger tree listing or a larger archive of the base than the platform reads"
+)
+ARCHIVE_REFUSED = "Nothing was created: the repository archive was refused, so the merge could not be computed."
 TOO_LARGE_STEP = (
     "The platform does not retry it, as a repetition now computes the same: request it again later, or start a new"
     " branch from the current head of {base} (github.create_branch with from {base}), which needs no merge check, and"
@@ -367,8 +372,11 @@ async def conflicting_paths(ctx: OperationContext, client: GitHubClient, start: 
             if common is None or common in (start.base_sha, start.head_sha):
                 return []
             conflicts = await _merged(ctx, client, start, common)
-    except merge_base.TooManyBlobs:
+    except (merge_base.TooManyBlobs, snapshot.TooLarge):  # more contents, or a larger archive, than the platform reads
         raise _unknown(start, retryable=False) from None
+    except tarsafe.UnsafeArchive as error:  # as `github.merge_base` maps a refused archive (`merge_base._merge`)
+        code = "upstream_error" if error.code == "archive_invalid" else error.code
+        raise OperationFailed(code, message=ARCHIVE_REFUSED) from None
     except OperationFailed as failed:
         if failed.code != "size_exceeded":
             raise

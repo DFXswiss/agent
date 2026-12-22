@@ -16,6 +16,7 @@ from agent_runner import registry
 from agent_runner.crypto.log import verify
 from agent_runner.crypto.log.vectors import W1, LogBuilder, pid, sig_pk
 from agent_runner.errors import RunnerError
+from agent_runner.github import start_conflicts
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.reconcile.engine import Engine
 from agent_runner.sessions import reconcile as session_reconcile
@@ -664,6 +665,42 @@ def test_reconcile_step_takes_the_desired_sessions_of_the_hub(rig: Rig) -> None:
         await session_reconcile.sessions_step(SimpleNamespace(desired=None, context=env.context))  # type: ignore[arg-type]
         nothing = SimpleNamespace(desired={"sessions": []}, context=SimpleNamespace(identity=None))
         await session_reconcile.sessions_step(nothing)  # type: ignore[arg-type]
+
+    run(rig, body)
+
+
+@pytest.fixture
+def no_start_order() -> Any:
+    """The runner's held order `conflict_free_start` (ADR-2039) is forgotten after the test."""
+    yield
+    start_conflicts.forget()
+
+
+def test_reconcile_step_takes_the_hubs_order_of_a_conflict_free_start(rig: Rig, no_start_order: None) -> None:
+    """ADR-2039: the sessions step hands the device state to `start_conflicts.take`, so the hub's order
+    `conflict_free_start` reaches the runner's executors; null or absent, the runner checks nothing."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        svc = make_service(found)
+        env.context.session_service = svc
+        base = env.hub.active_state
+        whole = {"api": 1, "max_object_bytes": 1 << 30, "log_max_object_bytes": 1 << 30, **EXCLUDING}
+        steps = [step for step in registry.reconcile_steps() if step.order <= 50]
+        seen: list[bool] = []
+        for order in ({"working_branches": ["develop", ":default"]}, None, ...):
+            extra = {} if order is ... else {"conflict_free_start": order}
+            env.hub.active_state = lambda extra=extra: {
+                **base(),
+                **deciding({"contexts": whole}),
+                "sessions": [],
+                **extra,
+            }
+            run_ = await Engine(env.context, steps).run_once()
+            assert run_ is not None
+            assert run_.halted is None, env.log()
+            seen.append(start_conflicts.ordered())
+        assert seen == [True, False, False]
 
     run(rig, body)
 
