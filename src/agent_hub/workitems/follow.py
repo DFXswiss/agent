@@ -298,17 +298,36 @@ def frame(context: Any, follow: Follow) -> None:
 
 
 def ended(connection: Connection, follow: Follow, now: datetime) -> None:
-    """The end of `follow` once its frames are sent: only while it owes them, nothing is left to move, and it is still
-    the follow whose frames were sent (`generation`). The statement takes no lock of the trees: when a new move of
-    the parent holds the row, the statement waits for it and then checks the new row again - but its look at the
-    sub-tasks stays the one from before that move, so only the generation, which the move raised, keeps it from
-    ending the new follow while its sub-tasks are off the new topic; the next pass takes the new follow."""
+    """The end of `follow` once its frames are sent: only while it is still the follow whose frames were sent
+    (`generation`), still owes them, and nothing is left to move. Three statements, in this order, in the caller's
+    transaction (READ COMMITTED, the hub's default): the follow's row `FOR UPDATE` with its identity - a new move of
+    the parent writes that row in its own transaction (`record`), so once the lock is granted every such move has
+    committed or waits for this transaction -; then, in a new statement and so on a snapshot taken after the lock, the
+    sub-tasks off the parent's topic; then the end. Only one path leaves sub-tasks off their parent's topic: a move of
+    the parent that names it in `hub.subtask_follow`, and that move writes the follow's row in the same transaction.
+    Every other write keeps a sub-task on its parent's topic - the trigger `task_tree` repairs it for every writer that
+    changes a hierarchy column, a plain write of a sub-task changes no topic, a move of the parent by the previous hub
+    code takes its sub-tasks along in the same update -, so nothing between the check and the end makes it untrue. It
+    takes no lock of the trees, as the frames before it; the row lock lasts two short reads and one write, less than
+    a step holds it."""
+    held = connection.execute(
+        "SELECT 1 FROM hub.task_follow WHERE task_id = %s AND generation = %s AND state = 'running' AND frames"
+        " FOR UPDATE",
+        (follow.task_id, follow.generation),
+    ).fetchone()
+    if held is None:
+        return
+    left = connection.execute(
+        f"SELECT 1 FROM hub.task t JOIN hub.task p ON p.id = %s WHERE {_SUBTASK}"
+        " AND t.topic_id IS DISTINCT FROM p.topic_id LIMIT 1",
+        (follow.task_id, follow.task_id),
+    ).fetchone()
+    if left is not None:
+        # a move left sub-tasks behind: the next pass moves them first, then sends the frames again
+        return
     connection.execute(
-        "UPDATE hub.task_follow f SET state = 'done', frames = false, attempts = 0, finished_at = %s"
-        " WHERE f.task_id = %s AND f.generation = %s AND f.state = 'running' AND f.frames AND NOT EXISTS ("
-        f" SELECT 1 FROM hub.task t JOIN hub.task p ON p.id = f.task_id WHERE {_SUBTASK.replace('%s', 'f.task_id')}"
-        " AND t.topic_id IS DISTINCT FROM p.topic_id)",
-        (now, follow.task_id, follow.generation),
+        "UPDATE hub.task_follow SET state = 'done', frames = false, attempts = 0, finished_at = %s WHERE task_id = %s",
+        (now, follow.task_id),
     )
 
 

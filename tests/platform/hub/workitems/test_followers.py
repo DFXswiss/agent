@@ -685,6 +685,9 @@ def test_the_end_of_the_frames_never_ends_the_follow_of_a_newer_move(desk: Desk)
 
     def end() -> None:
         with transaction(_context(desk).pool) as connection:
+            # the job's transactions run at the hub's default isolation, which `ended` relies on (a new snapshot for
+            # each statement, so its look at the sub-tasks comes after the lock of the follow's row)
+            assert connection.execute("SHOW transaction_isolation").fetchone() == ("read committed",)
             follow.ended(connection, due, desk.hub.clock())
 
     _race(desk, move, end)
