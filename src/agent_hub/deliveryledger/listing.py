@@ -10,11 +10,14 @@ the `Link` header (`rel="next"`). An organization webhook has the same list unde
 which needs the organization permission "Webhooks" of open decision O-3: no source of this package reads it
 (`agent_hub.deliveryledger.sources`).
 
-- `Source`: one webhook the hub may list - its key (`hook`), its `kind`, `page(cursor)` and `redeliver(attempt_id)`.
-  A source sends through a counted client of the hub (`agent_hub.github_calls`, ADR-2032 S0) and turns every failure
-  to send into `Failed` with a code, never an exception of the client library.
+- `Source`: one webhook the hub may list - its key (`hook`), its `kind`, `page(cursor)`, `redeliver(attempt_id)` and
+  `budget(now)`, the points of the App's own limit its last answer left (0 while a rate limit holds the source, None
+  while unknown). A source sends through a counted client of the hub (`agent_hub.github_calls`, ADR-2032 S0), turns
+  every failure to send into `Failed` with a code, never an exception of the client library, and keeps a rate limit
+  answer of its own requests to itself: it never puts the hold of another user of the App in place.
 - `parse_page`: the attempts of one answer and the next cursor; an answer that is not GitHub's list is `Failed`
-  (`hook_missing` for `404`, `unauthorized` for `401`, `rate_limited` for `403`/`429`, `invalid_answer` otherwise).
+  (`hook_missing` for `404`, `unauthorized` for `401`, `rate_limited` for `403`/`429`, `cursor_refused` for
+  `400`/`422`, GitHub's answer to a cursor it no longer takes, `invalid_answer` otherwise).
   An attempt whose fields are not GitHub's forms is left out; a field that is no event or action name is None.
 - `asked`: the outcome of a redelivery's answer - `asked` (`202`), `gone` (`404`, `422`: GitHub cannot send it again)
   or `failed`.
@@ -92,6 +95,10 @@ class Source(Protocol):
         """GitHub's status of the redelivery of attempt `attempt_id`."""
         ...
 
+    def budget(self, now: float) -> int | None:
+        """The points of the App's own limit the source's last answer left at `now` (module docstring)."""
+        ...
+
 
 def _positive(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
@@ -157,6 +164,8 @@ def parse_page(status: int, body: bytes, link: str | None) -> Page:
         raise Failed("unauthorized")
     if status in (403, 429):
         raise Failed("rate_limited")
+    if status in (400, 422):
+        raise Failed("cursor_refused")
     try:
         items = json.loads(body) if status == 200 else None
     except (ValueError, RecursionError):

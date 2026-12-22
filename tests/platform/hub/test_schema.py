@@ -1617,6 +1617,49 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
     ],
     "github_delivery_relay": [("id", SI), ("seq", BI), ("relayed_at", TS)],
+    # the health of every webhook whose list of deliveries the hub compares, and every listed delivery it did not hold
+    # (ADR-2032 S1, migration 20261222182000_github_delivery_ledger): keys, GitHub's IDs, times, codes and counts
+    "gh_hook_health": [
+        ("hook", T),
+        ("kind", T),
+        ("created_at", TS),
+        ("updated_at", TS),
+        ("lease_until", TS),
+        ("lease_holder", U),
+        ("compared_through", TS),
+        ("compared_at", TS),
+        ("walk_cursor", T),
+        ("walk_top_at", TS),
+        ("walk_started_at", TS),
+        ("walk_missing", INT),
+        ("walk_floor", TS),
+        ("accepted_at", TS),
+        ("listed_at", TS),
+        ("error", T),
+        ("error_at", TS),
+        ("import_reason", T),
+        ("import_at", TS),
+        ("open_failed", INT),
+        ("open_signature", INT),
+    ],
+    "gh_delivery_gap": [
+        ("id", BI),
+        ("hook", T),
+        ("delivery_id", T),
+        ("attempt_id", BI),
+        ("event", T),
+        ("action", T),
+        ("repository_id", BI),
+        ("installation_id", BI),
+        ("http_status", INT),
+        ("reason", T),
+        ("delivered_at", TS),
+        ("listed_at", TS),
+        ("asks", SI),
+        ("asked_at", TS),
+        ("closed_at", TS),
+        ("closed_by", T),
+    ],
     # the GitHub budgets the central executors report and the words for the webhook alarms (ADR-1051, migration
     # 20261212160512_github_budgets)
     "github_budget_word": [
@@ -3937,6 +3980,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ),
         # one open hold per session (ADR-1148 section 6, migration 20261214121724_urgency_hold)
         ("urgency_hold", "session_id) WHERE (released_at IS NULL"),
+        # one gap per webhook and delivery (ADR-2032 S1, migration 20261222182000_github_delivery_ledger)
+        ("gh_delivery_gap", "hook, delivery_id"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
