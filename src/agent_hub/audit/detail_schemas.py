@@ -3692,6 +3692,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],
@@ -3819,6 +3820,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],
@@ -3872,6 +3874,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],

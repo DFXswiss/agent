@@ -59,11 +59,12 @@
   keeps that model as a required model on its device, which drops a listed binding
   (`agent_runner.prompts.resume.requested`, also after a resume). A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
-    was created, **on any device** (a session still `stopping` is never resumed from); a session that ended before
-    it ever worked with a reason meaning no agent ran in it - refused for lack of capacity (KOR-14), ended for the
-    task's chosen model (`model_outdated`, ADR-641 section 2 as amended) or moved off a failed device while it still
-    started (`device_failed`) - is skipped: the session before it counts, none for a new task
-    (`agent_hub.sessions.derive.ran_no_agent_sql`, also `agent_hub.contexts.start_failures.refused`);
+    was created, **on any device** (a session still `stopping` is never resumed from); a session that ended before it
+    ever worked with a reason meaning no agent ran in it - refused for lack of capacity (KOR-14), ended for the task's
+    chosen model (`model_outdated`, ADR-641 section 2 as amended) or moved off a failed device while it still started
+    (`device_failed`) or off a device not updated in time (`runner_not_updated`) - is skipped: the session before it
+    counts, none for a new task (`agent_hub.sessions.derive.ran_no_agent_sql`, also
+    `agent_hub.contexts.start_failures.refused`);
   - `context`: the newest complete context checkpoint of the task's main sessions `{object_id, session_id,
     created_at, size}` (`agent_hub.contexts.store.newest`) - for the successor of a session lost with its device the
     checkpoint the hub pinned at the move while it is complete (`session.restore_object`, ADR-087 section 3) -, from
