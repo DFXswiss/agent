@@ -22,6 +22,7 @@ import struct
 import subprocess
 import zlib
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -1111,7 +1112,7 @@ def test_the_hub_reads_a_blob_without_keeping_it() -> None:
             return type("Answer", (), {"data": {"path": path}})()
 
     app = App()
-    read = hubfacts.AppRead(app)  # type: ignore[arg-type]
+    read = hubfacts.AppRead(app, lambda: datetime.now(UTC))  # type: ignore[arg-type]
     assert asyncio.run(read.get(f"/repos/{REPO}/git/blobs/{SHA_A}")) == {"path": f"/repos/{REPO}/git/blobs/{SHA_A}"}
     asyncio.run(read.get(f"/repos/{REPO}/git/trees/{HEAD}"))
     assert app.kept == [(f"/repos/{REPO}/git/blobs/{SHA_A}", False), (f"/repos/{REPO}/git/trees/{HEAD}", True)]

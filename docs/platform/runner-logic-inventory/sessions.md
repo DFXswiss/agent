@@ -652,9 +652,9 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - names: agent_runner.operations.pipeline:Pipeline._check, agent_runner.operations.checks:check, agent_runner.operations.checks:effective, agent_runner.operations.checks:TYPES, agent_runner.operations.checks:TRAILER_RE, agent_runner.operations.checks:PROTECTED_FIELD, agent_runner.operations.rules:protected, agent_runner.operations.rules:COMMIT_LIMITS,
   agent_runner.operations.rules:PULL_REQUEST_LIMITS, agent_runner.operations.rules:SECRET_PATTERNS, agent_runner.subagents.target_checks:instruct_check, agent_runner.subagents.target_checks:stop_check
 - kind: policy-check, threshold, fallback
-- decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, a subagent's model against the device's model catalog
-  (except a `review` request for a model outside that catalog, which passes on to the hub's check H4b, ADR-1882 amendment of 2026-12-21 "the runner passes the reviewer request on to the hub"), the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
-- inputs: the plaintext parameters (the hub cannot read them), the workgroup settings stored on this device, the device's model catalog, local operation rows, constants of the installed code.
+- decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
+  A subagent's model against the device's model catalog left the device on 2026-12-22 (ADR-1882 amendment of that day): the hub's check H4b alone decides it, the device checks the model ID's form only.
+- inputs: the plaintext parameters (the hub cannot read them), the workgroup settings stored on this device, local operation rows, constants of the installed code.
 - hub knows today: only `local_check` `passed`/`rejected` with the error code; the hub runs its own checks H1-H5 on metadata (`src/agent_hub/operations/register.py`, `src/agent_hub/operations/limits.py`).
 - two devices differ: two releases accept different parameters, sizes or secret patterns; a device with older workgroup settings allows a repository or branch another refuses.
   This is a rights difference between devices.
@@ -993,7 +993,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 **Which items belong to the two running tasks**
 
 - Pull request #818 (the hub chooses the subscription of a session): SE-10, SE-28, SE-37, SE-53; SE-21 falls away with it.
-  The device's model catalog (`AGENT_RUNNER_MODEL_CATALOG`) is also read by the formal check of `subagent.request` (SE-40), so that check must switch to the hub's choice in the same step.
+  The device's model catalog (`AGENT_RUNNER_MODEL_CATALOG`) was also read by the formal check of `subagent.request` (SE-40); since the ADR-1882 amendment of 2026-12-22 that check reads it no more, the hub's check H4b decides the model.
 - Pull request #819 (one load score per device): SE-01, SE-02, SE-03, SE-04, SE-05, SE-08, SE-35, SE-52; SE-09 and SE-39 re-place sessions on the device and must use the same decision.
 
 **The device chooses a VM in five places**

@@ -1,9 +1,13 @@
-"""ADR-1882 decision 4 through the runner's formal check (amendment of 2026-12-21).
+"""A subagent's model through the runner's formal check and the hub's check H4b (ADR-1882 decision 4 and its
+amendments of 2026-12-21 and 2026-12-22).
 
-The runner's check of `subagent.request` (`agent_runner.operations.checks.check`, step 7) passes a request with the
-profile `review` whose model the packaged catalog does not list on to the hub. Here such requests pass the runner's
-real check and register at the real hub as the runner sends them (`child_model`, `child_profile`): the hub decides the
-reviewer of decision 4 and refuses every other model outside the task's pin, never by a model of its own choice."""
+The runner's check of `subagent.request` (`agent_runner.operations.checks.check`) judges no model beyond its syntax,
+under every profile (rule E-76). Here requests pass the runner's real check and register at the real hub as the runner
+sends them (`child_model`, `child_profile`): the hub decides the reviewer of decision 4 and refuses every other model
+outside the task's pin (`params_invalid`) or, without a pin, outside its catalog (`model_not_allowed`) - each case the
+runner's catalog check refused before, never by a model of its own choice. The runner's former refusal of any model for
+a session without a recorded access has no counterpart: a session that registers operations runs on an access, and the
+child's access is the hub's order for the child's model (ADR-818 section 5), never the parent's."""
 
 from __future__ import annotations
 
@@ -94,7 +98,46 @@ def test_the_runner_hands_every_review_model_on_and_the_hub_refuses_all_but_the_
 
 
 @pytest.mark.parametrize("profile", [None, "development"])
-def test_without_the_profile_review_the_runner_refuses_as_before(profile: str | None) -> None:
-    with pytest.raises(CheckFailed) as refused:
-        _runner_checked(ASTRA, profile)
-    assert refused.value.code == "model_not_allowed"
+@pytest.mark.parametrize(
+    "case",
+    [
+        (True, ASTRA, ("rejected", "params_invalid")),
+        (True, "vendor/unknown-model", ("rejected", "params_invalid")),
+        (True, FABLE, ("accepted", None)),
+        (False, ASTRA, ("rejected", "model_not_allowed")),
+        (False, "vendor/unknown-model", ("rejected", "model_not_allowed")),
+        (False, FABLE, ("accepted", None)),
+    ],
+)
+def test_every_profile_passes_the_runner_and_the_hub_refuses_a_model_outside_the_pin_or_the_catalog(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, profile: str | None, case: tuple[bool, str, tuple[str, str | None]]
+) -> None:
+    """ADR-1882 amendment of 2026-12-22: without the profile `review` the runner refused a model outside its packaged
+    catalog itself (`model_not_allowed`); now it passes the request on, and the hub refuses it - outside the task's pin
+    (`multi_agent` on) `params_invalid`, outside the catalog of every access kind (no pin) `model_not_allowed` - and
+    accepts a model of both. `case`: whether `multi_agent` is on, the model, the hub's decision."""
+    multi_agent, model, outcome = case
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    checked = _runner_checked(model, profile)
+    assert (checked["model_id"], checked.get("profile")) == (model, profile)
+    config = keys.hub.config
+    if not multi_agent:
+        _without_multi_agent(keys)
+    try:
+        operation, answer = _registered(ops, session, checked)
+        assert ops.operation(operation)[:2] == outcome
+    finally:
+        settings.bind(config)
+    assert ("child_session_id" in answer) is (outcome[0] == "accepted")
+    if outcome[0] == "rejected":  # no child and no combination of one
+        assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+
+
+def test_a_malformed_model_never_reaches_the_hub() -> None:
+    """The syntax of a model ID stays the runner's formal check (`params_invalid`), also under the profile `review`."""
+    for profile in (None, "review"):
+        with pytest.raises(CheckFailed) as refused:
+            _runner_checked("-not a model", profile)
+        assert refused.value.code == "params_invalid"
