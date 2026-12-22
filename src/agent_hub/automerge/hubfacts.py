@@ -13,7 +13,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   reads a blob once, not on every build. One `AppRead` serves the builds of one pass and gives an answer it read in
   the last `MEMO_S` again without a request: the rules of a build read the pull request, its files and the checks of
   its head several times, and the builds of a repository its branch rules and the files of its base (incident of
-  2026-12-22); only the last read of the pull request, which finds a head that moved, always asks (`AppRead.fresh`).
+  2026-12-22); only the last read of the pull request, which finds a head that moved, always asks (`AppRead.fresh`),
+  and a git blob is never kept there either.
 - **Build** (`build`): the facts of the pull request's current head in the words of the facts contract, step by step
   as `read_facts` read them, with the same failing value of each fact that does not read; a failure of the codes of
   `rules.read.HOLDING` is raised, never a failing value. Not built: `criteria`, which the hub's merge executor checks
@@ -181,7 +182,11 @@ class AppRead:
 
     async def _rest(self, path: str, params: Params | None = None, *, keep: bool = True) -> Any:
         """GitHub's answer of `path` and `params`, or the one read in the last `MEMO_S` (module docstring, "Read");
-        a copy, so no caller sees another's changes."""
+        a copy, so no caller sees another's changes. An answer read without `keep` (a git blob) is never kept here
+        either: no file content outlives its caller (E-67)."""
+        if not keep:
+            self.asked += 1
+            return await self.app.rest(path, params, keep=False)
         key = (path, tuple(sorted((name, str(value)) for name, value in (params or {}).items())), keep)
         now = self.clock()
         kept = self.memo.get(key)

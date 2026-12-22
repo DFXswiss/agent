@@ -94,6 +94,18 @@ def test_a_missing_file_is_kept_and_any_other_failure_is_asked_again() -> None:
     assert len(app.calls) == 3  # a hold of the budget is never kept
 
 
+def test_a_git_blob_is_never_kept() -> None:
+    """A blob is read without the reader's ETag cache so that no file content outlives its caller (E-67): the memo
+    keeps none either, and every read asks GitHub."""
+    path = "/repos/o/r/git/blobs/" + "b" * 40
+    app = FakeApp({path: {"content": "cG5n"}})
+    found = read(app)
+    for _ in range(2):
+        assert asyncio.run(found.get(path)) == {"content": "cG5n"}
+    assert len(app.calls) == 2
+    assert found.memo == {}
+
+
 def test_the_pages_of_a_list_are_kept_each() -> None:
     app = FakeApp({"/repos/o/r/pulls/7/files": [{"filename": "a.py"}]})
     found = read(app)
