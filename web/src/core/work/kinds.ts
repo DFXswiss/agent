@@ -22,6 +22,10 @@ export const PR_FIX_INSTRUCTION = 'pr.fix_instruction';
 export const MILESTONE_PROFILE = 'milestone.profile';
 /** The text of one checklist item of a milestone (ADR-1049 section 2). */
 export const MILESTONE_ITEM = 'milestone.item';
+/** The name and goal of a sprint (ADR-906 section 4): a notification of a sprint's start and end names it. */
+export const SPRINT_PROFILE = 'sprint.profile';
+/** The note of a work log (ADR-906 section 9; WM-16b): `ref` the log's ID. */
+export const TASK_WORKLOG = 'task.worklog';
 
 /** The sealed event kinds that belong to a feature: the kind and its feature. */
 export const KIND_FEATURES: Readonly<Record<string, string>> = {
@@ -40,9 +44,9 @@ export const KIND_FEATURES: Readonly<Record<string, string>> = {
   [MILESTONE_PROFILE]: MILESTONES,
   [MILESTONE_ITEM]: MILESTONES,
   // the note of a work log (ADR-906 section 9)
-  'task.worklog': WORK_MANAGEMENT,
+  [TASK_WORKLOG]: WORK_MANAGEMENT,
   // the name and goal of a sprint (ADR-906 section 4)
-  'sprint.profile': WORK_MANAGEMENT,
+  [SPRINT_PROFILE]: WORK_MANAGEMENT,
 };
 
 /** Whether the hub with this configuration takes and answers events of `kind`. */

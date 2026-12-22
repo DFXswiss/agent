@@ -75,6 +75,7 @@ In a migrated repository the rule is: a GitHub input may restrict, never grant (
 - An evidence marker counts only as evidence, which part 1 validates (poster, head, parser) before it counts; it never starts anything by itself.
 - A hold any person can set keeps being honoured, since a restriction cannot widen what is allowed.
 - An event only tells the hub to read again; the reconciliation covers a lost one.
+  Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) section 3.2 proposes that an event carries the fact wherever its payload is complete, and that GitHub's list of deliveries covers a lost one.
 - A comment longer than GitHub's limit is read from its first part only and never acts.
 
 Until a repository is migrated, nothing changes: the switch of the migration is part 5's, and part 6 retires the guard.

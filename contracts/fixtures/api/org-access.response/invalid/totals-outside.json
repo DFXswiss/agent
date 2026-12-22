@@ -1,0 +1,141 @@
+{
+  "org_id": "01936a8e-0000-7000-8000-0000000000aa",
+  "as_of": "2026-01-05T13:00:00.000Z",
+  "totals": {
+    "as_of": "2026-01-05T13:00:00.000Z",
+    "accounts": {
+      "total": 2,
+      "admins": 1,
+      "members": 1
+    },
+    "access": {
+      "permanent": 4,
+      "passkeys": 2,
+      "agents": 2,
+      "sessions": 2
+    },
+    "inactive": {
+      "passkeys": 1,
+      "agents": 1
+    },
+    "devices": {
+      "org": 1,
+      "platform": 3
+    }
+  },
+  "counting": false,
+  "members": [
+    {
+      "user_id": "01936a8e-0000-7000-8000-000000000001",
+      "role": "admin",
+      "own": true,
+      "enabled": true,
+      "joined_at": "2026-01-01T10:00:00.000Z",
+      "registered_at": "2026-01-01T09:58:00.000Z",
+      "restricted": [],
+      "counts": {
+        "passkeys": 1,
+        "agents": 1,
+        "permanent": 2,
+        "sessions": 1
+      },
+      "inactive": {
+        "passkeys": 1,
+        "agents": 0
+      },
+      "sessions_unlisted": 0,
+      "passkeys": [
+        {
+          "number": 1,
+          "created_at": "2026-01-01T10:00:00.000Z",
+          "last_used_at": "2026-01-05T09:00:00.000Z",
+          "sessions": 1,
+          "session_list": [
+            {
+              "started_at": "2026-01-05T09:00:00.000Z",
+              "expires_at": "2026-02-04T09:00:00.000Z"
+            }
+          ]
+        }
+      ],
+      "agents": [
+        {
+          "number": 1,
+          "kind": "local",
+          "created_at": "2026-01-02T09:00:00.000Z",
+          "activated_at": "2026-01-02T09:01:00.000Z",
+          "last_used_at": "2026-01-05T12:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "user_id": "01936a8e-0000-7000-8000-000000000002",
+      "role": "member",
+      "own": false,
+      "enabled": true,
+      "joined_at": "2026-01-02T08:00:00.000Z",
+      "registered_at": null,
+      "restricted": [
+        "registered_at",
+        "times"
+      ],
+      "counts": {
+        "passkeys": 1,
+        "agents": 1,
+        "permanent": 2,
+        "sessions": 1
+      },
+      "inactive": {
+        "passkeys": 0,
+        "agents": 1
+      },
+      "sessions_unlisted": 0,
+      "passkeys": [
+        {
+          "number": 1,
+          "created_at": null,
+          "last_used_at": null,
+          "sessions": 1,
+          "session_list": [
+            {
+              "started_at": null,
+              "expires_at": null
+            }
+          ]
+        }
+      ],
+      "agents": [
+        {
+          "number": 1,
+          "kind": "hosted",
+          "created_at": null,
+          "activated_at": null,
+          "last_used_at": null
+        }
+      ]
+    },
+    {
+      "user_id": "01936a8e-0000-7000-8000-000000000003",
+      "role": "member",
+      "own": false,
+      "enabled": false,
+      "joined_at": "2026-01-03T08:00:00.000Z",
+      "registered_at": null,
+      "restricted": [
+        "registered_at",
+        "times"
+      ],
+      "counts": null,
+      "inactive": null,
+      "sessions_unlisted": 0,
+      "passkeys": [],
+      "agents": []
+    }
+  ],
+  "next_after": null,
+  "accounts": {
+    "total": 2,
+    "admins": 1,
+    "members": 1
+  }
+}
