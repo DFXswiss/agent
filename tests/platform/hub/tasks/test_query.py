@@ -1451,7 +1451,8 @@ def test_a_null_among_the_members_of_a_list_is_no_member(desk: Desk) -> None:
 
 def test_a_derived_value_is_joined_once_whatever_the_clauses(desk: Desk) -> None:
     """`overview` and `situation` read the attention record of a task: one join per task for the whole tree, and
-    the clauses compare its columns - fifty clauses cost fifty comparisons, not fifty sub-selects."""
+    the clauses compare its columns - fifty clauses cost fifty comparisons, not fifty sub-selects, and a clause the
+    group already holds is compared once."""
     reader = Reader(UUID(A_USER), NOW)
     leaves = [
         _leaf("situation", "empty"),
@@ -1465,7 +1466,10 @@ def test_a_derived_value_is_joined_once_whatever_the_clauses(desk: Desk) -> None
     assert clause.count("LEFT JOIN LATERAL") == 1
     assert clause.startswith("(SELECT (")
     assert clause.endswith("att ON TRUE)")
-    assert len(params) == 24  # one list of codes per clause that names codes
+    # the twelve copies of the four clauses are the four clauses once: one list of codes per distinct clause that
+    # names codes (`overview =` and `situation in`)
+    assert len(params) == 2
+    assert clause.count("COALESCE(") == 4
     # only a code in form is ever written into the text of the source
     assert query_fields._text("done") == "'done'"
     with pytest.raises(ValueError, match="not a code"):
@@ -1479,6 +1483,54 @@ def test_a_derived_value_is_joined_once_whatever_the_clauses(desk: Desk) -> None
     open_ones = {"where": {"and": [_leaf("situation", "not_empty"), _leaf("overview", "not_empty")] * 20}}
     assert _ids(_list(desk, open_ones)) == [first]
     assert _ids(_list(desk, {"where": {"or": [_leaf("situation", "empty")] * 50}})) == [second]
+
+
+def _apart(tree: Json) -> Json:
+    """The same tree with each child of its top group in a group of its own: the writer then checks every list
+    function on its own, the form before lists of one group were merged."""
+    ((joiner, children),) = tree["where"].items()
+    return {"where": {joiner: [{"and": [child]} for child in children]}}
+
+
+def _counted(desk: Desk, tree: Json) -> int:
+    response = _get(desk.scene.writer, f"/v1/orgs/{desk.org}/tasks/counts", query=json.dumps(tree))
+    assert response.status_code == 200, response.text
+    return cast(int, response.json()["total"])
+
+
+def test_the_lists_of_a_group_are_one_membership_test(desk: Desk) -> None:
+    """Distinct list functions of one field in one group - `in` under `or`, `not in` under `and` - are one test with
+    the union of their members, among them a list without members; the route selects and counts what the clauses
+    checked one by one select."""
+    first, second, third, fourth, alone = (_capture(desk) for _index in range(5))
+    for source, target in ((first, second), (third, fourth)):
+        body = {"link_id": new_id(), "to_task_id": target, "kind": "blocks"}
+        assert desk.scene.writer.browser.post(f"/v1/tasks/{source}/links", json=body).status_code == 200
+    reader = Reader(UUID(A_USER), NOW, UTC, lambda: [UUID(desk.wg)])
+    linked = [_leaf("task", "in", list={"fn": "linkedTasks", "args": [ref]}) for ref in (first, third, alone)]
+    any_of = {"where": {"or": [*linked, _leaf("number", "=", value=99)]}}
+    none_of = {"where": {"and": [*({**leaf, "op": "not_in"} for leaf in linked), _leaf("status", "=", value="todo")]}}
+    for tree, test in ((any_of, "t.id IN ("), (none_of, "t.id NOT IN (")):
+        (clause,), params = query.condition(query.parse(json.dumps(tree)), reader)
+        assert clause.count(test) == 1, clause
+        assert clause.count(" UNION ALL ") == 2, clause
+        assert len(params) == 7  # each list's task and workgroups, then the plain clause's value
+        (apart,), _params = query.condition(query.parse(json.dumps(_apart(tree))), reader)
+        assert apart.count(test) == 3
+        assert " UNION ALL " not in apart
+    assert sorted(_ids(_list(desk, any_of))) == sorted([second, fourth])
+    assert sorted(_ids(_list(desk, none_of))) == sorted([first, third, alone])
+    for tree in (any_of, none_of):
+        assert sorted(_ids(_list(desk, tree))) == sorted(_ids(_list(desk, _apart(tree))))
+        assert _counted(desk, tree) == _counted(desk, _apart(tree)) == len(_ids(_list(desk, tree)))
+    # the lists of one task twice are one list; a single list is no union
+    twice = {"where": {"or": [linked[0], linked[0], linked[2]]}}
+    (clause,), params = query.condition(query.parse(json.dumps(twice)), reader)
+    assert clause.count(" UNION ALL ") == 1
+    assert len(params) == 4
+    assert sorted(_ids(_list(desk, twice))) == [second]
+    (single,), _params = query.condition(query.parse(json.dumps({"where": {"or": [linked[0]]}})), reader)
+    assert " UNION ALL " not in single
 
 
 def test_the_tasks_a_clause_names_are_two_arrays() -> None:
