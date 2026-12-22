@@ -1314,7 +1314,8 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
   observed or immediately when removed from the org.
 - Golden upgrade (ADR-093, §3.6): a workgroup VM keeps its golden version for its lifetime and is replaced by a VM
   of the newest ready golden once it may move – by itself (§3.6) or at the next start of the stopped VM (§3.3 step 4).
-  The new VM is assigned and running before the old one is deleted.
+  The new VM is assigned before the old one is deleted; the switch of §3.6 leaves it stopped until a paused session
+  resumes there, and a VM without paused sessions gets no new VM at all.
   A later main session of the task, and a
   `suspended` session whose VM is gone, continues the original conversation from the task's newest context
   checkpoint (§6.6, ADR-072); only when no checkpoint can be restored does its harness say to read the history with
@@ -1328,8 +1329,9 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
   are handled by the session area (`vm_lost`: a suspended session and one being resumed are left alone, a working
   or idle main session becomes `suspended` with reason `vm_lost`, a session still starting and a child that was
   not resting fail `guest_unreachable`), the row is deleted (`vm.instance_missing`) and the pool task makes a fresh VM
-  of the newest golden for the workgroup unless it has a shared VM again (`rebuild_pass`, pool or clone, never by
-  stopping another workgroup's VM; recorded in `runner.golden_switch`).
+  of the newest golden for the workgroup unless it has a shared VM again or no session of the lost VM waits to
+  continue (`rebuild_pass`, pool or clone, never by stopping another workgroup's VM; recorded in
+  `runner.golden_switch`; `vm.rebuild_unneeded` otherwise).
   A choice that met the missing instance (a
   start or resume, §3.3) goes on with the next candidate or a fresh VM; the sessions continue from their checkpoints
   (§6.6).
@@ -1440,13 +1442,16 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    answer the read (at most 3 passes in a row, then the store decides, `vm.golden_stop_unread`), leaves the VM
    running and the switch `waiting` (`session_active`, `vm.golden_stop_held`); a unit of an ended session holds
    nothing (`vm.golden_stop_strays`) and ends with the stop (ADR-093 addendum of 2026-12-04);
-4. a pool VM of the newest golden, else a clone (no other workgroup's VM is stopped for it), is assigned and
-   running; then the old VM is deleted (`vm_state` `deleted` with `replaced_by`) and `runner.golden_switch` records
-   it.
+4. a VM without a paused session to carry over is deleted without a successor (`vm_state` `deleted` without
+   `replaced_by`, `vm.golden_retired`); the workgroup's next session start makes a VM of the newest golden (§3.3 step 4).
+   Otherwise a pool VM of the newest golden, else a clone (no other workgroup's VM is stopped for it), is assigned,
+   `runner.golden_switch` records it, and it is stopped again unless a session lives on it; then the old VM is deleted
+   (`vm_state` `deleted` with `replaced_by`).
+   So a switch never leaves more running VMs, or more disk and memory promised to running VMs, than it found.
    A failure deletes nothing (`capacity`, `switch_failed`; next attempt after the backoff).
 
 The paused sessions keep their `vm_id`; their next prompt resumes them (§6.3) on a VM of the workgroup – normally the
-new one – restored from the checkpoint; the restore note says "on the new version of the workgroup VM (it was updated
+new one, which the resume restarts (§3.3 step 3) – restored from the checkpoint; the restore note says "on the new version of the workgroup VM (it was updated
 while the session was paused); your workspace starts empty, because the platform stores no copies of code - git holds
 it …", followed by the repositories to check out and what git did not hold (ADR-072 addendum 2026-12-12; before it, of
 a checkpoint that still carried the workspace: "… your files were carried over"), and the audit

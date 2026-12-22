@@ -138,7 +138,8 @@ Under the workgroup's lock, so no session start chooses the VM meanwhile:
 1. judge again (section 1); a running VM is stopped first (`_stop`: the retire hooks take the final checkpoints), then
    judged again - a hold now leaves the VM stopped and as it is;
 2. the new VM: a pool VM of the newest golden, else a clone, assigned to the workgroup, its guest healthy
-   (`running`).
+   (`running`); since the addendum of 2026-12-22 it is stopped again before step 3, and a VM without paused sessions
+   gets none.
    Another workgroup's VM is never stopped for it (`capacity`);
 3. only then the old VM is deleted (`limactl delete`, row `deleted`, `vm_state` with `replaced_by`), and
    `runner.golden_switch {old_vm_id, new_vm_id, golden_version, at}` is recorded.
@@ -684,3 +685,30 @@ the next pass or is held, and which sessions a switch by hand continues without 
 - The web client shows these fields (an unknown `status` reads `held`, so a VM never reads as moving by itself); the
   agent tool prints them with `wg vm-switch`.
   What a person sees does not change.
+
+## Addendum (2026-12-22): a switch never leaves more running VMs than it found
+
+### Finding
+After a runner release with a new golden, the switch visited every outdated workgroup VM and replaced it, also a VM on which no session lived.
+Step 2 of section 2 made the new VM running (`VmManager.replacement`: a pool VM or a clone, booted and assigned), then deleted the old one, which was mostly a stopped VM that held no running memory and no promised disk growth.
+Nothing stopped the new VM again before the idle stop (`VM_IDLE_SECONDS`), because the switch takes the place of a session start.
+On one device the switch ran every 95 seconds until `capacity_exhausted`, and most of its switches had no session to carry over; the disk admission of the devices ran out.
+
+### Decision
+1. **No successor for nobody.**
+   A VM whose final judgement lists no paused session that moves with it (`Verdict.sessions` empty, after the holds, the pause of idle sessions and the end of resting children) is deleted without a new VM (`VmManager.retire_for_switch`, `vm_state` `deleted` without `replaced_by`, `vm.golden_retired {vm_id, golden_version}` with the golden it was on).
+   A running one is stopped first exactly as before (final checkpoints, the last check `_still_free`).
+   The workgroup's next session start makes a VM of the newest golden as for a new workgroup (05-runner.md section 3.3 step 4).
+2. **The successor stays stopped.**
+   A VM with paused sessions still gets its successor, recorded in `runner.golden_switch` as before, but the switch stops it again before it deletes the old VM, unless a session lives on it (`replacement` with `running` False).
+   A paused session only runs again with its next prompt, and its resume restarts the stopped successor (05-runner.md section 3.3 step 3) and restores the session there from its checkpoint (`place` `golden`, `moved: golden`), as before.
+   A recorded successor of an earlier attempt is reused as it is: a running one is stopped when no session lives on it, a stopped one is not started.
+3. The same path serves the automatic switch, a request by hand (`vm_switch`) and `agent-runner vm replace`.
+4. **The rebuild of a lost VM** (addendum HOT-38) makes no VM when no session of the lost VM waits to continue (`vm.rebuild_unneeded`); a rebuild for sessions that wait is unchanged.
+5. A session start that replaces a stopped outdated VM (05-runner.md section 3.3 step 3) is unchanged: that session needs the running VM.
+6. No runner version: the hub gives the runner no new order, and the change acts with the next runner release, without a new golden.
+
+### Consequences
+- A switch never leaves more running VMs, or more memory and disk promised to running VMs, than it found.
+- The first resume of a paused session after a switch waits for the boot of the stopped successor, as a resume on a stopped VM always does.
+- Tests (`tests/platform/runner/vm/test_golden_switch_capacity.py`): outdated VMs without sessions (one stopped, one running) leave no running VM and no promised memory or disk behind, and a VM with paused sessions leaves a stopped successor that its session's resume restarts.

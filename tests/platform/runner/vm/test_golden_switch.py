@@ -129,10 +129,17 @@ def upgrades(harness: Harness, vm_id: str) -> list[Any]:
     return [event["upgrade"] for event in harness.events if event["vm_id"] == vm_id and "upgrade" in event]
 
 
+def successor_stopped(harness: Harness, old_id: str) -> tuple[str, str]:
+    """The flush of the stop of the successor of `old_id`: the switch leaves it stopped (ADR-093 addendum of
+    2026-12-22), with the retire hooks run like at every stop."""
+    [row] = harness.sql("SELECT new_vm_id FROM runner.golden_switch WHERE old_vm_id = %s", (old_id,))
+    return (row["new_vm_id"], "running")
+
+
 # -- the switch ---------------------------------------------------------------------------------------------------
 
 
-def test_a_stopped_vm_with_paused_checkpointed_sessions_moves_and_the_new_vm_runs_before_the_old_goes(
+def test_a_stopped_vm_with_paused_checkpointed_sessions_moves_and_the_new_vm_exists_before_the_old_goes(
     harness: Harness,
 ) -> None:
     old = outdated_stopped(harness)
@@ -146,7 +153,8 @@ def test_a_stopped_vm_with_paused_checkpointed_sessions_moves_and_the_new_vm_run
     assert run_pass(harness, hook) == [old.id]
 
     live = harness.live()
-    assert [(row["golden_version"], row["state"]) for row in live] == [("g2", "running")]
+    # left stopped: no session runs before its next prompt, whose resume restarts it (addendum of 2026-12-22)
+    assert [(row["golden_version"], row["state"]) for row in live] == [("g2", "stopped")]
     new_id = live[0]["id"]
     assert order.index("clone") < order.index("delete")  # nothing deleted before the new VM exists
     assert harness.sql("SELECT old_vm_id, new_vm_id, golden_version FROM runner.golden_switch") == [
@@ -179,7 +187,7 @@ def test_a_running_vm_is_stopped_with_its_final_checkpoints_first(harness: Harne
     hook.after_flush[paused] = None
 
     assert run_pass(harness, hook) == [row.id]
-    assert hook.flushed == [(row.id, "running")]
+    assert hook.flushed == [(row.id, "running"), successor_stopped(harness, row.id)]
     assert [item["golden_version"] for item in harness.live()] == ["g2"]
 
 
@@ -297,7 +305,7 @@ def test_a_stopped_vm_with_an_unknown_checkpoint_is_started_to_take_a_fresh_one(
 
     assert run_pass(harness, hook) == [old.id]
     assert ("vm.golden_refresh", {"vm_id": old.id, "attempt": 1}) in harness.logs
-    assert hook.flushed == [(old.id, "running")]
+    assert hook.flushed == [(old.id, "running"), successor_stopped(harness, old.id)]
 
 
 def test_a_refresh_that_does_not_help_waits_for_its_backoff(harness: Harness) -> None:
@@ -515,7 +523,8 @@ def test_a_failed_delete_reuses_the_recorded_successor(harness: Harness) -> None
         switch = manager.golden_switch
         first = await switch.run_pass()
         [successor] = harness.sql("SELECT new_vm_id FROM runner.golden_switch")
-        await manager.stop_vm(successor["new_vm_id"])  # it went idle meanwhile: it is started again, not cloned
+        # left stopped by the switch (nothing to stop here): reused as it is, neither cloned again nor started
+        assert await manager.stop_vm(successor["new_vm_id"]) is None
         await switch.request([old.id])
         return first, await switch.run_pass()
 
@@ -686,19 +695,27 @@ def test_the_reconcile_step_hands_requests_to_the_switch(harness: Harness) -> No
     assert [(step.order, step.name) for step in vm_reconcile.STEPS] == [(85, "vm_switch")]
 
 
-def test_a_failed_delete_reuses_a_running_successor(harness: Harness) -> None:
+def test_a_failed_delete_reuses_a_running_successor_and_leaves_it_running_for_its_session(harness: Harness) -> None:
     old = outdated_stopped(harness)
     harness.session(old.id, WG_A, "suspended")
     harness.fake.fail["delete"] = (1, "", "delete failed\n")
 
-    async def body(manager: VmManager) -> list[str]:
+    async def body(manager: VmManager) -> tuple[list[str], str]:
         manager.retire = Checkpoints(harness).retire()
         await manager.golden_switch.run_pass()
+        [successor] = harness.sql("SELECT new_vm_id FROM runner.golden_switch")
+        row = await records.get(manager.env.db, successor["new_vm_id"])
+        assert row is not None
+        # a session start took the stopped successor meanwhile: a session lives on it now
+        await manager._restart(row)
+        harness.session(row.id, WG_A, "working")
         await manager.golden_switch.request([old.id])
-        return await manager.golden_switch.run_pass()
+        return await manager.golden_switch.run_pass(), row.id
 
-    assert harness.run(body) == [old.id]
+    moved, successor = harness.run(body)
+    assert moved == [old.id]
     assert harness.fake.ops().count("clone") == 2
+    assert [(item["id"], item["state"]) for item in harness.live()] == [(successor, "running")]  # never stopped
 
 
 def test_a_vm_gone_meanwhile_is_forgotten_and_a_failure_on_a_deleted_vm_is_not_reported(harness: Harness) -> None:
@@ -826,7 +843,7 @@ def test_a_request_by_hand_moves_the_sessions_whose_hold_the_member_saw(harness:
     assert hot24_pass(harness, hook, requested={old.id: harness.now}) == [old.id]
     [new] = harness.live()
     assert new["golden_version"] == "g2"
-    assert hook.flushed == []  # never started for a refresh
+    assert hook.flushed == [successor_stopped(harness, old.id)]  # the old VM was never started for a refresh
 
 
 def test_a_request_never_moves_a_working_session_and_refreshes_first(harness: Harness) -> None:
@@ -845,7 +862,7 @@ def test_a_request_never_moves_a_working_session_and_refreshes_first(harness: Ha
     assert hook.flushed == []  # a working session holds: no refresh either
     harness.sql("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (working,))
     assert hot24_pass(harness, hook) == [old.id]  # started for the missing checkpoint, then switched
-    assert hook.flushed == [(old.id, "running")]
+    assert hook.flushed == [(old.id, "running"), successor_stopped(harness, old.id)]
 
 
 def test_refresh_attempts_survive_restarts_and_a_vm_that_ran_gets_fresh_ones(harness: Harness) -> None:
@@ -1022,7 +1039,7 @@ def test_idle_sessions_are_paused_checkpointed_and_continue_on_the_new_vm(harnes
 
     assert run_pass(harness, hook) == [row.id]
     assert hook.paused == [[idle]]
-    assert hook.flushed == [(row.id, "running")]  # the final checkpoints, after the pause
+    assert hook.flushed == [(row.id, "running"), successor_stopped(harness, row.id)]  # the final checkpoints first
     assert ("vm.golden_paused", {"vm_id": row.id, "sessions": 1, "idle": 1}) in harness.logs
     assert [item["golden_version"] for item in harness.live()] == ["g2"]
     assert upgrades(harness, row.id)[-1]["sessions"] == sorted([idle, paused])
@@ -1082,7 +1099,7 @@ def test_a_vm_below_the_minimum_moves_when_its_sessions_rest_and_their_context_i
     hook.times[impossible] = datetime(2026, 11, 20, 9, 30, tzinfo=UTC)
 
     assert hot24_pass(harness, hook) == [old.id]  # no request by hand
-    assert hook.flushed == []  # never started: nothing to export there
+    assert hook.flushed == [successor_stopped(harness, old.id)]  # the old VM never started: nothing to export there
     assert [item["golden_version"] for item in harness.live()] == ["g2"]
     assert ("vm.guest_outgrown", {"vm_id": old.id, "golden_version": "g1", "sessions": 1}) in harness.logs
 
@@ -1103,7 +1120,7 @@ def test_a_vm_below_the_minimum_pauses_its_idle_sessions_first(harness: Harness)
 
     assert hot24_pass(harness, hook) == [row.id]
     assert hook.paused == [[idle]]
-    assert hook.flushed == [(row.id, "running")]
+    assert hook.flushed == [(row.id, "running"), successor_stopped(harness, row.id)]
     assert ("vm.guest_outgrown", {"vm_id": row.id, "golden_version": "g1", "sessions": 2}) in harness.logs
 
 
@@ -1136,7 +1153,7 @@ def test_a_refresh_that_finds_the_export_refused_moves_an_outgrown_vm_in_the_sam
     hook.times[paused] = datetime(2026, 11, 20, 9, 30, tzinfo=UTC)
 
     assert hot24_pass(harness, hook) == [old.id]
-    assert hook.flushed == [(old.id, "running")]
+    assert hook.flushed == [(old.id, "running"), successor_stopped(harness, old.id)]
 
 
 def test_retire_pause_asks_the_hooks_in_turn() -> None:
@@ -1215,10 +1232,11 @@ def test_a_stopped_vm_held_by_resting_children_of_a_resting_parent_moves_and_the
     ops = harness.fake.ops()[calls:]
     assert ops.count("start") == 1  # only the new VM starts
     assert ops.index("start") > ops.index("clone")
-    assert hook.flushed == []  # the stopped VM never ran again to end its children
+    # the stopped VM never ran again to end its children; only the new VM's stop runs the hooks
+    assert hook.flushed == [successor_stopped(harness, old.id)]
     assert ("vm.golden_released", {"vm_id": old.id, "children": 2, "resting": 2}) in harness.logs
     [new] = harness.live()
-    assert new["golden_version"] == "g2"
+    assert (new["golden_version"], new["state"]) == ("g2", "stopped")
     assert upgrades(harness, old.id)[-1] == {
         "golden_version": "g2",
         "golden_built_at": "2026-11-21T12:05:00.000Z",
@@ -1247,7 +1265,8 @@ def test_an_idle_parent_is_paused_first_then_its_resting_children_end(harness: H
 
     assert run_pass(harness, hook) == [row.id]
     assert (hook.paused, hook.released) == ([[parent]], [[child]])
-    assert hook.flushed == [(row.id, "running")]  # the final checkpoints at the stop, after the pause, before the end
+    # the final checkpoints at the stop, after the pause, before the end
+    assert hook.flushed == [(row.id, "running"), successor_stopped(harness, row.id)]
     assert [item["golden_version"] for item in harness.live()] == ["g2"]
     assert (state_of(harness, parent), state_of(harness, child)) == ("suspended", "stopped")
 

@@ -59,13 +59,21 @@ no session start chooses the VM meanwhile:
    `session_active`, logged `vm.golden_stop_held {vm_id, reason: agent_running|agent_unknown, holds}` - and the next
    pass tries again; a unit of an ended session holds nothing (`vm.golden_stop_strays {vm_id, units}`) and ends with
    the stop. The switch never ends a running agent of a live session, also one the store shows paused (2026-12-04);
-4. the new VM - a pool VM of the newest golden, else a clone (no other workgroup's VM is stopped for it) - is
-   assigned and running; only then the old VM is deleted (`vm_state` `deleted` with `replaced_by`) and the switch
-   recorded (`runner.golden_switch`). A failure deletes nothing: `capacity` or `switch_failed`, the next attempt after
-   `retry_delay` (5 min doubling, at most 1 h; a request by hand tries again at once).
+4. the stopped VM without a paused session to carry over (`Verdict.sessions` empty) is deleted without a successor
+   (`VmManager.retire_for_switch`, `vm_state` `deleted` without `replaced_by`, `vm.golden_retired {vm_id,
+   golden_version}` with the golden it was on): nothing waits for a VM, and the workgroup's next session start makes a
+   VM of the newest golden as for a new workgroup. Otherwise the new VM - a pool VM of the newest golden, else a clone
+   (no other workgroup's VM is stopped for it) - is assigned, the switch recorded (`runner.golden_switch`) and the new
+   VM stopped again unless a session lives on it (`replacement` with `running` False: none of the paused sessions runs
+   before its next prompt); only then the old VM is deleted (`vm_state` `deleted` with `replaced_by`). So a switch
+   never leaves more running VMs, or more disk and memory promised to running VMs, than it found (a production release
+   of 2026-12 replaced every empty outdated VM by a running one until `capacity_exhausted`). A failure deletes nothing:
+   `capacity` or `switch_failed`, the next attempt after `retry_delay` (5 min doubling, at most 1 h; a request by hand
+   tries again at once); a recorded successor is reused, a stopped one as it is.
 
 The paused sessions keep their `vm_id`; their next prompt resumes them on another VM of the workgroup (normally the new
-one) from their checkpoint (`prompts.resume`, `contexts.restore`, place `golden`).
+one, which the resume restarts: `VmManager.ensure_vm` step 3) from their checkpoint (`prompts.resume`,
+`contexts.restore`, place `golden`).
 
 Every outdated VM's status goes to the hub with its `vm_state` (`upgrade`: `{golden_version, golden_built_at, state:
 waiting|switching, holds: [{reason, session_id?, since}], sessions}`), whenever it changes, and `upgrade: null` once a
@@ -248,7 +256,7 @@ class GoldenSwitch:
             self.manager.wake_refill()
 
     async def run_pass(self) -> list[str]:
-        """Visit every outdated VM once; returns the IDs of the VMs replaced."""
+        """Visit every outdated VM once; returns the IDs of the VMs replaced or retired (step 4)."""
         env = self.env
         if not self._loaded:  # after a restart, before the first desired state: the requests taken over before
             self.requested = await records.switch_requests(env.db)
@@ -280,8 +288,9 @@ class GoldenSwitch:
 
     async def replace(self, row: VmRow) -> bool:
         """Replace the VM because an operator asked for it (`VmManager.replace_pass`, HOT-38): the steps of a switch
-        (holds, pause, final checkpoints, a fresh VM of the newest golden) also for a VM on the newest golden. Such a
-        VM's status is never sent as an `upgrade` (`_report`): no newer version waits for it. False while it waits."""
+        (holds, pause, final checkpoints, a fresh stopped VM of the newest golden - none for a VM without paused
+        sessions, step 4) also for a VM on the newest golden. Such a VM's status is never sent as an `upgrade`
+        (`_report`): no newer version waits for it. False while it waits."""
         golden = await records.ready_golden(self.env.db)
         return golden is not None and await self._visit(row, golden)
 
@@ -475,12 +484,18 @@ class GoldenSwitch:
     async def _replace(self, row: VmRow, golden: GoldenRef, verdict: Verdict) -> bool:
         env, manager = self.env, self.manager
         await self._report(row, golden, "switching", verdict)
+        if not verdict.sessions:
+            # no paused session moves with the VM: it goes without a successor (step 4)
+            await manager.retire_for_switch(row)
+            await self._forget(row.id)
+            env.log("vm.golden_retired", {"vm_id": row.id, "golden_version": row.golden_version})
+            return True
         outgrown = await self.outgrown(row, verdict)
         if outgrown:
             env.log("vm.guest_outgrown", {"vm_id": row.id, "golden_version": row.golden_version,
                                           "sessions": len(outgrown)})  # fmt: skip
         try:
-            new = await manager.replacement(golden, row, replaced_by=self.hub_reads_status)
+            new = await manager.replacement(golden, row, replaced_by=self.hub_reads_status, running=False)
         except RunnerError as exc:
             if exc.code != "capacity_exhausted":
                 raise
