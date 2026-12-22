@@ -2440,11 +2440,12 @@ def _holds(current: Sequence[Any], order: Order, reader: Reader) -> bool:
     the session on the renewed record, and a session whose access was taken away instead would fail. With another
     access allowed the hub moves it like any session whose access cannot be used. A session pinned to a further
     program's family (not relayed) on its own subscription keeps its order the same way while its provider refuses
-    that family's own record (`program_step` `REFUSED`, a block of a `401`/`403`): its own step is its only access,
-    the stored record ends the block (`limits.renewed` with the family), and the second program's credentials work
-    exactly like the first program's (ADR-818 section 6). A refusal of the runner (`UNUSABLE`) or a used-up record is
-    no such case, and neither is a task that has read production logs: its pinned step is left out, fail closed
-    (ADR-775 section 3, `_program_order`).
+    that family's own record (`program_step` `REFUSED`, a block of a `401`/`403`) and the organization's record of the
+    family gives no free access (`org_program_step`; a free one is the walk's order, which names a kind, so nothing is
+    held then): its own step is its only access left, the stored record ends the block (`limits.renewed` with the
+    family), and the second program's credentials work exactly like the first program's (ADR-818 section 6). A refusal
+    of the runner (`UNUSABLE`) or a used-up record is no such case, and neither is a task that has read production
+    logs: its pinned step is left out, fail closed (ADR-775 section 3, `_program_order`).
 
     The organization's subscription of such a family (ADR-1882 as amended on 2026-12-21, `org_program_step`) is held
     by the same rule: a session on it (`subscription`, `shared` with the record's ID) keeps its order while its provider

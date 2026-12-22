@@ -102,6 +102,8 @@ The subscription of the second program is held by the organization exactly like 
 4. **The runner.**
    The runner opens such an order as the organization's record (`model.access.org_opened`: the cache keys the `cred` scope by the owner's ID, the organization's for its records), only with exactly the ordered ID, never through the pool of the first program's subscriptions.
    It renews a running session from the organization's cached version (`model.gateways._organization_target`); the stamp names the organization, so the owner's own record of the same version is another access.
+   In the relay form (05-runner.md section 10.2a) the central executor opens the same record like the organization's first-program subscriptions (`relay.resolver.ExecutorResolver`): only while it holds the organization's credential key and only with exactly the ordered ID, else `unreadable`, never another record and never the owner's own.
+   Every device of the organization, the executor included, re-reads the record on the organization's change notice (`credentials.identities.refresh`), and the session keeps the label `subscription` (`model.ordered.label_of`).
 5. **The same list and the rotation.**
    `GET /v1/orgs/{org}/subscriptions` carries the organization's record as `program_records` (one statement, at most one row), which `agent-platform subscriptions org` shows and `agent-platform subscriptions org-rotate` seals again with the organization's other records.
 6. **The device's check of the request.**

@@ -283,6 +283,25 @@ def test_a_start_in_the_relay_form_checks_production_logs_outside_anthropic(
     assert len(seen) == (1 if checked else 0)
 
 
+def test_the_relay_form_of_the_organizations_subscription_keeps_the_label_subscription(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 1 of #1979: in the relay form an order `shared` of a further family (the organization's subscription,
+    ADR-1882 as amended) keeps the label `subscription` (`ordered.label_of`), never the first program's pool label
+    `operator`, which the first program's order `shared` keeps."""
+
+    async def outside(_env: Any, _found: Desired) -> None:
+        return None
+
+    monkeypatch.setattr(ordered, "outside", outside)
+    env = Env(access.Opened(KEY, 1))
+    choice = selection.Choice(access="subscription", model_id="m")
+    given = orders.Order(seq=1, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
+    assert asyncio.run(ordered._relay(env, desired(), given, choice, start=False)).label == "subscription"
+    first = desired(None, with_program=False)
+    assert asyncio.run(ordered._relay(env, first, given, choice, start=False)).label == orders.OPERATOR
+
+
 def test_a_renewal_makes_no_check_of_production_logs(provide: Any) -> None:
     env = Env(access.Opened(KEY, 3))
     provide(env, desired(), order("api_key"), start=False)

@@ -402,10 +402,11 @@ def _catalog_family(catalog: ModelCatalog, model: str) -> str:
 
 def _relayed(family: str, item: programs.FamilyModel, *, usable: dict[str, bool]) -> dict[str, Any]:
     """A model of a further program's family (`programs.FAMILY_MODELS`, ADR-1027) in the form of a catalog model: its
-    accesses are the caller's own records of the family (`usable`, by access kind) - for `openai` the API key and the
-    subscription under `CK` like the first program's, for the relayed `google` the API key sealed to the central
-    executor (its subscription waits for the owner's decision) -, every other access is `not_offered`; the family's
-    table names no output limit and no price (null)."""
+    accesses are the caller's records of the family (`usable`, by access kind, `_family_access`) - for `openai` the API
+    key and the subscription under `CK` like the first program's, the subscription also as the caller's
+    organization's `openai_subscription` (ADR-1882 as amended on 2026-12-21), for the relayed `google` the API key
+    sealed to the central executor (its subscription waits for the owner's decision) -, every other access is
+    `not_offered`; the family's table names no output limit and no price (null)."""
     found = [
         _entry(kind, available=usable[kind], reason=NO_ACCESS)
         if kind in usable

@@ -3472,7 +3472,12 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
 The second agent program (`codex-app-server`, family `openai`) runs exactly like the first, and its credentials are
 handled exactly like the first program's (ADR-1027 and ADR-538 as amended by PR-0).
 Where the session's VM takes the
-relay form (§10.2a) nothing changes; otherwise the runner provisions the direct form:
+relay form (§10.2a) the central executor opens the same records (`relay.resolver.ExecutorResolver`): the owner's own
+record for an order `own`, and for an order `shared` the organization's `openai_subscription` record with exactly the
+ordered ID, only while the executor holds the organization's credential key (else `unreadable`, never another record
+and never the owner's own); its cache of that record follows the organization's change notice like every device of the
+organization (`credentials.identities.refresh`), and the session keeps the label `subscription` (`model.ordered.label_of`).
+Otherwise the runner provisions the direct form:
 
 - **Records.**
   The owner's `openai_api_key` (`{key}`) and `openai_subscription` (`{token, refresh_token, account_id,

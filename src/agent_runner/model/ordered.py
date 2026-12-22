@@ -275,7 +275,8 @@ async def _relay(env: Any, desired: Desired, order: Order, choice: selection.Cho
         policy.update(found)
     stamp = Stamp(access=kind, owner_id=desired.owner_id, grant="")
     key = access.dfx_key(env) if kind == "platform" else None
-    label = orders.OPERATOR if order.label == orders.OPERATOR else kind
+    # the pool's label for a subscription of the first program's pool; a further family keeps its kind (`label_of`)
+    label = label_of(desired, order)
     return Resolved(choice=choice, credential=relay.placeholder(kind, policy), stamp=stamp, label=label, key=key)
 
 
