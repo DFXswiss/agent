@@ -405,16 +405,20 @@ OWNED_SCOPES = frozenset({RUN_SCOPE, BROWSER_SCOPE, LOGIN_SCOPE, CI_SCOPE})
 17): no `workvm.state` events, no per-task limit, not torn down by the idle pass or stopped by the credit stop of this
 manager (their owner ends them). CI VMs are admitted as kind `ci` (`agent_runner.admission.CI`), the others as
 `work`."""
-RUN_PURPOSES: Mapping[str, str] = {RUN_SCOPE: "test_run", CI_SCOPE: "ci"}
-"""The scopes whose VM disk is the class's cap (`vm_size.run_disk_gib`, ADR-1085 addendum of 2026-12-22) with the
-purpose the hub's work start names for them (`purpose` of WORK-START, ADR-1836): the test VM of one `test.run` and the
-VM of one CI check."""
+
+
+def start_purpose(scope: str) -> str | None:
+    """The purpose a work start of `scope` names to the hub (`purpose` of WORK-START, ADR-1836's purposes by
+    `work_cap.purpose`): `test_run` or `ci`, whose disk is the class's cap (ADR-1085 addendum of 2026-12-22); None for
+    every other scope, whose start names none."""
+    found = work_cap.purpose(scope)
+    return None if found == work_cap.WORK else found
 
 
 def run_cap_gib(scope: str, vm_class: str) -> int | None:
-    """The disk cap of a VM of `scope` on a device of `vm_class` in GiB (`RUN_PURPOSES`); None for a scope without
-    one."""
-    return vm_size.run_disk_gib(vm_class) if scope in RUN_PURPOSES else None
+    """The disk cap of a VM of `scope` on a device of `vm_class` in GiB (`vm_size.run_disk_gib`): a test or CI VM
+    (`start_purpose`); None for a scope without one."""
+    return vm_size.run_disk_gib(vm_class) if start_purpose(scope) is not None else None
 
 
 def clone_gib(cores_gib: int, base_gib: int, cap_gib: int | None) -> int:
@@ -516,7 +520,7 @@ class Waiter:
     kind: str = WORK
     """Its kind in the device's admission (`work`, or `ci` for a CI VM)."""
     purpose: str | None = None
-    """What its VM is for when its disk is the cap of a test or CI VM (`RUN_PURPOSES`): named in the hub's work start
+    """What its VM is for when its disk is the cap of a test or CI VM (`start_purpose`): named in the hub's work start
     (`purpose`), so the hub's need is the disk its clone gets; None for every other VM."""
     task_id: str | None = None
     """The task the VM is for (the VM start queue of the device sample, VM-QUEUE); None for a login VM."""
@@ -1795,7 +1799,7 @@ class WorkVms:
         waiter = Waiter(
             secrets.token_hex(8),
             kind=kind,
-            purpose=RUN_PURPOSES.get(scope),
+            purpose=start_purpose(scope),
             hub_placed=hub_placed,
             task_id=_task_of(session.task_id),
             session_id=session.id,
@@ -2576,8 +2580,8 @@ class WorkVms:
         is unhealthy (then the request continues on the cold path). `requested`: when the request came
         (`self.requested`). None as well while the pool keeps no entry (`pool_target` 0: the hub names no warm reserve
         VMs, ADR-1824): the VM is cloned on demand, and an entry left from before goes with the next `pool_pass`. None
-        for a test or CI VM (`RUN_PURPOSES`): a pool entry holds the disk of the pool's cores, more than their cap."""
-        if self.pool_target() == 0 or cpus != POOL_CPUS or scope in RUN_PURPOSES:
+        for a test or CI VM (`start_purpose`): a pool entry holds the disk of the pool's cores, more than their cap."""
+        if self.pool_target() == 0 or cpus != POOL_CPUS or start_purpose(scope) is not None:
             return None
         disk_gib = self._clone_gib(cpus, await self.deps.base_disk_gib(image))
 

@@ -45,6 +45,7 @@ from agent_hub.errors import HubError
 from agent_hub.monitoring.read import MEMORY_COLUMNS
 from agent_hub.outbox.base import ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import MetricSample, MetricsBody
+from agent_hub.vm_size import TEST_PURPOSES
 
 COLUMNS = (
     "cpu_ratio",
@@ -86,9 +87,6 @@ QUEUE = (
     " WHERE hub.device_vm_queue.ts < EXCLUDED.ts"
 )
 STORED_QUEUE = "SELECT entries FROM hub.device_vm_queue WHERE device_id = %s"
-TEST_PURPOSES = frozenset({"test_run", "ci"})
-"""The purposes of a work VM that make it a test VM (ADR-1836): the test VM of one `test.run`, the VM of one CI
-check."""
 TEST_VM = (
     "INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at)"
     " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (vm_id, session_id) DO NOTHING"

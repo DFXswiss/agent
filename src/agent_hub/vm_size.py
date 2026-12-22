@@ -216,15 +216,16 @@ def disk_gib(cpus: int, vm_class: str = SOLD) -> int:
     return DISK_GIB_PER_CPU * cpus if found is None else found.disk_gib
 
 
-RUN_PURPOSES = frozenset({"test_run", "ci"})
-"""The purposes of a work VM whose disk is the class's `run_disk_gib` instead of the disk of its cores (the test VM of
-one `test.run` and the VM of one CI check, ADR-1836's purposes; ADR-1085 addendum of 2026-12-22)."""
+TEST_PURPOSES = frozenset({"test_run", "ci"})
+"""The purposes of a work VM that make it a test VM (ADR-1836): the test VM of one `test.run`, the VM of one CI check.
+Such a VM is recorded as a test VM (`agent_hub.outbox.handlers_metrics`, `hub.test_vm`), and its disk is the class's
+`run_disk_gib` instead of the disk of its cores (`work_disk_gib`, ADR-1085 addendum of 2026-12-22)."""
 
 
 def work_disk_gib(cpus: int, vm_class: str, purpose: str) -> int:
-    """The disk of a work VM of `cpus` cores of the class for `purpose` in GiB: a test or CI VM (`RUN_PURPOSES`) gets
+    """The disk of a work VM of `cpus` cores of the class for `purpose` in GiB: a test or CI VM (`TEST_PURPOSES`) gets
     the class's `run_disk_gib` whatever its cores, every other work VM the disk of its cores (`disk_gib`)."""
-    return CLASSES[vm_class].run_disk_gib if purpose in RUN_PURPOSES else disk_gib(cpus, vm_class)
+    return CLASSES[vm_class].run_disk_gib if purpose in TEST_PURPOSES else disk_gib(cpus, vm_class)
 
 
 def catalogue(vm_class: str = SOLD) -> tuple[tuple[int, int, int], ...]:
