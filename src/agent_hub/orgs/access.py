@@ -61,12 +61,14 @@ _MEMBERS = (
     "SELECT m.principal_id, m.role, p.disabled_at IS NULL, p.created_at, e.received_at,"
     " EXISTS (SELECT 1 FROM hub.invite i WHERE i.registered_user = m.principal_id AND i.org_id = m.org_id)"
     " FROM hub.org_member m JOIN hub.principal p ON p.id = m.principal_id"
-    " LEFT JOIN hub.membership_entry e ON e.org_id = m.org_id AND e.seq = m.joined_seq"
+    " JOIN hub.membership_entry e ON e.org_id = m.org_id AND e.seq = m.joined_seq"
     " WHERE m.org_id = %s AND m.kind = 'user' AND m.removed_seq IS NULL AND m.principal_id > %s"
     " ORDER BY m.principal_id LIMIT %s"
 )
 """One page of the current user members with their role, whether the account is enabled, its registration, when it
-joined (the received time of its joining entry) and whether an invitation of this organization registered it."""
+joined (the received time of its joining entry: `org_member` is a projection of the membership log, so the entry of
+its `joined_seq` always exists, as `agent_hub.monitoring.capacity` reads it too) and whether an invitation of this
+organization registered it."""
 
 _PASSKEYS = (
     "SELECT user_id, credential_id, created_at, last_used_at, removed_at IS NULL FROM hub.passkey"
@@ -108,7 +110,7 @@ class _Member:
     role: str
     enabled: bool
     registered: datetime
-    joined: datetime | None
+    joined: datetime
     registered_here: bool
     passkeys: dict[bytes, _Passkey] = field(default_factory=dict)
     removed_passkeys: int = 0
@@ -162,7 +164,7 @@ def _member_json(member: _Member, viewer: UUID) -> dict[str, Any]:
         "role": member.role,
         "own": own,
         "enabled": member.enabled,
-        "joined_at": None if member.joined is None else format_time(member.joined),
+        "joined_at": format_time(member.joined),
         "registered_at": _time(member.registered, registered),
         "restricted": restricted,
     }

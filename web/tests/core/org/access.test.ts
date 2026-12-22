@@ -86,6 +86,7 @@ describe('the accounts and access of the members', () => {
       { ...basic, members: [{ ...basic.members[0], agents: [{ ...basic.members[0]!.agents[0], activated_at: '' }] }] },
     ],
     ['a time that is empty', { ...basic, members: [{ ...basic.members[0], joined_at: '' }] }],
+    ['no time of joining', { ...basic, members: [{ ...basic.members[0], joined_at: null }] }],
   ])('refuses an answer with %s', (_name, body) => {
     expect(accessPage(body)).toBeNull();
   });

@@ -3,12 +3,14 @@
 // with its detail closed until asked for, the columns of the member table, a person's details on request, the
 // restricted times, singular and plural in English and German, the loading, failure, counting and cut-list states,
 // the reads on entry and after a change of the log, and nothing at all for a member who is no admin.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { ACCESS_PAGES } from '../../src/core/org/access';
 import { MembersScreen } from '../../src/ui/screens/members/MembersScreen';
-import { COUNTING_MS } from '../../src/ui/screens/members/AccessParts';
+import { COUNTING_MS, useAccess } from '../../src/ui/screens/members/AccessParts';
+import { AppEnvProvider } from '../../src/ui/shell/context';
+import { appStandIn } from './app-stand-in';
 import { idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { mount, names } from './org-world';
@@ -108,7 +110,7 @@ function answer(w: OrgWorld, options: Options = {}) {
       role: 'admin',
       own: false,
       enabled: false,
-      joined_at: null,
+      joined_at: T,
       registered_at: null,
       restricted: ['registered_at', 'times'],
       counts: null,
@@ -311,12 +313,12 @@ describe('accounts and access', () => {
     expect(within(used).getByTestId('members.accounts.detail.agent.used.exact')).toBeInTheDocument();
     expect(within(own).getByTestId('members.accounts.detail.inactive')).toHaveTextContent('1 removed passkey');
     closeAccess();
-    // a disabled account says so and lists nothing; without a time of joining, no such line
+    // a disabled account says so and lists nothing; when it joined this organization is still given
     const cyDialog = openAccess(row(w, 'cy'));
     expect(within(cyDialog).getByTestId('members.accounts.dialog.summary')).toHaveTextContent('account disabled');
     const disabled = within(cyDialog).getByTestId('members.accounts.detail.body');
     expect(within(disabled).getByTestId('members.accounts.detail.disabled')).toBeInTheDocument();
-    expect(within(disabled).queryByTestId('members.accounts.detail.joined')).toBeNull();
+    expect(within(disabled).getByTestId('members.accounts.detail.joined')).toBeInTheDocument();
   });
 
   it('says so for an enabled account without any access and for totals without removed access', async () => {
@@ -421,6 +423,47 @@ describe('accounts and access', () => {
     );
     // one term for one thing: the organization, the agent (the terms of the agents page, C10)
     expect(summary).not.toHaveTextContent(/Workspace/);
+  });
+
+  it('never shows the access of one organization while the read of the next one runs', async () => {
+    // the members page stays mounted when `:org` changes (`MembersScreen`), so the read of the new organization must
+    // not show the answer of the earlier one: `useAccess` keys its answer by the organization
+    const w = await accessWorld();
+    const other = await idOf('org two');
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    w.client.on(ROUTE(w), () => answer(w));
+    w.client.on(`GET /v1/orgs/${other}/access`, async () => {
+      await gate;
+      const theirs = answer(w);
+      return { ...theirs, org_id: other, totals: { ...theirs.totals!, accounts: { total: 9, admins: 4, members: 5 } } };
+    });
+    function Probe({ org }: { readonly org: string }) {
+      const read = useAccess(org, true, 0);
+      return (
+        <p data-testid="probe" data-loading={String(read.loading)}>
+          {read.value === null ? 'none' : `${read.value.orgId} ${read.value.totals?.accounts.total ?? ''}`}
+        </p>
+      );
+    }
+    const app = appStandIn({ store: w.store, tasks: w.context, client: w.client, userId: w.me.id });
+    const frame = (org: string) => (
+      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+        <Probe org={org} />
+      </AppEnvProvider>
+    );
+    const view = render(frame(w.org));
+    await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent(`${w.org} 3`));
+    view.rerender(frame(other));
+    // the earlier organization's answer is gone at once: loading, no figure of it
+    const probe = screen.getByTestId('probe');
+    expect(probe).toHaveAttribute('data-loading', 'true');
+    expect(probe).toHaveTextContent('none');
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent(`${other} 9`));
+    expect(screen.getByTestId('probe')).toHaveAttribute('data-loading', 'false');
   });
 
   it('shows loading, then a failure with its reason and reads again on request', async () => {

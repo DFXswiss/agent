@@ -556,8 +556,8 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
   const counts = info.counts;
   const registeredRestricted = info.restricted.includes('registered_at');
   const withheld = info.restricted.includes('times');
-  const lines: ReactNode[] = [];
-  lines.push(
+  // the registration where the hub gives it, and when the member joined this organization (always given)
+  const lines: ReactNode[] = [
     <span key="registered" data-testid="members.accounts.detail.registered">
       {registeredRestricted || info.registeredAt === null ? (
         t('members.accounts.registered.private')
@@ -568,14 +568,11 @@ function DetailBody({ info, now }: { readonly info: MemberAccessInfo; readonly n
         </>
       )}
     </span>,
-  );
-  if (info.joinedAt !== null)
-    lines.push(
-      <span key="joined" data-testid="members.accounts.detail.joined">
-        {t('members.accounts.joined')}{' '}
-        <When at={info.joinedAt} now={now} withheld={false} testId="members.accounts.detail.joined.time" />
-      </span>,
-    );
+    <span key="joined" data-testid="members.accounts.detail.joined">
+      {t('members.accounts.joined')}{' '}
+      <When at={info.joinedAt} now={now} withheld={false} testId="members.accounts.detail.joined.time" />
+    </span>,
+  ];
   const inactive = info.inactive;
   const inactiveParts =
     inactive === null

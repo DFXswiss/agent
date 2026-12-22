@@ -59,7 +59,8 @@ export interface MemberAccessInfo {
   readonly role: 'admin' | 'member';
   readonly own: boolean;
   readonly enabled: boolean;
-  readonly joinedAt: string | null;
+  /** When the member joined this organization: always given by the hub. */
+  readonly joinedAt: string;
   readonly registeredAt: string | null;
   readonly restricted: readonly Restricted[];
   /** Null for a disabled account. */
@@ -153,7 +154,8 @@ const RESTRICTED: readonly string[] = ['registered_at', 'times'];
 function member(value: unknown): MemberAccessInfo | null {
   if (!isRecord(value) || !text(value.user_id) || (value.role !== 'admin' && value.role !== 'member')) return null;
   if (typeof value.own !== 'boolean' || typeof value.enabled !== 'boolean') return null;
-  if (!maybeTime(value.joined_at) || !maybeTime(value.registered_at) || !count(value.sessions_unlisted)) return null;
+  // `joined_at` is always given (the member's joining entry of the log); a missing one is a malformed answer
+  if (!text(value.joined_at) || !maybeTime(value.registered_at) || !count(value.sessions_unlisted)) return null;
   const { restricted } = value;
   if (!Array.isArray(restricted) || !restricted.every((item) => typeof item === 'string' && RESTRICTED.includes(item)))
     return null;
