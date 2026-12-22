@@ -204,7 +204,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-055 | src/agent_runner/github/label_ci.py | _reviews | REST | `GET /repos/{r}/issues/{n}/comments` (at most 10 pages) | Same, pull requests only | Per page of 100. | write, `github.update_pull_request`, core | Whether a defect-free Review 1 names the head. | Now. |
 | R-056 | src/agent_runner/github/automerge.py | may_write | REST | `GET /repos/{r}/collaborators/{login}/permission` | `label_ci._reviews` for a person's Review 1 comment | Once per matching comment. | write, `github.update_pull_request`, core | The poster may write the repository. | Minutes. |
 | R-057 | src/agent_runner/github/ready_rule.py | check | REST | `GET /repos/{r}/issues/{n}/timeline` (paginated) | Ready rule: pre-check and executor of `draft: false` | Per page of 100, twice per operation. | write, `github.update_pull_request`, core | A person's draft hold. | Now. |
-| R-058 | src/agent_runner/github/automerge.py | _branches | REST | `GET /repos/{r}` | Ready rule, only if the pull request names no default branch | Rarely; the fresh window applies. | write, `github.update_pull_request`, core | The default branch. | Minutes. |
+| R-058 | src/agent_runner/github/automerge.py | _branches | REST | `GET /repos/{r}` | Ready rule and the hub's `ready` (B-030) and `dispatch` (B-028) orders, if the pull request names no default branch | Rarely; the fresh window applies. | write, calling type, core | The default branch. | Minutes. |
 | R-059 | src/agent_runner/github/approval_gate.py | rule_of | REST | `GET /repos/{r}` | Review rule requirement (Ready rule; review facts of a merged pull request) | Once per check; the fresh window applies. | write, calling type, core | The default branch for the policy override. | Minutes. |
 | R-060 | src/agent_runner/github/approval_gate.py | rule_of | REST | `GET /repos/{r}/contents/{override path}?ref={default}` | Same | Once per check; ETag only. | write, calling type, core | The repository's override of the approval policy. | The default branch's current file. |
 | R-061 | src/agent_runner/github/approval_gate.py | request | REST | The guard reads of `review_rule.read_sync`, notes 6 and 7 | Ready rule and the review facts of a merged pull request (`review_rule.facts`) | Once per check, plus the cached reads named by a SHA. | write, calling type, core | Review 1 and Review 2 of exactly the head. | Now; the newest review comment and head must show. |
@@ -465,9 +465,9 @@ Counts that depend on data are per page or per item, as the code says.
   - Fact reads: R-037, R-038, R-054, R-055, R-062.
   - Content reads: R-035.
 - `github.update_pull_request`, `draft: false`
-  - Pre-check: as above, and R-037, R-057, R-059, R-060, R-061.
-  - Executor: R-062, the Ready rule again (R-057, R-059, R-060, R-061), R-066, R-062.
-  - Fact reads: R-037, R-057, R-061 (the pull request, its comments and files), R-062.
+  - Pre-check: as above, and R-037, R-057, [R-058], R-059, R-060, R-061.
+  - Executor: R-062, the Ready rule again (R-057, [R-058], R-059, R-060, R-061), R-066, R-062.
+  - Fact reads: R-037, R-057, [R-058], R-059, R-061 (the pull request, its comments and files), R-062.
   - Content reads: R-060 and the guard's reads named by a SHA.
 - `github.create_branch`
   - Pre-check: P, and the fork route when the identity may not push.
