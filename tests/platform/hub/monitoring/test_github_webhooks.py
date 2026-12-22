@@ -13,6 +13,7 @@ import hashlib
 import json
 from collections.abc import Iterator
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -22,7 +23,8 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.crypto import platformkey
-from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.crypto.encoding import b64u_decode, format_time
+from agent_hub.crypto.ids import uuid7
 from agent_hub.http.limits import WEBHOOK_PER_MINUTE
 from agent_hub.http.routing import make_spec
 from agent_hub.storage import textfile
@@ -39,6 +41,7 @@ PATH = "/v1/github/webhooks"
 SHA = "a" * 40
 OTHER_SHA = "b" * 40
 NO_CONTRACT = {"contract": False}
+MIGRATIONS = Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations"
 
 
 @pytest.fixture
@@ -856,3 +859,62 @@ def test_extraction_drops_what_does_not_fit() -> None:
     assert weird == deliveries.Delivery("check_run")
     assert deliveries.extract("Not-An-Event", {}) == deliveries.Delivery("other")
     assert deliveries.extract("workflow_job", {"action": "queued"}) == deliveries.Delivery("workflow_job", "queued")
+
+
+def kept_and_counted(owner: psycopg.Connection[Any]) -> tuple[set[tuple[Any, ...]], set[tuple[Any, ...]]]:
+    """Each hook's kept figures (`hub.github_hook_delivered`) and the same figures counted from the feed."""
+    kept = owner.execute("SELECT hook_id, deliveries, last_received_at FROM hub.github_hook_delivered").fetchall()
+    counted = owner.execute(
+        "SELECT hook_id, count(*), max(received_at) FROM hub.github_delivery GROUP BY hook_id"
+    ).fetchall()
+    return {tuple(row) for row in kept}, {tuple(row) for row in counted}
+
+
+def test_the_hook_list_shows_the_figures_the_feed_s_write_keeps(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """V65 (`docs/platform/hub-call-inventory.md`): the operator's list no longer counts the feed; the feed's write
+    moves its hook's kept deliveries and newest delivery in the same statement (`store.RECORD`), and the list shows
+    them - the same figures a count of the feed gives, a hook without a delivery 0 and no time."""
+    operator = admin(watch)
+    first = create(operator, "dfx-org", watch)
+    second = create(operator, "other-org")
+    silent = create(operator, "silent-org")
+    for n in range(3):
+        payload = gh.push(repo("dfx-org"), "refs/heads/main", "0" * 40, SHA, 1000 + n)
+        assert send(watch, gh.deliver("push", payload, secret_of(first))).status_code == 200
+        watch.hub.clock.advance(5)
+    assert send(watch, gh.deliver("ping", gh.ping("other-org", 70), secret_of(second))).status_code == 200
+    kept, counted = kept_and_counted(owner)
+    assert kept == counted
+    assert len(kept) == 2
+    listed = {item["id"]: item for item in operator.browser.get("/v1/platform/github-hooks").json()["hooks"]}
+    newest = {str(hook): last for hook, _n, last in counted}
+    assert (listed[first["id"]]["deliveries"], listed[second["id"]]["deliveries"]) == (3, 1)
+    assert listed[first["id"]]["last_delivery_at"] == format_time(newest[first["id"]])
+    assert (listed[silent["id"]]["deliveries"], "last_delivery_at" in listed[silent["id"]]) == (0, False)
+    # the list reads no row of the feed, whatever its length: its plan names only the hooks and their kept figures
+    planned = [str(row[0]) for row in owner.execute("EXPLAIN " + store.LISTED_HOOKS, (store.MAX_LISTED + 1,))]
+    scanned = {line.split(" on ")[1].split()[0] for line in planned if " on " in line}
+    assert scanned == {"github_hook", "github_hook_delivered"}, planned
+
+
+def test_the_migration_fills_the_kept_figures_from_the_feed(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """The fill of migration `20261222203238_github_hook_delivered`, run as written on a feed that already holds rows of
+    two hooks (and one row the steps reach only in their second step): it gives each hook the feed's count and newest
+    time, as the feed's write then keeps them."""
+    hook = create(admin(watch), "dfx-org", watch)
+    for n in range(2):
+        payload = gh.push(repo("dfx-org"), "refs/heads/main", "0" * 40, SHA, 1000 + n)
+        assert send(watch, gh.deliver("push", payload, secret_of(hook))).status_code == 200
+    other = UUID(uuid7())
+    owner.execute(
+        "INSERT INTO hub.github_delivery (seq, delivery_id, hook_id, event, received_at) VALUES (100001, 'far', %s,"
+        " 'push', now())",
+        (other,),
+    )
+    expected = kept_and_counted(owner)[1]
+    owner.execute("DELETE FROM hub.github_hook_delivered")
+    text = (MIGRATIONS / "20261222203238_github_hook_delivered.sql").read_text()
+    owner.execute(text[text.index("DO $do$") : text.index("$do$;") + len("$do$")])
+    kept, counted = kept_and_counted(owner)
+    assert kept == counted == expected
+    assert len(kept) == 2

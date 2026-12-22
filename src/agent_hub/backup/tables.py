@@ -686,6 +686,10 @@ EXCLUDED: Mapping[str, str] = {
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
         " failed by event (handoff_failed): no org's data"
     ),
+    "github_hook_delivered": (
+        "the deliveries and the newest delivery of each platform GitHub hook, kept by the feed's write: no org's data;"
+        " a restored hub gets new hooks, whose figures start with their first delivery"
+    ),
     "github_delivery_raw": (
         "every GitHub delivery of every hooked owner in the clear (ADR-1937 section 4.4): no org's export carries"
         " another owner's texts and code, and who may read which body per organization is step 2 of E-94 (ADR-1937"
