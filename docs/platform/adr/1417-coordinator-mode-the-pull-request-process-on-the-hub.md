@@ -357,7 +357,7 @@ No mode is on by itself still (ADR-098 section 2): the default is a choice the c
   With the default, every new task gets the mode, also one whose pull request the state machine never gives a job: a repository the hub does not coordinate, or a role in which the hub keeps no pull request of the task (Reviews 2 of #2041 at a4736c1 and 759190b).
   Such a task waits in `start`, while the session's brief tells it to end its turn and wait for jobs, and the open-pull guard of ADR-1517 leaves a task in the mode to the hub: a silent stall.
   The fix is one rule on the outcome, not on the kind of pull request: when a task in the mode has ended its turn, takes part in an open pull request in any role, and the machine gives it no job, the hub sends exactly one job that hands the process back with the reason, and the open-pull guard counts the task as a normal one from then on.
-  That rule is its own pull request, which must be merged before the switch goes on in any environment.
+  That rule is its own pull request (DFXswiss/agent#2144, the addendum "The hand-back" below), which must be merged before the switch goes on in any environment.
 - The owner's condition for switching it on in an environment is that merged hand-back and the evidence of one task that went from its implementation to a mergeable or merged pull request without any manual steering; switching it on is then the one line of `features.json` for that environment (CONTRIBUTING.md).
 
 ## Addendum 2026-12-22: the hand-back
@@ -373,7 +373,7 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
   A pull request of the task's own `created` or title link in a coordinated repository is the machine's once the reader read it, so a reason of the reader (`read_failed`, `read_throttled`, `not_read_yet`) counts only `READ_BOUND` (the supervision's bound of an unread pull request, ADR-1490, reused) after the task's newest working row of it; `not_tied` and `not_core` count at once.
 - **Once.**
   The hand-back is kept in the driver state's `others` under the place's opaque key `link:<epoch>:<tag>`, never by repository and number, with the repository and number where the hub knows them; a later pass gives no second job, also once the machine drives that pull request, and the state drops out once the link has an outcome or the hub keeps the pull request closed.
-  It is one job of the task like every other: after the machine's own jobs, one job whose turn may still run at a time (`store._one_job`), offered again and woken as every job (addendum "No silent stall"), and audited `task.mode_driver {mode, step: handed_back, job: hand_back, head?, number?}` with its reason on the row after it.
+  It is one job of the task like every other: after the machine's own jobs, one job whose turn may still run at a time (`store._one_job`), listed until it is delivered, a session started for it when the task's session is gone (addendum "No silent stall"), and audited `task.mode_driver {mode, step: handed_back, job: hand_back, head?, number?}` with its reason on the row after it.
 - **The job.**
   Its text (`texts.hand_back`) names the pull request - by repository and number where the hub knows them, else by the task's rows of it, whose ID is that of their operation - and the reason, and tells the session to run that pull request's process itself as without the mode (the repository's rules, Review 1, the light checks, Review 2, Ready), waiting for what it starts inside its turn.
   The session's brief (images/harness/RULES.md, "Working mode: coordinator", point 4) says the same.
@@ -382,7 +382,7 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
 - **Limits.**
   A row that carries no pull request in the clear (a person's row, a row of an older device) is tied through another row of the same place where one carries it; a place no row names is `not_core`, also for a coordinated repository whose pull request the task names only by its title.
   A pull request of a workgroup gets a new place with a new epoch, and with it a hand-back of its own.
-- No new switch, bound or refusal: the sweep (`coordinator.sweep`, not a route) reads one indexed statement more per task.
+- No new switch, bound or refusal: the sweep (`coordinator.sweep`, not a route) reads one indexed statement more per task, and the guard's listing of its notices reads the hand-backs only of a task in the mode.
 
 ## Later
 
