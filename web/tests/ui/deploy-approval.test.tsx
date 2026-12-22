@@ -7,12 +7,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
+import { loadApproval, sign } from '../../src/core/deploy/approval';
 import { sealEntry } from '../../src/core/deploy/mailbox';
-import { NS_STATUS } from '../../src/core/deploy/sshsig';
+import { allowedSignersLine, fingerprint, NS_STATUS, skKeyBlob } from '../../src/core/deploy/sshsig';
 import { prepareTarget, sealTarget, storeTarget } from '../../src/core/deploy/targets';
-import { b64uEncode } from '../../src/core/encoding/b64u';
+import { b64uDecode, b64uEncode } from '../../src/core/encoding/b64u';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
+import type { ApprovalKey } from '../../src/core/release/approvalKeys';
 import { setProfile } from '../../src/core/store/slices/me';
 import { I18nProvider } from '../../src/ui/i18n';
 import { routes } from '../../src/ui/screens/deploy/routes';
@@ -99,7 +101,24 @@ async function setup(options: { keys?: number } = {}) {
   const page = (id: string) => open(`/deploy/${target.id}/${id}`);
   const signatures = `POST /v1/deploy-targets/${target.id}/signatures`;
   const entries = `GET /v1/deploy-targets/${target.id}/entries`;
-  return { t, hub, by, target, auth, keys, propose, status, open, page, signatures, entries };
+  /** The sealed signature entry of the person's key `index` over request `id`, as another tab of the person made it
+   *  (one gesture of the authenticator); appended to the mailbox by the test where it needs it. */
+  const signedBy = async (id: string, index: number) => {
+    const raw = keys[index]!;
+    const point = b64uDecode(raw.point);
+    const key: ApprovalKey = {
+      credentialId: raw.id,
+      createdAt: NOW,
+      fingerprint: await fingerprint(skKeyBlob(point, RP)),
+      line: allowedSignersLine(point, RP),
+      point,
+    };
+    const { view } = await loadApproval(t.context, target.id, id, ORIGIN);
+    return (await sign(t.context, auth.credentials, view, key, RP, ORIGIN)).entry;
+  };
+  /** Retires the person's key `index`: the hub lists it no more. */
+  const retire = (index: number) => keys.splice(index, 1);
+  return { t, hub, by, target, auth, keys, propose, status, open, page, signatures, entries, signedBy, retire };
 }
 
 const ready = () => waitFor(() => expect(screen.getByTestId('deploy.screen')).toHaveAttribute('data-status', 'ready'));
@@ -339,6 +358,78 @@ describe('the approval page', () => {
     await waitFor(() => expect(screen.getAllByTestId('deploy.key')).toHaveLength(1));
     expect(made.auth.state.gestures).toBe(0);
     expect(made.hub.signatures).toHaveLength(0);
+  });
+
+  it('starts no passkey step for a key that signed in another tab after the page was read', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    const entry = await made.signedBy(id, 0);
+    made.page(id);
+    await ready();
+    const gestures = made.auth.state.gestures;
+    made.hub.append(made.target.id, entry);
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(count()).toHaveAttribute('data-count', '1'));
+    expect(made.auth.state.gestures).toBe(gestures);
+    expect(made.hub.signatures).toHaveLength(0);
+  });
+
+  it('stores nothing when the key signed in another tab during the passkey step', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    const entry = await made.signedBy(id, 0);
+    made.page(id);
+    await ready();
+    const gestures = made.auth.state.gestures;
+    const get = made.auth.credentials.get;
+    made.auth.credentials.get = async (options) => {
+      const answer = await get(options);
+      made.hub.append(made.target.id, entry);
+      return answer;
+    };
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(count()).toHaveAttribute('data-count', '1'));
+    expect(made.auth.state.gestures).toBe(gestures + 1);
+    expect(made.hub.signatures).toHaveLength(0);
+  });
+
+  it('stores nothing when the key was retired during the passkey step', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    made.page(id);
+    await ready();
+    const get = made.auth.credentials.get;
+    made.auth.credentials.get = async (options) => {
+      const answer = await get(options);
+      made.retire(0);
+      return answer;
+    };
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(screen.getAllByTestId('deploy.key')).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId('deploy.reload')).toBeEnabled());
+    expect(made.auth.state.gestures).toBe(1);
+    expect(made.hub.signatures).toHaveLength(0);
+    expect(count()).toHaveAttribute('data-count', '0');
+  });
+
+  it('drops a kept signature on "Send again" when its key was retired meanwhile', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    made.t.client.on(made.signatures, () => {
+      throw new Error('network');
+    });
+    made.page(id);
+    await ready();
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeEnabled());
+    made.retire(0);
+    fireEvent.click(screen.getByTestId('deploy.resend'));
+    await waitFor(() => expect(screen.queryByTestId('deploy.resend')).toBeNull());
+    // the request is still offered; only the other key is
+    expect(refusals()).toEqual([]);
+    expect(screen.getAllByTestId('deploy.key')).toHaveLength(1);
+    expect(made.t.client.of(made.signatures)).toHaveLength(1);
+    expect(made.auth.state.gestures).toBe(1);
   });
 
   it('drops a kept signature instead of sending it again once the request expired', async () => {
