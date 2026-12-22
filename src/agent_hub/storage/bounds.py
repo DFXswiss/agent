@@ -562,6 +562,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "at most two per organization and recorded intent - the claim before the GitHub write and its outcome, or"
             " one stale record - of the hub's pull request orchestration (ADR-1661 step 5)",
         ),
+        "core_pull_open_snapshot": (
+            "record",
+            "at most one per organization with an overview setting and slot of 30 minutes"
+            " (`pulls.history.SLOT_SECONDS`, 48 a day), append-only: the history of open pull requests the Pull"
+            " Requests page draws, kept by the owner's order of 2026-12-19 (E-66, #1831)",
+        ),
+        "core_pull_open_person": (
+            "record",
+            "per complete snapshot one row per responsible person and workgroup with open pull requests, append-only"
+            " (E-66, #1831)",
+        ),
         "auto_merge_release": ("entity", "one per workgroup with an auto-merge switch (ADR-695)"),
         "auto_merge_order": ("entity", "the merge orders a person set for a workgroup, at most 50 open (ADR-1433)"),
         "merge_grant": ("entity", "the merge grants an admin set for a workgroup, at most 200 open (ADR-1660)"),

@@ -44,6 +44,7 @@ export function TicketForm({
   onChange,
   disabled,
   prefix,
+  lockTopic,
 }: {
   readonly org: string;
   /** The workgroups whose repository lists are suggested. */
@@ -52,6 +53,8 @@ export function TicketForm({
   readonly onChange: (values: TicketValues) => void;
   readonly disabled: boolean;
   readonly prefix: string;
+  /** Why the topic cannot change, said below it (a sub-task takes its parent's topic, WM-18); absent: it can. */
+  readonly lockTopic?: string;
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -147,7 +150,8 @@ export function TicketForm({
           id={`${id}-topic`}
           className={INPUT}
           value={creating ? NEW_TOPIC : values.topic}
-          disabled={off}
+          disabled={off || lockTopic !== undefined}
+          {...(lockTopic !== undefined && { 'aria-describedby': `${id}-topic-locked` })}
           onChange={(event) => {
             const value = event.target.value;
             setCreating(value === NEW_TOPIC);
@@ -163,6 +167,15 @@ export function TicketForm({
           ))}
           <option value={NEW_TOPIC}>{t('tickets.topic.new')}</option>
         </select>
+        {lockTopic !== undefined && (
+          <span
+            id={`${id}-topic-locked`}
+            className="text-xs text-theme-text-muted"
+            data-testid={`${prefix}.topic.locked`}
+          >
+            {lockTopic}
+          </span>
+        )}
         {creating && (
           <div className="flex flex-wrap items-end gap-2">
             <label htmlFor={`${id}-topic-name`} className="sr-only">
