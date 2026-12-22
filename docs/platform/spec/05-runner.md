@@ -3552,7 +3552,10 @@ Otherwise the runner provisions the direct form:
   (`login.program_login`), on the devices where the first program's login runs, a central executor too (decision A
   of the ADR-1027 amendment: the login takes the first program's paths only): the program's device-code login
   (the pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, `config.PROGRAM_LOGIN_ARGV`, no device setting) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
-  (`PUT /v1/device/credentials/{owner}/openai_subscription`), never in the central store; any other body fails
+  (`PUT /v1/device/credentials/{owner}/openai_subscription`) - for a request that names an organization (an admin's
+  `program login --org`, ADR-1882 as amended on 2026-12-21) as the organization's record under its credential key
+  (`PUT /v1/device/credentials/{org}/openai_subscription`, a device that holds that key) -, never in the central
+  store; any other body fails
   `upstream_error`.
   `model.login` stays only the central executor's (`central_models.handlers.model_login`).
   The program's command runs like the first program's login command, as a process of the device in a
@@ -3571,7 +3574,8 @@ Otherwise the runner provisions the direct form:
   The runner announces the device feature `login.program` on its live channel (`Agent-Features`, `sync.ws.program_login_ready`) only while it offers the first program's logins too (`login_ready`), its login area handles `program.login` and that command resolves, with the same lookup as the doctor check (`login.relay.resolved`);
   it checks this at every connection and after every heartbeat, a central executor included, and the hub sends `program.login` only to a device that announced it.
 - **Renewal of the login.**
-  One renewing party: the device the hub names in `quota_poll_owners` renews the login
+  One renewing party: the device the hub names in `quota_poll_owners` renews the login (for the organization's
+  record the device the hub names for the organization, one that holds its credential key, ADR-1892 section 6)
   `renewal.RENEW_BEFORE_S` before it expires at the program's token endpoint (`config.PROGRAM_TOKEN_URL`, fixed in the
   code) with the program's grant, and only towards a hub
   with `subscriptions.api >= 7`, which accepts the write (no rotation without the write path).
@@ -3667,7 +3671,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
   pool's entry `sub-<id>` (identity of the coming version) and the sessions of this device bound to it are provisioned
   at once (`model.gateways.hand_over`; a failure only logs `runner.renewal hand_over_failed`).
-- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): the same polling device reads the quota of the owner's login like the first program's subscription, after the login's renewal in the same tick, only towards a hub with `subscriptions.api >= 8`.
+- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): the same polling device reads the quota of the owner's login like the first program's subscription, after the login's renewal in the same tick, only towards a hub with `subscriptions.api >= 8`;
+  an organization that holds the record (ADR-1882 as amended on 2026-12-21) is such an owner, measured by the device the hub names for it.
   It reads `GET config.PROGRAM_USAGE_URL` (`https://chatgpt.com/backend-api/wham/usage`, fixed in the code), the request the pinned program reads its windows with (tag `rust-v0.166.0`, `codex-rs/backend-client/src/client/rate_limit_resets.rs` lines 69-80 and 124-129).
   It sends the header set of that client (`client.rs` lines 257 and 294-313): its `User-Agent` for the pinned version `config.PROGRAM_VERSION` (`program_quota.user_agent`), `Authorization: Bearer <access token>` and `ChatGPT-Account-Id: <account>`, and no `Accept` of its own.
   The system part of that `User-Agent` is the host's as the client's `os_info` names it (`program_quota.os_part`): on Linux the distribution by `ID` and `VERSION_ID` of `/etc/os-release` (`Ubuntu 24.4.0`, `Debian 12.0.0`), `Linux Unknown` for another distribution or without the file (the fallback of `os_info` 3.14.0, the version the client pins), on macOS `Mac OS <version>`.

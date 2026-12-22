@@ -126,6 +126,11 @@ fails with `combination_unavailable` detail `credential`, a record the device ca
 once the task has read production logs the step is left out.
 The relay is no condition of it.*
 
+*Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of
+2026-12-21: the organization's subscription"): for the subscription kind a session of `openai` first takes the
+organization's `openai_subscription` record (`agent_hub.models.access.org_program_step`, `source` `shared` with the
+record's ID); the own step above is its fallback and the only step of the API key kind.*
+
 These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
 `model.policy`, `model.hosted`) into the hub **unchanged**.
 The model picker (`agent_hub.models.choice`) stops

@@ -57,9 +57,12 @@
   list of its own.
   While the feature `multi_agent` is on (ADR-1027) every model names its `provider_family` - a catalog model `claude`
   when the catalog allows it for a Claude access, else `openrouter` -, and the models of the relayed families
-  (`agent_hub.agents.programs.FAMILY_MODELS`, the one table of them) follow the catalog's: per model only the access
-  `api_key` (the caller's own record of the family, sealed to the central executor), `available` while that record is
-  usable, else `no_access`; no output limit and no price (null). While it is off the answer is as before ADR-1027.
+  (`agent_hub.agents.programs.FAMILY_MODELS`, the one table of them) follow the catalog's (`_family_access`): for
+  `openai` the caller's own `api_key` and `subscription` records under `CK`, for `subscription` also the caller's
+  organization's `openai_subscription` (ADR-1882 as amended on 2026-12-21; one indexed probe, `access.org_record`); for
+  the relayed `google` only the access `api_key` (the caller's own record of the family, sealed to the central
+  executor). A model is `available` while one of its accesses is usable, else `no_access`; no output limit and no
+  price (null). While it is off the answer is as before ADR-1027.
 """
 
 from __future__ import annotations

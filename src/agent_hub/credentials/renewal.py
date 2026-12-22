@@ -44,7 +44,10 @@ def measures_owner(connection: Any, *, owner: UUID, device: UUID, now: datetime,
     The second agent program's renewal without a request (`renewal: true` of `PUT
     /v1/device/credentials/{owner}/openai_subscription`, `subscriptions.api` 7) takes this device only - the contract
     agreed with the runner's side; rules 1 and 4 (`may_renew`) do not apply to it, and a re-seal of its record comes
-    with the owner's rotation of `CK` (`agent_hub.credentials.records.rotate`), never from a device."""
+    with the owner's rotation of `CK` (`agent_hub.credentials.records.rotate`), never from a device; the
+    organization's record of the kind (ADR-1882 as amended on 2026-12-21) is renewed by the device the hub names for
+    the organization and sealed again with the admin's rotation of the organization's key (`program_records` of `GET
+    /v1/orgs/{org}/subscriptions`)."""
     return polls_for(connection, device, owner, now, binding.online_window(), central=measuring(connection, root_key))
 
 

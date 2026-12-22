@@ -23,8 +23,11 @@ authorization code typed during `claude.login`). Rules:
   `telegram.link`: one open request per user on any device (its slot is the user, below), so a new link also ends an
   open one on another device;
 - a `github.connect` for a company identity names the organization (`org_id`, ADR-078 section 1): only an active
-  admin of it may send one, and only of kind `github.connect` (`403 forbidden` otherwise); it is stored as
-  `device_request.org_id`, and the device stores no record while answering it (`agent_hub.github.routes`);
+  admin of it may send one, and only of kind `github.connect` (`ORG_REQUEST_KINDS`) or, while the switch
+  `org_subscriptions` is on, of a kind of `ORG_SUBSCRIPTION_KINDS` (the organization's subscriptions: `claude.login`
+  and `mailbox.check`, ADR-1892, and `program.login`, ADR-1882 as amended on 2026-12-21; `403 forbidden` otherwise);
+  it is stored as `device_request.org_id`; for `github.connect` the device stores no record while answering it
+  (`agent_hub.github.routes`);
 - a `telegram.link` (the user links a Telegram account to the bot of its hosted orchestrator) is sent by the user or the
   user's own agent (also the hosted orchestrator's agent for its user, ADR-1528) and only to the
   device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
