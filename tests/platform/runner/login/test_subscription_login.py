@@ -22,7 +22,7 @@ from agent_doubles.login_cli.authpage import CHALLENGE_BOX, CONTINUE_BOX, Scenar
 from ..credentials.kit import ALICE
 from ..credentials.subscription_kit import SubscriptionHub, subscription_body
 from ..sync.fakehub import SCHEMAS
-from .conftest import FAST, USER, Login, Run, code_for, full_argv, mailbox_body, run_request
+from .conftest import FAST, USER, Login, Run, code_for, full_argv, mailbox_body, run_request, script_argv
 
 RECORD = "01930099-0000-7000-8000-0000000000b1"
 
@@ -59,6 +59,34 @@ def test_a_login_fills_the_named_subscription(store_dsn: str, tmp_path: Path, do
 
     body = {"mode": "manual", "subscription_id": RECORD, "name": "Team 2", "note": "for the reviews"}
     run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": full_argv(login)})
+
+
+WRONG_CODE = Path(__file__).parent / "fixtures" / "auth-login-2.1.355-wrong-code.json"
+REPLAY = (
+    "import json, sys; r = json.load(open(sys.argv[1], encoding='utf-8')); s, o = r['stream'], r['offset_code_typed']; "
+    "sys.stdout.write(s[:o]); sys.stdout.flush(); sys.stdin.readline(); "
+    "sys.stdout.write(s[o:]); sys.stdout.flush(); sys.exit(r['exit_status'])"
+)
+"""The pinned program's full login with a wrong code, replayed byte for byte from its raw recording: everything up to
+the input field, then - once a line was typed - its refusal and its exit status."""
+
+
+def test_a_refused_code_of_the_real_full_login_ends_code_invalid(store_dsn: str, tmp_path: Path) -> None:
+    """CLI-355 decision 7: the full login ends a refused code at once with its own text, not with `OAuth error`; the
+    relay answers `code_invalid`, as for `claude setup-token`, and stores nothing."""
+
+    async def check(run: Run) -> None:
+        hub = SubscriptionHub(run.env.hub).install()
+        first = await run.wait_bodies(1)
+        assert first[0]["url"] == "https://claude.ai/oauth/authorize?REDACTEDSHORTCODE"
+        follow = await run.follow({"code": "wrongcode#wrongstate"})
+        await run.settle()
+        assert run.bodies(follow) == [{"step": "failed", "code": "code_invalid"}]
+        assert hub.puts == []
+
+    argv = script_argv(REPLAY, str(WRONG_CODE))
+    body = {"mode": "manual", "subscription_id": RECORD}
+    run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": argv})
 
 
 def test_a_new_login_signs_in_with_the_address_the_record_holds_and_needs_the_profile_scope(
