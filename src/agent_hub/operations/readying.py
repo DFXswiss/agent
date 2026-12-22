@@ -266,15 +266,17 @@ in flight (a younger claim), else the newest other (a clear refusal, `stale`, or
 the time of its claim, the time of its newest row, whether it wrote, whether it has an outcome at all, its key (the
 compensation's `detail.readied_key`), whether its outcome is unclear, and when it was recorded."""
 REVERT_RECORDED = (
-    "SELECT i.key, bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed')"
+    "SELECT i.key, bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed'),"
+    " max(r.ran_at) FILTER (WHERE r.outcome <> 'claimed')"
     " FROM hub.core_pull_intent i LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
     " WHERE i.org_id = %s AND i.key = ANY(%s) GROUP BY i.key"
 )
 """The compensations of the Readies of the marked head (`core_pull_intent_key`, the run's key), under either key of
 each - the one of a Ready that named the newer head and the one of a Ready whose answer or outcome did not
 (`prflow.ready.compensation`, Review 1 of 3879e59): each recorded one - by the job (`prflow.ready._reverted`) or by
-an earlier fallback - with whether it was written (`done`) and whether it has an outcome at all (Review 1 of 5e62e4d:
-the task is told only of a compensation that happened). One statement for all keys (`_compensated`)."""
+an earlier fallback - with whether it was written (`done`), whether it has an outcome at all (Review 1 of 5e62e4d:
+the task is told only of a compensation that happened) and when its outcome was recorded (the settlement of its
+Ready, `_judged`, Review 1 of 07edfac). One statement for all keys (`_compensated`)."""
 SEEN_READY = (
     "WITH h AS (SELECT min(c.at) AS at FROM hub.core_pull_change c WHERE c.repo_id = %(repo)s"
     " AND c.number = %(number)s AND c.kind = 'head' AND c.at >= %(start)s)"
@@ -302,17 +304,19 @@ REVERTED, SETTLED, OPEN = "reverted", "settled", "open"
 ended without its write (conclusive), or it cannot be told yet (keep looking, bounded by `store.LIVE_WINDOW`)."""
 
 
-def revert(  # noqa: PLR0911 - one fallback, its answers in their order
-    connection: Connection, repo_id: UUID, number: int, head_sha: str, *, readied: str, now: datetime
-) -> str:
+def revert(connection: Connection, repo_id: UUID, number: int, head_sha: str, *, readied: str, now: datetime) -> str:
     """The fallback compensation of a Ready that reached a newer head (ADR-1298: no unreviewed head may leave draft;
     Review 1 of #1939 and of 8340779). The job records the compensation itself from GitHub's answer to the Ready, or
     for a Ready whose outcome does not say whether it wrote (`prflow.ready._reverted`); this look from auto-merge's
     report serves an answer without the head, and tells the task (`automerge.store._reverted`) of either. `readied` is
     the head key the link's state marks readied (`hubfacts.head_key`, Review 1 of 72ab7f8): only a Ready of exactly
-    that head counts, never another head's, and of its Readies the one `_judged` names: after a settled Ready (answered
-    with its own head, or its compensation ended) only a later one that has not ended clearly without the write
-    (Review 1 of 3a898eb), so a second Ready of the head is told from its own compensation.
+    that head counts, never another head's, and of its Readies the one `_judged` names: only the newest group of
+    Readies whose lifetimes overlap counts - a Ready recorded after the earlier ones were settled (answered with its
+    own head, or its compensation ended) is judged on its own (Review 1 of 3a898eb) -, of it the first one not settled
+    yet, so a second Ready of the head is told from its own compensation; once all of the group are settled the answer
+    is `REVERTED` when any compensation of the group was written and `SETTLED` only when none was (Review 1 of
+    07edfac: two Readies in flight together, where the first one's compensation was written and the second one's
+    ended `stale`, are told once as `REVERTED`).
 
     - `SETTLED` (conclusive): the pull request is closed or not in the reader's row, no hub Ready of the marked head is
       recorded within the window, it ended clearly without the write (`stale`, a refusal other than a gateway status),
@@ -336,8 +340,6 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
       at again on the next report.
 
     At most five indexed statements, only for a link whose state marks another head readied than its current one."""
-    from agent_hub.prflow import ready as ready_job  # noqa: PLC0415 - `prflow.ready` imports this module lazily
-
     pull = pull_store.read_pull(connection, repo_id, number)
     if pull is None or pull.view.state != "open":
         return SETTLED
@@ -353,7 +355,27 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
     if not mine:
         return SETTLED
     compensated = _compensated(connection, pull, number, mine)
-    found = _judged(mine, compensated)
+    found, written = _judged(mine, compensated, now)
+    answer = _looked(connection, pull, head_sha, found, compensated, now=now)
+    # Readies in flight together are judged together (Review 1 of 07edfac): when a compensation of one of them was
+    # written, the group's end is told as `REVERTED`, never `SETTLED` from another one's compensation that then ended
+    # `stale` or from a Ready answered with its own head
+    return REVERTED if answer == SETTLED and written else answer
+
+
+def _looked(  # noqa: PLR0911 - one fallback, its answers in their order
+    connection: Connection,
+    pull: pull_store.Pull,
+    head_sha: str,
+    found: Sequence[Any],
+    compensated: Mapping[str, Compensated],
+    *,
+    now: datetime,
+) -> str:
+    """`revert`'s answer for the one Ready `_judged` names (`revert`'s list, without the group's written flag)."""
+    from agent_hub.prflow import ready as ready_job  # noqa: PLC0415 - `prflow.ready` imports this module lazily
+
+    repo_id, number = pull.repo_id, pull.view.number
     head, start, ran, done, ended = str(found[0]), found[1], found[2], bool(found[3]), bool(found[4])
     if start is None:  # recorded, not claimed yet
         return OPEN if now - found[7] <= pull_store.LIVE_WINDOW else SETTLED
@@ -385,11 +407,17 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
     return waiting  # recorded now: told once the job wrote it
 
 
+Compensated = tuple[bool, bool, datetime | None]
+"""The compensation of one Ready (`_compensated`): whether it was written (`done`), whether it has an outcome at all,
+and when its outcome was recorded (None without one)."""
+
+
 def _compensated(
     connection: Connection, pull: pull_store.Pull, number: int, mine: Sequence[Sequence[Any]]
-) -> dict[str, tuple[bool, bool]]:
+) -> dict[str, Compensated]:
     """The compensation of each Ready of the marked head (`REVERT_RECORDED`, one statement for all their keys), by the
-    Ready's key: whether it was written (`done`) and whether it has an outcome at all; a Ready without one is absent."""
+    Ready's key: whether it was written (`done`), whether it has an outcome at all and the newest time of an outcome; a
+    Ready without one is absent."""
     from agent_hub.prflow import ready as ready_job  # noqa: PLC0415 - `prflow.ready` imports this module lazily
 
     owner: dict[str, str] = {}
@@ -397,35 +425,64 @@ def _compensated(
         for unsure in (False, True):
             key, _ = ready_job.compensation(pull.full_name, number, str(row[0]), str(row[5]), unclear=unsure)
             owner[key] = str(row[5])
-    found: dict[str, tuple[bool, bool]] = {}
-    for key, done, ended in connection.execute(REVERT_RECORDED, (pull.org_id, list(owner))).fetchall():
-        before = found.get(owner[key], (False, False))
-        found[owner[key]] = (before[0] or bool(done), before[1] or bool(ended))
+    found: dict[str, Compensated] = {}
+    for key, done, ended, at in connection.execute(REVERT_RECORDED, (pull.org_id, list(owner))).fetchall():
+        before = found.get(owner[key], (False, False, None))
+        newest = at if before[2] is None or (at is not None and at > before[2]) else before[2]
+        found[owner[key]] = (before[0] or bool(done), before[1] or bool(ended), newest)
     return found
 
 
-def _judged(mine: Sequence[Sequence[Any]], compensated: Mapping[str, tuple[bool, bool]]) -> Sequence[Any]:
-    """The Ready of the marked head the fallback judges (Review 1 of 3a898eb): of the Readies recorded after the newest
-    settled one - one GitHub answered with its own head (`done` without a compensation under either key) or one whose
-    compensation already has an outcome - those that have not ended clearly without the write (`stale`, a clear
-    refusal), ranked as `READIED_BEFORE` ranks them; so a later Ready of the same head that is recorded, in flight or
-    may have written keeps the look `open` and is told from its own compensation, never from an earlier one. Without
-    such a later Ready, the newest settled one (its compensation's outcome, or its own head: `settled`); without a
-    settled one, the best of all of them (`READIED_BEFORE`'s first), as before."""
+def _judged(
+    mine: Sequence[Sequence[Any]], compensated: Mapping[str, Compensated], now: datetime
+) -> tuple[Sequence[Any], bool]:
+    """The Ready of the marked head the fallback judges, and whether a compensation of a Ready overlapping it was
+    written (Review 1 of 3a898eb and of 07edfac).
 
-    def settled(row: Sequence[Any]) -> bool:
+    A Ready is settled once its compensation has an outcome (settled then), or - without a compensation under either
+    key - once it ended (`done` answered with its own head, a clear refusal, `stale`: settled at its newest run row),
+    or once it was never claimed within `store.LIVE_WINDOW` of its record (expired: settled at the window's end).
+    Its lifetime runs from its record to its settlement (open while it is not settled). Readies whose lifetimes
+    overlap form one group - a Ready recorded at or before the settlement of the group so far joins it -, and only the
+    newest group is judged: a Ready counts as later only when it was recorded after every Ready before it was settled,
+    so a Ready asked again after the first one's compensation was written (the head brought back) is judged on its own,
+    while two Readies in flight together (auto-merge's and a session's of one head) are judged together.
+
+    Of that group: the first Ready not settled yet as `READIED_BEFORE` ranks them (the look stays `open` until each
+    one's own compensation ended), else one whose compensation was written (`reverted`), else the newest by its record.
+    The flag is true when any compensation of the group was written: `revert` then answers `reverted` instead of
+    `settled`, so a second Ready's compensation that ended `stale` after the first one's was written never hides it."""
+
+    def settlement(row: Sequence[Any]) -> datetime | None:
         compensation = compensated.get(str(row[5]))
-        return (bool(row[3]) and compensation is None) or (compensation is not None and compensation[1])
+        if compensation is not None:
+            return compensation[2] if compensation[1] else None
+        if row[1] is None and now - row[7] > pull_store.LIVE_WINDOW:
+            return cast(datetime, row[7]) + pull_store.LIVE_WINDOW  # never claimed within the window: it expired
+        return cast(datetime | None, row[2]) if bool(row[4]) else None
 
-    def clearly_ended(row: Sequence[Any]) -> bool:
-        return bool(row[4]) and not bool(row[3]) and not bool(row[6])
+    group: list[Sequence[Any]] = []
+    end: datetime | None = None
+    for row in sorted(mine, key=lambda row: cast(datetime, row[7])):
+        settled_at = settlement(row)
+        if group and (end is None or row[7] <= end):
+            group.append(row)
+            end = None if end is None or settled_at is None else max(end, settled_at)
+        else:
+            group, end = [row], settled_at
+    members = {str(row[5]) for row in group}
+    ranked = [row for row in mine if str(row[5]) in members]
 
-    done = [row for row in mine if settled(row)]
-    if not done:
-        return mine[0]
-    newest = max(done, key=lambda row: row[7])
-    later = [row for row in mine if row[7] > newest[7] and not clearly_ended(row)]
-    return later[0] if later else newest
+    def written(row: Sequence[Any]) -> bool:
+        compensation = compensated.get(str(row[5]))
+        return compensation is not None and compensation[0]
+
+    any_written = any(written(row) for row in ranked)
+    unsettled = [row for row in ranked if settlement(row) is None]
+    if unsettled:
+        return unsettled[0], any_written
+    found = next((row for row in ranked if written(row)), None)
+    return (found or max(ranked, key=lambda row: cast(datetime, row[7]))), any_written
 
 
 def seen_ready(

@@ -896,6 +896,100 @@ def test_a_later_ready_of_the_same_head_is_judged_on_its_own(ops: Ops, facts: An
     assert len(reverts) == (2 if first == "raced" else 1)  # the fallback recorded none of its own
 
 
+class _Marked:
+    """Auto-merge's link whose state marks `HEAD` readied while its current head is `newer`, looked at as
+    `automerge.store._reverted` looks at it on each report: the mark stays while `revert` answers `OPEN` and is dropped
+    on a conclusive answer, telling `ready_reverted` only for `REVERTED` (so a test counts the tells)."""
+
+    def __init__(self, repo: UUID, newer: str) -> None:
+        from agent_hub.automerge import store as automerge_store  # noqa: PLC0415
+
+        self.store = automerge_store
+        self.kept = hubfacts.Kept(repo, 7, newer, {}, True, ())
+        self.state: Any = automerge_store.State(
+            "waiting", reason="draft", head_key=hubfacts.head_key(repo, 7, newer), readied=READIED(repo)
+        )
+        self.state = dataclasses.replace(self.state, head_sha=newer)
+        self.told: list[tuple[Any, ...]] = []
+
+    def look(self, ops: Ops, now: Any) -> bool:
+        """One report; whether the mark is still kept."""
+        decision = self.store.Decision(self.state, [])
+        with ops.hub.pool.connection() as connection:
+            self.store._reverted(connection, decision, self.kept, now)
+        self.state = decision.state
+        self.told += decision.events
+        return bool(self.state is not None and self.state.readied is not None)
+
+
+@pytest.mark.parametrize("second", ["done", "failed", "refused:github_502"])
+def test_two_readies_of_the_head_in_flight_together_are_told_reverted_once(ops: Ops, facts: Any, second: str) -> None:
+    """Review 1 of 07edfac: auto-merge's Ready R1 and a session's Ready R2 of `HEAD` are recorded a second apart and
+    are in flight together. R1 is answered with the race's newer head (the job's compensation C1); R2 ends `done`
+    answered with that head as well, `failed` or `refused:github_5xx` (the job's compensation C2); C1 is written back
+    to draft, and C2 then ends `stale`. R2 was recorded before R1 was settled, so the two are judged together: the
+    look stays `OPEN` until C2 ended and then answers `REVERTED` - never `SETTLED` from C2 - and auto-merge tells
+    `ready_reverted` exactly once; the fallback records no compensation of its own."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    newer = "b" * 40
+    r1, r2 = "1" * 64, "2" * 64
+    _ready_of_head(ops, repo, r1, now, ("claimed", 0))
+    _ready_of_head(ops, repo, r2, now + timedelta(seconds=1), ("claimed", 0))
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", newer)
+    _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=2))
+    _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=3))
+    marked = _Marked(repo, newer)
+    assert marked.look(ops, now + timedelta(seconds=4))  # both in flight
+    _readied_runs(ops, r1, ("done", now + timedelta(seconds=5)))
+    c1 = _compensation_of(ops, repo, r1, newer, now + timedelta(seconds=5), unclear=False)
+    assert marked.look(ops, now + timedelta(seconds=6))  # C1 waits for its run
+    _readied_runs(ops, r2, (second, now + timedelta(seconds=6)))
+    if second == "done":  # GitHub answered the newer head as well
+        c2 = _compensation_of(ops, repo, r2, newer, now + timedelta(seconds=6), unclear=False)
+    else:  # the job's unclear compensation, in the outcome's transaction
+        c2 = _compensation_of(ops, repo, r2, HEAD, now + timedelta(seconds=6), unclear=True)
+    assert marked.look(ops, now + timedelta(seconds=7))
+    _readied_runs(ops, c1, ("claimed", now + timedelta(seconds=8)), ("done", now + timedelta(seconds=9)))
+    ops.desk.execute("UPDATE hub.core_pull SET draft = true")  # C1 set the newer head back to draft
+    _change(ops, repo, "draft", old="false", new="true", at=now + timedelta(seconds=10))
+    assert marked.look(ops, now + timedelta(seconds=11))  # C2 has not ended yet
+    assert marked.told == []
+    _readied_runs(ops, c2, ("claimed", now + timedelta(seconds=12)), ("stale", now + timedelta(seconds=13)))
+    with ops.hub.pool.connection() as connection:
+        found = readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=now + timedelta(seconds=14))
+    assert found == readying.REVERTED
+    assert not marked.look(ops, now + timedelta(seconds=14))  # told and dropped
+    assert not marked.look(ops, now + timedelta(seconds=15))  # nothing more to tell
+    assert marked.told == [(marked.store.NOT_READY, None, marked.store.READY_REVERTED, None)]
+    reverts = ops.desk.rows("SELECT key FROM hub.core_pull_intent WHERE kind = 'draft_hold' ORDER BY recorded_at")
+    assert sorted(row[0] for row in reverts) == sorted([c1, c2])
+
+
+def test_a_ready_never_claimed_within_the_window_never_joins_a_later_one(ops: Ops, facts: Any) -> None:
+    """Review 1 of 07edfac: a Ready of `HEAD` that was recorded but never claimed within `store.LIVE_WINDOW` is settled
+    at the window's end, so a Ready of the same head recorded later is judged on its own: its compensation that ended
+    `stale` is `SETTLED`, never `REVERTED` from an older Ready's written compensation."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    newer = "b" * 40
+    r0, r1, r2 = "0" * 64, "1" * 64, "2" * 64
+    start = now - pull_store.LIVE_WINDOW - timedelta(minutes=5)
+    _ready_of_head(ops, repo, r0, start)  # never claimed: expired
+    _ready_of_head(ops, repo, r1, start + timedelta(seconds=1), ("claimed", 0), ("done", 2))
+    c1 = _compensation_of(ops, repo, r1, newer, start + timedelta(seconds=3), unclear=False)
+    _readied_runs(ops, c1, ("done", start + timedelta(seconds=5)))
+    at = now - timedelta(seconds=30)  # asked again after the window: R0 expired, R1 settled
+    _ready_of_head(ops, repo, r2, at, ("claimed", 0), ("done", 2))
+    c2 = _compensation_of(ops, repo, r2, newer, at + timedelta(seconds=2), unclear=False)
+    _readied_runs(ops, c2, ("stale", at + timedelta(seconds=4)))
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", newer)
+    with ops.hub.pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=now) == readying.SETTLED
+
+
 def _readied_runs(ops: Ops, key: str, *runs: tuple[str, Any]) -> None:
     """Run rows (outcome, time) of the intent `key`."""
     for outcome, at in runs:
@@ -919,7 +1013,9 @@ def test_a_second_ready_of_the_head_that_ended_after_the_write_never_hides_it(
     head and of it the Ready that wrote, so the fallback finds the job's unclear compensation of that Ready's key
     (`OPEN` until it is written) and a compensation the job recorded from GitHub's answer is told once written
     (`REVERTED`) - never `SETTLED` for the second Ready's outcome. A second Ready that ended `failed` has its own
-    unclear compensation, and once the first is settled it is judged on its own (Review 1 of 3a898eb): `OPEN`."""
+    unclear compensation; it was recorded before the first one was settled, so both are judged together (Review 1 of
+    07edfac): `OPEN` while its compensation has no outcome, and `REVERTED` from the first one's written compensation
+    once its own ended `stale`."""
     task, session = ops.session()
     repo = seed(ops, task, session)
     now = ops.hub.clock()
@@ -968,21 +1064,31 @@ def test_a_second_ready_of_the_head_that_ended_after_the_write_never_hides_it(
         )
     else:  # answered without the head: the job's unclear compensation, not written yet (Review 1 of c8ead03)
         _job_compensated(ops, repo, str(wrote), now + timedelta(seconds=2))
+    unclear = None
     if later == "failed":  # the job's unclear compensation of the second Ready, in its outcome's transaction
-        _job_compensated(ops, repo, second, now + timedelta(seconds=10))
+        unclear = _job_compensated(ops, repo, second, now + timedelta(seconds=10))
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = %s", newer, path == "job")
     _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=1))
     _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=3))
     with ops.hub.pool.connection() as connection:
         found = readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=now + timedelta(seconds=30))
-    # Review 1 of 3a898eb: once the first Ready is settled (its compensation written), a second Ready that may have
-    # written is judged on its own - `OPEN` until its own compensation is written; one that ended `stale` is not
+    # the second Ready was recorded before the first one was settled: the two are judged together (Review 1 of
+    # 07edfac) - `OPEN` while a compensation of either has no outcome, `REVERTED` once the first one's was written
     assert found == (readying.REVERTED if (path, later) == ("job", "stale") else readying.OPEN)
     reverts = ops.desk.rows(
         "SELECT head_sha, detail FROM hub.core_pull_intent WHERE kind = 'draft_hold' ORDER BY recorded_at"
     )
     expected = [(newer if path == "job" else HEAD, str(wrote))] + ([(HEAD, second)] if later == "failed" else [])
     assert [(str(row[0]), row[1]["readied_key"]) for row in reverts] == expected
+    if unclear is not None and path == "job":
+        # the second Ready's compensation runs to its real end: the first one's already set the newer head back to
+        # draft, so it ends `stale` - the first one's written compensation is still told, never hidden as `SETTLED`
+        _readied_runs(ops, unclear, ("claimed", now + timedelta(seconds=31)), ("stale", now + timedelta(seconds=32)))
+        with ops.hub.pool.connection() as connection:
+            assert (
+                readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=now + timedelta(seconds=40))
+                == readying.REVERTED
+            )
 
 
 def test_a_ready_still_writing_is_never_hidden_by_a_later_ended_ready_of_its_head(ops: Ops, facts: Any) -> None:

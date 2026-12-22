@@ -121,13 +121,23 @@ It looks only at the head the link's state marks readied (its head key), never a
 head at the Ready that wrote, else at one that may have written, else at one still being written, else at the newest
 other (`readying.READIED_BEFORE`); a Ready only recorded, not claimed yet, keeps the look open for at most
 `store.LIVE_WINDOW`.
-A Ready of that head is settled once GitHub answered it with its own head or its compensation has an outcome.
-After a settled Ready the fallback judges only the Readies of the same head recorded after the newest settled one that
-have not ended clearly without the write (`stale`, a clear refusal), ranked as above (`readying._judged`, Review 1 of
-3a898eb).
-So a second Ready of the head - recorded, in flight, `failed` or `refused:github_5xx` - keeps the look open and is told
-from its own compensation, never `reverted` from the first one's or `settled` from the first one's own head.
-Without such a later Ready it judges the newest settled one; without a settled one, the best of all, as above.
+A Ready of that head is settled once its compensation has an outcome (at that outcome's row), or, without a
+compensation, once it ended - GitHub answered it with its own head, or it ended clearly without the write (at its
+newest run row) - or once it was never claimed within `store.LIVE_WINDOW` (at the window's end).
+Its lifetime runs from its record to its settlement.
+Readies of the head whose lifetimes overlap are judged together, and only the newest such group counts
+(`readying._judged`, Review 1 of 3a898eb and of 07edfac): a Ready counts as later only when it was recorded after
+every Ready before it was settled - after the compensation's outcome row, or for a Ready answered with its own head
+after its `done` row.
+So a Ready asked again after the first one was settled (the head brought back) - recorded, in flight, `failed` or
+`refused:github_5xx` - keeps the look open and is told from its own compensation, never `reverted` from the first
+one's or `settled` from the first one's own head.
+Within the group the look stays open while any Ready of it is not settled (it judges the first of them, ranked as
+above); once all are, it answers `reverted` when any compensation of the group was written and `settled` only when
+none was.
+So two Readies in flight together - auto-merge's and a session's of one head, where the first one's compensation set
+the newer head back to draft and the second one's then ended `stale` - are told `ready_reverted` once, never hidden
+as `settled`.
 For a Ready the job closed (`done`, `failed`, `refused:github_5xx`) the fallback records nothing of its own: the job
 records in the outcome's transaction the compensation of every answer with another head or none and of every unclear
 outcome, so a closed Ready whose compensation `readying.REVERT_RECORDED` finds under neither key was answered with
