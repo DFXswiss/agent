@@ -34,7 +34,7 @@ A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "n
 - `packages` has no active ruleset and no branch protection on `develop` and `main` today, so GitHub holds nothing there; a release into its `main` is held only by the person's release grant and the hub's assessment.
 - Where the rulesets require an approving review (`develop` of `front-api`, and `staging` and `main` of every other repository that has them), GitHub counts it only from an account with write access, so the hub's merge waits for that person's approval, exactly as a person's merge does today.
 - `main` stays a person's merge (`merge: human` in `src/agent_runner/github/approval-policy.json`), and the hub merges into `staging` or `main` only on a person's request under a release grant (ADR-1660), never on its own paths.
-- No ruleset of `develop` requires a merge queue today; should the queue of ADR-1471 be switched on, GitHub refuses the direct call and the pull request waits with the reason `merge_method` for a person's "Merge when ready" until the hub's own enqueue of ADR-1471 exists.
+- No ruleset of `develop` of DFXswiss/agent requires a merge queue or a status check, and none is applied (owner order of 2026-12-21, the correction of [ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)); should such a ruleset exist nevertheless, a person switches it off, since GitHub would also refuse a person's direct merge.
 - No ruleset gets a bypass actor: the App needs none, and adding one would weaken the base.
 
 ## Release requirements that stay
@@ -43,8 +43,8 @@ A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "n
 - The release gate of [ADR-1065](../adr/1065-a38-test-and-review-protocol.md) (every heavy suite on the newest `staging` head, the release review and the Cloudflare security review) exists for `main` of `agent`, `app` and `wallet-api`; `packages` and `docs` have none (ADR-1065 section 4).
 - The hub declares that gate for `main` of these three repositories and its merge executor waits for it ([ADR-1688](../adr/1688-the-merge-executor-decides-with-the-merge-assessment.md)); GitHub's `main` rulesets do not require the status `release gate` today, which ADR-1688 leaves to an admin and which this runbook does not change.
 - In `front-api` and the private API repository the items of ADR-1065 section 4 hold before the `staging` -> `main` merge as well; with no gate there, the person who asks the hub for that merge under a release grant checks them on the head, as ADR-1065 section 4 says.
-- agent.dfx.swiss production is released only after exactly two valid approvals of the release commit from whitelisted keys ([ADR-758 correction](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys)); a merge into `main` is not the release.
-- No tool for these two approvals exists yet ([platform-release.md](platform-release.md)); an operator runs the release steps by hand once the two approvals of that commit exist.
+- agent.dfx.swiss production is released only after one valid approval of the release commit from an allowlisted key ([ADR-758 correction](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)); a merge into `main` is not the release.
+- No tool for this approval exists yet ([platform-release.md](platform-release.md)); an operator runs the release steps by hand once the approval of that commit exists.
 - The other repositories of the mandate have no such key gate.
 - No further approval, key gate or check is added by hub-only merging.
 

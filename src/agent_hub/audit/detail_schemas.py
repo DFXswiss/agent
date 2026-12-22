@@ -923,6 +923,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["app_id", "installation_id", "account_id"],
     },
+    "github.head_read_installation": {
+        "properties": {
+            "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "installation_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
+            "account_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
+        },
+        "required": ["app_id", "installation_id", "account_id"],
+    },
     "github.primary": {
         "properties": {
             "identity_id": [
@@ -3685,6 +3693,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],
@@ -3812,6 +3821,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],
@@ -3865,6 +3875,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],
@@ -4367,7 +4378,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
             "step": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
             "reason": [
-                {"type": "string", "enum": ["read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"]}
+                {
+                    "type": "string",
+                    "enum": [
+                        "read_throttled",
+                        "read_failed",
+                        "not_tied",
+                        "not_core",
+                        "not_read_yet",
+                        "undelivered",
+                        "session_ended",
+                    ],
+                }
             ],
             "read_code": [{"type": "string", "pattern": "^[a-z_]{1,32}$"}],
             "read_status": [{"type": "integer", "minimum": 100, "maximum": 599}],
@@ -4390,6 +4412,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ),
                 }
             ],
+            "job": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "review_1",
+                        "review_2",
+                        "fix_review",
+                        "fix_checks",
+                        "rerun",
+                        "conflict",
+                        "closing",
+                        "ask",
+                    ],
+                }
+            ],
+            "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
         },
         "required": ["mode", "step"],
     },

@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-16); supersedes [ADR-840](840-coordinator-mode-first-slice.md); amends [ADR-098](098-working-modes.md) §5 (the row `coordinator`).
 Amended by [ADR-1469](1469-coordinator-the-hub-prepares-the-base-merge.md) (2026-12-17): with the switch `coordinator_base_merge` the job `conflict` names the files both sides changed and the steps that avoid the known refusals.
 Amended 2026-12-21 (addendum "fewer GitHub reads and no turn that only holds a job back"): a brief `github.get_pull_request` of a core pull request comes from the hub's state, and the hub sends the turn rules of this mode, so neither the turn-end guard of ADR-497 nor a quiet wake starts a turn that only waits for the next job.
+Amended by the addendum of 2026-12-21 ("No silent stall"): an unconfirmed job no longer holds the machine, and the hub starts a main session for a job no session can take.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -67,6 +68,7 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 
 The machine is a pure function of the facts and the stored state (`agent_hub.coordinator.machine.decide`).
 It decides only while the task's newest main session has ended its turn (`idle`, `suspended`) and its current job was delivered, so a session that pushes in steps is never reviewed in the middle of its work.
+Amended by the addendum of 2026-12-21 ("No silent stall"): after `DELIVERY_BOUND` the job's review result counts as its delivery, and a main session that ended at least `GUARD_AFTER` ago, or none, counts as one whose turn ended.
 The steps, in the order of today's process:
 
 - Step: `start`
@@ -146,6 +148,7 @@ The session does not decide the next step; it ends its turn after each job.
   The machine works on the pull requests of `hub.core_pull`; for another repository it stays in `start`.
 - **An ended main session.**
   A job waits until the task has a live main session again (a person's next instruction starts one); the hub does not start a session for it.
+  Superseded by the addendum of 2026-12-21 ("No silent stall"): the hub starts one main session per job.
 
 ### 7. What stays as it is
 
@@ -201,6 +204,31 @@ The second live test of the mode (task 01a2977e, DFXswiss/agent#1880) found two 
 - **Runner version.**
   A runner of version 7 ignores the turn rules and reads a core pull request from GitHub, so this addendum raises `RUNNER_VERSION` to 8 (E-89, `agent_hub.device.runner_version.RAISES`, kind `rule`); the hub's `MINIMUM` stays 6 (ADR-1932), and the release gives its runners first, then its hub (platform-release.md section 1.2).
 
+## Addendum 2026-12-21: no silent stall
+
+The second live test of the mode (task #2369, DFXswiss/agent#1880) stalled for over an hour.
+The device that handed the job `review_1` for head `bf04fbf` (job `01a297b2-f6d8-781d-8305-a4eca26c7f72`, 08:23Z) went away (`device_short`, 08:48Z) without reporting the delivery.
+Section 3's rule "decides only while ... its current job was delivered" held the machine with no reason recorded, although the Review 1 comment of the head was posted at 08:28Z.
+A new session took the job at 09:45:52Z (audit seq 16890399).
+
+- **The delivery wait.**
+  A job not confirmed within `DELIVERY_BOUND` (15 minutes, the bound the hub's supervision gives a wake for its delivery, `agent_hub.supervision.rules`, ADR-1490, reused) no longer holds the machine silently (`machine._unconfirmed`).
+  - When the head carries the job's result - a review comment of its run posted after the job - that counts as the delivery, at the job's own time, and the machine decides on.
+  - Otherwise the job becomes `overdue` once: the hub audits it and tells the device of the newest main session again; it stays listed for every newest main session whose turn has ended, as before (one prompt per job and session, so the same session takes it once).
+- **The wake.**
+  A job that is not delivered while the task's newest main session ended (`stopped`, `failed`; not `stopping`) or the task has none starts one main session per job (`store.wake`, `Order.woken`).
+  The start is ADR-1517's (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`, which takes over the prompts its predecessor did not deliver); ADR-1517's own guard leaves a task in this mode to this driver (its rule 2), so no pull request gets two starts.
+  As ADR-1517's guard, it waits until the session ended at least `GUARD_AFTER` (10 minutes) ago, so HOT-51 and the conflict watch start their own attempts first and a person who just stopped the session can still act.
+  Such a session (`store.gone`), or none, also counts as one whose turn ended (section 3): a session that ended after its job was delivered gets the head's next job, and that job its start.
+  The task's prompt lock and row are only tried; a held one is tried again by the next pass (ADR-1191 section 3).
+  The newest main session is read again under those locks, so a session a person's prompt started in the meantime gets no second one beside it.
+  A task closed in the meantime gets no start: unlike ADR-1517's guard, which reopens a closed task, the mode's sweep never takes a closed task, and closing it is a person's decision.
+  This closes the item "The hub starts a main session for a waiting job" of "Later" and replaces the bullet "An ended main session" of section 6.
+- **The audit of every job.**
+  The row of every new job names its kind and head (`task.mode_driver {mode, step, job, head}`), also when the step stays the same (a new head that restarts `review_1`).
+  A job that stays unconfirmed gets one row with `reason` `undelivered`, a wake one with `reason` `session_ended`, the reason field of the reasons of `start` (section 2).
+- No new rule, refusal or gate: the steps, the waits of section 4 and the jobs are unchanged.
+
 ## Later
 
 One line each, for separate tasks after the comparison with established systems:
@@ -212,6 +240,7 @@ One line each, for separate tasks after the comparison with established systems:
 - A merge queue or batching of finished pull requests.
 - The constants of section 4 as settings of a mode version.
 - The hub starts a main session for a waiting job (as auto-fix wakes a task, ADR-1088 section 6a).
+  Done by the addendum of 2026-12-21 ("No silent stall").
 - Repositories outside the hub's reader.
 
 ## Consequences
