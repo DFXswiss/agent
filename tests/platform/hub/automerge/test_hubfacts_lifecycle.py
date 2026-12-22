@@ -125,8 +125,8 @@ def test_a_reader_pass_builds_keeps_and_the_decision_orders_on_the_kept_facts(sc
         "SELECT kind, name, status, conclusion, github_id FROM hub.core_check WHERE head_sha = %s", MERGE
     ) == [("check_run", "e2e", "completed", "success", 5)]
     found = scene.decided()
-    assert (found["state"], found["reason"]) == ("merging", None), found
-    assert found["attempt"]["head_sha"] == HEAD
+    # every condition holds on exactly that head: for the hub's executor only (WP-29a, RG-04), not run here
+    assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "executor_unavailable", None), found
     scene.run()
     assert len(scene.built) == 1  # fresh: nothing due
 
@@ -179,7 +179,7 @@ def test_a_reconciliation_that_changes_nothing_keeps_the_facts_fresh(scene: Scen
         " AND name = 'lint'"
     )
     found = scene.decided()
-    assert found["state"] == "merging", found
+    assert (found["state"], found["reason"]) == ("waiting", "executor_unavailable"), found
     scene.run()
     assert len(scene.built) == 1
 
@@ -220,7 +220,7 @@ def test_a_build_the_budget_holds_ends_the_pass_and_keeps_nothing(scene: Scene) 
     assert scene.desk.rows("SELECT 1 FROM hub.core_pull_facts") == []
     assert scene.decided()["reason"] == "not_read_yet"
     scene.run(built())
-    assert scene.decided()["state"] == "merging"
+    assert (scene.decided()["state"], scene.decided()["reason"]) == ("waiting", "executor_unavailable")
 
 
 def test_a_failed_build_is_kept_and_named_and_any_other_failure_of_the_pass_is_raised(
@@ -269,7 +269,7 @@ def test_the_named_checks_come_from_the_reader_and_the_merge_commit(scene: Scene
         MERGE,
         str(scene.repo.id),
     )
-    assert scene.decided()["state"] == "merging"
+    assert (scene.decided()["state"], scene.decided()["reason"]) == ("waiting", "executor_unavailable")
 
 
 @pytest.mark.parametrize(

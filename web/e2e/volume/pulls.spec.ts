@@ -6,8 +6,9 @@ import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
 // the landing page `/o/:org/pulls` is the organization's overview since the owner's decision of 2026-12-19
-// (`open-pulls.spec.ts`); the default workgroup's page is `/o/:org/w/:wg/pulls`, and its former sub-pages
-// `/o/:org/pulls/all`, `/people` and `/obligations` are measured through their redirect to it
+// (`open-pulls.spec.ts`); the hubs of the end-to-end suites run with every feature on, so it is the one complete page of
+// ADR-1516 section 9 (`pulls_one_page`), and every address below leads there with its workgroup (`?wg=`) and the
+// fragment of its section: each is measured through that redirect, ready once its section shows on the one page
 export const COVERS = [
   'route:/o/:org/w/:wg/pulls',
   'route:/o/:org/pulls/all',
@@ -56,8 +57,10 @@ test('route:/o/:org/pulls/people', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/pulls/people',
     path: orgPath(volume.data, '/pulls/people'),
-    ready: (page) => page.getByTestId('pulls.people.row').first(),
-    primary: (page) => page.getByTestId('calm.filter.search'),
+    // every person as a choice of the filter at the top of the one page, with the hub's numbers (the shared list
+    // `pulls.people`)
+    ready: (page) => page.getByTestId('pulls.one.person').first(),
+    primary: (page) => page.getByTestId('pulls.one.title'),
     also: ['list:pulls.people'],
   });
 });
@@ -66,8 +69,8 @@ test('route:/o/:org/w/:wg/pulls/people', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/w/:wg/pulls/people',
     path: orgPath(volume.data, `/w/${volume.data.wg}/pulls/people`),
-    ready: (page) => page.getByTestId('pulls.people.row').first(),
-    primary: (page) => page.getByTestId('calm.filter.search'),
+    ready: (page) => page.getByTestId('pulls.one.person').first(),
+    primary: (page) => page.getByTestId('pulls.one.title'),
   });
 });
 
