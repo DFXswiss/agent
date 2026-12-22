@@ -43,8 +43,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # ADR-983: the hub takes `label_ci` in a registration (2); ADR-1145: and `review_once` (3); ADR-1259:
         # `dispatch_pull` (4); ADR-695 addendum of 2026-12-14: it names the release branches and takes
         # `merge_release` (5); ADR-538 section 4b point 1: the hand-over of a registration (6); ADR-1145 as amended
-        # 2026-12-19: the model of a Review 2 in `review_once` (7)
-        "api": 7,
+        # 2026-12-19: the model of a Review 2 in `review_once` (7); ADR-1905: `merge_target` in a registration of
+        # `github.merge`, answered with the hub's own merge request (8)
+        "api": 8,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -121,7 +122,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 7,
+        "api": 8,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -183,6 +184,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "report_vm_purpose": True,
         # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says
         "review2_models": review2.models(),
+        # ADR-1316 P9b: the version of the hub's moved-target text rule (`agent_hub.movedtarget.rule.RULE`)
+        "moved_target_rule_version": 1,
         "hub_time": "2026-11-21T12:00:00.123Z",
     }
     fleet.execute("INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 41)", device.id)
