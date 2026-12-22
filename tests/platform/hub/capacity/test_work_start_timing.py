@@ -12,6 +12,9 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
 
 - `renewal`: the poll of a live grant (the fast path: it renews the lease).
 - `waiting`: the poll of a ticket whose retry time has not come (the fast path of a waiting ticket).
+- `due poll`: the poll of a waiting ticket whose retry time has passed: the unlocked read finds it due and hands it to
+  the judgement in full at once (`starts._unjudged`, #1850); the device's one grant stays with another ticket, so it
+  waits again.
 - `admission, grant`: a new ticket judged in full - the candidates of the workgroup, the occupancy of every device under
   the placement lock and the plan of a move - where no device may take the move (no `capacity.move`), so every better
   device is passed and the caller's own device gets the grant.
@@ -309,6 +312,16 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     print(f"WORK-START waiting (the fleet's work_starts): {figures_ms:.1f} ms for {waits}")
     assert figures_ms < BOUND * 1000
     _reservations(hub)
+
+    # last, because it moves the clock: the retry time of ticket 4 passes before each try, and the live grant of
+    # ticket 3 is renewed unmeasured, so it keeps the device's one grant
+    def due(_index: int) -> None:
+        hub.clock.advance(int(starts.RETRY.total_seconds()))
+        post(first, 3)
+
+    assert post(first, 3) in {"grant", starts.GRANT_YIELD}  # the pool's disk of the last path still stands
+    assert post(first, 4) == "waiting"
+    at_hub("due poll", lambda _index: post(first, 4), frozenset({"waiting"}), due)
     _report(figures, client, answers)
     assert all(max(found) < BOUND for found in figures.values()), figures
 
