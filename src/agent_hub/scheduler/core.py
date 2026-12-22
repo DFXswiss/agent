@@ -862,10 +862,11 @@ def choose(
     """The placement of a new session at the hub's time `now` (module docstring): the chosen device `preferred` when
     it is eligible among all candidates, else the first eligible device in the order of the decision (`order`: the
     smallest occupancy once it takes the work, then the lowest stored score, then the turn of the round); `avoid`: a
-    device the session's failed start was on, left out of the devices the whole judgment found eligible while another
-    one is (module docstring): points 7 and 8 are judged over all candidates first, so avoiding a device never makes
-    a strained or failing one eligible. A chosen device the session's failed start was on is no preference for that
-    attempt: it is avoided like any other device (rule E-78 point 6, the log names `preferred=<device>:avoided`)."""
+    device the session's failed start - or a resume the hub's watchdog ended (`health.avoided`) - was on, left out of
+    the devices the whole judgment found eligible while another one is (module docstring): points 7 and 8 are judged
+    over all candidates first, so avoiding a device never makes a strained or failing one eligible. A chosen device
+    the session's failed start was on is no preference for that attempt: it is avoided like any other device (rule
+    E-78 point 6, the log names `preferred=<device>:avoided`)."""
     items = list(candidates)
     left = ""
     if preferred is not None and preferred == avoid and any(item.device_id == preferred for item in items):

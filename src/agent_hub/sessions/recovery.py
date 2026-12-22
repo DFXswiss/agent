@@ -48,7 +48,8 @@ decides; `start(...)` creates the attempt after the failure is stored:
   `model_outdated`, the conflict watch's start `platform_branch` of ADR-608) do not
   count but do not break the row either. Attempt `n` (1-based) waits
   `BACKOFF_SECONDS[n - 1]` (`session.not_before`, honoured by `agent_hub.scheduler.reschedule`, which places an
-  attempt after a failed start on another device while one is eligible, `agent_hub.scheduler.health`); the task
+  attempt after a failed start, or after a resume the watchdog ended, on another device while one is eligible,
+  `agent_hub.scheduler.health.avoided`); the task
   meanwhile is `scheduling` with the reason `recovering`; a person who writes meanwhile ends the wait (`hurry`, the
   prompt goes to the attempt). After `MAX_ATTEMPTS` the hub gives up: audit
   `session.recovery_exhausted {cause, attempts}` on the failed session, the task stays `failed` - now it is stuck.
