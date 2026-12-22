@@ -73,16 +73,15 @@ This amendment replaces the condition of section 2 that kept it from taking effe
    `GATE_WORK_MINIMUM` is a constant of the release and the lowest runner version the hub gives gate work, a Ready or a merge whose reviews a device would judge.
    It is a fact of the release, never of the database, so the decision changes only with a release, and the paths that follow it act once on the change (point 4).
    It was 6 in the first change of #2081, the true fact while a runner of version 6 still got gate work, so `gates_take_decision` stayed false and the hub still decided `claude-fable-5-2`.
-   The second change of #2081, after #1939 was merged, raises it to 7 together with the two refusals of point 3.
-2. Since it is 7, every device the hub gives gate work takes the hub's decision.
+   The second change (#2104) raises it to 7, and the two refusals of point 3 are part of that same change; they follow once #1939, still pending, is merged.
+   Until #1939 and the refusals are in, the strict half of the guard of point 5 keeps that change from merging.
+2. Once the refusals are in, every device the hub gives gate work takes the hub's decision.
    A runner from version 7 until WP-29b takes `review2_models` from the device state, and a runner since WP-29b (#1939) decides no Ready and no merge at all.
    A runner below `GATE_WORK_MINIMUM` gets no gate work: `github.merge` needs `merge_target` (check H3d), which a runner below 7 never names, and the hub orders no device an auto-merge attempt (WP-29a).
 3. Two paths still hand a device gate work, and both refuse a runner below `GATE_WORK_MINIMUM`, reading that constant as their single source.
    Check H3e (`agent_hub.operations.readying`) refuses a `github.update_pull_request` without `ready_target` from such a runner with `runner_outdated`.
    Its parameter `draft` is sealed, so every `github.update_pull_request` of such a runner is refused, also a change of a title or a text; the device must be updated to a runner of version 7 or later.
-   Auto-merge (`agent_hub.automerge.store`) orders no `ready` to such a runner; where the hub cannot write the Ready itself, the head stays marked and the event `not_ready` with the reason `ready_writer_unavailable` is audited once per head: a person marks the pull request ready, and the hub writes it itself once it can.
-   The tell of that event reaches the task only through a watching device that announced `ready.hub`, as #1939 decided for every `not_ready` of the hub, because an older runner words it as a failed call of its own.
-   Both refusals read the device's features and stored runner version in one statement of its primary key (`agent_hub.device.features.features_and_version`), which the registration ran for the features already.
+   Auto-merge (`agent_hub.automerge.store`) orders no `ready` to such a runner; where the hub cannot write the Ready itself, the task is told that a person marks the pull request ready.
 4. When a release flips the decision, the decision of the device state is decided anew, because its key holds `gates_take_decision` (`agent_hub.sessions.review2`).
    The reader counts the runs of each open pull request with a Review 2 under the new model once (`agent_hub.pulls.reader`), and the guard of open pull requests orders a new Review 2 of `gpt-6.3-astra` once per pull request and head whose counted Review 2 names `claude-fable-5-2` (`agent_hub.openpulls.store.review2_due`, ADR-1882 decision 8).
 5. `tests/platform/hub/automerge/rules/test_review2_gates_central.py` holds both halves and the shipped decision, and it is a test of the light check `platform-pr-check` (`tests/platform/light-consistency.json`), which every pull request must pass.
