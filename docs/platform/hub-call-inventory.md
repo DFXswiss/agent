@@ -1789,6 +1789,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - ADR-1937 W1 (#1964) takes the hand-off out of the request: the route stores the delivery whole in one insert under its own short lock (`store.RAW_LOCK`) and answers, and the job `webhooks.relay` writes the feed row and the hand-off after the commit, one delivery per transaction, with a try lock that never waits.
   On a work VM with 1 CPU and 2 GiB, the hub started as `agent-hub serve` with its jobs: 688 requests, slowest 65.1 ms, 0 over 100 ms, 10 statements per stored delivery; bursts of 16 × 4 KiB at most 54.8 ms and 4 × 1 MiB at most 65.1 ms; no statement of the route or the relay over 100 ms ([measurements/github-webhooks.md](measurements/github-webhooks.md), "W1 of ADR-1937").
   Measured on a work VM only, so the entry stays as it is until a run of CI measures the call.
+- ADR-2032 S2 (#2092, 2026-12-22) adds no statement: the installations of an `app` hook are read in the statement of the active secrets (`webhooks.store.ACTIVE_SECRETS`), so a stored delivery makes 10 statements through either kind of hook, as before, and a refused one 8.
+  Before (merge base 30d62179) and after, the same seed (400 hooks, 20 active, the signing one compared last; 50,000 company GitHub records with an installation of one App), 300 deliveries through an `owner` hook, two runs each on a work VM with 1 CPU and 2 GiB: slowest request 3.5 and 10.1 ms before, 12.9 and 3.4 ms after; the read of the active secrets at most 1.4 ms before and 1.1 ms after.
+  With two active `app` hooks, one of them bound to 5,000 installations (`tests/platform/hub/monitoring/test_github_webhooks_kinds_timing.py`): slowest request 20.5 ms, that read at most 16.7 ms, no statement over 100 ms.
 
 ### V51
 
