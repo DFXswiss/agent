@@ -561,12 +561,16 @@ class TransferItemBody(BaseModel):
 
 
 class RotateBody(BaseModel):
-    """Body of `POST /v1/orgs/{org}/credentials/rotate` (ADR-1892 section 2)."""
+    """Body of `POST /v1/orgs/{org}/credentials/rotate` (ADR-1892 section 2): `records` holds every record the
+    organization can hold - its subscriptions, its `github` records and one primary record per kind of
+    `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended on 2026-12-21)."""
 
     model_config = ConfigDict(extra="forbid")
     epoch: Annotated[int, Field(strict=True, ge=1, le=2147483647)]
     wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
-    records: list[dict[str, Any]] = Field(max_length=records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS)
+    records: list[dict[str, Any]] = Field(
+        max_length=records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_PRIMARY_KINDS)
+    )
 
 
 @router.post(

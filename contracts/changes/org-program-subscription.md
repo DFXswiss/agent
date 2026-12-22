@@ -7,6 +7,7 @@ Under [KONZEPT E-95](../../docs/platform/KONZEPT.md#e-95) (ADR-1892 section 6 as
 
 - `requests/program.login.request.json`: optional `owner`, the organization whose subscription an admin logs in (as `owner` of `claude.login`); the hub sends it only to a central executor that holds the organization's credential key, which stores the result as the organization's record under that key.
 - `api/org-subscriptions.response.json`: optional `program_records`, the organization's primary records of the second program's subscription kind (at most one, `{kind, record}`), which every admin's client lists and seals again with every rotation of the organization's key.
+- `api/org-credentials-rotate.request.json`: `records` admits one record more (`maxItems` 220 to 221), the organization's primary record of each kind of the second program's subscription, which every rotation carries with its subscriptions and `github` records; an older client sends no more than before.
 - No new form of the access order: the organization's record is ordered as a subscription of the organization (`access_order` with `source` `shared` and its `subscription_id`), which `common.json` already admits.
 - `PUT /v1/device/credentials/{owner}/{kind}` and `GET /v1/device/credentials/{owner}/{kind}` take the organization as `owner` for that kind only, for a central executor that holds the organization's credential key; their bodies are unchanged.
 
