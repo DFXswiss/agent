@@ -30,6 +30,7 @@ from .conftest import Tool
 from .fakes.deploy import state_of
 from .hubfake import HubFake, Json, User, now_ms_text
 from .seeding import default_wg
+from .test_release_request import Gate, release_text
 
 SSH_KEYGEN = shutil.which("ssh-keygen")
 pytestmark = pytest.mark.skipif(SSH_KEYGEN is None, reason="ssh-keygen is not installed")
@@ -366,6 +367,22 @@ def test_a_signature_of_another_key_is_not_stored(
     monkeypatch.setattr(deploy, "sign_text", lambda key, found: other)
     code, refused = sign(tool, rid, make_key(tmp_path))
     assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "signature_invalid")
+    assert stored_signatures(hub) == []
+
+
+@pytest.mark.usefixtures("terminal")
+def test_a_release_request_is_neither_listed_nor_signed(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """The release target's approvals are counted by the hub (ADR-1821): `deploy pending` leaves them out and
+    `deploy sign` refuses them before `ssh-keygen` runs."""
+    gate = Gate(tool, hub, account)
+    text = release_text()
+    gate.propose(text)
+    rid = mailbox.request_id(text)
+    assert pending(tool) == []
+    code, refused = sign(tool, rid, make_key(tmp_path))
+    assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "release_request")
     assert stored_signatures(hub) == []
 
 

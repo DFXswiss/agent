@@ -913,11 +913,14 @@ def deploy_pending(account: Account, wg: str | None = None, now: datetime | None
     """`deploy pending`: the open requests of the targets the user reads (the newest proposal the reader accepted that
     is neither expired, superseded nor deployed), each with its signatures on the platform (distinct fingerprints that
     verify over the text, the page's count); a target whose entries were cut is named in `cut` and lists no request,
-    because a newer proposal or a deployed status may lie past the cut."""
+    because a newer proposal or a deployed status may lie past the cut. The release target is left out: its approvals
+    are counted by the hub (ADR-1821, `release request`), never here."""
     moment = now or _now()
     requests: list[dict[str, Any]] = []
     cut: list[str] = []
     for place in _places(account, wg):
+        if place.target.release:
+            continue
         box, was_cut = _mailbox(account, place)
         if was_cut:
             cut.append(str(place.target.shown["id"]))
@@ -950,6 +953,10 @@ def _find(account: Account, request_id: str, wg: str | None, now: datetime) -> t
             if error.code != "request_unknown":
                 refusal = error
             continue
+        if place.target.release:
+            # a release is approved with an approval passkey on the pull request page and counted by the hub
+            # (ADR-1821 sections 4 and 5); a signature stored here would never count
+            raise PlatformError("deploy_refused", reason="release_request")
         if was_cut:
             raise PlatformError("deploy_refused", reason="mailbox_cut")
         return place, state
