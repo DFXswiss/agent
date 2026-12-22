@@ -359,7 +359,7 @@ smallest ID, so mostly on the device it had just failed on.
 - The attempt found nothing to take - no undelivered prompt, and the turn had ended, so it was no cut - and the task stood `failed` until a person wrote; the subagent's end woke nobody.
 - The runner leaves a resume that answered `retry` after its `resuming` transition in `resuming` (`agent_runner.prompts.resume`), and no caller retries it by itself.
 - The prompt delivery retries it only for a prompt of the queue, a terminal wake only when a person opens the terminal, and the continuations of a credit or model pause only for a recorded pause.
-- The runner's notice callers (pull request watch, keeper, moved target, auto-fix) resume only a `suspended` session and skip a `resuming` one.
+- The runner's notice callers (pull request watch, moved target, auto-fix; the keeper until ADR-1316 P9a) resume only a `suspended` session and skip a `resuming` one.
 
 ### Decision
 - When the watchdog ends a main session in `resuming` whose newest turn ended with an `idle` that is no cut while a subagent or an operation below it was at work (`recovery.open_below`), the attempt takes its last instruction again, as for a cut turn, unless a prompt reached the hub after the rest began (`recovery._repeats_open`).

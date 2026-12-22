@@ -22,8 +22,8 @@ migration the branch already has. The series and their directories come from `.a
 
 Every command but `--repair` refuses a file that is on the base branch (`--base`, default `origin/develop`, read with
 `git ls-tree`). It prints one line `<old> -> <new>` per renamed or written file; references to a renamed migration in
-other files are left to the caller (the branch keeper rewrites them in the branch's own lines, ADR-386 section 3; a
-repair rewrites them also in lines that are on the base).
+other files are left to the caller (the session rewrites them in the branch's own lines; a repair rewrites them also in
+lines that are on the base).
 """
 
 from __future__ import annotations

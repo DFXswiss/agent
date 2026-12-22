@@ -43,8 +43,8 @@
   `agent/ci` of the app `success` under that digest stands for all of them, `AGGREGATE`), `rights_denied`
   otherwise, whatever the workgroup's criteria say. On a base that declares migration series (`.agent/migrations.json`)
   the pull request's migrations are checked against the current tip of the base in the pre-check (`migration_refusal`,
-  ADR-855): a number the base took meanwhile, a number twice, a gap or a changed base migration is `merge_outdated`
-  with the number to take, worded as the branch keeper's note (`keeper_migrations.merge_refusal`; a repair the review
+  ADR-855): a number the base took meanwhile, a number twice, a gap or a changed base migration is `merge_outdated` with
+  the number to take, worded as the former branch keeper's note (`migration_note.merge_refusal`; a repair the review
   decides does not block) - also while no CI runs. `serialised` (one merge per repository and base of this store) was
   the lock of the device's auto-merge path (`automerge`), which WP-29a (RG-04) removed; only the parity copy of that
   path (`tests/platform/hub/automerge/rules/device_original.py`) still takes it.
@@ -72,7 +72,7 @@ from agent_runner.github import (
     access,
     app,
     events,
-    keeper_migrations,
+    migration_note,
     migration_numbers,
     ops,
     pull_text,
@@ -785,7 +785,7 @@ async def _let_go(conn: Any, key: str, held: bool) -> None:
 
 
 async def _assessed(github: GitHubClient, repo: str, number: int, base_ref: str, series: Any) -> str | None:
-    """The refusal of the migration check (`keeper_migrations.merge_refusal`) for the series the base declares."""
+    """The refusal of the migration check (`migration_note.merge_refusal`) for the series the base declares."""
     reader = migration_numbers.Reader(github, declared={(repo.lower(), base_ref): series})
     found = await reader.inputs(repo, number, base_ref)
     if not found:  # the pull request touches no migration directory
@@ -793,7 +793,7 @@ async def _assessed(github: GitHubClient, repo: str, number: int, base_ref: str,
     assessment = migration_numbers.assess(
         found.series, found.base, found.changes, requires=found.requires, released=found.released
     )
-    return keeper_migrations.merge_refusal(found, assessment, base_ref)
+    return migration_note.merge_refusal(found, assessment, base_ref)
 
 
 async def migration_refusal(github: GitHubClient, *, repo: str, number: int, base_ref: str) -> str | None:
