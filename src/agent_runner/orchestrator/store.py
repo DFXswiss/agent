@@ -78,14 +78,43 @@ async def ended(conn: AsyncConnection[Any], session_id: str, pairing_id: str) ->
     return cur.rowcount == 1
 
 
-async def of_ended_sessions(conn: AsyncConnection[Any]) -> list[Pairing]:
-    """Rows whose session ended (`stopped`, `failed`) or is unknown on this device."""
+async def of_ended_sessions(conn: AsyncConnection[Any], parked_after: datetime | None = None) -> list[Pairing]:
+    """Rows whose session ended (`stopped`, `failed`) or is unknown on this device. With `parked_after`, a parked row
+    stays: a `handed_over` row of a main session that ended after that time and whose state is kept here for its
+    pairing - the next main session of its task may take it over (`moves.adopt`, ADR-940 section 7)."""
     cur = await conn.execute(
         "SELECT o.session_id::text, o.pairing_id::text, o.state, o.claim, o.claim_outcome FROM runner.orchestrator o"
         " LEFT JOIN runner.session s ON s.id = o.session_id"
-        " WHERE s.id IS NULL OR s.state IN ('stopped', 'failed') ORDER BY o.session_id"
+        " WHERE (s.id IS NULL OR s.state IN ('stopped', 'failed')) AND NOT (%(after)s::timestamptz IS NOT NULL"
+        " AND s.id IS NOT NULL AND o.state = 'handed_over' AND s.depth = 0 AND s.ended_at > %(after)s"
+        " AND EXISTS (SELECT 1 FROM runner.orchestrator_state k WHERE k.session_id = o.session_id"
+        " AND k.pairing_id = o.pairing_id)) ORDER BY o.session_id",
+        {"after": parked_after},
     )
     return [pairing(row) for row in await cur.fetchall()]
+
+
+async def parked_of(conn: AsyncConnection[Any], pairing_id: str) -> Pairing | None:
+    """The `handed_over` row of `pairing_id` whose session ended on this device (a parked orchestrator), None else."""
+    cur = await conn.execute(
+        "SELECT o.session_id::text, o.pairing_id::text, o.state, o.claim, o.claim_outcome FROM runner.orchestrator o"
+        " JOIN runner.session s ON s.id = o.session_id"
+        " WHERE o.pairing_id = %s AND o.state = 'handed_over' AND s.state IN ('stopped', 'failed')",
+        (pairing_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else pairing(row)
+
+
+async def move(conn: AsyncConnection[Any], parked: Pairing, session_id: str, at: datetime) -> None:
+    """The parked row goes over to the new session `session_id` (`moves.adopt`): the old row and its kept state are
+    deleted (the caller keeps the state again for the new session), the new one is `handed_over` with no claim."""
+    await conn.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", (parked.session_id,))
+    await conn.execute(
+        "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at, handed_over_at)"
+        " VALUES (%s, %s, 'handed_over', %s, %s)",
+        (session_id, parked.pairing_id, at, at),
+    )
 
 
 async def handed_over_rows(conn: AsyncConnection[Any], session_ids: list[str] | None = None) -> list[Pairing]:
