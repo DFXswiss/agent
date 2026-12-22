@@ -283,6 +283,24 @@ describe('the approval page', () => {
     expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
   });
 
+  it('shows ten approval keys and the rest in place, and a key of the rest signs', async () => {
+    const made = await setup({ keys: 12 });
+    const id = await made.propose();
+    made.page(id);
+    await ready();
+    expect(screen.getAllByTestId('deploy.keys.item')).toHaveLength(10);
+    expect(screen.getAllByTestId('deploy.key')).toHaveLength(10);
+    const toggle = screen.getByTestId('deploy.keys.rest.toggle');
+    expect(toggle).toHaveTextContent('2 more approval keys');
+    fireEvent.click(toggle);
+    expect(screen.getAllByTestId('deploy.keys.rest.list.item')).toHaveLength(2);
+    const last = screen.getAllByTestId('deploy.sign.key').at(-1)!;
+    expect(last).toHaveTextContent('Sign with approval key 12');
+    fireEvent.click(last);
+    await waitFor(() => expect(count()).toHaveAttribute('data-count', '1'));
+    expect(made.hub.signatures).toHaveLength(1);
+  });
+
   it('sets up approval passkeys inline with fewer than two, and reads the page again for a new one', async () => {
     const none = await setup({ keys: 0 });
     none.page(await none.propose());

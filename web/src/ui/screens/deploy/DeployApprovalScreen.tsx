@@ -35,12 +35,15 @@ import {
 import { readEntries } from '../../../core/deploy/mailbox';
 import { commitUrl, compareUrl, imageOf } from '../../../core/deploy/request';
 import { HubError } from '../../../core/net/signedFetch';
-import { type ApprovalKey, loadApprovalKeys } from '../../../core/release/approvalKeys';
+import { type ApprovalKey, loadApprovalKeys, MAX_KEYS } from '../../../core/release/approvalKeys';
 import { requestErrorCode } from '../../../core/requests/client';
 import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
+import { Disclosure } from '../../calm/Disclosure';
+import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
+import type { RowProps } from '../../lists/WindowedList';
 import { ApprovalKeys } from '../../release/ApprovalKeys';
 import { useAppEnv } from '../../shell/context';
 import { ERROR_LINK, ErrorLayout } from '../errors/ErrorLayout';
@@ -305,6 +308,76 @@ function RefusalLine({ refusal }: { readonly refusal: Refusal }) {
   );
 }
 
+/** One approval key of the person in the list of the signing card, with what the page offers for it. */
+interface KeyItem {
+  readonly key: ApprovalKey;
+  /** Its number in the person's list. */
+  readonly n: number;
+  readonly signed: boolean;
+  readonly usable: boolean;
+  readonly busy: boolean;
+  readonly onSign: (key: ApprovalKey) => void;
+}
+
+/** One row of the key list: the key, "signed" or its own sign button. */
+function KeyRow({ item }: RowProps<KeyItem>) {
+  const { t } = useI18n();
+  const { key, n, signed, usable, busy, onSign } = item;
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-1"
+      data-testid="deploy.key"
+      data-credential={key.credentialId}
+      data-state={signed ? 'signed' : 'unsigned'}
+    >
+      <span className={VALUE}>{t('deploy.key', { n, fingerprint: key.fingerprint })}</span>
+      {signed && (
+        <span className="text-sm text-green-800" data-testid="deploy.key.signed">
+          {t('deploy.key.signed')}
+        </span>
+      )}
+      {usable && (
+        <button
+          type="button"
+          className={PRIMARY}
+          onClick={() => onSign(key)}
+          disabled={busy}
+          data-testid="deploy.sign.key"
+          data-credential={key.credentialId}
+        >
+          {t('deploy.sign.key', { n })}
+        </button>
+      )}
+    </div>
+  );
+}
+
+const keyOf = (item: KeyItem): string => item.key.credentialId;
+
+/** The person's approval keys (at most `MAX_KEYS`, the hub's `PER_USER`): the first ten in the shared list of a landing
+ *  page (06-web.md section 12.3c, C3), the rest in place behind "{n} more – show", so every key stays reachable. */
+function KeyList({ items }: { readonly items: readonly KeyItem[] }) {
+  const { t } = useI18n();
+  const rest = items.slice(OVERVIEW_LIMIT);
+  return (
+    <>
+      <OverviewList items={items} getKey={keyOf} Row={KeyRow} label={t('deploy.keys')} testId="deploy.keys" />
+      {rest.length > 0 && (
+        <Disclosure summary={t('deploy.keys.rest', { n: rest.length })} testId="deploy.keys.rest">
+          <OverviewList
+            items={rest}
+            getKey={keyOf}
+            Row={KeyRow}
+            label={t('deploy.keys')}
+            limit={MAX_KEYS}
+            testId="deploy.keys.rest.list"
+          />
+        </Disclosure>
+      )}
+    </>
+  );
+}
+
 function Ready({
   load,
   busy,
@@ -447,40 +520,13 @@ function Ready({
           </div>
         )}
         {keys.length > 0 && (
-          <ul className="m-0 flex list-none flex-col gap-2 p-0" data-testid="deploy.keys">
-            {keys.map((key, index) => {
+          <KeyList
+            items={keys.map((key, index) => {
               const signed = view.fingerprints.includes(key.fingerprint);
               const usable = open && !signed && kept === null && unsigned.includes(key);
-              return (
-                <li
-                  key={key.credentialId}
-                  className="flex min-w-0 flex-col gap-1"
-                  data-testid="deploy.key"
-                  data-credential={key.credentialId}
-                  data-state={signed ? 'signed' : 'unsigned'}
-                >
-                  <span className={VALUE}>{t('deploy.key', { n: index + 1, fingerprint: key.fingerprint })}</span>
-                  {signed && (
-                    <span className="text-sm text-green-800" data-testid="deploy.key.signed">
-                      {t('deploy.key.signed')}
-                    </span>
-                  )}
-                  {usable && (
-                    <button
-                      type="button"
-                      className={PRIMARY}
-                      onClick={() => onSign(key)}
-                      disabled={busy}
-                      data-testid="deploy.sign.key"
-                      data-credential={key.credentialId}
-                    >
-                      {t('deploy.sign.key', { n: index + 1 })}
-                    </button>
-                  )}
-                </li>
-              );
+              return { key, n: index + 1, signed, usable, busy, onSign };
             })}
-          </ul>
+          />
         )}
         {open && mine && unsigned.length > 0 && (
           <p className="m-0 text-sm text-gray-800" data-testid="deploy.sign.second">

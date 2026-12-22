@@ -60,8 +60,10 @@ from typing import Any, Protocol, cast
 from uuid import UUID
 
 import psycopg
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
@@ -158,6 +160,7 @@ COUNTS: dict[str, int] = {
     "pull_overview": 50,
     "children": 500,
     "deploy_signatures": 20,
+    "approval_keys": 20,
     "watchers": 200,
     "worklogs": 250,
     "topics": 60,
@@ -191,6 +194,8 @@ hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows 
 so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/children` all, in more than one page.
 `deploy_signatures`: the signature entries of the one open request of the volume deploy target (ADR-849 section 7), each
 verified by the approval page, below the hub's 30 signatures per person and hour.
+`approval_keys`: the active approval passkeys of the joined user (ADR-849 section 5), the hub's `PER_USER`, so the
+approval page shows ten of them and the rest in place; public keys only, written when the user has joined (`joined`).
 `watchers`: the open watches of the big task (work management, WM-17), the hub's bound per task, by the founder and the
 members (as many as there are), so the detail column shows five and `/o/:org/t/:task/watchers` all.
 `worklogs`: the work logs of the big task (WM-17), every tenth voided, more than one page of the hub's list (200), so
@@ -1942,9 +1947,29 @@ class Seeder:
                 rows,
             )
         self.direct_messages(user_id, int(self.sizes()["direct_messages"]))
+        self.approval_keys(user_id, int(self.sizes()["approval_keys"]))
         self.director.append({"type": "role_grant", "subject": user_id, "role": "inviter"})
         self.fleet(self.sizes())
         return {}
+
+    def approval_keys(self, user_id: str, count: int) -> None:
+        """`count` active approval passkeys of the joined user (ADR-849 section 5): rows of `hub.approval_passkey`
+        with a fresh P-256 public point each, as a registration stores them; content-free, so written directly."""
+        start = now() - timedelta(days=1)
+        rows = []
+        for index in range(count):
+            point = (
+                ec.generate_private_key(ec.SECP256R1())
+                .public_key()
+                .public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+            )
+            rows.append((secrets.token_bytes(16), user_id, point, start + timedelta(minutes=index)))
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)"
+                " VALUES (%s, %s, %s, 0, %s)",
+                rows,
+            )
 
     def direct_messages(self, user_id: str, count: int) -> None:
         """`count` long direct messages of the founder to the joined user over the last 10 days (ADR-1050): one
