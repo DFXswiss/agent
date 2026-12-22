@@ -4582,6 +4582,7 @@ covers that.
   - Where: `src/agent_runner/spawner.py` `RUNNING`, `RUNNING_LIMIT`, `RUNNING_WAIT_S`, `run`, `start`
   - Decides: that at most 256 processes the runner started run at once on the device, and that a start beyond waits at most 10 s for a place and is then refused (`spawn_refused process_limit`, log line `runner.spawn refused`).
     A bound of the device's own processes (ADR-820 section 3 items 1 and 2, like WV-48): on 2026-12-22 a production runner device's directory service stopped answering, every helper of the runner hung in a user lookup, and the samplers and passes kept starting new ones.
+    A blocking start on the thread of a running event loop waits for no place, because only that loop frees the places of its processes.
     The callers read a refusal as a command that could not run; the hub decides nothing by it, and a refusal code of its own in the answers and a metric for the hub are still missing (ADR-820 section 5).
   - Package: -
 

@@ -38,9 +38,11 @@ still run, inventory item VM-58, a bound of the device's own processes like `wor
 section 3 items 1 and 2): a `run` holds it until its process ended and `subprocess.run` returned, a `start` until the
 event loop saw its process exit (`process_exited` of its protocol). A start while the bound is full waits for a place
 at most `RUNNING_WAIT_S` - a thread of `run` on a condition, a `start` on a future of its event loop, never queued
-without limit - and is then refused with `SpawnRefused` (name `process_limit`) and the log line
-`runner.spawn refused reason=process_limit running=<n> limit=<n> program=<name>` (`log`, the daemon's standard
-error). The callers read a refusal as a command that could not run, as they read any `OSError` of a start. Seen
+without limit; a `run` on the thread of a running event loop (the self-check's probe, a blocking call of a task) does
+not wait at all, because the places of `start` come free only on that loop - and is then refused with
+`SpawnRefused` (name `process_limit`) and the log line
+`runner.spawn refused reason=process_limit running=<n> limit=<n> program=<name>` (`log`, the daemon's standard error).
+The callers read a refusal as a command that could not run, as they read any `OSError` of a start. Seen
 2026-12-22 on a production runner device: once macOS's directory service stopped answering, every `sudo -u <slot>`,
 `id`, `limactl` and `ssh` of the runner hung up to five minutes in a user lookup while the samplers and passes kept
 starting new ones; the bound keeps what such a stall costs the device at `RUNNING_LIMIT` processes of the runner
@@ -278,10 +280,22 @@ def _refused(command: Sequence[str]) -> SpawnRefused:
     return SpawnRefused(REFUSED_LIMIT)
 
 
+def _run_wait() -> float:
+    """How long a `run` may wait for a place: `RUNNING_WAIT_S` in a thread without an event loop, nothing on the thread
+    of a running event loop - the places of `start` come free only when that loop sees their processes exit, so a wait
+    there would block the loop for the whole wait and free nothing."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return RUNNING_WAIT_S
+    return 0.0
+
+
 def run(argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[Any]:
-    """`subprocess.run(argv, **options)` through `posix_spawn`, within the bound `RUNNING` (module docstring)."""
+    """`subprocess.run(argv, **options)` through `posix_spawn`, within the bound `RUNNING` (module docstring). On the
+    thread of a running event loop a full bound refuses at once (`_run_wait`)."""
     command = list(argv)
-    if not RUNNING.hold(RUNNING_WAIT_S):  # first: the descriptors are sealed right before the start
+    if not RUNNING.hold(_run_wait()):  # first: the descriptors are sealed right before the start
         raise _refused(command)
     try:
         program = prepare(command, options, RUN_OPTIONS)
