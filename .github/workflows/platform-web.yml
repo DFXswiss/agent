@@ -4,13 +4,18 @@
 # of CONTRIBUTING.md it is a heavy suite and runs only on an explicit manual start (`workflow_dispatch`), never on a
 # pull request, a label, ready for review, a push or a schedule. Start it with
 # `gh workflow run platform-web.yml --ref <branch>`, or on GitHub Actions -> platform-web -> Run workflow, when a
-# person asks for it; each of its two jobs has a limit of 9 minutes. They run side by side: `web` (release checks,
-# lint, types, build) and `vitest` (the Vitest suite with its coverage thresholds). In one job the static steps took
-# 1.5 to 2.5 minutes before Vitest, which leaves less than the runners' spread in speed: run 50208265573 on staging
-# (2026-12-18) was about 35 % slower in every step and was cancelled at 9 minutes after all 9343 tests had passed in
-# 406 s. The Playwright suite against the real hub with the merged browser
+# person asks for it; each of its jobs has a limit of 9 minutes. They run side by side: `web` (release checks,
+# lint, types, build), `vitest` (the Vitest suite with its coverage thresholds) and `e2e static` (below). In one
+# job the static steps took 1.5 to 2.5 minutes before Vitest, which leaves less than the runners' spread in speed:
+# run 50208265573 on staging (2026-12-18) was about 35 % slower in every step and was cancelled at 9 minutes after
+# all 9343 tests had passed in 406 s. The Playwright suite against the real hub with the merged browser
 # coverage gate is platform-web-e2e.yml, also only by hand. On the newest staging head a person starts both through the
 # release suites (platform-release-suites.yml, ADR-1065 section 11).
+# Since the owner decision of 2026-12-22 (ADR-1998) it is also where the release head gets the web and E2E static
+# checks, the web consistency and UI tests and the release build checks that no automatic push run of platform-static
+# or platform-pr-check runs any more: `web` runs `npm ci` and `npm run build:check` (the commands of
+# `make platform-web-check`), ESLint and Prettier (`npm run lint`) and tsc (`npm run typecheck`), `vitest` every Vitest
+# file of both projects, and the third job `e2e static` the static checks of the E2E harness.
 name: platform-web
 
 on:
@@ -66,3 +71,29 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm run test:coverage
+  e2e-static:
+    # The static checks of the E2E harness (e2e/platform: ESLint, Prettier, tsc, Ruff, mypy --strict), the part of
+    # `make platform-static-web` that the jobs `web` and `vitest` do not cover. Only light checks run automatically
+    # (owner decision of 2026-12-22, ADR-1998): a feature pull request gets them in the job `check` of
+    # platform-pr-check.yml, the release head on staging here, through the release suites, and the release gate requires
+    # this job before main (REQUIRED_JOBS of platform-release-gate.yml).
+    name: e2e static
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python3 -m pip install -q -e ".[platform,platform-test]"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefix web
+      - run: make -j2 --output-sync=target PYTHON=python3 platform-static-e2e-js platform-static-e2e-py
