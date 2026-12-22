@@ -5287,8 +5287,8 @@ except that an item never stored before may be resent with new bytes after `rese
 An `event` item whose only
 failure is E6 (`epoch_stale`) gets `status:"reseal"`; processing of the batch stops there (`acked_through` =
 previous item) and the runner re-seals it with the current epoch.
-Before any other step the hub locks the work VMs of the batch's new `metrics` items without waiting (WORKVM-CAP,
-`agent_hub.outbox.process.claim_workvms`); the batch ends before the first new item that names a work VM another push
+Before any other step the hub locks the work VMs of the batch's new `metrics` items that have no newest row within the
+raw retention, without waiting (WORKVM-CAP, `agent_hub.outbox.process.claim_workvms`); the batch ends before the first new item that names a work VM another push
 holds now, or that would take the batch over 256 distinct work VMs (the first new item is always taken): `acked_through`
 = previous item and no result for it or a later item, as after a reseal, and the runner pushes the rest from there.
 An item rejected for content reasons (e.g. `kind_not_allowed`) is acknowledged with `status:"rejected"` and

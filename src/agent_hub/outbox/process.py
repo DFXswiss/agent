@@ -8,7 +8,8 @@
    earlier item of the same push) is `replayed`, another text is `409 origin_seq_conflict`; a resend whose receipt
    was pruned (ADR-030) is `replayed`. The next item must be position + 1; anything else is `409 origin_seq_gap` with
    `detail.expected` = stored position + 1. Both refusals end the push before any write, so a refused push changes
-   nothing. Then the work VMs of the new `metrics` items are locked without waiting (`claim_workvms`, WORKVM-CAP):
+   nothing. Then the work VMs of the new `metrics` items without a newest row within the raw retention are locked
+   without waiting (`claim_workvms`, WORKVM-CAP):
    the push ends before the first new item that names a work VM another push holds now, or that would take the push
    over 256 work VMs; it is answered as after a reseal (`acked_through` = the item before, no later result).
 2. **Events first.** The `event` items among the new items are stored with **one** `append_events` call (their
@@ -232,7 +233,7 @@ def _content_refusal(error: HubError) -> str:
 
 WORKVM_CAP = METRICS_WORKVMS
 """The most distinct work VM IDs the `metrics` items of one push may name (task 01a298c9, owner decision of
-2026-12-22): the push takes one lock per ID (`claim_workvms`), and the owner read of a `metrics` item probes each one
+2026-12-22): the push takes at most one lock per ID (`claim_workvms`), and the owner read of a `metrics` item probes each one
 (`handlers_metrics.NEWEST_WORKVM`). At most 256 locks a push, and with the hub's 10 device connections at most 2,560
 of the database's shared lock table (64 per connection by default, 6,400 at 100 connections): the largest value
 measured within 100 ms with that room left (#1912, figures in docs/platform/hub-call-inventory.md, V2)."""
@@ -240,7 +241,7 @@ CLAIM = (
     "SELECT id FROM unnest(%s::text[]) AS id"
     " WHERE NOT pg_try_advisory_xact_lock(hashtextextended('hub.workvm:' || id, 0))"
 )
-"""Try to lock each work VM ID of a push without waiting (`claim_workvms`); returns the IDs another push holds now. A
+"""Try to lock each work VM ID a push may claim (none in `KNOWN`) without waiting (`claim_workvms`); returns the IDs another push holds now. A
 key two IDs share only makes one of their pushes end early."""
 
 
@@ -272,8 +273,8 @@ their owner: one read by the primary key for at most 256 IDs."""
 
 
 def claim_workvms(connection: Connection, now: datetime, planned: list[Planned]) -> list[Planned]:
-    """Before any other step of the push: lock every work VM ID its new `metrics` items name, without waiting, in one
-    statement. The push ends before the first new item that names an ID another push holds now, so no push ever
+    """Before any other step of the push: lock the work VM IDs its new `metrics` items name that it may claim (below),
+    without waiting, in one statement. The push ends before the first new item that names an ID another push holds now, so no push ever
     waits for another at a work VM (no deadlock, no lock wait), and a push that goes on sees in its owner reads what an
     earlier push of another device committed (`handlers_metrics`). It also ends before the first new item whose IDs
     would take it over `WORKVM_CAP`; the first new item is always taken, and one that alone names more is refused by
