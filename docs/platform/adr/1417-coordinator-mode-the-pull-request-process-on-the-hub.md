@@ -8,6 +8,7 @@ Amended by the addendum of 2026-12-21 ("No silent stall"): an unconfirmed job no
 Amended by the addendum of 2026-12-21 ("Every silent wait names its reason"): a step that waits without a job records and audits why.
 Amended 2026-12-21 (section "Addendum 2026-12-21: the model of Review 2 and every verdict"): the job `review_2` names its model, only a Review 2 of that model counts, and `github.list_reviews` lists the task's verdicts of every device.
 Amended by the addendum of 2026-12-21 ("Every open pull request"): the driver keeps every open pull request of the task, not only the newest.
+Amended by the addendum of 2026-12-22 ("No job for a head without change"): a head that adds nothing to its base gets no review or check job; `observe` names `no_change_yet`.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -303,6 +304,7 @@ The same wait came back on DFXswiss/agent#1899 at head `cf2c631` from 16:44Z (`p
 - `turn_open` while the session's turn runs during such a wait: the machine decides nothing then (section 3), so the reason before may no longer hold; once the turn ended the step names its own reason again.
 - A step with a job needs no wait reason: the job, audited with its kind and head (addendum "No silent stall"), is the reason; a new job or step clears the wait reason.
 - `observe` names no reason: its wait for a carried-over review or a scope is bounded by `CARRY_WAIT` (ADR-1468, ADR-1476) and ends in a job.
+  Amended by the addendum of 2026-12-22: a head without change waits in `observe` with the reason `no_change_yet`.
 - No new rule, refusal or gate: the steps and the waits of section 4 are unchanged; the reasons only make the waits visible.
 
 ## Addendum 2026-12-21: every open pull request
@@ -359,6 +361,26 @@ No mode is on by itself still (ADR-098 section 2): the default is a choice the c
   The fix is one rule on the outcome, not on the kind of pull request: when a task in the mode has ended its turn, takes part in an open pull request in any role, and the machine gives it no job, the hub sends exactly one job that hands the process back with the reason, and the open-pull guard counts the task as a normal one from then on.
   That rule is its own pull request, which must be merged before the switch goes on in any environment.
 - The owner's condition for switching it on in an environment is that merged hand-back and the evidence of one task that went from its implementation to a mergeable or merged pull request without any manual steering; switching it on is then the one line of `features.json` for that environment (CONTRIBUTING.md).
+
+## Addendum 2026-12-22: no job for a head without change
+
+Seen live on 2026-12-22 (task #2407): right after a task opened its draft pull request on the signed empty start commit (section "A task that changes a repository" of the harness rules), the hub ordered `review_1` of that head - DFXswiss/agent#2041 at `09f9515` and #2144 at `0367779`; the session skipped both jobs.
+Such a head has no diff against its base: a review judges nothing, and the first real commit voids it anyway.
+
+- **The fact.**
+  The hub's reader also reads GitHub's `changedFiles` of a pull request, the number of files of its diff from the merge base with the base branch to the head, with the pull request itself (`pulls.graphql.PULL_QUERY`; no extra request), and keeps it with the head SHA of the same answer (`hub.core_pull.changed_files`, `changed_files_head`, hub migration `20261222223012_core_pull_changed_files`).
+  The webhook hand-off moves the head without the count, and every `pull_request` delivery queues a read of the pull request, so the count of a new head follows within seconds.
+  A count of 0 for exactly the current head is a head without change (`machine.Facts.unchanged`): its tree is that of its merge base, as for the empty start commit.
+  The facts build of auto-merge (`hub.core_pull_facts`) also reads the files, but it may come long after a new head (incident of 2026-12-22 in `automerge.hubfacts`), so the machine would order the job before it knew.
+- **The machine.**
+  A head without change gets no job in `observe`: no `review_1`, `review_2`, `conflict`, `rerun`, `fix_checks` or `closing`, whatever its reviews or checks say; `observe` waits with the reason `no_change_yet`, audited once as `task.mode_driver {mode, step, reason}` like the reasons of the addendum "Every silent wait names its reason", and `turn_open` while the session's turn runs.
+  A new head with a change starts the steps of section 3 as before; its first `review_1` names the light checks (ADR-1478).
+  While the reader has not yet counted the changed files of a newly observed head (`machine.Facts.change_read` false), the head waits at most `CARRY_WAIT` (10 minutes) for the count, without a reason, as for a carry-over judgement (ADR-1468); after it the steps decide as before, so a reader that cannot read never holds a head longer.
+  Only `observe` waits so: a head that already got a job keeps it.
+  A row the reader has not read since the migration has no count; its next read writes it, and until then the machine decides as before.
+- **The hand-back of the addendum "The chosen default".**
+  `no_change_yet` waits for the session's own first push, not for the hub: the hand-back rule, when it comes, must not count a task in this wait as one the machine gives no job.
+- No new rule, refusal or gate: the steps, the jobs and the waits of section 4 are unchanged for every head with a change.
 
 ## Later
 

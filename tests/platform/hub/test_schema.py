@@ -1906,6 +1906,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("changed_at", TS),
         # the Review 2 model of the policy the runs were counted under (migration 20261221172108_core_review_model)
         ("review2_model", T),
+        # GitHub's count of the files of the diff against the merge base and the head it was read for (ADR-1417
+        # addendum of 2026-12-22, migration 20261222223012_core_pull_changed_files)
+        ("changed_files", INT),
+        ("changed_files_head", T),
     ],
     "core_check": [
         ("id", U),

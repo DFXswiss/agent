@@ -50,6 +50,9 @@
   the hub may re-run once reach the machine (`Facts.rerun`); off, the facts are read as before.
 - The light checks on push of ADR-1478 (`light_of`): while the switch `coordinator_light_on_push` is on, the light
   workflows of the repository and the head branch reach the machine (`Facts.light`, `Facts.branch`).
+- A head without change (ADR-1417 addendum of 2026-12-22): the reader's count of the files of the pull request's diff
+  against the merge base (`hub.core_pull.changed_files`) is 0 for exactly the current head (`changed_files_head`), so
+  the machine orders no job of it (`Facts.unchanged`).
 
 A person's `on` clears the driver state (`agent_hub.modes.store.switch_on`), so the machine starts over; `off` keeps it
 and the machine no longer runs.
@@ -101,7 +104,7 @@ _PULLS = (
     " p.repo_id, coalesce(f.checks_read, false), p.author,"
     # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`)
     " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
-    " r.read_failure, p.head, p.base FROM hub.core_pull_task ct"
+    " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
@@ -368,6 +371,10 @@ def _facts_of(
         base=str(pull[23]),
         hub_writes=own and org is not None and writes.writes_for(org),
         review2_unread=unread,
+        # GitHub's count of the files of the diff against the merge base, read for exactly this head (ADR-1417
+        # addendum of 2026-12-22); a count of another head, or none yet, is unknown and orders the jobs as before
+        unchanged=pull[24] == 0 and pull[25] == head,
+        change_read=pull[25] == head,
         wait=wait_of(connection, task_id, kept, triage, pull=(repo_id, number)) if ci == "pending" else machine.NO_WHY,
     )
     return found, device

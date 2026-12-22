@@ -373,7 +373,8 @@ _PULL_COLUMNS = (
     " closed_at, review_decision, mergeable, mergeable_head_sha, mergeable_base_sha, mergeable_current,"
     " mergeable_pending_since, ci, ci_counts, review1_count, review1_result, review1_head_sha, review1_on_head,"
     " review2_count, review2_result, review2_head_sha, review2_on_head, comments, comment_id, comment_author,"
-    " comment_at, class, counted, merge_ready, release, read_at, written_by, delivery_seq, review2_model"
+    " comment_at, class, counted, merge_ready, release, read_at, written_by, delivery_seq, review2_model,"
+    " changed_files, changed_files_head"
 )
 _COLUMNS = [name.strip() for name in _PULL_COLUMNS.split(",")]
 _TRACKED = ("state", "head_sha", "draft", "mergeable", "ci", "review", "class", "comments")
@@ -604,6 +605,10 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         "comment_author": None if newest is None else newest.author,
         "comment_at": None if newest is None else newest.at,
         "review2_model": model,
+        # GitHub's count of the files of the diff against the merge base, with the head of the same answer: the
+        # webhook hand-off moves `head_sha` without it (migration `20261222223012_core_pull_changed_files`)
+        "changed_files": pull.changed_files,
+        "changed_files_head": None if pull.changed_files is None else pull.head_sha,
         **derived.columns(),
         "read_at": now,
         "written_by": cause,

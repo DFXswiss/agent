@@ -31,6 +31,7 @@ def full_node(**change: Any) -> dict[str, Any]:
             "merged": False,
             "mergedAt": None,
             "closedAt": None,
+            "changedFiles": 2,
             "mergedBy": None,
             "allComments": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": pull.comments},
             "head": {
@@ -78,6 +79,17 @@ def test_a_full_pull_request_is_parsed() -> None:
     assert pull.checks_cursor == "1"
     assert pull.comments_cursor is None
     assert graphql.parse_pull(full_node(state="MERGED", merged=True)).state == "merged"
+    # GitHub's count of the files of the diff against the merge base (ADR-1417 addendum of 2026-12-22)
+    assert (
+        graphql.parse_pull(full_node()).changed_files,
+        graphql.parse_pull(full_node(changedFiles=0)).changed_files,
+    ) == (
+        2,
+        0,
+    )
+    assert "changedFiles" in graphql.PULL_QUERY
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_pull(without("changedFiles"))
     assert graphql.parse_pull(full_node(state="CLOSED")).state == "closed"
     long = graphql.parse_pull(full_node(title="t" * 400, labels={"nodes": [{"name": "é" * 300}]}))
     assert len(long.title) == 300
@@ -284,6 +296,8 @@ def _comment_id(value: int) -> dict[str, Any]:
         {"baseRefOid": "g" * 40},
         {"comments": {"totalCount": -1}},
         {"comments": {"totalCount": 2**31}},
+        {"changedFiles": -1},
+        {"changedFiles": None},
         _comment_id(0),
         _comment_id(2**63),
     ],
