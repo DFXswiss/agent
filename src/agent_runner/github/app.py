@@ -195,8 +195,9 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     # auto-merge's start of the CI gate of a head without light checks (ADR-695, owner decision of 2026-12-14): the
     # pull request's head (`GET /pulls/{n}`) and `POST /actions/workflows/{workflow}/dispatches`
     "github.ci_dispatch": {**META, "actions": "write", "pull_requests": "read"},
-    # the task's pull requests (`GET /pulls/{n}`), the workflow file on the head and the default branch
-    # (`GET /contents/...`), the branch's tip (`GET /git/ref/...`), the dispatch, its run and a cancel
+    # the task's pull requests (`GET /pulls/{n}`), the workflow file on the head (`GET /contents/...`), the comparisons
+    # with the default branch (`GET /compare/...`), the branch's tip (`GET /git/ref/...`), the dispatch, its run and a
+    # cancel
     "github.workflow_dispatch": {**META, "actions": "write", "contents": "read", "pull_requests": "read"},
     "github.checkout": CONTENTS,
     "github.bundle": CONTENTS,

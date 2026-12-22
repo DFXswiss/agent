@@ -654,6 +654,8 @@ ADR849_DEPLOY_AUDIT = "deploy.target deploy.entry deploy.auth_refused"
 device request (ADR-849 sections 3, 4 and 8, contracts/changes/ADR-849.md)."""
 # ADR-1892: the transfer of subscriptions between a user and an organization
 ADR1892_AUDIT = "subscription.transfer_start subscription.transfer_item"
+ADR940_TAKEOVER_AUDIT = "agent.takeover"
+"""The takeover of a parked hosted orchestrator by the next main session of its task (ADR-940 section 7, 2026-12-22)."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 
@@ -863,10 +865,10 @@ SPEC_AUTO_MERGE_REASONS = (
     "workgroup_off no_merge_account read_throttled read_failed not_tied not_core not_read_yet unread not_eligible"
     " closed draft fork release_base base_not_allowed draft_hold guard review1"
     " review2 checks migrations not_mergeable changes_requested pr_text merge_criteria protected_path merge_method"
-    " approvals named_checks quiet_time refused outdated stopped"
+    " approvals named_checks quiet_time executor_unavailable out_of_scope constraints_unjudged refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons" and contracts/changes/ADR-1276.md (`not_eligible`): the conditions in the
-order the hub checks them, then the outcomes."""
+order the hub checks them, then the reasons a hand-over to the merge executor fails (WP-29a), then the outcomes."""
 
 
 def test_milestone_reasons(contracts: Contracts) -> None:

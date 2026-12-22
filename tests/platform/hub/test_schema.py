@@ -1521,6 +1521,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("set_at", TS),
         ("installation_id", BI),
         ("account_id", BI),
+        # the second installation of the same App for the central build head read (migration
+        # 20261221090532_github_app_head_read_installation, #1890): numbers of GitHub, no personal data
+        ("head_read_installation_id", BI),
+        ("head_read_account_id", BI),
     ],
     # GitHub's webhooks (ADR-798 addendum 1, migrations 0100_github_webhooks and 0102_github_delivery_sealed): the
     # hub's own secrets, the deliveries
@@ -1762,6 +1766,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("claimed", BOOL),
         # the time of the newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
         ("changed_at", TS),
+        # the Review 2 model of the policy the runs were counted under (migration 20261221172108_core_review_model)
+        ("review2_model", T),
         # GitHub's node ID, which the hub's Ready write needs (WP-29b, migration 20261221230824_core_pull_node_id)
         ("node_id", T),
     ],
@@ -1795,6 +1801,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("author", T),
         ("at", TS),
         ("read_at", TS),
+        # the model of a Review 2 and whether it was read (migration 20261221172108_core_review_model): a model number
+        # and a flag, no personal data
+        ("model", T),
+        ("model_read", BOOL),
     ],
     "core_pull_change": [
         ("id", U),

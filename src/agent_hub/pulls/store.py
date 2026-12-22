@@ -22,13 +22,16 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 
 The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
 CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
-`merge_ready`, `release` and `on_head` are `derive.derive` with the one-review waiver the reader read.
+`merge_ready`, `release` and `on_head` are `derive.derive` with the one-review waiver the reader read. Where the
+approval policy names the model of Review 2 for the base, the newest Review 2 counts only when it is invalid or of that
+model (`counted_review`), as the guard and the coordinator choose it; `hub.core_review` keeps every review comment
+with its model.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -285,6 +288,16 @@ class Stored:
     review2_head_sha: str | None
     pull_class: str
     merge_ready: bool
+    unmodelled: bool = False
+    """The current head has a valid Review 2 row whose model was never read (`hub.core_review.model_read` false: written
+    before migration `20261221172108_core_review_model`): the reconciliation reads the pull request once more, so its
+    runs and `merge_ready` count the base's model (`reader._differs`)."""
+    review2_seen: bool = False
+    """The pull request has a Review 2 comment (`review2_count` above 0): its runs depend on the policy's model."""
+    review2_model: str | None = None
+    """The policy's Review 2 model the stored runs were counted under (`hub.core_pull.review2_model`, written by
+    `write_pull`): a reconciliation reads the pull request once more when the policy names another model for its base
+    now (a release that changes the policy or accepts the preferred model's program, `reader._differs`)."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -310,7 +323,10 @@ def stored_pulls(connection: Any, repo: Repo) -> dict[int, Stored]:
     rows = connection.execute(
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
         " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
-        " review2_result, review2_head_sha, class, merge_ready FROM hub.core_pull WHERE repo_id = %s",
+        " review2_result, review2_head_sha, class, merge_ready, EXISTS (SELECT 1 FROM hub.core_review v"
+        " WHERE v.repo_id = p.repo_id AND v.number = p.number AND v.head_sha = p.head_sha AND v.run = 2"
+        " AND v.result <> 'invalid' AND NOT v.model_read), p.review2_count > 0, p.review2_model"
+        " FROM hub.core_pull p WHERE p.repo_id = %s",
         (repo.id,),
     ).fetchall()
     found: dict[int, Stored] = {}
@@ -341,7 +357,7 @@ _PULL_COLUMNS = (
     " closed_at, review_decision, mergeable, mergeable_head_sha, mergeable_base_sha, mergeable_current,"
     " mergeable_pending_since, ci, ci_counts, review1_count, review1_result, review1_head_sha, review1_on_head,"
     " review2_count, review2_result, review2_head_sha, review2_on_head, comments, comment_id, comment_author,"
-    " comment_at, class, counted, merge_ready, release, read_at, written_by, delivery_seq"
+    " comment_at, class, counted, merge_ready, release, read_at, written_by, delivery_seq, review2_model"
 )
 _COLUMNS = [name.strip() for name in _PULL_COLUMNS.split(",")]
 _TRACKED = ("state", "head_sha", "draft", "mergeable", "ci", "review", "class", "comments")
@@ -369,17 +385,21 @@ def _merge_state(pull: Pull, before: dict[str, Any] | None, now: datetime) -> tu
 def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[Any], now: datetime) -> bool:
     """The A38 review comments of `pull` (`hub.core_review`); True when one is new or changed."""
     rows = connection.execute(
-        "SELECT comment_id, run, head_sha, result, defects FROM hub.core_review WHERE repo_id = %s AND number = %s",
+        "SELECT comment_id, run, head_sha, result, defects, model FROM hub.core_review"
+        " WHERE repo_id = %s AND number = %s",
         (repo.id, pull.number),
     ).fetchall()
     stored = {row[0]: tuple(row[1:]) for row in rows}
     changed = False
     for comment, review in comments:
+        # the model of a Review 2 (`a38_reviews.model_of`), read (`model_read`): a row written before the column gets
+        # it at this read, which the reconciliation orders for it (`Stored.unmodelled`)
         connection.execute(
             "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
-            " author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " model, model_read, author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s)"
             " ON CONFLICT (repo_id, comment_id) DO UPDATE SET run = EXCLUDED.run, head_sha = EXCLUDED.head_sha,"
-            " result = EXCLUDED.result, defects = EXCLUDED.defects, read_at = EXCLUDED.read_at",
+            " result = EXCLUDED.result, defects = EXCLUDED.defects, model = EXCLUDED.model, model_read = true,"
+            " read_at = EXCLUDED.read_at",
             (
                 new_id(now),
                 repo.org_id,
@@ -390,12 +410,19 @@ def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[A
                 review.head,
                 review.result,
                 review.defects,
+                review.model,
                 comment.author,
                 comment.at,
                 now,
             ),
         )
-        changed = changed or stored.get(comment.comment_id) != (review.run, review.head, review.result, review.defects)
+        found = (review.run, review.head, review.result, review.defects, review.model)
+        changed = changed or stored.get(comment.comment_id) != found
+    # a row of a comment GitHub no longer lists was read too: the pull request is read once for the model, never again
+    connection.execute(
+        "UPDATE hub.core_review SET model_read = true WHERE repo_id = %s AND number = %s AND NOT model_read",
+        (repo.id, pull.number),
+    )
     return changed
 
 
@@ -450,6 +477,38 @@ def _before(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
     return found
 
 
+def review2_model(repo: str | None, base: str) -> str | None:
+    """The model Review 2 of a pull request of `repo` into `base` must name (the approval policy's decision, ADR-1882,
+    as `agent_hub.coordinator.texts.review2_model` reads it); None for an unnamed repository, a base the policy names
+    no model for, or a policy that does not load."""
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    if repo is None:
+        return None
+    try:
+        return policy.load().review2_model(repo, base)
+    except ValueError:
+        return None
+
+
+def counted_review(review: a38_reviews.Review, model: str | None) -> bool:
+    """Whether the newest Review 2 of a pull request counts for its run (`review2_result`, and so `merge_ready` and the
+    class `merge_ready`): always while the policy names no `model` for the base; else only an invalid one or one of
+    that model (ADR-1153 decision 3, as the guard and auto-merge choose it and the coordinator counts it,
+    `coordinator.store.reviews_of`). An older Review 2 never stands in for it. Review 1 of #1947 on e1d3b14: a clean
+    Review 2 of another model made the head merge-ready in the overview, although the guard and auto-merge refuse it
+    (`review_rule=review2_model`)."""
+    return model is None or review.result == "invalid" or review.model == model
+
+
+def newest_review2(reviewed: Sequence[tuple[Any, a38_reviews.Review]]) -> a38_reviews.Review | None:
+    """The newest Review 2 comment of `(comment, review)` pairs, as `rules.reviews` takes the newest (`at`, then ID)."""
+    found = [(comment, review) for comment, review in reviewed if review.run == 2]
+    if not found:
+        return None
+    return max(found, key=lambda pair: (pair[0].at, pair[0].comment_id))[1]
+
+
 def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
@@ -464,6 +523,11 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         for comment, review in reviewed
     ]
     first, second = rules.reviews(review_comments)
+    last_review2 = newest_review2(reviewed)
+    # the policy's model the runs were counted under, kept with the row (`Stored.review2_model`, `reader._differs`)
+    model = None if last_review2 is None else review2_model(repo.full_name, pull.base)
+    if last_review2 is not None and not counted_review(last_review2, model):
+        second = replace(second, result=None, head=None)  # the newest Review 2 names another model: none counts
     ci, counts = _ci(pull.checks)
     facts = derive.Facts(
         state=pull.state,
@@ -519,6 +583,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         "comment_id": None if newest is None else newest.comment_id,
         "comment_author": None if newest is None else newest.author,
         "comment_at": None if newest is None else newest.at,
+        "review2_model": model,
         **derived.columns(),
         "read_at": now,
         "written_by": cause,

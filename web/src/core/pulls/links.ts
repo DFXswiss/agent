@@ -51,6 +51,10 @@
 //   as the hub decided it; a malformed one refuses the row. A merged link is no open link, so the workgroup's open list
 //   never holds one: the links whose obligation is open are their own list (`state=obligation`, `obligationsKey`),
 //   which the sub-page "Merged, reviews or fixes pending" reads (`ui/screens/pulls/PullsObligationsScreen.tsx`).
+// - While the hub has the feature `pulls_one_page` on (contracts/changes/PULLS-ONE-PAGE.md) the one page "Pull
+//   Requests" reads the open list and the list of open obligations of one responsible person with the query `person`:
+//   each is a list of its own (`personListKey`), with the hub's figures of that person, read anew with the others
+//   (`refreshCounts`) and, after a change of a link's person, read anew as a whole (`setAssignee`).
 import { openPrLinkBody, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
 import type { Secret } from '../crypto/secret';
 import { isUuid7 } from '../encoding/ids';
@@ -67,6 +71,9 @@ import {
   type ListFigures,
   listPage,
   obligationsKey,
+  figuresKey,
+  isPersonListOf,
+  personListKey,
   type PullLink,
   removeLink,
   setLinkAssignee,
@@ -293,10 +300,18 @@ export async function openLink(
  *  PR-LIST-OPEN: the hub lists only those it keeps as open, so the view reads one page instead of every link the
  *  workgroup ever had), or with `obligations` the workgroup's links whose merge obligation is open
  *  (`state=obligation`, ADR-1153: merged, review or fix pending). */
-function listQuery(task: string | null, cursor: string | null, limit: number, obligations = false): string {
+function listQuery(
+  task: string | null,
+  cursor: string | null,
+  limit: number,
+  obligations = false,
+  person: string | null = null,
+): string {
   const params = new URLSearchParams();
   if (task !== null) params.set('task', task);
   else params.set('state', obligations ? 'obligation' : 'open');
+  // only the one page asks for one person's list (the feature `pulls_one_page`, PULLS-ONE-PAGE)
+  if (person !== null) params.set('person', person);
   if (cursor !== null) params.set('cursor', cursor);
   params.set('limit', String(limit));
   return params.toString();
@@ -320,18 +335,22 @@ async function readPage(
   cursor: string | null,
   limit: number,
   obligations = false,
+  person: string | null = null,
 ): Promise<Page> {
-  const query = listQuery(task, cursor, limit, obligations);
+  const query = listQuery(task, cursor, limit, obligations, person);
   const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/pr-links?${query}`);
   const counts = isRecord(body) ? parseCounts(body.counts) : undefined;
   const stalePeople = isRecord(body) ? parseStalePeople(body.stale_people) : undefined;
+  // the same form as `stale_people`: a person and a count of at least one each (PULLS-ONE-PAGE)
+  const openPeople = isRecord(body) ? parseStalePeople(body.open_people) : undefined;
   if (
     !isRecord(body) ||
     !Array.isArray(body.items) ||
     !body.items.every((item) => isLinkRow(item) && item.epoch !== undefined && item.tag !== undefined) ||
     !(body.next_cursor === null || typeof body.next_cursor === 'string') ||
     counts === undefined ||
-    stalePeople === undefined
+    stalePeople === undefined ||
+    openPeople === undefined
   ) {
     throw new HubError('unavailable', 200);
   }
@@ -340,7 +359,7 @@ async function readPage(
     (row) => task === null || row.task_id === task || row.watching_task_id === task,
   );
   const items = await Promise.all(rows.map((row) => openLink(context.store, org, wg, row.epoch!, row.tag!, row)));
-  return { items, nextCursor: body.next_cursor as string | null, figures: { counts, stalePeople } };
+  return { items, nextCursor: body.next_cursor as string | null, figures: { counts, stalePeople, openPeople } };
 }
 
 /** The number of the newest read of each list of a store (module comment: only the newest read writes its list). */
@@ -360,9 +379,10 @@ function beginRead(store: Store, key: string): () => boolean {
 
 /**
  * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`; with `obligations`
- * the workgroup's links whose merge obligation is open, under `obligationsKey`); a list that is loading or has no
- * further page is left alone. With `autoFix` the page is followed by the read of its pull requests' auto-fix (module
- * comment).
+ * the workgroup's links whose merge obligation is open, under `obligationsKey`; with `person` the workgroup's open or
+ * obligations list of that responsible person as the hub filters it, under `personListKey`); a list that is loading
+ * or has no further page is left alone. With `autoFix` the page is followed by the read of its pull requests'
+ * auto-fix (module comment).
  */
 export async function loadLinks(
   context: TasksContext,
@@ -370,11 +390,13 @@ export async function loadLinks(
   wg: string,
   task: string | null,
   more = false,
-  options: { readonly autoFix?: boolean; readonly obligations?: boolean } = {},
+  options: { readonly autoFix?: boolean; readonly obligations?: boolean; readonly person?: string | null } = {},
 ): Promise<void> {
   const { store } = context;
   const obligations = options.obligations === true;
-  const key = obligations ? obligationsKey(wg) : listKey(wg, task);
+  const person = task === null ? (options.person ?? null) : null;
+  const key =
+    person !== null ? personListKey(wg, person, obligations) : obligations ? obligationsKey(wg) : listKey(wg, task);
   const known = store.getState().pulls.lists[key];
   if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
   const generation = store.generation;
@@ -385,7 +407,7 @@ export async function loadLinks(
   let page: Page;
   try {
     const cursor = more ? known!.nextCursor : null;
-    page = await readPage(context, org, wg, obligations ? null : task, cursor, LIST_LIMIT, obligations);
+    page = await readPage(context, org, wg, obligations ? null : task, cursor, LIST_LIMIT, obligations, person);
   } catch (error) {
     if (current()) listFailed(store, key, sendErrorCode(error));
     return;
@@ -492,11 +514,41 @@ export async function linkPull(
  *  `stale_people` (the client computes no figure, CONTRIBUTING "The frontend shows what the database holds"). Nothing
  *  is read for a list that is not loaded or has no figures (an older hub); a failed read keeps the figures it had. */
 export async function refreshCounts(context: TasksContext, org: string, wg: string): Promise<void> {
-  const key = listKey(wg, null);
-  if (context.store.getState().pulls.lists[key]?.counts === undefined) return;
+  // the workgroup's open list and every loaded open list of one person (`personListKey`, only the one page reads them)
+  const lists = context.store.getState().pulls.lists;
+  const keys = Object.keys(lists).filter(
+    (key) =>
+      (key === listKey(wg, null) || key === figuresKey(wg) || isPersonListOf(key, wg)) &&
+      lists[key]?.counts !== undefined,
+  );
+  await Promise.all(keys.map((key) => refreshListCounts(context, org, wg, key)));
+}
+
+/** The hub's figures of the workgroup's whole open list, for every person (`counts`, `stale_people`, `open_people`),
+ *  under `figuresKey`: one row of the first page, whose row is not kept; the one page reads them for its filter of the
+ *  responsible person whoever is chosen (PULLS-ONE-PAGE). A failed read keeps the figures it had. */
+export async function loadFigures(context: TasksContext, org: string, wg: string): Promise<void> {
   const generation = context.store.generation;
+  const key = figuresKey(wg);
+  const newest = beginRead(context.store, key);
   try {
     const page = await readPage(context, org, wg, null, null, 1);
+    if (context.store.generation !== generation || !newest()) return;
+    listPage(context.store, key, [], null, true, page.figures);
+  } catch (error) {
+    if (context.store.generation === generation && newest()) listFailed(context.store, key, sendErrorCode(error));
+  }
+}
+
+/** The person of a list of one person (`personListKey`), null for every other list. */
+const personOf = (key: string, wg: string, obligations = false): string | null =>
+  isPersonListOf(key, wg, obligations) ? key.slice(personListKey(wg, '', obligations).length) : null;
+
+/** `refreshCounts` of one list. */
+async function refreshListCounts(context: TasksContext, org: string, wg: string, key: string): Promise<void> {
+  const generation = context.store.generation;
+  try {
+    const page = await readPage(context, org, wg, null, null, 1, false, personOf(key, wg));
     // an answer after a sign-out writes nothing into the next person's store
     if (context.store.generation !== generation) return;
     if (page.figures.counts !== null) setListCounts(context.store, key, page.figures);
@@ -551,8 +603,21 @@ export async function setAssignee(
   setLinkAssignee(context.store, link, answer.assignee_id as string | null, person);
   // the counts do not change with a link's person, only its breakdown per person: read anew only for a list that holds
   // the hub's breakdown, so a hub with the feature off gets no request more than before
-  if (context.store.getState().pulls.lists[listKey(link.wg, null)]?.stalePeople !== undefined) {
+  const lists = context.store.getState().pulls.lists;
+  const persons = Object.keys(lists).filter((key) => isPersonListOf(key, link.wg));
+  const figures = lists[figuresKey(link.wg)]?.stalePeople !== undefined;
+  if (lists[listKey(link.wg, null)]?.stalePeople !== undefined || figures || persons.length > 0) {
     await refreshCounts(context, org, link.wg);
+  }
+  // a list of one person (only the one page reads them), the open list and the list of open obligations alike, holds
+  // other links once a link's person changed: read anew (`loadLinks` writes nothing after a sign-out)
+  for (const key of persons) {
+    await loadLinks(context, org, link.wg, null, false, { autoFix: true, person: personOf(key, link.wg) });
+  }
+  const owed = Object.keys(lists).filter((key) => isPersonListOf(key, link.wg, true));
+  for (const key of owed) {
+    const person = personOf(key, link.wg, true);
+    await loadLinks(context, org, link.wg, null, false, { autoFix: true, obligations: true, person });
   }
 }
 

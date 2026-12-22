@@ -50,7 +50,7 @@ def context_for(env: Env, params: dict[str, Any], **kw: Any) -> OperationContext
             wg_id=RELEASED_WG,
             checked=kw.get("checked"),
         ),  # type: ignore[arg-type]
-        session=SimpleNamespace(owner_id=kw.get("owner", ALICE)),  # type: ignore[arg-type]
+        session=SimpleNamespace(owner_id=kw.get("owner", ALICE), id=uuid7()),  # type: ignore[arg-type]
         params=params,
         data=kw.get("data", {}),
         attempt=kw.get("attempt", 1),

@@ -81,7 +81,9 @@ out; 3 since ADR-1417: the hub lists notices of the kind `coordinator`, which a 
 ADR-1517: the hub lists notices of the kind `pull`, which a runner of version 3 drops; 5 since ADR-1490: the hub lists
 notices of the kind `supervision`, which a runner of version 4 drops; 6 since ADR-1836: the device state names
 `work_max_cpus`, the cap of an ordinary work VM, which a runner of version 5 ignores; 7 since ADR-1882: the device state
-names `review2_models`, the hub's Review 2 model of each base, which a runner of version 6 ignores). The hub gives a
+names `review2_models`, the hub's Review 2 model of each base, which a runner of version 6 ignores; 8 since the
+ADR-1417 addendum of 2026-12-21: the device state names the turn rules of a mode in `task_modes` and the hub answers
+the state of a core pull request, which a runner of version 7 ignores and reads from GitHub). The hub gives a
 device whose running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, never above
 this, and raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew
 7) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""

@@ -260,7 +260,7 @@ A second exception ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-th
   - Reason: Spike B: each layer alone stopped all 27 scripted and 42 model-driven attacks.
 - Topic: Agent software
   - Decision: Claude Code, pinned version (baseline 2.1.330), interactive TUI in tmux
-  - Reason: KONZEPT §4/§6 (native terminal view); auto-update disabled; upgrades gated by the attack suite.
+  - Reason: KONZEPT §4/§6 (native terminal view); auto-update disabled; upgrades pass the gate of `runbooks/claude-code-upgrade-gate.md`.
 - Topic: Model access
   - Decision: OpenRouter default `deepseek/deepseek-v4.1-flash-1017`; Anthropic API key; Claude subscription token; all through the guest model gateway
   - Reason: Spike C compatibility matrix; credentials never enter the sandbox.
