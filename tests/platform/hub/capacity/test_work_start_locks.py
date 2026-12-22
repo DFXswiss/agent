@@ -163,6 +163,32 @@ def test_a_held_poll_answers_moving_and_ends_at_the_backstop_without_the_audit_l
     assert _post(scene, request(session)).json() == {"state": "closed"}
 
 
+def test_a_grant_voided_without_the_audit_lock_reserves_no_disk_any_more(scene: Moves) -> None:
+    """The unlocked path voids a grant as the judged path does (#1855, `disk.reservations` counts a grant by its
+    `granted_at`): a granted ticket whose task's release is then asked answers `moving` without the audit lock, and
+    neither its target nor its grant time is left behind, so its disk is no longer reserved on the device."""
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    assert _post(scene, request(session)).json() == {"state": "grant"}
+    granted = "SELECT target IS NOT NULL, granted_at IS NOT NULL FROM hub.work_start WHERE session_id = %s"
+    assert scene.desk.rows(granted, session) == [(True, True)]
+    scene.desk.execute(  # the task's release to the other device is asked: the ticket is held
+        "UPDATE hub.session SET release_requested_at = %s, release_target = %s, release_cut = false,"
+        " release_need_mib = 4096 WHERE id = %s",
+        scene.now(),
+        scene.room.id,
+        session,
+    )
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        scene.desk.hub.pool.connection() as writer,
+        writer.transaction(),
+    ):
+        writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert worker.submit(_post, scene, request(session)).result(timeout=3).json() == {"state": "moving"}
+    assert scene.desk.rows(granted, session) == [(False, False)]
+
+
 def test_an_unjudged_poll_checks_the_session_and_the_size_like_a_judged_one(scene: Moves) -> None:
     """The renewal path keeps the checks of the judged path: a size the device's class does not offer is refused, and
     a session that is no longer live ends its ticket."""

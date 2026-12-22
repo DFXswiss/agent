@@ -426,8 +426,10 @@ def _unjudged_locked(
         return {"state": GRANT_YIELD if yielding else "grant"}
     if not held and retry <= now:
         raise _Judge  # its retry time passed: it is judged under the placement lock
+    # as in the judged path: a grant it held is void, and so is its time (`disk.reservations` counts a grant by it)
     db.execute(
-        "UPDATE hub.work_start SET target=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s", (now + LEASE, disk_need, seq)
+        "UPDATE hub.work_start SET target=NULL,granted_at=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s",
+        (now + LEASE, disk_need, seq),
     )
     if held:
         if now - created >= BACKSTOP:
