@@ -159,6 +159,8 @@ The inventory lists them with their items:
 - P1: delete the device reader of ADR-1035 (`github/overview.py`, `/v1/device/repo-overview`).
 - P2: `pr show`, `pr list` and `pr fix-conflicts` answer from the hub's state; the request kind `github.pull_status` goes.
 - P3: the watch's state comes from the hub's reader (ADR-1137) instead of the device's reads.
+  Status of 2026-12-21 (pull request #1968): done for the core repositories - the report names a covered link's pull request, the hub serves its own state of the link derived from the reader's row (only for a pull request its records tie to the link's task) and decides when the text is judged again, and the device reads no state of it, also not as a fallback (section 5);
+  a link of another repository waits for the reader of D-2, and the files of a conflict (P9) and, when the hub asks, the pull request, base tip and rule for the text (P7) are still read on the device, so the entries of `P3.json` stay (runner-coordination-inventory.md, "Pull request watch").
 - P4: a generic route for orders from the hub to a session; the hub writes every notice, also those the device writes itself today (the watch's `_told`, `automerge.tell_text` with the device's own notices, the keeper's `notice_of`, the monitor notices).
 - P5: the auto-merge facts are read on the hub, with loud read errors (section 4).
 - P6: the auto-merge is carried out on the hub (with the write credential of D-1, `criteria` as D-7 says); the owner settled D-1 on 2026-12-19, and ADR-1660 builds the hub's merge executor on the shared credential provider of DFX Agent's one App.

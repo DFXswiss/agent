@@ -889,6 +889,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reason", T),
         ("text_codes", A),  # hub migration 20261214113029_pr_watch_text (owner decision 2026-12-14)
         ("text_at", TS),
+        # hub migration 20261221213001_pr_watch_pull (ADR-1316 P3): the link's core pull request, for the reader's state
+        ("repo_id", U),
+        ("number", INT),
+        ("text_mark", T),  # the same migration: the reader's state the last judgement of the text was asked under
     ],
     "pr_link_notice": [
         ("wg_id", U),
@@ -2343,6 +2347,13 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("kind", T),
         ("core_seconds", N),
     ],
+    # the same sums per workgroup, UTC hour and person (20261222135242_runner_usage_person_hour)
+    "runner_usage_person_hour": [
+        ("wg_id", U),
+        ("ts", TS),
+        ("owner_id", U),
+        ("core_seconds", N),
+    ],
     # the same sums per workgroup, UTC day and person (20261215132200_runner_usage_hour)
     "runner_usage_person_day": [
         ("wg_id", U),
@@ -3505,6 +3516,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "runner_usage_day": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
     "runner_usage_hour": ("wg_id", "ts", "owner_id", "kind"),  # migration 20261215132200_runner_usage_hour
     "runner_usage_hour_kind": ("wg_id", "ts", "kind"),  # migration 20261215132200_runner_usage_hour
+    "runner_usage_person_hour": ("wg_id", "ts", "owner_id"),  # migration 20261222135242_runner_usage_person_hour
     "runner_usage_person_day": ("wg_id", "day", "owner_id"),  # migration 20261215132200_runner_usage_hour
     "ci_vm": ("vm_id", "session_id"),  # migration 20261215132200_runner_usage_hour
     "test_vm": ("vm_id", "session_id"),  # ADR-1836, migration 20261219183000_test_vm
@@ -3619,6 +3631,9 @@ PLAINTEXT_ALLOWED = {
     ("core_review", "result"),  # closed list no_defect/defects/invalid
     ("core_pull_change", "repo_id"),
     ("core_pull_task", "repo_id"),
+    # the core repository of a watched link's pull request, a row ID of `core_repo`, kept only for a core repository
+    # (ADR-1316 P3, migration 20261221213001_pr_watch_pull; ADR-1137 section 8)
+    ("pr_link_watch", "repo_id"),
     # the stages of a merged core pull request (TASK-GLANCE, migration 20261214173809_core_pull_stages): the
     # repository's row ID, the name of a branch of its release flow and the head the check saw - never a file
     ("core_pull_stage", "repo_id"),
@@ -4531,6 +4546,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "runner_usage_day",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "runner_usage_hour",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "runner_usage_hour_kind",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "runner_usage_person_hour",  # derived, never deleted (E-66, 20261222135242_runner_usage_person_hour)
             "runner_usage_person_day",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "test_vm",  # derived, never deleted (E-66, ADR-1836, migration 20261219183000_test_vm)
