@@ -377,12 +377,16 @@ class Source:
         target: str,
         record: Callable[[Mapping[str, Any]], Awaitable[None]] | None,
     ) -> dict[str, Any] | None:
-        """Take the result over `result` (module docstring, step 4); None when the stream broke (asked again). `T` goes
-        to the target only after `record` stored the result here."""
+        """Take the result over `result` (module docstring, step 4); None when the stream broke before the result was
+        recorded (asked again). `T` goes to the target only after `record` stored the result here; a stream that breaks
+        after `record` (the `T` not sent, a socket that ended at a restart of the hub) still answers the recorded
+        result, so the run ends with it once and `record` never runs a second time for the same run (Review 2 of #1776
+        on 56ee392). The target keeps its sealed copy until the hub's `keep_until` and then drops it."""
         keys = self.peer_keys(target, order.org_id)
         if keys is None:
             return _ended("error", "vm_lost")
         fields = self._fields(order, placement, target)
+        recorded: Mapping[str, Any] | None = None
         try:
             async with stream.opened(self.client, placement, "result", "source", connect=self.connect) as socket:
                 kind, body = await stream.receive(socket, stream.PAIR_SECONDS)
@@ -397,8 +401,12 @@ class Source:
                     return _ended("error", "vm_lost")
                 if record is not None:
                     await record(result)
+                recorded = result
                 await socket.send(stream.TAKEN)
         except stream.StreamBroken as broken:
+            if recorded is not None:
+                self.log(f"runner.runplace result_untaken placement_id={placement} cause={broken}")
+                return dict(recorded)
             self.log(f"runner.runplace result_broken placement_id={placement} cause={broken}")
             await self.sleep(self.poll)
             return None

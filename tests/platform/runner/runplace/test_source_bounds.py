@@ -349,6 +349,25 @@ def test_a_result_signed_by_another_device_is_refused() -> None:
     assert end.sent == []
 
 
+def test_a_recorded_result_whose_acknowledgement_breaks_ends_the_run_once() -> None:
+    """Review 2 of #1776 on 56ee392: the socket ends after `record` stored the result but before `T` reaches the
+    target (a restart of the hub ends every socket). The source answers the recorded result all the same: the run ends
+    once, `record` never runs a second time, and the source asks the hub no more."""
+    hub = Hub([placed("ended")])
+    made, logs = make(hub)
+    end = End([result_record(made, {"state": "passed", "exit_code": 0})], fail_send=stream.StreamBroken("socket_closed"))
+    made.connect = streams(end)
+    recorded: list[Any] = []
+
+    async def record(found: Mapping[str, Any]) -> None:
+        recorded.append(dict(found))
+
+    assert go(made, Path("unused"), record=record) == {"state": "passed", "exit_code": 0}
+    assert recorded == [{"state": "passed", "exit_code": 0}]
+    assert hub.actions().count("poll") == 1
+    assert logs == [f"runner.runplace result_untaken placement_id={PLACEMENT} cause=socket_closed"]
+
+
 def test_a_verified_result_without_a_store_is_taken_and_acknowledged() -> None:
     made, _logs = make(Hub([placed("ended")]))
     end = End([result_record(made, {"state": "passed", "exit_code": 0})])

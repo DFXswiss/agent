@@ -965,7 +965,8 @@ def dispatch(
         return _close(db, key, now, operation=req.operation_id)
     if req.kind == "run":
         answer = _dispatch_run(db, device, req, now, online, task=task, key=key)
-        if answer.get("state") == "placed" and answer.get("placement_state") == "placed" and not answer.get("duplicate"):
+        placed_now = answer.get("placement_state") == "placed" and not answer.get("duplicate")
+        if answer.get("state") == "placed" and placed_now:
             # the target learns of its attempt at once, not with its next periodic reconcile: the hint goes out after
             # the commit (`Effects.flush` of the route), as the report and the cancel hint the other device
             effects.hint(answer["device_id"], "reconcile", {})
