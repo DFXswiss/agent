@@ -4,6 +4,7 @@ Status: Proposed (2026-12-21); the concept of step 1 of rule [E-94](../KONZEPT.m
 It changes no code, no runtime behaviour, no permission and no secret by itself; the implementation follows in the pull requests of section 5.
 Built: W1 (#1964) - every event accepted and every accepted delivery stored whole and in the clear (`hub.github_delivery_raw`), the readers of today fed after the commit by the job `webhooks.relay`, the test double covering every event, and the figures of section 7 measured ([measurements/github-webhooks.md](../measurements/github-webhooks.md), "W1"); the body limit stays 1 MiB.
 Open: W2, W3, W4 and the raise of the body limit of section 4.6.
+Amended on 2026-12-22: step 2, the use of the stored deliveries, has its proposed decision in [ADR-2032](2032-webhook-deliveries-replace-github-reads.md), which takes W2, W3 and W4 into its packages S2, S1 and S0.
 
 - [KONZEPT](../KONZEPT.md): [E-94](../KONZEPT.md#e-94), [E-93](../KONZEPT.md#e-93), [E-88](../KONZEPT.md#e-88), [E-87](../KONZEPT.md#e-87), [E-83](../KONZEPT.md#e-83), [E-67](../KONZEPT.md#e-67), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -153,6 +154,7 @@ Which bound that is follows from the measurement, not from a guess; until it exi
 GitHub does not send a failed delivery again by itself, and offers a redelivery only for 3 days.
 So the hub's background synchronizer ([E-93](../KONZEPT.md#e-93)) compares, per hook, GitHub's list of deliveries with the stored rows and asks GitHub to redeliver each one the hub does not hold.
 It runs at least once a day, so a gap is closed within the 3 days, and an alarm names a delivery that could not be recovered.
+Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) section 3.4 proposes to run this comparison every 30 seconds per hook, because it then proves for every fact at once that no delivery is missing.
 For the organization webhook, listing its deliveries needs the organization permission "Webhooks" at read and a redelivery that permission at write (or an organization owner).
 For the webhook of "DFX Agent" both use the App's JWT, signed with the App's key the hub already holds under KM-36, which is no new credential but a use of it that the operation catalogue of [ADR-1759](1759-one-github-app-for-dfx-agent.md) does not list yet.
 A redelivery is a write at GitHub, so under [E-93](../KONZEPT.md#e-93) point 7 a central executor sends it; the credential for the organization webhook is a new exception to [E-62](../KONZEPT.md#e-62) and KM-36 for the owner to decide.
@@ -173,6 +175,7 @@ After seven days of measurement the operator sizes the disk from the measured by
 Step 1 adds no route that serves a stored body.
 The operator sees counts, sizes and the state of the redelivery job.
 Who may read which body, per organization, is part of step 2.
+Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) section 3.9 proposes that no route serves a stored delivery as such and that a text is served only as part of its object, to the readers of that object.
 The hub's backup contains the stored bodies from then on and is protected as the database is.
 
 ### 4.10 Environments
@@ -216,6 +219,7 @@ The runbook of W2 lists each step with its check.
 - The redelivery job of section 4.7 writes at GitHub: for the organization webhook it needs the organization permission "Webhooks", a credential that would be a new exception to E-62 and KM-36, for the owner to decide; for the webhook of "DFX Agent" it uses the App's JWT, a use of the existing key that ADR-1759's catalogue must add.
 - Whether the webhook of the reader App of ADR-1137 stays active until that App is retired (ADR-1759), and so delivers its own copies, is not decided.
 - Step 2, the use of the stored deliveries, has no decision yet: which jobs stop asking GitHub, in which order, and who may read a stored body.
+  Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) is the proposed decision, and [github-request-inventory.md](../github-request-inventory.md) is its plan with the inventory of every request, the verdict for every read and the order of the packages.
   [github-events.md](../github-events.md) lists the jobs that still ask GitHub on a timer and the event that reports the same change.
 
 ## 8. What this decision does not do

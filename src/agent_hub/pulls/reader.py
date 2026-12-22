@@ -448,11 +448,15 @@ def _differs(
     """Whether a listed pull request's state fields differ from the stored ones (ADR-1137 section 3), its stored
     `counted` from the one the repository's current counting base gives (a changed default branch or listing), or its
     stored class or `merge_ready` from the ones its stored facts give under the current waiver list `waiver` (a
-    changed `one_review_authors`), its head has a Review 2 row whose model was never read (`Stored.unmodelled`), or its
+    changed `one_review_authors`), its head has a Review 2 row whose model was never read (`Stored.unmodelled`), its
     runs were counted under another Review 2 model than the one the policy names for its base now (`model_of`,
-    `Stored.review2_model`: a release changed the policy or accepted the preferred model's program)."""
-    if stored is None or stored.state != "open" or stored.unmodelled:
-        return True  # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once
+    `Stored.review2_model`: a release changed the policy or accepted the preferred model's program), or its head has a
+    valid Review 2 row with defects whose `blocks_merge` is not written yet (`store.Stored.unflagged`, read once)."""
+    # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once; `unflagged`: a
+    # valid Review 2 of the head with defects whose `blocks_merge` no reader wrote yet - read once more, which writes it
+    # (`store.Stored.unflagged`); both also when GitHub reports the pull request unchanged
+    if stored is None or stored.state != "open" or stored.unmodelled or stored.unflagged:
+        return True
     # the runs rest on another model of the policy than the current one: count them again under it
     remodelled = stored.review2_seen and stored.review2_model != model_of(stored.base)
     if remodelled or stored.counted != derive.counts(stored.base, stored.head, counting_base):

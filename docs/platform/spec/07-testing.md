@@ -1083,7 +1083,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   `make platform-ci` (+ `make platform-ci-linux`) stays for a person's own machine.
 - PERF-01 is mandatory for every Claude Code version bump and every change
   of the golden image, managed settings, harness, sandbox code or gateway.
-  The attack suite (ATK-01..ATK-40) is not: it runs only when a person orders it (ADR-008, amendment of 2026-12-22).
+  The attack suite (ATK-01..ATK-40) is not (ADR-008, amendment of 2026-12-22): for such a change it runs only when a person orders it.
+  A further agent program still needs its own acceptance run, for the program and for every upgrade of it (ADR-021, `images/atk-gate.json`); a change that keeps that program's pin needs none.
 
 ## 9. Test data and doubles
 
