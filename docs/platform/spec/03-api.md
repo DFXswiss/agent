@@ -3449,7 +3449,7 @@ row a reader does not see.
   - Right: platform:admin
   - Request → Response:
     →
-    `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,pause,capacity,capacity_low,capacity_reasons,memory_use,load,session_limit,name_hint?,latest,stale,cpu_share,group_counts,active:{sessions,vms}}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,latest,stale,memory_share,group}],orgs:[{org_id,private,owner_id}],summary:{devices,online,paused,vms,memory_alarms,active_vms,active_sessions},hardware_total:{devices,cpus,cpus_devices,memory_total_mib,memory_devices},devices_truncated?,vms_truncated?,orgs_truncated?}`
+    `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,pause,capacity,capacity_low,capacity_reasons,memory_use,load,session_limit,name_hint?,latest,stale,cpu_share,group_counts,active:{sessions,vms}}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,latest,stale,memory_share,group}],orgs:[{org_id,private,owner_id}],summary:{devices,online,paused,vms,memory_alarms,active_vms,active_sessions},hardware_total:{devices,cpus,cpus_devices,memory_total_mib,memory_devices},hub_starts?,devices_truncated?,vms_truncated?,orgs_truncated?}`
     (`group` of a VM: `broken`, `stopped` for a stopping or stopped one, else its kind; `group_counts` the device's listed VMs per group; `cpu_share` the `cpu_ratio` of the device's newest sample over its CPUs and a VM's `memory_share` the `mem_used_bytes` of its newest sample over its `size.memory_bytes`, each null without both or above 100 % (`agent_hub.monitoring.read.share`);
     every sample with the figures of `GET /v1/monitoring/overview`; `summary` counted over the whole platform before any cap; `agent_hub.platform.fleet`):
     every device that is not removed - a retired device is removed, ADR-1006 - (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min;
@@ -3464,6 +3464,8 @@ row a reader does not see.
     `hardware_total` also sums the disk (contracts/changes/FLEET-HARDWARE.md): `disk_total_bytes`, the volume sizes (`disk_limit_bytes` of the newest sample), and `disk_free_bytes`, the free space, both over the `disk_devices`, the listed devices that are online, whose newest sample is not stale and whose `disk_free_bytes` is not null; an offline device or an old sample adds nothing to them.
     Every device carries `disk_free_bytes`, its newest sample's `disk_limit_bytes` less its `disk_used_bytes`, null exactly when that sample's `disk_share` is null (`agent_hub.platform.fleet.disk_free`).
     A sum of `hardware_total` is null while no listed device reported its figure, and it is never a share.
+    `hub_starts` names the hub's own restarts (contracts/changes/FLEET-HUB-STARTS.md, `agent_hub.health.restarts`): `{last_start,starts_1h,starts_24h,unclean_24h,oom_kill}`, counted from the memory of the hub process without a statement, null until the process recorded its start;
+    `unclean_24h` counts the starts whose process before ended without its orderly stop, `oom_kill` the kills for memory in the hub's container since its cgroup was created (null where the hub cannot read `memory.events`).
     These counts show what the devices run now; they are not the scheduler's occupancy, which also counts work reserved on a device before it has a VM.
     `pause` of a device: null while it is open for new sessions, else `{at,by,reason}` (since when, which platform operator, the operator's reason; `online` stays the presence, the scheduler counts a closed device as offline, §4.6.2).
     Every read is bounded (ADR-086 §2).
@@ -4974,13 +4976,28 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A `close` answers without that lock and without either row; the `poll` of a live grant, of a ticket before its retry time and of a ticket whose task's release was asked answers without that lock and takes the same rows `SKIP LOCKED` and the ticket (`starts._unjudged`, ADR-1191).
     While another writer holds either row, a `poll` or `refuse` answers `503 unavailable` with `Retry-After: 1` and changes nothing; the runner sends the same action again, and a `close` needs neither row.
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`); see 13-work-vm.md §2 and §7.
+- Endpoint: `GET /v1/device/launcher/orders` **(ML-03)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `vm_launcher` is on, else no route (`404`)
+  - Request → Response: no query → `{orders:[order], report_s}`: the minimal VM launcher of the calling runner device fetches the hub's queued orders whose `expires_at` has not passed, oldest first, at most 32 (`contracts/launcher/objects.json` `order`, [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) section 4).
+    An order is `{schema, id, device_id, kind, created_at, expires_at, params, key_id, sig}`: `kind` `start`, `stop` or `delete`, `params` of the kind, and the hub's Ed25519 signature over `agent-launcher-order/v1`, a line feed and the canonical JSON of the order without `key_id` and `sig`; `report_s` is 15 (E-71).
+    A served order stays in the list until its result is posted; the launcher carries out an order once by its ID (read resource `device.launcher_orders`, `contracts/changes/ML-03.md`).
+- Endpoint: `POST /v1/device/launcher/orders/{id}/result` **(ML-03)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`); only while `vm_launcher` is on
+  - Request → Response: body `{schema, outcome, fault, tail}` (`launcher-result/v1`: `done`, or `failed` with one fault of the closed list and at most 2,048 characters of `limactl`'s error) → `{state}` (`done`, `failed` or `expired`).
+    The first result of a queued order ends it and clears its boot data (audit `device.launcher_order`, actor the device); a result of an order that ended already changes nothing and answers the recorded state; another device's order or an unknown ID is `404 not_found`.
+- Endpoint: `POST /v1/device/launcher/report` **(ML-03)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`); only while `vm_launcher` is on
+  - Request → Response: body `launcher-report/v1` (version, uptime, the time of the measurement, the instances with the state Lima writes, the images, the capacity with the disk terms of D-2020-15, the launcher's health, the orders it carries out and the evidence snapshot of D-2020-17 or null) → `{open_orders}`.
+    `open_orders` is the count of the device's queued orders, so the launcher fetches at once when there is work.
+    Stored as the newest report of the device in `hub.launcher_report` (no audit row of its own: the generic `request.write`); an evidence snapshot stays until the next one.
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: body `{budgets:[{identity, resource, limit, remaining, reset, seen, counted, held, longest, sessions}], apps?:[{slug, events}], owners?:[{owner, open}]}` (at most 64 budgets, 20 Apps, 100 owners;
     the CI controller's report comes through its runner) - the answer adds `apps:[{slug, missing}]` (the routed webhook events an App does not send) and `owners:[{owner, silent_s, silent}]` (owners with an active hook and open pull requests: seconds since their hooks' last delivery, `silent` above 30 minutes;
     owners without an active hook are not kept): a central executor's GitHub budgets - per identity (`account:<id>`, `installation:<id>`, `app:<id>`, else `key:` and a digest) and resource GitHub's last word to it (Unix seconds), what it counted, held and held longest per lane (`write`, `read`,
     `background`) since its last report and the window's sessions (at most 200) → `{budgets:[{identity, resource, limit, remaining, reset, sessions, floors:{read, background}, following:{read, background}, low}], valid_for, next}`:
-    the merged view of each budget across the executors - the window of the newest word (ties: the earliest reset), its lowest remaining, the sessions of all - with the floors of its lanes decided by the hub (a write never waits), the floors of the next window, the low alarm, how long the executor goes by it and when it reports next; a budget without a current window is left out.
+    the merged view of each budget across the executors - the window of the newest word (ties: the earliest reset), the limit and remaining of its word with the most used (its lowest remaining while the limit stays), the sessions of all -
+    with the floors of its lanes decided by the hub (a write never waits), the floors of the next window, the low alarm, how long the executor goes by it and when it reports next; a budget without a current window is left out.
     Stored in `hub.github_budget_word`, `_count` and `_window` (no audit row of its own: the generic `request.write`)
 - Endpoint: `POST /v1/device/pr-outcomes` **(HOT-53)**
   - Right: device:session

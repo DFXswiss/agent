@@ -1,0 +1,31 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["opened_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["id"],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "append_only": [
+      "what a merge left open and every change of it (ADR-1153, migration 20261214132141_merge_obligation)"
+    ],
+    "primary_key": [
+      "ADR-1153, migration 20261214132141_merge_obligation"
+    ],
+    "plaintext_allowed": [
+      "the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of",
+      "`core_repo` and never a name"
+    ]
+  }
+}

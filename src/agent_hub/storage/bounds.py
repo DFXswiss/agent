@@ -757,6 +757,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " section 4.8)",
         ),
         "github_delivery_relay": ("latest", "one row: how far the relay handed the stored deliveries on (ADR-1937)"),
+        "hub_start": (
+            "record",
+            "one row per start and per orderly stop of the hub process, a few a day, kept by decision (E-66,"
+            " agent_hub.health.restarts), append-only",
+        ),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
@@ -876,6 +881,19 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per work VM start a runner asked the hub to admit for a session (ticket, caller and kind), closed and"
             " never deleted; its overwritten grants and closes are kept in row_history (WORK-START, E-66)",
+        ),
+        "launcher_order": (
+            "record",
+            "one per order of the minimal VM launcher to a device (start, stop, delete; ADR-2020 section 4, ML-03,"
+            " 20261222201830_launcher_orders), ended once (done, failed or expired by the job launcher.expire) and"
+            " never deleted (E-66); grows with the orders, the boot data of a start cleared when it ends; readers load"
+            " the queued orders of one device (index launcher_order_queued)",
+        ),
+        "launcher_report": (
+            "latest",
+            "one row per device: the newest report of its minimal VM launcher (ML-03), replaced by the next every 15 s;"
+            " a replaced version, instances, images or evidence snapshot is kept in row_history, the moving figures of"
+            " capacity and health are not",
         ),
         "ci_handover": (
             "record",

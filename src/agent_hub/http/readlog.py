@@ -244,6 +244,11 @@ class ReadLog:
         with self._lock:
             return sum(1 for item in self._open.values() if item.repeats) + len(self._ended)
 
+    def sizes(self) -> tuple[int, int]:
+        """The open windows and the ended ones that wait for their repeat rows, for the line `hub.memory` (two
+        lengths, read without the lock and without a walk; a figure may be one window behind)."""
+        return len(self._open), len(self._ended)
+
     def admit(self, row: AuditRow, query: str = "") -> None:
         """Record one read (validated now; `query` is its `query_key`): append the first row of its key, or count a
         repeat once that row is stored. Raises when the read is not recorded (the answer must not leave the hub)."""

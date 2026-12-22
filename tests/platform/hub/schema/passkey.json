@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["credential_id", "bytea"],
+    ["user_id", "uuid"],
+    ["public_key", "bytea"],
+    ["sign_count", "bigint"],
+    ["transports", "ARRAY"],
+    ["prf_seen", "boolean"],
+    ["created_at", "timestamp with time zone"],
+    ["last_used_at", "timestamp with time zone"],
+    ["removed_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

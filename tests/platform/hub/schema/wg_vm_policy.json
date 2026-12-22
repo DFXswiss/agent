@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["vm_per_task", "boolean"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "0048 (HOT-38, ADR-112): a test workgroup runs every task in a VM of its own"
+    ]
+  }
+}
