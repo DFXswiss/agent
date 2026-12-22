@@ -324,7 +324,7 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     # a deferral holds for new placements only: the other sessions on the access stay
     if key is not None and set(made) - {limits.DEFERRED}:
         _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
-    elif key is not None and body.status == "429":
+    elif key is not None and body.status == "429" and limits.pooled(key):
         # the refused session itself leaves the access at once (`limits.rate_limited`, `access.RATE_LIMITED`): its
         # next request, the runner's continuation of the turn the refusal ended, runs on the next eligible one
         _again(item, access.OBSERVATION, [session])

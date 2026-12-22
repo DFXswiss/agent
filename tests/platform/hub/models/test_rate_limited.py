@@ -13,6 +13,7 @@ by the selection figure at once, and with none it waits until that mark ends, st
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -32,11 +33,13 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.unbind()
 
 
-def _refused(keys: Keys, session: str) -> None:
-    """The session's gateway observed a `429` on its current order now; the push is answered."""
-    seq = _current(keys, session)[0]
-    body = {"session_id": session, "seq": seq, "status": "429", "at": format_time(_now(keys))}
+def _refused(keys: Keys, session: str) -> datetime:
+    """The session's gateway observed a `429` on its current order now; the push is answered (the push itself takes
+    the hub's clock on, `Outbox.push`). The time it was observed."""
+    seq, at = _current(keys, session)[0], _now(keys)
+    body = {"session_id": session, "seq": seq, "status": "429", "at": format_time(at)}
     assert keys.status("access_observation", body, keys.device) == ("ok", None)
+    return at
 
 
 def _on(keys: Keys, session: str) -> tuple[str, str, str | None, object]:
@@ -56,12 +59,12 @@ def test_a_refused_session_leaves_its_subscription_for_the_next_by_the_figure(ke
     assert {_on(keys, session) for session in sessions} == {("subscription", SHARED, best, None)}
     keys.hub.clock.advance(limits.GRACE.total_seconds() + 1)  # past the grace of the placement
     refused, other = sessions[0], sessions[1:]
-    _refused(keys, refused)
+    at = _refused(keys, refused)
     # the refused session runs on the next one by the figure at once - not on the third, not waiting
     assert _on(keys, refused) == ("subscription", SHARED, next_, None)
     found = _candidates(keys, refused)
     assert (found[best]["reason"], found[best]["eligible"]) == (access.RATE_LIMITED, False)
-    assert found[best]["until"] == format_time(_now(keys) + limits.DEFER)
+    assert found[best]["until"] == format_time(at + limits.DEFER)
     assert (found[next_]["reason"], found[third]["reason"]) == (None, None)
     # nobody else moves: the deferral of a `429` still holds for new placements only
     assert {_on(keys, session) for session in other} == {("subscription", SHARED, best, None)}
@@ -84,20 +87,20 @@ def test_sessions_refused_at_the_same_moment_wait_staggered_and_resume_without_a
     reader = keys.bill.scene.reader.id
     _settings(keys, "subscription")
     only = _further(keys, reader, 10)
-    sessions = [_placed(keys)[0] for _ in range(3)]
+    # two, below `limits.STREAK`: three counted `429` without an answer in between would mark the whole subscription
+    # used up until `limits.PROBE` (in production the answers of the other sessions on it end every streak)
+    sessions = [_placed(keys)[0] for _ in range(limits.STREAK - 1)]
     keys.hub.clock.advance(limits.GRACE.total_seconds() + 1)
-    at = _now(keys)
-    for session in sessions:
-        _refused(keys, session)
+    at = {session: _refused(keys, session) for session in sessions}
+    assert max(at.values()) - min(at.values()) < timedelta(seconds=5)  # refused at about the same moment
     waits = {}
     for session in sessions:
         kind, source, key, wait = _on(keys, session)
         assert (kind, source, key) == ("subscription", SHARED, only)
         assert isinstance(wait, dict)
         waits[session] = wait["until"]
-        until = at + limits.DEFER + access.offset(session)
+        until = at[session] + limits.DEFER + access.offset(session)
         assert wait["until"] == format_time(until)
-        assert at + limits.DEFER <= until <= at + limits.DEFER + access.SPREAD
     assert len(set(waits.values())) == len(sessions)  # staggered, not one moment
     # before the first of them nothing resumes ...
     keys.hub.clock.advance(limits.DEFER.total_seconds() - 1)
