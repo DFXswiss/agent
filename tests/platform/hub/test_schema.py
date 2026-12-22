@@ -1685,7 +1685,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("rule_version", T),
         ("assessed_at", TS),
         ("facts_built_at", TS),
-        ("pull_changed_at", TS),
+        ("source_changed_at", TS),
     ],
     "core_repo": [
         ("id", U),

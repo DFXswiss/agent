@@ -22,7 +22,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.evaluation.jobs import JOBS
-from agent_hub.features import E93_AGENT_DB_AUTHORITY, Switches
+from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import contract, engine
 from agent_hub.mergepolicy.assess import assess
 from agent_hub.mergepolicy.inputs import KEY, config_subset
@@ -184,10 +184,37 @@ def test_a_failed_assessment_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
     assert found == decide.Decision("unknown", None, (decide.FAILED,))
 
 
+def test_the_hub_wide_gates_follow_the_executors_switches() -> None:
+    assert decide.gates(Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))) == ()
+    assert decide.gates(Switches("dev", frozenset({MERGE_EXECUTOR}))) == (engine.CRITERIA,)
+    assert decide.gates(Switches("dev", frozenset({MERGE_CRITERIA_HUB}))) == (decide.UNASSESSED,)
+    assert decide.gates(Switches("prd")) == (decide.UNASSESSED, engine.CRITERIA)
+
+
+def test_without_the_kept_constraints_check_merge_criteria_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(engine, "WORKGROUP_CRITERIA", engine.no_kept_criteria)
+    assert decide.gates(Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))) == (engine.CRITERIA,)
+
+
+@pytest.mark.parametrize("change_class", ["tests", "none"])
+def test_a_closed_gate_never_leaves_merge_or_person(change_class: str) -> None:
+    """The executor refuses every request on `merge_criteria` while `merge_criteria_hub` is off (ADR-1316 D-7), so the
+    decision never reads `merge` or `person` then: the gate is the first blocker, the pull request's own rules
+    follow."""
+    found = row(stored(feature_facts(APP, change_class=change_class)))
+    gated = decide.decision_of(found, APP.name, "develop", NOW, (engine.CRITERIA,))
+    assert gated == decide.Decision("blocked", HEAD, (engine.CRITERIA,))
+    red = row(stored(feature_facts(APP, checks="failure", red_checks=True, review2="defects")))
+    open_rules = decide.decision_of(red, APP.name, "develop", NOW)
+    both = decide.decision_of(red, APP.name, "develop", NOW, (decide.UNASSESSED, engine.CRITERIA))
+    assert both.blockers == (decide.UNASSESSED, engine.CRITERIA, *open_rules.blockers)
+    assert both.verdict == open_rules.verdict
+
+
 def test_a_pass_writes_one_decision_per_open_pull_request_by_its_key_and_ends_the_ended() -> None:
     facts = stored(feature_facts(APP, change_class="tests"))
     pool = FakePool([(REPO_ID, 42), (REPO_ID, 43), (REPO_ID, 44)], {42: row(facts), 43: row(facts, state="closed")}, 2)
-    counted = decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
+    counted = decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY, MERGE_EXECUTOR, MERGE_CRITERIA_HUB))
     assert counted == {"merge": 1, "not_open": 2, "ended": 2}
     written = pool.written()
     assert len(written) == 1
@@ -205,6 +232,9 @@ def test_a_pass_writes_one_decision_per_open_pull_request_by_its_key_and_ends_th
     assert pool.asked[0] == (decide._OPEN, (*decide.FIRST, decide.BATCH))
     assert pool.asked[-1] == (decide._END, (NOW, decide.ENDED_BATCH))
     assert decide._after[0] == decide.FIRST  # a short batch reached the end: the next pass starts a new cycle
+    gated = FakePool([(REPO_ID, 42)], {42: row(facts)})
+    assert decide.sweep(context(gated, E93_AGENT_DB_AUTHORITY, MERGE_EXECUTOR)) == {"blocked": 1}
+    assert gated.written()[0][5:7] == ("blocked", [engine.CRITERIA])
 
 
 def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -217,7 +247,7 @@ def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_one_failing_pull_request_never_stops_the_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(connection: Any, repo_id: UUID, number: int, now: Any) -> str:
+    def broken(connection: Any, repo_id: UUID, number: int, now: Any, hub_gates: Any) -> str:
         raise RuntimeError("lost connection")
 
     monkeypatch.setattr(decide, "decide_one", broken)

@@ -1,9 +1,13 @@
 -- 20261222132748_e93_pull_decision: One stored decision per open pull request of a core repository, kept by the job evaluation.decide (KONZEPT E-93 points 5 and 6, ADR-1869 part 1)
 -- requires: 20261215213012_core_pull_facts
 --
--- `hub.core_pull_decision`: one row per pull request of a listed core repository, the hub's merge assessment of its
--- current head as the merge executor makes it (`agent_hub.mergepolicy.engine.inputs_of` and `assess`), read only from
--- the Agent DB (`hub.core_pull`, `hub.core_repo`, `hub.core_pull_facts`). The job `evaluation.decide`
+-- `hub.core_pull_decision`: one row per pull request of a listed core repository, the assessment of its current head
+-- with the merge executor's rules of the pull request (`agent_hub.mergepolicy.engine.inputs_of` and `assess`) and the
+-- hub-wide gates of the executor's assessor that refuse every request (`agent_hub.evaluation.decide.gates`:
+-- `assessment_unavailable`, `merge_criteria`), read only from the Agent DB (`hub.core_pull`, `hub.core_repo`,
+-- `hub.core_pull_facts`). It does not cover the conditions of one merge request (its origin, the workgroup's own kept
+-- constraints, grant, freeze and pin): a stored `merge` is no promise that a request would be merged (ADR-1869
+-- section 3). The job `evaluation.decide`
 -- (`agent_hub.evaluation`) writes it while the switch `e93_agent_db_authority` is on; off, nothing writes it and
 -- nothing reads it. The row names the head it is for (`head_sha`, the reader's head of the pull request), the head the
 -- kept facts named (`assessed_sha`, null when no fresh facts of the head were kept: missing data blocks, it never
@@ -28,7 +32,7 @@ CREATE TABLE hub.core_pull_decision (
   rule_version     text        NOT NULL CHECK (octet_length(rule_version) BETWEEN 1 AND 128),
   assessed_at      timestamptz NOT NULL,
   facts_built_at   timestamptz,
-  pull_changed_at  timestamptz,
+  source_changed_at  timestamptz,
   PRIMARY KEY (repo_id, number),
   CHECK (verdict <> 'merge' OR (assessed_sha = head_sha AND cardinality(blockers) = 0))
 );
@@ -37,7 +41,7 @@ CREATE INDEX core_pull_decision_live ON hub.core_pull_decision (repo_id, number)
 
 CREATE TRIGGER core_pull_decision_history AFTER UPDATE OR DELETE ON hub.core_pull_decision
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'repo_id,number', '', '', '',
-    'assessed_at,facts_built_at,pull_changed_at');
+    'assessed_at,facts_built_at,source_changed_at');
 
 REVOKE ALL ON hub.core_pull_decision FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.core_pull_decision TO {writer};

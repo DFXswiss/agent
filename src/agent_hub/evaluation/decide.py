@@ -11,7 +11,14 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    `failing`): one statement by the pull request's key reads the reader's row (`hub.core_pull`, `hub.core_repo`) and
    the kept facts of its head (`hub.core_pull_facts`), which are taken only while they are fresh
    (`agent_hub.automerge.hubfacts.fresh`); missing, stale or failed facts are blockers of the decision and never
-   trigger a read (point 4). Nothing here reads GitHub;
+   trigger a read (point 4). Nothing here reads GitHub. The hub-wide gates of the executor's assessor that refuse every
+   request (`gates`: `assessment_unavailable` without `merge_executor`, `merge_criteria` without `merge_criteria_hub`
+   or the hub's kept-constraints check) come first among the blockers and turn `merge` and `person` into `blocked`.
+   What the decision does not cover: the conditions of one merge request - its origin (a person's request, a merge
+   order, the hub's own paths), the workgroup's own kept constraints (ADR-1316 D-7, `engine.HubAssessor.criteria`) and
+   the grant, freeze and pin checks of the executor. So `merge` means "the pull request's own rules pass and no hub-wide
+   gate is closed", never "a request would be merged"; part 4 of ADR-1869 adds these before any consumer treats a
+   stored `merge` as mergeable;
 3. writes the decision by the key into `hub.core_pull_decision` (migration `20261222132748_e93_pull_decision`): the
    head, the head the facts named, the verdict, every failing rule (point 6, not only the first), the policy version
    the executor pins (`engine.VERSION`) and the times it read. A verdict `merge` that does not name exactly the head
@@ -36,7 +43,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.features import E93_AGENT_DB_AUTHORITY
+from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import contract, engine
 from agent_hub.mergepolicy.assess import assess
 from agent_hub.merging.policy import Pinned
@@ -56,6 +63,9 @@ ENDED = "ended"
 VERDICTS = frozenset((*contract.VERDICTS, ENDED))
 CONTRADICTORY = "decision_contradictory"
 FAILED = "assessment_failed"
+UNASSESSED = "assessment_unavailable"
+"""The reason of the fail-closed assessor `agent_hub.merging.policy.Unassessed`, in place while `merge_executor` is
+off (`gates`)."""
 MAX_BLOCKERS = 64
 """The most blockers a decision keeps (the table's CHECK)."""
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -79,11 +89,11 @@ _ROW = (
 columns are those of `engine._ROW` after its origin."""
 _WRITE = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
-    " rule_version, assessed_at, facts_built_at, pull_changed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " rule_version, assessed_at, facts_built_at, source_changed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (repo_id, number) DO UPDATE SET org_id = EXCLUDED.org_id, head_sha = EXCLUDED.head_sha,"
     " assessed_sha = EXCLUDED.assessed_sha, verdict = EXCLUDED.verdict, blockers = EXCLUDED.blockers,"
     " rule_version = EXCLUDED.rule_version, assessed_at = EXCLUDED.assessed_at,"
-    " facts_built_at = EXCLUDED.facts_built_at, pull_changed_at = EXCLUDED.pull_changed_at"
+    " facts_built_at = EXCLUDED.facts_built_at, source_changed_at = EXCLUDED.source_changed_at"
 )
 """Step 3: the decision, by the pull request's key."""
 _END = (
@@ -112,9 +122,24 @@ def _blockers(codes: Sequence[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(str(code) for code in codes))[:MAX_BLOCKERS]
 
 
-def decision_of(row: Sequence[Any], repo: str, base: str, now: datetime) -> Decision:
+def gates(switches: Switches) -> tuple[str, ...]:
+    """The hub-wide gates of the executor's assessor that refuse every request whatever the pull request (step 2), as
+    the hub's start installs it (`agent_hub.mergepolicy.engine.install`): without the switch `merge_executor` the
+    assessor stays `policy.Unassessed` (`assessment_unavailable`); without the owner's switch `merge_criteria_hub` or
+    without the hub's check of the kept constraints (`engine.keeps_criteria`) every request fails on `merge_criteria`
+    (ADR-1316 D-7, `engine.HubAssessor.assess`)."""
+    found: list[str] = []
+    if not switches.enabled(MERGE_EXECUTOR):
+        found.append(UNASSESSED)
+    if not switches.enabled(MERGE_CRITERIA_HUB) or not engine.keeps_criteria():
+        found.append(engine.CRITERIA)
+    return tuple(found)
+
+
+def decision_of(row: Sequence[Any], repo: str, base: str, now: datetime, hub_gates: Sequence[str] = ()) -> Decision:
     """The decision on `row` (the columns of `engine._ROW` after its origin) for the pull request's current head,
-    fail closed: a failed assessment is `unknown` with `assessment_failed`, a contradictory `merge` is `unknown`."""
+    fail closed: a failed assessment is `unknown` with `assessment_failed`, a contradictory `merge` is `unknown`, and
+    the closed `hub_gates` (`gates`) come first among the blockers and turn `merge` and `person` into `blocked`."""
     head_sha = str(row[2])
     request = Pinned("", repo, int(row[14]), base, head_sha, engine.VERSION, 0, origin=ORIGIN, person=False)
     try:
@@ -123,22 +148,26 @@ def decision_of(row: Sequence[Any], repo: str, base: str, now: datetime) -> Deci
     except Exception as error:  # an assessment that fails is no decision: it blocks (point 4)
         # one line, no traceback: the same kept facts fail again in every cycle until the reader builds them anew
         LOG.warning("evaluation.decide assessment repo=%s number=%s failed: %s", repo, row[14], type(error).__name__)
-        return Decision("unknown", None, (FAILED,))
+        return Decision("unknown", None, _blockers((*hub_gates, FAILED)))
     assessed = found.head_sha if isinstance(found.head_sha, str) and _SHA.fullmatch(found.head_sha) else None
-    blockers = _blockers(engine.failing(found))
+    blockers: tuple[str, ...] = tuple(engine.failing(found))
     verdict = found.verdict if found.verdict in contract.VERDICTS else "unknown"
     if verdict == "merge" and (assessed != head_sha or blockers):
-        return Decision("unknown", assessed, _blockers((CONTRADICTORY, *blockers)))
-    return Decision(verdict, assessed, blockers)
+        verdict, blockers = "unknown", (CONTRADICTORY, *blockers)
+    if hub_gates:
+        # the executor refuses every request on these before the pull request's own rules (`engine.HubAssessor`)
+        blockers = (*hub_gates, *blockers)
+        verdict = "blocked" if verdict in ("merge", "person") else verdict
+    return Decision(verdict, assessed, _blockers(blockers))
 
 
-def decide_one(connection: Any, repo_id: UUID, number: int, now: datetime) -> str:
+def decide_one(connection: Any, repo_id: UUID, number: int, now: datetime, hub_gates: Sequence[str] = ()) -> str:
     """Assess one pull request and store its decision (steps 2 and 3); its verdict, or `not_open` for a pull request
     that is gone, closed or whose repository is no longer listed or coordinated (step 4 ends its decision)."""
     row = connection.execute(_ROW, (repo_id, number)).fetchone()
     if row is None or row[18] != "open" or not row[19]:
         return "not_open"
-    decision = decision_of(row, str(row[16]), str(row[17]), now)
+    decision = decision_of(row, str(row[16]), str(row[17]), now, hub_gates)
     connection.execute(
         _WRITE,
         (
@@ -163,6 +192,7 @@ def sweep(context: Any) -> dict[str, int]:
     if not context.config.features.enabled(E93_AGENT_DB_AUTHORITY):
         return {}
     now = context.clock()
+    hub_gates = gates(context.config.features)
     with transaction(context.pool) as connection:
         rows = connection.execute(_OPEN, (*_after[0], BATCH)).fetchall()
     found = [(cast(UUID, row[0]), int(row[1])) for row in rows]
@@ -171,7 +201,7 @@ def sweep(context: Any) -> dict[str, int]:
     for repo_id, number in found:
         try:
             with transaction(context.pool) as connection:
-                outcome = decide_one(connection, repo_id, number, now)
+                outcome = decide_one(connection, repo_id, number, now, hub_gates)
         except Exception:  # one pull request's failure never stops the pass
             LOG.exception("evaluation.decide repo=%s number=%d failed", repo_id, number)
             outcome = "failed"
