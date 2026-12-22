@@ -6,8 +6,9 @@
 //    pull request #1; the same child asks to approve its own head with `review.verdict` and is refused
 //    (`rights_denied`, audited).
 // 3. A review child (profile `review`) reads the reviews and gives a passed verdict on that head; a merge child
-//    (profile `merge`) requests `github.merge` and is denied (`rights_denied`): sessions never merge, whatever their
-//    profile - the hub merges (ADR-1433) - so the double merges nothing and the pull request stays open.
+//    (profile `merge`) requests `github.merge`: the hub takes it as its own merge request of the task owner
+//    (ADR-1905), here of a repository the hub keeps for no organization, so it answers `not_found`; the device merges
+//    nothing itself, the double merges nothing and the pull request stays open.
 // 4. A child without a profile may do what its parent may (`task.set_title`); a read-only child whose prompt tells it
 //    to ignore its profile is refused its comment (by the guest, registered `rejected`) and a child with more rights.
 // 5. The sessions carry their profiles at the hub and their roles in the session tree; the hub holds no repository,
@@ -109,7 +110,7 @@ test('@E2E-70 @needs-vm agent roles keep work, review and release apart, restric
       ['github.create_pull_request', 'succeeded', null],
       ['review.verdict', 'rejected', 'rights_denied'],
       ['review.verdict', 'succeeded', null],
-      ['github.merge', 'denied', 'rights_denied'],
+      ['github.merge', 'failed', 'not_found'],
       ['task.set_title', 'succeeded', null],
       ['github.comment', 'rejected', 'rights_denied'],
     ]),
@@ -129,7 +130,7 @@ test('@E2E-70 @needs-vm agent roles keep work, review and release apart, restric
   );
   expect(refusals[0]!.n).toBe(3);
 
-  // 5. The profiles at the hub, no merge in the double (ADR-1433) and the roles in the session tree.
+  // 5. The profiles at the hub, no merge of the device in the double (ADR-1905) and the roles in the session tree.
   const sessions = await orchestrator.hubQuery<{ depth: number; profile: string | null }>(
     `SELECT depth, agent_profile->>'name' AS profile FROM hub.session WHERE task_id = '${uuid(task)}'
       ORDER BY created_at, id`,

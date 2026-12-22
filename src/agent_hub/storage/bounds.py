@@ -570,6 +570,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per merge a person or the hub asked for, at most one live per pull request (ADR-1660)",
         ),
+        "merge_operation": (
+            "record",
+            "the pinned answer of a session's github.merge, one per accepted operation, kept by decision (E-66,"
+            " ADR-1905), append-only",
+        ),
         "merge_freeze": ("latest", "one per organization: its merge freeze (ADR-1660)"),
         "access_pending": (
             "latest",
@@ -705,6 +710,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "GitHub's deliveries per UTC day: received by event, refused by reason, stored ones whose hand-off failed"
             " by event (handoff_failed)",
         ),
+        "github_delivery_raw": (
+            "record",
+            "every GitHub delivery the hub accepted, of every event, with its headers and body byte for byte (ADR-1937"
+            " section 4.4, E-66): never deleted, so it grows with GitHub's deliveries and their sizes (ADR-1937"
+            " section 4.8)",
+        ),
+        "github_delivery_relay": ("latest", "one row: how far the relay handed the stored deliveries on (ADR-1937)"),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),

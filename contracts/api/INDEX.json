@@ -4598,6 +4598,25 @@
     },
     {
       "method": "PUT",
+      "path": "/v1/github-identities/{id}/head-read-installation",
+      "name": "github-head-read-installation-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/github-head-read-installation-put.request.json",
+      "response": "api/github-head-read-installation-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1778"
+    },
+    {
+      "method": "PUT",
       "path": "/v1/github-defaults/{scope}/{scope_id}",
       "name": "github-default-put",
       "section": "4.8",
@@ -6824,6 +6843,27 @@
       "read_resource": "device.core_repos",
       "streaming": false,
       "owner": "ADR-1137"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/core-pulls/{owner}/{name}/{number}",
+      "name": "device-core-pull",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/device-core-pull.request.json",
+      "response": "api/device-core-pull.response.json",
+      "read_resource": "device.core_pull",
+      "streaming": false,
+      "owner": "ADR-1417"
     },
     {
       "method": "GET",

@@ -2,7 +2,8 @@
 
 A base names `review2_model` and, beside it, a preferred model with its agent program (`review2_model_preferred`).
 The hub alone decides which one Review 2 must name now (`policy.decide`): the preferred model while the release's
-acceptance artifact names its program accepted, else `review2_model`. The device state carries the decision
+acceptance artifact names its program accepted and every device the hub gives work takes the decision (ADR-1932
+section 2), else `review2_model`. The device state carries the decision
 (`review2_models`) and the device's gates take it (`review2_decision`), deciding nothing of their own; before the first
 device state they refuse. The acceptance is injected here; the generated artifact itself is tested in
 `tests/platform/hub/agents/test_acceptance_record.py`, the real path through the hub in
@@ -16,16 +17,18 @@ import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import acceptance, programs
+from agent_hub.agents import acceptance, programs, review_child
 from agent_hub.automerge.rules import policy as hub
 from agent_hub.automerge.rules import review as hub_review
 from agent_hub.coordinator import texts
 from agent_hub.coordinator.machine import Order
+from agent_hub.device import runner_version
+from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.sessions import review2 as state_review2
 from agent_runner.github import (
     a38_models,
@@ -52,8 +55,11 @@ def _no_state() -> Iterator[None]:
     review2_decision.forget()
 
 
-def accepting(monkeypatch: pytest.MonkeyPatch, accepted: bool) -> None:
+def accepting(monkeypatch: pytest.MonkeyPatch, accepted: bool, *, gates: bool = True) -> None:
+    """The release's acceptance of the second program, and whether every device takes the hub's decision
+    (`hub.gates_take_decision`, ADR-1932 section 2)."""
     monkeypatch.setattr(acceptance, "accepted", lambda program: accepted and program == CODEX)
+    monkeypatch.setattr(hub, "gates_take_decision", lambda: gates)
 
 
 def device_base(data: Any = None) -> approval_policy.BaseRule:
@@ -113,6 +119,63 @@ def test_a_base_without_a_preferred_model_never_asks_for_the_acceptance(monkeypa
 def test_a_policy_that_does_not_load_names_no_decision(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hub, "SHIPPED", {"schema": "broken"})
     assert state_review2.models() == {}
+
+
+class _Unread:
+    """A connection the decision must not read: no statement runs for a model that is not in effect."""
+
+    def execute(self, *_args: Any) -> Any:
+        raise AssertionError("no statement for a preferred model that is not in effect")
+
+
+def test_an_accepted_program_keeps_the_base_model_while_runners_of_the_minimum_get_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-1932 section 2: while the hub gives work to runners whose GitHub gates take the base's `review2_model`
+    themselves (its minimum runner version below `REVIEW2_MODELS_RUNNER`), an accepted program changes nothing. The
+    hub names the base's model everywhere - its own gates, the device state, the coordinator's job and the answer of
+    `github.get_pull_request` - and admits no reviewer of the second program. Before this fix the accepted program
+    alone made the hub name the preferred model, which no review subagent could be started with
+    (DFXswiss/agent#1964)."""
+    monkeypatch.setattr(runner_version, "MINIMUM", hub.REVIEW2_MODELS_RUNNER - 1)
+    monkeypatch.setattr(acceptance, "accepted", lambda program: program == CODEX)
+    assert not hub.gates_take_decision()
+    assert not hub.in_effect(CODEX)
+    assert hub.decide(hub_base()) == (FABLE, hub.GATES)
+    assert hub.decide(hub_base(), lambda program: program == CODEX) == (FABLE, hub.GATES)  # an acceptance handed in
+    assert hub.load().review2_model(REPO, "develop") == FABLE
+    assert hub.load().decisions() == {"develop": FABLE}
+    assert state_review2.models() == {"develop": FABLE}
+    switches = Switches("dev", frozenset({MULTI_AGENT}))
+    reviewer = review_child.decide(
+        cast(Any, _Unread()),
+        task_id=UUID(int=1),
+        owner=UUID(int=2),
+        held=None,
+        profile=review_child.PROFILE,
+        model=ASTRA,
+        features=switches,
+    )
+    assert reviewer is None  # the ordinary path, which refuses a model outside the task's pin
+    # a program that is not accepted is pending for that reason first
+    monkeypatch.setattr(acceptance, "accepted", lambda _program: False)
+    assert hub.decide(hub_base()) == (FABLE, hub.ACCEPTANCE)
+    # once every device the hub gives work takes the decision, the accepted program's model applies
+    monkeypatch.setattr(acceptance, "accepted", lambda program: program == CODEX)
+    monkeypatch.setattr(runner_version, "MINIMUM", hub.REVIEW2_MODELS_RUNNER)
+    assert hub.gates_take_decision()
+    assert hub.in_effect(CODEX)
+    assert hub.decide(hub_base()) == (ASTRA, None)
+    assert hub.decide(hub_base(), lambda program: program == CODEX) == (ASTRA, None)
+    assert hub.decide(hub_base(), lambda _program: False) == (FABLE, hub.ACCEPTANCE)
+    assert state_review2.models() == {"develop": ASTRA}
+
+
+def test_the_review2_runner_is_the_version_that_takes_the_decision() -> None:
+    """`REVIEW2_MODELS_RUNNER` is the runner version recorded for `review2_models` (ADR-1882 in `RAISES`)."""
+    found = runner_version.RAISES[hub.REVIEW2_MODELS_RUNNER]
+    assert (found.adr, found.kind) == ("ADR-1882", runner_version.RULE)
+    assert "review2_models" in found.reason
 
 
 # the device takes the decision
@@ -481,8 +544,10 @@ def test_the_ready_rule_refuses_visibly_while_the_decision_is_unknown(
         assert refused.value.code == "rights_denied"
         assert str(refused.value).startswith("ready_rule=review_unreadable: ")
         assert str(refused.value).endswith(f"({review2_decision.MISSING})")
-        # the rule read the trusted file of the default branch before it judged the reviews
-        assert f"/repos/{RULE_REPO}/contents/{automerge.CONFIG_PATH}" in github.calls
+        # ADR-1905: the rule reads a person's draft hold (the issue timeline) first and no longer the trusted guard file
+        # (`guard_owns_ready` is withdrawn), then the approval policy before it judges the reviews
+        assert github.calls[0] == f"/repos/{RULE_REPO}/issues/7/timeline"
+        assert f"/repos/{RULE_REPO}/contents/{automerge.CONFIG_PATH}" not in github.calls
     # with the hub's decision the requirement the rule judges by is that model, never `review_unreadable`
     for named in (FABLE, ASTRA):
         review2_decision.take({"review2_models": {"develop": named}})

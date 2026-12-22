@@ -4759,6 +4759,7 @@
                 "runner_restarted",
                 "archive_missing",
                 "checks_unavailable",
+                "lifetime",
                 "other"
               ]
             },

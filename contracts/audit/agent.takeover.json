@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/agent.takeover.json",
+  "title": "audit detail agent.takeover",
+  "description": "detail of audit rows with action agent.takeover: the hub parked the active orchestrator of a hosted orchestrator's main session that ended by itself (step parked), a new main session of the same task and owner took it over on the device that keeps its state (step taken, with the ended session in from_session), or the hub revoked a parked one that is never taken over (step dropped, with the session that caused it in session; ADR-940 section 7, the owner's decision of 2026-12-22; agent_hub.agents.orchestrator step 7). Metadata only (02-data-model.md section 2.9).",
+  "type": "object",
+  "properties": {
+    "agent": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "step": {
+      "type": "string",
+      "enum": [
+        "parked",
+        "taken",
+        "dropped"
+      ]
+    },
+    "from_session": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "session": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "agent",
+    "step"
+  ],
+  "additionalProperties": false
+}

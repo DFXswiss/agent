@@ -138,6 +138,16 @@ def test_a_failing_rule_refuses_with_its_code() -> None:
     assert found.head_sha == HEAD
 
 
+@pytest.mark.parametrize("origin", ["auto_merge", "merge_order", "api"])
+def test_a_head_agent_ci_s_merge_gate_holds_is_refused(origin: str) -> None:
+    """Review 2 of #1938 at ab9f92d: since WP-29a no device's check runs agent CI's merge gate right before a merge;
+    the build folds a head the gate holds in a gated repository to `checks` `failure` (`hubfacts.MERGE_GATE`,
+    `tests/platform/hub/automerge/test_hubfacts_build.py`), and the executor refuses such a head on every path."""
+    facts = feature_facts(APP, change_class="tests", checks="failure")
+    found = assessor(row(stored(facts), origin=origin)).assess(request())
+    assert (found.passes, found.method, found.reasons) == (False, None, ("checks",))
+
+
 def test_a_refused_head_names_every_blocker_in_the_order_of_the_stage() -> None:
     """ADR-1822: the reason stays the first failing rule; `blockers` names every rule that fails, so a person who asked
     for the merge sees each one at once. A pass has none."""

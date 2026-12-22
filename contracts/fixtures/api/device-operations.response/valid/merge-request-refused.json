@@ -1,0 +1,7 @@
+{
+  "state": "accepted",
+  "merge_request": {
+    "error": "rights_denied",
+    "reason": "opt_out"
+  }
+}

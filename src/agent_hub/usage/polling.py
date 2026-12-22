@@ -20,10 +20,12 @@ online itself polls for nobody. `poll_owners(connection, device, now, window)` g
 **Among central executors only** (rule E-62, ADR-538 section 2 and section 7 step P2; ADR-090 section 4): `central`
 names the central executors that take the measurement (`agent_hub.central.store.measuring`: named in a valid central
 certificate, their runner announced `central.measurement`). For an owner one of them is eligible for - online or not -
-a platform device that is none of them is no candidate any more, so the election runs among the central executors
-(and, as before, the owner's devices of an organization, the recorded exception of ADR-538 section 6 until D-538-1):
-while no central executor of the owner is online, no runner device of the platform takes the duty back, because a
-renewal by two parties loses the provider's refresh token (ADR-092 section 2). An owner no central executor is eligible
+no other device is a candidate any more, so the election runs among the central executors only: no runner device of
+the platform and no device of an organization (the owner's order of 2026-12-21, "ich will jetzt die richtige lösung wo
+die abos auf dem hub gemanaged werden, nichts anderes"; before, the owner's devices of an organization stayed
+candidates under the exception of ADR-538 section 6, and one that did not measure took the duty from the executor).
+While no central executor of the owner is online, no other device takes the duty back, because a renewal by two
+parties loses the provider's refresh token (ADR-092 section 2). An owner no central executor is eligible
 for (its executor has not joined the owner's organization yet) keeps the election of before, and so does every owner
 while `central` is empty: without a central executor nothing changes.
 
@@ -122,12 +124,12 @@ to and a subscription credential -, so the election runs for these owners alone 
 every device, and not at all without one (ADR-1191: the election over every owner and device, a join of nine tables,
 took up to 22 ms of `GET /v1/device/state` on one core); the answer is the same."""
 OWNERS = "x.owner_id = ANY(%(owners)s::uuid[])"
-# Per owner: with an eligible central executor only the online central executors and devices of an organization are
-# candidates, without one every online eligible device; the candidate with the smallest ID polls.
+# Per owner: with an eligible central executor only the online central executors are candidates, without one every
+# online eligible device; the candidate with the smallest ID polls.
 _POLL = (
     "SELECT e.owner_id FROM ({eligible}) e GROUP BY e.owner_id"
     " HAVING CASE WHEN bool_or(e.central)"
-    " THEN min(e.device_id::text) FILTER (WHERE e.online AND (e.central OR NOT e.platform))"
+    " THEN min(e.device_id::text) FILTER (WHERE e.online AND e.central)"
     " ELSE min(e.device_id::text) FILTER (WHERE e.online) END = %(device)s ORDER BY e.owner_id"
 )
 _POLL_OWNERS = _POLL.format(eligible=_ELIGIBLE_OWNERS.format(owner=OWNERS))
