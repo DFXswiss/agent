@@ -356,6 +356,19 @@ describe('one signature with an approval passkey', () => {
       await failure(async () => sign(later, made.auth.credentials, await made.view(), made.first, RP, ORIGIN)),
     ).toBe('forbidden');
     expect(made.auth.state.gestures).toBe(0);
+    // and a request that expires while the ceremony runs is not signed either
+    let clock = NOW;
+    const during = { now: () => clock };
+    const get = made.auth.credentials.get;
+    const slow = {
+      ...made.auth.credentials,
+      get: async (options: Parameters<typeof get>[0]) => {
+        clock = Date.UTC(2026, 11, 21);
+        return get(options);
+      },
+    };
+    expect(await failure(async () => sign(during, slow, await made.view(), made.first, RP, ORIGIN))).toBe('forbidden');
+    expect(made.auth.state.gestures).toBe(1);
     made.auth.state.wrongId = true;
     expect(
       await failure(async () => sign(made.context, made.auth.credentials, await made.view(), made.first, RP, ORIGIN)),

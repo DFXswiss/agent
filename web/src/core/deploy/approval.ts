@@ -352,6 +352,12 @@ export async function sign(
     return refused('forbidden');
   }
   const assertion = await getAssertion(credentials, await approvalOptions(request.text, key, rpId));
+  // the ceremony may take minutes: the time is checked once more after it
+  try {
+    checkTime(request, context.now());
+  } catch {
+    return refused('forbidden');
+  }
   if (!equalBytes(bytesOf(assertion.rawId), b64uDecode(key.credentialId))) refused('credential_invalid', 400);
   // `wrapAssertion` refuses what OpenSSH or the gate would refuse and verifies the P-256 signature (WebCrypto)
   const signature = await wrapAssertion(

@@ -169,8 +169,11 @@ function Approval({ targetId, requestId }: { readonly targetId: string; readonly
       // the page may be old: the mailbox is read again and signing goes on only while it is still offered
       const view = await recount(ready);
       if (!offered(view) || view.fingerprints.includes(key.fingerprint)) return;
-      const fresh = { ...ready, view };
-      await deliver(fresh, await sign(app.tasks, credentials, view, key, ready.rpId, origin));
+      const signature = await sign(app.tasks, credentials, view, key, ready.rpId, origin);
+      // the ceremony may take minutes: read again and store only while signing is still offered and the key unsigned
+      const after = await recount(ready);
+      if (!offered(after) || after.fingerprints.includes(key.fingerprint)) return;
+      await deliver({ ...ready, view: after }, signature);
     } catch (caught) {
       const cancelled = caught instanceof CeremonyCancelled;
       setNotice(cancelled ? { kind: 'cancelled' } : { kind: 'error', code: requestErrorCode(caught) });

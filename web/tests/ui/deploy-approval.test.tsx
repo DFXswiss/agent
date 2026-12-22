@@ -246,6 +246,24 @@ describe('the approval page', () => {
     expect(made.hub.signatures).toHaveLength(0);
   });
 
+  it('stores nothing when the device proposed a newer request while the passkey step ran', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    made.page(id);
+    await ready();
+    const get = made.auth.credentials.get;
+    made.auth.credentials.get = async (options) => {
+      const answer = await get(options);
+      await made.propose(approvalText({ commit: 'e'.repeat(40) }));
+      return answer;
+    };
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(refusals()).toEqual(['superseded']));
+    expect(made.auth.state.gestures).toBe(1);
+    expect(made.hub.signatures).toHaveLength(0);
+    expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
+  });
+
   it('sets up approval passkeys inline with fewer than two, and reads the page again for a new one', async () => {
     const none = await setup({ keys: 0 });
     none.page(await none.propose());
@@ -305,6 +323,20 @@ describe('the approval page', () => {
     await waitFor(() => expect(count()).toHaveAttribute('data-count', '1'));
     expect(notice()).toHaveAttribute('data-kind', 'signed');
     expect(screen.queryByTestId('deploy.resend')).toBeNull();
+  });
+
+  it('keeps a signature whose send is unclear while the readable mailbox does not hold it', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    made.t.client.on(made.signatures, () => {
+      throw new Error('network');
+    });
+    made.page(id);
+    await ready();
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeVisible());
+    expect(notice()).toHaveAttribute('data-kind', 'unclear');
+    expect(count()).toHaveAttribute('data-count', '0');
   });
 
   it('keeps a signature whose send is unclear and sends the same bytes again', async () => {
