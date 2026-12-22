@@ -1520,8 +1520,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   The workgroup pool refill
   uses only room nobody holds (`Capacity.slots_free_now`).
   Run and browser VMs are not yielding.
-  A work VM never runs
-  on another device than its session (ADR-059 decision 11): a request that does not fit waits; the hub places new
+  Today a work VM never runs
+  on another device than its session (ADR-059 decision 11): an open deviation, never a rule, since the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22, ended by ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md); a request that does not fit waits; the hub places new
   sessions on the eligible device with the lowest reported load score (ADR-819 §4) - the reported capacity only says
   whether a device has room for the session at all.
 

@@ -12,6 +12,8 @@ Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the
 Amended by [ADR-1594](1594-agent-tests-run-in-test-vms.md) (2026-12-18, [KONZEPT E-90](../KONZEPT.md#e-90)): the work VM allows everything except an agent's tests of a private repository, which run in a test VM of `test.run`; a `workvm_exec` of a test program the hub names is refused.
 Corrected by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): the slot accounts, their group, their homes on the volume `AgentWorkVM`, the `limactl` wrapper, the sudo rule and the root watcher of the packet filter on macOS are today's state that ADR-2020 removes, never the target.
 The boundary of the VMs without slot accounts is its open decision O-2020-2.
+Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 ("es muss vollständig egal sein auf welchem gerät die vm läuft", ADR-2020 D-2020-14): decision 11 ("work VMs are local to the device of the requesting session") and addendum 4 point 9 ("A work VM still runs on the device of its session") are today's state, an open deviation, never a rule.
+Packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end it; the workspace crosses devices as ADR-2020 D-2020-13 says.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§9](../KONZEPT.md#k-9), [§10](../KONZEPT.md#k-10), [§11](../KONZEPT.md#k-11), [Idee 27](../KONZEPT.md#k-idee-27), [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [Idee 46](../KONZEPT.md#k-idee-46)
 - Deviates from DESIGN.md: no

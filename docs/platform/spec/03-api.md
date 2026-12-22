@@ -4635,7 +4635,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: as §4.3 for the device as recipient / wrapper (W2)
 - Endpoint: `POST /v1/device/operations`
   - Right: device:session
-  - Request → Response: §8.3 → decision; a `test.run` runs on the session's device, a registration with `workspace_copy` is refused `400 request_invalid` and no decision names `handed_to` (ADR-631 addendum of 2026-12-12)
+  - Request → Response: §8.3 → decision; a `test.run` runs on the session's device today (an open deviation of E-78, ended by ML-19, never a rule), a registration with `workspace_copy` is refused `400 request_invalid` and no decision names `handed_to` (ADR-631 addendum of 2026-12-12)
 - Endpoint: `POST /v1/device/orchestrator-pairings`, `GET /v1/device/sessions/{session}/orchestrator`
   - Right: device:session
   - Request → Response: the keys an orchestrator session drew, with the device's signature `device_sig`, and the session's orchestrator work with the task owner's signed handover (KOR-57, ADR-082 §6; `11-agent-access.md` §4 and §11); `GET /v1/device/state` adds `orchestrators:[{session_id,step:"keys"|"handover",pairing_id}]`
@@ -5830,7 +5830,7 @@ cut (§4.6.5) never counts it.
 `subagent.request` accepted with `child_elsewhere: true`: the hub placed the child on
 another device with room (§4.6.2; `05-runner.md` §13), the requesting runner keeps a record of it instead of starting
 it (implementation step 4).
-A `test.run` runs on the session's device:
+Today a `test.run` runs on the session's device, an open deviation of E-78 and never a rule (the owner's sharpening of 2026-12-22, ended by ML-19 of `runner-host-inventory.md`):
 the hub hands no run to another device and takes no copy of its workspace (`13-work-vm.md` §12.2a, ADR-631 addendum of 2026-12-12).
 
 ## 9. Operation types (formal rules)

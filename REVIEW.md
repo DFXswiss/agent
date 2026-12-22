@@ -301,6 +301,7 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   ordered.
 - A change ties a kind of work (a session, work VM, test, CI check, image build) to one device or to the device where
   it began (an operator may place a single piece of work by hand; the hub still moves it when the device fails), or gives a device a role, task or right another one does not have.
+- A change introduces or keeps a start that is possible only on the device its session already runs on, for a session, work, test, CI or browser VM or a child session, or states such a binding as a rule (the owner's sharpening of 2026-12-22: it must not matter at all on which device a VM runs).
 - A change adds or extends something the rows on E-62, E-76 and E-78 in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen)
   list as a deviation, also the rows on E-50 they name, or tells a person to set it up on a device.
   A fix that only
@@ -347,7 +348,7 @@ Each of these is a blocking defect, whoever ordered the change:
 - A change adds to today's runner on macOS a new lookup of a user or a group, a new process started as another account, or a new periodic process.
 - A change records an exception to E-96 or weakens its text; only the owner changes the rule.
 
-Not a defect: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-19 themselves.
+Not a defect: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-20 themselves.
 
 ## A device decides nothing (E-76)
 

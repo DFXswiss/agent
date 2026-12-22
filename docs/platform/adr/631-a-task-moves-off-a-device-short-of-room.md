@@ -8,6 +8,8 @@ and the workspace copy of a handed-over test run and the head archive of a hande
 Which device runs the child, the run or the check stays as decided here.
 Until then this decision holds as written.
 The open point of the addendum of 2026-12-12 is decided by rule [E-92](../KONZEPT.md#e-92) (2026-12-19, [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)): the binding of a test run to its session's device is not accepted, a test run moves to a device with room without a copy at the hub, and moving a task is no way to place one of its VMs; the withdrawal of section 8 stays.
+Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-2020 D-2020-14): where this text puts a work VM, a test run or a CI check on the device of its session or controller, it describes today's state, an open deviation, never a rule.
+That holds for "A work VM runs on the device of the session that uses it" and the addendum of 2026-12-12; packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end it.
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) decision 6 (2026-12-15, the owner's rule that a bug fix never sits behind a switch): the hub switch `AGENT_HUB_CAPACITY_MOVE` is removed, and everything this decision puts behind it is always on.
 
 - [KONZEPT](../KONZEPT.md): [Idee 38](../KONZEPT.md#k-idee-38), [§7 Punkt 6](../KONZEPT.md#k-7-b6), [E-02](../KONZEPT.md#e-02), [E-35](../KONZEPT.md#e-35), [E-50](../KONZEPT.md#e-50)

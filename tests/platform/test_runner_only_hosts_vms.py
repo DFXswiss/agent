@@ -38,6 +38,8 @@ RULE_TEXTS = {
         "**Schlüssel nur zentral.**",
         "**Keine Arbeit hängt an einem Gerät.**",
         "**Keine Ausnahme.** Nur der Auftraggeber kann diese Regel ändern.",
+        "**Geschärft am 2026-12-22 (Auftraggeber, Punkt 6):**",
+        "es muss vollständig egal sein auf welchem gerät die vm läuft",
         "### E-79 \N{EN DASH} Der Kunde bestellt CPU-Kerne und RAM",
         "Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt.",
         "**Geändert durch [E-84](#e-84)** (2026-12-14): Kerne und RAM sind nicht mehr unabhängig frei wählbar.",
@@ -59,6 +61,7 @@ RULE_TEXTS = {
     "CONTRIBUTING.md": (
         "**Runner devices are plain, interchangeable VM hosts - no exception**",
         "Never tie work to a device",
+        "it must not matter at all on which device a VM runs",
         "writes everything to its own local database",
         "only the owner changes the rule",
         "**A customer orders a VM in packages of 1, 2, 4, 8 or 12 CPU cores, nothing else**",
@@ -70,6 +73,7 @@ RULE_TEXTS = {
         "Each of these is a blocking defect",
         "Only the owner changes these rules.",
         "on one or on all of them",
+        "possible only on the device its session already runs on",
         "offers a VM size other than the sizes of the class table",
         "## Only a minimal VM launcher on macOS (E-96)",
     ),
@@ -108,7 +112,7 @@ DEVIATIONS = frozenset(
         "E-78 Runner-Geräte sind austauschbare VM-Hoster",
         "E-78, E-88 Koordination auf den Runner-Geräten",
         # The owner's rule E-96 of 2026-12-22 (ADR-2020): what runs on the macOS of a runner device today, on the base
-        # commit 5c5a013 already; removed by the work packages ML-01 to ML-19 of runner-host-inventory.md.
+        # commit 5c5a013 already; removed by the work packages ML-01 to ML-20 of runner-host-inventory.md.
         "E-78, E-96 Software auf dem macOS der Runner-Geräte",
         "E-79, E-84 Mindesthardware und Preis",
     }

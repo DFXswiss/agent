@@ -10,7 +10,7 @@ Builds on [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only
 - Summary: On the macOS of a runner device runs at most one very small program, the launcher, whose only job is to start, stop and delete Lima VMs for the hub and to report their states, the capacity and its health.
   All other agent logic runs on the hub wherever possible and inside a Lima VM where it must be on the device, never on macOS.
   The launcher is built so that the worst case of any failure is one blocked VM: no directory lookup, bounded process creation, bounded memory, files and threads, a time limit on every call, no local database, no per-slot accounts and a watchdog that needs no login.
-  The inventory of what runs on macOS today and the work packages ML-01 to ML-19 are in [runner-host-inventory.md](../runner-host-inventory.md).
+  The inventory of what runs on macOS today and the work packages ML-01 to ML-20 are in [runner-host-inventory.md](../runner-host-inventory.md).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -31,6 +31,18 @@ Meaning:
 1. On the macOS of a runner device runs at most one very small program whose only job is to start, stop and delete Lima VMs for the platform; nothing else of the platform runs on macOS.
 2. All agent logic belongs on the hub wherever possible, inside a Lima VM where it must be on the device, never on macOS.
 3. The worst case of any failure is one blocked VM; a blockage at the level of macOS must be impossible by construction.
+
+### Second owner decision of 2026-12-22: every VM is interchangeable
+
+The owner's words, binding; they sharpen rule [E-78](../KONZEPT.md#e-78) point 6 and are recorded there as a dated sharpening:
+
+- „die anforderung ist klar! alle VM müssen austauschbar sein, es muss vollständig egal sein auf welchem gerät die vm läuft, sowas wie "ich starte nur auf meinem bestehenden gerät" darf es nicht geben“
+
+Meaning:
+
+1. Every VM is interchangeable: session VMs, work VMs, test, CI and browser VMs and child sessions alike.
+2. It must not matter at all on which device a VM runs; no start may be bound to the device its session already runs on.
+3. Every text that states such a binding as a rule describes today's state, an open deviation of E-78, and names the package that ends it (decision D-2020-14).
 
 ## Context
 
@@ -165,7 +177,7 @@ Whether `limactl` itself looks up its user is measured in ML-04 on the pinned Li
 - Decisions go to the hub by the packages WP-00 to WP-34 of ADR-820 ([runner-logic-inventory.md](../runner-logic-inventory.md)).
 - Credential functions go to the central executor by the packages P1 to P7 of ADR-538.
 - What is left of the runner after these packages is execution: the session of a task, which runs in its own VM with its guest agent speaking to the hub, and the VM life cycle, which the launcher carries out.
-- The placement of a work VM, a test run, a browser VM and a child session on any device with room (E-78 point 6, the gaps V1 to V5 of ADR-1774) is the packages ML-17 to ML-19, with the workspace of D-2020-13; the four defects of the hub's work start admission found on 2026-12-22 are ML-14 to ML-16.
+- The placement of a work VM, a test run, a browser VM, a CI check and a child session on any device with room (E-78 point 6 as sharpened on 2026-12-22, the gaps V1 to V6 of ADR-1774) is the packages ML-17 to ML-20, first after ML-01 (D-2020-14), with the workspace of D-2020-13; the four defects of the hub's work start admission found on 2026-12-22 are ML-14 to ML-16.
   The inventory's section "Placement of work on any device" holds the production figures of that day.
 
 ### 8. Decisions taken in the sense of the owner's decision
@@ -213,15 +225,23 @@ The owner may reverse each of them.
   `RLIMIT_NOFILE` holds per process and is inherited, so it is sized for one Lima host agent as well as for the launcher, because Lima's Go programs raise their soft limit to the inherited hard one.
   `tests/platform/launcher/test_plist.py` checks that the plist sets `AbandonProcessGroup` and names no limit key, and `launcher/internal/limits/rlimit_test.go` checks the three limits and their figures.
   Reason: a restart of the launcher must not end running VMs, a limit sized for the launcher alone would refuse the start of a VM the device has room for, and a limit through launchd would bound macOS instead of the launcher.
-- **D-2020-13 A session's workspace reaches a VM on another device by git and from guest to guest, never through the launcher and never stored at the hub.**
-  A work VM or a test run may run on another device than its session (E-78 point 6, ADR-1774 gaps V1 and V2, package ML-18 of the inventory), so the workspace of a session must not be local to the session's device.
-  The committed base comes from git: the receiving VM fetches each repository of the workspace at its commit through the platform's own checkout path, as `github.checkout` does today, never from the session's device ([E-67](../KONZEPT.md#e-67): git holds the code).
-  The rest - uncommitted changes and files outside the repositories - goes as one archive from the guest of the session's VM to the guest of the receiving VM, encrypted end to end to the receiving VM's own key (D-2020-9), through a relay of the hub that only brokers it.
-  The relay keeps nothing: no disk, no database row of the content, a bounded buffer in memory of ciphertext only, as section 4 of ADR-1774 allows ("A transfer between devices may pass through the hub only without being stored there").
-  The hub issues a single-use transfer ticket that names both VMs and records the size, the hash of the base commits and of the archive and the state; these are Agent API calls within 100 ms ([E-87](../KONZEPT.md#e-87)), while the byte stream runs outside the request path and runs no database statement per chunk.
-  The receiving guest checks both hashes before a command runs; a reassignment repeats the transfer, never a command (ADR-1774 section 1 point 6, exactly once), and files a VM gives back (`workvm_sync` from the VM) take the same way in the other direction.
-  The launcher carries none of it (D-2020-7, L8), and no VM opens a listener: both guests connect outward to the hub.
-  Reason: this keeps every rule at once - no code at the hub (E-67, ADR-631 addendum of 2026-12-12), the decision of [E-92](../KONZEPT.md#e-92) that the transfer comes without a copy at the hub, the 100 ms bound and nothing new on macOS (E-96) - so it needs no further decision of the owner.
+- **D-2020-13 A session's workspace and calls reach a VM on another device through a relay of the hub that stores nothing.**
+  A work VM, a test run or a CI check may run on another device than its session (E-78 point 6 as sharpened on 2026-12-22, ADR-1774 gaps V1, V2 and V6, packages ML-18 to ML-20), so the workspace must not be local to the session's device.
+  The bytes that today's mirror sends to the VM (only the files changed against the VM's manifest) and every call into the VM go between the two ends through a relay of the hub; a repository at a known commit may come from git instead, as a saving, never as a condition ([E-67](../KONZEPT.md#e-67): git holds the code).
+  The ends are first the two runners (ML-18: the session's runner exports and plans the mirror as today, the target's runner runs the calls in the VM), and later the two guests (ML-06), over the same relay.
+  The frames are encrypted end to end with a key pair the receiving end creates for this one relay and forgets with it; the hub sees ciphertext only and holds no key, as section 4 of ADR-1774 allows ("A transfer between devices may pass through the hub only without being stored there").
+  The relay keeps nothing: no disk, no database row of the content, a bounded buffer in memory per relay; it carries the frames over the device WebSocket each end already holds (`GET /v1/device/ws`), each frame bounded and handled within 100 ms, so it adds no route of the kinds of ADR-1191 section 5.
+  The hub records only the relay's ends, sizes, hashes and state, each statement within 100 ms ([E-87](../KONZEPT.md#e-87)), readable through the Agent API.
+  The receiving end checks the hash of what it applied before a command runs; a reassignment repeats the transfer, never a command (ADR-1774 section 1 point 6, exactly once), and files the VM gives back take the same way in the other direction.
+  The launcher carries none of it (D-2020-7, L8), and no VM and no device opens a listener: every end connects outward to the hub.
+  Reason: this keeps every rule at once - no code at the hub (E-67, ADR-631 addendum of 2026-12-12), the decision of [E-92](../KONZEPT.md#e-92) that the transfer comes without a copy at the hub, the 100 ms bound and no new channel kind (E-87, ADR-1191), and no new process, account, sudo rule or lookup on macOS (E-96) - so it needs no further decision of the owner.
+  A tunnel route of its own like the terminal's (`agent_hub.vnc.relay`) would be a new live channel and needs the owner's decision before it is built (ADR-1191 section 5); this design does not use one.
+- **D-2020-14 The placement comes first, in today's runner.**
+  After the owner's second decision of 2026-12-22, the placement packages ML-18, ML-19, ML-20 and ML-17 come right after ML-01, before the launcher packages.
+  ML-18 to ML-20 therefore change today's runner: its calls into a VM go through the relay when the VM runs on another device, and it runs the calls of another device's session in a VM of its own.
+  This counts as a fix of the open deviation of E-78 that the owner ordered first, which E-96 allows until the launcher's package (section 1 point 4): it adds no process, account, sudo rule, file, database or directory lookup on macOS, only frames over the WebSocket the runner already holds, and the relay's ends move unchanged into the guests with ML-06.
+  Every text that binds a start to the device its session runs on is today's state, an open deviation, never a rule (section 10); no package introduces or keeps such a start.
+  Reason: the owner's words „sowas wie "ich starte nur auf meinem bestehenden gerät" darf es nicht geben“ and the production figures of 2026-12-22 in the inventory.
 
 ### 9. Open decisions for the owner
 
@@ -244,13 +264,16 @@ The owner may reverse each of them.
 
 ### 10. What this decision corrects
 
-- KONZEPT: the rule [E-96](../KONZEPT.md#e-96), a line in E-62, E-76, E-78 and E-88 that names it, the row on E-78 and E-96 in part D, and in the row on E-78 of part D the packages ML-17 to ML-19 for the placement on another device.
+- KONZEPT: the rule [E-96](../KONZEPT.md#e-96), a line in E-62, E-76, E-78 and E-88 that names it, the row on E-78 and E-96 in part D, in the row on E-78 of part D the packages ML-17 to ML-20 for the placement on another device, and in E-78 the owner's dated sharpening of point 6 of 2026-12-22.
+- Every text that binds a start to the device its session runs on is now marked as today's state, an open deviation, never a rule (D-2020-14).
+  These are [05-runner.md](../spec/05-runner.md) section 3.7, [13-work-vm.md](../spec/13-work-vm.md) (the note at its head and section 12.2a), [03-api.md](../spec/03-api.md) (`test.run`), ADR-059 (decision 11, addendum 4 point 9), ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284 and ADR-1452.
+  The code comments that say it are listed in the inventory for the package that changes their code.
 - `CONTRIBUTING.md` and `REVIEW.md`: the rule as their own point; in the point on E-78 the local database is no longer on macOS.
 - [ADR-059](059-work-vm-on-request.md): the slot accounts, the egress watcher and the slot homes on macOS are today's state that this decision removes (open decision O-2020-2 for the boundary).
 - [ADR-538](538-a-runner-is-only-hardware.md) §6: after the strip a runner device keeps the launcher of section 3 and nothing else.
 - [ADR-820](820-a-device-decides-nothing.md) §3: the physical necessities that stay on the device stay in the launcher or inside a VM, never in a further program on macOS.
 - [ADR-1316](1316-hub-work-runs-only-on-the-hub.md): the execution that stays on a runner device runs inside its VMs, and on macOS only the launcher.
-- [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md): decision D-2020-7 closes the host path between the runner and a guest, and D-2020-13 is the workspace transfer its section 3 leaves to the implementation; its gaps V1 to V5 are the packages ML-17 to ML-19, which take up its open pull requests.
+- [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md): decision D-2020-7 closes the host path between the runner and a guest, and D-2020-13 is the workspace transfer its section 3 leaves to the implementation; its gaps V1 to V6 are the packages ML-17 to ML-20, which take up its open pull requests.
 - [ADR-022](022-runner-local-stores.md): the runner's own PostgreSQL cluster on macOS is today's state that this decision removes (D-2020-3, D-2020-4).
 - [ADR-074](074-own-device-without-terminal.md): on a runner device of the platform the maintenance daemon, the payload with its interpreter and the updates by the device itself are today's state that this decision removes; own devices of an organization wait for O-2020-4.
 - [runner-logic-inventory.md](../runner-logic-inventory.md) and [runner-coordination-inventory.md](../runner-coordination-inventory.md): one line each says that what their packages leave on the device runs inside a VM and points to [runner-host-inventory.md](../runner-host-inventory.md).
@@ -262,6 +285,6 @@ The owner may reverse each of them.
 ## Consequences
 
 - A runner device becomes a launcher and its VMs; replacing it means installing one program on an empty Mac.
-- The work packages ML-01 to ML-19 of [runner-host-inventory.md](../runner-host-inventory.md) move everything else, each as one pull request, in an order in which production keeps working after every package.
+- The work packages ML-01 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) move everything else, each as one pull request, in an order in which production keeps working after every package.
 - Until the last package, today's runner still runs on macOS: an open deviation, fixed by pull request #2019 for its first cause and removed by the packages.
 - The guard `tests/platform/test_runner_only_hosts_vms.py` lists the new row of part D and the rule texts; its list of LaunchDaemons shrinks to the launcher with package ML-12.

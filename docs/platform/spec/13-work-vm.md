@@ -22,8 +22,11 @@
 > Target of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md)): every work, test and
 > browser VM is self-contained and placed by the hub on its own; when its device cannot admit it, the hub gives that
 > VM alone to another eligible device, without moving its session.
-> Where this chapter puts a VM on its session's device (§2 capacity, the mirror), it describes today's state, an open
-> gap of ADR-1774 section 5.
+> Where this chapter puts a VM on its session's device (§2 capacity, the mirror, §12.2a, §13.2), it describes today's
+> state, an open gap of ADR-1774 section 5 and an open deviation of E-78, never a rule.
+> The owner sharpened [E-78](../KONZEPT.md#e-78) point 6 on 2026-12-22: "es muss vollständig egal sein auf welchem
+> gerät die vm läuft"; packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end the
+> binding, with the workspace transfer of ADR-2020 D-2020-13.
 
 Decision of the client of 2026-11-23 (ADR-059).
 A session requests its own isolated Ubuntu VM through a platform
@@ -1411,7 +1414,8 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   ended run_id= state= exit_code= output_bytes=`.
 
 ### 12.2a A run stays on the device of its session (ADR-631, addendum of 2026-12-12)
-A run executes on the device of its session, where its workspace is, and obtains its grant from the central queue (§2).
+Today's state, an open deviation of E-78 (owner's sharpening of 2026-12-22) that package ML-19 of [runner-host-inventory.md](../runner-host-inventory.md) ends, never a rule:
+a run executes on the device of its session, where its workspace is, and obtains its grant from the central queue (§2).
 It is never handed to another device:
 the hub stores no copy of a workspace, also not encrypted (owner decision of 2026-12-12; ADR-631 section 8 is
 withdrawn).

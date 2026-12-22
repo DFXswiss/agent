@@ -3,7 +3,8 @@
 Status: Accepted (2026-12-19, owner decision); sets the target of rule [E-92](../KONZEPT.md#e-92) and turns every place where a VM depends on sharing a device with another VM into an implementation gap (section 5).
 It changes no code, no runtime behaviour, no permission, no secret and no security control by itself; the implementation follows in separate pull requests.
 Sharpened by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): the guest of each VM speaks to the hub itself and the launcher on macOS carries no data (D-2020-7), which closes the host path between the runner and a guest.
-ADR-2020 D-2020-13 decides the workspace transfer that section 3 leaves open (git for the committed base, guest to guest through a relay of the hub that stores nothing for the rest), and the packages ML-17 to ML-19 of [runner-host-inventory.md](../runner-host-inventory.md) close the gaps V1 to V5.
+ADR-2020 D-2020-13 decides the workspace transfer that section 3 leaves open (the session's calls and changed files through a relay of the hub that stores nothing, end to end encrypted), and the packages ML-17 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) close the gaps V1 to V6, first after ML-01 (D-2020-14).
+The owner sharpened [E-78](../KONZEPT.md#e-78) point 6 on 2026-12-22 ("es muss vollständig egal sein auf welchem gerät die vm läuft"): the texts section 5 and the consequences call built state are open deviations of E-78, never rules.
 
 - [KONZEPT](../KONZEPT.md): [E-92](../KONZEPT.md#e-92), [E-78](../KONZEPT.md#e-78), [E-76](../KONZEPT.md#e-76), [E-71](../KONZEPT.md#e-71), [E-67](../KONZEPT.md#e-67), [E-87](../KONZEPT.md#e-87), [E-90](../KONZEPT.md#e-90)
 - Deviates from DESIGN.md: no

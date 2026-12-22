@@ -224,13 +224,30 @@ Defects found with these figures, each with its package:
 - (c) The device logs `held_back=none` (`workvm/manager.py` `_measured`, from its own queue), and the session sees only "Waiting for central VM assignment", though the ticket waited with the reason `disk` (`hub.work_start.reason`): ML-16.
 - (d) The job `capacity.rebalance` waits 150 ms to 2.1 s for its advisory lock (`agent_hub/capacity/rebalance.py` `_locked`, `pg_advisory_xact_lock` of the audit lock), above the 100 ms bound of every statement ([E-87](KONZEPT.md#e-87), ADR-1191), a priority 1 defect: ML-14, a bug fix of its own and never behind a switch.
 
-The deviation itself ends with ML-17 (child session), ML-18 (the workspace on another device, ADR-2020 D-2020-13) and ML-19 (work VM, test run and browser VM placed on any device with room).
+The owner sharpened E-78 point 6 on 2026-12-22, verbatim: „die anforderung ist klar! alle VM müssen austauschbar sein, es muss vollständig egal sein auf welchem gerät die vm läuft, sowas wie "ich starte nur auf meinem bestehenden gerät" darf es nicht geben“ (ADR-2020 D-2020-14).
+So the deviation ends first: ML-18 (work VM), ML-19 (test run and browser VM), ML-20 (CI check) and ML-17 (child session) come right after ML-01, before every other package.
 They take up the open pull requests of ADR-1774 instead of repeating them (Work in progress elsewhere).
+
+Texts and code comments that still state the binding as a rule; each is corrected with the package named, or marked here as today's state:
+
+- [05-runner.md](spec/05-runner.md) section 3.7, [13-work-vm.md](spec/13-work-vm.md) (note at its head, section 12.2a), [03-api.md](spec/03-api.md) (`test.run`), ADR-059, ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284 and ADR-1452: marked in this pull request as today's state, an open deviation.
+- The docstring of `agent_hub.capacity.starts` ("a session that cannot leave its device (a CI check, a subagent ...)", lines 19 to 32) and its comment in `_admit` (line 154): ML-18 rewrites them with the code.
+- `agent_hub/capacity/stuck.py` (line 58, "a work VM stays on its session's device, so the session moves"): ML-18.
+- `agent_runner/workvm/testrun.py` (line 61, "A run executes on the device of its session"): ML-19.
+- Code comments change in the pull request that changes their code; this pull request changes documents only.
+
+Acceptance of every placement package:
+
+- A test starts the VM on a device other than the session's and shows that the work goes on unchanged: the same workspace byte for byte with file modes and uncommitted changes, the same outputs, exit codes and files back, each command exactly once (ADR-1774 section 6, the same scenario once on one device and once on two).
+- After its release the production figure falls to zero: the tickets of `hub.work_start` of its kind that waited more than 60 seconds or got no grant while another eligible device had room (`hub.work_start.room_elsewhere`, recorded by ML-18 at every judgement).
+- No package introduces or keeps a start that is possible only on the caller's own device.
 
 ## Work packages
 
 Each package is one pull request; production keeps working after each.
-The order: ML-01, ML-02 and ML-14 to ML-17 first, none waiting for another; then ML-03, ML-04, ML-05, ML-06, ML-18, ML-07, ML-08, ML-09, ML-19, ML-10, ML-11, ML-12 and ML-13 (no dependency, any time).
+The order (owner's sharpening of E-78 of 2026-12-22, D-2020-14): ML-01; then the placement packages ML-18, ML-19, ML-20 and ML-17 (ML-17 needs no other and may go beside ML-18); then ML-14, ML-15, ML-16, ML-02, ML-03, ML-04, ML-05, ML-06, ML-07, ML-08, ML-09, ML-10, ML-11, ML-12 and ML-13.
+ML-14 is a priority 1 bug fix ([E-87](KONZEPT.md#e-87)) that changes no placement, and a pull request already open (ML-02, #2031) waits for no placement package; neither holds a placement package back.
+No package introduces or keeps a start that is possible only on the caller's own device.
 "Release first" says whether a release must bring the devices first (E-89, [platform-release.md §1.2](runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); "Owner" says whether the package waits for a decision of ADR-2020 section 9.
 
 - Package: ML-01
@@ -316,19 +333,29 @@ The order: ML-01, ML-02 and ML-14 to ML-17 first, none waiting for another; then
   - Release first: yes, a runner release for the log line and the session's message; the hub sends the reason first as an added field
   - Owner: no
 - Package: ML-17
-  - Title: A child session is placed by the hub's order alone on any eligible device with room, never bound to its parent's device or to its parent's shared VM (ADR-1774 V5)
-  - Depends on: none; a session's start on any device exists today, and a child needs no workspace of its parent
+  - Title: A child session is placed by the hub's order alone on any eligible device with room, never preferred on or bound to its parent's device or its parent's shared VM (ADR-1774 V5)
+  - Code: hub `agent_hub/scheduler/load.py` and `agent_hub/scheduler/core.py` (the parent preference of ADR-1452 section 7 goes), the child placement of `subagent.request` (`child_elsewhere`, 03-api.md section 4.6.2), `agent_hub/capacity/starts.py` (`pinned` for `depth != 0` goes with ML-18)
+  - Depends on: none; a child's start on another device (`child_elsewhere`) exists today, and a child needs no workspace of its parent
   - Release first: no, the hub only
   - Owner: no
 - Package: ML-18
-  - Title: A session's workspace reaches a VM on another device: the committed base from git, the uncommitted rest from guest to guest through a relay of the hub that stores nothing, behind a switch that is off (ADR-2020 D-2020-13, ADR-1774 section 1 point 6)
-  - Depends on: ML-06, because the guest speaks to the hub itself; nothing of it runs on macOS
-  - Release first: yes, golden and hub
-  - Owner: no; the design keeps E-67, E-87, E-92 and E-96 (D-2020-13)
+  - Title: A work VM starts on any eligible device with room: the hub grants the start on the best device by the occupancy order, the caller's own device only as one candidate among the others, and the session's calls and workspace reach the VM through a relay of the hub that stores nothing (ADR-1774 V1 and V3, ADR-2020 D-2020-13)
+  - Code, hub: `agent_hub/capacity/starts.py` (`_admit`, `_move`, `_offering`, `dispatch`, the answer with `target`), `agent_hub/scheduler/load.py`, a new `agent_hub/workrelay/`, the device state of the target
+  - Code, runner: `agent_runner/workvm/service.py` (`HubLink.start_request`), `agent_runner/workvm/manager.py` (`_central_start`, `Deps.shell_for`), a new `agent_runner/workvm/remote.py`; the brief is the next section
+  - Depends on: ML-01; takes up #1776 (its hub placement of a work start) and #1894 (the device state's children)
+  - Release first: yes, the runner and the hub; the minimum rises for VM operation (ADR-1932), and the hub places a start elsewhere only between devices that announce the capability
+  - Owner: no; the design keeps E-67, E-87, E-92 and E-96 (D-2020-13, D-2020-14)
 - Package: ML-19
-  - Title: The hub places a work VM, a test run and a browser VM on any eligible device with room and gives it to another one when the first refuses, without moving the session (ADR-1774 V1 to V4, E-78 point 6); 05-runner.md section 3.7 and ADR-059 decision 11 become history
-  - Depends on: ML-09, ML-18; takes up #1776 (V1 to V3, `test.run` first) and #1894 (the device state's children)
-  - Release first: no beyond ML-09 and ML-18; the hub's switch turns it on
+  - Title: A test run and a browser VM start on any eligible device with room, through the placement and the relay of ML-18 (ADR-1774 V2 and V4)
+  - Code: runner `agent_runner/workvm/testrun.py` (the run, its poll and its log through the remote shell), `agent_runner/workvm/browser.py` and `browser_live.py`; hub `agent_hub/capacity/starts.py` for the kinds of a test run and a browser VM
+  - Depends on: ML-18
+  - Release first: yes, the runner and the hub
+  - Owner: no
+- Package: ML-20
+  - Title: A CI check starts on any eligible device with room: its head archive reaches the CI VM through the relay of ML-18, never only on its controller's device (ADR-1774 V6)
+  - Code: runner `agent_runner/ci/area.py` (`_execute`, `_copy_image` through the remote shell), `agent_runner/ci/controller.py`; hub `agent_hub/capacity/starts.py` (the kind `ci`, which `_admit` pins to the controller today)
+  - Depends on: ML-18; with P11a and P11b, which take the controller off the devices
+  - Release first: yes, the runner and the hub
   - Owner: no
 
 Devices of an organization and the controller of dedicated Macs get no package until O-2020-4 is decided.
