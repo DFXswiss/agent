@@ -76,6 +76,7 @@
   "hub/pulls/routes/test_open_history_timing.py": 8.6,
   "hub/pulls/routes/test_pull_overview_lock_timing.py": 2.3,
   "hub/pulls/routes/test_pull_overview_timing.py": 23.6,
+  "hub/pulls/routes/test_pulls_open_all_timing.py": 4.7,
   "hub/pulls/routes/test_pulls_read_timing.py": 112.3,
   "hub/pulls/routes/test_read_log_audit_lock_timing.py": 47.8,
   "hub/pulls/test_a38_review_timing.py": 1.7,

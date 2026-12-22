@@ -8,7 +8,7 @@ Amended 2026-12-21 by the owner's order of one complete page (section 9, the fea
 Amended 2026-12-21 by the owner's second order (section 9): the filter "Responsible person" with its numbers per person stands at the very top, above the chart, and filters the whole page.
 Amended 2026-12-22 by the owner's order of a complete view of every open pull request (section 10): the full list holds every open pull request of the setting's repositories, also those linked to no task.
 
-- [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88)
+- [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
 - Summary: A calm page `/o/:org/pulls`, the landing page of the one entry "Pull Requests" (until section 5 `/o/:org/open-pulls`), opens with its heading, the chart of the open pull requests over time (section 8), two figures of the hub and the first ten rows of a table with the columns "Organization", "Repository" and "Open PRs".
   The sub-page `/o/:org/pulls/repos` shows every row, and each repository opens its open pull requests at `/o/:org/pulls/repos/:owner/:name`.
@@ -187,7 +187,7 @@ Until then the full list of section 9 held only the pull requests linked to task
 It is part of the one page of section 9 and follows its switch `pulls_one_page` (contracts/changes/PULLS-EVERY-OPEN.md).
 
 - The one page shows "Every open pull request" (`#open`) right after the table of the repositories: every open pull request GitHub lists of a repository of the setting whose read is current, exactly the rows the counts of section 3 count, also those linked to no task and those of other authors.
-- The hub answers it (`GET /v1/orgs/{org}/pulls/open-all`, `agent_hub.pulls.every`) from what the central synchronizer stored (`hub.core_pull`, ADR-1137, KONZEPT E-93); the page reads only that answer.
+- The hub answers it (`GET /v1/orgs/{org}/pulls/open-all`, `agent_hub.pulls.every`) from what the central synchronizer stored (`hub.core_pull`, ADR-1137, [KONZEPT E-93](../KONZEPT.md#e-93)); the page reads only that answer.
 - The feature pull requests and the release pull requests (the stored fact `release`: the head branch is `develop` or `staging`) are two lists with a total each; the release list stands below the feature list under its own heading, and every release pull request says that a person merges it.
 - Each row names the repository and number with the link to the pull request on GitHub, the title, the author, the responsible task and person or "no task", the age, the last change, the state, what blocks it and who acts next.
 - The state is the first that holds, in this order of precedence: draft, conflict (GitHub's merge state), checks red (the CI of the head failed), ready (the stored `merge_ready` of ADR-1137 section 5), review missing (Review 1 or Review 2 missing on the head or with defects) and waiting (both reviews hold, the checks of the head or GitHub's merge state are not through yet).
@@ -198,7 +198,7 @@ It is part of the one page of section 9 and follows its switch `pulls_one_page` 
 - While no person is chosen there, the list also filters the pull requests without a responsible task ("No task").
 - The orders are newest, oldest, last change and state; each list has "Load more" and "Load all" over pages of 50.
 - The total of each list is counted in the same statement as its page, so the figure and the rows agree; the web client counts nothing.
-- The persisted decision of every open pull request with every blocker of KONZEPT E-93 is not built yet (part D): the hub keeps the auto-merge state per sealed link of a workgroup only, so the blockers of the list are the stored facts of the pull request.
+- The persisted decision of every open pull request with every blocker of [KONZEPT E-93](../KONZEPT.md#e-93) is not built yet ([part D](../KONZEPT.md#d-offen)): the hub keeps the auto-merge state per sealed link of a workgroup only, so the blockers of the list are the stored facts of the pull request.
 - The workgroup's list of linked pull requests (`#list`) stays below with its figures, filters and actions (auto-merge, responsible person, unlink), retitled "Linked to tasks of the workgroup", because those actions belong to a sealed link the hub cannot name by its pull request.
 
 ## Rejected alternatives

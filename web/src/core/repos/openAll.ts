@@ -175,10 +175,8 @@ export async function loadOpenAll(
   after: string | null,
 ): Promise<OpenAll> {
   const search = openAllQuery(query, after).toString();
-  const body = await context.client.request(
-    'GET',
-    `/v1/orgs/${encodeURIComponent(org)}/pulls/open-all${search === '' ? '' : `?${search}`}`,
-  );
+  const route = `/v1/orgs/${encodeURIComponent(org)}/pulls/open-all`;
+  const body = await context.client.request('GET', search === '' ? route : `${route}?${search}`);
   if (
     !isRecord(body) ||
     !isCount(body.total) ||
