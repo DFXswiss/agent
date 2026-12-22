@@ -306,6 +306,9 @@ describe('audit view', () => {
     await waitFor(() => expect(screen.getAllByTestId('audit.row')).toHaveLength(150));
     const list = screen.getByTestId('audit.rows');
     expect(list).toHaveAttribute('data-layout', 'card');
+    // the shared list `audit` (core/lists/ids.ts) with the rows it shows and was given, as the volume checks read it
+    expect(list).toHaveAttribute('data-list', 'audit');
+    expect(list.querySelector('tbody')).toHaveAttribute('data-shown', '150');
     expect(row(300)).toBeInTheDocument();
     expect(within(row(300)).getByTestId('audit.row.task')).toHaveTextContent('Fix the build');
     fireEvent.click(screen.getByTestId('audit.more'));
@@ -750,6 +753,8 @@ describe('audit task tab', () => {
     const element = <AuditTab orgId={w.org} taskId={TASK} />;
     const { router } = mount(w, [{ path: '/o/:org/t/:task', element }], `/o/${w.org}/t/${TASK}?tab=audit`);
     expect(await screen.findAllByTestId('audit.row')).toHaveLength(1);
+    // the tab's rows are the shared list `task.audit`, not the org's `audit`
+    expect(screen.getByTestId('audit.rows')).toHaveAttribute('data-list', 'task.audit');
     expect(screen.queryByTestId('audit.filter.task')).toBeNull();
     expect(w.client.of(`GET /v1/orgs/${w.org}/audit`)[0]!.target).toContain(`task=${TASK}`);
     fireEvent.change(screen.getByTestId('audit.filter.action'), { target: { value: 'event' } });

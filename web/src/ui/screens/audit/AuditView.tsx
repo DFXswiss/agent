@@ -806,6 +806,7 @@ function AuditRows(props: {
           sort={sorted.sort}
           onSort={sorted.onSort}
           rowAttributes={attributes}
+          listId={props.listId}
           testId="audit.rows"
         />
       )}
