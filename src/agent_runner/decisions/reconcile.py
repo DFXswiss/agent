@@ -61,7 +61,8 @@ def names_text(names: tuple[str, ...]) -> str:
 
 async def _alert(run: Run, field: str, count: int, *, alert: str = ALERT, names: tuple[str, ...] = ()) -> None:
     """The audit row `runner.alert` `{alert, value: <count>, names?}` (`decision_missing` with the missing leaves,
-    `config_moved` with the former settings by name, or `guest_operator_root_on`) with the device as target; a store
+    `config_moved` with the former settings by name, `guest_operator_root_on` or `guest_operator_root_off`) with the
+    device as target; a store
     that cannot take it leaves `alert_unrecorded`."""
     identity = getattr(run.context, "identity", None)
     device = getattr(getattr(identity, "device", None), "id", None)

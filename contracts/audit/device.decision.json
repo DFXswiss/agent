@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/device.decision.json",
   "title": "audit detail device.decision",
-  "description": "detail of audit rows with action device.decision: a platform operator (PUT /v1/platform/decisions) or an organisation's admin (PUT /v1/orgs/{org}/devices/{device}/operator-root) changed one decision of the devices (ADR-820): the field, the scope, the kind of a kind default, and the new value - a number or boolean as it is, a text by its SHA-256 (value_sha256), null for a withdrawn value; written only when it changed; device_id is the device of a device override. Metadata only (02-data-model.md section 2.9); every value is flat.",
+  "description": "detail of audit rows with action device.decision: a platform operator (PUT /v1/platform/decisions) or an organisation's admin (PUT /v1/orgs/{org}/devices/{device}/operator-root) changed one decision of the devices (ADR-820), or the hub's job device.decision_carry carried a device's former explicit GUEST_OPERATOR_ROOT over as its override of guest_operator_root (actor the device itself, actor_kind device; org_id only for an organisation's device, none for a platform device): the field, the scope, the kind of a kind default, and the new value - a number or boolean as it is, a text by its SHA-256 (value_sha256), null for a withdrawn value; written only when it changed; device_id is the device of a device override. Metadata only (02-data-model.md section 2.9); every value is flat.",
   "type": "object",
   "properties": {
     "field": {
