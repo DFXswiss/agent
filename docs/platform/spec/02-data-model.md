@@ -306,11 +306,17 @@ Size limits from `04-crypto.md` E8.
     The constraint trigger `session_transition_active_at` (deferred to the commit) moves it to the newest added transition for every other writer; both triggers are enabled always, and a restore (`agent_hub.restoring`) writes it as exported.
   - Partial indexes `session_wg_active` (`wg_id`,`active_at` DESC,`id` DESC) WHERE `ended_at` IS NULL (the newest open sessions of a workgroup) and `session_wg_ended` (`wg_id`,`ended_at`) WHERE `ended_at` IS NOT NULL (the sessions of a workgroup that ended since a time), the same migration.
 - Table: `session_open_count` (V57, #2093, hub migration `20261222182519_session_active_order`)
-  - Columns: (`wg_id`,`vm_id`) PK, `vm_id` text (`''`: the sessions without a VM), `sessions` integer: the number of open sessions (`ended_at` IS NULL) of the workgroup with that VM.
-  - Kept only by the trigger function `hub.session_open_count` (owner's rights) after every statement that inserts, updates or deletes sessions (statement triggers `session_open_count`, `session_open_count_change`, `session_open_count_delete` with their transition tables, enabled always).
-  - Each statement writes one change per workgroup and VM, in key order; an update that changes none of `ended_at`, `vm_id` and `wg_id` writes nothing, and a row whose number reaches 0 goes.
-  - Writer gets `SELECT` only; derived from `session`, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): a restore inserts the sessions and the trigger counts them again.
-  - Notes: `GET /v1/monitoring/overview` counts the visible open sessions and those without a listed VM from it (`agent_hub.monitoring.read._SESSIONS_SQL`), instead of every visible session.
+  - Columns: (`wg_id`,`vm_id`) PK, `vm_id` text (`''`: the sessions without a VM), `sessions` integer: the folded number of open sessions (`ended_at` IS NULL) of the workgroup with that VM.
+  - The number of open sessions is this total plus the rows of `session_open_delta` of the same workgroup and VM.
+  - Written only by `hub.session_open_fold()` (owner's rights, an advisory lock), which the job `monitoring.session_counts` calls every 10 s: it deletes the delta rows its snapshot sees, adds their sums here and removes a total that reaches 0.
+  - Writer gets `SELECT` only; derived from `session`, so no export carries it (`agent_hub.backup.tables.EXCLUDED`).
+  - Notes: `GET /v1/monitoring/overview` counts the visible open sessions and those without a listed VM from the totals and the deltas (`agent_hub.monitoring.read._SESSIONS_SQL`), instead of every visible session.
+- Table: `session_open_delta` (V57, #2093, hub migration `20261222182519_session_active_order`)
+  - Columns: `id` bigint identity PK, `wg_id`, `vm_id` text (`''`: none), `sessions` integer (the change of the number); index `session_open_delta_wg` (`wg_id`).
+  - Inserted only by the trigger function `hub.session_open_delta` (owner's rights) after every statement that inserts, updates or deletes sessions (statement triggers `session_open_delta`, `session_open_delta_change`, `session_open_delta_delete` with their transition tables, enabled always).
+  - Each statement inserts one row per workgroup and VM whose number it changes, none for an update that changes none of `ended_at`, `vm_id` and `wg_id`.
+  - No writer updates or locks a shared row, so writers never wait for each other's counts (#2093 Review 1: an in-place counter made them wait and deadlock).
+  - Writer gets `SELECT` only; the fold deletes the rows (retention by the job), no export carries them: a restore inserts the sessions and the trigger counts them again as delta rows.
 - Table: `work_start` (WORK-START, hub migration `20261217193407_work_start_queue`, `contracts/changes/WORK-START.md`)
   - Columns: `seq` bigint identity PK (the order of the central queue), `session_id` FK `session`, `caller` FK `device` (the device that polls the ticket), `ticket` text CHECK 16 lowercase hex digits (chosen by the runner), `cpus` int CHECK 1..64, `kind` CHECK in (`work`,`ci`), `created_at`, `closed_at` NULL.
   - Column `memory_mib` int CHECK 1..1048576: derived by the hub from the device class and the cores.

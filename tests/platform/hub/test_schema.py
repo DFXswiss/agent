@@ -2429,8 +2429,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time)
     "prompt_steps_by_time": [("only_row", BOOL), ("since", TS)],
-    # the number of open sessions per workgroup and VM, kept by triggers (V57, 20261222182519_session_active_order)
+    # the number of open sessions per workgroup and VM: the folded totals and the delta rows the triggers insert (V57,
+    # migration 20261222182519_session_active_order)
     "session_open_count": [("wg_id", U), ("vm_id", T), ("sessions", INT)],
+    "session_open_delta": [("id", BI), ("wg_id", U), ("vm_id", T), ("sessions", INT)],
     # the newest sample of every device, VM, session and work VM (#1832, migration 20261219175412_metric_latest)
     "metric_latest": [
         ("entity_kind", T),
@@ -3349,11 +3351,12 @@ NOT_COPIED = ("outbox_receipt", "request_nonce")
 20261214164822_narrow_archives); their archives stay with the rows copied before."""
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
-OWNER_WRITTEN = ("audit_anchor", "event_removed", "session_open_count")
+OWNER_WRITTEN = ("audit_anchor", "event_removed", "session_open_count", "session_open_delta")
 """[AO] tables only the owner role writes (`agent-hub audit prune-reads --apply`, ADR-063 addendum of 2026-12-15; the
 placeholders of removed event contents only through the owner's function `hub.prune_event_contents`, migration
 20261215135002_event_contents_cleanup; the numbers of open sessions only through the owner's trigger function
-`hub.session_open_count`, migration 20261222182519_session_active_order): the writer may read them, nothing else."""
+`hub.session_open_delta` and fold `hub.session_open_fold`, migration 20261222182519_session_active_order): the writer
+may read them, nothing else."""
 
 UNLOGGED = ("browser_watch", "browser_live", "request_picture")
 """Live state only: the browser's watch leases and live frame (KOR-44) and the relayed picture of a check for humans
@@ -3834,7 +3837,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_agent_path",),
             ("session_binding_fixed",),
             ("session_combination_fixed",),  # ADR-1882, migration 20261221084416_session_combination
-            ("session_open_count",),  # V57, migration 20261222182519_session_active_order: the open sessions' numbers
+            # V57, migration 20261222182519_session_active_order: the open sessions' delta rows and their fold
+            ("session_open_delta",),
+            ("session_open_fold",),
             ("session_transition_active_at",),  # V57, the same migration: the order key moved by a new transition
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             ("task_key_assign",),
@@ -4065,6 +4070,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # V57, migration 20261222182519_session_active_order: the newest open sessions of a workgroup, the ended ones
         ("session", "(wg_id, active_at DESC, id DESC) WHERE (ended_at IS NULL)"),
         ("session", "(wg_id, ended_at) WHERE (ended_at IS NOT NULL)"),
+        ("session_open_delta", "(wg_id)"),
         ("operation", "(wg_id, created_at DESC, id DESC)"),
         # ADR-538 step P1, migration 20261210111730_central_executor: the routed operations the desired state reads
         ("operation", "(device_id, decided_at) WHERE (executor_id IS NOT NULL)"),

@@ -34,10 +34,33 @@ SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {"github_delivery_relay": [(
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
 - the relay's position at 0, before any delivery (ADR-1937)."""
 assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
-RECOUNTED_EXCLUDED = ("session_open_count",)
+RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:
-the numbers of open sessions per workgroup and VM, counted from the restored sessions (migration
-`20261222182519_session_active_order`), so the restored hub holds the source's numbers."""
+the numbers of open sessions per workgroup and VM, counted from the restored sessions as delta rows (migration
+`20261222182519_session_active_order`), so the restored hub holds the source's numbers (`open_numbers`: the totals and
+the deltas summed, as the overview reads them; how they are split between the two tables depends on the folds)."""
+OPEN_NUMBERS = (
+    "SELECT wg_id::text, vm_id, sum(sessions)::integer FROM (SELECT wg_id, vm_id, sessions FROM hub.session_open_count"
+    " UNION ALL SELECT wg_id, vm_id, sessions FROM hub.session_open_delta) x GROUP BY 1, 2 HAVING sum(sessions) <> 0"
+    " ORDER BY 1, 2"
+)
+
+
+def open_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
+    """The open sessions per workgroup and VM of `database` (`OPEN_NUMBERS`)."""
+    with database.admin() as connection:
+        return connection.execute(OPEN_NUMBERS).fetchall()
+
+
+def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: str) -> None:
+    """A restored hub holds of a table no export carries the source's open numbers for a recounted table (non-empty:
+    the estate has open sessions, one of them on a VM), else the seeded rows."""
+    if table in RECOUNTED_EXCLUDED:
+        expected = open_numbers(source)
+        assert any(row[1] != "" for row in expected), table
+        assert open_numbers(target) == expected, table
+    else:
+        assert table_rows(target, table) == SEEDED_EXCLUDED_ROWS.get(table, []), table
 
 
 def restored(target: HubDatabase, files: list[bytes]) -> int:
@@ -143,9 +166,7 @@ def test_restore_of_every_org_reproduces_every_table(
     assert {row[7] for row in restored_ceremonies} == {True}
     assert table_rows(target, "request_nonce_removed") == table_rows(migrated_db, "request_nonce_removed") != []
     for table in sorted(set(EXCLUDED) - {"schema_version"}):
-        assert table_rows(target, table) == (
-            table_rows(migrated_db, table) if table in RECOUNTED_EXCLUDED else SEEDED_EXCLUDED_ROWS.get(table, [])
-        ), table
+        assert_excluded_restored(target, migrated_db, table)
 
 
 def test_a_restored_hub_exports_byte_identical_files(estate: Estate, target_hub: HubHarness) -> None:

@@ -416,15 +416,16 @@ _SESSIONS_SQL = (
     # index `session_wg_active`
     f" open AS (SELECT o.* FROM unnest(%(wgs)s::uuid[]) AS w(id) CROSS JOIN LATERAL (SELECT {_SESSION_COLUMNS}"
     " FROM hub.session s WHERE s.wg_id = w.id AND s.ended_at IS NULL AND s.org_id = %(org)s"
-    " ORDER BY s.active_at DESC, s.id DESC LIMIT %(limit)s) o)"
-    # every open session counted by `hub.session_open_count` (per workgroup and VM), every kept ended one by `ended`
-    # the IDs as text from the database (thousands of `UUID` objects less to turn into text, as the work VMs' read)
+    " ORDER BY s.active_at DESC, s.id DESC LIMIT %(limit)s) o),"
+    # the open sessions per VM of the readable workgroups: the folded totals and the deltas not folded yet
+    " counted AS (SELECT c.vm_id, c.sessions FROM hub.session_open_count c WHERE c.wg_id = ANY(%(wgs)s::uuid[])"
+    " UNION ALL SELECT d.vm_id, d.sessions FROM hub.session_open_delta d WHERE d.wg_id = ANY(%(wgs)s::uuid[]))"
+    # every open session counted by `counted`, every kept ended one by `ended`; the IDs as text from the database
+    # (thousands of `UUID` objects less to turn into text, as the work VMs' read)
     " SELECT x.id::text, x.task_id::text, x.wg_id::text, x.state, x.vm_id,"
-    " (SELECT COALESCE(sum(c.sessions), 0) FROM hub.session_open_count c WHERE c.wg_id = ANY(%(wgs)s::uuid[]))"
-    " + (SELECT count(*) FROM ended),"
-    " (SELECT COALESCE(sum(c.sessions), 0) FROM hub.session_open_count c WHERE c.wg_id = ANY(%(wgs)s::uuid[])"
-    f" AND NOT {_LISTED_VM.format(vm='c.vm_id')}) + (SELECT count(*) FROM ended e WHERE NOT"
-    f" {_LISTED_VM.format(vm='e.vm_id')})"
+    " (SELECT COALESCE(sum(c.sessions), 0) FROM counted c) + (SELECT count(*) FROM ended),"
+    f" (SELECT COALESCE(sum(c.sessions), 0) FROM counted c WHERE NOT {_LISTED_VM.format(vm='c.vm_id')})"
+    f" + (SELECT count(*) FROM ended e WHERE NOT {_LISTED_VM.format(vm='e.vm_id')})"
     " FROM (SELECT * FROM open UNION ALL SELECT * FROM ended) x ORDER BY x.active_at DESC, x.id DESC LIMIT %(limit)s"
 )
 """The visible sessions of `_VISIBLE_SESSION`, the most recently active first (`hub.session.active_at`: the newest
@@ -433,10 +434,26 @@ of those without a listed VM (V57, #2093, migration `20261222182519_session_acti
 
 An open session (`ended_at` IS NULL) is visible in a readable workgroup; the list reads at most `limit` of them per
 workgroup through the partial index `session_wg_active` and adds the few ended ones the grace or a running work VM
-keeps. The counts take the open sessions from `hub.session_open_count`, which triggers keep per workgroup and VM in the
-writer's transaction: no statement reads every visible session (before #2093 the order probed the newest transition of
-each and `count(*) OVER ()` kept every row before the cap: 18 to 25 ms at 20,001 sessions on a work VM with 1 core, up
-to 83 ms on a slower one, V57). A session without a VM is counted under `''`, which no listed VM matches."""
+keeps. The counts take the open sessions per workgroup and VM from the folded totals `hub.session_open_count` and the
+delta rows the triggers insert in the writer's transaction and the job `monitoring.session_counts` folds every
+`SESSION_COUNTS_SECONDS` (`hub.session_open_delta`, few): no statement reads every visible session (before #2093 the
+order probed the newest transition of each and `count(*) OVER ()` kept every row before the cap: 18 to 25 ms at 20,001
+sessions on a work VM with 1 core, up to 83 ms on a slower one, V57), and no writer updates a shared row. A session
+without a VM is counted under `''`, which no listed VM matches."""
+
+SESSION_COUNTS_SECONDS = 10.0
+"""The interval of the job `monitoring.session_counts` (`fold_session_counts`)."""
+
+
+def fold_session_counts(connection: Connection) -> int:
+    """One fold of the open sessions' delta rows into their totals (`hub.session_open_fold()`, migration
+    `20261222182519_session_active_order`) in its own transaction; the number of folded rows, -1 when another fold
+    held the lock."""
+    with connection.transaction():
+        row = connection.execute("SELECT hub.session_open_fold()").fetchone()
+    # a function call always answers one row
+    assert row is not None
+    return int(row[0])
 
 
 def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, online_seconds: int) -> OrgView:

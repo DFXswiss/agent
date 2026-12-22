@@ -775,8 +775,14 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "session_open_count": (
             "3c",
-            "the number of open sessions per workgroup and VM, counted from hub.session by its triggers in the writer's"
-            " transaction and removed at 0; every session is in hub.session (20261222182519_session_active_order)",
+            "the folded number of open sessions per workgroup and VM, summed from session_open_delta by the job"
+            " monitoring.session_counts and removed at 0; every session is in hub.session"
+            " (20261222182519_session_active_order)",
+        ),
+        "session_open_delta": (
+            "3c",
+            "the changes of the open sessions' numbers the triggers of hub.session insert, deleted when the job"
+            " monitoring.session_counts folds them into session_open_count; every session is in hub.session",
         ),
         "metric_latest": (
             "3c",

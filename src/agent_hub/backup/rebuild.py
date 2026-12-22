@@ -66,14 +66,15 @@ def call(rebuilder: Rebuilder, connection: Connection, config: HubConfig) -> int
     return int(rebuilder(connection, config))
 
 
-NOT_PROJECTED = frozenset({"audit_read_wait", "session_open_count"})
+NOT_PROJECTED = frozenset({"audit_read_wait", "session_open_count", "session_open_delta"})
 """Tables the hub changes that no rebuilder reads or writes and that requests write while the hub runs, so the rebuild
 neither locks nor digests them: `audit_read_wait`, where a read stores its first audit row while a writer holds the
 audit lock and the read log's sweeper sets its chain place (`agent_hub.audit.readwait`). Locking it would make reads
 wait for the rebuild again, and the sweeper while it holds the audit lock (ADR-063 section 3, amendment of
-2026-12-18). And `session_open_count`, which only the owner's trigger function of `hub.session` writes (migration
-`20261222182519_session_active_order`): the writer may not lock it, and the rebuild's lock of `hub.session` already
-holds it still."""
+2026-12-18). And the numbers of open sessions `session_open_count` and `session_open_delta`, which only the owner's
+functions write (the triggers of `hub.session` and the fold of the job `monitoring.session_counts`, migration
+`20261222182519_session_active_order`): the writer may not lock them, and the fold moves rows between them while a
+rebuild runs without changing their sums."""
 
 
 def mutable_tables(connection: Connection) -> list[str]:

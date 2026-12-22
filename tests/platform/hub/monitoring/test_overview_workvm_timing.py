@@ -1,20 +1,28 @@
 """U-HUB-monitoring-overview (timing, rule E-87, ADR-1191 sections 2 and 6, V57): `GET /v1/monitoring/overview` of an
 org whose sessions carry many work VMs, every single request and every statement behind it.
 
-The estate (`_estate`): `SESSIONS` resting main sessions of the scene's workgroup and `ENDED_SESSIONS` sessions of it
-that ended an hour ago (an org's history), on `SESSIONS` tasks; `RUNNING_VMS` running and `STOPPED_VMS` stopped work
-VMs of the resting sessions and `KEPT_VMS` running work VMs of as many ended sessions (each such session is kept by its
+The estate (`_estate`) of each of two scenes: `resting` resting main sessions of the scene's workgroup on as many
+tasks and `ENDED_SESSIONS` sessions of it that ended an hour ago (an org's history); every copied session has
+`TRANSITIONS` (four) transitions, the newest at its own time within an hour, so the list's order is each session's
+newest transition and not the copies' common creation time. `RUNNING_VMS` running and `STOPPED_VMS` stopped work VMs
+of the resting sessions and `KEPT_VMS` running work VMs of as many ended sessions (each such session is kept by its
 work VM, `read._VISIBLE_SESSION`), each sampled every `STEP` seconds over the 15-minute grace (`WINDOW` samples); and
 `OLD_VMS` work VMs of the ended sessions that ended an hour ago with `WINDOW` samples each - outside the grace, so no
 list reads them, but their raw samples lie in the table.
 
+The scenes: `listed` with `SESSIONS` resting sessions (1,201 visible sessions, below `read.SESSIONS_MAX`, so every
+visible session and its work VMs are listed: the largest answer) and `capped` with `CAPPED_SESSIONS` resting sessions
+(20,001 visible sessions, ten times the cap, so the counts stand for sessions the list leaves out). In both the list,
+`sessions_total` and `summary.unassigned` must equal what the definition derives (`_TRUTH`, read by the owner).
+
 Measured at the hub as ADR-1191 section 2 says (`HubTime`: from the request handed to the application to the last byte
 handed to the transport): the first request after the estate was written and analysed (`cold`) and `TRIES` requests
 one after another (`warm`). Each statement of the route is measured by the hub's own timing
-(`agent_hub.http.timing.TIMINGS`, per statement shape: its runs and its largest single run), and the statement budget
-of the test run fails the test on any one over 100 ms as well. Printed: per phase every request and its largest, the
-largest single request over both phases (the cold one included) and every statement shape with its largest run. The
-bound holds for the slowest single request and statement; no percentile and no average decides.
+(`agent_hub.http.timing.TIMINGS`, per statement shape), and the statement budget of the test run fails the test on any
+one over 100 ms as well. Printed: per phase every request, its largest and its median; the largest single request over
+both phases (the cold one included); the statements per request; and every statement shape of this test with its runs,
+its largest and its median run. The bound holds for the slowest single request and statement; no percentile and no
+average decides.
 
 Develop before V57's repair read the work VMs over every raw sample of the grace (`DISTINCT ON`); the figures of both
 reads are in `docs/platform/hub-call-inventory.md`, V57."""
