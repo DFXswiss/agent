@@ -3478,9 +3478,16 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   The owner's `openai_api_key` (`{key}`) and `openai_subscription` (`{token, refresh_token, account_id,
   expires_at, kind: "oauth_login"}`) are owner records under `CK`, opened like `anthropic_api_key` and
   `claude_subscription` (`model.provision.CREDENTIAL_KINDS` per family, `model.ordered._program_own`).
-  Only an own
-  record exists for the family: an order of `platform`, of a shared subscription or of a token file is
-  `order_invalid`.
+  Besides the own record the family has the organization's subscription (ADR-1882 as amended on 2026-12-21): an
+  order `shared` of the kind `subscription` names the organization's `openai_subscription` record by its ID
+  (`subscription_id`), which the runner opens as the organization's record under the organization's credential key
+  (`model.access.org_opened`) only with exactly the ordered ID, never through the pool of the first program's
+  subscriptions.
+  A renewal of a session under such an order takes the organization's cached version, fetches a record not cached
+  here on demand and keeps the gateway's credential when none can be fetched (`model.gateways._organization_target`);
+  it never falls through to the owner's own record, and the stamp names the organization, so the own record of the
+  same version is another access.
+  An order of `platform`, of a shared API key or of a token file is `order_invalid`.
   A start makes the check of production logs (`outside`, ADR-775 §3): the models are not Anthropic's.
 - **Program of the session.**
   Every provisioning keeps the program the session runs, a start or resume as well as a renewal that follows an order

@@ -113,7 +113,8 @@ in the signed header which login it routes - the plaintext of a request is seale
 that serves it where one exists, else a runner device that serves it), stored only for a device that announced
 `login.program` (`_program_login_device`, `409 peer_outdated` otherwise), and the device stores its result as the
 owner's `openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the
-request, `CREDENTIAL_KINDS`)."""
+request, `CREDENTIAL_KINDS`) - or, for an admin's request naming the organization (`ORG_SUBSCRIPTION_KINDS`, ADR-1882
+as amended on 2026-12-21), as the organization's record under its credential key."""
 CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN})
 """The kinds the hub offers only to a valid central executor (ADR-1027 section 3, ADR-538 section 2: "The hub offers
 these device requests only to a central executor"): the check and the subscription login of the model-access records
@@ -172,7 +173,8 @@ CREDENTIAL_KINDS = {
     PROGRAM_LOGIN: frozenset({"openai_subscription"}),
 }
 """The credential kinds a device may write while answering a request of the kind (03-api.md section 6.1). For
-`program.login`: the second program's `openai_subscription` under `CK` (`PUT /v1/device/credentials`). For
+`program.login`: the second program's `openai_subscription` under `CK`, or the organization's under its credential key
+for an admin's request naming it (`PUT /v1/device/credentials`). For
 `model.login`: the third program's `google_subscription`, only in the central store, written only by a central
 executor and refused there until the owner decides (`agent_hub.model_credentials.store`) - no such request is taken
 before that (`CENTRAL_ONLY`)."""

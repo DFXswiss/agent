@@ -115,14 +115,18 @@ as the binding, so it never reaches a step of another kind or family - `subscrip
 subscription and the organization's subscriptions (both of the kind `subscription`), `api_key` and `platform` only
 themselves. Where such a walk finds nothing and nothing to wait for, the session gets no access with
 `combination_unavailable` and the detail `credential` (`_pinned_order`) instead of `model_access_unavailable`. A task
-pinned to the family of the second agent program (`openai`) walks the one step `own` of its pinned kind exactly like
-the first program's own step (`_program_order`, `program_step`; the owner decision of 2026-12-14 recorded in ADR-1027
-and ADR-538): the owner's own record of `openai_api_key` or `openai_subscription` under `CK` - missing: no access with
+pinned to the family of the second agent program (`openai`) takes, on the kind `subscription`, the organization's
+`openai_subscription` record first (`org_program_step`, ADR-1882 as amended on 2026-12-21: held under the
+organization's credential key like its first-program subscriptions, ADR-1892; the order `SHARED` with the record's ID,
+its limits kept under that ID; not usable now while the session's device does not hold the organization's key), and
+as its fallback - and on the kind `api_key` - the one step `own` of its pinned kind exactly like the first program's
+own step (`_program_order`, `program_step`; the owner decision of 2026-12-14 recorded in ADR-1027 and ADR-538): the
+owner's own record of `openai_api_key` or `openai_subscription` under `CK`. Neither record: no access with
 `combination_unavailable` and the detail `credential`; a record the session's device cannot open (no `CK`): not
 usable now, tried again after `RECHECK`; a record with a limit the hub keeps of it - under the family's own keys
 (`limits.own_key`, never the first program's) - as the first program's own record: refused by the device's runner,
-used up, or refused by its provider for the session that runs on it; else the order names the pinned kind from the own
-record (`OWN`). The central
+used up, or refused by its provider for the session that runs on it; else the order names the pinned kind from the
+organization's record (`SHARED`) or the own record (`OWN`). The central
 relay is no condition of it: it serves such a session as it serves the first program's, only while a central executor
 serves it online (`agent_hub.central.relay`). A task pinned to the relayed family (`google`) walks no step at all: its
 access is the central relay of ADR-538 section 3 (`agent_hub.agents.relay`), never a record a runner could open. Its
@@ -2231,13 +2235,15 @@ def _fixed(facts: Facts) -> Order | None:
 
 
 def _program_order(connection: Connection, facts: Facts) -> Order | None:
-    """The order of a session pinned to the second agent program's family (module docstring): its one own step
-    (`program_step`) taken like the first program's own step - free: the pinned kind from the own record (`OWN`);
-    not usable on the device, or used up: a wait until it is tried again or released (a child session as on a
-    used-up access); refused by its provider: no access for any session, as `walk` (the decision keeps the order of
-    a session that runs on it, `_holds`); missing, or nothing to wait for: `combination_unavailable` with the
-    detail `credential` (`_pinned_order`). No relay, executor or other kind is a condition or a fallback. None for
-    every other session.
+    """The order of a session pinned to the second agent program's family (module docstring): the organization's
+    record of the pinned subscription kind first (`org_program_step`, ADR-1882 as amended on 2026-12-21; free: the
+    order `SHARED` with the record's ID), and only when it is missing, not usable, used up or refused the one own step
+    (`program_step`) taken like the first program's own step - free: the pinned kind from the own record (`OWN`).
+    Not usable on the device, or used up: a wait until it is tried again or released (a child session as on a used-up
+    access), the earliest of both records; refused by its provider: no access for any session, as `walk` (the
+    decision keeps the order of a session that runs on it, `_holds`); neither record, or nothing to wait for:
+    `combination_unavailable` with the detail `credential` (`_pinned_order`). No relay, executor or other kind or
+    family is a condition or a fallback. None for every other session.
 
     **Production logs stay with Anthropic** (ADR-775 section 3, the rule `walk` applies to the first program's steps):
     the family is outside Anthropic, so once the session's task has read production logs (`Facts.logs`) its step is

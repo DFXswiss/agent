@@ -139,18 +139,21 @@ async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choic
 
 
 async def _program_own(env: Any, desired: Desired, order: Order, choice: selection.Choice, *, start: bool) -> Resolved:
-    """The owner's own record of a further program's family on the direct path (owner decision of 2026-12-14): opened
-    under the owner's `CK` like the first program's (`access.owner_opened`), provisioned with the family's upstream,
-    wire and the hub's allow-list (`access.own_body`). Only an own record exists for such a family - no subscription of
-    the organization, no token file and no DFX access -, so any other order is `order_invalid`. Its models are not
-    Anthropic's: a start makes the check of production logs as a start on DFX access does (`outside`, ADR-775
-    section 3). Its access key is none: the first program's own limits (`limits.own_key`) do not measure it.
+    """A record of a further program's family on the direct path: the organization's subscription of the family first,
+    the owner's own record as its fallback, both provisioned with the family's upstream, wire and the hub's allow-list
+    (`access.own_body`).
 
-    The subscription of the organization (ADR-1882 as amended on 2026-12-21): an order `shared` of the kind
-    `subscription` names the organization's record of the family (`subscription_id`), held like its Claude
-    subscriptions under the organization's credential key (ADR-1892); it is opened as the organization's record
-    (`access.org_opened`: the record of the session's organization with exactly that ID), never through the pool of the
-    first program's subscriptions."""
+    - An order `shared` of the kind `subscription` (ADR-1882 as amended on 2026-12-21) names the organization's record
+      of the family (`subscription_id`), held like its Claude subscriptions under the organization's credential key
+      (ADR-1892): opened as the organization's record (`access.org_opened`: the record of the session's organization
+      with exactly that ID), never through the pool of the first program's subscriptions; the stamp names the
+      organization.
+    - An order `own` (owner decision of 2026-12-14) is the owner's own record, opened under the owner's `CK` like the
+      first program's (`access.owner_opened`).
+
+    No token file, shared API key or DFX access exists for such a family, so any other order is `order_invalid`. Its
+    models are not Anthropic's: a start makes the check of production logs as a start on DFX access does (`outside`,
+    ADR-775 section 3). Its access key is none: the first program's limits (`limits.own_key`) do not measure it."""
     family = provision.family_of(desired.agent_program)
     shared = order.source == orders.SHARED and order.kind == "subscription" and order.subscription_id is not None
     if family is None or order.kind not in provision.ACCESS_KINDS or (order.source != orders.OWN and not shared):
