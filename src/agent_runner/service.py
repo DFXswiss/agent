@@ -1,11 +1,13 @@
 """LaunchDaemon of the runner (docs/platform/spec/05-runner.md section 1.1, 00-overview.md section 7).
 
 `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with `UserName=<runner user>`, `RunAtLoad`, `KeepAlive`,
-`ProcessType=Interactive` (no launchd throttling, HOT-61), `SoftResourceLimits.NumberOfFiles` (`files.plist_limit`,
-HOT-61), `EnvironmentVariables` (`AGENT_RUNNER_HOME`, `PATH`, the runner account's `HOME` and the other non-default
-runner settings, see decisions/RUN-01.md) and logs in `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Install and
-uninstall run `launchctl bootout` / `bootstrap system` (root required). Under pytest the plist is written into the
-runner home and launchctl is never called (pattern of `agent_cli.daemon.install_and_start_service`).
+`ProcessType=Interactive` (no launchd throttling, HOT-61), no resource limit key (launchd.plist(5): in a system-wide
+daemon `NumberOfFiles` and `NumberOfProcesses` also set the machine's `kern.max*`; the daemon bounds itself instead,
+`files.start` and `rlimits.bound_runner`, ADR-2020 L2 and L3), `EnvironmentVariables` (`AGENT_RUNNER_HOME`,
+`PATH`, the runner account's `HOME` and the other non-default runner settings, see decisions/RUN-01.md) and logs in
+`$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Install and uninstall run `launchctl bootout` / `bootstrap system`
+(root required). Under pytest the plist is written into the runner home and launchctl is never called (pattern of
+`agent_cli.daemon.install_and_start_service`).
 
 On the central executor's Linux host (`Config.container_host`) the same commands write, enable and remove the system
 unit `/etc/systemd/system/agent-runner.service` instead (`unit_text`): `User=` the unprivileged service account (not
@@ -71,7 +73,6 @@ def plist_data(config: Config, host: Host, user: str) -> dict[str, Any]:
         "RunAtLoad": True,
         "KeepAlive": True,
         "ProcessType": RUNNER_PROCESS_TYPE,
-        "SoftResourceLimits": {"NumberOfFiles": files.plist_limit()},
         "EnvironmentVariables": env,
         "StandardOutPath": str(config.log_dir / "runner.out.log"),
         "StandardErrorPath": str(config.log_dir / "runner.err.log"),

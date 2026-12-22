@@ -73,7 +73,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents import hosted
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import try_audit_lock
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
@@ -312,9 +312,9 @@ def settle(item: ItemContext, body: SessionReleaseBody) -> None:
 
 def expire(connection: Connection, session_id: UUID, now: datetime, effects: Effects) -> bool:
     """Clear an unanswered mark after `RELEASE_TIMEOUT` plus `DELIVERY_WINDOW` (section 3 step 5): its held-back
-    prompts are listed to the device again and the task stays. Lock order of `failover.sweep` with `SKIP LOCKED`;
-    whether it cleared the mark."""
-    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    prompts are listed to the device again and the task stays. Lock order of `failover.sweep` with `SKIP LOCKED`, the
+    audit lock without waiting (`audit.chain.try_audit_lock`, `AuditHeld`); whether it cleared the mark."""
+    try_audit_lock(connection)
     found = connection.execute(
         "SELECT t.id, s.device_id FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s",
         (session_id,),

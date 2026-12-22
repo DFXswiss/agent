@@ -7,11 +7,12 @@ each adding up to the hours, nothing before the back-fill's bound."""
 from __future__ import annotations
 
 import math
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.monitoring import capacity, runner_hours
 from agent_hub.monitoring.rollup import (
     NEVER,
@@ -108,6 +109,7 @@ def test_the_hours_hold_exactly_the_two_hour_sums_and_the_route_adds_up(watch: W
     assert watch.desk.rows(
         "SELECT wg_id, ts, kind, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
     ) == watch.desk.rows("SELECT * FROM hub.runner_usage_hour_kind ORDER BY 1, 2, 3")
+    assert_person_hours(watch)
     # every person's day holds the sum of its hours
     assert watch.desk.rows(
         "SELECT wg_id, (ts AT TIME ZONE 'UTC')::date, owner_id, sum(core_seconds) FROM hub.runner_usage_hour"
@@ -137,6 +139,37 @@ def test_the_hours_hold_exactly_the_two_hour_sums_and_the_route_adds_up(watch: W
         window.end,
     )[0]
     assert admin["total"] == pytest.approx(expected)
+
+
+def assert_person_hours(watch: Watch) -> None:
+    """Every person's hour of `runner_usage_person_hour` holds the sum of the person's rows of the hour over the kinds
+    (`rollup.PERSON_HOURS_FILL` of the pass, `PERSON_HOURS_RANGE` of the back-fill), one row per key of the hours."""
+    found = watch.desk.rows("SELECT * FROM hub.runner_usage_person_hour ORDER BY 1, 2, 3")
+    assert found
+    assert (
+        watch.desk.rows(
+            "SELECT wg_id, ts, owner_id, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+        )
+        == found
+    )
+
+
+@pytest.mark.parametrize(
+    "since",
+    [
+        datetime(2026, 11, 21, 0, tzinfo=UTC),
+        datetime(2026, 11, 21, 23, tzinfo=UTC),
+        datetime(2028, 2, 28, 17, tzinfo=UTC),  # across a leap day
+        datetime(2026, 12, 31, 22, tzinfo=UTC),  # across the year's end
+    ],
+)
+def test_the_hours_are_named_by_the_hub_time_of_their_start(since: datetime) -> None:
+    """`runner_hours._starts` names each hour of the answer as `format_time` names its start, the day's part formatted
+    once per day: no hour, part of a day, a whole day, past a day's end and the 90 days of the longest range."""
+    for count in (0, 1, 3, 24, 25, 2160):
+        assert runner_hours._starts(since, count) == [
+            format_time(since + index * runner_hours.HOUR) for index in range(count)
+        ]
 
 
 KINDS_SQL = "SELECT kind, sum(core_seconds) > 0 FROM hub.runner_usage_hour GROUP BY 1 ORDER BY 1"
@@ -169,6 +202,7 @@ def assert_moved_to_ci(watch: Watch) -> None:
     assert watch.desk.rows(
         "SELECT wg_id, ts, kind, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
     ) == watch.desk.rows("SELECT * FROM hub.runner_usage_hour_kind ORDER BY 1, 2, 3")
+    assert_person_hours(watch)
 
 
 def test_a_ci_vm_known_late_moves_to_ci_on_the_next_pass_without_a_new_sample(watch: Watch) -> None:
@@ -311,6 +345,7 @@ def test_a_test_vm_known_late_moves_to_its_kind_and_counts_once(watch: Watch) ->
     assert watch.desk.rows(
         "SELECT wg_id, ts, kind, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
     ) == watch.desk.rows("SELECT * FROM hub.runner_usage_hour_kind ORDER BY 1, 2, 3")
+    assert_person_hours(watch)
 
 
 def test_a_work_vm_with_the_id_of_a_test_vm_of_another_session_stays_a_work_vm(watch: Watch) -> None:
@@ -362,7 +397,8 @@ def test_a_rollup_stored_before_the_rule_keeps_its_value(watch: Watch) -> None:
 
 
 def hour_rows(watch: Watch, wg: str, user: str, at: Any, core: float, *, kind: str = "session") -> None:
-    """A row of `runner_usage_hour` and its rows of the kind and the person's day, as the rollup pass writes them."""
+    """A row of `runner_usage_hour` and its rows of the kind, the person's hour and the person's day, as the rollup pass
+    writes them."""
     watch.desk.execute(
         "INSERT INTO hub.runner_usage_hour (wg_id, ts, owner_id, kind, core_seconds) VALUES (%s, %s, %s, %s, %s)",
         wg,
@@ -378,6 +414,15 @@ def hour_rows(watch: Watch, wg: str, user: str, at: Any, core: float, *, kind: s
         wg,
         at,
         kind,
+        core,
+    )
+    watch.desk.execute(
+        "INSERT INTO hub.runner_usage_person_hour (wg_id, ts, owner_id, core_seconds) VALUES (%s, %s, %s, %s)"
+        " ON CONFLICT (wg_id, ts, owner_id) DO UPDATE SET core_seconds = hub.runner_usage_person_hour.core_seconds"
+        " + EXCLUDED.core_seconds",
+        wg,
+        at,
+        user,
         core,
     )
     watch.desk.execute(
