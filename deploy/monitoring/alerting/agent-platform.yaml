@@ -300,7 +300,7 @@
 # agent-runner-github-quota-low (warning, 0m). Less than 20 % of a GitHub
 # account's request quota is left (agent_runner_github_rate_remaining over
 # agent_runner_github_rate_limit below 0.2, per account and resource; HOT-52,
-# ADR-370). The branch keeper already waits then; GitHub steps of sessions wait
+# ADR-370). The conflict watch already waits then; GitHub steps of sessions wait
 # for the reset once it is used up. The panel "GitHub quota" of the devices
 # dashboard shows which type of work used it.
 #
@@ -2326,7 +2326,7 @@ groups:
           description: >-
             agent_runner_github_rate_remaining over agent_runner_github_rate_limit
             is below 0.2 for an account (account:<GitHub account ID>) and a
-            resource (core, graphql). The branch keeper waits while it is low;
+            resource (core, graphql). The conflict watch waits while it is low;
             once the quota is used up, GitHub steps of sessions wait for its
             reset (HOT-52, ADR-370). The panel "GitHub quota" of the devices
             dashboard shows the requests by type of work and endpoint.

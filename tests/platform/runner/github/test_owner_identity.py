@@ -15,7 +15,7 @@ import pytest
 
 from agent_runner.contexts import outcomes
 from agent_runner.credentials import acting, cache, identities
-from agent_runner.github import identity, keeper, ops, stand_in
+from agent_runner.github import identity, ops, stand_in
 from agent_runner.metrics import counters
 from agent_runner.operations import register
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
@@ -153,12 +153,12 @@ def test_an_unknown_owner_acts_with_no_identity_whoever_instructs(store_dsn: str
 
 
 def test_every_refused_use_of_another_persons_record_raises_the_alarm() -> None:
-    """The stand-ins of the branch keeper and of the outcome reads act for a task and are counted like every step; an
-    operation that still names itself a person's own read (`own_read`, whose path went with its last producer,
-    ADR-1316 P2) is counted as well."""
+    """The stand-ins of the background reads (the conflict watch, the moved-target check) and of the outcome reads act
+    for a task and are counted like every step; an operation that still names itself a person's own read (`own_read`,
+    whose path went with its last producer, ADR-1316 P2) is counted as well."""
     context = SimpleNamespace(log=io.StringIO())
     stand_ins = (
-        keeper.Stand(ALICE, RELEASED_WG, task_id="task-1", session_id="session-1"),
+        stand_in.Stand(ALICE, RELEASED_WG, task_id="task-1", session_id="session-1"),
         outcomes.Reader(ALICE, RELEASED_WG, task_id="task-1", session_id="session-1"),
     )
     for standing in stand_ins:

@@ -40,7 +40,8 @@ the waits for the checks of its commit (`Waiters`):
 
 So the one state a session reads (`merge.checks_state`: pending, failure, success) is never older than the event that
 changed it; the single runs' details may lag by up to the window. `push` and `pull_request` events also start the
-branch keeper's next round early (`keeper_pause`: `KEEPER_MIN_S` after the event).
+next tick of the conflict watch early (`keeper_pause`: `KEEPER_MIN_S` after the event; the names are the former
+branch keeper's, whose tick this was).
 
 **Waiting for checks** (`wait`): `github.get_checks` with `wait_seconds` (`merge.get_checks`) waits on `Waiters` for an
 event of its commit, at most until its fallback time (`fallback_s`: `quota.FRESH_LIVE_S` while live, else
@@ -75,6 +76,10 @@ PULL_S = 60.0
 LIVE_S = 180.0
 REFUSED_S = 3600.0
 KEEPER_MIN_S = 15.0
+TICK_S = 120.0
+"""The tick of the daemon task `github_pr_watch` (`tasks.run_watch`: the conflict watch and the moved-target check;
+`keeper_pause` waits it, the name kept from the branch keeper, which left the runner with ADR-1316 P9a) and the
+fallback of the fetches that wait for a hint (`autofix.run`, `notices.delivery.run`)."""
 DRAIN_CHECK_S = 30.0
 MAX_PAGES = 20
 GOOD_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
@@ -320,7 +325,7 @@ async def run(context: Any) -> None:
 
 
 async def keeper_pause(context: Any, seconds: float) -> None:
-    """The branch keeper's pause between two ticks: `seconds`, or until a `push` or `pull_request` event asked for a
+    """The conflict watch's pause between two ticks: `seconds`, or until a `push` or `pull_request` event asked for a
     round - then `KEEPER_MIN_S` more, so a burst of events never runs rounds back to back (module docstring)."""
     feed = feed_for(context)
     if await until(context, feed.keeper, seconds):
