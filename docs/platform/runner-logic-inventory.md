@@ -76,12 +76,13 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 145 | 10 | 4 | 159 |
-| medium | 195 | 24 | 13 | 232 |
+| medium | 196 | 24 | 13 | 233 |
 | low | 92 | 23 | 86 | 201 |
-| total | 432 | 57 | 103 | 592 |
+| total | 433 | 57 | 103 | 593 |
 
-592 items in 955 modules; 458 modules decide nothing (their line in the module table names why).
+593 items in 955 modules; 458 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
+On 2026-12-22 the item MI-44 (the device's copy of the orchestrator takeover bound, which #1993 added and the inventory had missed) was added with the verdict "moves" to WP-13; its line numbers refer to fdbfe1d.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -175,7 +176,7 @@ are their own tasks already and only referenced here.
   - State: planned
 - Package: [WP-13](runner-logic-inventory/work-packages.md)
   - Title: Hosted orchestrator: the hub judges every relayed request and owns the pairing's exemptions
-  - Items: 7
+  - Items: 8
   - Depends on: WP-00, ADR-538 P4 (MI-22, MI-24)
   - State: planned
 - Package: [WP-14](runner-logic-inventory/work-packages.md)
@@ -2350,6 +2351,15 @@ covers that.
   - Where: `src/agent_runner/install/root.py` `maintain` (539), `ensure_golden` (445), `ensure_work_image` (462), `ensure_watcher` (498), `_started_status` (215), `postinstall` (230), `prune_versions` (129); `src/agent_runner/install/daemons.py` `maintenance_plist` (54)
   - Decides: Every 15 minutes: build a golden when no ready one has the installed pins (an own device only once a session needed one), build a work image when the newest is not from the installed sources, load the network-boundary watcher again when it does not run, and remove the whole installation when the runner's status says the hub removed the device.
   - Package: WP-02
+- ID: MI-44
+  - Risk: medium
+  - Verdict: moves
+  - Kind: threshold, schedule, local-state
+  - Where: `src/agent_runner/orchestrator/work.py` `TAKEOVER_SECONDS` (74), `sweep` (314); `src/agent_runner/orchestrator/moves.py` `_adoptable` (233), `adopt` (249); line numbers of `develop` fdbfe1d (#1993, 3f5d9044d, added the name; the inventory had missed it)
+  - Decides: How long the orchestrator row and the kept sealed state of an ended main session stay on the device (24 hours): `work.sweep` keeps them that long and then ends the guest's orchestrator and forgets the row, and `moves._adoptable` hands the state over to the next main session of the same task and owner only within that time (ADR-940 section 7). It is a copy of the hub's `TAKEOVER_BOUND_SECONDS` (`agent_hub.agents.orchestrator`: `_parked_of`, `expire_restores`, the job `agents.restore_bound`), a policy threshold and a schedule, not a physical necessity (ADR-820 section 3).
+  - Why: the sweep's schedule and the takeover bound move to the hub, which orders the takeover and the forgetting; `_adoptable`'s copy of the bound is removed once the hub's order is authoritative.
+  - Allow-list: `tests/platform/runner_decisions/WP-13.json`, entry `agent_runner.orchestrator.work:TAKEOVER_SECONDS`, `ceiling` 4 (a decision the inventory had missed, so a new item may add it)
+  - Package: WP-13
 - ID: MQ-01
   - Risk: medium
   - Verdict: moves
@@ -3094,8 +3104,8 @@ covers that.
   - Risk: medium
   - Verdict: stays
   - Kind: admit, policy-check
-  - Where: `src/agent_runner/orchestrator/work.py` `fit` (111), `_shape` (92), `_org` (100), `org_reason` (106), `keys` (147), `handover` (207), `_verified` (230), `TAKEOVER_SECONDS` (74); `src/agent_runner/orchestrator/moves.py` `_adoptable` (233), `adopt` (249)
-  - Decides: Whether the device draws and signs orchestrator keys and passes the handover: only for a running main session on a platform device, in a private organization whose owner is its only active user, with a handover signed by the task owner's key from the verified log. Whether the sealed state of an ended main session goes over to the next main session of the same task and owner (ADR-940 section 7): only within `TAKEOVER_SECONDS` of its end. The hub orders the takeover within its own bound, but it is untrusted (00-overview.md section 3) and cannot open the sealed state, so the device that holds the state bounds how long it hands it on; the bound decides no placement or schedule.
+  - Where: `src/agent_runner/orchestrator/work.py` `fit` (111), `_shape` (92), `_org` (100), `org_reason` (106), `keys` (147), `handover` (207), `_verified` (230)
+  - Decides: Whether the device draws and signs orchestrator keys and passes the handover: only for a running main session on a platform device, in a private organization whose owner is its only active user, with a handover signed by the task owner's key from the verified log.
   - Package: -
 - ID: MI-40
   - Risk: medium
@@ -5873,7 +5883,7 @@ covers that.
 - Module: `src/agent_runner/orchestrator/journal.py`
   - Items: MI-23
 - Module: `src/agent_runner/orchestrator/moves.py`
-  - Items: MI-20, MI-22
+  - Items: MI-22, MI-44
 - Module: `src/agent_runner/orchestrator/reconcile.py`
   - Items: none - runs hub's items in order
 - Module: `src/agent_runner/orchestrator/store.py`
@@ -5881,7 +5891,7 @@ covers that.
 - Module: `src/agent_runner/orchestrator/vm_retire.py`
   - Items: MI-22
 - Module: `src/agent_runner/orchestrator/work.py`
-  - Items: MI-20, MI-24
+  - Items: MI-20, MI-24, MI-44
 - Module: `src/agent_runner/orgs/__init__.py`
   - Items: none - empty package marker
 - Module: `src/agent_runner/orgs/audit.py`
