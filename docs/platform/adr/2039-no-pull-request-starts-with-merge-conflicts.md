@@ -61,7 +61,7 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
    - A starting point without a common history with the working branch (an orphan branch such as `gh-pages`) is no work on the working branch and stays allowed; GitHub itself refuses a pull request between unrelated histories.
    - A head in the identity's fork (HOT-33) is read in the fork and compared as `<fork owner>:<branch>`, as GitHub compares across a fork network; the base and the merge base are read in the repository.
    - A repository without `develop` is checked against its default branch.
-   - **Section 5a, stacked work** (decision of the task's main session, 2026-12-22, the same rule as the team's git conventions skill).
+   - **Section 5a, stacked work** (decision of the task's main session, 2026-12-22).
      A new branch starts from the freshly fetched head of the base branch its pull request will target, as a rule the repository's working branch, never from an older commit and as a rule never from another pull request's branch.
      The same page or the same files are no reason to stack.
      The only exception: the work is impossible without that pull request's unmerged code, and that pull request is free of conflicts at that moment (`mergeable` freshly read true); it is then named under `Depends on`.
