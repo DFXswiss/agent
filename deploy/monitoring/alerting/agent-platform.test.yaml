@@ -653,6 +653,26 @@ tests:
         alertname: agent-hub-device-start-failing
         exp_alerts: []
 
+  # The hub's unclean starts (task 01a29f27): the hub counts the 24 hours itself, so the rule has no `for`. Two unclean
+  # starts within the day fire at once; one (a host reboot) does not.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_unclean_starts{server="hub-host", window="24h"}'
+        values: '2x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-restarts-unclean
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_unclean_starts{server="rebooted-hub", window="24h"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-restarts-unclean
+        exp_alerts: []
+
   # Hub database per active task (HOT-37): 60 MB from the start fires at minute 30; a healthy hub (1 MB per task)
   # never fires.
   - interval: 15s
