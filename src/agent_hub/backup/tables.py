@@ -709,6 +709,11 @@ EXCLUDED: Mapping[str, str] = {
         " the fill has not started), so a restore starts without one and the hub's first start fills again, which"
         " writes the span rows the restore holds already"
     ),
+    "org_access_totals": (
+        "the totals of an organization's accounts and access the job orgs.access_totals counts (migration"
+        " 20261219165512_org_access_totals, ADR-1811), derived from the members, passkeys, agents and sessions: a"
+        " restored hub counts again when an admin asks, and until then the first page says it counts"
+    ),
     "audit_verify": (
         "the hub-wide stored verification of the audit chain (migration 20261215151724_audit_verify), derived from"
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
@@ -731,6 +736,12 @@ EXCLUDED: Mapping[str, str] = {
 EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery", "github_delivery_raw", "prompt_route_start"})
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
+
+EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay"})
+"""The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0): a
+restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
+as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
+table."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 

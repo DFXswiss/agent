@@ -312,6 +312,25 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span)
     "org_member_span_fill": [("id", SI), ("after_org", U), ("done", BOOL), ("pending", A)],
+    # the totals of an organization's accounts and access the job orgs.access_totals counts (ADR-1811, migration
+    # 20261219165512_org_access_totals)
+    "org_access_totals": [
+        ("org_id", U),
+        ("requested_at", TS),
+        ("counted_at", TS),
+        ("accounts", INT),
+        ("admins", INT),
+        ("passkeys", INT),
+        ("removed_passkeys", INT),
+        ("agents", INT),
+        ("inactive_agents", INT),
+        ("sessions", INT),
+        ("org_devices", INT),
+        ("platform_devices", INT),
+        ("run_at", TS),
+        ("run_after", U),
+        ("run_counts", J),
+    ],
     # `session_vm_cpus`: the cores of the workgroup's session VM (ADR-1085 D5, migration 20261214082227_session_vm_cpus)
     "wg": [
         ("id", U),
@@ -3341,6 +3360,10 @@ APPEND_ONLY = (
     "core_pull_task",
     # every revert of a core pull request the hub found (TASK-GLANCE, migration 20261214173809_core_pull_stages)
     "core_pull_revert",
+    # a snapshot of the open pull requests and its counts per person, written once and kept (E-66, #1831, migration
+    # 20261219191842_core_pull_open_history)
+    "core_pull_open_snapshot",
+    "core_pull_open_person",
     # what a merge left open and every change of it (ADR-1153, migration 20261214132141_merge_obligation)
     "merge_obligation",
     "merge_obligation_step",
@@ -3395,6 +3418,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "org_member": ("org_id", "principal_id"),
     "org_member_span": ("org_id", "principal_id", "joined_seq"),
     "org_member_span_fill": ("id",),
+    "org_access_totals": ("org_id",),
     "wg_access": ("wg_id", "user_id"),
     "wg_device": ("wg_id", "device_id"),
     "org_device": ("org_id", "device_id"),
@@ -4519,13 +4543,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "task_due_day",
             "core_pull_intent",
             "core_pull_intent_run",
-            "core_pull_open_snapshot",
-            "core_pull_open_person",
             "session_combination",
         ):
-            # a snapshot of the open pull requests and its counts are written once and kept (E-66, #1831, migration
-            # 20261219191842_core_pull_open_history); the combination of a review child is written once and its
-            # trigger refuses a change (E-66, ADR-1882, migration 20261221084416_session_combination);
+            # the combination of a review child is written once and its trigger refuses a change (E-66, ADR-1882,
+            # migration 20261221084416_session_combination; the snapshots of the open pull requests are `APPEND_ONLY`);
             # the intents of the shadow of the hub's pull request orchestration, recorded once per key and never
             # changed (E-66; ADR-1661, migration 20261218175158_pr_flow_intent);
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks); a
@@ -4634,13 +4655,15 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
-        elif table in ("ci_handover", "audit_verify", "audit_read_wait", "github_delivery_relay"):
+        elif table in ("ci_handover", "audit_verify", "audit_read_wait", "github_delivery_relay", "org_access_totals"):
             # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs); the stored
             # verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191, migration
             # 20261215151724_audit_verify); a read's first row that waited for its place in the chain is kept, its
             # chained_seq set once (ADR-063 section 3 amendment of 2026-12-18, migration 20261218173012_audit_read_wait)
-            # - and the relay's position in the stored GitHub deliveries is only moved forward, never deleted
-            # (ADR-1937 section 4.5, migration 20261221213000_github_delivery_raw)
+            # - the relay's position in the stored GitHub deliveries is only moved forward, never deleted
+            # (ADR-1937 section 4.5, migration 20261221213000_github_delivery_raw) - and the totals of an
+            # organization's accounts and access are replaced by the job's steps, never deleted (ADR-1811, migration
+            # 20261219165512_org_access_totals)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table

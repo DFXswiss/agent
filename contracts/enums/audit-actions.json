@@ -926,6 +926,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.access",
+      "group": "read"
+    },
+    {
       "action": "read.org.market_prices",
       "group": "read"
     },
