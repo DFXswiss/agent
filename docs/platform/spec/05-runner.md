@@ -4571,6 +4571,26 @@ is sealed (04-crypto.md §4.11b) with the person of its last turn and sent to th
 the open task where ADR-608 §3 allows it.
 The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a live session of this
 device are handed over the same way.
+**The state from the hub's reader** (ADR-1316 P3, 2026-12-21): a link of the core organization of a repository the
+assignment's `core_repos` lists is covered by the hub's reader of ADR-1137.
+Its report names the pull request in the
+clear (`pull {repo, number}`); once the hub's own records tie that pull request to the link's task
+(`hub.core_pull_task`), its item carries the hub's state of the link (`pull`) - `merged`, `closed`, `checking` while
+GitHub's merge state is not computed for the current head and base, else `conflict` or `clean` for exactly that head
+and base tip, derived by the hub from its reader's row -, which the watch reports as it is, with no read of the pull
+request for its state, no base tip read and no batch query.
+The device then reads GitHub with the task's identity only where the hub asks for it: for a `conflict`, the pull
+request once for its head repository (the reader keeps no fork, so a fork's conflict is told as a fork's and
+`keeper.moved` is asked, as for a link read at GitHub), and the keeper's merge on exactly the head and base tip the
+hub names, the conflict's key and row, reading only their merge base (the conflicting files), and the migration note
+of the notice on the same tip and head;
+while the hub's `text_due` holds (its head, base, base tip or GitHub's `updated_at` moved since the mark of the last
+judgement), the pull request for its title and text, the base tip, the rule on a new tip and the changed files when
+the text changed; that judgement goes back with the hub's `text_mark`.
+A covered link whose item carries no `pull` is `checking` and read nowhere (ADR-1316
+section 5, no device fallback).
+A link the reader does not cover (another organization, a repository it does not read,
+an older hub without `core_repos`, or an item marked `unbound`) is read as above.
 A conflict the hub reports as told (`told_key`) is not told again.
 A pull request
 a task ran `github.merge_base` on (any of its sessions on this device; the device reads its own operation journal) without a link of its own is watched for its live newest main

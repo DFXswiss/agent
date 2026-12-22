@@ -98,9 +98,15 @@ RAISES: dict[int, Raise] = {
         "a runner of version 8 drops an organization admin's click, consents and screen of the organization's login",
     ),
     10: Raise(
+        "ADR-1316",
+        RULE,
+        "a runner of version 9 ignores pull, unbound and core_repos of GET /v1/device/pr-watch and reads a core pull"
+        " request's state from GitHub",
+    ),
+    11: Raise(
         "ADR-1907",
         RULE,
-        "a runner of version 9 ignores subscriptions.admin_private and refuses an order of an admin's private"
+        "a runner of version 10 ignores subscriptions.admin_private and refuses an order of an admin's private"
         " organization on a subscription of an organization its owner is an admin of",
     ),
 }
