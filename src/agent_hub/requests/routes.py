@@ -13,8 +13,9 @@
 presence, the features it announced on its last live-channel connection (`agent_hub.device.features`) and the
 purposes it can serve (`can`); with the query `purpose` (and `org`, `wg`, `task`) the hub orders the rows for that
 purpose and names the `preferred` device (`agent_hub.requests.purposes`, E-58: no client chooses a device itself); for
-a subscription purpose with `org` of an active admin of it the rows of that organization are the devices that hold its
-credential key (`eligibility.org_key_holders`, ADR-1892), the devices `POST /v1/device-requests` admits there. A
+a subscription purpose (`purposes.ORG_KEY_PURPOSES`, `program_login` of the second program's login included) with
+`org` of an active admin of it the rows of that organization are the devices that hold its credential key
+(`eligibility.org_key_holders`, ADR-1892), the devices `POST /v1/device-requests` admits there. A
 malformed query is `400 request_invalid`, `org`, `wg` or `task` without `purpose` too (and the purpose
 `pull_status`, which no device serves any more: the hub keeps the state of pull requests itself, ADR-1137, ADR-1316); a
 task the caller cannot read is `404 not_found`. The rules of requests live in `agent_hub.requests.store`.

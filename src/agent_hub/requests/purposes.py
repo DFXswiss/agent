@@ -23,10 +23,11 @@ last live-channel connection (`agent_hub.device.features`):
   every other purpose by the devices that `can` serve it (no device reads the state of a pull request: the hub keeps
   it, ADR-1137, ADR-1316);
 - `org` keeps only the rows of that organization (a company account's connection, KOR-47); for a subscription purpose
-  (`ORG_KEY_PURPOSES`) of an active admin of `org` while the switch `org_subscriptions` is on, the rows of that
-  organization are the devices that hold its credential key now (ADR-1892: the devices a login of its subscription
-  goes to, also for an admin admitted without consent or without own workgroup access), with `can`, presence and the
-  runner-version rule as for every row;
+  (`ORG_KEY_PURPOSES`: the three of the first program's subscription and `program_login`, the login of the
+  organization's subscription of the second program, ADR-1882 amendment of 2026-12-21) of an active admin of `org`
+  while the switch `org_subscriptions` is on, the rows of that organization are the devices that hold its credential
+  key now (ADR-1892: the devices a login of its subscription goes to, also for an admin admitted without consent or
+  without own workgroup access), with `can`, presence and the runner-version rule as for every row;
 - `task` (a task the caller reads, `404 not_found` otherwise) names the device of its current main session;
 - the order: the task's device first, then the devices that serve the purpose, then online ones, then those assigned
   to `wg`, then by device ID (ascending); the rows of one device stay together;
@@ -84,10 +85,11 @@ CAPABILITIES = (
     PROGRAM_LOGIN,
 )
 PURPOSES = frozenset({REQUEST, CREDENTIAL_CHECK, MODEL_ACCESS, *CAPABILITIES})
-ORG_KEY_PURPOSES = frozenset({SUBSCRIPTION_LOGIN, SUBSCRIPTION_PARALLEL, SUBSCRIPTION_SCREEN})
-"""The purposes of a login or mailbox check of an organization's subscription (ADR-1892): with `org` an active admin of
-that organization gets its devices that hold its credential key (`agent_hub.credentials.eligibility.org_key_holders`),
-not the devices of the admin's own `CK`."""
+ORG_KEY_PURPOSES = frozenset({SUBSCRIPTION_LOGIN, SUBSCRIPTION_PARALLEL, SUBSCRIPTION_SCREEN, PROGRAM_LOGIN})
+"""The purposes of a login or mailbox check of an organization's subscription (ADR-1892), the second program's login
+of the organization's record included (`program_login`, `agent-platform program login --org`, ADR-1882 amendment of
+2026-12-21): with `org` an active admin of that organization gets its devices that hold its credential key
+(`agent_hub.credentials.eligibility.org_key_holders`), not the devices of the admin's own `CK`."""
 CENTRAL_PURPOSES = frozenset({CREDENTIAL_CHECK, *CAPABILITIES})
 """The purposes whose requests need a credential (ADR-538 section 4): a central executor may take them (`choose`)."""
 WAYS = "github.ways"

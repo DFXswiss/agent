@@ -11,10 +11,18 @@ without an admin get nothing.
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
+from agent_hub.credentials import eligibility
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
 from tests.platform.hub.github.support import Studio
-from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _online
+from tests.platform.hub.subscriptions.test_org_owned import (
+    _first_key,
+    _key_epoch,
+    _login_devices,
+    _online,
+    _without_own_access,
+)
 
 KIND = "openai_subscription"
 Json = dict[str, Any]
@@ -77,6 +85,41 @@ def test_an_admin_logs_the_organizations_subscription_in_and_its_device_stores_i
         json={"record": key, "expected_version": 0, "request_id": request_id},
     )
     assert other.status_code == 403
+
+
+def test_the_login_of_the_organizations_subscription_gets_the_devices_of_its_key(desk: Any) -> None:
+    """`agent-platform program login --org` asks `GET /v1/me/devices?purpose=program_login&org=` (`devicereq.
+    org_serving_device`): an active admin - one admitted without consent and one without own access to the
+    organization's workgroups - gets the devices that hold the organization's key (`purposes.ORG_KEY_PURPOSES`,
+    `eligibility.org_key_holders`) with the device that runs the program's login preferred, and its `program.login`
+    to that device is admitted; the admitted admin's own `CK` names no device of the organization."""
+    studio = Studio(desk)
+    scene, device = studio.scene, studio.scene.device
+    admitted = studio.promote(scene.writer)
+    _first_key(studio, admitted)
+    studio.execute(  # admitted, never accepted (ADR-060): the projection of an `admit` entry
+        "UPDATE hub.org_member SET consented = false WHERE org_id = %s AND principal_id = %s", studio.org, admitted.id
+    )
+    program_device(desk, device)
+    _online(studio, device)
+    _without_own_access(studio, scene.admin)
+    with studio.hub.pool.connection() as connection:
+        assert UUID(studio.org) not in {item.org_id for item in eligibility.eligible_devices(connection, admitted.id)}
+    for admin in (admitted, scene.admin):
+        found = _login_devices(admin, studio.org, "program_login")
+        assert found["preferred"] == device.id
+        assert {row["device_id"] for row in found["devices"]} == {device.id, scene.other_device.id}
+        assert {row["org_id"] for row in found["devices"]} == {studio.org}
+        [row] = [row for row in found["devices"] if row["device_id"] == device.id]
+        assert "program_login" in row["can"]
+        assert _login(studio, admin)
+    plain = admitted.browser.get("/v1/me/devices").json()["devices"]
+    assert [row for row in plain if row["org_id"] == studio.org] == []
+    # a former admin gets nothing for the organization
+    studio.execute(
+        "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s", studio.org, admitted.id
+    )
+    assert _login_devices(admitted, studio.org, "program_login") == {"devices": [], "preferred": None}
 
 
 def test_a_member_that_is_no_admin_cannot_log_the_organizations_subscription_in(desk: Any) -> None:
