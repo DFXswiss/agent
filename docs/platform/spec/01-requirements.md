@@ -1849,8 +1849,6 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (concept of step 1, packages W1 to W4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen).
     W1 is built (#1964): every event accepted and stored whole and in the clear in `hub.github_delivery_raw`, the readers fed after the commit by the job `webhooks.relay`.
     W2 to W4 and the body limit of section 4.6 are open.
-  - Status: offen
-  - Where: [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (concept of step 1, packages W1 to W4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-95
   - Ref: [E-95](../KONZEPT.md#e-95)
   - Rule (short): Every subscription, of a person or of an organization, is measured and renewed only by the central executor on the hub host; once one measures, no other device does, and among devices only central executors read an organization's key.
