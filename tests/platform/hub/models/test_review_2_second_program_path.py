@@ -22,8 +22,9 @@ and the profile the coordinator's real Review 2 job names - and passes, in order
 
 Simulated are only the facts `test_review_child` simulates: the release's acceptance, the owner's record of the family,
 the devices' features, and `agent_hub.automerge.rules.policy.gates_take_decision`, which `_accepted` forces True - the
-release's own value since the gates are central (`policy.GATE_WORK_MINIMUM`, ADR-1932 amendment of 2026-12-22, pinned
-by `tests/platform/hub/automerge/rules/test_review2_gates_central.py`), forced so the path does not depend on it.
+release's own value once the gates are central (`policy.GATE_WORK_MINIMUM` rises to 7, ADR-1932 amendment of
+2026-12-22, pinned by `tests/platform/hub/automerge/rules/test_review2_gates_central.py`), forced so the path does not
+depend on it.
 Not part of it: the device's
 start of the child (`agent_runner.subagents.remote` `_start`), the opening of the owner's record on the device
 (`agent_runner.model.ordered._program_own`) and the guest's start of the second program."""
