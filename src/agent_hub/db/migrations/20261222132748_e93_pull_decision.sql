@@ -34,7 +34,7 @@ CREATE TABLE hub.core_pull_decision (
   facts_built_at   timestamptz,
   source_changed_at  timestamptz,
   PRIMARY KEY (repo_id, number),
-  CHECK (verdict <> 'merge' OR (assessed_sha = head_sha AND cardinality(blockers) = 0))
+  CHECK (verdict <> 'merge' OR (assessed_sha IS NOT NULL AND assessed_sha = head_sha AND cardinality(blockers) = 0))
 );
 
 CREATE INDEX core_pull_decision_live ON hub.core_pull_decision (repo_id, number) WHERE verdict <> 'ended';

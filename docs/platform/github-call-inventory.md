@@ -3,7 +3,7 @@
 Status: compiled 2026-12-22 from `develop` 549ec89 for [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md).
 It lists the modules that call the GitHub API, so the parts of ADR-1869 can move each of them onto the Agent DB or the central synchronizer ([KONZEPT E-93](KONZEPT.md#e-93)).
 
-Method: a scan of `src/` for the GitHub API address (`api.github.com`), `gh api`, the hub's App client (`GitHubApp`, its `rest` and `graphql` calls, `GitHubRead`, `github_access`) and the runner's client (`agent_runner.github.client`).
+Method: a scan of `src/` for the GitHub API address (`api.github.com`), `gh api`, the hub's App client (`GitHubApp`, its `rest` and `graphql` calls, `GitHubRead` and its `read.file`, `read.get` and `read.items` calls, `github_access`, the writer's read scope reused with `httpx`) and the runner's client (`agent_runner.github.client`); the hub's part was scanned again at the head of pull request #1869.
 A module that only names these in a text, a type or a configuration is listed where it matters for the move, and the column "Kind" says so.
 The scan finds call sites, not every path that reaches them: each later part confirms the paths of the modules it moves before it moves them.
 
@@ -27,7 +27,11 @@ Part 1 moves no call site: it adds the stored decision that the later parts move
 |---|---|---|---|
 | `merging/github_writer.py` | read | The merge executor's look after a write: whether GitHub merged the pinned head (`merged_at`) and whether the request waits in the merge queue (`queued`, `dequeue`) | 2 |
 | `glance/github.py`, `glance/check.py` | read | The job `glance.stages`: the stages and reverts of merged core pull requests | 4 |
+| `automerge/declared.py` | read | The declared switch file of a head (`read.file`) and the compare of a base merge (`read.get` in `merge_base`) | 4 |
 | `coordinator/carry.py`, `coordinator/scope.py` | read | The coordinator's carry-over of reviews and the Review 1 scope: commits and compares | 4 |
+| `coordinator/basemerge.py` | read | The coordinator's prepared base merge: two compares in `overlap` | 4 |
+| `coordinator/checks.py` | read | The coordinator's triage of red checks: check-run annotations and Actions runs | 4 |
+| `release/facts.py` | read | The job `release.facts`: one GraphQL read of the release pull request `staging` -> `main` (state, branches, head, GitHub's computed merge, head of `main`) | 4 |
 | `centralbuilds/jobs.py` | read | The head read of a central build | 4 |
 | `dfx_app/provider.py`, `dfx_app/reader_app.py`, `dfx_app/scoped_reader.py` | read, credential | The installations and repositories of the DFX App and its tokens | 4 |
 

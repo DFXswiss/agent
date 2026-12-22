@@ -145,6 +145,11 @@ def test_the_job_stores_decisions_keeps_versions_and_ends_the_ended(
             "UPDATE hub.core_pull_decision SET assessed_sha = %s WHERE repo_id = %s AND number = %s",
             ("b" * 40, repo, OPEN_WITH_FACTS),
         )
+    with pytest.raises(psycopg.errors.CheckViolation):  # a `merge` without an assessed head
+        owner.execute(
+            "UPDATE hub.core_pull_decision SET assessed_sha = NULL WHERE repo_id = %s AND number = %s",
+            (repo, OPEN_WITH_FACTS),
+        )
 
     # a later pass on the same data changes only the times: no version
     clock.advance(60)
