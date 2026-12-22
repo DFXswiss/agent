@@ -1439,8 +1439,9 @@ another of them remains, so avoiding never makes a strained or failing device el
 none remains (`core.choose(avoid=...)`; the log line ends with `avoided=<device>`).
 A work VM whose start failed is
 requested again on the session's own device, a child session whose start failed gets no attempt elsewhere, a session
-that already worked and whose resume failed is neither avoided nor counted, and an operator's chosen device that the failed start was on is avoided like any other (`core.choose(preferred=...,
+that already worked and whose resume failed is not counted, and an operator's chosen device that the failed start was on is avoided like any other (`core.choose(preferred=...,
 avoid=...)`, the log names `preferred=<device>:avoided`).
+A session that already worked and whose resume failed is not avoided either, except one whose resume the hub's watchdog ended (`stalled` with `resuming` before it, §4.6.6, task 01a29cae of 2026-12-22): its attempt avoids the device like a failed start, without being counted (`health.STALLED_RESUME`).
 The targets of ADR-631 (a move, a child) are judged without point (7): their own room test decides.
 The fit also
 gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
@@ -1935,6 +1936,9 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   2026-12-04, and likewise a turn the session left for `resuming` or `suspended` without an `idle` (its device
   resumed it again while the turn ran), ADR-371 addendum of 2026-12-11 -, first the last accepted prompt again (`failover_of`
   the failed session, as §4.6.5).
+  It takes that prompt again as well for a turn that ended (`idle`) to wait for a subagent or an operation at work below it, after which the watchdog ended the session's resume, unless a credit, budget, model-quota or model-switch pause came after the turn (task 01a29cae of 2026-12-22).
+  The attempt after a resume the watchdog ended avoids that device while another one is eligible (like a failed
+  start, §4.6.2 point 8, without counting as a start failure).
   Attempt n waits 30 s, 2 min, 10 min (task `scheduling`, reason `recovering`); a
   prompt of a person ends the wait.
   After three attempts in a row since the last session a person caused or the last
@@ -1947,6 +1951,11 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   `sandbox_ready` (10 min), `agent_starting` (15 min), `prompt_delivering` (20 min), `resuming` (20 min): `failed` with
   `stalled` by the hub, `reconcile` to the device, then the automatic next attempt; `stopping` beyond 10 min ends
   `stopped` with `stalled`.
+  A main session whose resume began after its turn had ended (`idle` after its newest `working`) and that the
+  watchdog ends in `resuming` with nothing open - no undelivered prompt, no subagent or operation at work below it -
+  only rests: the task is `idle`, not `failed`, and its next prompt or notice starts a session from the newest
+  checkpoint (as a session whose agent exited after its turn, addendum of 2026-12-14 to ADR-076).
+  A session suspended after its turn for a credit, budget, model-quota or model-switch pause does not rest: its device resumes it for a continuation the hub cannot see, so the task stays `failed`.
   A main session in `prompt_delivering` without a prompt of the queue to deliver waits in its terminal (ADR-544) and is never stalled (`at_terminal`).
   A `resuming` main session of an active monitor whose `resuming` carries no reason (a runner before ADR-1495 section 7) is not ended while a run of that monitor on that session was reported `ok` after the resume began and within the last 20 min and no prompt routed to the session is still undelivered, for at most 60 min after the resume began (`monitor_runs`).
   A named resume (`platform_wake`), a resume for an undelivered prompt (a fixed runner resumes for a prompt of the queue without a reason), one past 60 min, runs that stop reporting `ok` and a mode that is off are a real stall, ended as above and started again by the next attempt.
