@@ -434,10 +434,12 @@ def _audit_lock_held(bench: Bench) -> Iterator[None]:
         yield
 
 
-def _sent(call: Callable[[], Any]) -> Any:
-    """`call` in a thread of its own, failing after 10 s: a call that waited for the held lock never ends in time."""
-    with ThreadPoolExecutor(max_workers=1) as worker:
-        return worker.submit(call).result(timeout=10)
+def _sent(worker: ThreadPoolExecutor, call: Callable[[], Any]) -> Any:
+    """`call` in the worker's thread, failing after 10 s: a call that waited for the held lock never ends in time. The
+    worker is made before the lock is taken (`with ThreadPoolExecutor(...) as worker, _audit_lock_held(...)`, as
+    `tests/platform/hub/core/test_read_log_wait.py` does), so the lock is let go before the executor joins its thread
+    and a waiting call fails the test after 10 s instead of hanging it."""
+    return worker.submit(call).result(timeout=10)
 
 
 @pytest.fixture
@@ -463,15 +465,15 @@ def test_no_route_no_producer_and_no_job_waits_for_the_audit_lock(
 ) -> None:
     start = bench.enqueue("start", start_params())
     stop = bench.enqueue()
-    with _audit_lock_held(bench):
-        assert _sent(lambda: bench.client.get(ORDERS)).status_code == 200
-        assert _sent(lambda: bench.client.post(result_path(start.id), json=done())).json() == {"state": "done"}
-        assert _sent(lambda: bench.client.post(result_path(start.id), json=done())).json() == {"state": "done"}
-        assert _sent(lambda: bench.client.post(result_path(uuid7()), json=done())).status_code == 404
-        assert _sent(lambda: bench.client.post(REPORT, json=report())).json() == {"open_orders": 1}
-        held = _sent(bench.enqueue)
+    with ThreadPoolExecutor(max_workers=1) as worker, _audit_lock_held(bench):
+        assert _sent(worker, lambda: bench.client.get(ORDERS)).status_code == 200
+        assert _sent(worker, lambda: bench.client.post(result_path(start.id), json=done())).json() == {"state": "done"}
+        assert _sent(worker, lambda: bench.client.post(result_path(start.id), json=done())).json() == {"state": "done"}
+        assert _sent(worker, lambda: bench.client.post(result_path(uuid7()), json=done())).status_code == 404
+        assert _sent(worker, lambda: bench.client.post(REPORT, json=report())).json() == {"open_orders": 1}
+        held = _sent(worker, bench.enqueue)
         bench.hub.clock.advance(orders.ORDER_TTL.total_seconds() + orders.RESULT_GRACE_S + 1)
-        assert _sent(lambda: _job(bench.hub)) == 2
+        assert _sent(worker, lambda: _job(bench.hub)) == 2
     waiting = bench.rows(WAITING_ROWS)
     launcher = [(target, event) for action, target, event, _ in waiting if action == orders.AUDIT]
     assert launcher[:2] == [(str(start.id), "done"), (str(held.id), "queued")]
@@ -490,8 +492,8 @@ def test_no_route_no_producer_and_no_job_waits_for_the_audit_lock(
 def test_a_result_waits_behind_its_queued_row_that_waits(bench: Bench, chain: Callable[[Any], dict[int, int]]) -> None:
     """The order is queued while another transaction holds the audit lock, so its `queued` row waits; once the lock is
     free the result's `done` row is stored behind it, not appended at once, and the pass appends both in their order."""
-    with _audit_lock_held(bench):
-        order = _sent(bench.enqueue)
+    with ThreadPoolExecutor(max_workers=1) as worker, _audit_lock_held(bench):
+        order = _sent(worker, bench.enqueue)
     assert bench.client.post(result_path(order.id), json=done()).json() == {"state": "done"}
     waiting = [(target, event) for action, target, event, _ in bench.rows(WAITING_ROWS) if action == orders.AUDIT]
     assert waiting == [(str(order.id), "queued"), (str(order.id), "done")]
@@ -527,9 +529,15 @@ def test_record_targeted_orders_per_target(bench: Bench, chain: Callable[[Any], 
     waiting = [(target, event) for _, target, event, _ in bench.rows(WAITING_ROWS)]
     assert waiting == [(first, "queued"), (first, "done")]
     assert list(_seqs(bench, other)) == ["queued"]
-    with _audit_lock_held(bench), bench.hub.pool.connection() as connection, connection.transaction():
-        rows = [_row(bench, other, "done"), _row(bench, third, "queued")]
-        assert len(_sent(lambda: readwait.record_targeted(connection, rows))) == 2
+    rows = [_row(bench, other, "done"), _row(bench, third, "queued")]
+
+    def recorded() -> list[int]:
+        # its own connection in the worker's thread: a waiting call holds no connection of the test's thread
+        with bench.hub.pool.connection() as connection, connection.transaction():
+            return readwait.record_targeted(connection, rows)
+
+    with ThreadPoolExecutor(max_workers=1) as worker, _audit_lock_held(bench):
+        assert len(_sent(worker, recorded)) == 2
     assert [(target, event) for _, target, event, _ in bench.rows(WAITING_ROWS)][2:] == [
         (other, "done"),
         (third, "queued"),

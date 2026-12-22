@@ -323,11 +323,13 @@ class LockedRun:
         self.run = run
 
     def held(self, call: Callable[[], Any]) -> Any:
-        """`call` while another transaction holds the audit lock; its answer."""
-        with self.run.hub.pool.connection() as writer, writer.transaction():
+        """`call` while another transaction holds the audit lock; its answer. The worker is made before the lock is
+        taken, so the lock is let go before the executor joins its thread: a call that waits for the lock fails after
+        10 s instead of hanging the run."""
+        pool = self.run.hub.pool
+        with ThreadPoolExecutor(max_workers=1) as worker, pool.connection() as writer, writer.transaction():
             writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-            with ThreadPoolExecutor(max_workers=1) as worker:
-                return worker.submit(call).result(timeout=10)
+            return worker.submit(call).result(timeout=10)
 
     def timed(self, call: Callable[[], Any], reset: Callable[[], Any] = lambda: None) -> list[float]:
         found = []
