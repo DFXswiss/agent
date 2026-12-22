@@ -98,14 +98,20 @@ def judged(config: Any, workflows: list[dict[str, Any]], runs: list[dict[str, An
 
 
 def test_the_light_checks_come_from_the_trusted_file() -> None:
-    """`check` of `platform-pr-check` is required (`lifecycle`), `platform-static` is judged when it ran
-    (`workflow_approval`); this repository's own file names exactly these."""
+    """`check` of `platform-pr-check` and `static` of `platform-static` are both required (`lifecycle`, ADR-1921): the
+    release gate judges both, so the develop merge gate requires both; this repository's own file names exactly these
+    and leaves no light workflow that only counts once it ran."""
     found = checks_rule.light_of(TRUSTED, "develop", frozenset())
-    assert found == checks_rule.Light((PR_CHECK,), ("check",), (STATIC,))
+    assert found == checks_rule.Light((PR_CHECK, STATIC), ("check", "static"), ())
     assert not checks_rule.light_of({"schema": "pr-guard/v1"}, "develop", frozenset()).known()
 
 
-GREEN = [wf(PR_CHECK, "success", 1)], [cr("check", "success", 2)]
+GREEN = (
+    [wf(PR_CHECK, "success", 1), wf(STATIC, "success", 2)],
+    [cr("check", "success", 3), cr("static", "success", 4)],
+)
+CHECK_ONLY = [wf(PR_CHECK, "success", 1)], [cr("check", "success", 3)]
+"""The head #1892 and #1913 merged with (ADR-1921): `check` green, `static` never ran."""
 
 
 @pytest.mark.parametrize(
@@ -114,11 +120,19 @@ GREEN = [wf(PR_CHECK, "success", 1)], [cr("check", "success", 2)]
         (*GREEN, None),
         ([], [], "light_missing"),  # no light check ran on the head
         ([wf(PR_CHECK, "success", 1)], [], "light_missing"),  # the required check `check` has no run
-        ([wf(STATIC, "success", 1)], [cr("check", "success", 2)], "light_missing"),
-        ([*GREEN[0], wf(STATIC, "failure", 3)], GREEN[1], "light_failed"),  # static failed
-        ([*GREEN[0], wf(STATIC, None, 3)], GREEN[1], "light_pending"),
-        ([*GREEN[0], wf(STATIC, "success", 3)], GREEN[1], None),
-        ([wf(PR_CHECK, "failure", 1)], [cr("check", "failure", 2)], "light_failed"),
+        (GREEN[0], [cr("static", "success", 4)], "light_missing"),  # `check` has no check run
+        # ADR-1921: `static` is required like `check` - missing, skipped, cancelled or running refuses
+        (CHECK_ONLY[0], CHECK_ONLY[1], "light_missing"),
+        (CHECK_ONLY[0], GREEN[1], "light_missing"),  # a check run alone is no workflow run of platform-static
+        (GREEN[0], CHECK_ONLY[1], "light_missing"),  # a workflow run without the job `static`
+        ([*CHECK_ONLY[0], wf(STATIC, "skipped", 2)], GREEN[1], "light_failed"),  # only skipped runs: no pass
+        ([*CHECK_ONLY[0], wf(STATIC, "cancelled", 2)], GREEN[1], "light_failed"),
+        ([*CHECK_ONLY[0], wf(STATIC, None, 2)], GREEN[1], "light_pending"),
+        (GREEN[0], [*CHECK_ONLY[1], cr("static", None, 4)], "light_pending"),
+        (GREEN[0], [*CHECK_ONLY[1], cr("static", "skipped", 4)], "light_failed"),
+        (GREEN[0], [*CHECK_ONLY[1], cr("static", "cancelled", 4)], "light_failed"),
+        ([*CHECK_ONLY[0], wf(STATIC, "failure", 2)], GREEN[1], "light_failed"),  # static failed
+        ([wf(PR_CHECK, "failure", 1), wf(STATIC, "success", 2)], GREEN[1], "light_failed"),
         # a cancelled run a newer run of the same name replaced on the head is no result: the newest decides
         (
             [
@@ -127,16 +141,22 @@ GREEN = [wf(PR_CHECK, "success", 1)], [cr("check", "success", 2)]
                 wf(PR_CHECK, "success", 3),
                 wf(STATIC, "success", 4),
             ],
-            [cr("check", "cancelled", 5), cr("check", "success", 6)],
+            [
+                cr("check", "cancelled", 5),
+                cr("static", "cancelled", 6),
+                cr("check", "success", 7),
+                cr("static", "success", 8),
+            ],
             None,
         ),
-        ([wf(PR_CHECK, "success", 1), wf(PR_CHECK, "cancelled", 3)], GREEN[1], "light_failed"),
-        (GREEN[0], [cr("check", "success", 5), cr("check", "cancelled", 6)], "light_failed"),
-        (GREEN[0], [cr("check", "skipped", 5)], "light_failed"),
+        ([*GREEN[0], wf(PR_CHECK, "cancelled", 3)], GREEN[1], "light_failed"),
+        (GREEN[0], [*GREEN[1], cr("check", "cancelled", 6)], "light_failed"),
+        (GREEN[0], [cr("check", "skipped", 5), cr("static", "success", 6)], "light_failed"),
         # a skipped workflow run checked nothing: the older run of that workflow that did work decides
         ([*GREEN[0], wf(PR_CHECK, "skipped", 3, "pull_request")], GREEN[1], None),
-        ([wf(PR_CHECK, "failure", 1), wf(PR_CHECK, "skipped", 3, "pull_request")], GREEN[1], "light_failed"),
-        ([wf(PR_CHECK, "skipped", 1)], GREEN[1], "light_failed"),  # only skipped runs: no pass
+        ([*GREEN[0], wf(STATIC, "skipped", 3, "pull_request")], GREEN[1], None),
+        ([wf(PR_CHECK, "failure", 1), wf(STATIC, "success", 2), wf(PR_CHECK, "skipped", 3)], GREEN[1], "light_failed"),
+        ([wf(PR_CHECK, "skipped", 1), wf(STATIC, "success", 2)], GREEN[1], "light_failed"),  # only skipped runs
         # a release pull request: the push runs of its head commit are its light checks (ADR-957)
         ([wf(PR_CHECK, "success", 1, "push"), wf(STATIC, "success", 2, "push")], GREEN[1], None),
     ],
@@ -148,8 +168,15 @@ def test_the_newest_run_of_each_light_check_on_the_head_decides(
     assert found.split(":", 1)[0] == ("" if code is None else f"checks_rule={code}"), found
 
 
+def test_a_head_without_static_is_refused_and_named() -> None:
+    """The incident of ADR-1921: a head with a green `check` and no run of `platform-static` is refused, and the refusal
+    names both the workflow and the check."""
+    found = judged(TRUSTED, *CHECK_ONLY)
+    assert found == checks_rule.refusal_text("light_missing", [STATIC, "static"])
+
+
 def test_a_refusal_names_the_checks_and_the_failure_comes_first() -> None:
-    found = judged(TRUSTED, [wf(STATIC, "failure", 1)], [])
+    found = judged(TRUSTED, [wf(PR_CHECK, "success", 1), wf(STATIC, "failure", 2)], [])
     assert found == checks_rule.refusal_text("light_failed", [STATIC])
     assert STATIC in found
     assert "head_sha" in found

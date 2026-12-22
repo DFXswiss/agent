@@ -11,11 +11,14 @@ Amended by [ADR-957](957-fewer-ci-runs-per-head.md) (section
 1 points 1, 3 and 4: the release pull requests take the light results of their head's push run, the guard follows only
 the runs it reads, one canceller run per push).
 Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `platform-pr-check` alone names the event `merge_group` of the merge queue of develop, which checks a pull request on its merge result after both reviews, and the canceller leaves the queue's branches alone.
+Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` names the same `merge_group` trigger, and the gate dispatches it for every pull request.
+By the owner's correction of ADR-1921 the merge queue of develop is not applied, so the `merge_group` trigger stays dormant, and no ruleset of `develop` requires a status check.
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md), which changes none of its rules: the light checks after
 Review 1 cover the light tests a change touches, and every heavy suite, still started by hand, is a condition of the
 merge of the release pull request `staging` -> `main`.
 Amended by [ADR-1065](1065-a38-test-and-review-protocol.md) section 8 for the newest staging head: the release gate starts the heavy suites there (see the addendum at the end).
 Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite: a person starts `release suites` by hand on the staging head, and the release gate stays pending until every heavy suite passed on exactly that head.
+Amended narrowly by [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) (the owner's decision it records with its date): the platform CI controller starts every heavy check by itself, once per head, on the release pull request `staging` -> `main`.
 Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
@@ -94,6 +97,7 @@ and the pull request through the API, check out no code of it and build or test 
    Their triggers: `workflow_dispatch` with the inputs `pr` and
    `head` (required) and `push` to exactly develop, staging and main.
    `platform-pr-check.yml` alone also runs on `merge_group` (`types: [checks_requested]`, `branches: [develop]`), the merge queue of develop, which a pull request enters only at its merge, after both reviews ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).
+   That trigger is dormant: by the owner's correction of ADR-1921 no merge queue of develop is applied.
    A release pull request takes the result of the
    push run of its head's commit, the tip of `develop` or `staging` ([ADR-957](957-fewer-ci-runs-per-head.md)).
    The job
@@ -411,6 +415,7 @@ open pull request by head repository, branch and SHA) and change only their two 
 - Settings outside this repository (a person): branch protection or rulesets of `develop` that require `check` or
   `static` keep working (the dispatched run's check runs land on the head commit); a rule that requires a check of
   `a38 pr event` (`event`) must drop it, since an ordinary pull request has none.
+  Since the owner's correction of [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) no ruleset or branch rule of `develop` requires a status check, and none is applied.
 - Not verified on GitHub before the merge: that a completed run dispatched with `GITHUB_TOKEN` starts the guard's
   `workflow_run` (the schedule covers it if not).
 
@@ -446,6 +451,7 @@ A dispatch on develop, staging or main always runs them: on develop the comparis
 Every push run of develop, staging and main runs them, because two pull requests that each fit the budget can exceed it
 together.
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).
+No such run starts while no merge queue of develop is applied (the owner's correction of ADR-1921).
 The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.json` stay as they are; the job's
 limit grows from 2 to 5 minutes, and `tests/platform/test_ci_start_rule.py` pins the step, its paths, its fail-closed
 branch and its push run.

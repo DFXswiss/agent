@@ -1,0 +1,81 @@
+# ADR-1905: An authorized agent marks a finished pull request ready and asks the hub to merge it
+
+Status: Accepted (2026-12-21, the owner's decision of the same day).
+Supersedes the session refusal of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) ("sessions never merge") and point 1 of [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) (`guard_owns_ready`).
+It also supersedes the refusal of sessions in [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 2 and [ADR-1822](1822-an-authorized-agent-tells-the-hub-to-merge-now.md) section 2.
+It weakens no condition of ADR-1660 sections 4 and 5, [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) points 2 to 6 or [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md).
+
+- [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88), [E-91](../KONZEPT.md#e-91), [E-93](../KONZEPT.md#e-93)
+- Deviates from DESIGN.md: no
+- Summary: Who asks is no condition of Ready or of a merge: an authorized agent - a platform session, a locally connected agent or the hosted orchestrator, each for its person - takes a finished draft out of draft and asks the hub to merge it, and the hub's one executor merges it at exactly the pinned head once every condition holds.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+DFXswiss/agent#1893 stayed a draft with two clean reviews of its head, signed commits and green light checks.
+Two rules held it there:
+
+- CONTRIBUTING.md "Ready for review" point 7 and ADR-1298 point 1: where the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready`, the platform never marks ready and "a person does"; this repository runs no guard workflow since ADR-871 phase 3, so only a person's click remained.
+- ADR-1433 and check H3d of the registration: the hub refused every `github.merge` of a session with `rights_denied`, whatever its profile; ADR-1660 and ADR-1822 refused a session's merge request (`mode_needs_instruction`).
+
+The owner's decision of 2026-12-21 removes both completely: no person has to take a finished draft out of draft, and an agent is no longer categorically forbidden to initiate the merge.
+
+## Decision
+
+### 1. Ready
+
+- The Ready rule (`agent_runner.github.ready_rule`) asks only for the reviews of exactly the head (ADR-1298 point 2): a valid Review 1 and a Review 2 without defects, of the base's model where the policy names one.
+- `guard_owns_ready` and `guard_unreadable` are withdrawn; `lifecycle.auto_ready` stays a valid setting that lets a repository's own guard mark ready as well, and refuses nobody.
+- An authorized session marks a finished draft ready with `github.update_pull_request` and `draft` false; a new pull request is still always a draft, and a draft without both reviews of its head stays one.
+- A person's draft hold holds before anything is sent: the Ready rule reads the issue timeline first and refuses `draft_hold` while a person's `convert_to_draft` is newer than the newest Ready of a person (`draft_hold_unavailable` when the timeline does not read).
+  The platform's own draft events hold nothing: those of a bot or app and those of the user account the operation acts as, so a session that set its own pull request back to draft can take it out again.
+  Only a person's Ready ends such a hold for the platform; the merge assessment refuses a held head as before.
+
+### 2. The merge: one route into the one executor
+
+- A person's merge request (ADR-1660 section 2) is sent by the person, the agent tool, a locally connected agent or the hosted orchestrator (ADR-1528) with `pr merge`; these routes stay refused to an agent acting as a session (`mode_needs_instruction`, also their cancel), so a session gains no release, no other task's pull request and no cancel of another request.
+- A platform session asks with its operation `github.merge`, for its own task's pull request only.
+  Its registration names the pull request, the head and the pull request's link tag (`merge_target`, `limits.api` 8); the hub asks its own merge request of the task owner - the person the session acts for ([KONZEPT E-72](../KONZEPT.md#e-72)) - under that person's merge grant, keyed by the operation's ID (`agent_hub.merging.requests.for_task`, check H3d), and answers it (`merge_request`).
+  The task's own pull request is one the task names in its title or works on in a working role (created, adopted, pushed, rebased, resolved its conflicts, or asked by a person), the rule of the responsible task; a read or a comment alone never makes it the task's own.
+  It refuses another task's pull request (`not_found`), a release base (`release_pull`), a link the person set `off` (`opt_out`) and a workgroup whose auto-merge switch is off (`switch_off`).
+  The opt-out is read from the hub's own links of the pull request for the session's task under every key epoch they were tagged with, since a key rotation never re-tags a link; the link tag the registration names counts as well.
+- The answer is pinned with the operation (`hub.merge_operation`): a repetition of the registration answers it and never asks again, also after a grant arrived meanwhile, and a repetition with another target is `409 id_conflict`.
+- The device's executor returns that answer (`result_github_merge_requested`) and calls no GitHub (`agent_runner.github.merge_answer`): the device merge writer of `github.merge` is retired, and there is no second writer.
+- A local agent or the orchestrator takes a draft out of draft through its task: `pr merge` of a draft names the step (`remediation`), and `pr ready <pull>` hands it to the pull request's task as a Ready order only.
+  Its session first checks that the pull request is still a draft at the head the order names, then requests `github.update_pull_request` with `draft` false and reports Ready or the refusal; the Ready rule decides.
+  The order asks for no merge: a merge is a separate authorized order (`pr merge`, or an instruction of the task that asks for it).
+- A registration without `merge_target` (a runner before this change, whose executor would merge on the device) is rejected `runner_outdated` (fail closed).
+- The hub's executor alone merges, after it revalidated person, grant, freeze, policy version, the pull request's facts and the merge assessment at exactly the pinned head, and writes once with GitHub's expected head (ADR-1660 section 4).
+
+### 3. What stays, unchanged
+
+- Authorization: the person's write rights in the workgroup and a merge grant of exactly the repository and base, set by a merge manager; an agent never grants, appoints or freezes (`mode_needs_instruction` stays on those writes), so no agent grants itself a right.
+- No blanket auto-merge: the hub's own path stays ADR-695 with the classes of ADR-1276 and the merge orders of ADR-1433; an agent's request is a single pinned act and needs no class.
+- The rights profile of a session (H2b): a profile without the class `merge` (for example `review`) is denied `github.merge`.
+- Releases: a release is never a `github.merge` (H3c, and `release_pull` on the hub's own record); `staging` and `main` keep their release route (ADR-1660 section 1, ADR-1821).
+- The person's opt-out of the link, checked when the session's request is asked (section 2).
+- Every refusal of the executor and its assessment: draft, draft hold, Review 1 and Review 2 of exactly the head, every check green, signatures, no current change request, no conflict, no fork, no protected path, the workgroup's merge constraints, stale head and races, the freeze and the switch.
+- Audit: the operation is audited with the session as actor on behalf of its person, the request with the person; the merge is confirmed only by the hub's own synchronized facts (E-93, ADR-1822 amendment).
+- Every route and statement of the change stays within 100 ms at the hub (ADR-1191): H3d adds to one registration the statements of one merge request, one read of the opt-outs (the task's links of the pull request by indexed keys, the named link and the switch by their primary keys) and one insert of the pin, and a repetition one read of the pin by its key.
+  `tests/platform/hub/merging/test_session_merge_timing.py` measures every path at volume (worst single call 27.3 ms on a 1-core work VM); nothing reads GitHub in a request.
+
+### 4. When an agent proceeds
+
+- Mark ready when Review 1 and a clean Review 2 name exactly the current head and the repository's rules for Ready hold.
+- Ask for the merge when the task's instructions ask for the merge and the light checks passed on that head; ask again for a new head after any push.
+- The task's instructions stay binding: an order that says draft only, no merge or Ready only (the hand-off of `pr ready`) asks for no merge; no extra step of a person is needed when they do ask for it.
+- Pass on the hub's answer: a `no_grant` names who provides the grant; nothing else asks for a person.
+
+## Consequences
+
+- A finished pull request like #1893 is marked ready and merged without a person's click, a manual merge or a separate approval because the requester is an agent.
+- What a person decided before stays a person's: grants, managers, the freeze, holds, the opt-out, releases.
+- A runner and a hub of this release go together: the runner sends `merge_target` only to a hub of `limits.api` 8, and the hub refuses a merge without it.
+- A guest of an older golden gets the merge request as a failed answer that names it (`without_merge_request`); the hub still carries it out.
+
+## Alternatives considered
+
+- **A new hub route for sessions**: a second door beside the merge requests, which ADR-1660 section 3 excludes; the operation asks the same request.
+- **Letting the device merge for the session**: a second merge writer beside the executor, excluded by ADR-1660 section 7 and E-93.
+- **Keeping `guard_owns_ready` for repositories with a running guard**: the guard marks ready on the same condition, so the refusal protected nothing and left drafts stuck where the guard does not run.

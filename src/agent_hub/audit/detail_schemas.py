@@ -923,6 +923,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["app_id", "installation_id", "account_id"],
     },
+    "github.head_read_installation": {
+        "properties": {
+            "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "installation_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
+            "account_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
+        },
+        "required": ["app_id", "installation_id", "account_id"],
+    },
     "github.primary": {
         "properties": {
             "identity_id": [
@@ -3684,6 +3692,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],
@@ -3811,6 +3820,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],
@@ -3864,6 +3874,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],

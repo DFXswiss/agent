@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.device.features import LOG_POLICY
+from agent_hub.device.features import CENTRAL_HOST, LOG_POLICY
 from agent_hub.errors import HubError
 from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet, routes
@@ -237,6 +237,27 @@ def test_no_names_and_no_tasks(watch: Watch) -> None:
     }
 
 
+def assert_disk(found: dict[str, Any], own: dict[str, Any], fixture: dict[str, Any]) -> None:
+    """The free disk of the own device as the shared fixture shows it, and the disk sums of `hardware_total` over the
+    online listed devices with a fresh free space (contracts/changes/FLEET-HARDWARE.md)."""
+    # the free space of the device's volume: its sample's limit less its used bytes (8000 - 2000)
+    assert own["disk_free_bytes"] == fixture["devices"][0]["disk_free_bytes"] == 6000
+    disks = [
+        (item["latest"]["disk_limit_bytes"], item["disk_free_bytes"])
+        for item in found["devices"]
+        if item["disk_free_bytes"] is not None and item["online"] and not item["stale"]
+    ]
+    # the own device is online with a fresh sample, so it counts
+    assert (own["online"], own["stale"]) == (True, False)
+    assert (8000, 6000) in disks
+    disk = {key: found["hardware_total"][key] for key in ("disk_total_bytes", "disk_free_bytes", "disk_devices")}
+    assert disk == {
+        "disk_total_bytes": sum(total for total, _ in disks),
+        "disk_free_bytes": sum(free for _, free in disks),
+        "disk_devices": len(disks),
+    }
+
+
 def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """M6 (`contracts/fixtures/api/platform-fleet.response/valid/figures.json`, which the web client renders and the
     agent tool prints as well): the group of every VM (broken, stopped, else its kind), the VMs of a device per group,
@@ -319,6 +340,7 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         len(reported),
     )
     assert set(fixture["hardware_total"]) == set(found["hardware_total"])
+    assert_disk(found, own, fixture)
     assert ids["removed"] not in devices
     # the agent VM's fresh memory sample raised an alarm; the foreign VM's is stale and counts no more
     watch.sample("vm", ids["agent"], watch.own, age=1, memory=MEMORY)
@@ -339,12 +361,14 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
     1376 GiB."""
     pairs = [(28, 96), (28, 96), (18, 64), (18, 64), (18, 128), (18, 128), (12, 32), (36, 256), (36, 512)]
     nine = [{"capacity": {"cpus": cpus, "memory_total_mib": gib * 1024}} for cpus, gib in pairs]
+    no_disk = {"disk_total_bytes": None, "disk_free_bytes": None, "disk_devices": 0}
     assert fleet.hardware_total(nine) == {
         "devices": 9,
         "cpus": 212,
         "cpus_devices": 9,
         "memory_total_mib": 1376 * 1024,
         "memory_devices": 9,
+        **no_disk,
     }
     unknown: list[dict[str, Any]] = [{"capacity": {}}, {"capacity": {"cpus": 0, "memory_total_mib": 0}}]
     assert fleet.hardware_total([*nine[:2], *unknown]) == {
@@ -353,6 +377,7 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 2,
         "memory_total_mib": 192 * 1024,
         "memory_devices": 2,
+        **no_disk,
     }
     assert fleet.hardware_total(unknown) == {
         "devices": 2,
@@ -360,6 +385,7 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 0,
         "memory_total_mib": None,
         "memory_devices": 0,
+        **no_disk,
     }
     assert fleet.hardware_total([]) == {
         "devices": 0,
@@ -367,7 +393,107 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "cpus_devices": 0,
         "memory_total_mib": None,
         "memory_devices": 0,
+        **no_disk,
     }
+
+
+def disk_sample(used: int | None, total: int | None) -> dict[str, Any]:
+    return {"disk_used_bytes": used, "disk_limit_bytes": total}
+
+
+def disk_device(sample: dict[str, Any], *, online: bool = True, stale: bool = False) -> dict[str, Any]:
+    """A listed device of the overview as `hardware_total` reads it: its newest sample, its free space, its presence."""
+    return {
+        "capacity": {},
+        "latest": sample,
+        "disk_free_bytes": fleet.disk_free(sample),
+        "online": online,
+        "stale": stale,
+    }
+
+
+def test_the_free_disk_of_a_device_is_its_limit_less_its_used_bytes() -> None:
+    """`disk_free`: the newest sample's `disk_limit_bytes` less its `disk_used_bytes`; null without a sample, without
+    either value, without a positive limit or when the used value exceeds the limit - never a full disk it did not
+    measure, and exactly where the sample's `disk_share` is null."""
+    tib = 2**40
+    assert fleet.disk_free(disk_sample(3 * tib // 4, tib)) == tib // 4
+    assert fleet.disk_free(disk_sample(tib, tib)) == 0  # really full
+    assert fleet.disk_free(disk_sample(0, tib)) == tib
+    assert fleet.disk_free(None) is None
+    for used, total in ((None, tib), (1, None), (0, 0), (5, 4)):
+        assert fleet.disk_free(disk_sample(used, total)) is None, (used, total)
+
+
+def test_the_hardware_total_sums_the_disk_of_the_devices_that_reported_it() -> None:
+    """`hardware_total`: the size and the free space of the volume of every listed device with `disk_free_bytes`, each
+    summed, with their number; a device without it (no sample, no limit) adds nothing and is not counted."""
+    gib = 2**30
+
+    def device(used: int | None, total: int | None) -> dict[str, Any]:
+        sample = disk_sample(used, total)
+        return disk_device(sample)
+
+    listed = [
+        device(400 * gib, 1000 * gib),
+        device(100 * gib, 500 * gib),
+        device(None, None),
+        device(0, 0),
+        {"capacity": {}, "latest": None, "disk_free_bytes": None, "online": True, "stale": True},
+    ]
+    found = fleet.hardware_total(listed)
+    assert (found["devices"], found["disk_total_bytes"], found["disk_free_bytes"], found["disk_devices"]) == (
+        5,
+        1500 * gib,
+        1000 * gib,
+        2,
+    )
+    assert fleet.hardware_total(listed[2:])["disk_total_bytes"] is None
+    # a full disk has a free space of zero: it counts, with its size, and its zero is a sum, not a missing one
+    full = fleet.hardware_total([device(500 * gib, 500 * gib), *listed[2:]])
+    assert (full["disk_total_bytes"], full["disk_free_bytes"], full["disk_devices"]) == (500 * gib, 0, 1)
+
+
+def test_the_hardware_total_leaves_out_the_disk_of_an_offline_device_or_an_old_sample() -> None:
+    """`hardware_total`: an old report is never summed as current - the disk of a device that is offline or whose newest
+    sample is stale adds nothing and is not counted, so "reported by N of M devices" shows it; the device keeps its
+    own `disk_free_bytes`, which the page greys as the last report."""
+    gib = 2**30
+    fresh = disk_device(disk_sample(400 * gib, 1000 * gib))
+    offline = disk_device(disk_sample(100 * gib, 500 * gib), online=False)
+    stale = disk_device(disk_sample(50 * gib, 250 * gib), stale=True)
+    both = disk_device(disk_sample(10 * gib, 100 * gib), online=False, stale=True)
+    found = fleet.hardware_total([fresh, offline, stale, both])
+    assert (found["devices"], found["disk_total_bytes"], found["disk_free_bytes"], found["disk_devices"]) == (
+        4,
+        1000 * gib,
+        600 * gib,
+        1,
+    )
+    assert (offline["disk_free_bytes"], stale["disk_free_bytes"]) == (400 * gib, 200 * gib)
+    none = fleet.hardware_total([offline, stale, both])
+    assert (none["disk_total_bytes"], none["disk_free_bytes"], none["disk_devices"]) == (None, None, 0)
+
+
+def test_the_free_disk_of_a_sample_of_an_older_runner_counts_dfs_used_column() -> None:
+    """contracts/changes/FLEET-HARDWARE.md: a runner not yet updated reports df's column `Used` as `disk_used_bytes`,
+    which on APFS counts the one volume only; the hub cannot tell such a sample apart, so its `disk_free_bytes` and the
+    disk sums overstate the free space until that runner is updated (no runner version raise). With the df answer of
+    tests/platform/runner/metrics/fixtures/df.txt: about 126.8 GiB free by the old formula, 102.3 GiB by the new."""
+    kib = 1024
+    total, used_column, available = 971298980 * kib, 838309272 * kib, 107305944 * kib
+    old = disk_device(disk_sample(used_column, total))
+    new = disk_device(disk_sample(total - available, total))
+    assert old["disk_free_bytes"] == total - used_column == 132989708 * kib  # about 126.8 GiB
+    assert new["disk_free_bytes"] == available  # about 102.3 GiB, what really limits the device
+    assert round(old["disk_free_bytes"] / 2**30, 1) == 126.8
+    assert round(new["disk_free_bytes"] / 2**30, 1) == 102.3
+    found = fleet.hardware_total([old, new])
+    assert (found["disk_total_bytes"], found["disk_free_bytes"], found["disk_devices"]) == (
+        2 * total,
+        total - used_column + available,
+        2,
+    )
 
 
 def test_active_work_is_apart_from_the_inventory(watch: Watch) -> None:
@@ -495,12 +621,14 @@ def test_a_ci_vm_is_listed_and_counted_as_ci_never_as_work(watch: Watch) -> None
     assert earlier["group_counts"]["work"] == own["group_counts"]["work"] + 2
     assert (earlier["group_counts"]["ci"], own["group_counts"]["ci"]) == (0, 2)
     assert own["group_counts"]["stopped"] == earlier["group_counts"]["stopped"]
-    # the two running CI VMs carry work, as they did while listed as work: moved, not counted twice
-    assert own["active"] == earlier["active"]
+    # the two running CI VMs carry work, as they did while listed as work: moved, not counted twice - since ADR-1836
+    # an active CI VM counts apart from the agent and ordinary work VMs, as a test (`active_of`: `tests`)
+    assert own["active"] == {**earlier["active"], "vms": earlier["active"]["vms"] - 2, "tests": 2}
     assert (found["summary"]["active_vms"], found["summary"]["vms"]) == (
-        before["summary"]["active_vms"],
+        before["summary"]["active_vms"] - 2,
         before["summary"]["vms"],
     )
+    assert found["summary"]["active_test_vms"]["ci"] == before["summary"]["active_test_vms"]["ci"] + 2
     groups = found["summary"]["groups"]
     assert (groups["ci"], groups["work"]) == (2, before["summary"]["groups"]["work"] - 2)
     assert sum(groups.values()) == found["summary"]["vms"]
@@ -907,6 +1035,54 @@ def test_the_combined_vms_are_cut(watch: Watch, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(fleet, "VMS_MAX", 1)
     found = read(reader)
     assert (len(found["vms"]), found["vms_truncated"]) == (1, True)
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_the_central_executor_is_no_device_of_the_list(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, cut: bool
+) -> None:
+    """The owner's words of 2026-12-21, "in der geräteliste hat eine vm nichts verloren": the central executor's host (a
+    VM on the hub host) is in no list and no total of the answer - neither one whose runner announced
+    `host.central_executor` (paused as in production, with a VM row and a work VM sample) nor one a stored central
+    certificate names. The same when the database counts the summary of an answer that cut a list (`cut`)."""
+    assert CENTRAL_HOST == "host.central_executor"  # the runner's token (`agent_runner.sync.ws.CENTRAL_HOST`)
+    reader = admin(watch)
+    before = read(reader)
+    executor = watch.world.device("platform")
+    named = watch.world.device("platform")
+    watch.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s), placement_paused_at = now(),"
+        " placement_paused_by = %s, placement_pause_reason = 'Hub central executor only',"
+        " name_hint = 'Apple Inc. Apple Virtualization Generic Platform' WHERE id = %s",
+        CENTRAL_HOST,
+        reader.id,
+        executor.id,
+    )
+    watch.desk.set_capacity(executor, {**M6, "cpus": 8, "memory_total_mib": 16384})  # counts in no hardware total
+    watch.desk.execute(
+        "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, now())",
+        named.id,
+        bytes(64),
+    )
+    session = watch.session(watch.own, watch.mine.default_wg)[1]
+    for device in (executor, named):
+        watch.vm(device, None, "pool")
+        watch.sample("device", device.id, device)
+    watch.sample("workvm", "wvm-44444444", executor, session=session)
+    if cut:
+        monkeypatch.setattr(fleet, "DEVICES_MAX", 1)
+    found = read(reader)
+    assert {executor.id, named.id}.isdisjoint(item["device_id"] for item in found["devices"])
+    assert {executor.id, named.id}.isdisjoint(item["device_id"] for item in found["vms"])
+    assert ("devices_truncated" in found) == cut
+    summary, earlier = found["summary"], before["summary"]
+    assert (summary["devices"], summary["paused"]) == (earlier["devices"], earlier["paused"])
+    assert summary["vms"] == earlier["vms"]
+    assert found["hardware_total"]["devices"] == len(found["devices"])
+    if not cut:
+        assert found["hardware_total"] == before["hardware_total"]
+    with watch.hub.pool.connection() as connection:
+        assert fleet._summary(connection, watch.now(), watch.hub.config.device_online_seconds) == summary
 
 
 def test_a_device_named_after_its_hardware(watch: Watch) -> None:

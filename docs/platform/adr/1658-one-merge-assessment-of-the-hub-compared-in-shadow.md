@@ -84,7 +84,7 @@ The differences that matter for one decision:
 
 - `release_staging` and `release_main` check the pull request's state, the policy's heads of the base (`release_head`), the policy's reviews of the base, every check that ran on the head and on GitHub's merge commit and every check the trusted lifecycle requires (`checks`), migrations, mergeability, change requests and the merge method.
 - The authorization of a release is always `person_order`: the release rules of today let only a person merge a release pull request, and the mandate keeps that stricter rule.
-- Under the mandate the person orders it through the Agent and the hub carries it out; the production release keeps its two approvals of ADR-758 on top.
+- Under the mandate the person orders it through the Agent and the hub carries it out; the production release keeps the one valid approval of ADR-758 on top.
 
 ### 5. A repository without staging, CI or guard
 
@@ -115,7 +115,7 @@ The differences that matter for one decision:
 
 - Nothing is superseded while the assessment runs in shadow; every record named above keeps its force.
 - On enforcement the assessment's verdict replaces auto-merge's decision as the hub's decision; auto-merge's conditions stay its rules on the stage `feature`, so every refusal code of ADR-695, ADR-1153 and ADR-1276 keeps its meaning.
-- On enforcement "a person merges" of ADR-1433 section 3 and of CONTRIBUTING.md ("Release flow") reads "a person orders the merge through the Agent and the hub carries it out"; the release review, the Cloudflare security review, the heavy suites of the release gate and the two production approvals stay.
+- On enforcement "a person merges" of ADR-1433 section 3 and of CONTRIBUTING.md ("Release flow") reads "a person orders the merge through the Agent and the hub carries it out"; the release review, the Cloudflare security review, the heavy suites of the release gate and the production approval of ADR-758 stay.
 - The guard workflows and the approval gate stay until the assessment is enforced; their removal is a later change of each repository (the Triage migration of the mandate).
 
 ## Open decisions
