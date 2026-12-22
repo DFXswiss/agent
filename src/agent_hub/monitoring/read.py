@@ -404,6 +404,9 @@ _LISTED_VM = (
 )
 """SQL: the VM `{vm}` is one the member sees (a listed VM: of a readable workgroup and not deleted)."""
 _SESSION_COLUMNS = "s.id, s.task_id, s.wg_id, s.state, s.vm_id, s.active_at"
+_LISTED_COLUMNS = "{t}.id, {t}.task_id, {t}.wg_id, {t}.state, {t}.vm_id, {t}.active_at"
+"""The columns of a listed session in the derived tables of `_SESSIONS_SQL` (`{t}` the alias), named instead of `*`
+(`tests/platform/migrations/test_positions.py`: no code depends on the position of a column)."""
 _SESSIONS_SQL = (
     # the ended sessions `_VISIBLE_SESSION` keeps: ended within the grace (index `session_wg_ended`) or kept by a
     # running work VM (`hub.metric_latest`, index `metric_latest_recent`); few, whatever the history of the org
@@ -414,8 +417,8 @@ _SESSIONS_SQL = (
     " AND s.wg_id = ANY(%(wgs)s::uuid[]) AND s.ended_at IS NOT NULL),"
     # the most recently active open sessions of each readable workgroup, at most the cap of each, in the order of the
     # index `session_wg_active`
-    f" open AS (SELECT o.* FROM unnest(%(wgs)s::uuid[]) AS w(id) CROSS JOIN LATERAL (SELECT {_SESSION_COLUMNS}"
-    " FROM hub.session s WHERE s.wg_id = w.id AND s.ended_at IS NULL AND s.org_id = %(org)s"
+    f" open AS (SELECT {_LISTED_COLUMNS.format(t='o')} FROM unnest(%(wgs)s::uuid[]) AS w(id) CROSS JOIN LATERAL"
+    f" (SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.wg_id = w.id AND s.ended_at IS NULL AND s.org_id = %(org)s"
     " ORDER BY s.active_at DESC, s.id DESC LIMIT %(limit)s) o),"
     # the open sessions per VM of the readable workgroups: the folded totals and the deltas not folded yet
     " counted AS (SELECT c.vm_id, c.sessions FROM hub.session_open_count c WHERE c.wg_id = ANY(%(wgs)s::uuid[])"
@@ -426,7 +429,8 @@ _SESSIONS_SQL = (
     " (SELECT COALESCE(sum(c.sessions), 0) FROM counted c) + (SELECT count(*) FROM ended),"
     f" (SELECT COALESCE(sum(c.sessions), 0) FROM counted c WHERE NOT {_LISTED_VM.format(vm='c.vm_id')})"
     f" + (SELECT count(*) FROM ended e WHERE NOT {_LISTED_VM.format(vm='e.vm_id')})"
-    " FROM (SELECT * FROM open UNION ALL SELECT * FROM ended) x ORDER BY x.active_at DESC, x.id DESC LIMIT %(limit)s"
+    f" FROM (SELECT {_LISTED_COLUMNS.format(t='p')} FROM open p UNION ALL SELECT {_LISTED_COLUMNS.format(t='q')}"
+    " FROM ended q) x ORDER BY x.active_at DESC, x.id DESC LIMIT %(limit)s"
 )
 """The visible sessions of `_VISIBLE_SESSION`, the most recently active first (`hub.session.active_at`: the newest
 transition's `received_at`, else `created_at`), at most `limit`, each row with the number of every visible session and
