@@ -196,13 +196,15 @@ OPTIONAL_KEYS = (
     "workvm_disk_base_mib",
     "disk_container_free_mib",
     "disk_container_growth_mib",
+    "disk_container_size_mib",
     "disk_work_free_mib",
     "disk_work_growth_mib",
     "vm_pool_cpus",
     "disk_measured_s",
 )
 """The optional counters the hub reads from a stored capacity (the five disk figures of a work start:
-`agent_hub.capacity.disk`). The load measurement of a heartbeat (`LOAD_KEYS`) is
+`agent_hub.capacity.disk`; the container's size of the free figure, `free_share`). The load measurement of a heartbeat
+(`LOAD_KEYS`) is
 not among them: it is stored in `hub.device_load` and on the device's two load columns, never in `device.capacity`
 (`agent_hub.stream.presence.heartbeat`). Neither are `cpu_load_pct` and `cpu_load_max_pct` (the load average and the
 bound of ADR-626): a stored capacity that still holds them gives no figure (ADR-819 section 3)."""
@@ -280,16 +282,73 @@ def measurement(capacity: Mapping[str, Any]) -> tuple[int, int] | None:
     return None if cpu is None or memory is None else (cpu, memory)
 
 
+FREE_FULL_MILLI = 1000
+"""A wholly free share in thousandths (ADR-2020 D-2020-15): the free figure and its shares run from 0 to this."""
+FREE_CPU, FREE_MEMORY, FREE_DISK = "cpu", "memory", "disk"
+FREE_BINDINGS = (FREE_CPU, FREE_MEMORY, FREE_DISK)
+"""The resources of the free figure, in the order a tie names the binding one (`free_share`)."""
+DISK_SIZE = "disk_container_size_mib"
+"""The size of the APFS container of the VM storage in a heartbeat's capacity (contracts/changes/FREE-FIGURE.md),
+measured by the device; the whole the disk share of the free figure is relative to."""
+
+
+@dataclass(frozen=True)
+class Free:
+    """The free capacity of a device at one measurement (ADR-2020 D-2020-15, `free_share`), in thousandths: the figure
+    (`milli`), the resource that binds it and its three shares. `milli` and `binding` are None while the disk share is
+    unknown (`disk_milli` None): the hub never falls back to the two other shares or a default."""
+
+    milli: int | None
+    binding: str | None
+    cpu_milli: int
+    memory_milli: int
+    disk_milli: int | None
+
+
+def _share_milli(free: int, whole: int) -> int:
+    """`free / whole` in thousandths, rounded down and clamped to 0..`FREE_FULL_MILLI` (`whole` above 0)."""
+    return min(max(free, 0) * FREE_FULL_MILLI // whole, FREE_FULL_MILLI)
+
+
+def free_share(
+    cpu_use_pct: int, memory_use_pct: int, figures: Mapping[str, Any], reserved: diskroom.Reserved = diskroom.NONE
+) -> Free:
+    """The free capacity of a device (ADR-2020 D-2020-15, the owner's change of E-71 of 2026-12-22): the smallest of
+    three free shares of the whole device, each clamped to 0..1 and kept in thousandths, rounded down so no rounding
+    calls a device freer than it is. CPU `1 - cpu_use_pct / 100` and memory `1 - memory_use_pct / 100`, the load
+    measurement of the same heartbeat (`LOAD_KEYS`); disk the room a new session VM may still be promised in the
+    container (`diskroom.session_room_mib`: the measured free space less the growth of every disk less the hub's
+    `reserved` disk on the device) divided by the container's size (`DISK_SIZE`). The binding resource is the one with
+    the smallest share, the first of `FREE_BINDINGS` among equal ones. Without the size (or a size of 0), without the
+    disk figures or with incomplete ones (`diskroom.incomplete`) the disk share is unknown and the figure is None. The
+    device measures, the hub computes (E-76)."""
+    cpu = _share_milli(LOAD_FULL_PCT - cpu_use_pct, LOAD_FULL_PCT)
+    memory = _share_milli(LOAD_FULL_PCT - memory_use_pct, LOAD_FULL_PCT)
+    size = figures.get(DISK_SIZE)
+    room = None if diskroom.incomplete(figures) else diskroom.session_room_mib(figures, reserved)
+    if not isinstance(size, int) or isinstance(size, bool) or size <= 0 or room is None:
+        return Free(None, None, cpu, memory, None)
+    disk = _share_milli(room, size)
+    shares = dict(zip(FREE_BINDINGS, (cpu, memory, disk), strict=True))
+    binding = min(FREE_BINDINGS, key=lambda name: shares[name])
+    return Free(shares[binding], binding, cpu, memory, disk)
+
+
 @dataclass(frozen=True)
 class Load:
     """The newest stored load measurement of a device (`hub.device.load_score`, `load_measured_at`; with its two
-    figures from the history row `hub.device_load` where a device list reads them)."""
+    figures from the history row `hub.device_load` where a device list reads them), and the free figure of the same
+    measurement (`hub.device.free_milli`, `free_binding`, with the three shares of the history row; ADR-2020
+    D-2020-15)."""
 
     score: int
     measured_at: datetime
     """The hub's clock at the receipt of the heartbeat that carried the measurement."""
     cpu_use_pct: int | None = None
     memory_use_pct: int | None = None
+    free: Free | None = None
+    """The free figure of the measurement where a device list reads it; None for a placement, which does not read it
+    (ML-22 orders by it)."""
 
     def age_seconds(self, now: datetime) -> int:
         """The seconds since the measurement, by the hub's clock, rounded up to whole seconds (0 for a time ahead of

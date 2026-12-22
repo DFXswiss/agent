@@ -21,6 +21,7 @@ from tests.platform.hub.workitems.support import (
     audited,
     capture,
     fields,
+    followed,
     keys,
     refusal,
     resolve,
@@ -227,11 +228,12 @@ def test_the_previous_hub_code_moving_a_task_is_numbered(desk: Desk) -> None:
     task = capture(desk)
     desk.execute("UPDATE hub.task SET topic_id = %s WHERE id = %s", subject, task)
     assert keys(desk, task) == [(subject, 1, True)]
-    # a sub-task follows its story into the topic and is numbered there as well
+    # a sub-task follows its story into the topic (the job, after the request) and is numbered there as well
     epic = task_of(desk, "epic")
     story = task_of(desk, "story", epic)
     sub = task_of(desk, "subtask", story)
     assert fields(desk, story, {"topic_id": subject}).status_code == 200
+    assert followed(desk) == 1
     assert [entry[1] for entry in keys(desk, story) + keys(desk, sub)] == [2, 3]
 
 

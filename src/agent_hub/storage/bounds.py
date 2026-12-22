@@ -283,6 +283,18 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per sampled device, VM, session and work VM: the key of its newest sample",
         ),
         "task_counter": ("latest", "one row per org: the next task number"),
+        "session_open_count": (
+            "latest",
+            "one row per workgroup and VM (or none) with open sessions: their folded number, written only by the job"
+            " monitoring.session_counts, the row of a number that reaches 0 removed (V57,"
+            " 20261222182519_session_active_order)",
+        ),
+        "session_open_delta": (
+            "retention",
+            "the changes of the open sessions' numbers since the last fold, one row per workgroup and VM a statement"
+            " changes; the job monitoring.session_counts folds and deletes them every 10 s (V57,"
+            " 20261222182519_session_active_order)",
+        ),
         "task_attention": ("latest", "one row per task: its attention state"),
         "org_access_totals": (
             "latest",
@@ -418,6 +430,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "topic_type": ("entity", "one per type a topic lists, at most 105 per topic (ADR-906 section 2)"),
         "topic_key_counter": ("latest", "one row per topic whose keys were started: the next key number"),
         "task_key": ("entity", "one per key number a task was given in a topic; an ended key is kept (ADR-906)"),
+        "task_follow": ("entity", "one per task whose sub-tasks followed its move to another topic (V39); overwritten"),
         "board": ("entity", "one per board of a topic, at most 50 per topic (ADR-906 section 3)"),
         "board_column": ("entity", "one per column of a board, at most 50 per board (ADR-906 section 3)"),
         "board_column_status": ("entity", "one per status a column showed; an ended row is kept (ADR-906 section 3)"),
