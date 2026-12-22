@@ -60,6 +60,7 @@ NOT_FOUND = "not_found"
 _ORIGIN_RE = re.compile(r"https?://[a-z0-9.-]+(?::[0-9]{1,5})?")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _KEY_RE = re.compile(r"[0-9a-f]{64}")
+_NUMBER_RE = re.compile(r"[0-9]{1,15}")
 RECORD_FIELDS = ("origin", "org", "key", "api", "writer")
 _REPO_PATH_RE = re.compile(r"/repos/(?P<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?P<name>[A-Za-z0-9._-]{1,100})(?:/|$)")
 IN_EFFECT = (
@@ -433,43 +434,64 @@ class AppHookDeliveries(_AppHttp):
     """The list of deliveries of the installation's App's own webhook and their redelivery, with the App's JWT, which
     needs no permission (ADR-2032 S1, `agent_hub.deliveryledger.listing.Source`): `page` answers GitHub's status, body
     and `Link` header, `redeliver` GitHub's status; a request that GitHub does not answer is `listing.Failed`
-    (`unreachable`). Counted as every request of this client (`github_calls.INSTALLATION`, resource `app`)."""
+    (`unreachable`). Counted as every request of this client (`github_calls.INSTALLATION`, resource `app`). It keeps
+    the reading of the App's limit its own answers name (`budget`) and holds itself, sending nothing, until the time a
+    rate limit answer names (`throttled`): the reader's guard is never touched."""
 
     kind = "app"
+    _remaining: int | None = None
+    _reset_at: float | None = None
+    _hold_until: float = 0.0
 
     @property
     def hook(self) -> str:
         """`app:<App ID>`: the App has one webhook."""
         return f"app:{self._installation.credentials.app_id}"
 
-    def page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
+    def budget(self, now: float) -> int | None:
+        """The points the last answer left at `now`: 0 while held, None without a reading of the current window."""
+        if self._hold_until > now:
+            return 0
+        if self._remaining is None or self._reset_at is None or now >= self._reset_at:
+            return None
+        return self._remaining
+
+    def _sent(self, method: str, path: str, params: dict[str, str | int] | None = None) -> Any:
         import httpx  # noqa: PLC0415
 
+        from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
+        from agent_hub.pulls.github_app import _hold_until  # noqa: PLC0415 - the reader's reading of a rate limit
+
+        now = self._clock()
+        if self._hold_until > now:
+            raise listing.Failed("throttled")
+        try:
+            answer = self._client.request(
+                method, path, params=params, headers={"Authorization": f"Bearer {self._jwt()}"}
+            )
+        except httpx.HTTPError:
+            raise listing.Failed("unreachable") from None
+        remaining, reset = answer.headers.get("x-ratelimit-remaining", ""), answer.headers.get("x-ratelimit-reset", "")
+        if _NUMBER_RE.fullmatch(remaining) and _NUMBER_RE.fullmatch(reset):
+            self._remaining, self._reset_at = int(remaining), float(reset)
+        until = _hold_until(answer.status_code, answer.headers, answer.content, self._clock())
+        if until is not None and answer.status_code in (403, 429):
+            self._hold_until = until
+        return answer
+
+    def page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
         from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
 
         params: dict[str, str | int] = {"per_page": listing.PER_PAGE}
         if cursor is not None:
             params["cursor"] = cursor
-        try:
-            answer = self._client.get(
-                listing.DELIVERIES_PATH, params=params, headers={"Authorization": f"Bearer {self._jwt()}"}
-            )
-        except httpx.HTTPError:
-            raise listing.Failed("unreachable") from None
+        answer = self._sent("GET", listing.DELIVERIES_PATH, params)
         return answer.status_code, answer.content, answer.headers.get("link")
 
     def redeliver(self, attempt_id: int) -> int:
-        import httpx  # noqa: PLC0415
-
         from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
 
-        try:
-            answer = self._client.post(
-                listing.attempts_path(attempt_id), headers={"Authorization": f"Bearer {self._jwt()}"}
-            )
-        except httpx.HTTPError:
-            raise listing.Failed("unreachable") from None
-        return answer.status_code
+        return int(self._sent("POST", listing.attempts_path(attempt_id)).status_code)
 
 
 class _Process:

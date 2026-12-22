@@ -8,14 +8,17 @@ which needs no permission (plan section 7, "until decided"):
 - the one App of DFX Agent while its provider is verified (`dfx_app.shared.current()`, `ready`), through
   `DfxAppProvider.hook_page` and `hook_redeliver` (counted as `github_calls.DFX_APP`), under the provider's rate guard.
 
-Each App has one webhook, so its key is `app:<App ID>`; two sources of one App are one hook.
+**The kinds of a hook, in this one place.** A hook's key is `<kind>:<key>` and its kind is the key's prefix (the
+tables' CHECK holds both together): `app` for the webhook of a GitHub App (`app:<App ID>`; each App has one webhook,
+so two sources of one App are one hook), `owner` for the webhook of an owner on GitHub, an organization
+(`owner:<login>/<hook ID>`, the login in lower case) - the kind the plan and ADR-2032 call the owner's webhook.
 
-`organization_hooks` is the one place for the webhooks of organizations (`org:<login>/<hook ID>`). It holds none: their
-list and redelivery need the organization permission "Webhooks" (at read and at write), which open decision O-3 asks
-the owner for and ADR-1759 does not grant today. A decision "yes" adds there one source per organization webhook,
-reading `GET /orgs/{org}/hooks/{hook_id}/deliveries` with a token of that permission; the job, the tables and the route
-take an `org:` hook as they take an `app:` hook. A decision "no" leaves it empty, and the organization webhook stays a
-second path without a proof (plan section 10, O-3).
+`organization_hooks` is the one place for the owners' webhooks. It holds none: their list and redelivery need the
+organization permission "Webhooks" (at read and at write), which open decision O-3 asks the owner for and ADR-1759 does
+not grant today. A decision "yes" adds there one source of kind `owner` per webhook, reading
+`GET /orgs/{org}/hooks/{hook_id}/deliveries` with a token of that permission; the job, the tables and the route take an
+`owner:` hook as they take an `app:` hook. A decision "no" leaves it empty, and the owner's webhook stays a second path
+without a proof (plan section 10, O-3).
 """
 
 from __future__ import annotations
@@ -52,6 +55,9 @@ class ProviderHook:
         except DfxAppError as failed:
             raise listing.Failed(failed.code) from None
 
+    def budget(self, now: float) -> int | None:
+        return self._provider.hook_budget(now)
+
 
 class _Kept:
     """The reader App's source of this process, made once per installation (its client keeps its connections)."""
@@ -69,7 +75,7 @@ def _reader(installation: github_access.Installation) -> github_access.AppHookDe
 
 
 def organization_hooks(config: Any) -> list[listing.Source]:
-    """The organization webhooks the hub may list: none until open decision O-3 (module docstring)."""
+    """The owners' webhooks the hub may list (kind `owner`): none until open decision O-3 (module docstring)."""
     del config
     return []
 

@@ -1160,9 +1160,10 @@ groups:
             The ledger of GitHub's deliveries (ADR-2032 S1) finds the webhook
             not healthy for the reason in the labels: not_compared (its list was
             not compared within 90 seconds), list_failed (GitHub refused the
-            list), missing (deliveries GitHub could not deliver are open) or
+            list), missing (deliveries GitHub could not deliver are open),
             signature (the route refused deliveries for their signature: the
-            hook's secret is wrong). GET /v1/platform/github-mirror names the
+            hook's secret is wrong) or import (a walk asked for an import within
+            the last 10 minutes; it clears by itself). GET /v1/platform/github-mirror names the
             hook and its gaps (runbook hub-operation.md).
         data:
           - refId: A

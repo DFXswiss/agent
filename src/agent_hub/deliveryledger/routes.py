@@ -6,13 +6,14 @@
 
 The answer (`view`, three keyed statements of `store`, nothing read at GitHub): `as_of`, the hub's time; the newest
 stored delivery's arrival (`newest_delivery_at`); per hook (`store.health`, at most `store.MAX_HOOKS`) its kind,
-`healthy` and the `reasons` it is not, how far its list was compared (`through_at`, `compared_at`), whether a walk is
-in progress, its last answered list request, its last failure, an import it asked for and its open gaps by reason;
-and the newest open gaps of every hook (`gaps`, at most `store.MAX_GAPS`, `truncated` when older ones were left out).
-A hook is healthy when its list was compared within `ledger.COMPARED_SECONDS` (signal 1 of the plan's section 5.1),
-no list request failed since, and no gap is open; the reasons are `not_compared`, `list_failed`, `missing` (open
-`failed` gaps) and `signature` (open `signature` gaps: the hook's secret is wrong). The other signals of section 5.1
-(the projector, the lag by event time, the echo of own writes) come with later packages and are not part of it.
+`healthy` and the `reasons` it is not, how far its list was compared (`compared_through`, `compared_at`), whether a
+walk is in progress, its last answered list request, its last failure, an import it asked for and its open gaps by
+reason; and the newest open gaps of every hook (`gaps`, at most `store.MAX_GAPS`, `truncated` when older ones were left
+out), each with GitHub's recorded answer of the route (`http_status`). A hook is healthy when its list was compared
+within `ledger.COMPARED_SECONDS` (signal 1 of the plan's section 5.1), no list request failed since, no gap is open and
+no import was asked for within `ledger.IMPORT_SECONDS`; the reasons are `not_compared`, `list_failed`, `missing` (open
+`failed` gaps), `signature` (open `signature` gaps: the hook's secret is wrong) and `import`. The other signals of
+section 5.1 (the projector, the lag by event time, the echo of own writes) come with later packages and are not part of it.
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ def hook_item(item: store.Health, now: datetime) -> dict[str, Any]:
         "open": {"failed": item.open_failed, "signature": item.open_signature},
     }
     for name, value in (
-        ("through_at", item.through_at),
+        ("compared_through", item.compared_through),
         ("compared_at", item.compared_at),
         ("listed_at", item.listed_at),
     ):

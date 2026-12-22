@@ -356,6 +356,8 @@ class DfxAppProvider:
             github_calls.DFX_APP,
         )
         self.guard = RateGuard()
+        self._ledger_hold = 0.0
+        """Until when a rate limit answer to a request of the ledger holds the ledger's requests (`_send`)."""
         self._lock = threading.RLock()
         self._tokens: dict[TokenKey, _Token] = {}
         self._verified: Verified | None = None
@@ -467,16 +469,27 @@ class DfxAppProvider:
         json: Any = None,
         params: Mapping[str, str | int] | None = None,
         etag: str | None = None,
+        ledger: bool = False,
     ) -> tuple[int, httpx.Headers, bytes]:
+        """One request under the rate guard. A request of the ledger (`ledger`, `hook_page`, `hook_redeliver`) waits
+        also for the ledger's own hold, and a rate limit answer to it holds only the ledger (`_ledger_hold`), never the
+        guard the token mints use, and is not taken as the guard's reading (ADR-2032 S1, the App's budget)."""
         self._admitted()
+        if ledger and self._ledger_hold > self._clock():
+            raise DfxAppError("throttled", reset_at=self._ledger_hold)
         headers = {"Authorization": authorization}
         if etag:
             headers["If-None-Match"] = etag
         status, answer_headers, body = self._exchange(method, path, headers, json, params)
-        self._observe(answer_headers)
         until = _hold_until(status, answer_headers, body, self._clock())
-        if until is not None and status in (403, 429):
-            self.guard.hold(until)
+        limited = until is not None and status in (403, 429)
+        if not (ledger and limited):
+            self._observe(answer_headers)
+        if until is not None and limited:
+            if ledger:
+                self._ledger_hold = max(self._ledger_hold, until)
+            else:
+                self.guard.hold(until)
             raise DfxAppError("rate_limited", status, reset_at=until, message=_rest_message(body))
         return status, answer_headers, body
 
@@ -744,13 +757,17 @@ class DfxAppProvider:
     def hook_page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
         """One page of the list of deliveries of the App's own webhook, with the App's JWT, which needs no permission
         (`agent_hub.deliveryledger.listing`): GitHub's status, body and `Link` header. Under the provider's rate guard
-        and bounds like every request of it; a failed request raises its `DfxAppError`. Used by the job
-        `deliveryledger.compare` only, never in a request (ADR-1191)."""
+        and bounds like every request of it, and its own hold (`_send` with `ledger`); a failed request raises its
+        `DfxAppError`. Used by the job `deliveryledger.compare` only, never in a request (ADR-1191)."""
         params: dict[str, str | int] = {"per_page": ledger_listing.PER_PAGE}
         if cursor is not None:
             params["cursor"] = cursor
         status, headers, body = self._send(
-            "GET", ledger_listing.DELIVERIES_PATH, f"Bearer {app_jwt(self._app, self._clock())}", params=params
+            "GET",
+            ledger_listing.DELIVERIES_PATH,
+            f"Bearer {app_jwt(self._app, self._clock())}",
+            params=params,
+            ledger=True,
         )
         return status, body, headers.get("link")
 
@@ -758,9 +775,22 @@ class DfxAppProvider:
         """Ask GitHub to send the App webhook's attempt `attempt_id` again, with the App's JWT (`hook_page`); GitHub's
         status. A redelivery is a write at GitHub that this hub's job sends as the central executor of E-93 point 7."""
         status, _headers, _body = self._send(
-            "POST", ledger_listing.attempts_path(attempt_id), f"Bearer {app_jwt(self._app, self._clock())}"
+            "POST",
+            ledger_listing.attempts_path(attempt_id),
+            f"Bearer {app_jwt(self._app, self._clock())}",
+            ledger=True,
         )
         return status
+
+    def hook_budget(self, now: float) -> int | None:
+        """The points the guard's reading leaves at `now` for the ledger (`listing.Source.budget`): 0 while the guard
+        or the ledger's own hold holds, None without a reading of the current window."""
+        if not self.guard.admits(now) or self._ledger_hold > now:
+            return 0
+        guard = self.guard
+        if guard.remaining is None or guard.reset_at is None or now >= guard.reset_at:
+            return None
+        return guard.remaining
 
     # --- the head read installation --------------------------------------------------------------------------------
 
