@@ -4,8 +4,10 @@ counts from memory in `GET /v1/platform/fleet` and `agent_hub.prom`."""
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
+import threading
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -23,7 +25,7 @@ from agent_hub.app import create_app
 from agent_hub.config import HubConfig
 from agent_hub.health import jobs as health_jobs
 from agent_hub.health import restarts
-from agent_hub.jobs import Job
+from agent_hub.jobs import Job, JobRunner
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from tests.platform.hub.conftest import FixedClock
@@ -222,6 +224,7 @@ def test_the_window_read_is_bounded(
     state = restarts.State()
     counts = restarts.record_start(context, state=state, path=str(tmp_path / "missing"))
     assert len(state.starts) == 2
+    assert counts is not None
     assert counts.starts_24h == 2
 
 
@@ -268,11 +271,84 @@ def test_no_pass_records_a_start_once_the_shutdown_began(writer: psycopg.Connect
     assert [row[0] for row in rows(writer)] == ["start"]
 
 
-def test_the_orderly_shutdown_of_the_app_writes_the_stop_row(
-    hub_config: HubConfig, clock: FixedClock, hub_pool: ConnectionPool[psycopg.Connection[Any]]
+class HeldPool(OnePool):
+    """A pool whose first borrower waits inside `connection()` until `release` is set: the first pass of the job is
+    held in its transaction while the test calls `stop` from another thread."""
+
+    def __init__(self, connection: psycopg.Connection[Any]) -> None:
+        super().__init__(connection)
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    @contextlib.contextmanager
+    def connection(self, timeout: float | None = None) -> Iterator[psycopg.Connection[Any]]:
+        if not self.entered.is_set():
+            self.entered.set()
+            assert self.release.wait(10)
+        with super().connection(timeout) as connection:
+            yield connection
+
+
+def test_a_stop_waits_for_the_start_in_flight(writer: psycopg.Connection[Any], tmp_path: Path) -> None:
+    """`stop` during the first pass's transaction waits for its commit (`State.phase`), then writes its row: start,
+    then stop, never a start without its stop."""
+    state = restarts.State()
+    pool = HeldPool(writer)
+    context = SimpleNamespace(pool=pool, clock=Clock(NOW), config=SimpleNamespace(commit=COMMIT))
+    first = threading.Thread(target=restarts.refresh, args=(context,), kwargs={"state": state, "path": "/missing"})
+    first.start()
+    assert pool.entered.wait(10)
+    stopped: list[bool] = []
+    stopping = threading.Thread(target=lambda: stopped.append(restarts.stop(context, state=state)))
+    stopping.start()
+    stopping.join(0.2)
+    assert stopping.is_alive()  # it waits for the start in flight
+    pool.release.set()
+    first.join(10)
+    stopping.join(10)
+    assert stopped == [True]
+    assert [row[0] for row in rows(writer)] == ["start", "stop"]
+    assert restarts.refresh(context, state=state, path=str(tmp_path / "missing")) is False
+    assert len(rows(writer)) == 2
+
+
+def test_a_stop_that_waits_too_long_is_logged_and_never_holds_the_shutdown(
+    writer: psycopg.Connection[Any], lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The served app: the job `health.restarts` records the start, the orderly shutdown (`app._shutdown_begun`, before
-    the jobs are stopped) appends the row `stop`; the rows are start, then stop."""
+    monkeypatch.setattr(restarts, "STOP_TIMEOUT_SECONDS", 0.05)
+    state = restarts.State(started=True)
+    context = context_of(writer, Clock(NOW))
+    with state.phase:  # a start record that does not end
+        assert restarts.stop(context, state=state) is False
+    assert lines.records[-1].getMessage() == "hub.stop record skipped: the start record still runs"
+    assert lines.records[-1].levelno == logging.ERROR
+    assert state.stopping is context
+    assert rows(writer) == []
+
+
+def test_the_orderly_shutdown_of_the_app_writes_the_stop_row_before_the_jobs_stop(
+    hub_config: HubConfig,
+    clock: FixedClock,
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The served app: the job `health.restarts` records the start, the orderly shutdown (`app._shutdown_begun`)
+    appends the row `stop` before the jobs are stopped (`JobRunner.stop`, which may take up to 10 s); the rows are
+    start, then stop."""
+
+    def kinds() -> list[str]:
+        with hub_pool.connection() as connection:
+            found = connection.execute("SELECT kind FROM hub.hub_start ORDER BY at, kind").fetchall()
+        return [str(row[0]) for row in found]
+
+    at_runner_stop: list[list[str]] = []
+    original = JobRunner.stop
+
+    async def stop(self: JobRunner, grace_seconds: float = 10.0) -> None:
+        at_runner_stop.append(await asyncio.to_thread(kinds))
+        await original(self, grace_seconds)
+
+    monkeypatch.setattr(JobRunner, "stop", stop)
     restarts.STATE.reset()
     try:
         job = Job("health.restarts", 60.0, restarts.refresh)
@@ -283,9 +359,8 @@ def test_the_orderly_shutdown_of_the_app_writes_the_stop_row(
                 time.sleep(0.01)
             assert started()
         assert not started()
-        with hub_pool.connection() as connection:
-            found = connection.execute("SELECT kind, clean FROM hub.hub_start ORDER BY at, kind").fetchall()
-        assert found == [("start", None), ("stop", None)]
+        assert at_runner_stop == [["start", "stop"]]
+        assert kinds() == ["start", "stop"]
     finally:
         restarts.STATE.reset()
 

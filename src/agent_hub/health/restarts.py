@@ -174,13 +174,15 @@ class State:
     """What the process recorded: its starts of the last `WINDOW` (newest first, its own first) and the newest
     `memory.events`. `started` is False until this process recorded its start; `stopping` is the context of the hub
     whose orderly shutdown began, so a pass of its job that still runs then records no start (a hub started later in
-    the same process, as in the tests, has a context of its own)."""
+    the same process, as in the tests, has a context of its own). `lock` guards the fields; `phase` makes the start
+    record and the stop record mutually exclusive, so a start in flight is never left without its stop."""
 
     starts: tuple[tuple[datetime, bool | None], ...] = ()
     events: dict[str, int] | None = None
     started: bool = False
     stopping: object = None
     lock: threading.Lock = field(default_factory=threading.Lock)
+    phase: threading.Lock = field(default_factory=threading.Lock)
 
     def counts(self, now: datetime) -> Counts | None:
         with self.lock:
@@ -210,18 +212,23 @@ class State:
 STATE = State()
 
 
-def record_start(context: Any, *, state: State = STATE, path: str = MEMORY_EVENTS) -> Counts:
-    """Record this start (module docstring) and write its line `hub.start`."""
+def record_start(context: Any, *, state: State = STATE, path: str = MEMORY_EVENTS) -> Counts | None:
+    """Record this start (module docstring) and write its line `hub.start`; None (nothing written) once the shutdown
+    of this hub began. It holds `State.phase` from that check through the commit, so `stop` waits for a start in
+    flight and then writes its row after it."""
     events = read_events(path)
     oom_kill = None if events is None else events["oom_kill"]
-    with context.pool.connection() as connection, connection.transaction():
-        now = context.clock()
-        previous = read_previous(connection, now)
-        clean = None if previous.kind is None else previous.kind == "stop"
-        insert(connection, "start", now, context.config.commit, clean=clean, oom_kill=oom_kill)
-    starts = ((now, clean), *previous.starts)[:WINDOW_LIMIT]
-    with state.lock:
-        state.starts, state.events, state.started = starts, events, True
+    with state.phase:
+        if state.stopping is context:
+            return None
+        with context.pool.connection() as connection, connection.transaction():
+            now = context.clock()
+            previous = read_previous(connection, now)
+            clean = None if previous.kind is None else previous.kind == "stop"
+            insert(connection, "start", now, context.config.commit, clean=clean, oom_kill=oom_kill)
+        starts = ((now, clean), *previous.starts)[:WINDOW_LIMIT]
+        with state.lock:
+            state.starts, state.events, state.started = starts, events, True
     counts = count(starts, now)
     assert counts is not None  # this start is one
     level = logging.WARNING if warns(counts, clean, oom_kill) else logging.INFO
@@ -239,12 +246,10 @@ def record_start(context: Any, *, state: State = STATE, path: str = MEMORY_EVENT
 
 def refresh(context: Any, *, state: State = STATE, path: str = MEMORY_EVENTS) -> bool:
     """One pass of `health.restarts`: the first records the start (`record_start`), every later one reads
-    `memory.events` again, and a pass after the shutdown began does neither; True when this pass recorded the start."""
-    if state.stopping is context:
-        return False
+    `memory.events` again, and a pass after the shutdown began records no start; True when this pass recorded the
+    start."""
     if not state.started:
-        record_start(context, state=state, path=path)
-        return True
+        return record_start(context, state=state, path=path) is not None
     events = read_events(path)
     with state.lock:
         state.events = events
@@ -264,15 +269,23 @@ def record_stop(context: Any, *, state: State = STATE) -> bool:
 
 
 def stop(context: Any, *, state: State = STATE) -> bool:
-    """`record_stop` for the app's shutdown, after which no pass records a start: a failure is logged and never
-    holds the shutdown up."""
-    with state.lock:
-        state.stopping = context
+    """`record_stop` for the app's shutdown, after which no pass records a start. It waits up to
+    `STOP_TIMEOUT_SECONDS` for a start in flight (`State.phase`), so its row follows that start's; a wait that runs
+    out and a failure are logged and never hold the shutdown up."""
+    if not state.phase.acquire(timeout=STOP_TIMEOUT_SECONDS):
+        with state.lock:
+            state.stopping = context
+        LOG.error("hub.stop record skipped: the start record still runs")
+        return False
     try:
+        with state.lock:
+            state.stopping = context
         return record_stop(context, state=state)
     except Exception:
         LOG.error("hub.stop record failed", exc_info=True)
         return False
+    finally:
+        state.phase.release()
 
 
 def prom_lines(state: State, now: datetime) -> list[str]:
