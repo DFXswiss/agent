@@ -129,11 +129,12 @@ def _braced(sql: str) -> str:
     return sql.replace("{", "{{").replace("}", "}}")
 
 
-_UNHANDED = " AND NOT " + _braced(
-    handed_back(task="ct.task_id", repo="r.full_name", repo_id="ct.repo_id", number="ct.number")
-)
-"""The task's link names no pull request the task handed back (the addendum "The hand-back"): the machine never
-decides one, also once the reader reads it or a title link of the task names it."""
+UNHANDED = " AND NOT " + handed_back(task="ct.task_id", repo="r.full_name", repo_id="ct.repo_id", number="ct.number")
+"""The task's link `ct` (its repository `r`) names no pull request the task handed back (the addendum "The hand-back"):
+the machine never decides one, also once the reader reads it or a title link of the task names it; every statement
+that picks the task's pull request takes it (`_PULLS`, `_WHY`, `carry.TASK_PULL`)."""
+_UNHANDED = _braced(UNHANDED)
+"""`UNHANDED` for the format strings `_PULLS` and `_WHY`."""
 _PULLS = (
     "SELECT p.id, r.full_name, p.number, p.state, p.head_sha, p.draft, p.labels, coalesce(r.private, true),"
     " p.mergeable,"
@@ -588,7 +589,9 @@ def hand_backs(
     return found
 
 
-def _held_backs(handed: dict[str, Any], open_keys: set[str | None], running: Callable[[machine.State], bool]) -> list[Decision]:
+def _held_backs(
+    handed: dict[str, Any], open_keys: set[str | None], running: Callable[[machine.State], bool]
+) -> list[Decision]:
     """The kept hand-backs whose pull request dropped out of `involved` (its link has an outcome, or the hub keeps it
     closed) while their delivered job's turn may still run (`_delivered`, `_running`): kept as they are and holding the
     task's next job (`_one_job`), as a kept pull request of the machine that is no longer open (`step`'s `busy`). Every
@@ -760,7 +763,9 @@ def step(
     # a hand-back whose pull request dropped out under the same rule (`_held_backs`)
     held = _held_backs(handed, open_keys, running)
     busy = {key for key, state in left.items() if key != newest and _delivered(state) and running(state)}
-    decisions = _one_job(decisions, set(stored_others), running, busy | {cast(str, item.key) for item in held})
+    # the keys the pass keeps after the swap (`_swapped` puts the pull request before into `kept`): a decision of one of
+    # them whose new job must wait keeps its state, it is never dropped
+    decisions = _one_job(decisions, set(kept) | set(handed), running, busy | {cast(str, item.key) for item in held})
     ended: list[Decision | None] = [
         Decision(key, {"number": int(key.rpartition("#")[2])}, state, state)
         if key in busy

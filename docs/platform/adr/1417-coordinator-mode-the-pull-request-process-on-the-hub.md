@@ -388,7 +388,10 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
 - **Limits.**
   A row that carries no pull request in the clear (a person's row, a row of an older device) is tied through another row of the same place where one carries it; a place no row names is `not_core`, also for a coordinated repository whose pull request the task names only by its title.
   A pull request of a workgroup gets a new place with a new epoch, and with it a hand-back of its own.
-- No new switch, bound or refusal: the sweep (`coordinator.sweep`, not a route) reads one indexed statement more per task, and the guard's listing of its notices reads the hand-backs only of a task in the mode.
+- No new switch, bound or refusal.
+  The sweep (`coordinator.sweep`, not a route) reads at least two more statements per task, its newest main session (`store.newest_main`) and the open places of its involvement (`store._INVOLVED`).
+  It reads the pull requests the machine drives (`store._DRIVEN`) and one reason per new place (`store._WHY`) besides.
+  The guard's listing of its notices reads the hand-backs only of a task in the mode.
 
 ## Later
 

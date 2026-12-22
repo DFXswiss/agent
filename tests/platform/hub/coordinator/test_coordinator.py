@@ -756,6 +756,42 @@ def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     _restored_and_kept_closed(ops, task, session, repo, second=second, newer=newer, now=now)
 
 
+def test_the_pull_request_before_keeps_its_state_when_its_new_job_waits_behind_the_newer_one(ops: Ops) -> None:
+    """Review 2 of #2144 at 4c2e688 (R2-2): a newer pull request becomes the task's while the one before gets a new job
+    in the same pass (Review 1 found defects); that job must wait behind the newer one's first job (`store._one_job`),
+    so the one before keeps its state under `others` - its step, its job and its rounds - and gets its fix job once the
+    newer one's turn ended."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    first = _state(ops, task)
+    assert first.order is not None
+    _post(ops, str(first.order.id), session)
+    _turn(ops, session)
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{rounds}', '3') WHERE task_id = %s", task
+    )
+    _review(ops, repo, 1, "defects", comment=960, at=now + timedelta(minutes=1))
+    newer = NUMBER + 1
+    _another(ops, task, repo, newer, "e" * 40)
+    _sweep(ops, now + timedelta(minutes=2))
+    kept = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert kept.order is not None
+    assert (kept.step, kept.rounds, kept.order.id) == ("review_1", 3, first.order.id)
+    newest = _state(ops, task)
+    assert newest.order is not None
+    assert (newest.number, newest.order.kind) == (newer, "review_1")
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=3))
+    fixing = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert fixing.order is not None
+    assert (fixing.order.kind, fixing.order.comment_id, fixing.rounds) == ("fix_review", 960, 4)
+
+
 def _restored_and_kept_closed(
     ops: Ops, task: str, session: str, repo: str, *, second: str, newer: int, now: datetime
 ) -> None:
