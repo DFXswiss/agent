@@ -7,11 +7,12 @@ each adding up to the hours, nothing before the back-fill's bound."""
 from __future__ import annotations
 
 import math
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.monitoring import capacity, runner_hours
 from agent_hub.monitoring.rollup import (
     NEVER,
@@ -151,6 +152,24 @@ def assert_person_hours(watch: Watch) -> None:
         )
         == found
     )
+
+
+@pytest.mark.parametrize(
+    "since",
+    [
+        datetime(2026, 11, 21, 0, tzinfo=UTC),
+        datetime(2026, 11, 21, 23, tzinfo=UTC),
+        datetime(2028, 2, 28, 17, tzinfo=UTC),  # across a leap day
+        datetime(2026, 12, 31, 22, tzinfo=UTC),  # across the year's end
+    ],
+)
+def test_the_hours_are_named_by_the_hub_time_of_their_start(since: datetime) -> None:
+    """`runner_hours._starts` names each hour of the answer as `format_time` names its start, the day's part formatted
+    once per day: no hour, part of a day, a whole day, past a day's end and the 90 days of the longest range."""
+    for count in (0, 1, 3, 24, 25, 2160):
+        assert runner_hours._starts(since, count) == [
+            format_time(since + index * runner_hours.HOUR) for index in range(count)
+        ]
 
 
 KINDS_SQL = "SELECT kind, sum(core_seconds) > 0 FROM hub.runner_usage_hour GROUP BY 1 ORDER BY 1"

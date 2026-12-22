@@ -30,10 +30,10 @@ sums in `numeric`, the client sums nothing.
 
 **Reads.** Two statements, each bounded by the caller's workgroups and the window, none by the number of rows a person
 or a kind holds over it: who used how much in the window (`TOTALS`: the whole UTC days from `runner_usage_person_day`,
-the hours of the days at its edges from `runner_usage_hour`), then the lines (`LINES`: the kinds and the hours from
-`runner_usage_hour_kind`, one row per workgroup, hour and kind, and the hours of the at most `SERIES` people shown from
-`runner_usage_person_hour`, one row per workgroup, hour and person, by its index `runner_usage_person_hour_owner`), each
-line as one row with its hours as arrays.
+the hours of the days at its edges from `runner_usage_hour`), then the lines (`lines_statement`: the kinds and the
+hours from `runner_usage_hour_kind`, one row per workgroup, hour and kind, and the hours of the at most `SERIES` people
+shown from `runner_usage_person_hour`, one row per workgroup, hour and person, by its index
+`runner_usage_person_hour_owner`), one row per hour with a value per line and one row of the lines' totals.
 """
 
 from __future__ import annotations
@@ -55,10 +55,6 @@ SERIES = 4
 hour of a workspace (`agent_hub.subscriptions.tokens.SERIES`)."""
 HOUR = timedelta(seconds=HOUR_SECONDS)
 DAY = timedelta(days=1)
-_INDEX = "((date_part('epoch', {line}.ts) - date_part('epoch', %(since)s::timestamptz)) / 3600)::int"
-"""The index of an hour of a line (`{line}`, its hours grouped first) from `since`: both are whole UTC hours, so the
-difference of their epochs in `float8` is an exact multiple of 3600 - computed on the grouped hours, not in `numeric`
-for every row read (`floor(extract(epoch ...))` per row took a sixth of the 90-day read)."""
 TOTALS = (
     "SELECT x.owner_id::text, sum(x.core)::float8 FROM ("
     "SELECT r.owner_id, r.core_seconds AS core FROM hub.runner_usage_person_day r"
@@ -73,26 +69,41 @@ TOTALS = (
 `runner_usage_person_day` (the sums of the hours of `runner_usage_hour` per day and person), the hours before and after
 them from `runner_usage_hour`; both add up the same rows, so a person's total is exactly the sum of the person's
 line."""
-LINES = (
-    "WITH k AS (SELECT r.ts, r.kind, sum(r.core_seconds) AS core FROM hub.runner_usage_hour_kind r"
-    " WHERE r.wg_id = ANY(%(wgs)s::uuid[]) AND r.ts >= %(from)s AND r.ts < %(until)s GROUP BY 1, 2),"
-    " p AS (SELECT r.ts, r.owner_id, sum(r.core_seconds) AS core FROM hub.runner_usage_person_hour r"
-    " WHERE r.owner_id = ANY(%(shown)s::uuid[]) AND r.wg_id = ANY(%(wgs)s::uuid[]) AND r.ts >= %(from)s"
-    " AND r.ts < %(until)s GROUP BY 1, 2),"
-    " h AS (SELECT ts, sum(core) AS core FROM k GROUP BY ts),"
-    " o AS (SELECT h.ts, h.core - coalesce(q.core, 0) AS core FROM h"
-    " LEFT JOIN (SELECT ts, sum(core) AS core FROM p GROUP BY ts) q ON q.ts = h.ts)"
-    f" SELECT 'kind', k.kind, array_agg({_INDEX.format(line='k')} ORDER BY k.ts),"
-    " array_agg(k.core::float8 ORDER BY k.ts), sum(k.core)::float8 FROM k GROUP BY k.kind"
-    f" UNION ALL SELECT 'person', p.owner_id::text, array_agg({_INDEX.format(line='p')} ORDER BY p.ts),"
-    " array_agg(p.core::float8 ORDER BY p.ts), sum(p.core)::float8 FROM p GROUP BY p.owner_id"
-    f" UNION ALL SELECT 'hours', NULL, array_agg({_INDEX.format(line='h')} ORDER BY h.ts),"
-    " array_agg(h.core::float8 ORDER BY h.ts), sum(h.core)::float8 FROM h HAVING count(*) > 0"
-    f" UNION ALL SELECT 'rest', NULL, array_agg({_INDEX.format(line='o')} ORDER BY o.ts),"
-    " array_agg(o.core::float8 ORDER BY o.ts), sum(o.core)::float8 FROM o WHERE %(rest)s HAVING count(*) > 0"
-)
-"""Per kind, per person shown, for everybody and for everybody but the people shown (`rest`, only when asked for) the
-hours with a row (their index from `since`) and their core-seconds, summed exactly in `numeric`, and the line's sum."""
+
+
+def lines_statement(shown: int) -> str:
+    """The lines of the window for `shown` people (0 to `SERIES`, the IDs in `%(shown)s` in their order), one row per
+    hour with a row: its index from `since` (both whole UTC hours, so the difference of their epochs in `float8` is an
+    exact multiple of 3600), then per kind (`KINDS`), per person shown, for everybody and for everybody but the people
+    shown its core-seconds, each summed exactly in `numeric` and null where the line has no row in that hour; then one
+    row with a null index and each line's total, the sum of its hourly `numeric` values. The text holds only the fixed
+    kinds and the column numbers, never a value of a request.
+
+    One row per hour instead of one sorted array per line: at 90 days the arrays' sorted aggregation of some 19,000
+    values took 15 of the 17 ms of the read (release suites run 51039713383, `docs/platform/hub-call-inventory.md`
+    V60)."""
+    kinds = "".join(f", sum(x.core) FILTER (WHERE x.kind = '{kind}') AS k{n}" for n, kind in enumerate(KINDS))
+    people = "".join(
+        f", sum(x.core) FILTER (WHERE x.owner_id = (%(shown)s::uuid[])[{n + 1}]) AS p{n}" for n in range(shown)
+    )
+    columns = [*(f"k{n}" for n in range(len(KINDS))), *(f"p{n}" for n in range(shown)), "h", "o"]
+    others = " - ".join(["h", *(f"coalesce(p{n}, 0)" for n in range(shown))])
+    return (
+        "WITH k AS (SELECT r.ts, r.kind, sum(r.core_seconds) AS core FROM hub.runner_usage_hour_kind r"
+        " WHERE r.wg_id = ANY(%(wgs)s::uuid[]) AND r.ts >= %(from)s AND r.ts < %(until)s GROUP BY 1, 2),"
+        " p AS (SELECT r.ts, r.owner_id, sum(r.core_seconds) AS core FROM hub.runner_usage_person_hour r"
+        " WHERE r.owner_id = ANY(%(shown)s::uuid[]) AND r.wg_id = ANY(%(wgs)s::uuid[]) AND r.ts >= %(from)s"
+        " AND r.ts < %(until)s GROUP BY 1, 2),"
+        " x AS (SELECT ts, kind, NULL::uuid AS owner_id, core FROM k UNION ALL SELECT ts, NULL, owner_id, core FROM p),"
+        f" hourly AS (SELECT x.ts{kinds}{people}, sum(x.core) FILTER (WHERE x.kind IS NOT NULL) AS h FROM x"
+        " GROUP BY x.ts),"
+        f" lines AS (SELECT hourly.*, {others} AS o FROM hourly)"
+        " SELECT ((date_part('epoch', ts) - date_part('epoch', %(since)s::timestamptz)) / 3600)::int, "
+        + ", ".join(f"{column}::float8" for column in columns)
+        + " FROM lines UNION ALL SELECT NULL, "
+        + ", ".join(f"sum({column})::float8" for column in columns)
+        + " FROM lines"
+    )
 
 
 def hours_progress(connection: Connection) -> datetime | None:
@@ -102,13 +113,41 @@ def hours_progress(connection: Connection) -> datetime | None:
     return None if found is None else cast(datetime | None, found[0])
 
 
-def _dense(indexes: list[int], values: list[float], count: int, known: range) -> list[float | None]:
-    """The values of a line per hour: its rows at their indexes, 0 for a known hour without a row, None for an hour
-    outside `known` - before the back-fill's bound, or not begun by the hub clock."""
-    line: list[float | None] = [0.0 if index in known else None for index in range(count)]
-    for index, value in zip(indexes, values, strict=True):
-        line[index] = value
-    return line
+Key = tuple[str, str | None]
+"""A line of the answer: `("kind", kind)`, `("person", user ID)`, `("hours", None)` or `("rest", None)`."""
+
+
+def _lines(
+    rows: list[tuple[Any, ...]], keys: list[Key | None], empty: list[float | None]
+) -> dict[Key, tuple[float, list[float | None]]]:
+    """The lines of `lines_statement`'s rows, each column one line of `keys` (None: a column not answered): its total
+    and per hour its value, the hour's value where it has a row, else the value of `empty` (0 for a known hour, None
+    for an hour before the back-fill's bound or not begun by the hub clock). A line without any row is absent."""
+    hourly = [row for row in rows if row[0] is not None]
+    totals = next((row for row in rows if row[0] is None), None)
+    found: dict[Key, tuple[float, list[float | None]]] = {}
+    for column, key in enumerate(keys, start=1):
+        if key is None or totals is None or totals[column] is None:
+            continue
+        line = empty.copy()
+        for row in hourly:
+            if row[column] is not None:
+                line[row[0]] = row[column]
+        found[key] = (totals[column], line)
+    return found
+
+
+def _starts(since: datetime, count: int) -> list[str]:
+    """`format_time` of the start of each of the `count` hours from `since` (a whole UTC hour), the day's part formatted
+    once per day: at 90 days the answer names 2,160 hours."""
+    found: list[str] = []
+    moment = since
+    while len(found) < count:
+        day = format_time(moment)[:11]
+        hours = range(moment.hour, min(24, moment.hour + count - len(found)))
+        found.extend(f"{day}{hour:02d}:00:00.000Z" for hour in hours)
+        moment = datetime(moment.year, moment.month, moment.day, tzinfo=UTC) + DAY
+    return found
 
 
 def _day_bounds(start: datetime, until: datetime) -> tuple[datetime, datetime]:
@@ -131,9 +170,7 @@ def _reads(
         {**bounds, "days_from": low.date(), "days_to": high.date(), "edge_low": low, "edge_high": high},
     ).fetchall()
     shown = people if len(people) <= SERIES else people[: SERIES - 1]
-    lines = connection.execute(
-        LINES, {**bounds, "shown": [row[0] for row in shown], "rest": len(people) > SERIES}
-    ).fetchall()
+    lines = connection.execute(lines_statement(len(shown)), {**bounds, "shown": [row[0] for row in shown]}).fetchall()
     return [(str(row[0]), float(row[1])) for row in people], lines
 
 
@@ -158,12 +195,17 @@ def answer(connection: Connection, org: UUID, user: UUID, window: Window, now: d
     figures = range(first, begun)
     known = len(figures) > 0
     totals = dict(people)
-    found: dict[tuple[str, str | None], tuple[float, list[float | None]]] = {
-        (part, key): (total, _dense(indexes, values, count, figures)) for part, key, indexes, values, total in lines
-    }
-    empty = _dense([], [], count, figures)
-    everybody, hours = found.get(("hours", None), (0.0, empty))
     shown = [person for person, _ in (people if len(people) <= SERIES else people[: SERIES - 1])]
+    empty: list[float | None] = [0.0 if index in figures else None for index in range(count)]
+    # the columns of `lines_statement`: the kinds, the people shown, everybody, and the rest only beyond `SERIES`
+    keys: list[Key | None] = [
+        *(("kind", kind) for kind in KINDS),
+        *(("person", person) for person in shown),
+        ("hours", None),
+        ("rest", None) if len(people) > SERIES else None,
+    ]
+    found = _lines(lines, keys, empty)
+    everybody, hours = found.get(("hours", None), (0.0, empty))
     rest = found.get(("rest", None))
     return {
         "since": format_time(since),
@@ -171,7 +213,9 @@ def answer(connection: Connection, org: UUID, user: UUID, window: Window, now: d
         "complete_from": None if complete is None else format_time(max(complete, since)),
         # summed in numeric by the database, as every line's total
         "total": everybody if known else None,
-        "hours": [{"start": format_time(since + index * HOUR), "core_seconds": hours[index]} for index in range(count)],
+        "hours": [
+            {"start": start, "core_seconds": value} for start, value in zip(_starts(since, count), hours, strict=True)
+        ],
         "people": [
             {"user_id": person, "total": totals[person], "core_seconds": found.get(("person", person), (0.0, empty))[1]}
             for person in shown
