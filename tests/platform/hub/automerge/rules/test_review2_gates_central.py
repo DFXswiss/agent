@@ -19,7 +19,9 @@ decision. It turns true when a change raises `policy.GATE_WORK_MINIMUM` to `poli
     real path (an AST scan, so a helper nobody calls does not count, `wiring_problems`): check H3e
     (`agent_hub.operations.readying.decide`) calls `refuses_below_gate_work` and the module names `RUNNER_OUTDATED`,
     and every function of `agent_hub.automerge.store` that hands the `ready` order to a device (it sets
-    `ready_by_device`) calls `orders_ready`; both helpers read `policy.GATE_WORK_MINIMUM` at the call.
+    `ready_by_device`) calls `orders_ready`; both helpers read `policy.GATE_WORK_MINIMUM` at the call, and they answer
+    by it (`behaviour_problems`): `refuses_below_gate_work` is true for an unknown version and one below the constant
+    and false from it, `orders_ready` the inverse, also with the constant raised by one.
     `github.merge` already needs `merge_target` (check H3d, runner version 7), and the hub orders no device an
     auto-merge attempt (WP-29a).
 
@@ -29,13 +31,17 @@ The real paths of the refusals are tested with the hub and PostgreSQL by the cha
 from __future__ import annotations
 
 import ast
+import importlib
 import importlib.util
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
+from agent_hub.device import runner_version
 from agent_hub.sessions import review2
 from tests.platform.hub.device import test_runner_minimum_vm_only as minimum
 
@@ -137,6 +143,45 @@ def wiring_problems(readying: ast.Module | None, store: ast.Module | None) -> li
     return found
 
 
+Helper = Callable[[int | None], Any]
+
+
+def behaviour_problems(refuses: Helper | None, orders: Helper | None) -> list[str]:
+    """Why the two helpers do not answer by `policy.GATE_WORK_MINIMUM` (module docstring): each is called with an
+    unknown version, `REVIEW2_MODELS_RUNNER - 1`, `REVIEW2_MODELS_RUNNER` and `REVIEW2_MODELS_RUNNER + 5`, once with the
+    release's constant and once with it raised by one (restored afterwards); one finding per wrong answer, and one per
+    missing helper. `refuses_below_gate_work` is true for an unknown version and one below the constant, `orders_ready`
+    the inverse."""
+    found: list[str] = []
+    helpers = ((REFUSES, refuses, True), (ORDERS, orders, False))
+    found += [f"{name} is missing" for name, helper, _below in helpers if helper is None]
+    versions = (None, policy.REVIEW2_MODELS_RUNNER - 1, policy.REVIEW2_MODELS_RUNNER, policy.REVIEW2_MODELS_RUNNER + 5)
+    kept = policy.GATE_WORK_MINIMUM
+    try:
+        for lowest in (kept, kept + 1):
+            policy.GATE_WORK_MINIMUM = lowest
+            for name, helper, below_answer in helpers:
+                if helper is None:
+                    continue
+                for version in versions:
+                    below = version is None or version < lowest
+                    expected = below_answer if below else not below_answer
+                    answered = helper(version)
+                    if answered is not expected:
+                        found.append(f"{name}({version}) is {answered!r} with GATE_WORK_MINIMUM {lowest}")
+    finally:
+        policy.GATE_WORK_MINIMUM = kept
+    return found
+
+
+def _helper(module: str, name: str) -> Helper | None:
+    """The helper `name` of `module`, imported; None when the module or the helper does not exist."""
+    if importlib.util.find_spec(module) is None:
+        return None
+    found = getattr(importlib.import_module(module), name, None)
+    return found if callable(found) else None
+
+
 def _develop() -> policy.BaseRule:
     develop = policy.load().rule.base("develop")
     assert develop is not None
@@ -173,6 +218,9 @@ def strict_problems() -> list[str]:
     if review2.models() != {"develop": ASTRA}:
         found.append(f"review2_models of the device state is {review2.models()}")
     found += wiring_problems(_tree(READYING), _tree(STORE))
+    refuses, orders = _helper(READYING, REFUSES), _helper(STORE, ORDERS)
+    if refuses is not None and orders is not None:  # a missing helper is named by the wiring scan
+        found += behaviour_problems(refuses, orders)
     return [f"{ORDER}: {finding}" for finding in found]
 
 
@@ -199,6 +247,23 @@ def test_the_pin_holds_while_a_runner_below_seven_gets_gate_work(monkeypatch: py
     assert pin_problems() == []
 
 
+def test_the_pin_turns_red_once_every_runner_the_hub_expects_takes_the_decision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With `GATE_WORK_MINIMUM` below 7 but `MINIMUM` at 7 and the program accepted, the hub decides the preferred
+    model: the pin names `gates_take_decision`, the hub's decision and `review2_models` (it is red for each)."""
+    monkeypatch.setattr(policy, "GATE_WORK_MINIMUM", policy.REVIEW2_MODELS_RUNNER - 1)
+    monkeypatch.setattr(runner_version, "MINIMUM", policy.REVIEW2_MODELS_RUNNER)
+    monkeypatch.setattr(acceptance, "accepted", lambda program: program == CODEX)
+    found = pin_problems()
+    assert len(found) == 3, found
+    assert "gates_take_decision" in found[0]
+    assert found[1].startswith("the hub decides")
+    assert ASTRA in found[1]
+    assert found[2].startswith("review2_models of the device state")
+    assert ASTRA in found[2]
+
+
 WIRED_READYING = """
 from agent_hub.automerge.rules import policy
 
@@ -223,6 +288,13 @@ def _readied(decision, runner):
 """Sources of the two modules with both refusals wired, as the change that adds them must write them."""
 
 
+def _compiled(source: str) -> dict[str, Any]:
+    """The namespace of `source`, run as a module (its `policy` is the real one)."""
+    namespace: dict[str, Any] = {}
+    exec(compile(source, "<wired>", "exec"), namespace)
+    return namespace
+
+
 def test_the_strict_half_fails_without_the_wiring() -> None:
     """The scan of the strict half finds nothing in wired sources and names every missing piece in unwired ones: a
     helper that exists but is never called, a ready order handed without `orders_ready`, a helper that reads a copy of
@@ -245,6 +317,34 @@ def test_the_strict_half_fails_without_the_wiring() -> None:
     ]
     assert wiring_problems(ast.parse(unnamed), ast.parse(WIRED_STORE)) == [f"{READYING} names no RUNNER_OUTDATED"]
     assert wiring_problems(None, None) == [f"{READYING} does not exist", f"{STORE} does not exist"]
+    refuses, orders = _compiled(WIRED_READYING)[REFUSES], _compiled(WIRED_STORE)[ORDERS]
+    assert behaviour_problems(refuses, orders) == []
+    assert behaviour_problems(None, None) == [f"{REFUSES} is missing", f"{ORDERS} is missing"]
+    # two broken helpers that read the constant, so the wiring scan alone lets them pass
+    open_door = WIRED_STORE.replace(
+        "version is not None and version >= policy.GATE_WORK_MINIMUM",
+        "version is None or version >= policy.GATE_WORK_MINIMUM",
+    )
+    never = WIRED_READYING.replace(
+        "version is None or version < policy.GATE_WORK_MINIMUM",
+        "version is not None and policy.GATE_WORK_MINIMUM > 99",
+    )
+    assert wiring_problems(ast.parse(WIRED_READYING), ast.parse(open_door)) == []
+    assert wiring_problems(ast.parse(never), ast.parse(WIRED_STORE)) == []
+    assert behaviour_problems(refuses, _compiled(open_door)[ORDERS]) == [
+        f"{ORDERS}(None) is True with GATE_WORK_MINIMUM {policy.GATE_WORK_MINIMUM}",
+        f"{ORDERS}(None) is True with GATE_WORK_MINIMUM {policy.GATE_WORK_MINIMUM + 1}",
+    ]
+    kept = policy.GATE_WORK_MINIMUM
+    versions = (None, policy.REVIEW2_MODELS_RUNNER - 1, policy.REVIEW2_MODELS_RUNNER, policy.REVIEW2_MODELS_RUNNER + 5)
+    # it refuses nobody: wrong for every version below the constant and for an unknown one, at both constants
+    assert behaviour_problems(_compiled(never)[REFUSES], orders) == [
+        f"{REFUSES}({version}) is False with GATE_WORK_MINIMUM {lowest}"
+        for lowest in (kept, kept + 1)
+        for version in versions
+        if version is None or version < lowest
+    ]
+    assert kept == policy.GATE_WORK_MINIMUM  # restored
     store = _tree(STORE)
     if store is not None and ORDERS not in _functions(store):
         # develop before the change that adds the refusals: the strict half would name the missing wiring
