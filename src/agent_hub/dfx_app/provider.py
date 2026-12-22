@@ -443,9 +443,11 @@ class DfxAppProvider:
         resource: str = hub_meter.CORE,
         app: bool = False,
         installation: int | None = None,
+        status: int | None = None,
     ) -> None:
         identity = self._meter_of(app, installation)
-        hub_meter.METER.headers(identity, headers, default=resource)  # GitHub's word; S0 counted the request
+        # GitHub's word (none of a `401`); S0 counted the request
+        hub_meter.METER.headers(identity, headers, default=resource, status=status)
 
         def number(name: str) -> int | None:
             value = headers.get(name)
@@ -528,7 +530,7 @@ class DfxAppProvider:
         status, answer_headers, body = self._exchange(
             method, path, headers, json, params, identity=self._meter_of(app, installation)
         )
-        self._observe(answer_headers, resource=resource, app=app, installation=installation)
+        self._observe(answer_headers, resource=resource, app=app, installation=installation, status=status)
         now = self._clock()
         until = _hold_until(status, answer_headers, body, now)
         if until is not None and status in (403, 429):

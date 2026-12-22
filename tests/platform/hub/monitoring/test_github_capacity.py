@@ -748,6 +748,41 @@ def test_the_meter_keeps_github_s_newest_word_and_names_only_installations() -> 
     assert (again.limit, again.remaining, again.counted) == (5000, 10, {})  # the word stays, the counts start again
 
 
+def test_the_meter_keeps_limit_and_remaining_of_one_answer() -> None:
+    """Review 2 of 0070dd5: the meter took the limit of every answer and the remaining only of the same or a later
+    window, so a late answer of an earlier window with another limit paired its limit with the newer remaining (5 000
+    with 59 left: an hour `used` 4 941 instead of 101, and limit changes 5 000 -> 60 -> 5 000 kept forever). Red
+    before."""
+    meter = hub_meter.Meter(github_calls.Calls())
+    meter.reading(HUB_APP, "core", limit=5000, remaining=4900, reset=1000)
+    meter.reading(HUB_APP, "core", limit=60, remaining=59, reset=3400)  # a later window: its whole word
+    meter.reading(HUB_APP, "core", limit=5000, remaining=4899, reset=1000)  # late, of the earlier window: nothing
+    [taken] = meter.drain()
+    assert (taken.limit, taken.remaining, taken.reset) == (60, 59, 3400)
+    later = hub_meter.Meter(github_calls.Calls())
+    later.reading(HUB_APP, "core", limit=15000, remaining=14990, reset=3600)
+    later.reading(HUB_APP, "core", limit=5000, remaining=100, reset=1800)  # an earlier window: nothing
+    later.reading(HUB_APP, "core", limit=15000, remaining=14995, reset=3600)  # less used in the window: nothing
+    later.reading(HUB_APP, "core", limit=15100, remaining=15080, reset=3600)  # a raise in the window, more used
+    later.reading(HUB_APP, "core", limit=None, remaining=10, reset=3600)  # no whole word: nothing
+    [word] = later.drain()
+    assert (word.limit, word.remaining, word.reset) == (15100, 15080, 3600)
+
+
+def test_a_401_names_no_word_of_the_credential(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of 0070dd5: GitHub did not accept the credential of a `401`, and its rate headers may be the
+    per-address bucket's (limit 60); taken as the credential's word they set a false limit. Red before."""
+    meter = hub_meter.Meter(github_calls.Calls())
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    ours = {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": "4900", "x-ratelimit-reset": "1000"}
+    meter.headers(HUB_APP, ours, default="core", status=200)
+    bad = {"x-ratelimit-limit": "60", "x-ratelimit-remaining": "59", "x-ratelimit-reset": "3400"}
+    meter.headers(HUB_APP, bad, default="core", status=401)
+    hub_meter.measure(HUB_APP, 401, bad, lane="read", resource="core", now=0.0)  # the synchronous clients' path
+    [taken] = meter.drain()
+    assert (taken.limit, taken.remaining, taken.reset, dict(taken.held)) == (5000, 4900, 1000, {})
+
+
 def test_the_meter_counts_no_request_and_takes_the_counted_ones_from_s0() -> None:
     """The owner's rule of 2026-12-22 (one counter per fact): the meter's counted requests are exactly ADR-2032 S0's
     `counted` ones of the credential since the last pass - a `304` and a refusal for GitHub's rate limit count in

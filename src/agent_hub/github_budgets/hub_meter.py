@@ -153,24 +153,35 @@ class Meter:
         remaining: int | None,
         reset: int | None,
     ) -> None:
-        """GitHub's word of one answer (module docstring); nothing without an identity."""
+        """GitHub's word of one answer (module docstring); nothing without an identity. Limit, remaining and reset are
+        one answer's and stay together, as an executor's word does (`store.WORD_UPSERT`, ADR-1051): a later window
+        replaces the word, within the same window the answer that shows the most used (`limit - remaining`, the lowest
+        remaining while the limit stays) keeps it, and an earlier window or an answer without a whole word changes
+        nothing - so an hour's `used` never takes the limit of one answer and the remaining of another (Review 2 of
+        0070dd5)."""
         if identity is None:
             return
         with self._lock:
             budget = self._budgets.setdefault((identity, resource), _Budget())
             self._known.add((identity, resource))
             budget.fresh = budget.read = True
-            if limit is not None and 0 < limit <= COUNT_MAX:
-                budget.limit = limit
-            if remaining is not None and reset is not None and 0 <= remaining <= COUNT_MAX and reset <= TIMESTAMP_MAX:
-                if budget.reset is None or reset > budget.reset:
-                    budget.remaining, budget.reset = remaining, reset
-                elif reset == budget.reset:
-                    budget.remaining = remaining if budget.remaining is None else min(budget.remaining, remaining)
+            if limit is None or remaining is None or reset is None:
+                return  # no whole word
+            if not (0 < limit <= COUNT_MAX and 0 <= remaining <= COUNT_MAX and reset <= TIMESTAMP_MAX):
+                return
+            if budget.reset is None or budget.limit is None or budget.remaining is None or reset > budget.reset:
+                budget.limit, budget.remaining, budget.reset = limit, remaining, reset
+            elif reset == budget.reset and limit - remaining >= budget.limit - budget.remaining:
+                budget.limit, budget.remaining = limit, remaining
 
-    def headers(self, identity: str | None, headers: Mapping[str, str], *, default: str) -> None:
+    def headers(
+        self, identity: str | None, headers: Mapping[str, str], *, default: str, status: int | None = None
+    ) -> None:
         """`reading` from an answer's rate headers (`x-ratelimit-*`); `default` is the resource of an answer that names
-        none."""
+        none. A `401` names no word of the credential - GitHub did not accept it, and its headers may be another
+        bucket's (the per-address one) - so it is left out."""
+        if status == 401:
+            return
         self.reading(
             identity,
             resource_of(headers.get("x-ratelimit-resource"), default),
@@ -277,7 +288,7 @@ def measure(
     from the body); the request itself S0 counts (`github_calls`). The clients without a guard of their own use it: the
     merge writer, the release reader (`release.facts.Reader`) and the installation's own client
     (`github_access._AppHttp`)."""
-    METER.headers(identity, headers, default=resource)
+    METER.headers(identity, headers, default=resource, status=status)
     if rate_limited or limited(status, headers):
         named = resource_of(headers.get("x-ratelimit-resource"), resource)
         METER.held(identity, named, lane=lane, seconds=wait_of(headers, now))

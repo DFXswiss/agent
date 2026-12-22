@@ -532,7 +532,7 @@ class GitHubApp:
         # the App's JWT: the request spends and the answer names the App's own bucket, never the installation's
         identity = self._app_identity()
         status, headers, body = await self._send(path, f"Bearer {app_jwt(self._app, now)}", payload, identity=identity)
-        hub_meter.METER.headers(identity, headers, default=hub_meter.CORE)
+        hub_meter.METER.headers(identity, headers, default=hub_meter.CORE, status=status)
         if not 200 <= status < 300:
             raise self._refusal(status, headers, body, app=True)  # a rate limit here is a wait on the App's bucket
         found = _json(body)
@@ -574,10 +574,10 @@ class GitHubApp:
             if self._token is not None and self._token.value == failed:
                 self._token = None
 
-    def _observe(self, headers: httpx.Headers, *, resource: str = hub_meter.CORE) -> None:
-        """Take the rate headers of an answer into the guard and GitHub's word into the hub's meter (`hub_meter`; the
-        request itself ADR-2032 S0 counts, `_send`)."""
-        hub_meter.METER.headers(getattr(self, "meter_identity", None), headers, default=resource)
+    def _observe(self, headers: httpx.Headers, *, resource: str = hub_meter.CORE, status: int | None = None) -> None:
+        """Take the rate headers of an answer into the guard and GitHub's word into the hub's meter (`hub_meter`, none
+        of a `401`; the request itself ADR-2032 S0 counts, `_send`)."""
+        hub_meter.METER.headers(getattr(self, "meter_identity", None), headers, default=resource, status=status)
         remaining, reset = _int(headers.get("x-ratelimit-remaining")), _int(headers.get("x-ratelimit-reset"))
         self.guard.limit = _int(headers.get("x-ratelimit-limit")) or self.guard.limit
         if remaining is not None and reset is not None:
@@ -620,7 +620,7 @@ class GitHubApp:
         payload = {"query": query, "variables": dict(variables or {})}
         identity = getattr(self, "meter_identity", None)
         status, headers, body = await self._send("/graphql", f"Bearer {token}", payload, identity=identity)
-        self._observe(headers, resource=hub_meter.GRAPHQL)
+        self._observe(headers, resource=hub_meter.GRAPHQL, status=status)
         if not 200 <= status < 300:
             if status == 401:
                 await self._drop(token)
@@ -653,7 +653,7 @@ class GitHubApp:
             etag=None if kept is None else kept[0],
             identity=getattr(self, "meter_identity", None),
         )
-        self._observe(headers)
+        self._observe(headers, status=status)
         if status == 304 and kept is not None:
             self.etags.move_to_end(key)
             return RestAnswer(kept[1], kept[2], cached=True)
