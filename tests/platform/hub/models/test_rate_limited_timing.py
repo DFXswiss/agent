@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
+from uuid import UUID
 
 import pytest
 
@@ -97,7 +98,7 @@ def test_the_read_of_a_sessions_own_429_and_the_outbox_answer_within_100_ms(
     for _ in range(TRIES):
         with keys.hub.pool.connection() as connection:
             started = time.perf_counter()
-            found = limits.rate_limited(connection, session, candidates, _now(keys))
+            found = limits.rate_limited(connection, UUID(session), candidates, _now(keys))
             reads.append(time.perf_counter() - started)
         assert set(found) <= set(candidates)
     # the device's outbox with a `429` of the session on its current order, past the grace of the order
