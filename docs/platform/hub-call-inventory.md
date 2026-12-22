@@ -2424,6 +2424,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   `access.org_relayed` with its parts simulated 0.4 and 0.3, the whole decision of check H4b (`review_child.decide`) 0.1 and 0.2; no statement of the test over the budget (`tests/platform/hub/statement_budget.py`).
 - `GET .../subscriptions` was 46.2 ms at this pull request's head before the merge of develop 24887cfa, which added `owner_requests` (#2040, `summary.org_owner_keys`) to the route; this pull request's own statement there (`records.org_program_records`) stays below 1 ms.
 - Base (develop 9166716, the same volume, the same work VM): `GET .../subscriptions` 45.9, `GET .../models` 17.8 and 5.1, `GET /v1/me/devices?purpose=program_login&org=` 13.0 (the admin's own `CK`, no row of the organization) and `?purpose=subscription_login&org=` (the key holders) 42.3.
+  That base predates #2040: the rise of `GET .../subscriptions` from 45.9 to 71.2 and 77.7 ms is develop's `owner_requests` (#2040, `summary.org_owner_keys`), not this pull request, whose one statement on the route (`records.org_program_records`) takes 0.6 and 0.2 ms; no base of develop after #2040 was measured.
 - Measured: 2026-12-22 by #1979 at the hub in `tests/platform/hub/subscriptions/test_org_program_subscription_timing.py` on a work VM with 1 core and PostgreSQL 16, at the head after the merge of develop 24887cfa.
 - #1979 named it M66, which #1811 took on develop first, then M67, which #1840 took on develop first, then M68, which #2021 took on develop first; the ID is M69.
 

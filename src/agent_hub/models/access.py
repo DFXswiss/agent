@@ -1365,21 +1365,24 @@ def org_record(connection: Connection, org: UUID, kind: str, kept: dict[Any, Any
     return found
 
 
-def org_relayed(connection: Connection, facts: Facts, kept: dict[Any, Any] | None = None) -> bool:
+def org_relayed(connection: Connection, facts: Facts, kept: dict[Any, Any] | None = None) -> frozenset[UUID]:
     """The organization's subscription of a further program may be released to the session (ADR-1892 section 6 as
     amended on 2026-12-21, KONZEPT E-95): its device is a platform device whose runner takes the relay form
     (`relay.runs_relay`), and a central executor that serves the relay online (`central_relay.executors_to_tell`) holds
     the current epoch of the organization's credential key (`eligibility.ORG_KEY_HOLDER` over those executors,
-    `eligible_owners_of`, one statement). The session's own device holding the key releases nothing. `kept`: the reads
-    of a pass of `decide_again`, read once per organization and device."""
+    `eligible_owners_of`, one statement). The session's own device holding the key releases nothing. The answer is the
+    executors that serve the relay online when the record is released, empty when it is not: the relay of one of them
+    carries the session's order out, so a refusal by one of them counts for the record (`org_program_step`). `kept`:
+    the reads of a pass of `decide_again`, read once per organization and device."""
     key = ("org_relayed", facts.org, facts.device)
     if kept is not None and key in kept:
-        known: bool = kept[key]
+        known: frozenset[UUID] = kept[key]
         return known
-    found = False
+    found: frozenset[UUID] = frozenset()
     if relay.runs_relay(connection, facts.device):
         executors = central_relay.executors_to_tell(connection, facts.root_key, relay_online(facts.now))
-        found = facts.org in eligible_owners_of(connection, executors, [facts.org])
+        if facts.org in eligible_owners_of(connection, executors, [facts.org]):
+            found = frozenset(executors)
     if kept is not None:
         kept[key] = found
     return found
@@ -1406,10 +1409,13 @@ def org_program_step(connection: Connection, facts: Facts) -> Step | None:
     record = org_record(connection, facts.org, pinned.credential_kind, kept)
     if record is None:
         return None
-    if not org_relayed(connection, facts, kept):
+    executors = org_relayed(connection, facts, kept)
+    if not executors:
         return Step(UNUSABLE, source=SHARED, key=str(record), until=recheck(facts.now, RECHECK, facts.waiting))
     keys = [str(record), limits.own_key(facts.org, pinned.family)]
-    found = _subscription_step(connection, facts, facts.org, keys)
+    # the relay of an executor opens the record, so the hub keeps its refusal with the executor as the device
+    # (`models.outbox.access_refused`): it bars the record like a refusal by the session's own device
+    found = _subscription_step(connection, facts, facts.org, keys, executors)
     return replace(found, source=SHARED, key=str(record))
 
 
@@ -1449,19 +1455,27 @@ def program_step(connection: Connection, facts: Facts) -> Step:
     if subscription:
         return _subscription_step(connection, facts, facts.owner, [own])
     held = limits.active(connection, [own], facts.now).get(own, [])
-    barred_until = limits.refused_by(held, facts.device, facts.now)
+    barred_until = limits.refused_by(held, {facts.device}, facts.now)
     return Step(FREE) if barred_until is None else Step(UNUSABLE, until=barred_until)
 
 
-def _subscription_step(connection: Connection, facts: Facts, owner: UUID, keys: Sequence[str]) -> Step:
+def _subscription_step(
+    connection: Connection,
+    facts: Facts,
+    owner: UUID,
+    keys: Sequence[str],
+    relays: frozenset[UUID] = frozenset(),
+) -> Step:
     """The state of a subscription login of the pinned further family that `owner` holds (`program_step`, and with the
-    organization `org_program_step`): the limits the hub keeps of it under `keys` and its newest reading."""
+    organization `org_program_step`): the limits the hub keeps of it under `keys` and its newest reading. A refusal by
+    the runner of the session's device bars it, and one by an executor of `relays` - the central executors whose relay
+    serves the session the organization's record (`org_relayed`); the owner's own record names none."""
     pinned = facts.pinned
     assert pinned is not None
     # one read of the record's limits serves the runner's refusal and the marks of its provider
     active = limits.active(connection, keys, facts.now)
     held = [limit for key in keys for limit in active.get(key, [])]
-    barred_until = limits.refused_by(held, facts.device, facts.now)
+    barred_until = limits.refused_by(held, {facts.device, *relays}, facts.now)
     if barred_until is not None:
         return Step(UNUSABLE, until=barred_until)
     # every limit that holds has an end after `now` (`limits.active`), except a block

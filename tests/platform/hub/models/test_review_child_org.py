@@ -23,7 +23,7 @@ from agent_hub.agents import relay
 from agent_hub.central import relay as central_relay
 from agent_hub.models import access
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0
+from tests.platform.hub.models.test_access import T0, _current
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
 from tests.platform.hub.models.test_review_child import ASTRA, CODEX, _accepted, _instructed, _main, _review
 from tests.platform.hub.orgs.support import new_id
@@ -167,8 +167,9 @@ def test_the_release_asks_the_relay_once_per_organization_and_device(
     monkeypatch.setattr(central_relay, "executors_to_tell", executors)
     with keys.hub.pool.connection() as connection:
         kept: dict[Any, Any] = {}
-        assert access.org_relayed(connection, facts, kept)
-        assert access.org_relayed(connection, facts, kept)
+        # the answer names the executors that serve the relay: a refusal by one of them counts for the record
+        assert access.org_relayed(connection, facts, kept) == frozenset({UUID(keys.device.id)})
+        assert access.org_relayed(connection, facts, kept) == frozenset({UUID(keys.device.id)})
         assert asked == ["executors"]
         assert access.org_relayed(connection, facts)
         monkeypatch.setattr(relay, "runs_relay", lambda _connection, _device: False)
@@ -256,6 +257,57 @@ def test_a_session_on_the_organizations_subscription_keeps_its_order_while_its_p
     _record(keys, keys.bill.scene.writer.id, KIND)
     _again(keys, child)
     assert _order(keys, child)[:2] == ("subscription", "own")
+
+
+def _refuse(keys: Keys, session: str, device: str, reason: str) -> None:
+    """The runner of `device` refused the session's current order (`outbox.access_refused` keeps it with the pushing
+    device: for a session relayed to the organization's record, the central executor whose relay opens it)."""
+    from agent_hub.models import limits  # noqa: PLC0415
+
+    seq = _current(keys, session)[0]
+    refused = limits.Refused(UUID(session), seq, UUID(_desk(keys).org), UUID(device), reason)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert limits.refuse(connection, refused, keys.hub.clock())
+
+
+@pytest.mark.parametrize("reason", ["unreadable", "order_invalid"])
+def test_an_executors_refusal_of_the_organizations_record_leaves_the_owners_own_record(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    """Review 1 of #1979 at 88e3d22: the relay of the central executor opens the organization's record (KONZEPT E-95),
+    so its refusal - `unreadable` (it lost the organization's key or the record), or `order_invalid` of an executor of
+    an older runner version - is kept with the executor as the device, not the session's. It bars the record for the
+    sessions it serves (`access.org_program_step` counts a refusal by an executor `org_relayed` read), and the next
+    decision orders the owner's own record of the family instead of the organization's again."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, KIND)
+    record = _org_record(keys)
+    _holds_key(keys)
+    child = _child(keys, ops, session)
+    assert _order(keys, child)[:3] == ("subscription", "shared", record)
+    # the child runs on the other device; the executor (`_relay`: `keys.device`) refused its order
+    assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", child) == [(keys.issuer.id,)]
+    _refuse(keys, child, keys.device.id, reason)
+    _again(keys, child)
+    assert _order(keys, child)[:2] == ("subscription", "own")
+
+
+def test_a_refusal_of_the_organizations_record_by_an_unrelated_device_does_not_count(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the session's own device and the executors whose relay serves it bar the organization's record: a refusal
+    kept with a device that is neither (another device of the organization, no executor of the relay) leaves the
+    order on the organization's record."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, KIND)
+    record = _org_record(keys)
+    _holds_key(keys)
+    child = _child(keys, ops, session)
+    _refuse(keys, child, str(new_id()), "unreadable")
+    _again(keys, child)
+    assert _order(keys, child)[:3] == ("subscription", "shared", record)
 
 
 def _pinned_main(keys: Keys) -> tuple[str, str]:

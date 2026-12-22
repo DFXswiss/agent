@@ -178,6 +178,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -1013,15 +1014,18 @@ def refuse(connection: Connection, refused: Refused, now: datetime) -> bool:
 def refused(connection: Connection, key: str, device: UUID, now: datetime) -> datetime | None:
     """Until when the runner of `device` refused the access `key` (the latest end; a refusal always has one), None
     while it did not."""
-    return refused_by(active(connection, [key], now).get(key, []), device, now)
+    return refused_by(active(connection, [key], now).get(key, []), {device}, now)
 
 
-def refused_by(held: Iterable[Limit], device: UUID, now: datetime) -> datetime | None:
-    """`refused` from the limits of one access that hold at `now` (`active`), for a caller that reads them anyway."""
+def refused_by(held: Iterable[Limit], devices: AbstractSet[UUID], now: datetime) -> datetime | None:
+    """`refused` from the limits of one access that hold at `now` (`active`), for a caller that reads them anyway: the
+    latest end of a refusal by the runner of one of `devices` - the session's own device, and for the organization's
+    record of a further program also the central executors whose relay serves the session (`access.org_program_step`),
+    which open that record and refuse it (`unreadable`, or `order_invalid` of an older executor)."""
     ends = [
         limit.until or now + RUNNER_REFUSED_TIME
         for limit in held
-        if limit.kind == RUNNER_REFUSED and limit.device == device
+        if limit.kind == RUNNER_REFUSED and limit.device in devices
     ]
     return max(ends, default=None)
 

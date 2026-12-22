@@ -16,7 +16,7 @@ Roll-out: update the hub first, then the runners, then the agent tool.
 - An older agent tool's `subscriptions org-rotate` does not read `program_records`: once the organization holds the record, the hub refuses its rotation with `409 version_conflict` (all or nothing), and the admin rotates with an updated tool.
 - `GET /v1/orgs/{org}/models` counts the organization's record of the subscription kind for the models of the second program (one indexed probe); its answer's form is unchanged.
 - An older hub refuses `program.login` with an `org_id` (`403 forbidden`): the admin's login waits for the update of the hub.
-- The hub orders the organization's record only to a session in the relay form; an older central executor's relay answers that order `order_invalid` and the session takes the hub's next order; the owner's own record still serves it there.
+- The hub orders the organization's record only to a session in the relay form; an older central executor's relay answers that order `order_invalid` and the session takes the hub's next order; the owner's own record still serves it there (the hub counts a refusal by an executor that serves the relay for the organization's record, `access.org_program_step`).
   A runner device's direct path refuses such an order (`order_invalid`) in every version.
 - An older central executor ends a `program.login` whose body names `owner` with `upstream_error` before anything starts: the admin's login waits for the executor's update.
 - The runner version rises to 11 (`agent_runner.sync.ws.RUNNER_VERSION`, recorded in `agent_hub.device.runner_version.RAISES` with the kind `rule`; 10 is ADR-1316 P3): a central executor of version 10 refuses both forms above.
