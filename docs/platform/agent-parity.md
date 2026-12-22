@@ -1169,7 +1169,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `modes list`
   - State: done
 - Action: task-modes-choose
-  - Screen: screens/home, screens/tasks (task form field "Arbeitsweisen", empty by default: the modes chosen with the task, ADR-098 §§2-3)
+  - Screen: screens/home, screens/tasks (task form field "Arbeitsweisen", empty by default except the coordinator default of the next row: the modes chosen with the task, ADR-098 §§2-3)
   - Command: `task create --mode --auto-merge`
   - State: done
 - Action: task-modes-coordinator-default
