@@ -49,6 +49,7 @@ SPA_ROUTES = (
     "/o/{org}",
     "/o/{org}/situation",
     "/o/{org}/people",
+    "/o/{org}/deploys",
     "/o/{org}/tasks",
     "/o/{org}/tasks/all",
     "/o/{org}/w/{wg}",
