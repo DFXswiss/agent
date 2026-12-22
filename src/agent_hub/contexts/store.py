@@ -875,6 +875,13 @@ def age_filter(link: str = "pr_link") -> str:
     return f" AND {link_opened_sql(link)} < %s"
 
 
+KEYS = (
+    " AND ({link}.epoch, {link}.tag) IN (SELECT k.epoch, k.tag FROM unnest(%s::int[], %s::text[]) AS k(epoch, tag))"
+)
+"""The condition that keeps only the links of the given keys (epochs, then tags, as the next two parameters): the
+aggregates of a list with the age filter (`open_counts`, `untold_count_of`) count exactly the links its rows hold."""
+
+
 def person_filter() -> str:
     """The condition that keeps only the links of one responsible person (`responsible_sql` equal to a user ID given as
     the next parameter; the feature `pulls_one_page`, contracts/changes/PULLS-ONE-PAGE.md). It is a condition per row
@@ -1062,8 +1069,14 @@ def open_counts(
     first page read the watch, untold and auto-merge facts of every open link, 230-710 ms at 400). With `person` every
     figure counts only that responsible person's links (`person_filter`; `every` is filtered by the caller). With
     `opened_before` (the age filter) every figure counts only the links whose pull request was opened before it
-    (`age_filter`; `every` is filtered by the caller as well)."""
-    if person is None and opened_before is None:
+    (`age_filter`; `every` is filtered by the caller as well): there the aggregates take exactly the keys of `every`
+    (`KEYS`), which the caller's statement found by the same conditions, instead of evaluating the person and the age
+    of every open link again (ADR-1191: each condition is a lookup per link)."""
+    if opened_before is not None:
+        keys = ([row[0] for row in every], [row[1] for row in every])
+        statement = _OPEN_COUNTS_OF.format(person=KEYS.format(link="pr_link"))
+        found = cast(tuple[int, int], connection.execute(statement, (wg_id, *keys)).fetchone())
+    elif person is None:
         found = cast(tuple[int, int], connection.execute(_OPEN_COUNTS, (wg_id,)).fetchone())
     else:
         conditions = (person_filter() if person is not None else "") + (
@@ -1075,7 +1088,9 @@ def open_counts(
     return {
         "open": len(every),
         "conflict": found[0],
-        "untold": untold_count_of(connection, wg_id, now=now, person=person, opened_before=opened_before),
+        "untold": untold_count_of(
+            connection, wg_id, now=now, person=person, opened_before=opened_before, every=every
+        ),
         "waiting": found[1],
         "stale": sum(1 for row in every if row[6] <= now - STALE_AFTER),
     }
@@ -1088,24 +1103,32 @@ def untold_count_of(
     now: datetime,
     person: UUID | None,
     opened_before: datetime | None = None,
+    every: list[Any] | None = None,
 ) -> int:
     """`untold` of `counts`: without `person` and `opened_before` exactly `watch.untold_count`; with `person` (the query
     `person` of the feature `pulls_one_page`) the same aggregate of `watch` (its statement unchanged,
     `watch._UNTOLD_COUNT`) with one more condition, the responsible person of the link `l` by the rule of
     `responsible_sql` over its task `t`, which the statement joins already - so the figure counts exactly the person's
-    links of the whole one; with `opened_before` (the age filter of the feature `pulls_age_filter`) one more condition,
-    the time the link's pull request was opened (`link_opened_sql`) before it."""
+    links of the whole one; with `opened_before` (the age filter of the feature `pulls_age_filter`) the links of
+    `every` alone - the open links the caller found with the person and the age (`list_links`), one condition on the key
+    (`KEYS`) instead of the person's and the age's lookups per link; without `every` the age's condition, the time the
+    link's pull request was opened (`link_opened_sql`) before it."""
     if person is None and opened_before is None:
         return watch.untold_count(connection, wg_id, now=now)
     from agent_hub.tasks.people import PERSON_SQL  # noqa: PLC0415 - the task area imports this area's readers
 
     statement = watch._UNTOLD_COUNT
-    if person is not None:
-        statement += f" AND coalesce(l.assignee_id, {PERSON_SQL}) = %(person)s"
-    if opened_before is not None:
-        statement += f" AND {link_opened_sql('l')} < %(opened_before)s"
-    bound = now - timedelta(seconds=watch.BOUND_S)
-    values = {"wg": wg_id, "bound": bound, "person": person, "opened_before": opened_before}
+    values: dict[str, Any] = {"wg": wg_id, "bound": now - timedelta(seconds=watch.BOUND_S)}
+    if opened_before is not None and every is not None:
+        statement += KEYS.format(link="l").replace("%s", "%(epochs)s", 1).replace("%s", "%(tags)s", 1)
+        values |= {"epochs": [row[0] for row in every], "tags": [row[1] for row in every]}
+    else:
+        if person is not None:
+            statement += f" AND coalesce(l.assignee_id, {PERSON_SQL}) = %(person)s"
+            values["person"] = person
+        if opened_before is not None:
+            statement += f" AND {link_opened_sql('l')} < %(opened_before)s"
+            values["opened_before"] = opened_before
     found = connection.execute(statement, values).fetchone()
     return int(cast(tuple[int], found)[0])
 
