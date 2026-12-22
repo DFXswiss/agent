@@ -2411,6 +2411,35 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # 20261222190010_work_start_room_elsewhere)
         ("room_elsewhere", BOOL),
     ],
+    # the hub's order queue per device for the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03,
+    # migration 20261222201830_launcher_orders)
+    "launcher_order": [
+        ("id", U),
+        ("device_id", U),
+        ("kind", T),
+        ("spec", J),
+        ("boot", B),
+        ("state", T),
+        ("created_at", TS),
+        ("expires_at", TS),
+        ("ended_at", TS),
+        ("fault", T),
+        ("tail", T),
+    ],
+    "launcher_report": [
+        ("device_id", U),
+        ("received_at", TS),
+        ("measured_at", TS),
+        ("version", T),
+        ("uptime_s", BI),
+        ("instances", J),
+        ("images", J),
+        ("capacity", J),
+        ("health", J),
+        ("running", J),
+        ("evidence", J),
+        ("evidence_at", TS),
+    ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
         ("device_id", U),
@@ -4037,6 +4066,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
             " AND (settled_at IS NULL))",
         ),
         ("pr_fix", "(session_id) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text]))"),
+        # ADR-2020 section 4 (ML-03), migration 20261222201830_launcher_orders: a device's queued orders in their order
+        # and the overdue ones of the job launcher.expire, each one probe
+        ("launcher_order", "(device_id, created_at) WHERE (state = 'queued'::text)"),
+        ("launcher_order", "(expires_at) WHERE (state = 'queued'::text)"),
         # ADR-1517, migrations 20261217203000_core_pull_orders and 20261219185000_open_pull_counts
         (
             "core_pull_order",
@@ -4547,6 +4580,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "test_vm",  # derived, never deleted (E-66, ADR-1836, migration 20261219183000_test_vm)
             "work_start",  # a closed or lapsed ticket stays (E-66, migration 20261217193407_work_start_queue)
+            "launcher_order",  # ended, never deleted (E-66, migration 20261222201830_launcher_orders)
+            "launcher_report",  # replaced, never deleted (E-66, migration 20261222201830_launcher_orders)
             "task_combination",
             "wg_agent_default",
             "host_bridge",

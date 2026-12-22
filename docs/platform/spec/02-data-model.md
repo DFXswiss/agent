@@ -322,6 +322,22 @@ Size limits from `04-crypto.md` E8.
   - The trigger fires only when `target`, `closed_at` or `granted_at` changes (`WHEN` condition), so a poll that only renews the lease or moves the retry time calls no trigger function; `granted_at` changes only together with `target`, so watching it fires on no further update.
   - Export: the rows go with the session's org (`agent_hub.backup.tables`, `SESSION_ROWS`).
   - Notes: written only by `POST /v1/device/work-start` (`agent_hub.capacity.starts.dispatch`, 03-api.md §6.1, 13-work-vm.md §2): a `poll` creates the ticket or renews its lease, a `refuse` gives a grant back, a `close` (or a session that ended, or a closed task) sets `closed_at`; a lease that lapsed without a close is taken up again by the next poll without its old grant.
+- Table: `launcher_order` (ML-03, hub migration `20261222201830_launcher_orders`, `contracts/changes/ML-03.md`)
+  - Columns: `id` uuid PK (the order's ID and its idempotency key), `device_id` FK `device` (a platform device), `kind` CHECK in (`start`,`stop`,`delete`), `spec` jsonb object of at most 4,096 bytes (the order's parameters without the boot data).
+  - Columns `state` CHECK in (`queued`,`done`,`failed`,`expired`), `created_at`, `expires_at` (the latest begin, after `created_at`) and `ended_at` NULL (set exactly when the state is not `queued`).
+  - Column `boot` bytea NULL of at most 16,384 bytes: the boot data of a start with its single-use enrollment code ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-9), only while the start is queued; cleared when the order ends, never kept by the history and never exported.
+  - Columns `fault` text NULL (the closed fault of a `failed` order, set exactly then) and `tail` text NULL of at most 2,048 characters (the tail of `limactl`'s error, only with `failed`).
+  - Partial indexes `launcher_order_queued` (`device_id`,`created_at`) WHERE `state` = `queued` (a device's open orders in their order) and `launcher_order_expiry` (`expires_at`) WHERE `state` = `queued` (the job `launcher.expire`).
+  - Writer gets `SELECT, INSERT, UPDATE`, no DELETE ([E-66](../KONZEPT.md#e-66)): an ended order stays as a row.
+  - History trigger `launcher_order_history`: an order's end keeps its old `state` in `row_history`, selected by the device; it fires only when `state` changes and never writes `boot`.
+  - Export: the rows go with the device (`agent_hub.backup.tables`, `DEVICE_ROWS`), `boot` as NULL.
+  - Notes: queued by `agent_hub.launcher.orders.enqueue` (no route; the producers come with ML-09 and ML-10), at most 32 queued per device; ended by `POST /v1/device/launcher/orders/{id}/result` (03-api.md §6.1) or by the job `launcher.expire` 900 s after `expires_at`; every step is audited `device.launcher_order`.
+- Table: `launcher_report` (ML-03, hub migration `20261222201830_launcher_orders`)
+  - Columns: `device_id` uuid PK FK `device`, `received_at`, `measured_at` (the device's clock), `version` text CHECK `N.N.N`, `uptime_s` bigint >= 0, `instances`, `images` and `running` jsonb arrays, `capacity` and `health` jsonb objects, `evidence` jsonb object NULL and `evidence_at` NULL (both or neither).
+  - Writer gets `SELECT, INSERT, UPDATE`, no DELETE: the newest report of each device replaces the one before (one upsert per report).
+  - History trigger `launcher_report_history`: a report that changes `version`, `instances`, `images` or `evidence` keeps their old values in `row_history`, selected by the device; it fires only for such a change, so the regular report calls no trigger function.
+  - Export: the rows go with the device (`DEVICE_ROWS`).
+  - Notes: written only by `POST /v1/device/launcher/report` (`agent_hub.launcher.reports`); a report without an evidence snapshot leaves the stored one (D-2020-17).
 - Table: `task_attention` [P]
   - Columns: `task_id` PK, `org_id`, `wg_id`, `owner_id`, `category` CHECK in (`needs_decision`,`blocked`,`working`,`done`), `reason` (code), `ref_kind` CHECK in (`operation`,`session`) NULL, `ref_id` NULL, `since`, `seq` ≥ 1, `subagents_total`, `subagents_active` (subagent sessions not `stopped`/`failed`), `updated_at`; CHECK (`ref_kind` NULL) = (`ref_id` NULL);
     indexes (`org_id`,`category`,`since` DESC,`task_id` DESC), (`wg_id`,`category`,`since`), (`owner_id`,`category`,`wg_id`); `event` gets the partial index (`task_id`,`received_at` DESC) WHERE `kind` = `prompt`

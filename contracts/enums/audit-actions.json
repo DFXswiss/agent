@@ -362,6 +362,10 @@
       "group": "device"
     },
     {
+      "action": "device.launcher_order",
+      "group": "device"
+    },
+    {
       "action": "github_hook.create",
       "group": "github_hook"
     },
@@ -1095,6 +1099,10 @@
     },
     {
       "action": "read.device.fix_orders",
+      "group": "read"
+    },
+    {
+      "action": "read.device.launcher_orders",
       "group": "read"
     },
     {

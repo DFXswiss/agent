@@ -78,6 +78,7 @@ ALL = frozenset(
         "pulls_one_page",
         "e93_agent_db_authority",
         "pulls_age_filter",
+        "vm_launcher",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -173,6 +174,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "pulls_one_page",
         "e93_agent_db_authority",
         "pulls_age_filter",
+        "vm_launcher",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -229,6 +231,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.WARM_VM_POOL not in features.KIND_FEATURES.values()
     assert features.ORG_SUBSCRIPTIONS == "org_subscriptions"
     assert features.ORG_SUBSCRIPTIONS not in features.KIND_FEATURES.values()
+    assert features.VM_LAUNCHER == "vm_launcher"
+    assert features.VM_LAUNCHER not in features.KIND_FEATURES.values()
 
 
 def test_the_fleet_hardware_is_a_feature_without_a_kind() -> None:

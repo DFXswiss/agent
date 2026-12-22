@@ -31,6 +31,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
+- Since #2109: the three new routes of the minimal VM launcher (behind the switch `vm_launcher`) hold as [M69](#m69); the counts above leave them out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
@@ -2454,6 +2455,17 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Per age, slowest request at the client in the two runs: `24h` alone 5.7 and 6.2, with a person 18.8 and 19.9; `3d` alone 5.4 and 5.6, with a person 19.0 and 17.7; `7d` alone 5.4 and 5.1, with a person 18.2 and 21.3.
 - Measured: 2026-12-22 by #2045 on its head after `develop` b4610e73, in `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py`.
 
+### M69
+
+- Calls: the three routes of the minimal VM launcher (ADR-2020 section 4, ML-03, behind the switch `vm_launcher`), `GET /v1/device/launcher/orders`, `POST /v1/device/launcher/orders/{id}/result` and `POST /v1/device/launcher/report` (`agent_hub.launcher`), 200 calls each after 20 warm ones, measured around the hub app's whole ASGI stack, slowest / p99 / median in ms.
+- Volume: 1,000,000 ended orders over 201 platform devices (20,000 of the measured device), 8 queued orders on each other device, a report of each, and 200,000 rows of `hub.row_history` of the two tables.
+- `GET .../orders` with the largest answer, 32 queued starts with 16 KiB of boot data each, every one signed: 9.3 / 7.9 / 6.7, 17.2 / 16.1 / 7.0 and 11.6 / 11.0 / 6.6 in three runs.
+- `POST .../result`, the first `done` of a start (the update, its history row and the audit row): at most 3.8; a repeated `done`: at most 3.0; the first `failed` with a tail of 2,048 characters: at most 4.0.
+- `POST .../report`, the regular report (no history row): at most 7.3; one that changes the instances (a history row): at most 6.4; the largest evidence snapshot (200 processes, a history row): at most 11.3.
+- Statements on a new connection, slowest of the first 5 / of 15 more executions in ms, in the slower of two runs: the open orders 1.2 / 0.1, the end of an order 1.9 / 0.2, the count of open orders 0.6 / 0.1, the report's upsert 2.1 / 0.6, the queue's count 0.6 / 0.1, its lock 0.2 / 0.0, its insert 0.9 / 0.2, one batch of the job `launcher.expire` over 100 overdue orders 6.4 / 4.5.
+- 0 of 4,200 calls and 0 statements over 100 ms, which the test asserts for every call and statement.
+- Measured: 2026-12-22 by #2109 at the hub, from the request handed to the application to the last byte, with a plain script running `tests/platform/hub/launcher/timing.py` (the module of `tests/platform/hub/launcher/test_launcher_timing.py`) on a work VM with 1 core and PostgreSQL 16, three runs.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -2873,6 +2885,9 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/device/github-identities/{id}` | device | plain | not measured |
 | PUT | `/v1/device/github-identities/{id}` | device | plain | not measured |
 | POST | `/v1/device/host/request` | device | long_poll | open, section 5 |
+| GET | `/v1/device/launcher/orders` | device | plain | holds [M69](#m69) |
+| POST | `/v1/device/launcher/orders/{id}/result` | device | plain | holds [M69](#m69) |
+| POST | `/v1/device/launcher/report` | device | plain | holds [M69](#m69) |
 | GET | `/v1/device/logs` | device | plain | not measured |
 | POST | `/v1/device/loki/claim` | device | plain | not measured |
 | POST | `/v1/device/loki/query` | device | plain | open, section 5 |
