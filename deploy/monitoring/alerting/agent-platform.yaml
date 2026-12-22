@@ -154,7 +154,8 @@
 # of deliveries the hub compares is not healthy for the reason in the labels
 # (agent_hub_github_hook_unhealthy of the ledger, ADR-2032 S1): not compared
 # within 90 seconds, a failed list request, open gaps of deliveries GitHub could
-# not deliver, or deliveries refused for their signature (a wrong secret).
+# not deliver, deliveries refused for their signature (a wrong secret), or an
+# import a walk asked for within the last 10 minutes (it clears by itself).
 #
 # agent-hub-github-deliveries-lost (warning, 0m). The ledger closed a gap as
 # expired or import within the last hour (agent_hub_github_delivery_gaps_closed_total):
