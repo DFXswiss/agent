@@ -1937,6 +1937,7 @@
    "DESCRIPTION_MAX": "external"
   },
   "src/agent_runner/ci/controller.py": {
+   "AUDIT_UNSENT_MAX": "answer",
    "LEFTOVER_MAX": "answer",
    "ORDERS_SEEN_MAX": "answer"
   },
