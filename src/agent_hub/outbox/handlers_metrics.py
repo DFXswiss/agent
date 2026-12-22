@@ -11,9 +11,10 @@ none, of its first sample in the item (body order); a sample of it that names an
 sample has another device, is dropped - never stored under another session (a device cannot write into the series of
 a foreign work VM, and an ID that two devices happen to draw - 32 random bits per device - costs only the samples of
 that work VM, never the whole item). Two pushes that report the first samples of the same work VM at the same time do
-not both win: the upsert of its newest row is its claim (`LATEST`), so the push that writes second waits for the
-first one's transaction and, once that committed, drops its samples of that work VM, its newest row, its test VM row
-and everything else of the item under that ID; when the first one rolls back, the second one's claim holds.
+not both win: the second one ends before the item that names it while the first one holds its lock
+(`agent_hub.outbox.process.claim_workvms`), and on its next push reads the first one's samples and drops its own; the
+upsert of the newest row stays the claim behind that lock (`LATEST`), so a push that read the row before another
+push changed it drops that work VM's samples, newest row and test VM row.
 A sample whose key (`entity_kind`, `entity_id`, `ts`) is already stored is ignored (the same sample reported twice).
 The optional `cpus` of a VM or work VM sample (the configured vCPUs) is stored with it for the platform overview
 (`agent_hub.platform.fleet`), and so is the optional memory inside the VM with its light (`MEMORY_COLUMNS`,
@@ -146,10 +147,10 @@ its row must still be the version `owners` read (`seen`: the row's `xmin`, NULL 
 equals). The version, not the values: a claim whose samples are not newer than a stored row keeps the row's values,
 yet still writes a new version, so a second push loses also then. Both tests are uncorrelated subqueries over the
 parameter arrays, so PostgreSQL hashes them once per statement instead of scanning the arrays for every conflicting
-row. A device whose push claims the same fresh work VM first inserts or changes that row; a second push waits for
-that row's transaction at this statement and, once it committed, finds the row changed and gets the ID not back
-(`RETURNING`): its samples of that work VM are then dropped (`store`), as if it had read the winner's samples. Row
-locks only, taken in key order; nothing waits unless two pushes write the same entity."""
+row. The push's lock of its work VMs (`agent_hub.outbox.process.claim_workvms`) keeps a second push from reaching
+this statement while another one holds the work VM; behind it, a push that read the row before it changed finds the
+row changed and gets the ID not back (`RETURNING`): its samples of that work VM are then dropped (`store`), as if it
+had read the winner's samples. Row locks only, taken in key order."""
 
 
 def joined_alarms(alarms: list[str] | None) -> str | None:
@@ -269,7 +270,7 @@ NEWEST_WORKVM = (
 )
 """Per work VM the item samples (`Owners`): device and session of its newest stored sample (per ID a backward primary
 key probe with `LIMIT 1`), and the version (`xmin`) of its `metric_latest` row (by its primary key), which the claim of
-a work VM without a stored sample compares against (`LATEST`); one statement for at most 1000 IDs."""
+a work VM without a stored sample compares against (`LATEST`); one statement for at most 256 IDs (WORKVM-CAP)."""
 
 
 @dataclass(frozen=True)

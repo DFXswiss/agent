@@ -1,8 +1,9 @@
 """U-HUB-outbox (task 01a298c9): two devices that report the first samples of the same work VM at the same time.
 
-A push locks the work VM IDs of its metrics items before any other step (`process.claim_workvms`, WORKVM-CAP), so a
-second push waits before its checks and then drops what the first one stored; two pushes of the same new work VMs in
-opposite item order wait instead of deadlocking; a push ends before an item that takes it over 256 work VMs. Behind
+A push locks the work VM IDs of its metrics items without waiting before any other step (`process.claim_workvms`,
+WORKVM-CAP): a second push ends before the item that names a held work VM and writes nothing, and its next push drops
+what the first one stored; two pushes of the same new work VMs in opposite item order neither wait nor deadlock; a
+push ends before an item that takes it over 256 work VMs. Behind
 the lock the upsert of the newest rows still claims every fresh work VM (`handlers_metrics.LATEST`); the tests marked
 `no_claim` take the lock away to show what that claim decides alone.
 
@@ -94,7 +95,7 @@ def gates(monkeypatch: pytest.MonkeyPatch) -> Gates:
 def no_claim(monkeypatch: pytest.MonkeyPatch) -> None:
     """The push without its lock of the work VMs (`process.CLAIM`), so two pushes can check before either writes: what
     the upsert's claim (`handlers_metrics.LATEST`) decides alone, the second guard behind the lock."""
-    monkeypatch.setattr(process, "CLAIM", "SELECT cardinality(%s::text[])")
+    monkeypatch.setattr(process, "CLAIM", "SELECT id FROM unnest(%s::text[]) AS id WHERE false")
 
 
 @pytest.fixture
@@ -162,25 +163,25 @@ def test_both_checked_before_either_writes(outbox: Outbox, gates: Gates) -> None
     assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample") == [(40,)]
 
 
-def test_the_second_push_waits_at_the_lock_and_drops_its_samples(
+def test_the_second_push_ends_at_the_held_work_vms_and_its_next_push_drops_them(
     outbox: Outbox, gates: Gates, watch: psycopg.Connection[Any]
 ) -> None:
-    """With the lock: the second push waits before its checks, then finds the first one's samples and drops its own."""
+    """With the lock: while the first push holds the work VMs, the second one ends before its item without waiting
+    (`acked_through` 0, no result) and writes nothing; its next push after the first one's commit reads the first
+    one's samples and drops its own."""
     other = outbox.scene.other_device
     _task, mine = outbox.session()
     _task, foreign = outbox.session(other)
     gates.after[outbox.device.id] = Gate()
     first, first_result = in_thread(outbox.statuses, item(1, "metrics", {"samples": first_samples(outbox, mine, 0)}))
     assert gates.after[outbox.device.id].arrived.wait(30)  # written, not committed
-    second, second_result = in_thread(
-        outbox.statuses, item(1, "metrics", {"samples": first_samples(outbox, foreign, 1)}), device=other
-    )
-    wait_for_a_waiter(watch)
+    theirs = item(1, "metrics", {"samples": first_samples(outbox, foreign, 1)})
+    assert outbox.ok(theirs, device=other) == {"acked_through": 0, "results": []}  # answered while the first is held
+    assert (watch.execute(WAITING).fetchone() or (0,))[0] == 0  # nothing waits
     gates.after[outbox.device.id].release.set()
     first.join(30)
-    second.join(30)
     assert first_result["value"] == [(1, "ok", None)]
-    assert second_result["value"] == [(1, "ok", None)]
+    assert outbox.statuses(theirs, device=other) == [(1, "ok", None)]  # the next push
     expected = {(outbox.device.id, mine)}
     assert owners_of(outbox) == {"metric_sample": expected, "metric_latest": expected, "test_vm": expected}
 
@@ -213,8 +214,9 @@ def test_the_second_claim_waits_for_the_first_and_loses(
 def test_when_the_first_rolls_back_the_second_claim_holds(
     outbox: Outbox, gates: Gates, watch: psycopg.Connection[Any]
 ) -> None:
-    """The first push fails after its writes (its transaction rolls back); the waiting push then claims the work VMs,
-    and the first device's retry of the same item is dropped as the work VMs are the other's now."""
+    """The first push fails after its writes (its transaction rolls back and frees its locks); the other device's push
+    during it ended early, its next push then claims the work VMs, and the first device's retry of the same item is
+    dropped as the work VMs are the other's now."""
     other = outbox.scene.other_device
     _task, mine = outbox.session()
     _task, foreign = outbox.session(other)
@@ -223,15 +225,12 @@ def test_when_the_first_rolls_back_the_second_claim_holds(
     mine_item = item(1, "metrics", {"samples": first_samples(outbox, mine, 0)})
     first, first_result = in_thread(outbox.push, mine_item)
     assert gates.after[outbox.device.id].arrived.wait(30)
-    second, second_result = in_thread(
-        outbox.statuses, item(1, "metrics", {"samples": first_samples(outbox, foreign, 1)}), device=other
-    )
-    wait_for_a_waiter(watch)
+    theirs = item(1, "metrics", {"samples": first_samples(outbox, foreign, 1)})
+    assert outbox.ok(theirs, device=other) == {"acked_through": 0, "results": []}
     gates.after[outbox.device.id].release.set()
     first.join(30)
-    second.join(30)
     assert first_result["value"].status_code != 200  # the failed push wrote nothing; its runner retries it
-    assert second_result["value"] == [(1, "ok", None)]
+    assert outbox.statuses(theirs, device=other) == [(1, "ok", None)]
     assert gates.lost[other.id] == [set()]
     expected = {(other.id, foreign)}
     assert owners_of(outbox) == {"metric_sample": expected, "metric_latest": expected, "test_vm": expected}
@@ -307,12 +306,12 @@ def test_two_claims_of_a_row_newer_than_their_samples(
     }
 
 
-def test_two_items_in_opposite_order_wait_instead_of_deadlocking(
+def test_two_items_in_opposite_order_neither_wait_nor_deadlock(
     outbox: Outbox, gates: Gates, watch: psycopg.Connection[Any]
 ) -> None:
     """The deadlock of develop: two devices push two metrics items each, the same new work VMs in opposite item order.
-    The first push holds after its first item's writes; the second one waits at the claim of its work VMs
-    (`process.CLAIM`) before any write, and after the first one's commit drops everything of them."""
+    The first push holds after its first item's writes; the second one ends before its first item without waiting
+    (`process.CLAIM`), and its next push after the first one's commit drops everything of them."""
     other = outbox.scene.other_device
     _task, mine = outbox.session()
     _task, foreign = outbox.session(other)
@@ -327,14 +326,15 @@ def test_two_items_in_opposite_order_wait_instead_of_deadlocking(
     gates.after[outbox.device.id] = Gate()
     first, first_result = in_thread(outbox.ok, *items(mine, 0, [x, y]))
     assert gates.after[outbox.device.id].arrived.wait(30)  # first item written, not committed
-    second, second_result = in_thread(outbox.ok, *items(foreign, 1, [y, x]), device=other)
-    wait_for_a_waiter(watch)
+    theirs = items(foreign, 1, [y, x])
+    assert outbox.ok(*theirs, device=other) == {"acked_through": 0, "results": []}  # while the first is held
+    assert (watch.execute(WAITING).fetchone() or (0,))[0] == 0  # nothing waits
     gates.after[outbox.device.id].release.set()
     first.join(30)
-    second.join(30)
     assert first_result["value"]["acked_through"] == 2
-    assert second_result["value"]["acked_through"] == 2
-    assert [r["status"] for r in second_result["value"]["results"]] == ["ok", "ok"]
+    second = outbox.ok(*theirs, device=other)  # the next push
+    assert second["acked_through"] == 2
+    assert [r["status"] for r in second["results"]] == ["ok", "ok"]
     expected = {(outbox.device.id, mine)}
     assert owners_of(outbox) == {"metric_sample": expected, "metric_latest": expected, "test_vm": expected}
     assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample") == [(40,)]

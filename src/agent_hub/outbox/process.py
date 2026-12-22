@@ -8,7 +8,9 @@
    earlier item of the same push) is `replayed`, another text is `409 origin_seq_conflict`; a resend whose receipt
    was pruned (ADR-030) is `replayed`. The next item must be position + 1; anything else is `409 origin_seq_gap` with
    `detail.expected` = stored position + 1. Both refusals end the push before any write, so a refused push changes
-   nothing.
+   nothing. Then the work VMs of the new `metrics` items are locked without waiting (`claim_workvms`, WORKVM-CAP):
+   the push ends before the first new item that names a work VM another push holds now, or that would take the push
+   over 256 work VMs; it is answered as after a reseal (`acked_through` = the item before, no later result).
 2. **Events first.** The `event` items among the new items are stored with **one** `append_events` call (their
    `origin_seq`s, the device as author) before any other effect, which keeps the lock order of `agent_hub.events.store`
    (org rows, scope heads, then the audit lock). If that call refuses, the events are stored one by one in savepoints
@@ -231,15 +233,14 @@ WORKVM_CAP = METRICS_WORKVMS
 """The most distinct work VM IDs the `metrics` items of one push may name (task 01a298c9, owner decision of
 2026-12-22): the push takes one lock per ID (`claim_workvms`), and the owner read of a `metrics` item probes each one
 (`handlers_metrics.NEWEST_WORKVM`). At most 256 locks a push, and with the hub's 10 device connections at most 2,560
-of the database's shared lock table (64 per connection by default, 6,400 at 100 connections). The largest value
-measured within 100 ms with that room left (#1912, at production's row counts on 1 core): 256 work VMs a push took at
-most 58.4 ms and their owner read 7.7 ms; 512 took 93.8 ms and would fill 5,120 of the 6,400 slots."""
+of the database's shared lock table (64 per connection by default, 6,400 at 100 connections): the largest value
+measured within 100 ms with that room left (#1912, figures in docs/platform/hub-call-inventory.md, V2)."""
 CLAIM = (
-    "SELECT count(pg_advisory_xact_lock(k)) FROM (SELECT DISTINCT hashtextextended('hub.workvm:' || id, 0) AS k"
-    " FROM unnest(%s::text[]) AS id ORDER BY k OFFSET 0) AS s"
+    "SELECT id FROM unnest(%s::text[]) AS id"
+    " WHERE NOT pg_try_advisory_xact_lock(hashtextextended('hub.workvm:' || id, 0))"
 )
-"""Lock the work VM IDs of a push in the order of their keys (`claim_workvms`); a key two IDs share only makes their
-pushes wait for each other."""
+"""Try to lock each work VM ID of a push without waiting (`claim_workvms`); returns the IDs another push holds now. A
+key two IDs share only makes one of their pushes end early."""
 
 
 def workvm_ids(item: RawItem) -> set[str]:
@@ -262,16 +263,18 @@ def workvm_ids(item: RawItem) -> set[str]:
 
 
 def claim_workvms(connection: Connection, planned: list[Planned]) -> list[Planned]:
-    """Before any other step of the push: lock every work VM ID its new `metrics` items name, in one order of keys for
-    every push, so two pushes that report the same new work VMs in opposite item order wait instead of deadlocking,
-    and a push's owner reads see what an earlier push of another device stored (`handlers_metrics`). The push ends
-    before the first new item whose IDs would take it over `WORKVM_CAP` (a later push carries it, as after a reseal;
-    the runner pushes from `acked_through` on); the first new item is always taken, and one that alone names more is
-    refused by its body's model and locks nothing. Returns the items to process."""
+    """Before any other step of the push: lock every work VM ID its new `metrics` items name, without waiting, in one
+    statement. The push ends before the first new item that names an ID another push holds now, so no push ever
+    waits for another at a work VM (no deadlock, no lock wait), and a push that goes on sees in its owner reads what an
+    earlier push of another device committed (`handlers_metrics`). It also ends before the first new item whose IDs
+    would take it over `WORKVM_CAP`; the first new item is always taken, and one that alone names more is refused by
+    its body's model and locks nothing. A push that ends early is answered like one after a reseal: `acked_through`
+    names the item before, and the runner pushes the rest from there. Returns the items to process."""
     ids: set[str] = set()
-    taken: list[Planned] = []
+    taken: list[tuple[Planned, set[str]]] = []
     first = True
     for entry in planned:
+        named: set[str] = set()
         if not entry.resend:
             named = workvm_ids(entry.item)
             if len(named) > WORKVM_CAP:
@@ -280,10 +283,14 @@ def claim_workvms(connection: Connection, planned: list[Planned]) -> list[Planne
                 break
             ids |= named
             first = False
-        taken.append(entry)
-    if ids:
-        connection.execute(CLAIM, (sorted(ids),))
-    return taken
+        taken.append((entry, named))
+    held = {row[0] for row in connection.execute(CLAIM, (sorted(ids),))} if ids else set()
+    found: list[Planned] = []
+    for entry, named in taken:
+        if named & held:
+            break
+        found.append(entry)
+    return found
 
 
 def _poison(device: UUID, origin_seq: int, item_kind: str, error: Exception) -> str:

@@ -405,7 +405,7 @@ def test_a_push_in_flight_while_another_device_claims_its_work_vms(
     first samples of the same 40 new work VMs commits; the held push then checks against that commit: both versions
     drop all its samples, and every work VM keeps this device's series. The push's lock of its work VMs
     (`process.CLAIM`) is taken away here, else the held push would hold it (`test_metrics_claims.py` covers it)."""
-    monkeypatch.setattr(process, "CLAIM", "SELECT cardinality(%s::text[])")
+    monkeypatch.setattr(process, "CLAIM", "SELECT id FROM unnest(%s::text[]) AS id WHERE false")
     other = outbox.scene.other_device
     _task, mine = outbox.session()
     _task, foreign = outbox.session(other)
