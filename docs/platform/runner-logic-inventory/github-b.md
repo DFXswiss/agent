@@ -689,7 +689,8 @@
   - the identity gap rules (GB-35).
     These need a package of their own or an amendment of P4.
 - **Per-device state that breaks when a session moves devices** (implement together, as one "GitHub working state of a session" at the central side):
-  `runner.merge_prep` and `runner.workspace_state` (GB-02), `runner.moved_target` (GB-06, removed with ADR-1316 P9b: no longer read or written), `runner.branch_keeper` with `runner.platform_prompt` (GB-46, GB-47), `runner.github_minted` (GB-34), `runner.github_selection` / `github_default` / `github_enablement` (GB-35), the journal reads in `pulls._earlier_span` (GB-24), `moved_target.CANDIDATES` (GB-07, removed with ADR-1316 P9b) and `watch.LOCAL` (GB-44).
+  `runner.merge_prep` and `runner.workspace_state` (GB-02), `runner.branch_keeper` with `runner.platform_prompt` (GB-46, GB-47), `runner.github_minted` (GB-34), `runner.github_selection` / `github_default` / `github_enablement` (GB-35), the journal reads in `pulls._earlier_span` (GB-24) and `watch.LOCAL` (GB-44).
+  `runner.moved_target` (GB-06) and `moved_target.CANDIDATES` (GB-07) left the list with ADR-1316 P9b: the hub runs the check, and the table is no longer read or written.
 - **Quota (GB-28 to GB-30) depends on a single place of all GitHub calls.**
   Budgets, meter, cache and flights are per daemon; they are only correct once one executor makes every request of an account.
   Until then two devices with one account each assume the full budget.
