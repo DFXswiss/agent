@@ -1400,6 +1400,12 @@ score** per device, `min(100, max(cpu_use_pct, memory_use_pct))` (`core.score`),
 clock at the receipt of the heartbeat, stores every measurement (`hub.device_load`, append-only, one row per heartbeat
 that carries one, so one per device and 15 seconds; the two figures are never part of the stored `device.capacity`) and keeps the newest score on the device (`device.load_score`, `device.load_measured_at`;
 `agent_hub.stream.presence.record_load`, `02-data-model.md` §2.1 and §2.8).
+In the same transaction it computes and stores the device's **free capacity** of that measurement (ADR-2020
+D-2020-15, `core.free_share`): the smallest of the free shares of CPU, memory and disk, each clamped to 0..1 in
+thousandths, the disk share being the container's room for a new session VM (measured free space less the growth of
+every disk less the hub's reservations on the device) over the container's size `disk_container_size_mib`; null without
+those figures.
+The device lists serve it in `load` (below, with the capacity fields of every device row); the placement does not read it yet (ML-22).
 A new session goes to the **eligible device with the smallest occupancy once it takes the work** - its active and reserved work units across every organization (occupying sessions, children included, running central builds, handed runs; `agent_hub.scheduler.occupancy.counts`) plus one, per its CPU cores when every eligible device reports them, else per device;
 **among equal occupancies the lowest stored score; among equal scores the devices take turns** (`occupancy.turn`: the rank of the device ID moved back by the decision's round, the next value of the sequence `hub.placement_turn`).
 That is the whole order (ADR-1452 amending ADR-819 §4; `core.judge`, `core.order`, `core.choose`): no level, no CPU bound, no free RAM or free slots as a rank, no inbox catch-up.
@@ -1630,9 +1636,16 @@ Every device row of every device list (`GET /v1/workgroups/{wg}`, `…/device-ca
 `capacity_reasons` (above),
 `memory_use` `{used_mib, budget_mib, share, short, low_below_mib}` (the memory in use, at most the budget, its share,
 whether it is short, and the free RAM under which it is - a tenth of the budget), `load` (the device's load, ADR-819
-§9: null for a device that never reported a measurement, else `{score_pct, cpu_pct, memory_pct, measured_at, fresh}` -
-the stored score, the CPU use and the RAM use it was computed from, the hub's time of the measurement and whether the
-score is fresh at the hub's clock, so no client judges the age a second time; `agent_hub.scheduler.load.load_json`)
+§9: null for a device that never reported a measurement, else `{score_pct, cpu_pct, memory_pct, measured_at, fresh,
+free, free_binding, free_shares}` - the stored score, the CPU use and the RAM use it was computed from, the hub's time
+of the measurement and whether the score is fresh at the hub's clock, so no client judges the age a second time; and
+the free capacity of the same measurement (ADR-2020 D-2020-15): `free` from 0 (at the limit) to 1 (wholly free) with
+three decimals, the smallest of the three `free_shares` `{cpu, memory, disk}` (each 0 to 1: `1 - cpu_pct/100`,
+`1 - memory_pct/100`, and the room a new session VM may still be promised in the device's container less the hub's
+reservations, relative to the container's size), and `free_binding` the resource that binds it (`cpu`, `memory` or
+`disk`); `free` and `free_binding` are null, and `free_shares.disk` too, for a device that reports no disk figures or
+no container size (no fallback), and all of them for a measurement from before the figure; the hub computes the figure
+with every heartbeat and the request reads it stored; `agent_hub.scheduler.load.load_json`)
 and `session_limit` (an older runner's `sessions_per_vm`, null without a limit).
 The former `cpu_use` (the load
 average against the admission's bound) is removed; a row that carries it is invalid.

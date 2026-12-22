@@ -222,15 +222,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("runner_version", INT),
         # migration 20261221172355_device_runner_below_since: since when its runner is below the minimum (ADR-1299)
         ("runner_below_since", TS),
+        # migration 20261222145000_device_free_figure: the copy of the newest free figure (ADR-2020 D-2020-15)
+        ("free_milli", SI),
+        ("free_binding", T),
     ],
     # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
-    # section 2.8)
+    # section 2.8), with the free figure of each (migration 20261222145000_device_free_figure)
     "device_load": [
         ("device_id", U),
         ("measured_at", TS),
         ("cpu_use_pct", SI),
         ("memory_use_pct", SI),
         ("score", SI),
+        ("free_milli", SI),
+        ("free_binding", T),
+        ("free_cpu_milli", SI),
+        ("free_memory_milli", SI),
+        ("free_disk_milli", SI),
     ],
     "device_presence": [
         ("device_id", U),
