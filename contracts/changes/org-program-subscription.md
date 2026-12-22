@@ -16,3 +16,5 @@ Roll-out: update the hub first, then the runners, then the agent tool.
 - An older hub refuses `program.login` with an `org_id` (`403 forbidden`): the admin's login waits for the update of the hub.
 - An older runner refuses an order `shared` for a session of the second program (`order_invalid`) and the session takes the hub's next order; the owner's own record still serves it there.
 - An older runner ends a `program.login` whose body names `owner` with `upstream_error` before anything starts: the admin's login goes to an updated device.
+- The runner version rises to 9 (`agent_runner.sync.ws.RUNNER_VERSION`, recorded in `agent_hub.device.runner_version.RAISES` with the kind `rule`): a runner of version 8 refuses both forms above.
+  The hub's `MINIMUM` stays 6 (ADR-1932: the minimum rises for VM operation only), so an older runner keeps its work and the two refusals above hold for it.
