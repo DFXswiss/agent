@@ -270,9 +270,8 @@ The gate reads the repository's variable `A38_ATTRIBUTION_PATTERNS`, else the or
 The evidence for that entry needs a central synchronization of `A38_ATTRIBUTION_PATTERNS` into the Agent DB by the hub, which does not exist yet; the gate's App also lacks the permission Variables read.
 Every GitHub read outside the hub's central synchronizer is excluded (KONZEPT E-93), so until that synchronization exists no entry can be recorded, the shipped policy carries none, and a 403 of the organization's variable fails closed.
 
-The gate keeps the SHA-256 of the patterns it used, with the state of an unverifiable or acknowledged source, with each verdict.
-Every judgment reads the patterns anew, and the sweep reads no variable itself: it judges a head again when its head changed, after `REJUDGE_S`, or when its verdict used other patterns than the newest judgment of the repository.
-A change of the patterns is therefore noticed at the next judgment an event starts in the repository or after `REJUDGE_S` (plus at most one `SWEEP_S`).
+Every judgment reads the patterns anew; the gate keeps no version of them with a verdict, and the sweep reads no variable itself: it judges a head again when its head changed or after `REJUDGE_S`, as for every other fact.
+A change of the patterns is therefore noticed at the next judgment an event starts for the pull request or after `REJUDGE_S` (plus at most one `SWEEP_S`).
 The composite action and the example workflow are unchanged: an adopter's guard still takes its patterns from the input `attribution_patterns`, and the action ships no tool names.
 
 ### Company accounts need a human co-author

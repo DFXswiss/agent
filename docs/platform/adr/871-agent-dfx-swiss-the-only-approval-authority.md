@@ -942,10 +942,10 @@ The App holds no permission Variables read, so the gate cannot read `A38_ATTRIBU
 - Evidence (decision of 2026-12-22): the evidence for the entry needs a central synchronization of `A38_ATTRIBUTION_PATTERNS` into the Agent DB by the hub, which does not exist yet, and the App lacks the permission Variables read.
   [KONZEPT E-93](../KONZEPT.md#e-93) allows no GitHub read outside the hub's central synchronizer and knows no exception, so this pull request adds no command or sweep that reads the variable on its own.
   Until that synchronization exists no entry can be recorded, and a 403 of the organization's variable fails closed.
-- Verdicts and patterns: the gate keeps the SHA-256 of the exact pattern value, with the state of an unverifiable or acknowledged source, with each verdict (`Facts.patterns_version`, the third field of `Gate.judged`).
-  Every judgment reads the patterns anew; the sweep reads no variable and covers only repositories an event named, as before.
-  It judges a head again when the head changed, after `REJUDGE_S`, or when its verdict used other patterns than the newest judgment of the repository (`_newest_patterns`, no extra read).
-  A change of the patterns is noticed at the next judgment an event starts or after `REJUDGE_S` (plus at most one `SWEEP_S`), never later than without the version.
+- Verdicts and patterns: every judgment reads the patterns anew; the gate keeps no version of them with a verdict (`Gate.judged` keeps the head and the time, as before), and the sweep reads no variable and covers only repositories an event named, as before.
+  It judges a head again when the head changed or after `REJUDGE_S`, the rule it had before this addendum; no new trigger of a GitHub read and no new decision of the device ([KONZEPT E-93](../KONZEPT.md#e-93), [E-76](../KONZEPT.md#e-76)).
+  A change of the patterns is noticed at the next judgment an event starts or after `REJUDGE_S` (plus at most one `SWEEP_S`).
+  A 401 of the organization's variable ends its reason with `; a38.attribution covers a 403 only` when an entry exists, a 403 with `; a38.attribution names another trusted set` when the entry names another digest, and either with `; no a38.attribution covers it` without an entry.
   A verdict that changes publishes a new check run as before; one that stays the same is not posted again.
 - The guard action, its example workflow and `agent_cli.a38_guard` are unchanged; an adopter's guard still takes `attribution_patterns` from its own variable.
 - A pull request of the seven repositories whose title, body or commits carry a co-author, session header, banner, author or committer name or login that names one of the listed vendors or models, or uses one of the derived addresses, is red with the guard's reason, as the guard workflows judged it before.

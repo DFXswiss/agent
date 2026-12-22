@@ -27,8 +27,9 @@ synchronizer), which does not exist yet, and the App lacks the permission Variab
 acknowledgement can be recorded, and an unreadable organization variable fails closed.
 
 **Version** (`Patterns.version`): the SHA-256 of the exact value handed to the guard, with the state of an unverifiable
-or acknowledged source. The gate keeps it with every verdict (`approval_gate.Facts.patterns_version`, `Gate.judged`):
-once one judgment of a repository read other patterns, the next sweep judges its other pull requests again.
+or acknowledged source; the version of `TRUSTED_PATTERNS` is the digest an acknowledgement names. The gate keeps no
+version with a verdict: every judgment reads the patterns anew, so a change of them is noticed at the next judgment an
+event starts or by the sweep after `REJUDGE_S` (`approval_gate`, module docstring).
 """
 
 from __future__ import annotations

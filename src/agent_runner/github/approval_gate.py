@@ -20,18 +20,16 @@ suite's event follows them; a `check_suite` event of a commit the gate published
 the suite of its own check run, but agent CI posts through the same App - is not dropped but judged when that window
 ends (`Gate.deferred`); a `status` or `workflow_run` event always wakes it) names the pull request or the commit; a
 slow sweep (`SWEEP_S`) reads the list of open pull requests of every repository an event named before and judges
-those whose head it has not judged, not within `REJUDGE_S`, or with other attribution patterns than the newest
-judgment of that repository read (`Gate.judged`, `_newest_patterns`; the sweep reads no variable itself). Nothing
-polls while nothing changes.
+those whose head it has not judged, or not within `REJUDGE_S`. Nothing polls while nothing changes.
 
 **Attribution patterns** (`patterns_of`, ADR-871 addendum of 2026-12-19): the gate's own A38 assessment scans with the
 trusted patterns derived from the vendor list (`attribution`), with the repository's or organization's Actions variable
 `A38_ATTRIBUTION_PATTERNS` added where the App can read it; an invalid one fails every assessment. A 404 is a variable
 verified absent; a 403 or 401 leaves it unverifiable, and the assessment fails closed (`UNVERIFIABLE`) unless the
-policy's `a38.attribution` acknowledges the organization's variable for exactly the current trusted set. Their version
-is kept with each verdict: a change of them is noticed at the next judgment an event starts in the repository (the
-next sweep then judges its other pull requests again) or after `REJUDGE_S` (+ `SWEEP_S`), never later than without
-the version.
+policy's `a38.attribution` acknowledges the organization's variable for exactly the current trusted set. Every
+judgment reads them anew; no version of them is kept with a verdict, so a change of them is noticed like a change of
+any other fact: at the next judgment an event starts for the pull request, or by the sweep after `REJUDGE_S` (+
+`SWEEP_S`).
 
 **What it judges** (`evaluate`, a pure function of `Facts`): the pull request is open and no draft; its base is a base
 of the policy and its head may target it (the release rule `develop` -> `staging` -> `main`, a listed head only from
@@ -161,10 +159,6 @@ class Facts:
     its accounts is `success` (`a38.accounts`)."""
     head_repo: str = ""
     """`owner/name` of the head's repository (a fork's for a fork's pull request)."""
-    patterns_version: str = ""
-    """The version of the attribution patterns the gate's own assessment used (`attribution.Patterns.version`); empty
-    without that assessment. Kept with the verdict (`Gate.judged`): a sweep judges again the pull requests judged with
-    other patterns than the repository's newest judgment (`_newest_patterns`)."""
 
 
 class HeadMoved(Exception):
@@ -447,7 +441,12 @@ async def patterns_of(client: GitHubClient, repo: str, covered: str | None = Non
             if error.kind == "forbidden" and covered == attribution.TRUSTED_PATTERNS.version:
                 # a person with access verified that the variable the App may not read adds nothing to this set
                 return attribution.acknowledged(covered)
-            why = "; a38.attribution names another trusted set" if covered else "; no a38.attribution covers it"
+            if not covered:
+                why = "; no a38.attribution covers it"
+            elif error.kind == "forbidden":
+                why = "; a38.attribution names another trusted set"
+            else:
+                why = "; a38.attribution covers a 403 only"
             return _unverifiable(scope, code, why)
         value = answer.data.get("value") if isinstance(answer.data, dict) else None
         if not isinstance(value, str):
@@ -552,10 +551,10 @@ async def _open_numbers(client: GitHubClient, path: str) -> dict[int, str]:
 
 async def _assessed(
     client: GitHubClient, repo: str, number: int, head_sha: str, covered: str | None
-) -> tuple[tuple[str, ...], str]:
+) -> tuple[str, ...]:
     """The gate's own A38 assessment of the head (`assess_sync`) with its attribution patterns (`patterns_of`): its
-    reasons, with the reason of an unverifiable pattern source added (the trusted patterns alone never pass then), and
-    the patterns' version. `HeadMoved` when the guard judged another head."""
+    reasons, with the reason of an unverifiable pattern source added (the trusted patterns alone never pass then).
+    `HeadMoved` when the guard judged another head."""
     patterns = await patterns_of(client, repo, covered)
     api = GateApi(client, asyncio.get_running_loop())
     try:
@@ -566,7 +565,7 @@ async def _assessed(
         raise HeadMoved
     if patterns.unverifiable:
         a38 = (*a38, patterns.unverifiable)
-    return a38, patterns.version
+    return a38
 
 
 async def read_facts(
@@ -634,7 +633,7 @@ async def read_facts(
             raise transient.error from None
         if judged is not None and judged != head_sha:
             raise HeadMoved
-    a38, version = await _assessed(client, repo, number, head_sha, covered) if inline else ((), "")
+    a38 = await _assessed(client, repo, number, head_sha, covered) if inline else ()
     # every later read (files, reviews) names the pull request, not the commit: the facts belong to `head_sha` only
     # while it is still the head after all of them
     again = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
@@ -664,7 +663,6 @@ async def read_facts(
         review_reasons=reasons,
         waiver=waiver,
         a38_reasons=a38,
-        patterns_version=version,
     )
 
 
@@ -682,9 +680,8 @@ class Gate:
 
     published: dict[tuple[str, str], str] = field(default_factory=dict)
     """(repository, head) -> the verdict published last on that commit (`digest`), so an unchanged one is not posted."""
-    judged: dict[tuple[str, int], tuple[str, float, str]] = field(default_factory=dict)
-    """(repository, number) -> the head judged last, when, and the version of the attribution patterns it was judged
-    with (`Facts.patterns_version`): the sweep's choice (`_swept`), `withdraw`'s head."""
+    judged: dict[tuple[str, int], tuple[str, float]] = field(default_factory=dict)
+    """(repository, number) -> the head judged last and when (the sweep's choice, `withdraw`'s head)."""
     released: dict[tuple[str, int], None] = field(default_factory=dict)
     """(repository, run ID) of held runs this daemon approved."""
     heads: dict[tuple[str, str], int] = field(default_factory=dict)
@@ -865,7 +862,7 @@ async def judge(
         covered=policy.a38_org_covered,
     )
     _keep(gate.heads, (repo.lower(), facts.head_sha), number)
-    _keep(gate.judged, (repo.lower(), number), (facts.head_sha, gate.clock(), facts.patterns_version))
+    _keep(gate.judged, (repo.lower(), number), (facts.head_sha, gate.clock()))
     decision = evaluate(rule, facts)
     if decision.release_runs and removed:
         # held runs only where `a38.guard_removed` names the repository: no guard workflow runs there, so the gate is
@@ -969,23 +966,13 @@ def targets_of(
     return numbers, commits
 
 
-def _newest_patterns(gate: Gate, repo: str) -> str | None:
-    """The attribution patterns' version of the newest judgment of `repo` this daemon made (`Gate.judged`), None
-    without one; it reads nothing."""
-    key = repo.lower()
-    found = [last for (name, _number), last in gate.judged.items() if name == key]
-    return max(found, key=lambda last: last[1])[2] if found else None
-
-
 async def _swept(client: GitHubClient, gate: Gate, repo: str) -> set[int]:
-    """The open pull requests a sweep judges: a head not judged yet, judged longer than `REJUDGE_S` ago, or judged with
-    other attribution patterns than the newest judgment of the repository read (`_newest_patterns`)."""
+    """The open pull requests a sweep judges: a head not judged yet, or judged longer than `REJUDGE_S` ago."""
     now = gate.clock()
-    newest = _newest_patterns(gate, repo)
     chosen: set[int] = set()
     for number, head in (await _open_numbers(client, f"/repos/{repo}/pulls")).items():  # GitHub lists open ones
         last = gate.judged.get((repo.lower(), number))
-        if last is None or last[0] != head or now - last[1] >= REJUDGE_S or last[2] != newest:
+        if last is None or last[0] != head or now - last[1] >= REJUDGE_S:
             chosen.add(number)
     return chosen
 

@@ -684,7 +684,10 @@ def test_an_unauthorized_or_failed_read_never_passes() -> None:
     world.org_answer = GitHubError("unauthorized", status=401)
     conclusion, summary = judged(world, acknowledging(VERIFIED))  # an acknowledgement covers a 403 only
     assert conclusion == "failure"
-    assert summary.splitlines()[0].startswith(f"- A38: {approval_gate.UNVERIFIABLE}")
+    assert summary.splitlines()[:-1] == [
+        f"- A38: {approval_gate.UNVERIFIABLE}: the organization variable {approval_gate.PATTERNS_VARIABLE} answered "
+        "401; a38.attribution covers a 403 only"
+    ]
     world.org_answer = GitHubError("server_error", status=500, retryable=True)
     world.calls.clear()
     with pytest.raises(GitHubError):  # the round fails and withdraws a success of the pull request (`judge_repo`)
@@ -743,8 +746,7 @@ def test_an_invalid_variable_or_a_union_over_the_limits_fails_closed(variable: s
 
 def test_a_verdict_does_not_outlive_a_change_of_the_patterns() -> None:
     """Every judgment reads the patterns anew: a judgment of the same head after a change of them (an event's, or the
-    sweep's after `REJUDGE_S`) replaces the success on the old patterns by the verdict on the new ones, and the kept
-    verdict names the version it was judged with."""
+    sweep's after `REJUDGE_S`) replaces the success on the old patterns by the verdict on the new ones."""
     world = meeting_a38()
     world.statuses = []
     world.patterns = None
@@ -757,10 +759,10 @@ def test_a_verdict_does_not_outlive_a_change_of_the_patterns() -> None:
         return world.verdict()
 
     assert judge()[0] == "success"  # the trusted patterns know no such tool
-    assert gate.judged[(REPO.lower(), NUMBER)][2] == attribution.TRUSTED_PATTERNS.version
+    assert gate.published[(REPO.lower(), HEAD)] == approval_gate.digest("success", (), HEAD)
     world.patterns = PATTERNS  # the variable becomes readable and names the tool
     assert judge() == ("failure", f"- A38: commit {HEAD[:7]} message: AI session header\n{FOOTER}")
-    assert gate.judged[(REPO.lower(), NUMBER)][2] == attribution.merged(PATTERNS).version
+    assert gate.judged[(REPO.lower(), NUMBER)] == (HEAD, 100.0)  # the head and when, no version of the patterns
     assert gate.published[(REPO.lower(), HEAD)] != approval_gate.digest("success", (), HEAD)
     # the variable goes and the organization's becomes unreadable: no success is kept from before
     world.patterns = None
