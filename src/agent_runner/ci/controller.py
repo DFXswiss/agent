@@ -2654,7 +2654,8 @@ class Controller:
                 self._judge(head, run, run.awaiting)
                 continue
             if head.held(run):
-                self._unwait(run)
+                # a held check never waited: `_wait` runs only for a check that may start, and a head's `reviewed`
+                # never goes back to False (a new head, definition or start is a new `Head`)
                 run.want = ("pending", HELD)
                 self.metrics.held += 1
             elif head.paused(run):
@@ -2692,7 +2693,8 @@ class Controller:
 
     @staticmethod
     def _unwait(run: Run) -> None:
-        """The check no longer waits for room, the runner or GitHub (it started, ended, is held or paused)."""
+        """The check no longer waits for room, the runner or GitHub (it started, ended or is paused): a later wait
+        counts its "since" anew and posts its reason again."""
         run.waiting = run.wait_since = run.wait_at = None
 
     async def _review(self, head: Head) -> None:
