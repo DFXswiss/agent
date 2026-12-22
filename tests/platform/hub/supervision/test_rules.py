@@ -10,7 +10,8 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.supervision import rules, texts
+from agent_hub.coordinator import texts as coordinator_texts
+from agent_hub.supervision import facts, rules, texts
 from agent_hub.supervision.rules import Case, Decision, Facts, Pull, Row
 
 NOW = datetime(2026, 12, 17, 16, 30, tzinfo=UTC)
@@ -51,6 +52,35 @@ def _row(event: str, *, key: str | None = None, at: datetime = ENDED, **fields: 
     }
     values.update(fields)
     return Row(**values)
+
+
+def test_only_a_review_2_of_the_policy_s_model_counts_for_the_supervision() -> None:
+    """Review 1 of #1947 on d6c41f2: a clean Review 2 of another model than the policy's, which the guard and
+    auto-merge refuse, left the head finished for the supervision. It counts a Review 2 as the coordinator does
+    (`facts.review2_of`): where the policy names the model of the base the newest Review 2 counts only when it is of
+    that model or invalid, and no older one stands in for it (Review 1 of #1947 on c8a6164: as the guard chooses)."""
+    model = coordinator_texts.review2_model("DFXswiss/agent", "develop")
+    assert model is not None
+    other = [["no_defect", "another-model", "true"]]
+    agent = ("DFXswiss/agent", "develop")
+    assert facts.review2_of(*agent, other) == (None, False)  # no Review 2 of the head: unfinished
+    assert facts.review2_of(*agent, [*other, ["no_defect", model, "true"]]) == (None, False)  # the newest decides
+    assert facts.review2_of(*agent, [["defects", model, "true"], *other]) == ("defects", False)
+    assert facts.review2_of(*agent, [["invalid", None, "true"], *other]) == ("invalid", False)
+    assert facts.review2_of("invented-org/invented-app", "develop", other) == ("no_defect", False)  # no policy model
+    assert facts.review2_of("DFXswiss/agent", None, other) == ("no_defect", False)  # no base known
+    assert facts.review2_of(*agent, []) == (None, False)
+    # Review 1 of #1947 on e087fb9: a row stored before its model was read counts as no Review 2, and the pull request
+    # is unread, so the supervision takes no case on it until the reader read it once more
+    assert facts.review2_of(*agent, [["no_defect", None, "false"]]) == (None, True)
+    assert facts.review2_of(*agent, [["no_defect", None, "true"]]) == (None, False)  # read: the lanes name none alike
+    # an older Review 2 of the model does not stand in for a newest one whose model is not read yet
+    assert facts.review2_of(*agent, [["no_defect", None, "false"], ["no_defect", model, "true"]]) == (None, True)
+    assert facts.review2_of(*agent, [["no_defect", model, "true"], ["no_defect", None, "false"]]) == (
+        "no_defect",
+        False,
+    )
+    assert facts.review2_of(*agent, [["invalid", None, "false"]]) == ("invalid", False)
 
 
 def test_a_pull_request_is_finished_only_with_both_clean_reviews_of_its_head() -> None:
