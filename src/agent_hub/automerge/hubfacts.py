@@ -80,7 +80,6 @@ import hashlib
 import importlib
 import json
 import re
-import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -159,9 +158,10 @@ class Unbuilt(Exception):
 # ---------------------------------------------------------------------------------------------- the read
 
 
-MEMO_S = 30.0
-"""How long `AppRead` gives an answer again without asking GitHub (module docstring, "Read"): far shorter than any
-rebuild (`REBUILD_S`), long enough for the builds of one pass."""
+MEMO_S = 30
+"""How long `AppRead` gives an answer again without asking GitHub, in seconds of the reader's clock (module docstring,
+"Read"): far shorter than any rebuild (`REBUILD_S`) and than the age of facts the decision takes (`MAX_AGE_S`), long
+enough for the builds of one pass."""
 
 
 def _query(params: Params | None) -> tuple[tuple[str, str], ...]:
@@ -176,12 +176,13 @@ class AppRead:
     and the builds of one repository read the same repository, branch rules and files of the base (incident of
     2026-12-22: each build was 30 to 40 sequential reads, about two builds a minute). A `not_found` is kept like an
     answer; every other failure, a hold of the budget among them, is not, and neither is a git blob (E-67). `fresh`
-    always asks GitHub: the build's last read of the pull request, which finds a head that moved during the build."""
+    always asks GitHub: the build's last read of the pull request, which finds a head that moved during the build.
+    `clock` is the reader's own (`context.clock`, the time of its pass and of the facts it keeps)."""
 
-    def __init__(self, app: GitHubApp, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, app: GitHubApp, clock: Callable[[], datetime]) -> None:
         self.app = app
         self.clock = clock
-        self.memo: dict[tuple[str, str, tuple[tuple[str, str], ...]], tuple[float, Any]] = {}
+        self.memo: dict[tuple[str, str, tuple[tuple[str, str], ...]], tuple[datetime, Any]] = {}
         """The kept answers by kind (`one` answer or a whole `list`), path and query, with the time they were asked."""
         self.asked = 0
         """The requests sent to the App client (a page is one), for the measurement of a pass."""
@@ -204,7 +205,7 @@ class AppRead:
         `not_found` likewise, any other failure never); a copy either way."""
         now = self.clock()
         kept = self.memo.get(key)
-        if kept is not None and now - kept[0] < MEMO_S:
+        if kept is not None and now - kept[0] < timedelta(seconds=MEMO_S):
             found = kept[1]
             if isinstance(found, GitHubAppError):
                 raise found
@@ -1020,7 +1021,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
         )
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
-    read = AppRead(app)
+    read = AppRead(app, context.clock)
     assessed = merge_inputs.enabled(context.config.features)
     kept = 0
     for pull in found:

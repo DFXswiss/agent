@@ -12,6 +12,7 @@ import asyncio
 import base64
 import json
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -25,10 +26,12 @@ __all__ = ["rules"]
 
 @dataclass
 class Clock:
+    """The reader's clock (`context.clock`), set in seconds."""
+
     now: float = 1000.0
 
-    def __call__(self) -> float:
-        return self.now
+    def __call__(self) -> datetime:
+        return datetime.fromtimestamp(self.now, UTC)
 
 
 @dataclass
@@ -106,7 +109,7 @@ def test_a_git_blob_is_never_kept() -> None:
     assert found.memo == {}
 
 
-def test_the_pages_of_a_list_are_kept_each() -> None:
+def test_a_list_is_read_once_within_the_memo() -> None:
     app = FakeApp({"/repos/o/r/pulls/7/files": [{"filename": "a.py"}]})
     found = read(app)
     assert asyncio.run(found.items("/repos/o/r/pulls/7/files")) == [{"filename": "a.py"}]

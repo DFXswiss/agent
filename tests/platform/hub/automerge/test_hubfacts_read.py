@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -157,7 +158,7 @@ def test_the_read_of_the_rule_modules(app: GitHubApp, github: GitHub) -> None:
     (`test_hubfacts_memo.py`), and each step here reads the same address with another answer, as a later pass does."""
 
     def pass_read() -> hubfacts.AppRead:
-        return hubfacts.AppRead(app)
+        return hubfacts.AppRead(app, lambda: datetime.fromtimestamp(NOW, UTC))
 
     github.token()
     files = "/repos/o/r/pulls/7/files"
