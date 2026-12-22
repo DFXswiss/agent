@@ -595,7 +595,7 @@ A verdict never rests on the position of a switch: the rows of the approval gate
 | B-064 | `a` | `issue_comment`, `pull_request` `labeled` with its time | the import, once per open pull request, as notes V-3 and V-4 say | S10 |
 | B-065 | `a` | `workflow_run` with its event, name, status and creation time | none | S10 |
 | B-066 | `write` | `workflow_run` `requested` confirms it | the write | - |
-| B-067 | `a + c-event` | `repository` for the default branch, `push` that names `pr-guard.json` | one read per such `push`, the parsed list kept | S10 |
+| B-067 | `c-event` (until 2026-12-22 `a + c-event`, note 15) | `push` that names `pr-guard.json` | one read per such `push`, the parsed list kept | S10 |
 | B-068 | `a` | `workflow_run` with `head_sha` and its creation time | none | S10 |
 | B-069 | `c-key` | the hub's kept inputs per workflow file and commit | one read per workflow and head commit, the parsed inputs kept | S10 |
 | B-070 | `a` | `pull_request` `synchronize` (the head) | none | S10 |
