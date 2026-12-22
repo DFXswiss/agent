@@ -182,7 +182,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   - Purpose: pool VMs and refill state
   - Since ADR-1824: also the state of the hub's switch `warm_vm_pool` the daemon applied last (`warm=on|off|unknown|unreadable`; `refill=off` while it is off or unreadable, `held` while it is unknown)
 - Command: `agent-runner vm replace VM_ID`
-  - Purpose: replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5);
+  - Purpose: replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, delete) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5);
+    paused sessions get a fresh VM of the newest golden, left stopped until a resume; a VM without them gets none (`vm.golden_retired`), and the workgroup's next session start makes its VM;
     from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon`
 - Command: `agent-runner vm cordon VM_ID` / `agent-runner vm uncordon VM_ID`
   - Purpose: close one workgroup VM for new sessions, or open it again: stores the VM in `runner.vm_cordon` (a VM closed already keeps its time) or removes it; the placement passes the VM over for every new session (§3.3 "Closed VMs"), the sessions on it are not touched and the VM drains; the state survives a restart of the runner and ends by itself once the VM is deleted or replaced;

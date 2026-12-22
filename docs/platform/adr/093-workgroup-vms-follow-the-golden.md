@@ -230,6 +230,8 @@ Command: `agent-platform wg vm-switch --wg W --vm V` (with
 ### 6. What does not change
 No VM with a running session is ever switched; nothing is deleted before the new VM runs; no new protective check
 (E-25).
+Since the addendum of 2026-12-22 the new VM is stopped again before the old one is deleted, and a VM without paused
+sessions gets none.
 Child sessions keep their VM.
 The hub learns no content (only IDs, reasons and times).
 
