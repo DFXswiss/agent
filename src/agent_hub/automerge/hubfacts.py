@@ -164,6 +164,11 @@ MEMO_S = 30.0
 rebuild (`REBUILD_S`), long enough for the builds of one pass."""
 
 
+def _query(params: Params | None) -> tuple[tuple[str, str], ...]:
+    """The query of a read as part of the memo's key (`AppRead.memo`)."""
+    return tuple(sorted((name, str(value)) for name, value in (params or {}).items()))
+
+
 class AppRead:
     """`rules.read.GitHubRead` over the reader's App client (module docstring, "Read"). One instance serves the builds
     of one pass (`build_due`) and gives an answer it already read in the last `MEMO_S` again without a request
@@ -176,7 +181,8 @@ class AppRead:
     def __init__(self, app: GitHubApp, clock: Callable[[], float] = time.monotonic) -> None:
         self.app = app
         self.clock = clock
-        self.memo: dict[tuple[str, tuple[tuple[str, str], ...], bool], tuple[float, Any]] = {}
+        self.memo: dict[tuple[str, str, tuple[tuple[str, str], ...]], tuple[float, Any]] = {}
+        """The kept answers by kind (`one` answer or a whole `list`), path and query, with the time they were asked."""
         self.asked = 0
         """The requests sent to the App client (a page is one), for the measurement of a pass."""
 
@@ -185,9 +191,17 @@ class AppRead:
         a copy, so no caller sees another's changes. An answer read without `keep` (a git blob) is never kept here
         either: no file content outlives its caller (E-67)."""
         if not keep:
-            self.asked += 1
-            return await self.app.rest(path, params, keep=False)
-        key = (path, tuple(sorted((name, str(value)) for name, value in (params or {}).items())), keep)
+            return await self._ask(path, params, keep=False)
+        return await self._kept(("one", path, _query(params)), lambda: self._ask(path, params))
+
+    async def _ask(self, path: str, params: Params | None = None, *, keep: bool = True) -> Any:
+        """One request to the App client, counted in `asked`."""
+        self.asked += 1
+        return await self.app.rest(path, params, keep=keep)
+
+    async def _kept(self, key: tuple[str, str, tuple[tuple[str, str], ...]], ask: Callable[[], Any]) -> Any:
+        """The answer kept under `key` while younger than `MEMO_S`, else `ask`'s, kept with the time it was asked (a
+        `not_found` likewise, any other failure never); a copy either way."""
         now = self.clock()
         kept = self.memo.get(key)
         if kept is not None and now - kept[0] < MEMO_S:
@@ -195,9 +209,8 @@ class AppRead:
             if isinstance(found, GitHubAppError):
                 raise found
             return copy.deepcopy(found)
-        self.asked += 1
         try:
-            answer = await self.app.rest(path, params, keep=keep)
+            answer = await ask()
         except GitHubAppError as error:
             if error.code == "not_found":
                 self.memo[key] = (now, error)
@@ -212,15 +225,23 @@ class AppRead:
 
     async def fresh(self, path: str, params: Params | None = None) -> Any:
         """One answer asked of GitHub whatever was read before (the build's check for a moved head)."""
-        self.asked += 1
-        return (await self.app.rest(path, params, keep=BLOBS not in path)).data
+        return (await self._ask(path, params, keep=BLOBS not in path)).data
 
     async def items(
         self, path: str, *, key: str | None = None, params: Params | None = None, max_pages: int = 10
     ) -> list[Any]:
+        """Every item of a paged list. The list is kept as one answer with the time of its first page, never page by
+        page: pages kept apart would run out apart, and a fresh page 1 beside an older page 2 of a list GitHub gives
+        newest first (statuses, workflow runs) loses the item that moved between them (Review 1 of #2076)."""
+        query = (*_query(params), ("key", str(key)), ("max_pages", str(max_pages)))
+        return cast(
+            list[Any], await self._kept(("list", path, query), lambda: self._pages(path, key, params, max_pages))
+        )
+
+    async def _pages(self, path: str, key: str | None, params: Params | None, max_pages: int) -> list[Any]:
         found: list[Any] = []
         for number in range(1, max_pages + 1):
-            answer = await self._rest(path, {**(params or {}), "per_page": PAGE, "page": number})
+            answer = await self._ask(path, {**(params or {}), "per_page": PAGE, "page": number})
             page = answer.data.get(key) if key is not None and isinstance(answer.data, dict) else answer.data
             if not isinstance(page, list):
                 raise GitHubAppError("invalid_answer")

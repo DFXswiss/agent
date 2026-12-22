@@ -114,6 +114,58 @@ def test_the_pages_of_a_list_are_kept_each() -> None:
     assert len(app.calls) == 1
 
 
+@dataclass
+class PagedApp:
+    """GitHub's paged list of a commit's statuses, newest first, that gets a new status while it is read: each call
+    answers the list as it is at that moment and lets `step` seconds pass on the clock."""
+
+    clock: Clock
+    statuses: list[str]
+    step: float
+    calls: list[int] = field(default_factory=list)
+
+    async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
+        number = int(params["page"])
+        self.calls.append(number)
+        size = 2
+        page = self.statuses[(number - 1) * size : number * size]
+        more = len(self.statuses) > number * size
+        self.clock.now += self.step
+        return RestAnswer(page, '<x?page=2>; rel="next"' if more else "")
+
+
+def test_a_list_is_kept_whole_so_its_pages_never_come_from_different_times() -> None:
+    """Review 1 of #2076: pages kept apart run out apart. Page 1 read at 0 s and page 2 at 20 s; at 35 s page 1 alone
+    would be asked again beside the kept page 2 (`["success:b", "success:a"]` with `["success:guard"]`): the status
+    that arrived meanwhile pushes the guard's newest, red status onto a page that is never read, and the guard's older
+    green one would win. Kept whole, the list is one answer of one time: within
+    `MEMO_S` of its first page all of it is given again, after that all of it is asked again."""
+    clock = Clock(0.0)
+    app = PagedApp(clock, ["success:a", "failure:guard", "success:guard"], step=20.0)
+    found = hubfacts.AppRead(app, clock)  # type: ignore[arg-type]
+    statuses = "/repos/o/r/commits/abc/statuses"
+    assert asyncio.run(found.items(statuses)) == ["success:a", "failure:guard", "success:guard"]
+    assert app.calls == [1, 2]
+    assert clock.now == 40.0  # page 1 at 0 s, page 2 at 20 s
+    app.statuses.insert(0, "success:b")  # a new status, newest first
+    clock.now = 25.0
+    assert asyncio.run(found.items(statuses)) == ["success:a", "failure:guard", "success:guard"]  # kept whole
+    assert app.calls == [1, 2]
+    clock.now = 35.0  # past page 1's time and within page 2's: the whole list is asked again, never page 1 alone
+    assert asyncio.run(found.items(statuses)) == ["success:b", "success:a", "failure:guard", "success:guard"]
+    assert app.calls == [1, 2, 1, 2]
+
+
+def test_a_list_that_does_not_read_is_never_kept() -> None:
+    app = FakeApp({"/repos/o/r/pulls/7/files": {"not": "a list"}})
+    found = read(app)
+    for _ in range(2):
+        with pytest.raises(GitHubAppError, match="invalid_answer"):
+            asyncio.run(found.items("/repos/o/r/pulls/7/files"))
+    assert len(app.calls) == 2
+    assert found.memo == {}
+
+
 def _app_of_world() -> FakeApp:
     """The world of the build tests (`test_hubfacts_build.world`) as the App client answers it."""
     answers = world()
