@@ -571,6 +571,7 @@ Task state is derived: any session `working` ⇒ task `working`; main session `i
 main session failed and no retry is pending; `closed` only by user action.
 A main session that failed `agent_exited` after its turn had ended (it was `idle`, or `suspended` with `device_restart` or `vm_lost`) with nothing of it open leaves the task `idle`, not `failed` (`agent_hub.sessions.recovery.rests`, ADR-076 addendum of 2026-12-14).
 So does a main session the hub's watchdog ended `stalled` in a resume that began after its turn had ended (`idle` after its newest `working`, no cut) with nothing of it open (`agent_hub.sessions.recovery.resume_stalled`, task 01a29cae of 2026-12-22).
+Not one that was `suspended` after its turn for a reason other than the idle timer, `device_restart` or `vm_lost` (a credit, budget, model-quota or model-switch pause): its device resumes it for a continuation the hub cannot see.
 Open means a cut-off turn, an undelivered prompt or a continuation of a model error that was due when the session ended; the session row keeps `failed` and its reason.
 Open also means work below the session when its rest began: a subagent of its tree whose newest turn had not ended, or an operation of the tree that was not final then (`agent_hub.sessions.recovery.open_below`).
 The hub keeps `session.retry_wait_until` of an ended session as it was at its end (a later `session_wait` with `cause: model_retry` changes nothing), so that fact does not change after the failure.

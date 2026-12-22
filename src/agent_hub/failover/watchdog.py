@@ -30,7 +30,8 @@ every hub process) ends a session that stays longer:
   goes to another device while one is eligible (`agent_hub.scheduler.health.avoided`). When the session's turn ended
   to wait for a subagent or an operation at work below it, the attempt takes its last instruction again
   (`recovery._repeats_open`); when nothing of it is open, the task rests like an idle task and its next prompt or
-  notice starts a session from the newest checkpoint (`recovery.resume_stalled`) - it never stands `failed` for it.
+  notice starts a session from the newest checkpoint (`recovery.resume_stalled`) - it never stands `failed` for it,
+  except after a credit, budget, model-quota or model-switch pause, whose continuation only the device holds.
 - **Not stalled:** a main session in `prompt_delivering` without a prompt of the queue to deliver - it started without
   a first prompt (`POST /v1/tasks` with `start`, KONZEPT E-56) and its Claude Code waits in its terminal for the person
   of the window, however long that takes (`at_terminal`).

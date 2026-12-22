@@ -415,6 +415,29 @@ def test_a_stalled_resume_after_a_finished_turn_leaves_the_task_resting(desk: De
     assert [row[0] for row in mains(desk, task)] == [first, started]
 
 
+@pytest.mark.parametrize("pause", ["credit_exhausted", "model_quota_exhausted"])
+def test_a_stalled_resume_after_a_pause_with_a_reason_keeps_the_task_failed(desk: Desk, pause: str) -> None:
+    """Review 1 at 73f72148: a credit or model-quota pause interrupts the turn (`idle`, no cut) and its device resumes
+    the session to hand over a continuation it keeps on the device only (`agent_runner.billing.pause`,
+    `agent_runner.model.fallback`). The hub cannot see that continuation, so a resume of it that stalls does not rest:
+    the task stays `failed` as before, and nothing is taken (ADR-076, the rest rule of 2026-12-14)."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle")
+    device = placed_on(desk, first)
+    wait = (desk.hub.clock() + timedelta(hours=1), False) if pause == "model_quota_exhausted" else None
+    desk.transition(first, "suspended", pause, device=device, **({"wait": wait} if wait else {}))
+    desk.transition(first, "resuming", device=device)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"])
+    keep_online(desk)
+    assert run(desk) == 1
+    assert [row[1:3] for row in mains(desk, task)] == [("failed", "stalled")]
+    assert desk.task(task)["state"] == "failed"
+    with desk.hub.pool.connection() as connection:
+        assert recovery.turn_ended(connection, UUID(first)) is not None
+        assert not recovery.resume_stalled(connection, UUID(first))
+        assert not recovery.rests(connection, UUID(task), UUID(first))
+
+
 def working_child(desk: Desk, main: str) -> str:
     """A subagent of the main session on its device whose turn runs."""
     child = new_id()

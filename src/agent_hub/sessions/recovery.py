@@ -264,16 +264,35 @@ _RESUME_STALLED = (
 )
 """SQL: whether the session is a main session the hub's watchdog ended `stalled` with no continuation of a model error
 due, and whether the transition before its failure was `resuming`."""
+PAUSED_SINCE_SQL = (
+    "SELECT EXISTS (SELECT 1 FROM hub.session_transition t WHERE t.session_id = %s AND t.state = 'suspended'"
+    " AND t.received_at >= %s AND NOT COALESCE(t.reason, '') = ANY(%s))"
+)
+"""SQL: whether the session was `suspended` for a reason since its rest began - neither the idle timer (no reason)
+nor a stopped or lost VM (`CUT_REASONS`): a credit, budget, model-quota or model-switch pause (primary key of
+`hub.session_transition`)."""
+REST_PAUSES = ("", *sorted(CUT_REASONS))
+"""Reasons of a `suspended` after the turn ended that leave the session resting (`PAUSED_SINCE_SQL`)."""
 
 
 def resume_stalled(connection: Connection, session_id: UUID) -> bool:
     """Whether the main session failed `stalled` in a resume that began after its newest turn had ended (`turn_ended`):
     the watchdog ended a resume of a resting session (task 01a29cae, 2026-12-22). Such a session rests like one whose
-    agent exited after its turn (`rests`), unless something of it is open."""
+    agent exited after its turn (`rests`), unless something of it is open. A session paused for a reason after its
+    turn (`PAUSED_SINCE_SQL`: credit, budget, model quota, model switch) does not: the runner resumes it to hand over a
+    continuation it keeps on the device only (`agent_runner.billing.pause`, `agent_runner.model.fallback`), which the
+    hub cannot see, so the task stays `failed` as before (ADR-076, the rest rule of 2026-12-14)."""
     row = connection.execute(_RESUME_STALLED, (STALLED, RESUMING, session_id)).fetchone()
     if row is None or not (row[0] and row[1]):
         return False
-    return turn_ended(connection, session_id) is not None
+    rested_at = turn_ended(connection, session_id)
+    if rested_at is None:
+        return False
+    paused = cast(
+        tuple[bool],
+        connection.execute(PAUSED_SINCE_SQL, (session_id, rested_at, list(REST_PAUSES))).fetchone(),
+    )
+    return not paused[0]
 
 
 _BEFORE_FAILED = (
@@ -345,7 +364,8 @@ def rests(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
     starts a new main session restored from the newest checkpoint; the session row keeps `failed` and its reason.
     The same holds for a main session the hub's watchdog ended `stalled` in a resume that began after its turn had
     ended (`resume_stalled`, task 01a29cae of 2026-12-22): the resume did not come back, but nothing of the session was
-    lost with it. Every other failure keeps the task `failed`."""
+    lost with it - unless a credit, budget, model-quota or model-switch pause came after its turn (`PAUSED_SINCE_SQL`).
+    Every other failure keeps the task `failed`."""
     failed, ended = cast(
         tuple[bool, bool | None],
         connection.execute(_BEFORE_FAILED, (RESTS, sorted(CUT_REASONS), session_id)).fetchone(),
