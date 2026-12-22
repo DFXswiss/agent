@@ -131,22 +131,42 @@ async def _settled(github: GitHubClient, repo: str, branch: str, sha: str) -> No
         raise OperationFailed("non_fast_forward", message=NOT_FAST_FORWARD)
 
 
-async def _fast_forward(github: GitHubClient, repo: str, current: str, sha: str) -> bool:
-    """Whether `sha` is ahead of `current` (False when they are identical); `non_fast_forward` otherwise."""
+async def _fast_forward(github: GitHubClient, repo: str, current: str, sha: str) -> tuple[bool, dict[str, Any]]:
+    """Whether `sha` is ahead of `current` (False when they are identical), with the commits GitHub's compare lists
+    between them by SHA (`listed`, for `brought`); `non_fast_forward` otherwise."""
     try:
         answer = await github.request("GET", f"/repos/{repo}/compare/{current}...{sha}")
     except GitHubError as error:
         if error.kind == "not_found":
             raise OperationFailed("non_fast_forward", message=NOT_FAST_FORWARD) from None
         raise
-    status = ops.obj(answer.data).get("status")
+    data = ops.obj(answer.data)
+    status = data.get("status")
     if status == "ahead":
-        return True
+        return True, listed(data)
     if status == "identical":
-        return False
+        return False, {}
     if status in ("behind", "diverged"):
         raise OperationFailed("non_fast_forward", message=NOT_FAST_FORWARD)
     raise ops.invalid()
+
+
+def listed(compared: dict[str, Any]) -> dict[str, Any]:
+    """The commits of a compare's answer by SHA, each only with GitHub's verification and its parents - what `brought`
+    takes of a commit, so it reads none of them again (`GET /repos/{r}/commits/{sha}`); an entry of another form is
+    left out and read as before."""
+    found: dict[str, Any] = {}
+    commits = compared.get("commits")
+    for item in commits if isinstance(commits, list) else []:
+        sha = member(item, "sha")
+        if (
+            isinstance(sha, str)
+            and ops.SHA_RE.fullmatch(sha)
+            and isinstance(member(member(item, "commit"), "verification"), dict)
+            and isinstance(member(item, "parents"), list)
+        ):
+            found[sha] = item
+    return found
 
 
 async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
@@ -158,13 +178,16 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         forked, url = await fork.ensure(github, repo, routed)
         repo = forked
     current = await head(github, repo, branch)
+    compared: dict[str, Any] = {}  # the commits the fast-forward's compare lists, taken by `brought`
     try:
         if current is None:
             body: dict[str, Any] = {"ref": f"refs/heads/{branch}", "sha": sha}
             await github.request("POST", f"/repos/{repo}/git/refs", body=body)
-        elif current != sha and await _fast_forward(github, repo, current, sha):
-            body = {"sha": sha, "force": False}
-            await github.request("PATCH", f"/repos/{repo}/git/refs/heads/{_ref(branch)}", body=body)
+        elif current != sha:
+            ahead, compared = await _fast_forward(github, repo, current, sha)
+            if ahead:
+                body = {"sha": sha, "force": False}
+                await github.request("PATCH", f"/repos/{repo}/git/refs/heads/{_ref(branch)}", body=body)
     except GitHubError as error:
         if refused_here(error) or error.kind not in ("unprocessable", "conflict"):
             raise
@@ -179,7 +202,7 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         mine = await results.own_commits(
             ctx.context, ctx.context.pool, operation.task_id, wg_id=operation.wg_id, storage_key=ctx.env.storage_key
         )
-        commits = await brought(github, repo, sha, current, mine)
+        commits = await brought(github, repo, sha, current, mine, compared=compared)
     result = {"branch": branch, "sha": sha, "url": f"{url}/tree/{_ref(branch)}", "commits": commits}
     return result if forked is None else {**result, "fork": forked}
 
@@ -203,15 +226,23 @@ def verification(commit: object) -> dict[str, Any]:
 
 
 async def brought(
-    github: GitHubClient, repo: str, sha: str, old: str | None, mine: set[str] | frozenset[str]
+    github: GitHubClient,
+    repo: str,
+    sha: str,
+    old: str | None,
+    mine: set[str] | frozenset[str],
+    *,
+    compared: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """GitHub's verification of every commit the push brought onto the branch (FIX-03), newest first: `sha` and its
     first parents back to the branch's old head (`old`), as long as they are commits of the task (`mine`), at most
-    `MAX_BROUGHT` (`GET /repos/{r}/commits/{sha}`; an answer by SHA is answered from the response cache once read)."""
+    `MAX_BROUGHT`. A commit the push's compare listed (`compared`, `listed`: the same commit object GitHub answers for
+    its SHA, read seconds before in the same operation) is taken from it; every other one is read
+    (`GET /repos/{r}/commits/{sha}`; an answer by SHA is answered from the response cache once read)."""
     out: list[dict[str, Any]] = []
     current: str | None = sha
     while current is not None and current != old and current in mine and len(out) < MAX_BROUGHT:
-        found = await _commit(github, repo, current)
+        found = (compared or {}).get(current) or await _commit(github, repo, current)
         out.append({"sha": current, "verification": verification(found)})
         parents = found.get("parents")
         first = member(parents[0], "sha") if isinstance(parents, list) and parents else None
