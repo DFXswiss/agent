@@ -1781,6 +1781,15 @@ def untold_count(connection: Connection, wg_id: UUID, *, now: datetime) -> int:
     return int(cast(tuple[int], found)[0])
 
 
+TASKS_SCOPE = (
+    "l.wg_id IN (SELECT wg_id FROM hub.task WHERE id = ANY(%(tasks)s::uuid[]))"
+    f" AND l.wg_id = (SELECT wg_id FROM hub.task WHERE id = {_TASK}) AND {_TASK} = ANY(%(tasks)s::uuid[])"
+    " AND w.state = 'conflict'"
+)
+"""The scope of `_UNTOLD` for `tasks_untold`: the links in a stored conflict that the tasks `%(tasks)s` watch, read only
+in each task's own workgroup (its timing: docs/platform/hub-call-inventory.md, V36)."""
+
+
 def tasks_untold(connection: Connection, task_ids: Sequence[UUID | str], *, now: datetime) -> set[UUID]:
     """The tasks of `task_ids` of which a link they watch (their own or one they adopted) is in a stored `conflict`
     past the bound (`_untold`), in one query for all of them (ADR-1191; `agent_hub.attention.store.refresh_all`): the
@@ -1797,13 +1806,8 @@ def tasks_untold_sent(
 ) -> Callable[[], set[UUID]]:
     """`tasks_untold` with its statement sent now and its answer read by the returned function: in a pipeline the
     caller sends further statements before it waits for this one (`agent_hub.attention.store.read_inputs_all`)."""
-    scope = (
-        "l.wg_id IN (SELECT wg_id FROM hub.task WHERE id = ANY(%(tasks)s::uuid[]))"
-        f" AND l.wg_id = (SELECT wg_id FROM hub.task WHERE id = {_TASK}) AND {_TASK} = ANY(%(tasks)s::uuid[])"
-        " AND w.state = 'conflict'"
-    )
     tasks = [UUID(str(task_id)) for task_id in task_ids]
-    sent = connection.execute(_UNTOLD.format(scope=scope), {"tasks": tasks, "online": now})
+    sent = connection.execute(_UNTOLD.format(scope=TASKS_SCOPE), {"tasks": tasks, "online": now})
     return lambda: {cast(UUID, row[14]) for row in sent.fetchall() if _untold(row, now) is not None}
 
 

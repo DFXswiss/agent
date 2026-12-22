@@ -136,6 +136,17 @@ ANALYZE hub.pr_link_watch, hub.core_repo
 """D2 of Review 2: the reader throttles every repository of the seed, and every link of the workgroup was last read, or
 became a conflict nobody was told of, past the bound (its stored state kept, reported with `pending` since), so each one
 is `untold` with the hub's reason `reader` and its `read` (`watch._reader`)."""
+UNTIE = """
+UPDATE hub.pr_link_watch SET state = 'conflict', conflict_key = repeat('A', 43), conflict_since = now()
+  WHERE wg_id = %(wg)s AND ascii(right(tag, 1)) %% 3 = 0;
+DELETE FROM hub.core_pull_task x USING hub.pr_link_watch w WHERE w.wg_id = %(wg)s AND x.repo_id = w.repo_id
+  AND x.number = w.number AND ascii(right(w.tag, 1)) %% 2 = 0;
+ANALYZE hub.core_pull_task
+"""
+"""D2 and D3 of the post-merge Review 1 of #1968: about every second link's kept pull request is one the hub's records
+no longer tie to the link's task, so it is `untold` with the hub's reason `untied` (`watch._UNTOLD`, `UNTIED_COLUMN`),
+and about every third link is in a conflict nobody was told of, which the attention's scope (`watch.TASKS_SCOPE`)
+reads; run before `FAILING`, which counts each conflict from its time."""
 UNTOLD_ROUTES = (
     "GET /v1/workgroups/{wg}/pr-links",
     "GET /v1/workgroups/{wg}/pr-links?state=open&limit=200",
@@ -151,7 +162,8 @@ def _untold_seed(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Any, dict[str, Any]]:
     """The volume of `test_the_watch_with_the_readers_state_stays_below_100_ms` with every link covered (`JOIN`), the
-    reader failing for every repository and every link past the bound (`FAILING`); the timer and the parameters."""
+    reader failing for every repository, every link past the bound (`FAILING`) and about half of them untied
+    (`UNTIE`); the timer and the parameters."""
     timer, _routes = prepare(checkpoints, owner, monkeypatch)
     hub, scene = checkpoints.outbox.hub, checkpoints.scene
     state = hub.app.state
@@ -164,6 +176,9 @@ def _untold_seed(
             owner.execute(statement, values)
     at = hub.clock()
     failing = {**values, "at": at, "reset": at + timedelta(hours=1)}
+    for statement in UNTIE.split(";"):
+        if statement.strip():
+            owner.execute(statement, values)
     for statement in FAILING.split(";"):
         if statement.strip():
             owner.execute(statement, failing)
@@ -217,14 +232,18 @@ def test_the_untold_statements_with_the_readers_state_stay_below_100_ms_in_a_gen
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """D2 of Review 2: `_UNTOLD` with the reader's state, in the scope of a page of links (`watch.untold`) and of the
-    job's scan over every link (`watch.untold_scan`), each execution on one connection below 100 ms with the hub's
-    defaults and with `plan_cache_mode = force_generic_plan` (a setting of that test connection alone)."""
+    """D2 of Review 2: `_UNTOLD` with the reader's state, in the scope of a page of links (`watch.untold`), of the
+    job's scan over every link (`watch.untold_scan`) and of the attention's tasks (`watch.tasks_untold`, every task of
+    the workgroup's links at once), each execution on one connection below 100 ms with the hub's defaults and with
+    `plan_cache_mode = force_generic_plan` (a setting of that test connection alone); with the untied links of `UNTIE`
+    (D2 and D3 of the post-merge Review 1 of #1968)."""
     _timer, values = _untold_seed(checkpoints, owner, monkeypatch)
     now = checkpoints.outbox.hub.clock()
     pairs = owner.execute(
         "SELECT epoch, tag FROM hub.pr_link WHERE wg_id = %s ORDER BY created_at DESC LIMIT 200", (values["wg"],)
     ).fetchall()
+    found = owner.execute("SELECT DISTINCT task_id FROM hub.pr_link WHERE wg_id = %s", (values["wg"],)).fetchall()
+    tasks = [row[0] for row in found]
     page = (
         "l.wg_id = %(wg)s AND l.tag = ANY(%(tags)s::text[])"
         " AND (l.epoch, l.tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]))"
@@ -240,6 +259,10 @@ def test_the_untold_statements_with_the_readers_state_stay_below_100_ms_in_a_gen
             },
         ),
         "every link (untold_scan)": (hub_watch._UNTOLD.format(scope="TRUE"), {"online": now}),
+        f"{len(tasks)} tasks (tasks_untold)": (
+            hub_watch._UNTOLD.format(scope=hub_watch.TASKS_SCOPE),
+            {"tasks": tasks, "online": now},
+        ),
     }
     quiet(migrated_db, *SEEDED, "hub.core_repo")
     over: dict[str, list[float]] = {}
@@ -255,8 +278,11 @@ def test_the_untold_statements_with_the_readers_state_stay_below_100_ms_in_a_gen
                     rows = connection.execute(sql, params, prepare=True).fetchall()
                     took.append((time.perf_counter() - started) * 1000)
                 covered = sum(hub_watch._reader(tuple(row)) is not None for row in rows)
+                untied = sum(bool(row[16]) for row in rows)
                 label = f"{name}, {'force_generic_plan' if forced else 'hub defaults'}"
-                print(f"\nms per execution, {label} ({len(rows)} rows, {covered} reader):", [round(v, 1) for v in took])
-                assert covered > 0, label  # the reader's failing state of covered links is read
+                counts = f"{len(rows)} rows, {covered} reader, {untied} untied"
+                print(f"\nms per execution, {label} ({counts}):", [round(v, 1) for v in took])
+                # the reader's failing state of covered links and the untied links are read
+                assert (covered > 0, untied > 0) == (True, True), label
                 over[label] = [round(v, 1) for v in took if v >= BOUND_SECONDS * 1000]
     assert not any(over.values()), over
