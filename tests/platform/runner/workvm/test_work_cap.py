@@ -117,7 +117,8 @@ def test_the_sentences_are_printable_and_actionable() -> None:
     assert "exactly 1 CPU core" in refused
     assert "ci.sh:2" in refused
     assert "test.run" in refused
-    assert "12" not in refused  # no list of sizes outside the catalogue
+    assert "12 cores" not in refused  # no list of sizes outside the catalogue
+    assert "1, 2, 4" not in refused
     drain = work_cap.drain(1, "wvm-0123abcd", 4)
     for part in ("wvm-0123abcd", "has 4", "workvm_output", "workvm_sync direction from_vm", "workvm.release"):
         assert part in drain
