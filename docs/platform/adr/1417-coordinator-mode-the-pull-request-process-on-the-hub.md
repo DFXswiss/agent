@@ -319,9 +319,11 @@ DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and
   A review carried over or a scope written while a pull request was the newest still counts for its head once it is kept under `others`, in the machine and in `carry.covered` (the merge obligation of a merged one).
 - The wait reason of each pull request is its own: auto-merge's read reason of exactly that pull request.
 - Each pull request's jobs reach the session as today, each its own prompt, the oldest job first (`notices.coordinator.listed`); the device's report of a delivery finds the job wherever it is kept (`store.delivered`).
-- A task holds one undelivered job at a time, as section 3 asks (one bounded job at a time; Review 2 of #1958, `store._one_job`).
-  The decisions of a pass are taken in order, the newest pull request first; a decision that gives a new job while another pull request of the task holds an undelivered one is not taken, and its pull request's state stays as it was.
-  The next pass decides it again, once the job before was delivered and the session's turn has ended, so a second prompt never ends the turn of the first early, and a job that waits behind another one is no job yet and never counts as undelivered.
+- A task holds one job whose turn may still run at a time, as section 3 asks (one bounded job at a time; Review 2 of #1958, `store._one_job`).
+  Such a job is undelivered, or delivered to a session while the hub has received no transition of that session since the delivery (`store._running`): the device reports a delivery as soon as the guest registered the prompt, before the session's `working` transition arrives.
+  That hold ends at the latest `DELIVERY_BOUND` (15 minutes) after the delivery, also when no later transition comes; the newest transition is read through the key `(session_id, seq)`.
+  The decisions of a pass are taken in order, the newest pull request first; a decision that gives a new job while another pull request of the task holds such a job is not taken, and its pull request's state stays as it was.
+  The next pass decides it again, once that hold has ended and the session's turn too, so a second prompt never ends the turn of the first early, and a job that waits behind another one is no job yet and never counts as undelivered.
 - The audit rows of a pull request besides the task's newest name its `number`; the newest one's rows stay as they are.
 - A wake (addendum "No silent stall") starts at most one session in a pass: once a job of the pass started one, the later jobs of the pass wake nothing (a started session is no ended one).
 - A merged or closed pull request besides the newest is decided once more - the step `closed`, audited with its `number` - and its state stays kept, not read again until it is reopened; one that is no longer the task's (its link or its repository gone) drops without a decision.

@@ -57,6 +57,7 @@ and the machine no longer runs.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
@@ -77,6 +78,7 @@ from agent_hub.features import (
 from agent_hub.modes import store as modes
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
+from agent_hub.supervision.rules import DELIVERY_BOUND
 
 from . import basemerge, light, machine, texts
 
@@ -543,7 +545,7 @@ def step(
             decided = first_seen(cast(machine.State, decided), found)
         if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
             decisions.append(Decision(key, {"number": found.number}, was, decided))
-    decisions = _one_job(decisions, set(kept))
+    decisions = _one_job(decisions, set(kept), lambda state: _running(connection, state, now))
     open_keys = {item.key for item in decisions}
     # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept
     ended = [
@@ -574,28 +576,48 @@ def step(
     return Stepped(after.step, read[1] if read is not None and told else None)
 
 
-def _undelivered(state: machine.State) -> bool:
-    """The state holds a job the device has not reported delivered (nor its result counted as delivered)."""
-    return state.order is not None and state.order.delivered_at is None
+_ENTERED = "SELECT received_at FROM hub.session_transition WHERE session_id = %s ORDER BY seq DESC LIMIT 1"
+"""When the hub received the session's newest transition, read through the table's key `(session_id, seq)`
+(`_running`)."""
 
 
-def _one_job(decisions: list[Decision], kept: set[str]) -> list[Decision]:
-    """At most one undelivered job of the task at a time (ADR-1417 section 3, one bounded job at a time; Review 2 of
-    #1958): the decisions in their order - the task's newest pull request first - keep a new job only while no other
-    pull request of the task holds an undelivered one, its own from before or a new one of this pass; a decision whose
-    new job would be a second one is not taken, its pull request's state stays as it was (one seen for the first time
-    stays unkept), and the next pass decides it again - once the job before was delivered and its session's turn has
-    ended (`machine.decide` decides nothing while the turn runs). A decision without a new job is always taken. So a
+def _running(connection: Connection, state: machine.State, now: datetime) -> bool:
+    """The state holds a job whose turn may still run (`_one_job`): a job the device has not reported delivered (nor its
+    result counted as delivered), or one delivered to a session within `DELIVERY_BOUND` before `now` while the hub has
+    received no transition of that session after the delivery. The device reports the delivery as soon as the guest
+    registered the prompt, and the session's `working` transition reaches the hub later through the outbox, so a job
+    just delivered to a session that still reads `idle` holds as well (Review 1 of #2055). The hold ends at the latest
+    after `DELIVERY_BOUND`, also when no later transition comes (a report the hub wrote after the transition that ended
+    the turn, a prompt that started no turn). Times compare at the driver state's milliseconds (`in_ms`)."""
+    order = state.order
+    if order is None:
+        return False
+    if order.delivered_at is None:
+        return True
+    if order.session_id is None or order.delivered_at <= now - DELIVERY_BOUND:
+        return False
+    row = connection.execute(_ENTERED, (order.session_id,)).fetchone()
+    return row is None or order.delivered_at >= in_ms(cast(datetime, row[0]))
+
+
+def _one_job(decisions: list[Decision], kept: set[str], running: Callable[[machine.State], bool]) -> list[Decision]:
+    """At most one job of the task whose turn may still run at a time (ADR-1417 section 3, one bounded job at a time;
+    Review 2 of #1958): the decisions in their order - the task's newest pull request first - keep a new job only while
+    no other pull request of the task holds such a job (`running`: undelivered, or delivered without a transition of
+    its session received since), its own from before or a new one of this pass; a decision whose new job would be a
+    second one is not taken, its pull request's state stays as it was (one seen for the first time stays unkept), and
+    the next pass decides it again - once the hub received the session's transition after the delivery, and the turn
+    has ended (`machine.decide` decides nothing while it runs). A decision without a new job is always taken. So a
     second prompt never reaches the session while the first job's turn runs, and no job waits behind another one long
     enough to count as undelivered (`machine._unconfirmed`)."""
-    held = {item.key for item in decisions if _undelivered(item.before)}
+    held = {item.key for item in decisions if running(item.before)}
     found: list[Decision] = []
     for item in decisions:
         if _new(item.before.order, item.after.order) and held - {item.key}:
             if item.key is None or item.key in kept:
                 found.append(replace(item, after=item.before))
             continue
-        if _undelivered(item.after):
+        if running(item.after):
             held.add(item.key)
         else:
             held.discard(item.key)

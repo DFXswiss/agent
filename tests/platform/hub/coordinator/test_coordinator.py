@@ -9,7 +9,8 @@ import json
 import re
 import threading
 import time
-from datetime import datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -703,6 +704,7 @@ def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     assert first.order is not None
     assert (first.number, first.order.kind) == (NUMBER, "review_1")
     _post(ops, str(first.order.id), session)
+    _turn(ops, session)  # its turn ended: the task's next job may follow (Review 1 of #2055)
     # the older pull request has counted 8 rounds: they stay its own (Review 1 of #1958)
     ops.desk.execute(
         "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{rounds}', '8') WHERE task_id = %s", task
@@ -730,6 +732,7 @@ def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     [job] = _jobs(ops)  # the newest one's job; the older one's job was delivered before
     assert job["id"] == str(newest.order.id)
     _post(ops, job["id"], session)
+    _turn(ops, session)
     # the older pull request NUMBER: Review 1 clean, a Review 2 record with defects
     _review(ops, repo, 1, "no_defect", comment=950, at=now + timedelta(minutes=2))
     _review(ops, repo, 2, "defects", comment=951, at=now + timedelta(minutes=2))
@@ -815,6 +818,7 @@ def test_an_older_pull_request_seen_first_gets_no_second_closing_and_its_own_wai
     _review(ops, repo, 2, "no_defect", comment=963, at=now, head="d" * 40)
     ops.desk.execute("UPDATE hub.core_repo SET reader = 'not_configured', reconcile_seconds = NULL WHERE id = %s", repo)
     _post(ops, str(newest.order.id), session)
+    _turn(ops, session)
     _sweep(ops, now + timedelta(minutes=1))
     older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
     assert (older.step, older.wait_reason, older.wait_code) == ("checks", "read_failed", "not_configured")
@@ -861,7 +865,10 @@ def test_an_older_pull_request_seen_first_without_clean_reviews_gets_its_closing
     assert first is not None
     assert first.kind == "review_1"
     assert store.OTHERS not in _driver(ops, task)
-    _post(ops, str(first.id), session)  # delivered; the session's turn is over again (idle)
+    _post(ops, str(first.id), session)  # delivered; the hub has no transition of the session since (Review 1 of #2055)
+    _sweep(ops, now + timedelta(minutes=1, seconds=15))
+    assert store.OTHERS not in _driver(ops, task)  # the delivered job's turn may still run: the older one still waits
+    _turn(ops, session)  # the session works the job and its turn ends
     _sweep(ops, now + timedelta(minutes=1, seconds=30))
     older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
     assert older.order is not None
@@ -1017,7 +1024,7 @@ def test_a_task_has_one_undelivered_job_at_a_time(ops: Ops) -> None:
     counts as undelivered (`machine._unconfirmed`)."""
     now = _now(ops)
     task, session = _on(ops)
-    repo = _pull(ops, task)  # the older pull request NUMBER
+    _pull(ops, task)  # the older pull request NUMBER
     _another(ops, task, _second_repo(ops), NUMBER + 5, "e" * 40)  # the newest one
     _session(ops, session, "idle")
     _sweep(ops, now)
@@ -1031,7 +1038,8 @@ def test_a_task_has_one_undelivered_job_at_a_time(ops: Ops) -> None:
     assert store.OTHERS not in _driver(ops, task)
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     assert not [row for row in hub if row.get("number") == NUMBER]
-    _post(ops, job["id"], session)  # delivered; the turn is over again (idle)
+    _post(ops, job["id"], session)
+    _turn(ops, session)  # the session works the job and its turn ends
     _sweep(ops, now + DELIVERY_BOUND * 2 + timedelta(minutes=1))
     older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
     assert older.order is not None
@@ -1046,11 +1054,51 @@ def test_a_task_has_one_undelivered_job_at_a_time(ops: Ops) -> None:
     [still] = _jobs(ops)
     assert still["id"] == second["id"]
     _post(ops, second["id"], session)
+    _turn(ops, session)
     _sweep(ops, now + DELIVERY_BOUND * 2 + timedelta(minutes=3))
     renewed = _state(ops, task)
     assert renewed.order is not None
     assert (renewed.order.kind, renewed.order.head) == ("review_1", "d" * 40)
-    assert repo  # the older one's repository stays listed
+
+
+def test_a_delivered_job_holds_the_next_until_a_transition_or_its_bound() -> None:
+    """Review 1 of #2055: a job delivered to a session holds the task's next job until the hub received a transition of
+    that session after the delivery - the device reports the delivery before the session's `working` transition
+    arrives - and at the latest until `DELIVERY_BOUND` after it; a job counted delivered by its result (no session) and
+    no job hold nothing. Times compare at milliseconds."""
+    at = datetime(2026, 12, 22, 12, 0, 0, 123000, tzinfo=UTC)
+    session = UUID(int=7)
+    job = machine.Order(id=UUID(int=1), kind="review_1", head=HEAD, at=at)
+    delivered = machine.State(order=replace(job, delivered_at=at, session_id=session))
+
+    class Entered:
+        """A connection whose transition read answers `value`."""
+
+        def __init__(self, value: datetime | None) -> None:
+            self.value = value
+
+        def execute(self, _query: str, _params: tuple[Any, ...]) -> Any:
+            return SimpleNamespace(fetchone=lambda: None if self.value is None else (self.value,))
+
+    soon = at + timedelta(minutes=1)
+    assert store._running(cast(Any, Entered(None)), machine.State(order=job), soon)  # undelivered
+    assert not store._running(cast(Any, Entered(None)), machine.State(), soon)  # no job
+    assert store._running(cast(Any, Entered(None)), delivered, soon)  # no transition at all yet
+    assert store._running(cast(Any, Entered(at - timedelta(seconds=5))), delivered, soon)  # only one before it
+    # a transition received in the same millisecond as the delivery is no later one
+    assert store._running(cast(Any, Entered(at + timedelta(microseconds=600))), delivered, soon)
+    assert not store._running(cast(Any, Entered(at + timedelta(milliseconds=1))), delivered, soon)  # one after it
+    assert not store._running(cast(Any, Entered(None)), delivered, at + DELIVERY_BOUND)  # the bound ended the hold
+    by_result = machine.State(order=replace(job, delivered_at=at))  # `machine._unconfirmed`: no session
+    assert not store._running(cast(Any, Entered(None)), by_result, soon)
+
+
+def _turn(ops: Ops, session: str) -> None:
+    """The session takes its delivered job: `working`, then `idle` again once its turn ended - both transitions received
+    by the hub after the delivery."""
+    after = _now(ops) + timedelta(seconds=1)
+    _ended(ops, session, "working", after)
+    _ended(ops, session, "idle", after + timedelta(seconds=1))
 
 
 def _repo_of(ops: Ops, number: int) -> str:

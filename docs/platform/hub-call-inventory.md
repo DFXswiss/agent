@@ -842,12 +842,13 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - a decision in which a kept pull request is closed (`_ONE`, its facts and its `closed`) and another kept one's link is gone (`_ONE` alone): 3.4, 1.4;
   - a decision whose wake starts a main session (every read before the start, only the write and the rows after it): 15.0, 7.2.
 
-  #2055 takes at most one undelivered job of a task per decision (`store._one_job`, no statement added); the same test on another 1-core work VM, max and median in ms:
-  - `_OPEN`: 3.3, 0.7;
-  - `_WHY` of one pull request: 0.3, 0.2;
-  - the whole decision, written: 4.5, 2.1;
-  - a kept one closed and one whose link is gone: 3.5, 2.6;
-  - a decision whose wake starts a main session: 26.6, 11.5 (76.6 in a first run on the same VM, its slowest call alone).
+  #2055 takes at most one job of a task whose turn may still run per decision (`store._one_job`); for a job delivered within `DELIVERY_BOUND` it reads the session's newest transition through the key `(session_id, seq)` (`store._ENTERED`).
+  The same test on another 1-core work VM, max and median in ms (the kept pull requests of the third decision hold delivered jobs, so it runs that read for each):
+  - `_OPEN`: 4.7, 0.7;
+  - `_WHY` of one pull request: 0.3, 0.1;
+  - the whole decision, written: 5.5, 2.7;
+  - a kept one closed and one whose link is gone: 4.5, 3.4;
+  - a decision whose wake starts a main session: 33.7, 12.5.
 - Until #1734 this entry was P4 (partly measured); its record follows.
 - Calls: `GET /v1/device/notices` and `POST /v1/device/notices/{id}` (held, refused, delivered, a repeated delivered) of a device with 100 listed notices, beside 220,000 delivered monitor notices, 202,000 ended main sessions and 2,000 hosted orchestrators of other users.
 - Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base, head, base, head over four rounds, 100 warm requests per route and run (a copy of `_measure` that keeps every request's duration), so 400 per route and side, `tests/platform/hub/monitorops/test_notices_timing.py` (kind `monitor`), base 5f61542 (the merge base of #1417) and head ed2d707.
