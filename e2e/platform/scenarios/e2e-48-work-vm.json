@@ -1,6 +1,6 @@
 {
   "name": "e2e-48-work-vm",
-  "description": "E2E-48 (KOR-29): the session checks out a repository, gets a work VM, runs the failing tests, fixes the code, runs them green and opens a draft pull request through the platform; a follow-up starts a service in the same VM, reads its page with the browser, shows the VM's status and asks for a VM of 12 cores, above the device's limit of 8 (WORKVM_MAX_CPUS, ADR-1085), and gets a clear refusal (no fixed number of VMs per task, ADR-075 addendum 2). Every result is checked by the next step's expectation.",
+  "description": "E2E-48 (KOR-29): the session checks out a repository, gets a work VM, runs the failing tests, fixes the code, runs them green and opens a draft pull request through the platform; a follow-up starts a service in the same VM, reads its page with the browser, shows the VM's status and asks for a work VM of 4 cores, which is offered nowhere: a work VM has exactly 1 core (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054), so the guest refuses it with vm_size_invalid and the rule's sentence before anything is forwarded. Every result is checked by the next step's expectation.",
   "steps": [
     {
       "id": "checkout",
@@ -39,9 +39,7 @@
             "name": "mcp__platform__request_operation",
             "input": {
               "type": "workvm.request",
-              "params": {
-                "cpus": 4
-              }
+              "params": {}
             }
           }
         ]
@@ -277,7 +275,7 @@
               "type": "workvm.request",
               "params": {
                 "scope": "session",
-                "cpus": 12
+                "cpus": 4
               }
             }
           }
@@ -287,13 +285,13 @@
     {
       "id": "served",
       "expect": {
-        "tool_result_contains": "limit_exceeded"
+        "tool_result_contains": "A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054). cores not offered: 4"
       },
       "reply": {
         "content": [
           {
             "type": "text",
-            "text": "The page says: Hello kz48-page-r5t8y2u4. A work VM of 12 cores is above the limit of this device kz48-answer-p8o2i6u3."
+            "text": "The page says: Hello kz48-page-r5t8y2u4. A work VM of 4 cores is not offered, a work VM has exactly 1 core kz48-answer-p8o2i6u3."
           }
         ]
       }

@@ -39,7 +39,6 @@
             "name": "mcp__platform__workvm_exec",
             "input": {
               "command": "python3 --version",
-              "cpus": 4,
               "sync": "none",
               "wait_seconds": 30
             }
