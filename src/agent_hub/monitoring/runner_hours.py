@@ -81,7 +81,7 @@ def lines_statement(shown: int) -> str:
 
     One row per hour instead of one sorted array per line: at 90 days the arrays' sorted aggregation of some 19,000
     values took 15 of the 17 ms of the read (release suites run 51039713383, `docs/platform/hub-call-inventory.md`
-    V60)."""
+    V64)."""
     kinds = "".join(f", sum(x.core) FILTER (WHERE x.kind = '{kind}') AS k{n}" for n, kind in enumerate(KINDS))
     people = "".join(
         f", sum(x.core) FILTER (WHERE x.owner_id = (%(shown)s::uuid[])[{n + 1}]) AS p{n}" for n in range(shown)

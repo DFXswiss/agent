@@ -99,7 +99,7 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
    The order carries the working branches a new branch is checked against, `{"working_branches": ["develop", ":default"]}` from the hub's one constant `WORKING_BRANCHES`, `:default` the repository's default branch as the named last resort ([E-76](../KONZEPT.md#e-76)).
    The runner takes the first of them that exists and adds no name, no order and no fallback of its own; when none exists, the operation fails `not_found`.
    Off, and towards a runner of an older release or a device state of an older hub, both executors write as before.
-   The runner version rises to 11 with the kind `rule` (9 is the ADR-1892 amendment's, 10 ADR-1316 P3's); the hub's minimum does not rise ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
+   The runner version rises to 12 with the kind `rule` (9 is the ADR-1892 amendment's, 10 ADR-1316 P3's, 11 ADR-2054's); the hub's minimum does not rise ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
 9. **Older guests** know neither code: a guest without the contract change `ADR-2039` reads `head_conflicts_with_base` as `conflicts_unresolved` and `mergeability_unknown` as `upstream_error`, each with its message (`guest_features.STARTS`).
 
 ## Consequences

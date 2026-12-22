@@ -550,6 +550,24 @@ Who may read the task reads the page; nobody else.
   exists (opened by a person or by the app's bot), the log shows `ci.release_opened ...` once when the app opened it,
   and `agent_ci_release_pulls_total{outcome="opened"}` counts the pull requests the app opened since the start.
 
+### A check stays queued
+
+A check whose Review 1 comment is there but that does not start says why in its status and in the aggregate `agent/ci`, with the time since when it waits (UTC); nothing waits silently as a plain "queued".
+`agent_ci_checks_waiting_by_reason{reason}` counts the waiting checks by the same closed codes.
+
+- `queued: no room for a <n>-core CI VM on this device (<reason>) since HH:MM UTC` (`room`): the device's admission keeps the VM; `<reason>` is `cpu`, `memory`, `disk`, `macos` or `turn` of the admission, `slot` (every slot taken) or `image` (no ready image and boundary); without `(<reason>)` the runner is older and answers only whether it fits.
+  The check starts on the first tick (10 s) on which the device has room; a check is never moved to another device (ADR-631), so free room elsewhere does not help.
+  Look at the device's VMs and its admission in the runner's log.
+- `queued: runner did not answer capacity in time`, `queued: runner not reachable` or `queued: runner refused capacity (<code>)` (`runner`): the CI area of `agent-runner` does not answer within its bound (5 s, 30 s for `capacity`, `check` and `pull`), its socket is missing or it refuses.
+  After room was found, the start itself can wait the same way: `queued: runner did not answer check in time` or `queued: runner not reachable` (the `check` call); the next tick starts it again under the same key, which joins a check the runner took meanwhile.
+  `/var/agent-ci/log/agent-ci.log` shows `ci.link_timeout op=<op> wait_s=<s>` for each call without an answer in time, and `agent_ci_link_failures_total{op}` counts them.
+  Check that `agent-runner` runs and answers; the controller goes on by itself once it does, and every other head keeps being served meanwhile.
+  When the first head's `capacity` gets no answer, the checks of the later heads wait in that tick as well (the strict order of ADR-817) and name the same runner reason under `runner`, not `behind`.
+- `queued: waiting for GitHub (quota)` or `queued: waiting for GitHub (<kind>)` (`github`): the head's archive could not be fetched (GitHub's rate limit, or another failure of GitHub by its kind); the next poll fetches it again by itself.
+- `queued: an earlier pull request waits for room first` (`behind`): the strict order of ADR-817 holds the checks of later heads while a check of an earlier head waits for room.
+- `queued: owner of the pull request not known yet` (`owner`): the head has no owner the controller could start it for.
+- Audit rows the runner did not take are sent again on every tick until it takes them (`ci.audit ... again=1`), so a head whose `accepted` row failed (`ci.audit_failed`) gets it once the runner answers.
+
 ## 8. Uninstall (root)
 
 ```sh

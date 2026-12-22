@@ -104,9 +104,14 @@ RAISES: dict[int, Raise] = {
         " request's state from GitHub",
     ),
     11: Raise(
+        "ADR-2054",
+        RULE,
+        "a runner of version 10 caps the scope run by the hub's list; its texts still offer larger work VMs",
+    ),
+    12: Raise(
         "ADR-2039",
         RULE,
-        "a runner of version 10 ignores conflict_free_start and opens branches and pull requests with merge conflicts",
+        "a runner of version 11 ignores conflict_free_start and opens branches and pull requests with merge conflicts",
     ),
 }
 """The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are

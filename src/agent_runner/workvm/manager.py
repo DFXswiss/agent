@@ -165,7 +165,19 @@ from pathlib import Path
 from typing import Any, cast
 
 from agent_runner import bulkio, sealfile, vm_size
-from agent_runner.admission import CI, DISK, MEMORY, TURN, WORK, Admission, Demand, Device, Ticket
+from agent_runner.admission import (
+    CI,
+    DISK,
+    MEMORY,
+    TURN,
+    WORK,
+    Admission,
+    Demand,
+    Device,
+    Ticket,
+    Verdict,
+    known_reason,
+)
 from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import format_time
 from agent_runner.errors import RunnerError
@@ -226,6 +238,10 @@ sentence and the reason of `vm_size` (the guest refuses an out-of-range `cpus` i
 POOL_HEALTH_TIMEOUT = 5.0
 POOL_PROBE_ID = "wvm-00000000"
 NO_ID = "00000000-0000-0000-0000-000000000000"
+NO_IMAGE = "image"
+"""`start_refusal`: the device has no ready image and boundary for a new VM."""
+NO_SLOT = "slot"
+"""`start_refusal`: every slot of the device is taken."""
 QUEUE_POLL = 2.0
 GRANT_YIELD = "grant_yield"
 """The hub's grant that orders the ready agent pool VMs to give their disk to the start (WORK-DISK.md)."""
@@ -1476,7 +1492,7 @@ class WorkVms:
             raise OperationFailed("limit_exceeded", message=_ascii(f"{SIZE_LIMIT} {error}")) from None
         except vm_size.VmSizeInvalid as error:
             # a size, RAM or disk that is not one of the table of the device's class (ADR-1085 D15)
-            raise OperationFailed(error.code, message=error.message) from None
+            raise OperationFailed(error.code, message=error.work_message) from None
         if choice is not None:
             cap = self.work_cap(scope)
             if cap is not None and choice.cpus > cap.cpus:
@@ -1534,7 +1550,7 @@ class WorkVms:
         `vm_size.DEFAULT_MISSING`: the runner chooses no size itself (ADR-820)."""
         found = self.deps.default_cpus()
         if found is None:
-            raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.DEFAULT_MISSING))
+            raise OperationFailed(vm_size.CODE, message=vm_size.work_message(vm_size.DEFAULT_MISSING))
         return found
 
     def _ran(self, need: Need | None, vm: WorkVm, previous: int | None, command: Any = True) -> Choice | None:
@@ -2319,21 +2335,36 @@ class WorkVms:
         return not await self._still_usable(stopped[0].id)
 
     async def can_start(self, cpus: int, *, kind: str = WORK) -> bool:
-        """Whether a new VM of `cpus` cores would start now as `kind` (a ready image and boundary, a free slot, the
-        device's admission, the disk room) - a look, no reservation; the CI controller acquires a job only then."""
+        """Whether a new VM of `cpus` cores would start now as `kind` (`start_refusal` names nothing against it)."""
+        return await self.start_refusal(cpus, kind=kind) is None
+
+    async def start_refusal(self, cpus: int, *, kind: str = WORK) -> str | None:
+        """What keeps a new VM of `cpus` cores from starting now as `kind` - a look, no reservation; the CI controller
+        acquires a job only when nothing does (`ci.area`, `capacity`), and its queued checks name the answer: `image`
+        (no ready image and boundary), `slot` (every slot taken), the reason of the device's admission (`cpu`,
+        `memory`, `disk`, `macos`, `turn`; `admission.REASONS`, `memory` for a refusal that names none) or `disk` (the
+        disk room). None: it would start."""
         memory_mib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)][1]
         image = await self.available()
         if image is None:
-            return False
+            return NO_IMAGE
         disk_gib, pool_gib = await self._clone_disks(cpus, image)
         async with self.slot_lock:
             if await self._free_slot() is None:
-                return False
-            fits, _free = await self._fits(memory_mib, kind=kind)
-            return fits and await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib)
+                return NO_SLOT
+            verdict, _free = await self._judged(memory_mib, kind=kind)
+            if not verdict.admitted:
+                return known_reason(verdict.reason) or MEMORY
+            return None if await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib) else DISK
 
     async def _fits(self, memory_mib: int, own: Ticket | None = None, *, kind: str = WORK) -> tuple[bool, int]:
-        """Whether the device's one admission admits a work, browser or test VM of `memory_mib` now (CPU; the RAM
+        """Whether the device's one admission admits a work, browser or test VM of `memory_mib` now (`_judged`), and
+        the free RAM. Call it under `slot_lock` (the admission's transaction)."""
+        verdict, room = await self._judged(memory_mib, own, kind=kind)
+        return verdict.admitted, room
+
+    async def _judged(self, memory_mib: int, own: Ticket | None = None, *, kind: str = WORK) -> tuple[Verdict, int]:
+        """The verdict of the device's one admission for a work, browser or test VM of `memory_mib` now (CPU; the RAM
         above `MEMORY_RESERVE_MIB` that every VM and every admitted workgroup VM in flight leave, less what waiting
         requests of other kinds that go first need - `own` is the request's place), and that free RAM. The disk room
         is `_disk_fits`; the slot accounts only isolate. Call it under `slot_lock` (the admission's transaction)."""
@@ -2345,7 +2376,7 @@ class WorkVms:
         verdict = await self.deps.admission.judge(
             Demand(kind, vm_footprint_mib(memory_mib), booting=booting), Device(free_mib=room), own
         )
-        return verdict.admitted, room
+        return verdict, room
 
     async def _free_slot(self) -> int | None:
         """The free slot with the fewest stopped VMs (their own slot stays free for their start when it can), among the
@@ -5592,7 +5623,7 @@ def requested_cpus(params: Mapping[str, Any]) -> int | None:
     try:
         return vm_size.requested(params)
     except vm_size.VmSizeInvalid as error:
-        raise OperationFailed(error.code, message=error.message) from None
+        raise OperationFailed(error.code, message=error.work_message) from None
 
 
 def _cores(cpus: int, vm_class: str | None = None) -> int:

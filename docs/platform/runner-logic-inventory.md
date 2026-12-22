@@ -63,6 +63,9 @@ added what the first reading missed (the `additions-*` files):
 - **Settings** ([additions-settings.md](runner-logic-inventory/additions-settings.md)): the eight runner settings no
   item named (provider endpoints, login programs, the platform model key) are AM-01.
 
+Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory leaves on the device runs inside a Lima VM, and on macOS only the launcher of [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) runs.
+[runner-host-inventory.md](runner-host-inventory.md) lists what runs on macOS today and the packages ML-01 to ML-22 that move it.
+
 ## Verdicts
 
 - **moves**: the hub decides and sends the result (or, for content the hub must not read, the central executor of
@@ -76,14 +79,16 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 145 | 10 | 4 | 159 |
-| medium | 195 | 24 | 13 | 232 |
-| low | 92 | 23 | 87 | 202 |
-| total | 432 | 57 | 104 | 593 |
+| medium | 197 | 24 | 13 | 234 |
+| low | 92 | 23 | 88 | 203 |
+| total | 434 | 57 | 105 | 596 |
 
-593 items in 959 modules; 461 modules decide nothing (their line in the module table names why).
+596 items in 961 modules; 461 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 They were counted again on 2026-12-22, when VM-58 (the device-wide bound of the runner's running processes in `spawner.py`, a line that had said "none - process start mechanics") was added: 958 module lines, one for each module of the device, of which 460 name no item.
 They were counted again on 2026-12-22 after the module line of `src/agent_runner/github/attribution.py` (#1767, it names no item) came in: 959 module lines, of which 461 name no item.
+On 2026-12-22 the item MI-45 (the device's copy of the orchestrator takeover bound, which #1993 added and the inventory had missed) was added with the verdict "moves" to WP-13; its line numbers refer to fdbfe1d, and it was MI-44 until develop gave that ID to the resource limits of `rlimits.py`.
+They were counted again on 2026-12-22 by #2052 after that item MI-44 (low, stays) and the module line of `src/agent_runner/rlimits.py`, MI-45 and GA-55 (`src/agent_runner/github/labeller.py` of #2050, verdict "moves", WP-26) came in: 596 items, 961 module lines, of which 461 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -242,7 +247,7 @@ are their own tasks already and only referenced here.
   - State: planned
 - Package: [WP-26](runner-logic-inventory/work-packages.md)
   - Title: GitHub identity and connection: one resolution, made centrally
-  - Items: 31
+  - Items: 32
   - Depends on: WP-00, ADR-538 P4, ADR-538 P5 (GA-34), ADR-538 P6 (GA-26, GA-33, GB-09, GB-10, GB-11)
   - State: planned
 - Package: [WP-27](runner-logic-inventory/work-packages.md)
@@ -1127,7 +1132,8 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, threshold, fallback
   - Where: `src/agent_runner/operations/pipeline.py` `Pipeline._check` (500-540); `src/agent_runner/operations/checks.py` `check`, `effective`, `TYPES` (236-729); `src/agent_runner/operations/rules.py`; `src/agent_runner/subagents/target_checks.py`
-  - Decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, a subagent's model against the device's model catalog, the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
+  - Decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
+    A subagent's model against the device's model catalog left the device on 2026-12-22 (ADR-1882 amendment of that day): the hub's check H4b alone decides it, the device checks the model ID's form only.
   - Package: WP-08
 - ID: SE-52
   - Risk: high
@@ -2005,6 +2011,13 @@ covers that.
   - Where: `src/agent_runner/github/merge_base.py` `import_merged` (534), `write_changes` (503), `merge_base` (808-829)
   - Decides: tries an import of changes and falls back to replacing the whole directory when the guest refuses; stores the preparation and the clean digest on this device.
   - Package: WP-27
+- ID: GA-55
+  - Risk: medium
+  - Verdict: moves
+  - Kind: choose, fallback, policy-check
+  - Where: `src/agent_runner/github/labeller.py` `labeller` (111), `company_app` (69), `may_act` (94), `may_label_of` (62), `WRITE_ROLES` (52); line numbers of `develop` 3df1f301 (#2050 added the module; the inventory had missed it)
+  - Decides: which account writes an operation's labels and the gate's dispatch: an App client as it is, else the author's account when the pre-check found it may label and the caller does not ask `always`, else the company App of the repository's owner that the operation may act with; without one the operation fails and nothing is written.
+  - Package: WP-26
 - ID: GB-01
   - Risk: medium
   - Verdict: moves
@@ -2353,6 +2366,16 @@ covers that.
   - Where: `src/agent_runner/install/root.py` `maintain` (539), `ensure_golden` (445), `ensure_work_image` (462), `ensure_watcher` (498), `_started_status` (215), `postinstall` (230), `prune_versions` (129); `src/agent_runner/install/daemons.py` `maintenance_plist` (54)
   - Decides: Every 15 minutes: build a golden when no ready one has the installed pins (an own device only once a session needed one), build a work image when the newest is not from the installed sources, load the network-boundary watcher again when it does not run, and remove the whole installation when the runner's status says the hub removed the device.
   - Package: WP-02
+- ID: MI-45
+  - Risk: medium
+  - Verdict: moves
+  - Kind: threshold, schedule, local-state
+  - Where: `src/agent_runner/orchestrator/work.py` `TAKEOVER_SECONDS` (74), `sweep` (314); `src/agent_runner/orchestrator/moves.py` `_adoptable` (233), `adopt` (249); line numbers of `develop` fdbfe1d (#1993, 3f5d9044d, added the name; the inventory had missed it)
+  - Decides: How long the orchestrator row and the kept sealed state of an ended main session stay on the device (24 hours): `work.sweep` keeps them that long and then ends the guest's orchestrator and forgets the row, and `moves._adoptable` hands the state over to the next main session of the same task and owner only within that time (ADR-940 section 7).
+    It is a copy of the hub's `TAKEOVER_BOUND_SECONDS` (`agent_hub.agents.orchestrator`: `_parked_of`, `expire_restores`, the job `agents.restore_bound`), a policy threshold and a schedule, not a physical necessity (ADR-820 section 3).
+  - Why: the sweep's schedule and the takeover bound move to the hub, which orders the takeover and the forgetting; `_adoptable`'s copy of the bound is removed once the hub's order is authoritative.
+  - Allow-list: `tests/platform/runner_decisions/WP-13.json`, entry `agent_runner.orchestrator.work:TAKEOVER_SECONDS`, `ceiling` 4 (a decision the inventory had missed, so a new item may add it)
+  - Package: WP-13
 - ID: MQ-01
   - Risk: medium
   - Verdict: moves
@@ -4283,6 +4306,17 @@ covers that.
     The time limits bound one Docker call, one start or one proxy request, never a choice of the device.
     No runner device runs it.
   - Package: -
+- ID: MI-44
+  - Risk: low
+  - Verdict: stays
+  - Kind: bound
+  - Where: `src/agent_runner/rlimits.py` `bound`, `runner_process_need`, `runner_process_limit`, `bound_runner`, `bound_root`, `bound_ci`, `shell_limits`, `PROCESS_FACTOR`; used by `src/agent_runner/lifecycle.py` `run_daemon`, `src/agent_runner/install/root.py` `maintain`, `src/agent_runner/ci/controller.py` `main`, `src/agent_runner/workvm/firewall.py` `watch_script`
+  - Decides: the resource limits every daemon of the platform on a device sets for itself at its start with setrlimit(2), soft and hard alike (ADR-2020 L2 and L3, package ML-02).
+    The processes of the runner's account are twice its largest build-out, 1024 to 2048, on an own device up to 4096 with the owner's session; the CI controller's account gets 128.
+    The open files of each process are the runner's HOT-61 limit, 10240 for the other daemons, and no daemon writes a core file.
+    The limits are never set through launchd's plist keys, which also set the machine's `kern.max*`.
+    A physical necessity of ADR-820 section 3: only the device's kernel can refuse a process or a descriptor of a runaway on the device, so that a failure of the platform ends at its own account or process and never blocks macOS (owner decision of 2026-12-22); the values follow from the host and the code, nothing is chosen at run time.
+  - Package: -
 - ID: MQ-10
   - Risk: low
   - Verdict: stays
@@ -5438,6 +5472,8 @@ covers that.
   - Items: none - reads the facts of the label `ci` at GitHub for the hub, which decides (ADR-983); refuses nothing
 - Module: `src/agent_runner/github/label_names.py`
   - Items: none - tells whether a label list or a request names the label `ci` (facts for the hub)
+- Module: `src/agent_runner/github/labeller.py`
+  - Items: GA-55
 - Module: `src/agent_runner/github/keeper.py`
   - Items: DW-04, GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44
 - Module: `src/agent_runner/github/keeper_migrations.py`
@@ -5894,7 +5930,7 @@ covers that.
 - Module: `src/agent_runner/orchestrator/journal.py`
   - Items: MI-23
 - Module: `src/agent_runner/orchestrator/moves.py`
-  - Items: MI-22
+  - Items: MI-22, MI-45
 - Module: `src/agent_runner/orchestrator/reconcile.py`
   - Items: none - runs hub's items in order
 - Module: `src/agent_runner/orchestrator/store.py`
@@ -5902,7 +5938,7 @@ covers that.
 - Module: `src/agent_runner/orchestrator/vm_retire.py`
   - Items: MI-22
 - Module: `src/agent_runner/orchestrator/work.py`
-  - Items: MI-20, MI-24
+  - Items: MI-20, MI-24, MI-45
 - Module: `src/agent_runner/orgs/__init__.py`
   - Items: none - empty package marker
 - Module: `src/agent_runner/orgs/audit.py`
@@ -6149,6 +6185,8 @@ covers that.
   - Items: MI-33
 - Module: `src/agent_runner/reviews/store.py`
   - Items: MI-33
+- Module: `src/agent_runner/rlimits.py`
+  - Items: MI-44
 - Module: `src/agent_runner/rules/__init__.py`
   - Items: none - empty file
 - Module: `src/agent_runner/rules/session_request.py`

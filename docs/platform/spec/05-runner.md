@@ -15,6 +15,10 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 
 ## 1. Host daemon `agent-runner`
 
+**Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes** ([KONZEPT E-96](../KONZEPT.md#e-96), 2026-12-22): this section describes the runner as it runs on the macOS of a runner device today.
+The target is the launcher of ADR-2020 section 3 as the only program of the platform on macOS; every other function of this host daemon moves to the hub or into a Lima VM by the work packages of [runner-host-inventory.md](../runner-host-inventory.md).
+Nothing of this section is extended on macOS; fixes until its package are allowed.
+
 ### 1.1 Process and platform
 
 - Python 3.12, one asyncio process, dependencies: `httpx`, `websockets`, `psycopg[binary]` 3, `cryptography` ≥ 50;
@@ -61,10 +65,13 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   Need = 256 + the daemon's store connections
   (`store_size`) + 16 per VM the host's memory could ever carry (`MEMORY_OVERCOMMIT` × memory in VMs of 2 GiB with
   their host share); limit = 4 × need, at least 10 240, in steps of 1 024.
-  Both plist writers set
-  `SoftResourceLimits.NumberOfFiles` (`files.plist_limit`: this host's memory and an upper bound of the default pool,
-  64 tasks + one connection per GiB + 32; the hard limit stays unlimited), and the daemon raises its soft limit itself at start, before PostgreSQL starts
+  Neither plist writer sets a resource limit key: launchd.plist(5) documents that `NumberOfFiles` and
+  `NumberOfProcesses` of a system-wide daemon also set the machine's `kern.max*` (until ADR-2020 ML-02 both wrote
+  `SoftResourceLimits.NumberOfFiles`).
+  The daemon raises its soft limit itself at start, before PostgreSQL starts
   (`files.start`; a refused value falls back to `OPEN_MAX` 10 240).
+  Right after that it makes the reached soft limit its hard limit as well and bounds its account's processes and its
+  core files (`rlimits.bound_runner`, ADR-2020 L2 and L3).
   The cluster inherits that limit; its
   `max_files_per_process` is set to 256 (`store.cluster.ensure_files`, one restart), so 500+ backends cannot fill the
   system's file table (PostgreSQL's default is 1000 per backend).
@@ -161,8 +168,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 
 - Command: `agent-runner enroll --hub URL (--code CODE | --code-file PATH) [--platform]`
   - Purpose: §2.1; `--code-file` reads the code from a file (at most 4 KiB), so it never appears in an argv (§16)
-- Command: `agent-runner run`
-  - Purpose: foreground daemon (development, tests, launchd target)
+- Command: `agent-runner run [--account-shared]`
+  - Purpose: foreground daemon (development, tests, launchd target); `--account-shared` (written by an own device's plist) says the account is the Mac owner's, so the owner's own session counts in the daemon's process limit (`rlimits.bound_runner`)
 - Command: `agent-runner status [--json]`
   - Purpose: identity, hub connection, outbox backlog, VMs (per VM `cordoned=no|cordon|replace|cordon,replace`: closed for new sessions, §3.3), sessions, pool, capacity;
     per golden version `runner.status.golden` (guest version, state, VMs, `supported` against the runner's minimum guest stand, role `current`/`previous`/`unused`/`kept`, bytes of its instance) and the sum `runner.status.goldens` (count, bytes, unused, unused bytes, `min_guest`, `vms_unsupported`; HOT-38, §3.9)
@@ -250,7 +257,9 @@ CPU and disk.
     Otherwise (for example 12 cores with 8 GiB) the runner still starts: the pool has 4 cores (`config.POOL_CPUS_FALLBACK`), and the daemon warns at every start with `runner.config_size_replaced name=VM_CPUS to=VM_POOL_CPUS cpus=4` until the device configuration names `VM_POOL_CPUS` (ADR-1085 D6).
 - Name: `WORKVM_MAX_CPUS`
   - Default: 8
-  - Notes: the cores of the largest work VM of the device, 1-16 (a size above it, or one the device's class does not offer, is no work VM of the device); more is `limit_exceeded`.
+  - Notes: the most cores the device gives one VM it sizes, 1-16; more is `limit_exceeded` of `workvm.request` and `test.run` and `params_invalid` of `workvm_exec` and `workvm_browse`.
+    A work VM has 1 core and never reaches it (13-work-vm.md §12.0b, KONZEPT E-97), but the limit is checked first, for every declaration and every scope (`WorkVms.size_for` runs `resources.choose` before it reads the hub's cap).
+    Then, while the hub caps a scope (`work_max_cpus` and `work_cap_scopes`, 13-work-vm.md §12.0a), the cap refuses a declaration above 1 core within the limit; a scope the hub does not cap (`run` while `work_vm_one_core_all` is off, every scope while the hub names no cap) is bounded by the limit alone, the old behaviour that the cap ends.
     It replaces the former `WORKVM_MAX_SIZE`, which is translated by its name (`standard` 4, `large` 8, `xlarge` 12) with the warning `runner.config_translated`; another name is `config_invalid` `WORKVM_MAX_SIZE:vm_size_invalid`.
 - Name: `VM_DISK_GIB`
   - Default: retired
@@ -458,6 +467,8 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   `footprint` gives the comparable figure.)
 
 ### 1.4 Files and store
+
+Today's state that ADR-2020 removes: the runner's own PostgreSQL cluster on macOS goes with the runner (D-2020-3), and what a VM needs while the hub is unreachable it keeps inside itself (D-2020-4).
 
 - `$AGENT_RUNNER_HOME/device.json` and `keys/device.key` (0600, `O_EXCL`, refuse symlinks; pattern of
   `agent_cli.keys.create_key`), `pg/` (own PostgreSQL cluster managed like `agent_cli.pg`: `127.0.0.1` only, own
@@ -1479,6 +1490,8 @@ stays as it is, and a start of the workgroup restarts it (§3.3 step 4).
 
 ### 3.7 Work VM slots (ADR-059 addendum 4)
 
+Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes: the slot accounts on macOS go (hard limit L6); every VM runs as the launcher's one account, and the boundary that replaces them is open decision O-2020-2.
+
 Work VMs (13-work-vm.md) run in slots, one macOS account with its own Lima home and pinned SSH port each (13 §6.1).
 The slot assignment of `agent_runner/workvm/manager.py` is the only mechanism that hands out and frees slots; a slot
 counts only while its VM is needed, and **the free resources, not a fixed number, decide how many run**:
@@ -1524,8 +1537,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   The workgroup pool refill
   uses only room nobody holds (`Capacity.slots_free_now`).
   Run and browser VMs are not yielding.
-  A work VM never runs
-  on another device than its session (ADR-059 decision 11): a request that does not fit waits; the hub places new
+  Today a work VM never runs
+  on another device than its session (ADR-059 decision 11): an open deviation, never a rule, since the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22, ended by ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md); a request that does not fit waits; the hub places new
   sessions on the eligible device with the lowest reported load score (ADR-819 §4) - the reported capacity only says
   whether a device has room for the session at all.
 
@@ -3676,13 +3689,17 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
   pool's entry `sub-<id>` (identity of the coming version) and the sessions of this device bound to it are provisioned
   at once (`model.gateways.hand_over`; a failure only logs `runner.renewal hand_over_failed`).
-- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): the same polling device reads the quota of the owner's login like the first program's subscription, after the login's renewal in the same tick, only towards a hub with `subscriptions.api >= 8`.
+- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): only a central executor reads the quota of the owner's login, when it is the polling device of the owner, after the login's renewal in the same tick, only towards a hub with `subscriptions.api >= 8`.
+  A device that is no central executor (`central.role.acting`), and so every device that provides VMs, never reads it: it opens no login for it, fetches no record for it and never asks the endpoint.
+  Decision of 2026-12-22 (orchestrator in the owner's mandate of 2026-12-19 "decide yourself", variant B): the second program's quota is read only by a central executor, because decision A of KONZEPT E-78 allows no further extension of the open deviation of rule E-62 (condition 4); ADR-1027 §2.
+  Without a central executor nothing reads that quota and the hub keeps no quota limit of it; the program's tasks still run, and their limits come from the provider's `429` answers.
   It reads `GET config.PROGRAM_USAGE_URL` (`https://chatgpt.com/backend-api/wham/usage`, fixed in the code), the request the pinned program reads its windows with (tag `rust-v0.166.0`, `codex-rs/backend-client/src/client/rate_limit_resets.rs` lines 69-80 and 124-129).
   It sends the header set of that client (`client.rs` lines 257 and 294-313): its `User-Agent` for the pinned version `config.PROGRAM_VERSION` (`program_quota.user_agent`), `Authorization: Bearer <access token>` and `ChatGPT-Account-Id: <account>`, and no `Accept` of its own.
   The system part of that `User-Agent` is the host's as the client's `os_info` names it (`program_quota.os_part`): on Linux the distribution by `ID` and `VERSION_ID` of `/etc/os-release` (`Ubuntu 24.4.0`, `Debian 12.0.0`), `Linux Unknown` for another distribution or without the file (the fallback of `os_info` 3.14.0, the version the client pins), on macOS `Mac OS <version>`.
   The windows come from `rate_limit.primary_window` and `.secondary_window`, named by their length (5 hours `five_hour`, a week `seven_day`, `parsers.program_windows`); the rules of the schedule are the first program's (900 s, `429`, 24 h after a refusal of the login unless a new login).
   A refusal is a `401` or a `403` whose body is the endpoint's JSON error; a `403` with any other body (a challenge page of an edge in front of the endpoint) is a failed read, read again after 900 s and never reported `unavailable`.
   The items are `quota {owner_id, family: "openai", windows | unavailable, fetched_at}` without `subscription_id`, `account_ref`, `limited` and `need`; the hub keeps them with the record and decides from them under the family's own key `own:openai:<owner>` (03-api.md §6.1); while its feature `multi_agent` is off it drops them like an item it ignores.
+  The hub refuses such an item from a device that is no central executor taking the measurement with `403 forbidden` and keeps nothing of it (03-api.md §6.1).
 - Platform key: `GET <openrouter>/api/v1/key` every 900 s → `spend_snapshot` → device metrics
   (`agent_runner_device_model_spend_*`), operators only.
 - Tokens are never logged, never written to disk outside the encrypted credential record (and its sealed pending
@@ -5813,6 +5830,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
   the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
+  The preference for the parent's device, the fallback to it and a child that stays with its parent are today's state, open deviations of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
   A child placed on another device is reached through the hub (a child on another
   device, below).
   Its sandbox is new and its own on any VM (own Unix user and workspace; its instructions, results,
@@ -5829,9 +5847,10 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   it on exactly that access and model (`subagents.controller.child_desired`, `model.ordered`): it probes nothing,
   walks no kinds, and no entry of the parent stands in for the decision - the parent's recorded access only fills
   the preference field of the child's start.
-  A given `model_id` must be in the catalog of some access kind (the
-  pre-check of the operation, `model_not_allowed`), except under the rights profile `review`, whose model outside the
-  catalog the hub decides alone (ADR-1882 amendment of 2026-12-21); the runner sends it with the registration (`child_model`, only
+  The runner judges a given `model_id` by its form only (the formal check, `params_invalid`); whether the model may
+  run the hub decides alone at the registration - outside the task's pin `params_invalid`, without a pin outside the
+  catalog of every access kind `model_not_allowed` (check H4b, ADR-1882 amendments of 2026-12-21 and 2026-12-22,
+  rule E-76); the runner sends it with the registration (`child_model`, only
   to a hub with `subscriptions.api >= 6`), the hub decides the access for it as a required model, and the runner
   starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
   it (`access_refused` `model_not_served`) and never replaces the model.

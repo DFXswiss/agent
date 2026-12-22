@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from typing import cast
 
+from agent_hub.audit import chain
 from agent_hub.sessions.derive import ENDING, STOPPING
 from agent_hub.sessions.prompts import CONFLICT_FIX_REASON
 from agent_hub.sessions.taskstate import TaskRow, lock_task
@@ -69,8 +70,8 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
         effects=decision.effects,
         reason=CONFLICT_FIX_REASON,
         # the session's own audit rows are appended as it is created: the sweep tries the audit lock only there, after
-        # the placement's reads, and gives the step up when another transaction holds it (`store.AuditHeld`)
-        placed=(lambda: store.try_audit_lock(connection)) if decision.try_lock else None,
+        # the placement's reads, and gives the step up when another transaction holds it (`audit.chain.AuditHeld`)
+        placed=(lambda: chain.try_audit_lock(connection)) if decision.try_lock else None,
     )
     session = cast(tuple[object, str, object], store.newest_session(connection, order.task))
     decision.audit(store.set_row(connection, order, started_session_id=session[0]), "started")
