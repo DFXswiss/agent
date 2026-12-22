@@ -121,7 +121,7 @@ The rules those lines follow, by kind of fact:
 
 How the rules apply to the largest readers:
 
-- The keeper and the conflict watch read every open pull request of every live task every 120 seconds in GraphQL batches; every field of the batch except the merge state is in `pull_request` and `push`.
+- The conflict watch reads every open pull request of every live task every 120 seconds in GraphQL batches (at `a3896471` the branch keeper read them as well; it left the runner with ADR-1316 P9a, #1965); every field of the batch except the merge state is in `pull_request` and `push`.
 - The CI controller's poll asks every 60 seconds for open pull requests, new comments, the Review 1 comment of a head, the gate's run, `.agent/ci.json`, the migration series and the release compare; each is an event of section 2's table.
 - The hub's reader reads the whole pull request again after a comment, a review or a completed check suite, although the stored delivery holds the comment, the review and the check.
 - The hub's merge facts repeat about 40 REST reads per due pull request at least every 300 seconds; all but the files, the comparisons, the rule files and the permissions are in deliveries.
@@ -416,7 +416,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 | The merge is confirmed | a look every 60 seconds | the `closed` delivery; the anchor at 60 seconds bounds a lost one |
 | Merge facts of a pull request | rebuilt on a change, at the latest after 300 seconds | recomputed on every write of a row they depend on |
 | A conflict is told to its sessions | the watch's round of 120 seconds | the read by event after the `push`, seconds |
-| The keeper merges a moved base | a round of 120 seconds, 15 seconds after an event | "behind" derived at the `push`, seconds |
+| A moved base reaches a task branch | the session's own merge since P9a (#1965); at `a3896471` the keeper's round of 120 s | "behind" derived at the `push`, seconds |
 | The CI controller starts checks | a poll of 60 seconds | the Review 1 comment's delivery, seconds |
 | The Pull Requests page | deliveries, bounded by the reconciliation of 60 seconds | the same tables, bounded by section 5.1 and the anchor |
 | Release facts before an approval | a read every 30 seconds, valid 180 seconds | the mirror and the read by event for the test merge commit |
@@ -469,8 +469,8 @@ The rows of each item are named by the groups "Rows by kind for the saving" of t
 
 | Item | Rows | Today per hour | After per hour |
 |---|---|---|---|
-| Keeper and watch batches, both identities | background group (i) | 5 119 `graphql`, background (measured lane) | 0 for repositories in the anchor's scope; the rest is F11 |
-| Other reads of the background rounds | background group (ii) | 4 499 `core`, background (measured lane) | F1, the content of real keeper merges, and F11 |
+| Watch batches, both identities (at `a3896471` also the keeper's) | background group (i) | 5 119 `graphql`, background (measured lane, at `a3896471`, keeper and watch together) | 0 for repositories in the anchor's scope; the rest is F11 |
+| Other reads of the background rounds | background group (ii) | 4 499 `core`, background (measured lane, at `a3896471`, the keeper's reads included) | F1 and F11; the keeper's share, the content of its merges, ended with ADR-1316 P9a (#1965) |
 | The approval gate | background group (iv) | about 10 reads and the guard's reads per judged pull request when it runs | its writes only |
 | CI controller poll | background group (v) | about 1 700 `core`, read (derived, F2) | about 5 per push that names a rule file |
 | Fact reads inside writing operations | operations group (iii) | about 870 `core`, write (derived, F3) | 0 |
@@ -544,14 +544,14 @@ One total per bucket, because the hub's reader, the sessions and the CI controll
 | Account, `core` and `graphql` | 468 and 1 948 | the writes and content reads of account sessions, and F11 | the same |
 
 - The `after` figures of the derived items stand on the per-operation counts of [runner-operations.md](github-request-inventory/runner-operations.md) section 5 and the operation mix of section 0; they are replaced by measured figures in package S0.
-- The firm figure is the background lane of `graphql`: every request of it is a batch of the keeper or the watch (`agent_runner/github/pullbatch.py`), and those rounds end for the repositories in the anchor's scope.
-- A keeper or watch round for a pull request in a repository outside the anchor's scope, such as a person's fork or a repository the reader does not list, keeps its reads; their share of today's lanes is F11.
+- The firm figure is the background lane of `graphql`: every request of it is a batch of the watch (`agent_runner/github/pullbatch.py`; measured at `a3896471`, when the keeper's batches were in it too, before ADR-1316 P9a, #1965, removed the keeper), and those rounds end for the repositories in the anchor's scope.
+- A watch round for a pull request in a repository outside the anchor's scope, such as a person's fork or a repository the reader does not list, keeps its reads; their share of today's lanes is F11.
 - The saving on the hub's side depends on O-1: without the stretch the anchor costs what the reconciliation costs today, and the hub saves only the reads after deliveries.
 
 ### 6.3 The largest savings first
 
-1. The keeper's and the watch's batches: 5 119 `graphql` requests an hour end for repositories in the anchor's scope.
-2. The background rounds in REST: 4 499 `core` requests an hour fall to the content of real merges (F1) and the rounds for repositories outside the anchor's scope (F11).
+1. The watch's batches: 5 119 `graphql` requests an hour (measured at `a3896471`, keeper and watch together; the keeper's share ended with ADR-1316 P9a, #1965) end for repositories in the anchor's scope.
+2. The background rounds in REST: 4 499 `core` requests an hour (measured at `a3896471`, the keeper's merges included) fall to F1 and the rounds for repositories outside the anchor's scope (F11).
 3. The hub's reader: its reads after deliveries fall from about 3 100 points an hour to about 690, and its reconciliation from about 1 800 to about 120 if O-1 is decided so.
 4. The CI controller's poll: about 1 700 `core` requests an hour end.
 5. The fact reads inside writing operations: about 870 `core` requests an hour end, and with them the waits of comments and Ready steps for a budget.
@@ -613,7 +613,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   The label "hooked owner or not" of F11 is a counter of its own, `agent_runner_github_owner_requests_total{type,hooked}`, so the label set of `agent_runner_github_requests_total` stays as #1914's breakdown reads it.
   Amended on 2026-12-22: S0 splits by the owner's live hook, which is what a device knows (`agent_runner_github_owner_requests_total{type,hooked}`), not by the anchor's scope that F11 now names (section 11), so the two splits differ both ways: `hooked="yes"` also holds the requests for repositories of hooked owners outside the scope, which F11 counts,
   and `hooked="no"` also holds those for listed repositories whose owner has no live hook, which F11 does not count;
-  the split by the anchor's scope can be measured only on the hub, where the scope is known, and comes with S11, when the keeper, the watch and the moved-target check take their state from the hub (P3, P8 and P9); the owner's rule of 2026-12-22 keeps the scope off the device.
+  the split by the anchor's scope can be measured only on the hub, where the scope is known, and comes with S11, when the watch, the moved-target check, the outcomes and the obligations take their state from the hub (P3, P8 and P9b; the keeper is gone since P9a, #1965); the owner's rule of 2026-12-22 keeps the scope off the device.
 
 ### S1: the list of deliveries, redelivery and hook health
 
@@ -654,7 +654,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 
 - Changes: `gh_ref`, `gh_commit`, `gh_ref_commit`, `gh_installation`, `gh_installation_repo`, `gh_owner`, and the derivation of "behind" and "ahead" from the commit lists.
 - Tests: the chain with a missing link, a forced push, a deleted and recreated ref, a list at the cap, the empty array of cap 19.
-- Compared: branch heads against the anchor; "contains its base's tip" against the keeper's compare; the installation's repositories against the 300-second read.
+- Compared: branch heads against the anchor; "contains its base's tip" against a compare of GitHub (`compare/{base}...{head}`; the keeper's compare it was planned against left with ADR-1316 P9a, #1965); the installation's repositories against the 300-second read.
 - Measurement after the release: the share of pull requests for which the lists decide "contains its base's tip", and the differences per day by cause.
 - Removes, after its comparison and behind a second switch: the rows the parts assign to S5, which are the 300-second reads of the installed repositories and the hourly read of the App's events on every device; one read an hour stays with the hub.
 - Switch: `github_mirror_refs` for the tables, `github_mirror_installations` for the removal.
@@ -706,7 +706,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 
 ### S11: the device's rounds end
 
-- Changes: the keeper, the conflict watch, the moved-target check, the outcomes and the obligations take their state from the hub, as P3, P8 and P9 plan; this package removes what those leave: the batches, the device's cache events and the device feed.
+- Changes: the conflict watch, the moved-target check, the outcomes and the obligations take their state from the hub, as P3, P8 and P9b plan (the keeper is gone since P9a, #1965); this package removes what those leave: the batches, the device's cache events and the device feed.
 - Tests: the allow-lists of `tests/platform/runner_coordination/` shrink; a conflict and a moved base reach their sessions within seconds in the end-to-end suite.
 - Measurement after the release: the background lanes of section 0, expected at F1 for `core` and 0 for `graphql`.
 - Removes: the reads of every row the parts assign to S11 (B-001 to B-048 and R-032) except the content of a real merge; the reads for repositories outside the anchor's scope stay.
@@ -832,9 +832,9 @@ Decided by this plan, with the reason:
 
 Each is a read-only query; none was guessed.
 
-- **F1, the keeper's requests by endpoint.**
+- **F1, the background requests of type `keeper` by endpoint.**
   `sum by (endpoint, outcome) (increase(agent_runner_github_requests_total{type="keeper"}[1h]))` over all platform devices.
-  It splits the background lane into batches, compares and merge preparation.
+  The type `keeper` counts the conflict watch's and the moved-target check's reads (the branch keeper, which it named, left with ADR-1316 P9a, #1965); it splits the background lane into the GraphQL batches and the REST reads of pull requests, branch tips, `CONTRIBUTING.md` and file lists - no compare and no merge preparation is left in it.
 - **F2, the CI controller's requests.**
   The installation's read lane of `hub.github_budget_count` minus `sum(increase(agent_runner_github_requests_total{outcome="counted"}[1h]))` of the operation types; the controller has no counter per call until S0.
 - **F3, requests per operation type.**
@@ -862,7 +862,7 @@ Each is a read-only query; none was guessed.
 
 - **F11, the background lanes by the anchor's scope.**
   `sum by (endpoint) (increase(agent_runner_github_requests_total{type="keeper", outcome="counted"}[1h]))` split by the repository, which the metric does not carry today; S0 adds the label "in the anchor's scope or not".
-  It is the share of the keeper's and the watch's reads that stays for repositories outside the anchor's scope.
+  It is the share of the conflict watch's and the moved-target check's reads (type `keeper`; the branch keeper's until ADR-1316 P9a, #1965) that stays for repositories outside the anchor's scope.
   Amended on 2026-12-22, because the code is the fact: S0 (#2065) adds no label "in the anchor's scope or not" - a device does not hold the anchor's scope - but the counter `agent_runner_github_owner_requests_total{type,hooked}` by the owner's live hook, which is not F11:
   `hooked="yes"` also holds reads for repositories of hooked owners outside the scope, and `hooked="no"` also holds reads for listed repositories whose owner has no live hook;
   the split by the anchor's scope comes with S11 on the hub (section 8, S0).
@@ -891,7 +891,8 @@ Amended on 2026-12-22: the queries that yield each figure once S0 (#2065) is rel
 - #1914 (use per credential, breakdown by endpoint and caller): the instrument of S0; no second counter is built.
   Amended on 2026-12-22: S0 did not build on #1914's instrument, which is not merged: it built a counter per call site in the hub process (`agent_hub.github_calls`, `agent_hub_github_requests_total`) beside the runner's `agent_runner_github_requests_total`, and gave the CI controller and the central builds a meter a textfile shows;
   #1914 measures each credential's use per hour against its limit and the executors' breakdown, stored on the hub, and composes with S0 without a common line: S0 answers which call site of the hub spends, #1914 how much of which credential is spent.
-- #1968 (P3), #1965 (P9a), #1970 (P9b): they move the watch, the keeper and the moved-target check to the hub's state; S11 removes what they leave, and S5 tells them from the commit lists of `push` when a head contains its base's tip, so the compare is asked only where the lists cannot prove it.
+- #1968 (P3), #1965 (P9a), #1970 (P9b): #1968 and #1970 move the watch and the moved-target check to the hub's state, and #1965 removes the keeper (no platform commit on a task branch; the hub only detects and instructs, D-4);
+  S11 removes what they leave, and S5 tells the watch and the moved-target check from the commit lists of `push` when a head contains its base's tip, so the compare is asked only where the lists cannot prove it.
 - #1948 (a brief pull request read from the hub): the precedent S9 widens.
 - #1939 (Ready on the hub), #1950 (the hub posts review comments): writes whose own deliveries are their confirmation.
 - #2021 and #1958: more readers of the stored pull request state; they read the mirror through the same routes after S12.

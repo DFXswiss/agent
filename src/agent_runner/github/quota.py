@@ -8,7 +8,7 @@ is never asked twice, and tells the pipeline how long a step has to wait.
 **Budgets** (`Budget`, one per account and resource in `client.RateGate`): limit, remaining and reset as GitHub's last
 answer of that resource named them (`x-ratelimit-limit`, `-remaining`, `-reset`, `-resource`), and `blocked_until` while
 the resource is used up. A budget is `low` below the floor of background work (the hub's, else `RESERVE_SHARE`: 40 %
-since ADR-1051, 30 % since ADR-798, 20 % before): background work (the branch keeper) waits then, so steps a person
+since ADR-1051, 30 % since ADR-798, 20 % before): background work (the conflict watch) waits then, so steps a person
 waits for keep the rest.
 
 **Meter** (`Meter`, one per daemon): every request by the type of work that made it (`CALLER`: the operation type,
@@ -61,7 +61,7 @@ nobody waits while the budget lasts to the reset. A held request fails `rate_lim
 named the floor runs out, `Budget.recheck`, since the hub decides its floors anew every few seconds and they fall with
 the time left), counts as a hold of its lane (`Budget.waited`) and writes them into the step's note: the pipeline
 holds or waits the step and goes on by itself at that time - the scheduler admits it then or holds it again -, the
-keeper skips its round.
+conflict watch skips the link this round.
 
 **Shared view** (ADR-1051 section 2, `Shared`, `github.budgets`): every central executor counts against the same
 budget of an identity, but each daemon sees only GitHub's answers to its own requests. Each daemon reports its budgets
@@ -81,7 +81,7 @@ Any write of this daemon to the repository ends that at once (`ResponseCache.wri
 (`github.merge`, an auto-merge attempt) always ask (`UNFRESH_KINDS`). The meter counts such an answer as `fresh`.
 
 **One request for the same read** (`Flights`, ADR-798 section 4): while a `GET` is on its way, the same read of the
-same token (another session waiting for the same checks, the keeper and a session reading the same pull request)
+same token (another session waiting for the same checks, the conflict watch and a session reading the same pull request)
 waits for its answer instead of asking again; the meter counts it as `coalesced`. A failed read gives nothing to the
 callers that joined it: each asks itself.
 
@@ -123,13 +123,13 @@ DEFAULT_WAIT_S = 60.0
 (`client.DEFAULT_RETRY_AFTER_S` is this value)."""
 WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "auto_merge"})
-"""Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch and the
-moved-target check, the reads of the pull requests' outcome, and the auto-merge facts of the conflict watch's rounds
-(`auto_merge`, `github.automerge.KIND`; incident of 2026-12-15: they ran as `other` in the read lane); a device carries
-out no auto-merge attempt any more (RG-04, WP-29a). Not the CI controller's
-polls (`ci`, ADR-1051 addendum of 2026-12-15): a person waits for every check they start, and the background floor -
-the reads' whole demand of the hour above the write reserve - held them for 25 minutes on 2026-12-15 while GitHub had
-5 490 of 7 850 left; they are reads."""
+"""Types of work nobody waits for at the moment (`CALLER`): `keeper`, the name the conflict watch and the
+moved-target check kept from an older runner's branch keeper, the reads of the pull requests' outcome, and the
+auto-merge facts of the conflict watch's rounds (`auto_merge`, `github.automerge.KIND`; incident of 2026-12-15: they
+ran as `other` in the read lane); a device carries out no auto-merge attempt any more (RG-04, WP-29a). Not the CI
+controller's polls (`ci`, ADR-1051 addendum of 2026-12-15): a person waits for every check they start, and the
+background floor - the reads' whole demand of the hour above the write reserve - held them for 25 minutes on 2026-12-15
+while GitHub had 5 490 of 7 850 left; they are reads."""
 WRITE_KINDS = frozenset(
     {
         "github.ci_dispatch",

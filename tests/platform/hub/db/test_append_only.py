@@ -652,6 +652,10 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # exception to E-66 of 2026-12-22 covers only that delete (ADR-1914 gap G6), so every UPDATE is refused, also the
     # writer's `SET id = DEFAULT` (migration 20261221151506_github_capacity; 16 = update)
     expected.append(("github_budget_report", "github_budget_report_no_update", "A", 1 | 2 | 16, "refuse_change"))
+    # and the core pull request of a link's auto-merge setting: before the insert of the setting and after the insert of
+    # a task link (ADR-695 section 1 amendment of 2026-12-22, migration 20261222193551_pr_link_auto_merge_pull)
+    expected.append(("pr_link_auto_merge", "pr_link_auto_merge_pull", "O", 1 | 2 | 4, "pr_link_auto_merge_pull"))
+    expected.append(("core_pull_task", "core_pull_task_link_pull", "O", 1 | 4, "pr_link_auto_merge_pull"))
     assert sorted(rows) == sorted(expected)
 
 
