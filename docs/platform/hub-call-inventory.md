@@ -286,6 +286,11 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - The warm pool cuts the worst request of distinct devices by about a third.
     The rest is CPU time on the one slow core: the eight first requests of the process share it (about 80 to 147 ms for the first wave), and later waves of eight warm requests take 44 to 95 ms each.
     The cell is still over 100 ms on this machine; the timing job on GitHub's 4-core runner decides it.
+  - First use of a process, measured 2026-12-22 on another 1-CPU work VM: one untimed device-state call of another device before the wave moved the first finished request of the wave from 94 to 99 ms to about 72 ms (two runs each), so about 25 ms of the cold wave is work a process does once.
+    Of it, the device calls discovered three registries on first use (the device state's sections, the budget check, the outbox chains): 30 modules imported inside the first requests, about 11 ms.
+    Repair in #1894: `agent_hub.app` discovers them when it builds the app, before the hub takes traffic (`test_app.test_the_registries_of_the_device_calls_are_discovered_at_the_build`).
+    The organization's membership log is no part of it here: cached before the wave, one entry, verified in 0.3 ms.
+    On that VM warm waves of eight devices also went over 100 ms (up to 127 ms): every request needs 12 to 20 ms of its one CPU, so it cannot decide the cell either way.
 - Not measured: the volume test `tests/platform/hub/volume/test_hub_calls_at_volume.py` (5.4 million transitions, 12 million audit rows) is a heavy suite and was not run for #1894; its row of `KNOWN_OVER` stays.
 - The route row stays `violation [V1](#v1)`: by this file's rule a run of CI decides.
 

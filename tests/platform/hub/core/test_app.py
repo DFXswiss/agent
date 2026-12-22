@@ -21,12 +21,15 @@ from agent_core.signing import b64url_encode, format_time, request_text, sha256_
 from agent_hub.app import collect_routes, create_app
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool
+from agent_hub.device import state as device_state
 from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.http.context import CurrentPrincipal
 from agent_hub.http.routing import HubRouter
 from agent_hub.jobs import Job
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import policy as merging_policy
+from agent_hub.operations import limits as operation_limits
+from agent_hub.outbox import chains as outbox_chains
 from agent_hub.registry import RegistryError
 from tests.platform.hub.conftest import FixedClock, HubHarness, SigningKey, start_hub
 
@@ -94,6 +97,25 @@ def test_static_routes_come_last(hub_config: HubConfig) -> None:
     assert paths[-1] == "/{rest:path}"
     assert paths.index("/v1/health") < paths.index("/assets/{name:path}")
     assert app.openapi_url is None
+
+
+def test_the_registries_of_the_device_calls_are_discovered_at_the_build(
+    hub_config: HubConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sections of the device state, the budget check and the outbox chains are discovered by `create_app`, so the
+    first device calls of a process discover (import) nothing (V1, ADR-1191): after the build, a discovery fails."""
+    for module, key in ((device_state, "sections"), (operation_limits, "check"), (outbox_chains, "chains")):
+        monkeypatch.delitem(module._state, key, raising=False)
+    create_app(hub_config, run_jobs=False)
+
+    def no_discovery(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("a device call discovered a registry")
+
+    for module in (device_state, operation_limits, outbox_chains):
+        monkeypatch.setattr(module, "discover", no_discovery)
+    assert device_state.sections()
+    assert callable(operation_limits._state["check"])
+    assert outbox_chains.chains()
 
 
 def test_lifespan_opens_and_closes_its_own_pool(hub_config: HubConfig, clock: FixedClock) -> None:
