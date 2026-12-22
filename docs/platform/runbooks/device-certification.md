@@ -109,6 +109,7 @@ every device is offline.
 Sessions that run there go on, take prompts and resume on their own VM; a closed parent device counts as offline and
 so has no room for a new subagent: it goes to another device with room, and with none it still starts on its parent's
 device (ADR-631 §7, always since ADR-1284); work VMs, test runs and browsers of running sessions stay.
+The fallback to the parent's device and the work VMs that stay on the session's device are today's state, open deviations of E-78 (sharpened 2026-12-22) that ML-17 to ML-19 of ADR-2020 end, never a rule.
 The switch
 is no drain and stops nothing.
 

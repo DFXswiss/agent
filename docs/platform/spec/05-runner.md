@@ -5771,6 +5771,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
   the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
+  The preference for the parent's device, the fallback to it and a child that stays with its parent are today's state, open deviations of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
   A child placed on another device is reached through the hub (a child on another
   device, below).
   Its sandbox is new and its own on any VM (own Unix user and workspace; its instructions, results,

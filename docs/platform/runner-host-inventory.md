@@ -278,6 +278,8 @@ Texts and code comments that still state the binding as a rule; each is correcte
 - The docstring of `agent_hub.capacity.starts` ("a session that cannot leave its device (a CI check, a subagent ...)", lines 19 to 32) and its comment in `_admit` (line 154): ML-18 rewrites them with the code.
 - `agent_hub/capacity/stuck.py` (line 58, "a work VM stays on its session's device, so the session moves"): ML-18.
 - `agent_runner/workvm/testrun.py` (line 61, "A run executes on the device of its session"): ML-19.
+- The texts the revert #2036 restored, a subagent's preference for or fallback to its parent's device: [key-model.md](key-model.md) (subagent, line 104), [03-api.md](spec/03-api.md) (lines 1374 and 1656), [05-runner.md](spec/05-runner.md) section 13 (subagents) and [device-certification.md](runbooks/device-certification.md) ("What does not change"): marked in this pull request as today's state, ended by ML-17.
+- The comments of `agent_hub/operations/placement.py` (module docstring line 8, `_bound`, `device_for` lines 182 to 190, "the child stays with its parent"): ML-17.
 - Code comments change in the pull request that changes their code; this pull request changes documents only.
 
 Acceptance of every placement package:
