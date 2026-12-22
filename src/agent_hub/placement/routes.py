@@ -111,7 +111,9 @@ def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | Non
         attention.announce(connection, task.id, now, effects)
         wg = task.wg_id
     effects.flush()
-    reschedule.reschedule(context, [wg])
+    # main sessions only: the waiting children of the workgroup are the job's and the signal thread's, never this
+    # request's (ADR-1191 section 6; a device chosen for the task binds no child, rule E-78 point 6)
+    reschedule.reschedule(context, [wg], children=False)
     with context.pool.connection() as connection:
         return {"task": rows.task_json(connection, task_id)}
 

@@ -2,10 +2,12 @@
 
 Status: Proposed (2026-12-16); supersedes [ADR-840](840-coordinator-mode-first-slice.md); amends [ADR-098](098-working-modes.md) §5 (the row `coordinator`).
 Amended by [ADR-1469](1469-coordinator-the-hub-prepares-the-base-merge.md) (2026-12-17): with the switch `coordinator_base_merge` the job `conflict` names the files both sides changed and the steps that avoid the known refusals.
+Amended on 2026-12-21 by the owner's decision on D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (section 6): the hub makes the process writes itself - the review comments, the label `ci` and the closing comment here, Ready with #1939.
 Amended 2026-12-21 (addendum "fewer GitHub reads and no turn that only holds a job back"): a brief `github.get_pull_request` of a core pull request comes from the hub's state, and the hub sends the turn rules of this mode, so neither the turn-end guard of ADR-497 nor a quiet wake starts a turn that only waits for the next job.
 Amended by the addendum of 2026-12-21 ("No silent stall"): an unconfirmed job no longer holds the machine, and the hub starts a main session for a job no session can take.
 Amended by the addendum of 2026-12-21 ("Every silent wait names its reason"): a step that waits without a job records and audits why.
 Amended 2026-12-21 (section "Addendum 2026-12-21: the model of Review 2 and every verdict"): the job `review_2` names its model, only a Review 2 of that model counts, and `github.list_reviews` lists the task's verdicts of every device.
+Amended by the addendum of 2026-12-21 ("Every open pull request"): the driver keeps every open pull request of the task, not only the newest.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -65,6 +67,7 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 - A task whose decision fails is logged with its ID and left; the pass goes on with the other tasks.
 - The device decides nothing (E-76) and coordinates nothing (E-88): it fetches the job like every other notice and hands the hub's text unchanged to the session (section 5).
 - The task's pull request is the highest number among the pull requests it opened (link role `created`) or names in its title, among those the hub's reader keeps.
+  Amended by the addendum of 2026-12-21 ("Every open pull request"): every other open pull request of the task is driven as well, each with its own state.
 
 ### 3. The state machine
 
@@ -139,11 +142,40 @@ The runner hands the kind as a mode's prompt (cause `mode`); a runner of version
 
 The session does not decide the next step; it ends its turn after each job.
 
-### 6. The writes the hub cannot make yet, and the other gaps
+### 6. The writes the hub makes itself, and the other gaps
 
-- **GitHub writes (decision D-1 of ADR-1316: decided by the owner on 2026-12-18 only for merges, ADR-1660; open for the label, the comment and Ready).**
-  The hub holds no write credential for these writes (its merge executor writes only merges, ADR-1660), so every GitHub write of the process - the review comments, the label `ci`, `merge_base`, the closing comment, Ready - is an operation of the task's session (or of its review subagent) carried out on the hub's job.
-  With D-1 the hub makes the label, the closing comment and Ready itself, and the session keeps only the jobs that need the model.
+- **GitHub writes (decision D-1 of ADR-1316: decided by the owner on 2026-12-18 for merges, ADR-1660, and extended on 2026-12-21 to the process writes).**
+  Until 2026-12-21 the hub held no write credential for these writes, so every GitHub write of the process was an operation of the task's session (or of its review subagent) carried out on the hub's job; in the second live test of the mode (2026-12-21, on #1880) the review subagents' profile was refused `github.comment` every time and the main session posted every review comment by hand.
+  Owner decision of 2026-12-21, in the owner's words: "D-1 of ADR-1316 is extended from merges to these process writes: review comments, label `ci`, closing comment, Ready."
+  (David May, 21.12.2026).
+  - **Credential.**
+    The hub makes them with DFX Agent's App on the merge executor's credential path (ADR-1660 section 7): the hub's shared credential provider of that App, here its role `coordinator` and operation `pull.comment` (`pull_requests` write, `metadata` read, a comment or an added label) for exactly the pull request's repository.
+    The merge executor itself sends only the merge ([E-93](../KONZEPT.md#e-93) point 7); these writes are the work of the hub's coordination executor, the job `coordinator.writes` (`agent_hub.coordinator.writes`).
+    Like the merge writer it writes only for the task's organization and only in its scope ([ADR-1778](1778-github-access-is-the-organizations-decision.md)), the scope the merge executor reads and refreshes, so it reads nothing at GitHub itself ([E-93](../KONZEPT.md#e-93)).
+    Outside that scope a write is refused `not_found`; while it is not known, the hub makes none of these writes and the jobs stay as section 5 describes them.
+  - **What it writes.**
+    Only what a job of the state machine produced (`machine.State.writes`), only on the pull request of a task with the mode, each write at most once; never code, never a push, never a deletion.
+    While the executor can write for the task's organization (`writes.writes_for`: the provider is ready and acts for it), the `review_2` job no longer names the label step and the hub sets `ci` on the draft itself; the `closing` job no longer carries the comment and the hub posts the closing comment itself, from the same template.
+    Without it the jobs stay as section 5 describes them.
+    A label or closing comment the hub could not write - the executor became unavailable (`refused:hub_writer_unavailable`), GitHub refused, or the answer did not come - is never left open: the machine gives it back to the session once, as the job `write_back` with the same step the session would have had.
+    A closing comment whose answer did not come (`unclear`) may be on GitHub already and is never given back, so it is never posted twice; an added label is the same however often it is added.
+    In a fixing, conflict, re-run or ask step the give-back waits until the step ends, because that step's job is never replaced; a fix's new head drops the write and records its own.
+    The hub audits the job `write_back` like every new job (`task.mode_driver {job, head}`; the audit's `job` takes `write_back`, `contracts/changes/ADR-1417.md`).
+    A claimed write whose outcome was never recorded (the hub stopped after the call) is ended `unclear:no_outcome` after ten minutes and handled like every unclear write.
+    A scoped Review 1 ([ADR-1476](1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) names its scope in its record, so the session posts it as before.
+  - **Ready** comes with the open pull request #1939 (WP-29b): there the hub decides and writes the session's `github.update_pull_request` with `draft: false` and auto-merge's Ready of a finished draft.
+    Until it is merged, the closing job keeps the session's Ready step of section 5.
+  - **Review comments.**
+    The reviewer's text and verdict are sealed for the hub (`agent_hub.operations.reviews`) and the hub keeps no text ([E-67](../KONZEPT.md#e-67));
+    so the review comment the hub posts is the A38 record of a run without any defect, built from facts.
+    These are the run, the head, the passes, the model the hub recorded for the reviewer's session with its label in the hub's model catalog and the provider of its family ([E-80](../KONZEPT.md#e-80)), the run's fixed prompt and the auto-merge class the reviewer confirmed, with nothing set aside (`texts.review_record`);
+    the hub's copy of the guard's parser must read it as a clean review of exactly that run and head before it is posted.
+    The hub records it when the hub-started review run (the parallel task T2) reports such a pass (`writes.record_review`), only for the task's current review job of exactly that head, for a subagent of the task with that model, and only on a pull request DFX Agent's App opened - the A38 guard counts only the author's review comments.
+    A Review 2 is recorded only when it ran with the model the central policy names for the base ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)); the guard counts no other.
+    A run with findings goes back to the session as before; a run that sets something aside, or a pull request of another author, keeps the session's posting of section 5.
+    A recorded review comment the hub could not post goes back to the session once as the job `write_back`, with the record rebuilt from the write's facts, so the run never waits for it; one whose answer did not come (`unclear`) is never given back, as for the closing comment.
+  - **Merge base.**
+    `merge_base` and the resolution of a conflict stay with the session, because they write code.
 - **Review runs.**
   The hub cannot create a subagent session outside the operation pipeline today, so the session starts each review run on the hub's job; that costs one short turn per run.
 - **Pull requests the hub does not keep.**
@@ -273,11 +305,31 @@ The same wait came back on DFXswiss/agent#1899 at head `cf2c631` from 16:44Z (`p
 - `observe` names no reason: its wait for a carried-over review or a scope is bounded by `CARRY_WAIT` (ADR-1468, ADR-1476) and ends in a job.
 - No new rule, refusal or gate: the steps and the waits of section 4 are unchanged; the reasons only make the waits visible.
 
+## Addendum 2026-12-21: every open pull request
+
+In this task's own run (task `01a29823`), once DFXswiss/agent#1944 was opened at 17:22Z the driver followed only it (section 2: the task's pull request is the highest number).
+DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and its closing comment was written by hand (comment 7921718825).
+
+- The driver keeps every pull request of the task: the newest one's state stays the driver state's own, every other one's is kept under `others` by `owner/name#number`, and the same machine decides each open one in the same pass (`store.others`).
+- When a newer pull request becomes the task's, the state of the one before moves to `others` (a closed one too), so it goes on from where it stood and never gets a job a second time (for example a second closing job or a review a carried one already gave); the newer one starts from its own state, its rounds its own.
+- An older open pull request the driver sees for the first time - at the rollout of this addendum, or when a link to it comes later - is kept from the first decision that judges its head, once its session's turn has ended (while it runs, nothing is kept and nothing audited).
+  When that decision finds both reviews of the head clean and its checks green, the pull request gets no closing job for that head: its closing step may have run before, by the hub or by hand (DFXswiss/agent#1899, comment 7921718825).
+  Any other first decision is kept as decided: with a review or a check still missing the closing step cannot have run, so its closing job comes as always, as it does for a new head.
+- Only the task's newest pull request gets new carry-over judgements (ADR-1468) and scopes (ADR-1476): their judges read and write the driver state's own head, so another open pull request never waits `CARRY_WAIT` for a judgement and a new head of it gets full reviews; every writer of the newest one's state keeps `others`.
+  A review carried over or a scope written while a pull request was the newest still counts for its head once it is kept under `others`, in the machine and in `carry.covered` (the merge obligation of a merged one).
+- The wait reason of each pull request is its own: auto-merge's read reason of exactly that pull request.
+- Each pull request's jobs reach the session as today, each its own prompt, the oldest job first (`notices.coordinator.listed`); the device's report of a delivery finds the job wherever it is kept (`store.delivered`).
+- The audit rows of a pull request besides the task's newest name its `number`; the newest one's rows stay as they are.
+- A wake (addendum "No silent stall") starts at most one session in a pass: once a job of the pass started one, the later jobs of the pass wake nothing (a started session is no ended one).
+- A merged or closed pull request besides the newest is decided once more - the step `closed`, audited with its `number` - and its state stays kept, not read again until it is reopened; one that is no longer the task's (its link or its repository gone) drops without a decision.
+- A decision keeps the global audit lock behind every read (ADR-1191 section 3): every pull request of the task is read and decided first, then the pass's one wake (a start audits its session), then the state's write and the audit rows of every pull request.
+- No new rule, refusal or gate: each pull request goes through the steps of section 3 as before, except that only the newest gets new carry-over judgements and scopes (above).
+
 ## Later
 
 One line each, for separate tasks after the comparison with established systems:
 
-- The hub writes the label `ci`, the closing comment and Ready itself once D-1 is decided.
+- Done on 2026-12-21 (section 6): the hub writes the label `ci`, the closing comment and the review comments itself; Ready follows with #1939.
 - The hub keeps whether a repository's guard owns Ready (`lifecycle.auto_ready`) as a fact, so the closing job names the Ready step only where it applies.
 - The hub starts the review subagents itself instead of the session.
 - Review 1 and Review 2 in parallel where the rules allow it.
@@ -297,4 +349,6 @@ One line each, for separate tasks after the comparison with established systems:
 
 - **The driver of ADR-840 on the device**: refused by E-76 and E-88.
 - **A new table for the machine's state**: `hub.task_mode.driver_state` exists for exactly this, with its history; a table of its own would add a migration and nothing else.
-- **The hub writes on GitHub with the read-only App of ADR-1137**: it cannot write; the hub's only GitHub write is the merge of ADR-1660's executor with DFX Agent's one App (D-1 for merges, settled on 2026-12-19), never used for these writes.
+- **The hub writes on GitHub with the read-only App of ADR-1137**: it cannot write; the hub writes with DFX Agent's one App through its shared credential provider (D-1 for merges, settled on 2026-12-19, extended to the process writes on 2026-12-21, section 6).
+- **The merge executor's writer makes the process writes too** (2026-12-21): refused, because the merge executor sends only the approved merge of the checked head ([E-93](../KONZEPT.md#e-93) point 7); the coordination executor writes them on the same credential path.
+- **The hub posts the reviewer's own text** (2026-12-21): refused, because the text reaches the hub only in the sealed parameters of the reviewer's operations and the hub keeps no text (E-67); the hub posts the record of a clean run from its facts instead (section 6).

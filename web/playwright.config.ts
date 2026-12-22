@@ -41,6 +41,8 @@ const MOBILE_SPECS = [
   'task-page.spec.ts',
   // the query field and the saved filters of the task overview (ADR-906 sections 6 and 10, WM-11) on a phone too
   'query.spec.ts',
+  // the navigation of work management (ADR-906 section 10, WM-18): the page bar of a topic and the header's dialogs
+  'work-navigation.spec.ts',
   // watchers, time, mentions and preferences on the task page (ADR-906 section 9, WM-17) on a phone too
   'task-watchers-time.spec.ts',
 ].map((name) => `**/e2e/${name}`);

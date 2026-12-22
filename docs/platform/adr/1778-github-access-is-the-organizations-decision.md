@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-19, owner decisions); the hub resolves every GitHub path through the organization's own installation and scope from this pull request on.
 Amended on 2026-12-19 by the owner's clarification carried out in #1783: the merge path admits a repository by the organization's kept and coordinated scope, not by a hardcoded list (section 6).
+Amended on 2026-12-21 (owner decision on D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md), [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6): the coordinator's comment and label `ci` are written only for the task's organization and only in its scope (`Coordination.permits`, section 2).
+That scope is the one the merge executor reads; the coordinator reads nothing at GitHub itself.
 
 - [KONZEPT](../KONZEPT.md): [E-29](../KONZEPT.md#e-29), [E-64](../KONZEPT.md#e-64), [E-83](../KONZEPT.md#e-83), [E-87](../KONZEPT.md#e-87), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -59,6 +61,7 @@ This replaces the first version of this ADR in the same pull request, which keye
 | Central builds `centralbuilds.jobs` | the rule's task's `org_id` |
 | Glance stages `glance.check` | the pull's `org_id` |
 | Merge writer `merging.github_writer` | the request's `org` |
+| Coordinator writes `coordinator.writes` | the task's `org_id`, in its scope |
 | Device build orders | only heads read in scope |
 | Orchestration live writer `prflow.live` | not wired here; see section 6 |
 
@@ -109,6 +112,7 @@ This replaces the first version of this ADR in the same pull request, which keye
 - The writer reads the acting installation's repositories in the executor's job, outside every request and transaction, at most every 300 seconds (30 after a failed read), and the organization's list once per pass (section 1).
 - PRD's record of its read-only reader App says `writer=no`, so PRD's executor writes only through the shared provider, as before.
 - The auto-merge hand-over (`app._merging_started`) follows the same decision: it hands auto-merge orders to the executor exactly when `source_of` names a token source (and the switches and the workgroups' kept constraints hold, ADR-1316 D-7); otherwise they stay with the device.
+  Status note of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device merges any more, so otherwise the links wait `executor_unavailable` instead.
   Per #1751 it hands over only the organizations that same source can give a writer's token for now (`merging.jobs.writable_of`): the shared provider's own `organizations`, or the organization of the installation with `writer=yes`.
 - While the containment of ADR-1759 section 0 holds, a DEV or STG hub leaves the reader's settings unread, so the installation on the double is not loaded there yet; lifting or narrowing the containment is a reviewed change of its own once the isolation is verified (ADR-1759 section 0), and then the provisioning record of section 3 decides.
 - Every feature and job runs the same code there; without an installation it reads and writes nothing for any organization and keeps running.

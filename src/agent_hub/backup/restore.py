@@ -27,7 +27,8 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
 5. `signature`: the trailer is signed by the configured hub key (`hub_key_id` equal to `AGENT_HUB_HUB_KEY_ID`);
 6. `not_empty`: every hub table except `schema_version` and the tables a migration seeds (`TableRule.seeded`: the
    rollup cursor, the market prices of ADR-477 and the start of the time matching of prompts and steps,
-   `prompt_steps_by_time`) is empty; the seeded rows are replaced by the exported ones;
+   `prompt_steps_by_time`; and `tables.EXCLUDED_SEEDED`, seeded tables no export carries: the relay's position of
+   ADR-1937) is empty; the seeded rows are replaced by the exported ones, those of `EXCLUDED_SEEDED` stay as seeded;
 7. `conflict`: no org appears twice (`file:duplicate_org`); no audited change and no unaudited deletion of a row
    several files hold lies between the exports (decision DR-01 5) - all files name the same platform-log and audit
    heads, and every file holds each row its export selects (its rule with the file's selection) that an older file or
@@ -105,6 +106,7 @@ from agent_hub.backup.export import (
 )
 from agent_hub.backup.tables import (
     EXCLUDED,
+    EXCLUDED_SEEDED,
     FORMAT,
     HUB_WIDE,
     OWN_ORG_ROWS,
@@ -1061,7 +1063,7 @@ def _check_schema(connection: Connection, files: Sequence[ExportFile]) -> None:
 
 
 def _check_empty(connection: Connection) -> None:
-    seeded = {rule.table for rule in RULES if rule.seeded}
+    seeded = {rule.table for rule in RULES if rule.seeded} | EXCLUDED_SEEDED
     for name in sorted((set(RULE_BY_TABLE) | set(EXCLUDED)) - seeded - {"schema_version"}):
         record = connection.execute(f"SELECT EXISTS (SELECT 1 FROM hub.{name})").fetchone()
         if cast(tuple[bool], record)[0]:

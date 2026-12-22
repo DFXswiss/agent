@@ -49,6 +49,12 @@ CAUSE_WAITING = (
     "The device had no {what} for this subagent ({code}); the platform tries it again on another device and starts it"
     " as soon as one has room."
 )
+CAUSE_WAITING_DEVICE = (
+    "No eligible device can take this subagent now ({code}); the platform starts it on another device as soon as one"
+    " has room."
+)
+"""A child that waits since its registration for another reason than capacity (rule E-92, contracts/changes/E-92-V5.md):
+the hub's typed reason, never a device without room it did not have."""
 CAUSE_UNDECIDED = (
     "The device had no {what} for this subagent ({code}); the hub has not decided yet whether another device takes it."
 )
@@ -134,6 +140,8 @@ def cause_of(code: str, detail: str | None, *, waiting: bool, single: bool = Fal
     what = WHAT.get(detail or "", "room")
     if undecided:
         return CAUSE_UNDECIDED.format(what=what, code=code if not detail else f"{code}, {detail}")
+    if waiting and code != REASON:
+        return CAUSE_WAITING_DEVICE.format(code=code)
     if waiting:
         return CAUSE_WAITING.format(what=what, code=code if not detail else f"{code}, {detail}")
     suffix = f", {detail}" if detail else ""

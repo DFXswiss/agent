@@ -46,6 +46,8 @@ export const LIST_IDS = [
   // the full lists of the watchers and of the work logs of a task (work management, WM-17; ADR-796 C4)
   'task.watchers',
   'task.worklogs',
+  // every topic of an organization by name (work management, WM-18; ADR-796 C4)
+  'topics',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
   'task.queue',
