@@ -79,7 +79,8 @@ causes, each verified in the code of `develop` at 82a11ea and in production:
 ### 1. The hub decides who watches what (`agent_hub.contexts.watch`)
 
 `GET /v1/device/pr-watch` gives a device every link (`hub.pr_link`, any origin) with a sealed body and no final outcome
-of an open task in a workgroup it serves, whose task's **newest main session** is on that device - in any state.
+of an open task - and of a closed task until its pull request ended (§4) - in a workgroup it serves, whose task's
+**newest main session** is on that device - in any state.
 That
 device holds the session's records, the person of its last turn and the workgroup key: it can open the link and read the
 pull request with the identity the task's operations use (ADR-078).
@@ -240,10 +241,14 @@ person stopped the session, no device free) waits for the next main session of t
 
 ### 4. Closed tasks
 
-A closed task is never reopened by the watch: its links are not assigned, a report of one is `found: false` - except
-a link whose auto-merge outcome is pending (§1, ADR-695), which stays assigned and found only for that outcome: its
-report renews only the link's place in the assignment order (`polled_at`) and stores no merge state, keeps no notice,
-starts no session and audits no `pr.conflict`, so a reopened task's next report detects such a conflict as new.
+A closed task is never reopened by the watch.
+Its links stay assigned and found while they have no outcome and no stored state `merged` or `closed` (amendment of
+2026-12-22) and while their auto-merge outcome is pending (§1, ADR-695); a link with an outcome is not assigned, and a
+report of it is `found: false`.
+A report of such a link decides auto-merge and stores only `merged` or `closed` (so the link leaves the open list and
+its figures); any other state renews only the link's place in the assignment order (`polled_at`, a link without a row
+gets one `checking`) and stores no conflict, keeps no notice, starts no session and audits no `pr.conflict`, so a
+reopened task's next report detects such a conflict as new.
 Its
 conflict stays visible as the last stored `watch` of the link and in `pr list`/`pr show`, which read a stored state
 the hub no longer calls current (older than 15 minutes) fresh through a device.

@@ -205,12 +205,25 @@ def test_a_closed_tasks_open_link_is_watched_until_its_pull_request_ended(checkp
 def test_a_report_of_a_closed_tasks_link_that_was_not_read_keeps_it_open(checkpoints: Checkpoints) -> None:
     """A pull request whose state the device cannot read (`checking`: its records of the task are gone, the owner left,
     GitHub refused) is never dropped as finished: the link stays in the open list and in its figures."""
+    desk = checkpoints.outbox.desk
     task, _session = scene(checkpoints)
+    # a second link of the task, reported while the task was open: it has a watch row
+    person = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 99)
+    body = sealed(task, f"user:{checkpoints.scene.writer.id}", tag=person)
+    assert person_link(checkpoints, task, tag=person, sealed=body)[0] == 201
+    assert report(checkpoints, item("clean", tag=person))[0] == 200
     close(checkpoints, task)
+    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [TAG, person]  # never reported: first
     assert report(checkpoints, item("checking", reason="unopened")) == (200, {"items": [answer()]})
-    assert [entry["tag"] for entry in open_list(checkpoints)["items"]] == [TAG]
-    assert open_list(checkpoints)["counts"]["open"] == 1
-    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [TAG]
+    # the link without a row gets one (`checking`), so it moves behind the other instead of holding the head of every
+    # assignment (review 1 of #2047)
+    assert desk.rows("SELECT state, reason FROM hub.pr_link_watch WHERE tag = %s", TAG) == [("checking", "unopened")]
+    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [person, TAG]
+    assert report(checkpoints, item("clean", tag=person))[0] == 200  # a closed task's `clean` keeps the stored state
+    assert desk.rows("SELECT state FROM hub.pr_link_watch WHERE tag = %s", person) == [("clean",)]
+    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [TAG, person]
+    found = open_list(checkpoints)
+    assert (sorted(entry["tag"] for entry in found["items"]), found["counts"]["open"]) == (sorted([TAG, person]), 2)
 
 
 def test_the_state_is_kept_and_shown_with_the_link(checkpoints: Checkpoints) -> None:

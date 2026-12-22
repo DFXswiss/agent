@@ -70,8 +70,9 @@ Status: Accepted (2026-12-07)
   a pull request the task opened whose end the hub has not taken yet (`pulls`, amendment of 2026-12-22: a person may
   close a task before its pull request is merged, and only this device, with the task's records, can still read it -
   without the gate the link stayed open on the hub's "Pull requests" page for ever).
-  The gate `pulls` waits quietly, never as a failure `held_pulls`, and for at most `PULLS_HOLD_S` (7 days) after the
-  device saw the task closed; then the wipe goes on and the hub keeps the link open, never dropped as finished.
+  The gate `pulls` ends only by the hub's answer for the ended pull request (`runner.pr_outcome.task_state`); like
+  every gate it fails loudly as `held_pulls` after the hold below and is retried, and a person closes or unlinks a
+  pull request no device can read any more - the device sets no limit of its own (ADR-820).
   Each of them is ended by its existing path; the wipe only
   waits.
   The preconditions are checked again inside the deleting transaction, so a session that started meanwhile

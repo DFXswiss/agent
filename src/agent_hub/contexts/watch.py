@@ -54,15 +54,16 @@ itself. It decides centrally **who** watches what and keeps the result:
   (`link_frame`; the job `contexts.pr_watch_untold` sends it for each link it audits), only to the readers of the
   link's workgroup, so an open
   "Pull requests" view updates the row as the device's read arrives; a `checking` of a stored state, a report that
-  only confirms a current state and `untold`, and the report of a closed task's link (it changes no stored state)
-  send nothing.
+  only confirms a current state and `untold`, and the report of a closed task's link that did not end (it stores no
+  state, "Closed tasks") send nothing; a closed task's link reported `merged` or `closed` sends its frame.
 - **Closed tasks** are never reopened by the watch. Their links stay assigned while the hub keeps them open - no
   outcome and no kept state `merged` or `closed` (`contexts.store.OPEN_FILTER`; amendment of 2026-12-22: a task closed
   before its pull request ended left the link open for ever, on the "Pull requests" page and in every figure) - and
   while their auto-merge outcome is pending (below), which keeps the link assigned until the device reported that
   outcome. A report of such a link decides auto-merge and stores only a pull request that ended (`merged` or `closed`,
   `_stores`, with its live frame), so the link leaves the open list; any other state only renews the link's
-  `polled_at` (so it moves to the end of the assignment like every reported link): it stores no conflict, keeps no
+  `polled_at` and reason, or makes its first row `checking` (`_touched`), so it moves to the end of the assignment
+  like every reported link: it stores no conflict, keeps no
   notice, starts no session and audits no `pr.conflict`, so a conflict first reported then counts as new once the task
   is reopened (`detected`). A link of a closed task that ended is assigned no more (a reopened pull request of a
   closed task is seen again once a person reopens the task).
@@ -497,6 +498,16 @@ _POLLED_MANY = (
     " WHERE w.wg_id = k.wg AND w.epoch = k.epoch AND w.tag = k.tag"
 )
 """`_polled` of several links in one statement."""
+_TOUCHED_MANY = (
+    "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, reason)"
+    " SELECT k.wg, k.epoch, k.tag, 'checking', %s::timestamptz, %s::timestamptz, k.reason"
+    " FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[]) k(wg, epoch, tag, reason)"
+    ' ORDER BY k.wg, k.epoch, k.tag COLLATE "C" ON CONFLICT (wg_id, epoch, tag)'
+    " DO UPDATE SET polled_at = EXCLUDED.polled_at, reason = EXCLUDED.reason"
+)
+"""The report of a closed task's link that did not end (`_touched`): `_polled` of a link with a watch row; a link
+without one gets a row `checking` at this report's time, like the first `checking` of an open task's link (`_written`),
+so it moves to the end of the assignment (`polled_at`) and never holds its head (review 1 of #2047)."""
 _UPSERT_MANY = (
     "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
     " conflict_at, reason) SELECT * FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[], %s::text[],"
@@ -668,6 +679,22 @@ def _polled(connection: Connection, item: Item, now: datetime) -> None:
     )
 
 
+def _touched(connection: Connection, items: list[Item], now: datetime) -> None:
+    """The reports of closed tasks' links that store no state (`_stores`), in one statement (`_TOUCHED_MANY`)."""
+    if items:
+        connection.execute(
+            _TOUCHED_MANY,
+            (
+                now,
+                now,
+                [item.wg_id for item in items],
+                [item.epoch for item in items],
+                [item.tag for item in items],
+                [item.reason for item in items],
+            ),
+        )
+
+
 def _drop_notice(connection: Connection, item: Item) -> None:
     connection.execute(
         "DELETE FROM hub.pr_link_notice WHERE wg_id = %s AND epoch = %s AND tag = %s",
@@ -817,7 +844,8 @@ def _start(
 @dataclass(frozen=True)
 class Watched:
     """The task of a link the device watches, its newest main session and that session's state; `task_open` False
-    for a closed task's link watched only for its pending auto-merge outcome (module docstring, "Closed tasks")."""
+    for a closed task's link, watched until it ended or for its pending auto-merge outcome (module docstring, "Closed
+    tasks")."""
 
     org_id: UUID
     task_id: UUID
@@ -828,7 +856,8 @@ class Watched:
 
 def _watched(connection: Connection, view: DeviceView, device: UUID, item: Item) -> Watched | None:
     """The scope of a link the device watches (module docstring, "Report"), else None: outside its workgroups, unknown,
-    of a closed task without a pending auto-merge outcome, of a task whose newest main session is on another device,
+    of a closed task whose link has an outcome and no pending auto-merge outcome, of a task whose newest main session
+    is on another device,
     or told to a session that is not that one."""
     if not view.reads_wg(item.wg_id):
         return None
@@ -933,8 +962,9 @@ def _one(
     none); a session is started only for a task whose prompt lock the report took first (`locked`) - a session that
     ended after the report took its locks waits for the next report. An item with `auto_merge` is decided by
     `agent_hub.automerge.store.decide` (ADR-695 section 10 points 4 and 6) after its merge state was kept; the item of
-    a closed task (found only while its auto-merge outcome is pending) is only decided and renews `polled_at`: no merge
-    state, no notice, no session, no audit (module docstring, "Closed tasks")."""
+    a closed task (found while its link has no outcome or its auto-merge outcome is pending) is decided, stores only
+    `merged` or `closed` (`_stores`) and otherwise only renews `polled_at` (`_touched`): no conflict, no notice, no
+    session, no audit (module docstring, "Closed tasks")."""
     scope = _watched(connection, view, device, item)
     if scope is None:
         return _not_found(item), [], [], None
@@ -949,7 +979,7 @@ def _one(
         told_key = _watch(connection, item, scope.task_id, now)
         stored = Stored(previous, told_key, _text(connection, item, now))
     else:  # only the assignment order: the link moves to the end like every reported one, its stored state stays
-        _polled(connection, item, now)
+        _touched(connection, [item], now)
     return _rest(
         connection,
         device,
@@ -1020,7 +1050,8 @@ def _rest(
 
 @dataclass(frozen=True)
 class Framed:
-    """An item of an open task whose live frame `report` decides after its last item (`_frames`): its organization,
+    """An item of an open task, or a closed task's item that ended, whose live frame `report` decides after its last
+    item (`_frames`): its organization,
     and whether the item changed its kept state or its text (`_shown_anew`, `_text`), which sends the frame whatever
     its `untold`."""
 
@@ -1045,9 +1076,10 @@ def _batch(
 ) -> dict[tuple[str, int, str], Batched]:
     """The scopes and the stored watch of a report's items in a few statements for all of them (ADR-1191: they were
     four to six round trips per link): one read of the links (`_links_all`) after the report took its locks, as the
-    read item by item did, then `_watch` and `_text` of the items of open tasks (`_watch_all`) and `_polled` of those
-    of closed tasks (`_POLLED_MANY`). Left to `_one` item by item, and so not in the answer, are an item whose link the
-    report names more than once (each sees the one before) and an item of a task in `locked` - a task the report may
+    read item by item did, then `_watch` and `_text` of the items that store their state - of open tasks, and of closed
+    tasks that ended (`_stores`, `_watch_all`) - and `_touched` of the other items of closed tasks. Left to `_one`
+    item by item, and so not in the answer, are an item whose link the report names more than once (each sees the
+    one before) and an item of a task in `locked` - a task the report may
     start a main session for, which changes the scope of the task's later items. Every other item's scope changes only
     with a new main session of its task started by another request: a start audits, so while the report holds the audit
     lock (an item that audits, `_lock`) none commits in between; a report without one reads the scopes once after its
@@ -1074,17 +1106,7 @@ def _batch(
         else:
             closed.append(item)
     stored = _watch_all(connection, open_items, now)
-    if closed:
-        connection.execute(
-            _POLLED_MANY,
-            (
-                now,
-                [item.wg_id for item in closed],
-                [item.epoch for item in closed],
-                [item.tag for item in closed],
-                [item.reason for item in closed],
-            ),
-        )
+    _touched(connection, closed, now)
     for key, scope in scopes.items():
         found[key] = (scope, stored.get(key, Stored(None, None, False)))
     return found

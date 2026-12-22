@@ -304,8 +304,8 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    rows and they go with it (`taskwipe.wipe.GATES`, gate `auto_merge`).
    Such a closed task is never reopened or
    woken, and its report stores
-   nothing but that outcome and the link's place in the assignment order (no merge state, notice, session or audit of
-   the conflict watch).
+   nothing but that outcome, a merge state `merged` or `closed` (ADR-608 amendment of 2026-12-22) and the link's place
+   in the assignment order (no conflict, notice, session or audit of the conflict watch).
 3. **Facts (device, measured).**
    For an item with `auto_merge` the watching device reads the pull request's facts on
    its current head and reports them with the item (`auto_merge.facts`): open, draft, fork; the human draft hold as

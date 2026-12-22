@@ -2839,7 +2839,8 @@ Deltas of different subscriptions are not merged.
   operations would use (ADR-078) - only while the task owner still writes in the session's workgroup
   (`credentials.acting.writing_owner`, ADR-636; else that read is skipped as `owner_gone`) -, and reports the ended ones to
   `POST /v1/device/pr-outcomes`; the hub's answer per
-  task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task.
+  task (`runner.pr_outcome.task_state`) `completed` or `closed` ends the reports of the task's pull requests that
+  ended; one still open is read and reported until it ends (2026-12-22), which the wipe's gate `pulls` waits for (§6.8).
   A merged one carries its A38 review facts at the merged head (`reviews`, ADR-1153): `unread` until the hub's answer
   asked for them (`read_reviews`) and the device read them with the same identity after that report, both `none` for a
   base whose rule asks no A38 reviews; the hub names the session that gets the instruction of a merge obligation
@@ -2960,8 +2961,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   link waiting for them any more; only a row the hub still awaits holds the wipe, and only of a task recorded
   `closed`: of a task recorded `gone` the hub never ends an attempt, it assigns links only in workgroups the device
   serves, so its rows hold nothing and go with the wipe), or a pull request the task opened has not been reported
-  ended to the hub (`pulls`, ADR-776 amendment of 2026-12-22: quietly, never a failure, at most 7 days after the
-  device saw the task closed) (`taskwipe.wipe.GATES`).
+  ended to the hub (`pulls`, ADR-776 amendment of 2026-12-22: ended by the hub's answer for it, like every other gate)
+  (`taskwipe.wipe.GATES`).
   The existing paths end each of them (the step `workvm` deletes the task's VMs at once, §6.3, the Macs are released,
   the final checkpoint is taken and uploaded, §6.6).
 - Then, in this order: the guest of each workgroup VM a session of the task ran on removes the ended session at once,
@@ -4525,7 +4526,8 @@ repair branch (ADR-504 §7) it renames nothing in the repaired series and its no
 
 **The central conflict watch** (`github.watch`, ADR-608) runs in the keeper's tick before the keeper.
 `GET
-/v1/device/pr-watch` names every link of an open task whose newest main session is on this device, whatever opened or
+/v1/device/pr-watch` names every link of an open task - and of a closed task until its pull request ended (ADR-608
+amendment of 2026-12-22) - whose newest main session is on this device, whatever opened or
 linked the pull request and in whatever state that session is; the device opens each with the workgroup key and reads
 the pull request's merge state (GitHub's `mergeable`) and, for a conflict, its base tip.
 GitHub's `mergeable` false only
