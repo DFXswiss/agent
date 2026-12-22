@@ -453,10 +453,9 @@ def _needed(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> bool:
     hour (its word's `received_at` before the hour). An idle budget whose word did not move is folded by nothing, so
     the kept reports grow with use, not with time. The comparison is with the device's merged word
     (`hub.github_budget_word`: the word of the newest window any of its reporters named, the lowest remaining within
-    it), so a kept budget
-    carries that merged word (`_merged_word`), also when its own reporter names an older window: a report that is not
-    kept never names a newer window or a lower remaining than the fold already has, whichever reporter of the device
-    reports first in an hour (Review 2 of d833f1e)."""
+    it), so a kept budget carries that merged word (`_merged_word`), also when its own reporter names an older window:
+    a report that is not kept never names a newer window or a lower remaining than the fold already has, whichever
+    reporter of the device reports first in an hour (Review 2 of d833f1e)."""
     if any(item.counted.values()) or any(item.held.values()) or item.calls or item.session_calls:
         return True
     if prior is None:
