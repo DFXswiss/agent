@@ -1525,14 +1525,24 @@ class Seeder:
             pulls.append(
                 (
                     str(uuid7()), org.id, repo, number, f"Volume pull request {number}", "volume", False,
-                    "merged" if merged else "open", f"feature-{number}", sha, at, at, at if merged else None,
-                    at if merged else None, "waiting",
+                    "merged" if merged else "open", "develop", f"feature-{number}", sha, at, at,
+                    at if merged else None, at if merged else None, "waiting", False,
                 )
             )  # fmt: skip
             links.append((str(uuid7()), org.id, repo, number, task, str(uuid7()), at))
             if merged:
                 stages.append((str(uuid7()), org.id, repo, number, "staging", "reached", "ancestor", at, sha, at))
                 stages.append((str(uuid7()), org.id, repo, number, "main", "outstanding", None, None, None, at))
+        # the two open release pull requests of the release flow (`develop` -> `staging`, `staging` -> `main`), older
+        # than every feature pull request and linked to no task: the one page lists them apart (ADR-1516 section 10)
+        for offset, (base, head) in enumerate((("staging", "develop"), ("main", "staging"))):
+            at = start - timedelta(minutes=2 - offset)
+            pulls.append(
+                (
+                    str(uuid7()), org.id, repo, count + 1 + offset, f"Release: {head} -> {base}", "volume", False,
+                    "open", base, head, sha, at, at, None, None, "waiting", True,
+                )
+            )  # fmt: skip
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
             # read and reconciled now, as the reader of ADR-1137 leaves it; `read_core` keeps the read current
             cursor.execute(
@@ -1543,8 +1553,8 @@ class Seeder:
             cursor.executemany(
                 "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head,"
                 " head_sha, created_at, updated_at, merged_at, closed_at, class, counted, merge_ready, release,"
-                " read_at, written_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'develop', %s, %s, %s, %s, %s, %s, %s,"
-                " true, false, false, %s, 'reconcile')",
+                " read_at, written_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+                " true, false, %s, %s, 'reconcile')",
                 [(*pull, start) for pull in pulls],
             )
             cursor.executemany(

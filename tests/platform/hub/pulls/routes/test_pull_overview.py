@@ -389,10 +389,11 @@ def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
     monkeypatch.setattr(volume, "now", desk.hub.clock)
     seeder = volume.Seeder(Director(desk.hub.pool))
     org = SimpleNamespace(id=str(desk.scene.org))
-    seeder.core_pulls(org, "abcdef03-0000-7000-8000-000000000003", 6)  # 3 and 6 merged: 1, 2, 4 and 5 open
+    # 3 and 6 merged: 1, 2, 4 and 5 open, and the two open release pull requests 7 and 8
+    seeder.core_pulls(org, "abcdef03-0000-7000-8000-000000000003", 6)
     seeder.pull_overview(org, SimpleNamespace(id=str(desk.scene.admin.id)), 1)
     page = open_list(desk, repo="DFXswiss/agent")
-    assert (page["open"], [row["number"] for row in page["pulls"]]) == (4, [5, 4, 2, 1])
+    assert (page["open"], [row["number"] for row in page["pulls"]]) == (6, [8, 7, 5, 4, 2, 1])
     stale = timedelta(seconds=overview.STALE_SECONDS + 60)
     with desk.hub.pool.connection() as connection:
         connection.execute("UPDATE hub.core_repo SET read_at = read_at - %s WHERE org_id = %s", (stale, org.id))
@@ -402,7 +403,7 @@ def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
     seeder.org = org
     seeder.read_core()
     page = open_list(desk, repo="DFXswiss/agent")
-    assert (page["open"], [row["number"] for row in page["pulls"]]) == (4, [5, 4, 2, 1])
+    assert (page["open"], [row["number"] for row in page["pulls"]]) == (6, [8, 7, 5, 4, 2, 1])
 
     calls: list[str] = []
     clock = [5.0]  # a process that starts within a minute of the boot still reads in its first round
