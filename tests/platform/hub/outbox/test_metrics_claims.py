@@ -340,6 +340,56 @@ def test_two_items_in_opposite_order_neither_wait_nor_deadlock(
     assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample") == [(40,)]
 
 
+def test_naming_another_devices_work_vms_never_holds_its_pushes_back(outbox: Outbox, gates: Gates) -> None:
+    """Device A's work VMs are established; device B names them in a push that is held after its writes. B locks
+    none of them (their newest rows are A's and recent), so A's next push takes all its items and B's samples are
+    dropped."""
+    other = outbox.scene.other_device
+    _task, mine = outbox.session()
+    _task, foreign = outbox.session(other)
+    assert outbox.statuses(item(1, "metrics", {"samples": first_samples(outbox, mine, -10)})) == [(1, "ok", None)]
+    gate = gates.after[""] = Gate()  # B's samples are all dropped, so its store gets no row (`Gates` keys it "")
+    stolen = item(1, "metrics", {"samples": first_samples(outbox, foreign, 0)})
+    held, held_result = in_thread(outbox.statuses, stolen, device=other)
+    assert gate.arrived.wait(30)  # B's push is in its transaction
+    later = item(2, "metrics", {"samples": first_samples(outbox, mine, 1)})
+    assert outbox.ok(later) == {"acked_through": 2, "results": [{"origin_seq": 2, "status": "ok"}]}
+    gate.release.set()
+    held.join(30)
+    assert held_result["value"] == [(1, "ok", None)]
+    expected = {(outbox.device.id, mine)}
+    assert owners_of(outbox) == {"metric_sample": expected, "metric_latest": expected, "test_vm": expected}
+    assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample") == [(80,)]
+
+
+def test_a_push_ends_at_its_first_item_with_a_held_work_vm(outbox: Outbox, gates: Gates) -> None:
+    """While device A's push holds new work VMs, device B pushes a resend, a free item and an item naming a held work
+    VM: the resend is replayed, the free item taken, and the push ends before the contested one (`acked_through` 2)."""
+    other = outbox.scene.other_device
+    _task, mine = outbox.session()
+    _task, foreign = outbox.session(other)
+    free = [f"wvm-0004{index:04x}" for index in range(10)]
+    first = item(1, "metrics", {"samples": first_samples(outbox, foreign, 0, free[:5])})
+    assert outbox.statuses(first, device=other) == [(1, "ok", None)]
+    gates.after[outbox.device.id] = Gate()
+    held, held_result = in_thread(outbox.statuses, item(1, "metrics", {"samples": first_samples(outbox, mine, 0)}))
+    assert gates.after[outbox.device.id].arrived.wait(30)
+    pushed = outbox.ok(
+        first,
+        item(2, "metrics", {"samples": first_samples(outbox, foreign, 1, free[5:])}),
+        item(3, "metrics", {"samples": first_samples(outbox, foreign, 1, VMS[:1])}),
+        device=other,
+    )
+    assert pushed == {
+        "acked_through": 2,
+        "results": [{"origin_seq": 1, "status": "replayed"}, {"origin_seq": 2, "status": "ok"}],
+    }
+    gates.after[outbox.device.id].release.set()
+    held.join(30)
+    assert held_result["value"] == [(1, "ok", None)]
+    assert outbox.desk.rows("SELECT count(*) FROM hub.metric_sample WHERE device_id = %s", other.id) == [(10,)]
+
+
 def test_a_push_ends_before_the_item_that_takes_it_over_the_cap(outbox: Outbox, gates: Gates) -> None:
     """WORKVM-CAP: items of 200 distinct work VMs each; the second would take the push to 400 of 256, so the push ends
     after the first (`acked_through` 1) and the next push carries it. An item of 257 work VMs is refused."""

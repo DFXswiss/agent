@@ -55,6 +55,7 @@ import pydantic
 from agent_hub.audit.chain import AuditRow, AuditRowInvalid, append_audit
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
+from agent_hub.monitoring.rollup import RAW_RETENTION
 from agent_hub.outbox import handlers_session
 from agent_hub.outbox.base import Connection, ItemContext, PushContext
 from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, parse
@@ -262,14 +263,26 @@ def workvm_ids(item: RawItem) -> set[str]:
     }
 
 
-def claim_workvms(connection: Connection, planned: list[Planned]) -> list[Planned]:
+KNOWN = (
+    "SELECT entity_id FROM hub.metric_latest WHERE entity_kind = 'workvm' AND entity_id = ANY(%s::text[])"
+    " AND ts >= %s"
+)
+"""The work VMs of a push with a newest row within the raw retention (`claim_workvms`), whose stored samples decide
+their owner: one read by the primary key for at most 256 IDs."""
+
+
+def claim_workvms(connection: Connection, now: datetime, planned: list[Planned]) -> list[Planned]:
     """Before any other step of the push: lock every work VM ID its new `metrics` items name, without waiting, in one
     statement. The push ends before the first new item that names an ID another push holds now, so no push ever
     waits for another at a work VM (no deadlock, no lock wait), and a push that goes on sees in its owner reads what an
     earlier push of another device committed (`handlers_metrics`). It also ends before the first new item whose IDs
     would take it over `WORKVM_CAP`; the first new item is always taken, and one that alone names more is refused by
     its body's model and locks nothing. A push that ends early is answered like one after a reseal: `acked_through`
-    names the item before, and the runner pushes the rest from there. Returns the items to process."""
+    names the item before, and the runner pushes the rest from there. Only the work VMs a push may claim are locked:
+    one with a newest row within the raw retention (`KNOWN`) has stored samples that decide its owner - another
+    device's push drops its samples in the checks without a write, the owner's own pushes run one after the other
+    (`device_stream`) - so it needs no lock, and a device that names another device's work VMs can never hold that
+    device's pushes back. Returns the items to process."""
     ids: set[str] = set()
     taken: list[tuple[Planned, set[str]]] = []
     first = True
@@ -284,6 +297,8 @@ def claim_workvms(connection: Connection, planned: list[Planned]) -> list[Planne
             ids |= named
             first = False
         taken.append((entry, named))
+    if ids:
+        ids -= {row[0] for row in connection.execute(KNOWN, (sorted(ids), now - RAW_RETENTION))}
     held = {row[0] for row in connection.execute(CLAIM, (sorted(ids),))} if ids else set()
     found: list[Planned] = []
     for entry, named in taken:
@@ -415,7 +430,7 @@ def process(
     `agent_hub.outbox.handlers_audit`)."""
     last = _position(connection, device)
     planned = plan(connection, device, items, last)
-    planned = claim_workvms(connection, planned)
+    planned = claim_workvms(connection, now, planned)
     push = PushContext(
         connection=connection,
         device=device,
