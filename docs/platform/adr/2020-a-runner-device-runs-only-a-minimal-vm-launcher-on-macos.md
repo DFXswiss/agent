@@ -143,8 +143,10 @@ It measures only by system calls of the kernel (`sysctl`, `statfs`, `proc_pid_ru
 Each limit names the mechanism that enforces it and the test that proves it; the tests are written with the launcher (package ML-04).
 
 - **L1 No directory lookup at run time.**
-  - Mechanism: the launcher runs as one fixed account that launchd's `UserName` sets when it loads the daemon; the launcher uses numeric IDs only, calls no `getpwnam`, `getpwuid`, `getgrnam`, `getgrgid`, `getlogin`, `initgroups` or `mbr_*` function, imports no `os/user`, and starts no `id`, `dscl`, `dseditgroup`, `sysadminctl`, `sudo` or `login`.
-  - Test: `tests/platform/launcher/test_no_directory_lookup.py` checks the dependency list of the build, the source and the symbols the built binary imports.
+  - Mechanism: the launcher's job names no `UserName`, `GroupName` or `InitGroups`, because with a `UserName` launchd's `xpcproxy` resolves the name and calls `initgroups` before the program runs - a directory lookup, the one that ended the runner's daemon with exit 78 in the stall (decision D-2020-16).
+    launchd starts the launcher as root, and its first act, before it reads its configuration or opens a connection, is `setgroups` with an empty list, then `setgid` and `setuid` to the fixed numeric IDs compiled into its configuration; after that it never regains root.
+    It uses numeric IDs only, calls no `getpwnam`, `getpwuid`, `getgrnam`, `getgrgid`, `getlogin`, `initgroups` or `mbr_*` function, imports no `os/user`, and starts no `id`, `dscl`, `dseditgroup`, `sysadminctl`, `sudo` or `login`.
+  - Test: `tests/platform/launcher/test_no_directory_lookup.py` checks the dependency list of the build, the source, the symbols the built binary imports and that the plist names no `UserName`, `GroupName` or `InitGroups`.
 - **L2 Bounded process creation.**
   - Mechanism: the launcher starts only `limactl` by its absolute path, at most 4 at a time and at most 60 per minute; Lima keeps one host agent per running VM, and the number of VMs is bounded by the class table of the device.
     At its start the launcher lowers its own `RLIMIT_NPROC` with `setrlimit`, soft and hard alike, so the kernel refuses every further process of its account, even after a defect.
@@ -162,9 +164,12 @@ Each limit names the mechanism that enforces it and the test that proves it; the
   - Test: `tests/platform/launcher/test_no_local_database.py` (no database dependency or file) and `launcher/internal/state/rebuild_test.go` (a restart rebuilds the report from the instance directories alone).
 - **L6 One account, no sudo, no per-slot accounts.**
   - Mechanism: the installation creates one unprivileged account for the launcher with a fixed numeric ID and nothing else; there is no sudo rule, no wrapper and no slot account, and every VM runs as that account.
-  - Test: `tests/platform/launcher/test_one_account.py` (the installation creates exactly one account and no file below `/etc/sudoers.d`, and the source never changes its identity).
+    The launcher changes its identity exactly once, at its start, from root to that account by its numeric IDs (L1, D-2020-16), and never again.
+  - Test: `tests/platform/launcher/test_one_account.py` (the installation creates exactly one account and no file below `/etc/sudoers.d`) and `launcher/internal/identity/drop_test.go`.
+    The latter checks that the first act of `main` is `setgroups` with an empty list, `setgid` and `setuid` to the configured numeric IDs; that afterwards the real, effective and saved IDs are that account's, the supplementary groups are empty and a `setuid(0)` fails; and that no other call in the source changes the identity.
 - **L7 A watchdog that needs no login.**
   - Mechanism: the main loop beats every second; a separate watchdog ends the process when the beat stops for 30 seconds, and launchd's `KeepAlive` starts it again; the hub sees the missing report and gives the device's new work to another device (E-78 point 6).
+    The restart needs no directory lookup either: the job names no `UserName` (L1, D-2020-16), so `xpcproxy` resolves no account before the launcher runs.
   - Test: `launcher/internal/watchdog/watchdog_test.go` (a stalled loop ends the process within the limit) and `tests/platform/launcher/test_plist.py` (`KeepAlive`, `RunAtLoad`, `AbandonProcessGroup`).
 - **L8 A closed surface.**
   - Mechanism: no listening socket, the three order kinds of section 3, a closed report, and the network of the VMs as open decision O-2020-2 sets it, loaded once at the installation and never changed by a process at run time.
@@ -174,6 +179,7 @@ Each limit names the mechanism that enforces it and the test that proves it; the
   - Test: `launcher/internal/logs/ring_test.go`.
 - **L10 Proven on a device.**
   - Mechanism: a rehearsal on a test device stops the directory service (`opendirectoryd`) for ten minutes while VMs run, and the launcher keeps reporting, its running VMs keep running, and every order that needs `limactl` fails by its deadline instead of hanging.
+    During the stop the rehearsal also restarts the launcher (`launchctl kickstart -k`) and kills it once so that `KeepAlive` starts it; both times it is running and reporting within 30 seconds, never ended by `xpcproxy` (exit 78).
   - Test: the manual check `images/launcher/stall-rehearsal.sh`, run once per macOS release and Lima version before a release that changes either.
 
 Whether `limactl` itself looks up its user is measured in ML-04 on the pinned Lima build; if it does, a stalled directory service fails that one call by L4 and blocks no other part.
@@ -197,6 +203,7 @@ The owner may reverse each of them.
   The launcher is one binary of Go without an interpreter, a virtual environment or a package manager on the device, the language Lima itself is written in.
   Reason: today's payload ships a Python interpreter, its libraries and PostgreSQL; a single binary is what "ganz ganz kleine Software" asks for, and every limit of section 6 can be checked on it.
 - **D-2020-2 One fixed account, numeric IDs only.**
+  The launcher reaches that account by its numeric IDs itself, never by a name launchd resolves (D-2020-16).
   Reason: the stall began with directory lookups of many processes running as many accounts (L1, L6).
 - **D-2020-3 No database on macOS.**
   The launcher keeps none, and the runner's PostgreSQL cluster leaves macOS with the runner.
@@ -247,7 +254,7 @@ The owner may reverse each of them.
   Reason: this keeps every rule at once - no code at the hub (E-67, ADR-631 addendum of 2026-12-12), the decision of [E-92](../KONZEPT.md#e-92) that the transfer comes without a copy at the hub, the 100 ms bound and no new channel kind (E-87, ADR-1191), and no new process, account, sudo rule or lookup on macOS (E-96) - so it needs no further decision of the owner.
   A tunnel route of its own like the terminal's (`agent_hub.vnc.relay`) would be a new live channel and needs the owner's decision before it is built (ADR-1191 section 5); this design does not use one.
 - **D-2020-14 The placement comes first, in today's runner.**
-  After the owner's second decision of 2026-12-22, the placement packages ML-19 (#1776), ML-17 (the change of #1845), ML-18 and ML-20 come right after ML-01, before every other package.
+  After the owner's second decision of 2026-12-22, the placement packages ML-19 (#1776), ML-17 (the open points of the merged #1845), ML-18 and ML-20 come right after ML-01, with ML-21 and ML-22 of D-2020-15, before every other package.
   ML-18 to ML-20 therefore change today's runner: its calls into a VM go through the relay when the VM runs on another device, and it runs the calls of another device's session in a VM of its own.
   This counts as a fix of the open deviation of E-78 that the owner ordered first, which E-96 allows until the launcher's package (section 1 point 4): it adds no process, account, sudo rule, file, database or directory lookup on macOS, only frames over the WebSocket the runner already holds, and the relay's ends move unchanged into the guests with ML-06.
   Every text that binds a start to the device its session runs on is today's state, an open deviation, never a rule (section 10); no package introduces or keeps such a start.
@@ -257,7 +264,8 @@ The owner may reverse each of them.
   - Disk: the room `disk_container_free_mib - disk_container_growth_mib - reserved`, as `agent_hub.scheduler.diskroom.session_room_mib` computes it with the hub's reservations of that device (`diskroom.reservations`), divided by the container's size `disk_container_size_mib`, a figure the device adds to its report (statfs of the container volume, measured, never judged).
   - Relative to the whole resource of the device for all three, as the CPU and memory figures already are; a disk share relative to the measured free space alone would call a nearly full container with nothing promised fully free.
   - Combination: the minimum of the three shares, each clamped to 0..1, so the binding resource decides and the API names it (`cpu`, `memory` or `disk`).
-    The minimum is the existing rule of the score read the other way round (the score is the larger use, `core.score`, the owner's example in E-71: CPU at 100 % makes the device 100 % used), and it is the only combination under which a device is never called free while one resource is gone; an average or a product would call a device with no disk left 0.6 free.
+    The minimum is the existing rule of the score read the other way round (the score is the larger use, `core.score`, the owner's example in E-71: CPU at 100 % makes the device 100 % used), and it never calls a device free while one resource is gone.
+    An average would call a device with no disk left and CPU and memory free 0.67 free; a product would understate a device whose resources are each half used (0.5 x 0.5 = 0.25, although every resource has half left).
   - Range and form: 0 to 1, stored as a whole number of thousandths (`free_milli`, 0 to 1000) with the binding resource and the three shares in thousandths.
   - Stored: at the receipt of every heartbeat that carries a load measurement, in the same transaction as the score, by `agent_hub.stream.presence.record_load`; the device measures and reports, the hub computes (E-76).
     The history `hub.device_load` gets the columns `free_milli`, `free_binding`, `free_cpu_milli`, `free_memory_milli` and `free_disk_milli`, and `hub.device` the copy of the newest one (`free_milli`, `free_binding`).
@@ -267,6 +275,11 @@ The owner may reverse each of them.
   - Placement (ML-22): the yes-or-no question "room for the VM" of E-71 also asks for the disk and memory of the work VM a new session lets expect (one work VM of 1 core, the size of a start that names none, E-84 point 2); among devices of equal occupancy (ADR-1452) the higher free figure comes first instead of the lower score.
     The occupancy stays first, because the owner's change of E-71 of 2026-12-16 put it there; the free figure takes the place of the score, which counts no disk.
   - Reason: the owner's words, and the production measurement of 2026-12-22 13:44 UTC in the inventory, where the disk bound all twelve devices while the score called the largest 81 % free.
+- **D-2020-16 The launcher reaches its account by numeric IDs itself; launchd resolves no name.**
+  The launcher's plist names no `UserName`, `GroupName` or `InitGroups`: with a `UserName`, launchd's `xpcproxy` resolves the name and calls `initgroups` before the program runs, which is a directory lookup and the step that ended the runner's LaunchDaemon with exit 78 in the stall.
+  launchd therefore starts it as root, and its first act is `setgroups` with an empty list, `setgid` and then `setuid` to the fixed numeric IDs of its configuration, process-wide on macOS; only then does it lower its limits (D-2020-12), read its key and open its connection, and it never regains root.
+  No name is resolved anywhere: not by launchd, not by the launcher, not at a restart by `KeepAlive` (L1, L6, L7); the rehearsal of L10 restarts the launcher while the directory service is stopped.
+  Reason: a launcher that needs the directory service to start would fail exactly like the runner did, and its restart by the watchdog would be the restart that stalls.
 
 ### 9. Open decisions for the owner
 
@@ -291,7 +304,8 @@ The owner may reverse each of them.
 
 - KONZEPT: the rule [E-96](../KONZEPT.md#e-96), a line in E-62, E-76, E-78 and E-88 that names it, the row on E-78 and E-96 in part D, in the row on E-78 of part D the packages ML-17 to ML-20 for the placement on another device, in E-78 the owner's dated sharpening of point 6 of 2026-12-22, and in E-71 the owner's dated change of 2026-12-22 (the free capacity, D-2020-15).
 - Every text that binds a start to the device its session runs on is now marked as today's state, an open deviation, never a rule (D-2020-14).
-  These are [05-runner.md](../spec/05-runner.md) section 3.7, [13-work-vm.md](../spec/13-work-vm.md) (the note at its head and section 12.2a), [03-api.md](../spec/03-api.md) (`test.run`), ADR-059 (decision 11, addendum 4 point 9), ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284 and ADR-1452.
+  These are [05-runner.md](../spec/05-runner.md) section 3.7, [13-work-vm.md](../spec/13-work-vm.md) (the note at its head and section 12.2a), [03-api.md](../spec/03-api.md) (`test.run`) and [16-ci-runners.md](../spec/16-ci-runners.md) (a note at its head for sections 6.6, 17.3, 18.1 and 18.6).
+  They are also ADR-059 (decision 11, addendum 4 point 9), ADR-471, ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284 and ADR-1452, each by a line of its status.
   The code comments that say it are listed in the inventory for the package that changes their code.
 - `CONTRIBUTING.md` and `REVIEW.md`: the rule as their own point; in the point on E-78 the local database is no longer on macOS.
 - [ADR-059](059-work-vm-on-request.md): the slot accounts, the egress watcher and the slot homes on macOS are today's state that this decision removes (open decision O-2020-2 for the boundary).

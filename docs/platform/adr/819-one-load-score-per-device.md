@@ -1,7 +1,7 @@
 # ADR-819: One load score per device, measured every 15 seconds; the least loaded device takes the session
 
 Status: Accepted (2026-12-08, the owner's rule E-71).
-Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-2020 D-2020-14): "The work VMs of a session still start on the session's device" below is today's state, an open deviation, never a rule; packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end it.
+Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-2020 D-2020-14): "The work VMs of a session still start on the session's device" and "A subagent still starts on its parent's device" below are today's state, an open deviation, never a rule; packages ML-17 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end it.
 Built with this pull request (roll-out step 1 of section 9;
 step 2, the removal of the two old heartbeat counters from the contract, is the one open follow-up,
 [KONZEPT part D](../KONZEPT.md#d-offen)).

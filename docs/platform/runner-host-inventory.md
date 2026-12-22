@@ -122,6 +122,7 @@ Pull request #2031 (ML-02) removes every launchd limit key of the platform's pli
 | Work VM health | `workvm/tasks.py` `HEALTH_INTERVAL`, `WorkVms.health_pass` | every 30 s one `limactl shell` per running work VM through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
 | Work VM disk | `workvm/tasks.py` `DISK_INTERVAL`, `service.SlotAllocations.refresh` | every 15 s per slot `sudo -n -u <slot account>`, the wrapper and `du` | launcher report by `fstatat` of each VM disk (no process) |
 | Test run poll | `workvm/testrun.py` `POLL_SECONDS` | every 5 s per running test run one `limactl shell` through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
+| CI check poll | `ci/area.py` `POLL_S`, `_execute` (`jobs.wait_argv` through `shell_for(vm)`) | every 5 s per running CI check one `limactl shell` through `sudo -n -u` | in VM: the guest reports (ML-06); ML-20 |
 | VM pool, health and idle | `vm/tasks.py` `POOL_INTERVAL_S`, `HEALTH_INTERVAL_S`, `IDLE_INTERVAL_S` | pool pass every 60 s, health every 5 s, idle stop every 60 s, each with `limactl` | hub decides (WP-01, WP-03); launcher carries out |
 | Golden clean-up | `vm/golden_cleanup.py` `INTERVAL_S` | at most every 600 s in `vm-pool`, `limactl delete` per retired golden | hub orders the delete (ML-05) |
 | Class look | `vm/device_class.py` `INTERVAL_S` | every 15 s, restarts the runner on a new class | removed: each start order names its size |
@@ -134,7 +135,39 @@ Pull request #2031 (ML-02) removes every launchd limit key of the platform's pli
 | Heartbeat | `sync/`, E-71 | every 15 seconds with the load | launcher report (section 3 point 4) |
 | Health wait of the release step | `scripts/release/runner_update.py` `HEALTH_POLL_S` | every 5 s during a release, root | install: the release's device step (ADR-2020 section 5) |
 
-The other periodic constants of the runner start no process on macOS and go with it (ML-12): `sync/http.py` `PROBE_EVERY_S`, `sync/push.py` `IDLE_POLL_S` and `MIN_INTERVAL_S`, `metrics/loopwatch.py` `MEMORY_EVERY_S` (`getrusage`), `workvm/manager.py` `QUEUE_POLL` and `mac/manager.py` `QUEUE_POLL`.
+Every other period the grep below finds (merged develop 042e8bc), with whether its round starts a process on macOS; "no" means its module calls no `subprocess`, `spawner` or `shell_for`, and all go with the runner (ML-12):
+
+| Constant | Where | Period | Starts a process |
+|---|---|---|---|
+| `POLL_S` | `assignments/tasks.py` | 2 s | no; asks the hub |
+| `POLL_S` | `contexts/tasks.py` | 15 s | no; the `multiprocessing` workers of `contexts/offload.py` start once |
+| `POLL_S` | `dfxkeys/issuer.py` | 60 s | no |
+| `PERIOD_S` | `github/budgets.py` | 10 s | no |
+| `PERIOD_S` | `inbox/pull.py` | 30 s | no |
+| `QUEUE_POLL` | `mac/manager.py` | 5 s | no in the poll; the passes use SSH to the Macs (`shell_for(box)`) |
+| `MEMORY_EVERY_S` | `metrics/loopwatch.py` | 5 s | no; `getrusage` |
+| `PERIOD_S`, `WAITING_EVERY_S` | `operations/pipeline.py` | 5 s, 60 s | no in the round; an operation it runs may |
+| `PERIOD_S` | `prompts/deliver.py` | 5 s | no; HTTP over the socket Lima forwards |
+| `POLL_S` | `quota/operator.py`, `quota/subscription.py` | 900 s each | no |
+| `PERIOD_S` | `reconcile/engine.py` | 30 s | no in the engine; a step may call `limactl` through its area |
+| `REFRESH_INTERVAL_S` | `requests/service.py` | 2 s | no in the refresh; a request's handler may |
+| `INTERVAL_S` | `retention/tasks.py` | 600 s | no |
+| `POLL_S` | `sessions/service.py` | 5 s | no |
+| `PROBE_EVERY_S` | `sync/http.py` | 60 s | no |
+| `IDLE_POLL_S`, `MIN_INTERVAL_S` | `sync/push.py` | 5 s, 0.1 s | no |
+| `TICK_SECONDS` | `workvm/lifetime.py` | 5 s | only at a VM's end of life, its deletion with `limactl` |
+| `QUEUE_POLL` | `workvm/manager.py` | 2 s | no in the poll; a start it admits does |
+| `KEEPALIVE_SECONDS` | `workvm/browser_live.py` | 10 s per live view | no; the live view's one `limactl shell` stays open |
+| `CHECK_SECONDS` | `vnc/requests.py` | 5 s per open screen | no |
+| `POLL_SECONDS` | `terminal/requests.py` | 1 s per open terminal | no; its `ssh` and `tmux` start once per attach |
+| `POLL_TIMEOUT_S` | `telegram/bridge.py` | a long poll of 25 s | no |
+
+The grep also finds constants that are no period of the daemon:
+
+- Waits of one call or one flow, first part: `HEALTH_POLL_S` of `install/update.py`, the `*_POLLS` and `*_POLL_S` of `install/root.py` and `workvm/firewall.py`, `LOCK_POLL_S`, `DUPLICATE_POLL_S`, `READY_POLL_S`, `URL_POLL`, `DFU_POLL`, `WAIT_POLL_S`, `DURABLE_POLL_S` and `_EXIT_POLL_S`.
+- Waits of one call or one flow, second part: the `POLL_S` of `ci/setup.py`, `operations/cli.py`, `model/ordered.py` and `model/relay.py`, `POLL_SECONDS` of `mail/executors.py`, and `HEALTH_POLL_S` and `SELFTEST_POLL_S` of `vm/golden.py` and `vm/pool.py`.
+- Bounds, first part: `TIMEOUT_SECONDS`, `WINDOW_SECONDS`, `JWT_DEFAULT_SECONDS`, the intervals of `github/device_flow.py`, `SWITCH_INTERVAL_S`, `FUTURE_SECONDS`, `MAX_SPAN_SECONDS`, `RECENT_SECONDS`, `TAKEOVER_SECONDS`, `STOP_SECONDS`, `*_FAILOVER_SECONDS`, `POLL_MARGIN_S`, `MAX_POLL_TIMEOUT_S`, `VOICE_MAX_SECONDS` and `POLL_OPTIONS_MAX`.
+- Bounds, second part: `GRACE_SECONDS`, `WAKE_SECONDS`, `HOST_KEY_SECONDS`, `IDLE_SECONDS`, `PAIR_SECONDS`, `MARGIN_SECONDS`, `GIVE_UP_SECONDS`, `CLIENT_SECONDS`, `STATE_FRESH_SECONDS`, `MAX_INTERVAL_MS`, `CANCEL_GRACE_SECONDS`, `UNCLAIMED_SECONDS`, `START_JOIN_SECONDS`, `UNRESPONSIVE_SECONDS`, `SLOW_QUEUE_SECONDS`, `READY_SECONDS` and `LOST_SECONDS`.
 Found with `grep -rnE '^[A-Z_]*(INTERVAL|POLL|EVERY|PERIOD|SECONDS)[A-Z_]* *(: *[a-z]+ *)?= *[0-9.]+' src/agent_runner scripts/release` and a read of the loop of every daemon task, which adds `selfcheck/check.py` `PROBE_S` and `admission.py` `CPU_SAMPLE_S`.
 Constants of one call's wait or deadline (`*_POLLS`, `UNLOAD_POLL_S`, `HEALTH_POLL_S` of an own device's update) are no period of their own.
 
@@ -220,8 +253,9 @@ What it cost on 2026-12-22, read with read-only queries of the production hub an
 How free the devices were at 13:44 UTC, read from the Agent API's device list (`load.cpu_pct`, `load.memory_pct`, `load.score_pct`, `capacity.disk_container_free_mib`, `capacity.disk_container_growth_mib`):
 
 - On all twelve devices the disk bound: the share of the measured free disk not yet promised was 0.00 to 0.09 on nine devices and 0.19, 0.28 and 0.37 on three.
+- These disk shares are `(free - growth) / free` of the container, shares of the measured free space, not of the device's disk; the share of the whole container that D-2020-15 defines needs the container's size, which only ML-21 reports, and is smaller still.
 - CPU free was 0.78 to 0.96 and memory free 0.23 to 0.84 on the same devices.
-- The load score of E-71 counts CPU and memory only, so it called the largest device 81 % free while 0.02 of its disk was left, and new sessions kept going to devices where no work VM could start.
+- The load score of E-71 counts CPU and memory only, so it called the largest device 81 % free while only a share of 0.02 of its measured free disk was not yet promised, and new sessions kept going to devices where no work VM could start.
 - E-71's yes-or-no question "room for the VM" asks only for the session's own VM, not for the work VMs the session will need.
 - The owner decided on 2026-12-22 that the Agent API serves one figure of how free a device is, the disk included (E-71 as changed that day, ADR-2020 D-2020-15): ML-21 and ML-22.
 
@@ -233,12 +267,13 @@ Defects found with these figures, each with its package:
 - (d) The job `capacity.rebalance` waits 150 ms to 2.1 s for its advisory lock (`agent_hub/capacity/rebalance.py` `_locked`, `pg_advisory_xact_lock` of the audit lock), above the 100 ms bound of every statement ([E-87](KONZEPT.md#e-87), ADR-1191), a priority 1 defect: ML-14, a bug fix of its own and never behind a switch.
 
 The owner sharpened E-78 point 6 on 2026-12-22, verbatim: „die anforderung ist klar! alle VM müssen austauschbar sein, es muss vollständig egal sein auf welchem gerät die vm läuft, sowas wie "ich starte nur auf meinem bestehenden gerät" darf es nicht geben“ (ADR-2020 D-2020-14).
-So the deviation ends first: ML-19 (test run, #1776), ML-17 (child session, the change of #1845), ML-18 (work VM and browser VM) and ML-20 (CI check) come right after ML-01, together with ML-21 and ML-22 (the free figure and the placement by it), before every other package.
+So the deviation ends first: ML-19 (test run, #1776), ML-17 (child session, the open points of the merged #1845), ML-18 (work VM and browser VM) and ML-20 (CI check) come right after ML-01, together with ML-21 and ML-22 (the free figure and the placement by it), before every other package.
 They take up the open pull requests of ADR-1774 instead of repeating them (Work in progress elsewhere).
 
 Texts and code comments that still state the binding as a rule; each is corrected with the package named, or marked here as today's state:
 
-- [05-runner.md](spec/05-runner.md) section 3.7, [13-work-vm.md](spec/13-work-vm.md) (note at its head, section 12.2a), [03-api.md](spec/03-api.md) (`test.run`), ADR-059, ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284 and ADR-1452: marked in this pull request as today's state, an open deviation.
+- [05-runner.md](spec/05-runner.md) section 3.7, [13-work-vm.md](spec/13-work-vm.md) (note at its head, section 12.2a), [03-api.md](spec/03-api.md) (`test.run`) and [16-ci-runners.md](spec/16-ci-runners.md) (note at its head: sections 6.6, 17.3, 18.1 and 18.6, "no check is handed to another device"): marked in this pull request as today's state, an open deviation.
+- ADR-059, ADR-471 ("Work, browser and test VMs of a session run on the session's device"), ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284 and ADR-1452: marked the same way by a line of their status.
 - The docstring of `agent_hub.capacity.starts` ("a session that cannot leave its device (a CI check, a subagent ...)", lines 19 to 32) and its comment in `_admit` (line 154): ML-18 rewrites them with the code.
 - `agent_hub/capacity/stuck.py` (line 58, "a work VM stays on its session's device, so the session moves"): ML-18.
 - `agent_runner/workvm/testrun.py` (line 61, "A run executes on the device of its session"): ML-19.
@@ -253,8 +288,8 @@ Acceptance of every placement package:
 ## Work packages
 
 Each package is one pull request; production keeps working after each.
-The order (the owner's decisions of 2026-12-22 on E-78 and E-71, D-2020-14 and D-2020-15): ML-01; then ML-21 (the free figure), ML-19 (#1776, built), ML-17 (the change of #1845), ML-22 (placement by the free figure), ML-18 and ML-20; then ML-14, ML-15, ML-16, ML-02, ML-03, ML-04, ML-05, ML-06, ML-07, ML-08, ML-09, ML-10, ML-11, ML-12 and ML-13.
-ML-21, ML-19 and ML-17 need no other package and may go side by side; ML-19 and ML-17 are written already and only need their open points; ML-18 is the first placement package of a VM with new code, and its brief follows the packages.
+The order (the owner's decisions of 2026-12-22 on E-78 and E-71, D-2020-14 and D-2020-15): ML-01; then ML-21 (the free figure), ML-19 (#1776, built) and ML-17 (#1845, merged); then ML-18 (work VM and browser VM), ML-22 (placement by the free figure) and ML-20 (CI check); then ML-14, ML-15, ML-16, ML-02, ML-03, ML-04, ML-05, ML-06, ML-07, ML-08, ML-09, ML-10, ML-11, ML-12 and ML-13.
+ML-21, ML-19 and ML-17 need no other package and may go side by side; ML-18 is the first placement package of a VM with new code, and its brief follows the packages; ML-22 changes the order of every placement, those of ML-17, ML-18 and ML-19 included, so it follows them.
 ML-14 is a priority 1 bug fix ([E-87](KONZEPT.md#e-87)) that changes no placement, and a pull request already open (ML-02, #2031) waits for no placement package; neither holds a placement package back.
 No package introduces or keeps a start that is possible only on the caller's own device.
 "Release first" says whether a release must bring the devices first (E-89, [platform-release.md §1.2](runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); "Owner" says whether the package waits for a decision of ADR-2020 section 9.
@@ -343,8 +378,8 @@ No package introduces or keeps a start that is possible only on the caller's own
   - Owner: no
 - Package: ML-17
   - Title: A child session is placed by the hub's order alone on any eligible device with room, never preferred on or bound to its parent's device or its parent's shared VM (ADR-1774 V5)
-  - Covered by: the change of #1845 (closed on 2026-12-22; its code is not in develop 5c5a013): `agent_hub/operations/placement.py` `order` and `device_for` without the parent, the waiting child of `agent_hub/sessions/child_retry.py` and the sweep of `agent_hub/scheduler/reschedule.py`
-  - Left: if #1845 is not merged, it is taken up again on the newest develop; then its three open points, (a) a runner feature that starts a hub-placed child from the request its device holds, so the parent's device is a candidate like any other, (b) the child of a test workgroup's shared task VM (ADR-112), (c) a parent whose runner lacks `capacity.move`
+  - Covered by: #1845, merged (in develop 042e8bc): `agent_hub/operations/placement.py` with the new `order` beside `device_for`, both without the parent, `other_mover`, the waiting child of `agent_hub/sessions/child_retry.py` and the sweep of `agent_hub/scheduler/reschedule.py`
+  - Left: its three open points, (a) a runner feature that starts a hub-placed child from the request its device holds, so the parent's device is a candidate like any other, (b) the child of a test workgroup's shared task VM (ADR-112), (c) a parent whose runner lacks `capacity.move`
   - Depends on: none; a child needs no workspace of its parent
   - Release first: no for the hub part; yes for point (a), a runner release
   - Owner: no
@@ -374,7 +409,7 @@ No package introduces or keeps a start that is possible only on the caller's own
   - Code, runner: `agent_runner/workvm/service.py` `disk_measured_of` passes the container's total, which `volume_bytes` reads already, to `agent_runner/vm/diskfit.py` `figures`, and `Figures` reports `disk_container_size_mib`; measured only (E-76)
   - Code, hub, report: `agent_hub/stream/ws.py` accepts `disk_container_size_mib` in a heartbeat beside the other disk figures, `agent_hub/scheduler/core.py` reads it among the optional counters, and a new `core.free_share` computes the figure
   - Code, hub, store: `agent_hub/stream/presence.py` `record_load` computes it with the reservations of that device (`diskroom.reservations`, `diskroom.session_room_mib`) in the transaction of the score and writes `hub.device_load` and `hub.device`; the migration is made with `scripts/new_migration.py`
-  - Code, hub, serve: `agent_hub/scheduler/load.py` `LOAD_COLUMNS`, `stored_load`, `Load` and `load_json` (`free`, `free_binding`, `free_shares`), served by `agent_hub/platform/fleet.py` and `agent_hub/workgroups/read.py`; the device row contract and 03-api.md section 4.5 name the fields
+  - Code, hub, serve: `agent_hub/scheduler/load.py` `LOAD_COLUMNS`, `stored_load` and `load_json`, and `agent_hub/scheduler/core.py` `core.Load` (`free`, `free_binding`, `free_shares`), served by `agent_hub/platform/fleet.py` and `agent_hub/workgroups/read.py`; the device row contract and 03-api.md section 4.5 name the fields
   - Acceptance: `tests/platform/hub/scheduler/test_free_share.py` (the minimum, the binding resource, the clamp to 0..1, null without the size or the disk figures, the hub's reservations counted); `tests/platform/hub/stream/test_presence_free.py` (stored with every measured heartbeat, in the history and on the device, never moved back)
   - Acceptance, API and time: the device lists give `free`, `free_binding` and `free_shares` from stored columns; the heartbeat's handling and both device lists stay within 100 ms at production volume, before and after (ADR-1191 section 6); a runner test that `disk_container_size_mib` is the container's size
   - Depends on: none
@@ -383,11 +418,11 @@ No package introduces or keeps a start that is possible only on the caller's own
 - Package: ML-22
   - Title: The placement of sessions, work VMs, test runs and child sessions goes by the free figure: the yes-or-no question "room for the VM" also counts the work VM a new session lets expect, and among devices of equal occupancy the freest comes first (D-2020-15)
   - Code, hub: `agent_hub/scheduler/core.py` (`Candidate.fit` with the expected work VM, `choose` and `room_key` with the free figure in the place of the score, `STRAIN_DISK` on the same room), `agent_hub/scheduler/diskroom.py` (`Reserved` with the expected work VMs of placed sessions without a work VM, inside `RESERVED_SQL`'s bound)
-  - Code, hub, the other placements: `agent_hub/operations/placement.py` (`order` of a child), the run placement of #1776 (`_admit_run`), `agent_hub/capacity/starts.py` (the order of ML-18) and `agent_hub/scheduler/reschedule.py`, all through the same order
+  - Code, hub, the other placements: `agent_hub/operations/placement.py` (`order`, the order of a child that #1845 added; before it only `device_for` existed), the run placement of #1776 (`_admit_run`), `agent_hub/capacity/starts.py` (the order of ML-18) and `agent_hub/scheduler/reschedule.py`, all through the same order
   - Expected work VM: one of 1 core per new session, the size of a start that names none (E-84 point 2), its disk and memory by the device's class (`vm_size.disk_gib`, `vm_size.memory_mib`); it stops counting with the session's first work start or its end; once ML-18 places work VMs anywhere it counts against the room of the workgroup's devices together, not against the session's device alone
-  - Acceptance: a device with CPU and memory 81 % free and 0.02 of its disk left gets no new session while another has room for the session VM and the expected work VM; among devices of equal occupancy the freer one comes first; a child session, a test run and a work VM are placed by the same order
+  - Acceptance: a device with CPU and memory 81 % free whose disk room cannot hold the session VM and the expected work VM gets no new session while another has room for the session VM and the expected work VM; among devices of equal occupancy the freer one comes first; a child session, a test run and a work VM are placed by the same order
   - Acceptance, time and production: `POST /v1/device/work-start`, the session placement and `GET /v1/device/state` within 100 ms at production volume, before and after; after the release no new session goes to a device whose disk cannot hold its session VM and the expected work VM, and the figure of ML-18 (tickets that waited over 60 s or got no grant while another device had room) falls
-  - Depends on: ML-21
+  - Depends on: ML-21, and ML-17, ML-18 and ML-19, whose placements it orders; the `room_elsewhere` figure and its acceptance stay with ML-18
   - Release first: no, the hub only
   - Owner: no
 
@@ -460,7 +495,7 @@ State of the pull requests read on 2026-12-22.
 - runner-coordination-inventory.md P1 to P12: P3 (#1968), P9a (#1965) and P9b (#1970) are open; P11a and P11b take the CI controller off the device (#2009, open, changes it meanwhile).
 - runner-logic-inventory.md WP-00 to WP-34: WP-00 (#1966) is open.
 - ADR-1774: #1776 (open, draft) places every test run on the least loaded eligible device and streams its sealed workspace and result over the device sockets; it is ML-19, and what is left of it is named there.
-- ADR-1774 V5: #1845 places a subagent's VM by the central order alone and lets a child wait without a device; it is closed (2026-12-22, its code not in develop 5c5a013), and ML-17 takes it up with its three open points.
+- ADR-1774 V5: #1845 places a subagent's VM by the central order alone and lets a child wait without a device; it is merged (in develop 042e8bc, which this branch merged), and ML-17 is its three open points.
 - The device state's children (#1894, open) go into ML-18.
 - Pull request #1865 (disk use of every VM, open) changes the runner's VM handling that ML-09 moves; #1849 (a hard lifetime of every test and CI VM) is closed.
 

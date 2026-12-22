@@ -9,6 +9,11 @@ client on 2026-11-27 (§13); **D-2 and D-4 changed on 2026-11-30: CI runs entire
 Actions (§13, plan in §18)**; stage 0 documented ([ci/stage0-inventory.md](../ci/stage0-inventory.md)); the stage 1 of
 §17 was built for the replaced GitHub Actions trigger and is re-aligned by §18; the other decisions of §13 stay open.
 
+> Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-14): where this
+> document says that a CI check waits on its own device and is never handed to another device (§6.6 point 4, §17.3,
+> §18.1, §18.6), it describes today's state, an open deviation, never a rule; package ML-20 of
+> [runner-host-inventory.md](../runner-host-inventory.md) ends it, with ML-18 and ML-19.
+
 This document is the complete concept for running the self-hosted GitHub Actions jobs of the DFX organisations
 through agent.dfx.swiss, on the same devices as its work VMs ([E-35](../KONZEPT.md#e-35) and
 [E-36](../KONZEPT.md#e-36); before E-36 the interpretation [A21](../KONZEPT.md#a-21)).
