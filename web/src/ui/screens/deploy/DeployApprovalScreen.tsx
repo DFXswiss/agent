@@ -354,9 +354,9 @@ function KeyRow({ item }: RowProps<KeyItem>) {
 
 const keyOf = (item: KeyItem): string => item.key.credentialId;
 
-/** The keys shown at rest: a deploy needs two signatures, so three keys give the person a choice while the page stays
- *  within the height of a landing page (06-web.md section 12.3c, C2; C3 allows up to ten). */
-const KEYS_SHOWN = 3;
+/** The keys shown at rest: a deploy needs two signatures, so two keys cover it while the page stays within the height
+ *  of a landing page also for an image request (06-web.md section 12.3c, C2; C3 allows up to ten). */
+const KEYS_SHOWN = 2;
 
 /** The person's approval keys (at most `MAX_KEYS`, the hub's `PER_USER`): the first `KEYS_SHOWN` in the shared list of a
  *  landing page, the rest in place behind "{n} more – show", so every key stays reachable. */

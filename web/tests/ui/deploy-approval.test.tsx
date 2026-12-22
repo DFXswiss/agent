@@ -283,17 +283,17 @@ describe('the approval page', () => {
     expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
   });
 
-  it('shows three approval keys and the rest in place, and a key of the rest signs', async () => {
+  it('shows two approval keys and the rest in place, and a key of the rest signs', async () => {
     const made = await setup({ keys: 12 });
     const id = await made.propose();
     made.page(id);
     await ready();
-    expect(screen.getAllByTestId('deploy.keys.item')).toHaveLength(3);
-    expect(screen.getAllByTestId('deploy.key')).toHaveLength(3);
+    expect(screen.getAllByTestId('deploy.keys.item')).toHaveLength(2);
+    expect(screen.getAllByTestId('deploy.key')).toHaveLength(2);
     const toggle = screen.getByTestId('deploy.keys.rest.toggle');
-    expect(toggle).toHaveTextContent('9 more approval keys');
+    expect(toggle).toHaveTextContent('10 more approval keys');
     fireEvent.click(toggle);
-    expect(screen.getAllByTestId('deploy.keys.rest.list.item')).toHaveLength(9);
+    expect(screen.getAllByTestId('deploy.keys.rest.list.item')).toHaveLength(10);
     const last = screen.getAllByTestId('deploy.sign.key').at(-1)!;
     expect(last).toHaveTextContent('Sign with approval key 12');
     fireEvent.click(last);
