@@ -17,6 +17,8 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_hub.crypto.ids import uuid7
 from agent_hub.deploy import attention, jobs, mailbox
 from agent_hub.jobs import Job
@@ -220,7 +222,9 @@ def test_the_people_to_ask_follow_a_change(bench: Bench) -> None:
     assert _told(bench) == [(scene.reader.id, ref), (scene.writer.id, ref)]  # the reader first, then the new person
 
 
-def test_a_person_who_leaves_the_workgroup_leaves_the_attention(bench: Bench) -> None:
+def test_a_person_who_leaves_the_workgroup_leaves_the_attention(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    # the job looks at the records page by page: pages of one record make it follow its cursor
+    monkeypatch.setattr(attention, "LOST_PAGE", 1)
     scene = bench.desk.scene
     target, device = bench.created()
     request = _propose(bench, target, device)
@@ -269,7 +273,8 @@ def test_the_notification_names_the_approval_page() -> None:
         "request": request,
     }
     assert view.target("deploy.attention", UUID(org), None, None, "broken") == {"kind": "org", "org": org}
-    assert sender.variant("deploy.attention", ref) == "decision"
+    assert sender.variant("deploy.attention", ref) == "deploy"
+    assert sender._urgency("deploy") == "high"
 
 
 def test_the_push_opens_the_approval_page() -> None:
@@ -282,7 +287,7 @@ def test_the_push_opens_the_approval_page() -> None:
         id=UUID(uuid7()),
     )
     body = json.loads(sender.payload(row, "en", 1))
-    assert (body["variant"], body["url"]) == ("decision", f"/deploy/{target}/{request}")
+    assert (body["variant"], body["url"]) == ("deploy", f"/deploy/{target}/{request}")
 
 
 def _stored(bench: Bench, target: str, seq: int, *, kind: str, request: str, received: Any) -> None:

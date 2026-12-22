@@ -53,12 +53,13 @@ VARIANTS = {
     "host.waiting": "laptop",
     "message.direct": "message",
     "model.access_none": "no_access",
-    "deploy.attention": "decision",
+    "deploy.attention": "deploy",
 }
 """The pushed kinds and their variant (`task.attention`: by its reference, `variant`); `host.waiting`: a session waits
 for the owner's laptop (ADR-904 stage S4b); `model.access_none`: no subscription of the organization is usable
 (2026-12-14, to its admins, once per outage); `deploy.attention`: a deploy request waits for the person's approval
-(ADR-849 section 7), pushed like a decision of `task.attention` with the URL of its approval page. A direct message
+(ADR-849 section 7), pushed as the variant `deploy` (its own sentence, urgent like a decision) with the URL of its
+approval page. A direct message
 (ADR-1050 C5) is pushed as the variant `message` with the URL `/notifications`: the payload names neither its sender
 nor its text (the row's `ref` with the sender's ID is not part of it)."""
 _context: dict[str, Any] = {}
@@ -116,7 +117,8 @@ def payload(row: Any, lang: str, unread: int) -> bytes:
 
 
 def _urgency(kind_variant: str) -> str:
-    return "high" if kind_variant in ("answer", "decision", "assigned", "failed", "blocked", "laptop") else "normal"
+    urgent = ("answer", "decision", "assigned", "failed", "blocked", "laptop", "deploy")
+    return "high" if kind_variant in urgent else "normal"
 
 
 def send(context: Any, rows: list[Any], client: httpx.Client) -> int:

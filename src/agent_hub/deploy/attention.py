@@ -195,26 +195,46 @@ def list_mine(
     return [row_json(row) for row in page], following
 
 
-_DUE = (
-    "SELECT target_id FROM hub.deploy_attention a WHERE a.not_after <= %(now)s"
-    " UNION SELECT a.target_id FROM hub.deploy_attention a WHERE NOT EXISTS (SELECT 1 FROM hub.wg_access w"
-    " JOIN hub.wg g ON g.id = w.wg_id JOIN hub.org_member m ON m.org_id = g.org_id AND m.principal_id = w.user_id"
-    " AND m.removed_seq IS NULL WHERE w.wg_id = a.wg_id AND w.user_id = a.user_id AND w.revoked_seq IS NULL)"
-    " UNION SELECT DISTINCT e.target_id FROM hub.deploy_entry e WHERE e.kind = 'proposal' AND e.not_after > %(now)s"
-    " ORDER BY 1"
+_EXPIRED = "SELECT DISTINCT target_id FROM hub.deploy_attention WHERE not_after <= %(now)s"
+"""The targets with a record whose request expired: one range of `deploy_attention_expiry`."""
+_OPEN = "SELECT DISTINCT target_id FROM hub.deploy_entry WHERE kind = 'proposal' AND not_after > %(now)s"
+"""The targets with a proposal that has not expired, whose record may be missing (a person who reads the workgroup
+again, a lost row): one range of `deploy_entry_open`, at most a day of proposals."""
+_LOST_PAGE = (
+    "SELECT a.target_id, a.user_id, (SELECT 1 FROM hub.wg_access w JOIN hub.wg g ON g.id = w.wg_id"
+    " JOIN hub.org_member m ON m.org_id = g.org_id AND m.principal_id = w.user_id AND m.removed_seq IS NULL"
+    " WHERE w.wg_id = a.wg_id AND w.user_id = a.user_id AND w.revoked_seq IS NULL LIMIT 1) IS NULL AS lost"
+    " FROM hub.deploy_attention a WHERE (a.target_id, a.user_id) > (%s, %s) ORDER BY a.target_id, a.user_id LIMIT %s"
 )
-"""The targets the job derives again: those with a record whose request expired or whose person no longer reads the
-workgroup, and those with a proposal that has not expired (`deploy_entry_open`: at most a day of proposals), whose
-record may be missing (a person who reads the workgroup again, a lost row)."""
+"""One page of the records in the order of their primary key, each with whether its person no longer reads the
+workgroup: `LOST_PAGE` probes of the access by its keys per statement (a scalar subquery with `LIMIT 1`, which the
+planner probes per row instead of hashing the whole access), so the look stays within the hub's bound at any size."""
+LOST_PAGE = 200
+_FIRST = (UUID(int=0), UUID(int=0))
+
+
+def due(connection: Connection, now: datetime) -> list[UUID]:
+    """The targets the job derives again (`_EXPIRED`, `_OPEN` and the pages of `_LOST_PAGE`), sorted; each statement
+    in its own transaction."""
+    found: set[UUID] = set()
+    for statement in (_EXPIRED, _OPEN):
+        with connection.transaction():
+            found.update(row[0] for row in connection.execute(statement, {"now": now}).fetchall())
+    after = _FIRST
+    while True:
+        with connection.transaction():
+            rows = connection.execute(_LOST_PAGE, (*after, LOST_PAGE)).fetchall()
+        found.update(row[0] for row in rows if row[2])
+        if len(rows) < LOST_PAGE:
+            return sorted(found)
+        after = (rows[-1][0], rows[-1][1])
 
 
 def sweep(connection: Connection, clock: Any) -> list[Any]:
-    """The job `deploy.attention`: derive the records of every target `_DUE` names, each in its own transaction; the
+    """The job `deploy.attention`: derive the records of every target `due` names, each in its own transaction; the
     notification rows written (published by the caller)."""
-    with connection.transaction():
-        due = [row[0] for row in connection.execute(_DUE, {"now": clock()}).fetchall()]
     written: list[Any] = []
-    for target_id in due:
+    for target_id in due(connection, clock()):
         with connection.transaction():
             written += refresh(connection, target_id, clock())
     return written
