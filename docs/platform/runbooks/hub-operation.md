@@ -201,7 +201,7 @@ The double serves the App's JWT, installation tokens narrowed to one repository,
 Without the double and these settings the DEV or STG hub holds no installation: it reads and writes nothing on GitHub and keeps running.
 While the containment of ADR-1759 section 0 holds, a DEV or STG hub leaves `AGENT_HUB_GITHUB_APP_*` unread (its start writes `agent-hub: dfx_app.disabled reason=not_production ignored=...`), so steps 1 to 5 take effect only once that containment is lifted or narrowed by its own reviewed change.
 
-### 2.4 The ledger of GitHub's deliveries (ADR-2032 S1, switch `github_delivery_ledger`)
+### 2.5 The ledger of GitHub's deliveries (ADR-2032 S1, switch `github_delivery_ledger`)
 
 While the switch `github_delivery_ledger` of `src/agent_hub/features.json` is on, the job `deliveryledger.compare` compares, every 30 seconds, the list of deliveries of each webhook of a GitHub App the hub holds the key of (the reader App of §2.1, and "DFX Agent" while its provider is verified) with the stored deliveries, and asks GitHub to send each missing one again.
 It needs no setting of its own: it lists with the App's JWT, which needs no permission; the organization webhooks stay unlisted until the owner decides O-3 of `github-request-inventory.md`.

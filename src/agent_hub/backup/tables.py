@@ -695,6 +695,14 @@ EXCLUDED: Mapping[str, str] = {
         "the relay's position in github_delivery_raw (ADR-1937 section 4.5), which no export carries: a restored hub"
         " starts at 0 against an empty table"
     ),
+    "gh_hook_health": (
+        "how far the hub compared the list of deliveries of each GitHub webhook (ADR-2032 S1): no org's data; a"
+        " restored hub compares the lists of GitHub's three days again in its first walk"
+    ),
+    "gh_delivery_gap": (
+        "the listed GitHub deliveries the hub did not hold, of every hooked owner (ADR-2032 S1): no org's data, like"
+        " github_delivery_raw, which no export carries either"
+    ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
         " has it again within ten seconds"
