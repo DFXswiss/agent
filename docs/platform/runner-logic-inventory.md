@@ -5364,6 +5364,8 @@ covers that.
   - Items: GA-06
 - Module: `src/agent_runner/github/artefacts.py`
   - Items: GA-07
+- Module: `src/agent_runner/github/attribution.py`
+  - Items: none - pure derivation of the approval gate's attribution patterns from the vendor list of `vendor_names.py` at import, no I/O and no decision; the gate's use of them is the item of `approval_gate.py`
 - Module: `src/agent_runner/github/autofix.py`
   - Items: none - hands the hub's order "fix merge conflicts" with the hub's text, re-hand time and hold, and reports what happened; it reads no GitHub (ADR-1088; the hub decides)
 - Module: `src/agent_runner/github/automerge.py`

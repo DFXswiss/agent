@@ -1,11 +1,11 @@
 """U-HUB-outbox-timing (rule E-87, ADR-1191 sections 2 and 6) for FLEET-ASSIGNMENT: a `metrics` item of `SAMPLES` work
-VM samples, each carrying its assignment (a third of them CI VMs with a check), pushed with `POST /v1/device/outbox`
-against `OTHER_ASSIGNMENTS` rows of `hub.workvm_assignment`; every second round replaces the rows of the round before
-with a changed assignment, so the upsert updates rows and its history trigger keeps their old values. The whole request
-and the new statement (the upsert of `handlers_metrics.ASSIGNMENT`) are measured at the hub, the slowest of `CALLS`
-pushes each (`Timer` around the app's whole ASGI stack, ADR-1191 section 2), and printed (`pytest -s`). This route is
-open in ADR-1191 section 5 for the size of its body; held to the bound here is what this change adds, the upsert. The
-whole request is printed for the record beside the same item without an assignment (the request from before)."""
+VM samples of `WORKVMS` work VMs (4 rounds of samples, as a runner sends them; WORKVM-CAP allows 256 work VMs a push),
+each carrying its assignment (a third of them CI VMs with a check), pushed with `POST /v1/device/outbox` against
+`OTHER_ASSIGNMENTS` rows of `hub.workvm_assignment`; every second push replaces the rows of the push before with a
+changed assignment, so the upsert updates rows and its history trigger keeps their old values. Every request and the
+new statement (the upsert of `handlers_metrics.ASSIGNMENT`) are measured at the hub (`Timer` around the app's whole
+ASGI stack, ADR-1191 section 2), printed (`pytest -s`) and held to 100 ms each, the first (cold) push of each kind
+included; the same items without an assignment (the request from before) are held to it as well."""
 
 from __future__ import annotations
 
@@ -25,6 +25,8 @@ from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 SAMPLES, CALLS = 1_000, 10
+WORKVMS = 250
+"""The work VMs of one push: at most 256 (WORKVM-CAP), so a push's 1,000 samples are 4 rounds of 250 work VMs."""
 OTHER_ASSIGNMENTS = 200_000
 BOUND_SECONDS = 0.100
 UUID = "(substr(md5({0}), 1, 12) || '7' || substr(md5({0}), 14, 3) || '8' || substr(md5({0}), 18, 15))::uuid"
@@ -75,38 +77,45 @@ def test_a_metrics_push_with_assignments_holds_the_bound(seeded: Outbox, monkeyp
     seq = 0
 
     def push(named: bool, round_: int) -> None:
-        """One item; with assignments the VMs of a round pair are the same, the second one flips `executing`, so half
-        of the rounds insert and half update (with history)."""
+        """One item of `WORKVMS` work VMs, `SAMPLES // WORKVMS` samples each; with assignments the VMs of a push pair
+        are the same, the second one flips `executing`, so half of the pushes insert and half update (with history)."""
         nonlocal seq
         seq += 1
         vms = round_ // 2
         samples = [
             sample(
                 "workvm",
-                f"wvm-b{vms:03x}{index:04x}",
-                outbox.now(round_),
+                f"wvm-b{vms:03x}{index % WORKVMS:04x}",
+                outbox.now(round_ * 10 - index // WORKVMS),
                 session_id=session,
                 cpus=4,
-                **({"assignment": assignment(index, round_ % 2 == 0)} if named else {}),
+                **({"assignment": assignment(index % WORKVMS, round_ % 2 == 0)} if named else {}),
             )
             for index in range(SAMPLES)
         ]
         assert outbox.statuses(item(seq, "metrics", {"samples": samples})) == [(seq, "ok", None)]
 
     figures: dict[str, float] = {}
-    for named, name, first in ((True, "with assignments", 0), (False, "without assignments (for the record)", 100)):
+    every: list[float] = []
+    for named, name, first in ((True, "with assignments", 0), (False, "without assignments", 100)):
         timer.seen.clear()
         push(named, first)  # the first (cold) push of its kind, printed apart (ADR-1191 counts every request)
         figures[f"POST /v1/device/outbox {SAMPLES} samples {name}, first push"] = timer.seen[0]
+        every.extend(timer.seen)
+        timer.seen.clear()
         push(named, first + 1)
+        every.extend(timer.seen)
         gc.collect()
         timer.seen.clear()
         for round_ in range(CALLS):
             push(named, first + 2 + round_)
         figures[f"POST /v1/device/outbox {SAMPLES} samples {name}"] = max(timer.seen)
+        every.extend(timer.seen)
     figures["upsert into hub.workvm_assignment"] = max(upserts)
     shown = "; ".join(f"{name}: slowest {seconds * 1000:.1f} ms" for name, seconds in figures.items())
-    print(f"FLEET-ASSIGNMENT at the hub (workvm_assignment {OTHER_ASSIGNMENTS}): {shown}")
+    print(f"FLEET-ASSIGNMENT at the hub (workvm_assignment {OTHER_ASSIGNMENTS}, {WORKVMS} work VMs a push): {shown}")
     job_summary(f"`outbox/test_workvm_assignment_timing.py`: {shown}")
     assert figures["upsert into hub.workvm_assignment"] < BOUND_SECONDS, figures
+    # ADR-1191 section 1: every single request within the bound, the first push of each kind included
+    assert sum(seconds > BOUND_SECONDS for seconds in every) == 0, figures
     assert outbox.desk.rows("SELECT count(*) FROM hub.workvm_assignment")[0][0] > OTHER_ASSIGNMENTS

@@ -99,6 +99,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "requests",
         "scheduler",
         "sessions",
+        "stepconfirm",
         "storage",
         "stream",
         "subscriptions",

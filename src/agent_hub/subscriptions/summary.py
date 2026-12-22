@@ -1327,7 +1327,13 @@ def program_rows(connection: Connection, user: UUID, now: datetime, platform: Pl
 
 
 def shared_rows(
-    connection: Connection, usable: Sequence[Shared], now: datetime, platform: PlatformState | None
+    connection: Connection,
+    usable: Sequence[Shared],
+    now: datetime,
+    platform: PlatformState | None,
+    *,
+    held: Mapping[str, limits.Limit] | None = None,
+    readings: Mapping[UUID, dict[str, Any]] | None = None,
 ) -> list[Row]:
     """The rows of the subscriptions of other owners the caller's sessions may use (ADR-703, `usable_by`): each by
     its ID, in "DFX Workspace" (its use is never "measure only"), with its newest reading and the hub's states by
@@ -1337,11 +1343,16 @@ def shared_rows(
     one figure for the page and for the choice. The states hold the limits the hub keeps centrally
     (`agent_hub.models.limits`, ADR-818 section 6), read once for all of them. Each row carries the hub's verdict of
     the record (`verdict_rule.of_records`, the one the owner's own rows show; `platform` the verified platform
-    state): a record that does not verify is in no figure, here as there."""
-    held = limits.states(connection, [str(shared.id) for shared in usable], now)
+    state): a record that does not verify is in no figure, here as there. `held` and `readings`: the limits
+    (`limits.states` of the records' IDs at `now`) and the newest readings (`readings_of`) of exactly these records when
+    the caller read them already in its transaction - the access decision needs them besides the rows
+    (`agent_hub.models.access._org_reads`, ADR-1191: no second read of the same rows); None reads them here."""
+    if held is None:
+        held = limits.states(connection, [str(shared.id) for shared in usable], now)
     verdicts = verdict_rule.of_records(connection, [(shared.id, shared.owner) for shared in usable], platform)
-    # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
-    readings = readings_of(connection, [shared.id for shared in usable])
+    if readings is None:
+        # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
+        readings = readings_of(connection, [shared.id for shared in usable])
     rows = []
     for shared in usable:
         reading = readings.get(shared.id)
