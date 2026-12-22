@@ -210,9 +210,12 @@ def test_the_head_read_installation_s_requests_count_for_it_in_the_hub_s_meter(
     assert _branch(HeadReaderApp(made)).data == {"commit": {"sha": RECIPE_HEAD}}
     made.verify_head_read()
     found = {item.identity: item for item in meter.drain()}
-    second = found[hub_meter.identity_of(SECOND_INSTALLATION)]
+    second_identity, own_identity = hub_meter.identity_of(SECOND_INSTALLATION), made.meter_identity
+    assert second_identity is not None
+    assert own_identity is not None
+    second = found[second_identity]
     assert (second.limit, second.remaining, dict(second.counted)) == (5000, 4990, {"read": 2})
-    own = found.get(made.meter_identity)
+    own = found.get(own_identity)
     assert own is None or own.limit != 5000  # the provider's own installation never takes the other one's word
     assert made.app_meter_identity in found  # the mints of both reads, with the App's JWT
 

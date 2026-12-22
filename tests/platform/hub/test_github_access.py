@@ -281,14 +281,15 @@ def test_the_installation_s_own_client_is_in_the_hub_meter(monkeypatch: pytest.M
     assert source() is None  # the second page met the rate limit: no answer, the scope keeps its last one
     source.close()
     taken = {item.identity: item for item in meter.drain()}
-    assert set(taken) == {
-        hub_meter.identity_of(found.credentials.installation_id),
-        hub_meter.app_identity_of(found.credentials.app_id),
-    }
-    own = taken[hub_meter.identity_of(found.credentials.installation_id)]
+    own_identity = hub_meter.identity_of(found.credentials.installation_id)
+    app_identity = hub_meter.app_identity_of(found.credentials.app_id)
+    assert own_identity is not None
+    assert app_identity is not None
+    assert set(taken) == {own_identity, app_identity}
+    own = taken[own_identity]
     assert (own.resource, own.limit, own.remaining, own.reset) == ("core", 15000, 0, 1800000600)
     assert (dict(own.counted), dict(own.held), dict(own.longest)) == ({"read": 2}, {"read": 1}, {"read": 600})
-    app = taken[hub_meter.app_identity_of(found.credentials.app_id)]
+    app = taken[app_identity]
     assert (app.resource, app.limit, app.remaining, app.reset) == ("core", 5000, 4999, 1800003000)
     assert (dict(app.counted), dict(app.held)) == ({"read": 1}, {})
 

@@ -3,7 +3,7 @@ counted ones per session, once the hub took them.
 
 The client counts every request on the budget of its identity and resource (`quota.Budget.tally`) besides the daemon's
 meter; a report carries them only after an answer that named `breakdown: true` (an older hub refuses unknown fields),
-the largest first and in the contract's form, and before that every collect drops them, so the first report with them
+in the order counted and in the contract's form, and before that every collect drops them, so the first report with them
 names only its own interval; a report the hub did not take gives them back. Red on the old state: the meter counted
 them per daemon only, without identity, for the local textfile.
 """
@@ -116,21 +116,29 @@ def test_a_report_carries_the_breakdown_only_once_the_hub_took_it() -> None:
     assert budget.session_calls == {SESSION: 3, OTHER_SESSION: 1}
 
 
-def test_a_report_keeps_the_largest_labels_of_all_its_budgets_within_the_hub_s_bounds() -> None:
+def test_a_report_cuts_at_the_hub_s_bounds_and_carries_the_rest_without_ranking() -> None:
     """Review 2 of 4ac0b44: the hub writes a report's breakdown in one statement, so a report carries at most
-    `MAX_CALLS` labels and `MAX_SESSION_CALLS` session counts in all its budgets together, the largest of the report."""
+    `MAX_CALLS` labels and `MAX_SESSION_CALLS` session counts in all its budgets together. The device ranks nothing
+    (E-76, ADR-820): the first ones in the report's order go, whatever their counts, and the rest stays on its budget
+    for the next report - red before, when the device kept the largest and dropped the others."""
     hub = Hub()
     ctx = context(hub)
     first = seen(gate(ctx).budget("core"))
     second = seen(gate(ctx).budget("graphql"))
     for number in range(300):
-        _tally(first, "keeper", None, f"GET /repos/{{r}}/a{number}", "counted", times=2)  # 600 requests
-        _tally(second, "keeper", None, f"GET /repos/{{r}}/b{number}", "counted", times=1 + (number < 150))
-    items, _taken = budgets.collect(ctx.github_settings.gates, breakdown=True)
+        _tally(first, "keeper", None, f"GET /repos/{{r}}/a{number}", "counted", times=1)
+        _tally(second, "keeper", None, f"GET /repos/{{r}}/b{number}", "counted", times=2)
+    items, taken = budgets.collect(ctx.github_settings.gates, breakdown=True)
     lengths = [len(item["calls"]) for item in items]
     assert sum(lengths) == budgets.MAX_CALLS == 400
-    assert lengths == [300, 100]  # the 300 labels of 2 and 100 of the 150 labels of 2 in the other budget
-    assert all(call["count"] == 2 for item in items for call in item["calls"])
+    assert lengths == [300, 100]  # the order of the report, not the larger counts of the second budget
+    assert [call["endpoint"] for call in items[1]["calls"]] == [f"GET /repos/{{r}}/b{n}" for n in range(100)]
+    assert first.calls == {}
+    assert second.calls == {("keeper", f"GET /repos/{{r}}/b{n}", "counted"): 2 for n in range(100, 300)}
+    assert len(taken[1].calls) == 100  # a report the hub does not take gives back only what it carried
+    items, _taken = budgets.collect(ctx.github_settings.gates, breakdown=True)
+    assert [len(item["calls"]) for item in items] == [0, 200]  # the next report carries the rest
+    assert second.calls == {}
 
 
 def test_the_daemon_sends_the_breakdown_after_an_answer_that_names_it() -> None:

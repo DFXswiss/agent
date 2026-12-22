@@ -58,12 +58,15 @@ def test_the_app_s_jwt_answers_count_in_the_app_s_bucket_not_the_installation_s(
     made = provider(github, key)
     assert made.installed_repositories() is not None
     found = {item.identity: item for item in meter.drain()}
-    assert set(found) == {made.meter_identity, made.app_meter_identity}
-    own = found[made.meter_identity]
+    own_identity, app_identity = made.meter_identity, made.app_meter_identity
+    assert own_identity is not None
+    assert app_identity is not None
+    assert set(found) == {own_identity, app_identity}
+    own = found[own_identity]
     assert (own.limit, own.remaining, dict(own.counted)) == (15000, 14000, {"read": 1})
     jwt_calls = [call for call in github.calls if call.path.startswith("/app")]
-    assert dict(found[made.app_meter_identity].counted) == {"read": len(jwt_calls)}
-    assert found[made.app_meter_identity].limit is None  # the double names no rate of the App: none taken over
+    assert dict(found[app_identity].counted) == {"read": len(jwt_calls)}
+    assert found[app_identity].limit is None  # the double names no rate of the App: none taken over
 
 
 @pytest.mark.parametrize("status", [401, 404, 502])

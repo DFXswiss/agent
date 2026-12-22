@@ -31,6 +31,7 @@ from typing import Any
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from agent_hub.audit.chain import append_audits
 from agent_hub.github_budgets import capacity, defects, hub_meter, jobs, routes
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
@@ -168,7 +169,7 @@ def test_the_capacity_view_and_a_report_with_holds_hold_the_bound(
     reader, device = admin(watch).browser, watch.fleet.client(watch.shared)
     sessions = [watch.session(watch.shared, watch.mine.default_wg)[1] for _ in range(routes.MAX_SESSIONS)]
     reports = _largest_reports(watch, sessions)
-    monkeypatch.setattr(defects, "append_audits", _timed_append(defects.append_audits))
+    monkeypatch.setattr(defects, "append_audits", _timed_append(append_audits))  # the name `defects` calls
     LOCKED.clear()
     gc.collect()  # the garbage of the seeding, noise the routes do not cause (as `autofix/test_autofix_timing.py`)
     folds: list[float] = []

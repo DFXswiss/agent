@@ -79,8 +79,9 @@ MAX_APPS = 20
 MAX_EVENTS = 100
 MAX_OWNERS = 100
 MAX_CALLS = 400
-"""The breakdown items a report carries at most in all its budgets together, the largest of the report (the hub's
-`routes.MAX_CALLS`, which refuses a report with more): the hub writes them in one statement within 100 ms."""
+"""The breakdown items a report carries at most in all its budgets together (the hub's `routes.MAX_CALLS`, which
+refuses a report with more): the hub writes them in one statement within 100 ms. The first ones in the report's order
+go; the rest stays on its budget for the next report (`_within`), and the hub ranks them (E-76)."""
 MAX_SESSION_CALLS = 200
 """The session counts a report carries at most in all its budgets together (the hub's `routes.MAX_SESSION_CALLS`)."""
 HELD_ALERT = "github_person_held"
@@ -130,41 +131,32 @@ class Taken:
     session_calls: dict[str, int] = field(default_factory=dict)
 
 
-def _calls(found: Mapping[tuple[str, str, str], int]) -> list[dict[str, Any]]:
-    """The breakdown items of a budget (module docstring, "The breakdown"), the largest first, at most `MAX_CALLS`; a
-    label outside the contract's form is left out (`give_back` keeps nothing of it either)."""
-    rows: list[dict[str, Any]] = [
-        {"kind": kind, "endpoint": endpoint, "outcome": outcome, "count": count}
+def _calls(found: Mapping[tuple[str, str, str], int]) -> dict[tuple[str, str, str], int]:
+    """The breakdown labels of a budget in the contract's form (module docstring, "The breakdown"), in the order the
+    client counted them; a label outside the form is left out (`give_back` keeps nothing of it either). The device
+    neither orders nor picks them: the hub ranks (E-76, ADR-820)."""
+    return {
+        (kind, endpoint, outcome): count
         for (kind, endpoint, outcome), count in found.items()
         if count > 0 and _KIND_RE.fullmatch(kind) and _ENDPOINT_RE.fullmatch(endpoint) and outcome in quota.OUTCOMES
-    ]
-    rows.sort(key=lambda row: (-row["count"], row["kind"], row["endpoint"], row["outcome"]))
-    return rows[:MAX_CALLS]
+    }
 
 
-def _session_calls(found: Mapping[str, int]) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = [
-        {"session": session, "count": count}
-        for session, count in found.items()
-        if count > 0 and _SESSION_RE.fullmatch(session)
-    ]
-    rows.sort(key=lambda row: (-row["count"], row["session"]))
-    return rows[:MAX_SESSION_CALLS]
+def _session_calls(found: Mapping[str, int]) -> dict[str, int]:
+    """The counted requests per session in the contract's form, in the order the client counted them."""
+    return {session: count for session, count in found.items() if count > 0 and _SESSION_RE.fullmatch(session)}
 
 
-def _largest(items: list[dict[str, Any]], field_name: str, bound: int) -> None:
-    """Keep the `bound` largest entries of `field_name` over all items of a report (each item's list stays largest
-    first); the smaller ones are dropped from the breakdown, which shows the largest anyway."""
-    ranked = sorted(
-        (
-            (-row["count"], index, position)
-            for index, item in enumerate(items)
-            for position, row in enumerate(item[field_name])
-        ),
-    )
-    keep = {(index, position) for _count, index, position in ranked[:bound]}
-    for index, item in enumerate(items):
-        item[field_name] = [row for position, row in enumerate(item[field_name]) if (index, position) in keep]
+def _within(found: dict[Any, int], room: int, carried: dict[Any, int]) -> dict[Any, int]:
+    """The first `room` entries of `found` in its order - a plain cut to the contract's bound per report, no ranking -
+    and the rest added to `carried` (the budget's own counts), so the next report carries it and nothing is lost."""
+    kept: dict[Any, int] = {}
+    for key, count in found.items():
+        if len(kept) < room:
+            kept[key] = count
+        else:
+            carried[key] = carried.get(key, 0) + count
+    return kept
 
 
 def reporter_for(context: Any) -> Reporter:
@@ -197,6 +189,7 @@ def collect(gates: Mapping[str, Any], *, breakdown: bool = False) -> tuple[list[
     report that carries them names only its own interval, never everything since the process started."""
     items: list[dict[str, Any]] = []
     taken: list[Taken] = []
+    room_calls, room_sessions = MAX_CALLS, MAX_SESSION_CALLS
     for key, gate in sorted(gates.items()):
         for resource, budget in sorted(gate.budgets.items()):
             if budget.limit is None or budget.remaining is None or budget.reset is None or len(items) >= MAX_BUDGETS:
@@ -221,14 +214,16 @@ def collect(gates: Mapping[str, Any], *, breakdown: bool = False) -> tuple[list[
             per_session: dict[str, int] = {}
             drained = budget.drained_calls()
             if breakdown:
-                calls, per_session = drained
-                item["calls"] = _calls(calls)
-                item["session_calls"] = _session_calls(per_session)
+                calls = _within(_calls(drained[0]), room_calls, budget.calls)
+                per_session = _within(_session_calls(drained[1]), room_sessions, budget.session_calls)
+                room_calls, room_sessions = room_calls - len(calls), room_sessions - len(per_session)
+                item["calls"] = [
+                    {"kind": kind, "endpoint": endpoint, "outcome": outcome, "count": count}
+                    for (kind, endpoint, outcome), count in calls.items()
+                ]
+                item["session_calls"] = [{"session": session, "count": count} for session, count in per_session.items()]
             items.append(item)
             taken.append(Taken(key, resource, identity, budget, counted, held, longest, calls, per_session))
-    if breakdown:
-        _largest(items, "calls", MAX_CALLS)
-        _largest(items, "session_calls", MAX_SESSION_CALLS)
     return items, taken
 
 
