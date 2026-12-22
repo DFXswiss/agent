@@ -11,7 +11,8 @@ The hub's job `subscriptions.prepare_courses` now keeps each record's and token 
 - The course equals the one the request computed before from every sample at the time of its preparation; `subscriptions.prune_history` may since have removed samples it was computed from.
 - The course is the one the request computed before, also for a record named like a token file (`names`): the request folds the file's part into the record's where the record has no sample of its own.
 - A span whose `step` is none of 300, 1800, 7200 and 21600 seconds is `400 request_invalid` with the pointer `/step`, one whose `since` is not on the step's grid (a multiple of the step since the epoch) is `400 request_invalid` with the pointer `/since`: the hub prepares no course for them.
-  The web and the agent tool ask only these.
+- A span whose `since` lies before the prepared window of its step is `400 request_invalid` with the pointer `/since` as well: the window is the longest range of the step (24 hours, 7, 30 and 90 days) and two steps before it, ending with the step that holds the hub's now; so a span longer than that range, or one that ended in the past beyond it, is refused (before, the hub computed it from the samples).
+  The web and the agent tool ask only spans inside it: the web from the range and its lead step, the tool from the range, both ending with the step that holds their now (the second step covers a clock up to a step behind the hub's).
 
 ## Agent tool
 

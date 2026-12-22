@@ -23,10 +23,13 @@ their keys, never a file series by its prefix (a label no longer listed, or one 
 
 **The grid** (`STEPS`, `window`): the four steps of the ranges of the web (`HISTORY_RANGES` of
 `web/src/core/subscriptions/summary.ts`, the same in `agent_platform.subsummary.RANGES`), each prepared over the longest
-range of its step and its lead step, ending with the step that holds the job's now (as `historyWindow` of the web). A
-span with another step is `400 request_invalid` (`/step`), one whose start is not on the step's grid (a multiple of the
-step since the epoch) is `400 request_invalid` (`/since`): the hub prepares no course for them. The web and the agent
-tool ask only these.
+range of its step and `LEAD_STEPS` steps before it, ending with the step that holds the job's now (as `historyWindow` of
+the web). A span with another step is `400 request_invalid` (`/step`), one whose start is not on the step's grid (a
+multiple of the step since the epoch) or before the window of its step at the request's now (`window`: a span longer
+than the longest range of its step, or one that ended in the past beyond it) is `400 request_invalid` (`/since`): the
+hub prepares no course for them. The web and the agent tool ask only these: the web from `to - range - step`
+(`leadRange`), the tool from `to - range`, `to` the end of the step that holds their now - within the window while
+their clock is less than a step behind the hub's (the second lead step).
 """
 
 from __future__ import annotations
@@ -47,6 +50,9 @@ Connection = psycopg.Connection[Any]
 
 STEPS: dict[int, int] = {300: 86_400, 1800: 604_800, 7200: 2_592_000, 21_600: 7_776_000}
 """Per step of the web the length in seconds of its longest range (`HISTORY_RANGES` of the web)."""
+LEAD_STEPS = 2
+"""The steps prepared before the longest range of a step: the web's lead step (`leadRange`) and one for a client whose
+clock is up to a step behind the hub's (module docstring, "The grid")."""
 
 READ = (
     "SELECT series, since, prepared_at, codes, general, fable FROM hub.subscription_course_series"
@@ -65,11 +71,11 @@ def file_series(user: UUID | str, label: str) -> str:
 
 
 def window(step: int, now: datetime) -> history.Query:
-    """The span of the prepared course of `step` at `now`: the longest range of the step and its lead step, ending with
-    the step that holds `now` (module docstring)."""
+    """The span of the prepared course of `step` at `now`: the longest range of the step and `LEAD_STEPS` steps before
+    it, ending with the step that holds `now` (module docstring)."""
     seconds = int(now.timestamp())
     until = datetime.fromtimestamp((seconds // step + 1) * step, UTC)
-    return history.Query(until - timedelta(seconds=STEPS[step] + step), until, step)
+    return history.Query(until - timedelta(seconds=STEPS[step] + LEAD_STEPS * step), until, step)
 
 
 def on_grid(moment: datetime, step: int) -> bool:
@@ -100,11 +106,15 @@ def decoded(row: tuple[Any, ...]) -> tuple[str, Series]:
     return str(series), Series(since, prepared_at, bytes(codes), array("d", bytes(general)), array("d", bytes(fable)))
 
 
-def read(connection: Connection, keys: list[str], span: history.Query) -> dict[str, Series]:
-    """The prepared series of `keys` (a request's rows and the token files listed now) for the step of `span`, by
-    their key; a key without a prepared series is missing (module docstring)."""
+def checked(span: history.Query, now: datetime) -> None:
+    """A span the hub prepares the course of (module docstring, "The grid"); `400 request_invalid` with the pointer."""
     if span.step not in STEPS:
         raise HubError("request_invalid", detail={"pointers": ["/step"]})
-    if not on_grid(span.since, span.step):
+    if not on_grid(span.since, span.step) or span.since < window(span.step, now).since:
         raise HubError("request_invalid", detail={"pointers": ["/since"]})
+
+
+def read(connection: Connection, keys: list[str], span: history.Query) -> dict[str, Series]:
+    """The prepared series of `keys` (a request's rows and the token files listed now) for the step of `span` (a span
+    `checked` admits), by their key; a key without a prepared series is missing (module docstring)."""
     return dict(decoded(row) for row in connection.execute(READ, (span.step, sorted(set(keys)))).fetchall())

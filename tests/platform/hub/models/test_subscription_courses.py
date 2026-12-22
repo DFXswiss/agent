@@ -7,7 +7,7 @@ record named like a token file, at the time of the preparation."""
 from __future__ import annotations
 
 import itertools
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -19,6 +19,7 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import courses, history, jobs, prepared, summary
+from agent_platform import subsummary
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_subscription_history import _reading
 from tests.platform.hub.models.test_subscription_summary import NAMED, VIEW, _operator, _record
@@ -202,13 +203,40 @@ def test_a_piece_of_the_records_gives_the_rows_of_the_owners_read(keys: Keys) ->
         )
 
 
-@pytest.mark.parametrize(("step", "shift", "pointer"), [("600", 0, "/step"), ("300", 60, "/since")])
-def test_a_span_the_hub_prepares_no_course_for_is_refused(keys: Keys, step: str, shift: int, pointer: str) -> None:
-    since = bucket_start(keys.hub.clock()) - timedelta(hours=1) + timedelta(seconds=shift)
+@pytest.mark.parametrize(
+    ("step", "back", "shift", "pointer"),
+    [
+        ("600", 3600, 0, "/step"),  # no step of the web
+        ("300", 3600, 60, "/since"),  # off the grid of its step
+        ("300", 33 * 3600, 0, "/since"),  # longer than the longest range of the step (24 hours)
+        ("300", 2 * 86_400, 0, "/since"),  # an hour that ended yesterday
+        ("1800", 8 * 86_400, 0, "/since"),
+        ("21600", 92 * 86_400, 0, "/since"),
+    ],
+)
+def test_a_span_the_hub_prepares_no_course_for_is_refused(
+    keys: Keys, step: str, back: int, shift: int, pointer: str
+) -> None:
+    """`since` `back` seconds before now on the grid of the step (moved by `shift`), an hour long."""
+    grid = int(step) if int(step) in courses.STEPS else 300
+    since = datetime.fromtimestamp((int(keys.hub.clock().timestamp()) - back) // grid * grid + shift, UTC)
     query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1)), "step": step}
     answer = keys.bill.meter.scene.writer.browser.get(SUMMARY, params=query, extensions={"contract": False})
     assert answer.status_code == 400, answer.text
     assert answer.json() == {"error": "request_invalid", "detail": {"pointers": [pointer]}}
+
+
+@pytest.mark.parametrize("range_id", ["1h", "5h", "24h", "7d", "30d", "90d"])
+@pytest.mark.parametrize("behind", [0, 299])
+def test_the_spans_of_the_web_and_the_tool_are_prepared(range_id: str, behind: int) -> None:
+    """The spans the web (`historyWindow(leadRange(range))`) and the agent tool (`subsummary.history`) ask, also from
+    a clock up to a step of 5 minutes behind the hub's, start within the window of their step (`courses.checked`)."""
+    seconds, step = subsummary.RANGES[range_id]
+    now = parse_time("2026-12-22T18:00:01.000Z")  # just after a step of every range: a clock behind is one step back
+    until = (int(now.timestamp()) - behind) // step * step + step
+    for since in (until - seconds - step, until - seconds):  # the web's lead step, the tool's range
+        span = history.Query(datetime.fromtimestamp(since, UTC), datetime.fromtimestamp(until, UTC), step)
+        courses.checked(span, now)
 
 
 def test_steps_after_the_preparation_have_no_figure(keys: Keys) -> None:
@@ -384,7 +412,7 @@ def test_an_older_pass_never_replaces_a_newer_series(keys: Keys) -> None:
 def test_pieces_cover_a_span_on_the_grid() -> None:
     span = courses.window(21_600, bucket_start(parse_time("2026-12-01T12:00:00.000Z")))
     found = list(prepared.pieces(span.since, span.until, 21_600))
-    assert len(found) == 13  # 90 days and the lead step of 6 hours in weeks
+    assert len(found) == 13  # 90 days and the two lead steps of 6 hours in weeks
     assert found[0].since == span.since
     assert found[-1].until == span.until
     assert all(piece.until == after.since for piece, after in itertools.pairwise(found))

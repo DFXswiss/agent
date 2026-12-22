@@ -9,7 +9,7 @@
 -- (`agent_hub.subscriptions.courses`).
 --
 -- `subscription_course_series`: one row per series - a record (`r:<record>`) or a token file as an operator is shown it
--- (`f:<user>:<label>`) - and step (300, 1800, 7200 or 21600 s), over the longest range of the step and its lead step:
+-- (`f:<user>:<label>`) - and step (300, 1800, 7200 or 21600 s), over the longest range of the step and two steps before it:
 -- `since` the start of its first step, `prepared_at` the time of its last preparation, and per step one byte `codes`
 -- (0 no sample, 1 a sample, 2 a fresh measurement) and one double per variant in `general` and `fable` (NaN: no
 -- figure). Replaced by the next pass, derived from the samples, which stay (rule E-66: `agent_hub.storage.history.EXEMPT`,

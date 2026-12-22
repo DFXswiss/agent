@@ -1715,6 +1715,8 @@ def read(
     (`agent_hub.subscriptions.courses`, ADR-1191 section 4): computing it here read 72,200 samples at 200 subscriptions
     over 90 days. `programs`: the switch `multi_agent` is on, so the caller's own subscription logins of the second
     agent program are rows too (`program_rows`); off, they are read not at all."""
+    if query.span is not None:
+        courses.checked(query.span, now)  # a span the job prepares, before any read
     found = course_rows(connection, user, query, platform, now, programs=programs)
     rows = found.rows
     if query.span is None:
