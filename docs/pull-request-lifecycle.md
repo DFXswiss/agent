@@ -36,6 +36,7 @@ The same page or the same files are no reason to stack.
 Stacking is allowed only when the work is impossible without another open pull request's unmerged code and that pull request is free of conflicts at that moment (`mergeable` freshly read true); the stacked pull request still targets the base branch, never the other pull request's branch.
 Its text names the lower pull request under `Depends on`, which commits belong to it, and the merge order `after <repo>#<n>`.
 It stays a draft, without a review comment, Ready or merge, until the lower pull request is merged and the upper branch is brought over; then the lower one is dropped from `Depends on`.
+Until then the session ends its turn and says that the pull request waits for `<repo>#<n>`; nothing wakes it when the lower pull request merges, so the next instruction continues it, or the session asks a person to tell it when the lower one is merged.
 After the lower pull request's (squash) merge the upper branch is brought over with `github.merge_base`, never `github.rebase`: in each conflict the base side wins for the lower pull request's content, and the diff against the base must then show only the pull request's own change.
 The team's git conventions skill states the same rule.
 `mergeable` is read right after the draft is opened and after every push; only `true` passes, and a conflict is resolved before further work.

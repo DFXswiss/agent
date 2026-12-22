@@ -926,6 +926,9 @@ Where the branch starts:
     `after <repo>#<n>`;
   - keep your pull request a draft, without a review comment, Ready or `github.merge`, until the lower one is merged
     and your branch is brought over; then drop the lower one from `Depends on`;
+  - until then end your turn and say in your answer that the pull request waits for `<repo>#<n>`; nothing wakes you
+    when it merges (section "Waiting for work you started"), so the next instruction continues it, or ask with
+    `human.question` to be told when it is merged;
   - after the lower one is merged (also squashed), bring your branch over with `github.merge_base`, never with
     `github.rebase`: in each conflict take the base side for the lower pull request's content and your side only for
     your own changes, then check that the diff against the base shows only your own change before you commit with
