@@ -51,6 +51,14 @@ class Pinned:
     org: str = ""
 
 
+FACTS_PENDING = "facts_pending"
+"""The one reason of an assessment that could not judge the head because the hub has no fresh facts of it yet
+(`agent_hub.mergepolicy.engine.HubAssessor`; the engine's verdict `unknown` on its rule `facts`): no fact of the head
+failed, so the executor keeps the request queued and assesses it again once the reader built the facts - a live request
+makes them due first (`agent_hub.automerge.hubfacts.due`) - instead of refusing it (incident of 2026-12-22: agent#2035
+was refused three times for it and then merged by hand)."""
+
+
 @dataclass(frozen=True)
 class Assessment:
     """The decision engine's verdict on exactly `head_sha`: `passes` only when every condition holds."""

@@ -335,3 +335,13 @@ def held(env: Any, vm_id: str, metrics: GuestMetrics) -> int:
     if not found:
         del env.held[vm_id]
     return len(found)
+
+
+def held_resumes(env: Any, vm_id: str) -> tuple[str, ...]:
+    """The sessions of the resumes placed on the VM that may not have reached its guest yet (`VmEnv.held` younger than
+    `HOLD_S`, as `held` counts them without the guest's report), in ID order. Such a resume's row still names the VM
+    it left until its guest takes it (`prompts.resume`), so the session store does not show it here (ADR-093
+    addendum of 2026-12-22). Reads only: `held` and `VmManager._release` drop the old ones."""
+    found = env.held.get(vm_id) or {}
+    now = env.clock()
+    return tuple(sorted(sid for sid, since in found.items() if now - since < HOLD_S))

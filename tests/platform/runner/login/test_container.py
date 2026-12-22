@@ -10,8 +10,10 @@ import contextlib
 import importlib.metadata
 import json
 import os
+import shutil
 import socket
-from collections.abc import Sequence
+import tempfile
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -227,6 +229,23 @@ class FakeManager:
         self.exited = True
 
 
+REAL_ROOTLESS_SOCKET = container.rootless_socket
+"""`rootless_socket` itself, before `own_runtime` replaces it for every test."""
+
+
+@pytest.fixture(autouse=True)
+def own_runtime(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """A short runtime directory of this account (0700) for each test in place of `/run/user/<uid>`: a box that does
+    not fit beside a long `tmp_path` lands here, never in the machine's real runtime or temporary directory, and goes
+    with the test."""
+    runtime = Path(tempfile.mkdtemp(prefix="rt-"))
+    monkeypatch.setattr(container, "rootless_socket", lambda uid=None: runtime / "docker.sock")
+    try:
+        yield runtime
+    finally:
+        shutil.rmtree(runtime, ignore_errors=True)
+
+
 def workdir(tmp_path: Path) -> Path:
     found = tmp_path / "login-req1"
     found.mkdir(mode=0o700)
@@ -298,6 +317,49 @@ def test_the_socket_paths_fit_a_unix_socket_address() -> None:
     assert container.box_path(home / "login-a", "a") != container.box_path(home / "login-b", "b")
 
 
+def test_a_long_working_directory_puts_the_box_where_its_sockets_fit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = Path(tempfile.mkdtemp(prefix="rt-"))  # private to this account, like /run/user/<uid>
+    try:
+        long = tmp_path / ("x" * 60) / ("y" * 60) / "login-req1"
+        box = container.box_path(long, "req1", runtime)
+        assert box.parent == runtime
+        assert len(str(box / "mount" / container.CONTROL_SOCKET).encode()) <= container.SOCKET_PATH_MAX
+        assert container.box_path(tmp_path / ("z" * 120) / "login-req1", "req1", runtime) != box
+        runtime.chmod(0o755)  # another account may enter it: not a place for a login's sockets
+        elsewhere = container.box_path(long, "req1", runtime)
+        assert elsewhere.parent == Path(tempfile.gettempdir())
+        assert len(str(elsewhere / "mount" / container.CONTROL_SOCKET).encode()) <= container.SOCKET_PATH_MAX
+        # no runtime directory at all: the temporary directory
+        assert container.box_path(long, "req1", tmp_path / "missing").parent == Path(tempfile.gettempdir())
+        # a link to a private directory is no runtime directory either
+        runtime.chmod(0o700)
+        link = runtime.parent / (runtime.name + "-link")
+        link.symlink_to(runtime, target_is_directory=True)
+        try:
+            assert container.box_path(long, "req1", runtime).parent == runtime
+            assert container.box_path(long, "req1", link).parent == Path(tempfile.gettempdir())
+        finally:
+            link.unlink()
+        # without a runtime named: the directory of the rootless engine's socket
+        monkeypatch.setattr(container, "rootless_socket", lambda uid=None: runtime / "docker.sock")
+        assert container.box_path(long, "req1").parent == runtime
+        # a private runtime directory whose paths do not fit: the temporary directory
+        deep = tmp_path / ("r" * 100)
+        deep.mkdir(mode=0o700)
+        monkeypatch.setattr(container, "rootless_socket", lambda uid=None: deep / "docker.sock")
+        assert container.box_path(long, "req1").parent == Path(tempfile.gettempdir())
+        # not even the temporary directory fits: refused before anything starts
+        far = str(tmp_path / ("t" * 100))
+        monkeypatch.setattr(tempfile, "gettempdir", lambda: far)
+        with pytest.raises(SandboxError) as caught:
+            container.box_path(long, "req1")
+        assert caught.value.reason == "box_invalid"
+    finally:
+        runtime.rmdir()
+
+
 @pytest.mark.parametrize("request_id", ["", "../x", "a b", "-x", "x" * 65, "a;rm"])
 def test_a_request_id_docker_cannot_name_is_refused(request_id: str) -> None:
     with pytest.raises(SandboxError) as caught:
@@ -314,7 +376,7 @@ def test_the_docker_client_reads_no_login_and_talks_only_to_the_rootless_engine(
         "DOCKER_HOST": "unix:///run/user/1234/docker.sock",
         "LC_ALL": "C",
     }
-    assert container.rootless_socket(1234) == engine
+    assert REAL_ROOTLESS_SOCKET(1234) == engine
     assert container.DOCKER.startswith("/")
 
 
@@ -1105,7 +1167,8 @@ def test_a_failing_docker_run_refuses_with_its_reason(tmp_path: Path) -> None:
 
 def test_a_login_directory_that_exists_already_refuses_before_anything_starts(tmp_path: Path) -> None:
     work = workdir(tmp_path)
-    container.box_path(work, "req1").write_text("", encoding="utf-8")  # not ours to replace
+    planted = container.box_path(work, "req1")  # beside the work directory or in this test's own runtime directory
+    planted.write_text("", encoding="utf-8")  # not ours to replace
     docker = FakeDocker()
 
     async def go() -> None:
@@ -1113,10 +1176,14 @@ def test_a_login_directory_that_exists_already_refuses_before_anything_starts(tm
             IMAGE, "req1", work, URL, starter=FakeManager, timeout=5.0, log=lambda _: None, run=docker
         )
 
-    with pytest.raises(SandboxError) as caught:
-        asyncio.run(go())
-    assert caught.value.reason == "box_invalid"
-    assert docker.calls == []
+    try:
+        with pytest.raises(SandboxError) as caught:
+            asyncio.run(go())
+        assert caught.value.reason == "box_invalid"
+        assert docker.calls == []
+        assert planted.is_file()  # left as it was
+    finally:
+        planted.unlink(missing_ok=True)
 
 
 def test_the_sweep_and_the_helpers_fail_quietly(monkeypatch: pytest.MonkeyPatch) -> None:

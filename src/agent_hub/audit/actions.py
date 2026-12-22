@@ -89,6 +89,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_open_counts",  # ADR-1516
         "read.org.pull_open_history",  # the history of the open pull requests (`agent_hub.pulls.history`)
         "read.org.pull_open_list",  # ADR-1516 section 5
+        "read.org.pull_open_all",  # ADR-1516 section 10
         "read.org.pull_overview",  # ADR-1516
         "org.pull_overview",  # ADR-1516
         "read.platform.github_hooks",
@@ -137,6 +138,8 @@ AUDIT_ACTIONS = frozenset(
         "workgroup.merge_constraints",  # ADR-1316 D-7, amendment of 2026-12-19
         "org.merge_manager",  # ADR-1660, owner decision of 2026-12-18
         "org.merge_manager_end",  # ADR-1660, owner decision of 2026-12-18
+        "auth.step_confirmation",  # ADR-1750 gap G1, decision of 2026-12-19
+        "read.me.step_confirmations",  # ADR-1750 gap G1, decision of 2026-12-19
         "mac_booking.book",
         "mac_booking.assign",
         "mac_booking.end",
@@ -442,6 +445,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.audit",
         "read.org.audit.verify",
         "read.org.billing",
+        "read.org.access",
         "read.org.market_prices",
         "read.org.usage.hours",
         "read.org.costs",

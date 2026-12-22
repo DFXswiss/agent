@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import httpx
@@ -25,6 +26,7 @@ from agent_hub.tasks import service
 from agent_hub.workitems import store
 from tests.platform.hub.boards.support import capture, fields, move, rank_many, rank_of, refusal, topic
 from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.worklogs import support as worklogs
@@ -307,43 +309,86 @@ def test_no_rank_left_is_a_conflict(desk: Desk, owner: psycopg.Connection[Any]) 
 # ------------------------------------------------------------------------- a deadlock is a conflict, never a failure
 
 
-def _deadlocked_create(desk: Desk, topic_id: str | None) -> httpx.Response:
-    """A real deadlock the database chooses the create for: a third connection holds the row of the organization's
-    task counter; the create holds its workgroup's `scope_head` row (`append_events`) and waits for the counter at its
-    insert; only then does the third connection ask for that `scope_head` row. The create waited first, so its deadlock
-    check runs first and ends its own transaction; the third connection goes on."""
+def _scope_head_held(desk: Desk) -> bool:
+    """Whether another transaction holds the row lock of the workgroup's `scope_head` now: a probe that never waits
+    (`NOWAIT`), so it proves who holds the row without making anybody wait for it."""
+    with desk.hub.pool.connection() as probe:
+        try:
+            with probe.transaction():
+                probe.execute("SELECT 1 FROM hub.scope_head WHERE scope_id = %s FOR UPDATE NOWAIT", (desk.wg,))
+        except psycopg.errors.LockNotAvailable:
+            return True
+    return False
+
+
+def _create_holding_the_scope_head(desk: Desk, topic_id: str | None) -> httpx.Response:
+    """The order a create takes its rows in (`agent_hub.workitems.store.LOCK_ORDER`, step 3): a third connection holds
+    the row of the organization's task counter; the create waits for it at its insert while it already holds its
+    workgroup's `scope_head` row (`append_events`), which a probe that never waits finds held. So a create takes the
+    `scope_head` row before the task counter, and no hub path of this release takes them the other way round, so they
+    never deadlock each other. The counter is let go as soon as the create waits for it (`lock_waits`), so the create's
+    statement waits only as long as the test needs to see that."""
     capture(desk)  # the organization's task counter exists
     with desk.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SET LOCAL statement_timeout = '20s'")
         connection.execute("SELECT 1 FROM hub.task_counter WHERE org_id = %s FOR UPDATE", (desk.org,))
         create = _Run(_create(desk, topic_id))
-        deadline = time.monotonic() + WAIT
-        while _waiting(desk) == 0:
-            assert time.monotonic() < deadline, "the create never waited for the task counter"
-            time.sleep(0.02)
-        time.sleep(0.2)
-        connection.execute("SELECT 1 FROM hub.scope_head WHERE scope_id = %s FOR UPDATE", (desk.wg,))
+        until_waiting(desk.hub.pool, what="the create (for the task counter)")
+        assert _scope_head_held(desk), "the create waits for the task counter without holding its scope_head row"
     created = create.done()
     assert isinstance(created, httpx.Response), created
     return created
 
 
-def _create_deadlock_is_a_conflict(desk: Desk, with_topic: bool) -> None:
+@pytest.mark.parametrize("with_topic", [False, True])
+def test_a_create_takes_its_scope_head_before_the_task_counter(desk: Desk, with_topic: bool) -> None:
+    created = _create_holding_the_scope_head(desk, topic(desk) if with_topic else None)
+    assert created.status_code == 200, created.text
+
+
+DEADLOCK_ONCE = (
+    "CREATE FUNCTION hub.test_deadlock_once() RETURNS trigger LANGUAGE plpgsql AS $$"
+    " BEGIN RAISE EXCEPTION 'deadlock detected (test)' USING ERRCODE = '40P01'; END $$;"
+    " CREATE TRIGGER test_deadlock_once BEFORE INSERT ON hub.task FOR EACH ROW"
+    " EXECUTE FUNCTION hub.test_deadlock_once()"
+)
+"""A test-only trigger: the next insert of a task ends with the database's code of a deadlock (`40P01`), as when the
+database chose the create as the victim of a deadlock - without a real one, whose detection makes the create's
+statement wait `deadlock_timeout` (the statement budget, `tests/platform/hub/statement_budget.py`)."""
+
+
+@contextmanager
+def _deadlock_once(owner: psycopg.Connection[Any]) -> Iterator[None]:
+    owner.execute(DEADLOCK_ONCE)
+    try:
+        yield
+    finally:
+        owner.execute("DROP TRIGGER test_deadlock_once ON hub.task; DROP FUNCTION hub.test_deadlock_once()")
+
+
+def _create_deadlock_is_a_conflict(desk: Desk, owner: psycopg.Connection[Any], with_topic: bool) -> None:
+    """A create the database chose as a deadlock's victim (`40P01` at its insert) is `409 conflict` (`hierarchy`,
+    `agent_hub.tasks.service._concurrent`) and stores nothing."""
+    capture(desk)  # the organization's task counter exists
+    subject = topic(desk) if with_topic else None
     before = desk.rows("SELECT count(*) FROM hub.task")
-    created = _deadlocked_create(desk, topic(desk) if with_topic else None)
+    with _deadlock_once(owner):
+        created = _create(desk, subject)()
     assert refusal(created) == (409, "conflict", {"reason": "hierarchy"})
-    assert desk.rows("SELECT count(*) FROM hub.task") == [(before[0][0] + 1,)]  # the counter's task only
+    assert desk.rows("SELECT count(*) FROM hub.task") == before
 
 
 @pytest.mark.parametrize("with_topic", [False, True])
-def test_a_deadlock_of_a_create_is_a_conflict(desk: Desk, with_topic: bool) -> None:
-    _create_deadlock_is_a_conflict(desk, with_topic)
+def test_a_deadlock_of_a_create_is_a_conflict(desk: Desk, owner: psycopg.Connection[Any], with_topic: bool) -> None:
+    _create_deadlock_is_a_conflict(desk, owner, with_topic)
 
 
 @switched_off
 @pytest.mark.parametrize("with_topic", [False, True])
-def test_switched_off_a_deadlock_of_a_create_is_a_conflict(desk: Desk, with_topic: bool) -> None:
-    _create_deadlock_is_a_conflict(desk, with_topic)
+def test_switched_off_a_deadlock_of_a_create_is_a_conflict(
+    desk: Desk, owner: psycopg.Connection[Any], with_topic: bool
+) -> None:
+    _create_deadlock_is_a_conflict(desk, owner, with_topic)
 
 
 @pytest.mark.parametrize("error", [psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure])

@@ -30,6 +30,7 @@ import pytest
 
 from agent_hub.db import migrate
 from agent_hub.sessions import jobs, prompts
+from agent_hub.sessions.derive import RUNNER_NOT_UPDATED
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.tasks.support import Desk
 
@@ -87,7 +88,7 @@ def _task(rng: random.Random, history: History, since: datetime) -> None:
         last = index + 1 == count
         state = rng.choice(["idle", "working", "stopping", "stopped", "failed"] if last else ["stopped", "failed"])
         state = state if last or rng.random() < 0.9 else "stopping"
-        reason = rng.choice([None, None, None, None, *prompts.RETRY_REASONS[:4]]) if index > 0 else None
+        reason = rng.choice([None, None, None, None, *BACKFILL_REASONS[:4]]) if index > 0 else None
         history.transitions.append((session, 1, "requested", reason, start))
         seq = 1
         for _step in range(rng.randint(0, len(received) + 2)):
@@ -259,7 +260,7 @@ def _late(rng: random.Random, admin: psycopg.Connection[Any], history: History, 
             newest["state"] = end
             created = later + timedelta(seconds=1)
             following = uuid4()
-            reason = rng.choice([None, None, *prompts.RETRY_REASONS[:3]])
+            reason = rng.choice([None, None, *BACKFILL_REASONS[:3]])
             history.sessions.append(
                 {"id": following, "task": task, "created": created, "state": "idle", "redeliver": None}
             )
@@ -378,9 +379,13 @@ def test_the_backfill_of_the_migration_stores_only_true_starts(
         assert _same(writer, history.tasks) == len(history.sessions)
 
 
-LATER_REASONS = (prompts.OPEN_PULL_REASON,)
+LATER_REASONS = (prompts.OPEN_PULL_REASON, RUNNER_NOT_UPDATED)
 """The reasons of `prompts.RETRY_REASONS` added after the backfill ran: no session of the history the backfill read
-carries one (ADR-1517 came later), and a migration on the base branch never changes."""
+carries one (ADR-1517 came later, `runner_not_updated` with #1940 on 2026-12-22), and a migration on the base branch
+never changes."""
+BACKFILL_REASONS = tuple(reason for reason in prompts.RETRY_REASONS if reason not in LATER_REASONS)
+"""The reasons the backfill knew, in their order: the generated histories draw from these, as the history the
+backfill read held no other (`RETRY_REASONS[:4]` named them until #1940 put `runner_not_updated` among them)."""
 
 
 def test_the_backfill_names_the_reasons_of_the_attempts_that_take_over() -> None:

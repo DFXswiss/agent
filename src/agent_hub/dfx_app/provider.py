@@ -82,6 +82,7 @@ import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub import github_calls
 from agent_hub.dfx_app import boundary
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
@@ -123,7 +124,12 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     "status.hub": (("POST", re.compile(r"statuses/[0-9a-f]{40}")),),
     "actions.dispatch": (("POST", re.compile(r"actions/workflows/[A-Za-z0-9._-]{1,100}/dispatches")),),
     "actions.runs": (("POST", re.compile(r"actions/runs/[0-9]{1,20}/(?:cancel|rerun|rerun-failed-jobs)")),),
-    "pull.comment": (("POST", re.compile(r"issues/[0-9]{1,10}/comments")),),
+    # a comment and, for the coordinator's label `ci` (owner decision of 2026-12-21, `agent_hub.coordinator.writes`), an
+    # added label; add-only, never a replacement (`PUT`) or a removal (`DELETE`)
+    "pull.comment": (
+        ("POST", re.compile(r"issues/[0-9]{1,10}/comments")),
+        ("POST", re.compile(r"issues/[0-9]{1,10}/labels")),
+    ),
     "approval.check": (
         ("POST", re.compile(r"check-runs")),
         ("PATCH", re.compile(r"check-runs/[0-9]{1,20}")),
@@ -330,16 +336,19 @@ class DfxAppProvider:
         dropped (`verify_head_read`)."""
         self._account: Account | None = None
         self._clock = clock
-        self._http = httpx.Client(
-            base_url=api_url,
-            timeout=TIMEOUT_SECONDS,
-            transport=transport,
-            follow_redirects=False,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": API_VERSION,
-                "User-Agent": USER_AGENT,
-            },
+        self._http = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
+            httpx.Client(
+                base_url=api_url,
+                timeout=TIMEOUT_SECONDS,
+                transport=transport,
+                follow_redirects=False,
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": API_VERSION,
+                    "User-Agent": USER_AGENT,
+                },
+            ),
+            github_calls.DFX_APP,
         )
         self.guard = RateGuard()
         self._lock = threading.RLock()

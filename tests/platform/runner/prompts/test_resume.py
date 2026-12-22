@@ -13,6 +13,7 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.model import access, ordered, orders
 from agent_runner.profiles import session_request as profiles_request
 from agent_runner.prompts import resume
+from agent_runner.prompts.deliver import TYPED_RETRY_S
 from agent_runner.prompts.resume import RESTART_LINE, Resumer, desired_of
 from agent_runner.sessions.desired import vm_choice
 from agent_runner.sessions.extensions import RequestAmender
@@ -383,6 +384,39 @@ def test_a_registered_prompt_of_a_resuming_session_is_resumed_and_sent_again(rig
             await conn.execute("UPDATE runner.prompt_delivery SET state = 'registered'")
         pk.guest.fail["create_session"] = GuestUnreachable("sessions")
         await pk.advance(sid, later=5.0)
+        assert pk.guest.sent() == [event_id, event_id]
+
+    run(rig, body)
+
+
+def test_a_typed_prompt_of_a_resuming_session_is_handed_over_again_only_after_the_retry_time(rig: Rig) -> None:
+    """A session resumed for a prompt stays `resuming` until the guest accepts it, so it never becomes ready for the
+    `TYPED_RETRY_S` rule of a ready session: its `typed` row is not handed over again at once (nothing twice), and a
+    row still `typed` after `TYPED_RETRY_S` - the guest lost the registration - is resumed and handed over exactly once
+    more with the same prompt ID, never left for the hub's watchdog."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        event_id = add_prompt(env, 1, "p", text="Weiter?")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == [event_id]
+        assert ((await pk.session(sid)).state, (await pk.row(event_id)).state) == ("resuming", "typed")
+        # before the retry time: no resume and no hand-over again
+        await pk.age(event_id, int(TYPED_RETRY_S) - 10)
+        await pk.advance(sid, later=TYPED_RETRY_S - 10)
+        assert pk.guest.names().count("create_session") == 1
+        assert pk.guest.sent() == [event_id]
+        # after it: resumed and handed over once more, with the same prompt ID
+        await pk.age(event_id, int(TYPED_RETRY_S) + 1)
+        await pk.advance(sid, later=11.0)
+        assert pk.guest.names().count("create_session") == 2
+        assert pk.guest.sent() == [event_id, event_id]
+        assert (await pk.row(event_id)).state == "typed"
+        # the new hand-over starts the time again: nothing more at once
+        await pk.advance(sid, later=1.0)
         assert pk.guest.sent() == [event_id, event_id]
 
     run(rig, body)

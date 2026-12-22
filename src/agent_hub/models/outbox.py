@@ -32,6 +32,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   program's login
   (`family`) while `multi_agent` is off is ignored, as the usage area's handler drops it
   (`agent_hub.usage.binding.family_ignored`).
+  Such a reading from a device that is no central executor taking the measurement is `403 forbidden`, as the usage
+  area's handler refuses it (`agent_hub.usage.binding.family_refused`, decision of 2026-12-22, variant B): no limit
+  ended and no decision left.
 - `dfx_key_state` (platform devices only): `issuer: true` enters the device in `hub.dfx_issuer`, `false` removes it
   (`agent_hub.models.dfx.issuer` elects among them).
 - `dfx_key_issued`, `dfx_key_usage` (platform devices only): `agent_hub.models.dfx.issued` and `usage_booked`.
@@ -222,6 +225,9 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     if binding.family_ignored(body.family):
         return
     if body.family is not None:
+        # the list the usage area's handler of this item read already (kept on the item context, read once)
+        if binding.family_refused(body.family, item.device, binding.measuring(item)):
+            raise HubError("forbidden")  # only a central executor reads that quota, as the usage area's handler says
         key = limits.own_key(body.owner_id, body.family)
     else:
         key = body.subscription_id or limits.own_key(body.owner_id)
@@ -321,7 +327,8 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
         before,
     )
     made = limits.observe(item.connection, seen, item.now)
-    # a deferral holds for new placements only: the sessions on the access stay
+    # a deferral holds for new placements only: the sessions on the access stay; the refused session itself leaves it
+    # at the periodic review (`limits.rate_limited`, `access.RATE_LIMITED`), which adds nothing to this push (ADR-1191)
     if key is not None and set(made) - {limits.DEFERRED}:
         _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
 

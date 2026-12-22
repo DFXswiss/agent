@@ -12,17 +12,33 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
+import psycopg
 import pytest
 
 from agent_cli.a38_review import CommentCheck
+from agent_runner.credentials import identities
 from agent_runner.crypto import context as crypto_context
-from agent_runner.github import a38, app, comments, pull_update, review_once, text_gate
+from agent_runner.github import (
+    a38,
+    app,
+    approval_gate,
+    comments,
+    identity,
+    labeller,
+    ops,
+    precheck,
+    pull_update,
+    review_once,
+    text_gate,
+)
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import register
@@ -814,11 +830,22 @@ class Hub:
     """A mocked GitHub for the executors: one pull request, its labels and the writes."""
 
     def __init__(
-        self, *, draft: bool = True, labels: tuple[str, ...] = (), state: str = "open", head: object = HEAD
+        self,
+        *,
+        draft: bool = True,
+        labels: tuple[str, ...] = (),
+        state: str = "open",
+        head: object = HEAD,
+        role: str = "push",
     ) -> None:
         self.draft, self.labels, self.state, self.head = draft, list(labels), state, head
+        self.role = role
+        """The author's role in the repository (`GET /repos/{r}` `permissions`): `push`, or `pull` (the role read)."""
         self.writes: list[tuple[str, str, Any]] = []
+        self.by: list[tuple[str, str, str]] = []
+        """Every write with the token that sent it: `t` the author's, `app` the company App's."""
         self.refuse: dict[str, int] = {}
+        self.refuse_app: dict[str, int] = {}
 
     def pull(self) -> dict[str, Any]:
         return {
@@ -835,17 +862,23 @@ class Hub:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path, request.method
-        if path in self.refuse:
-            return httpx.Response(self.refuse[path], json={"message": "refused"})
+        token = request.headers.get("authorization", "").removeprefix("Bearer ")
+        refuse = self.refuse_app if token == "app" else self.refuse
+        if path in refuse:
+            return httpx.Response(refuse[path], json={"message": "refused"})
         if method == "GET" and path == f"/repos/{REPO}/pulls/1105":
             return httpx.Response(200, json=self.pull())
+        if method == "GET" and path == f"/repos/{REPO}":
+            return httpx.Response(200, json={"permissions": {"pull": True, self.role: True}})
         body = json.loads(request.content) if request.content else None
         self.writes.append((method, path, body))
+        self.by.append((method, path, token))
         return self.write(path, body)
 
     def write(self, path: str, body: Any) -> httpx.Response:
-        if path == f"/repos/{REPO}/issues/1105/labels/ci":
-            self.labels = [name for name in self.labels if name != "ci"]
+        if path.startswith(f"/repos/{REPO}/issues/1105/labels/"):
+            gone = unquote(path.rsplit("/", 1)[1])
+            self.labels = [name for name in self.labels if name != gone]
             return httpx.Response(200, json=[{"name": name} for name in self.labels])
         if path == f"/repos/{REPO}/issues/1105/labels":
             self.labels += [name for name in body["labels"] if name not in self.labels]
@@ -859,14 +892,14 @@ class Hub:
         return httpx.Response(201, json={"id": 1, "html_url": url})
 
 
-def client_of(handle: Hub) -> GitHubClient:
+def client_of(handle: Hub, token: str = "t") -> GitHubClient:
     async def sleep(_seconds: float) -> None:
         return None
 
     return GitHubClient(
         api_url="https://api.mock",
         web_url="https://web.mock",
-        token="t",
+        token=token,
         wall=lambda: 0.0,
         sleep=sleep,
         gate=RateGate(),
@@ -874,16 +907,104 @@ def client_of(handle: Hub) -> GitHubClient:
     )
 
 
+COMPANY_APP = app.App(
+    app_id=1, slug="dfx-agent", private_key="k", installations=((9, "octo-org"),), login="b", user_id=2
+)
+
+
+OTHER_APP = app.App(
+    app_id=3, slug="other-app", private_key="k", installations=((8, "someone-else"),), login="o", user_id=4
+)
+
+
+TASK_ORG, OTHER_ORG = "01a20964-0000-7000-8000-00000000000a", "01a20964-0000-7000-8000-00000000000b"
+"""The organization of the operation's task (`ctx.session.org_id`) and another organization on the same device."""
+FOREIGN_APP = app.App(
+    app_id=5, slug="foreign-app", private_key="k", installations=((7, "octo-org"),), login="f", user_id=6
+)
+"""Another organization's App whose installation names the same GitHub owner as `COMPANY_APP`."""
+SESSION = SimpleNamespace(org_id=TASK_ORG, wg_id="01a20964-0000-7000-8000-0000000000c1")
+
+
+def record_of(made: app.App, org: str = TASK_ORG) -> Any:
+    return SimpleNamespace(id=f"record-{made.app_id}", owner=org, owner_kind=identities.ORG)
+
+
+def device_apps(
+    monkeypatch: pytest.MonkeyPatch, found: Sequence[app.App | tuple[app.App, str]], *, rules: bool = True
+) -> None:
+    """The company records of the device hold the Apps `found` (`approval_gate.app_records`; an App alone is the task's
+    own organization's, `(App, org)` another's); `labeller.company_app` chooses among them by the owner
+    (`approval_gate.app_for`) and by the identity rules (`identity.usable`, here with the task owner an active member,
+    every record enabled and opening, so only the organization decides)."""
+    records = [(record_of(*item), item[0]) if isinstance(item, tuple) else (record_of(item), item) for item in found]
+
+    async def app_records(_context: Any) -> list[tuple[Any, app.App]]:
+        return list(records)
+
+    async def loaded(_context: Any) -> object:
+        return object()
+
+    async def usable_in(context: Any, book: Any, record: Any, *, user: str, session: Any) -> str | None:
+        return identity.usable(
+            context, book, record.owner, record.owner_kind, user=user, org_id=session.org_id, enabled=True
+        )
+
+    async def opens(*_args: Any, **_kw: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(approval_gate, "app_records", app_records)
+    if not rules:  # no App names the owner: the identity rules are never asked
+        return
+    monkeypatch.setattr(identity, "person", lambda _operation: "01a2091c-0000-7000-8000-0000000000d1")
+    monkeypatch.setattr(identity, "loaded", loaded)
+    monkeypatch.setattr(identity, "private", lambda _book, _org: False)
+    monkeypatch.setattr(identity, "member", lambda _book, _org, _user: True)
+    monkeypatch.setattr(identity, "operator_org", lambda _context: None)
+    monkeypatch.setattr(identity, "usable_in", usable_in)
+    monkeypatch.setattr(identity, "opens", opens)
+
+
+@pytest.fixture(autouse=True)
+def no_company_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No company App on the device unless a test names one (`with_company_app`)."""
+    device_apps(monkeypatch, [OTHER_APP], rules=False)
+
+
+def with_company_app(monkeypatch: pytest.MonkeyPatch, hub: Hub, opened: list[app.Scope]) -> None:
+    """The company App `dfx-agent` is on the device (beside an App of another owner): its client is an installation
+    token (`app`) on the same `hub`."""
+
+    @asynccontextmanager
+    async def app_client(_context: Any, chosen: app.App, scope: app.Scope) -> AsyncIterator[GitHubClient]:
+        assert chosen is COMPANY_APP
+        opened.append(scope)
+        async with client_of(hub, "app") as made:
+            made.company_app = chosen.slug
+            yield made
+
+    device_apps(monkeypatch, [OTHER_APP, COMPANY_APP])
+    monkeypatch.setattr(ops, "app_client", app_client)
+
+
 def checked(run: str = "first") -> a38.Checked:
     return a38.Checked(CommentCheck([], run, HEAD))
 
 
-def label_first(hub: Hub, body: str, run: str = "first") -> bool:
+def label_wanted(hub: Hub, body: str, run: str = "first") -> bool:
     async def main() -> bool:
         async with client_of(hub) as client:
-            return await comments.label_first(client, REPO, 1105, checked(run), body)
+            return await comments.label_wanted(client, REPO, 1105, checked(run), body)
 
     return asyncio.run(main())
+
+
+def add_label(hub: Hub, token: str = "app", who: str = "dfx-agent") -> None:
+    async def main() -> None:
+        async with client_of(hub, token) as client:
+            await comments.add_label(client, who, REPO, 1105)
+
+    asyncio.run(main())
 
 
 LABEL = ("POST", f"/repos/{REPO}/issues/1105/labels", {"labels": ["ci"]})
@@ -891,8 +1012,10 @@ LABEL = ("POST", f"/repos/{REPO}/issues/1105/labels", {"labels": ["ci"]})
 
 def test_the_platform_s_clean_review_1_on_a_draft_gets_ci_first() -> None:
     hub = Hub()
-    assert label_first(hub, review_body()) is True
-    assert hub.writes == [LABEL]
+    assert label_wanted(hub, review_body()) is True
+    assert hub.writes == []  # the reading decides, the writer writes
+    add_label(hub)
+    assert hub.by == [(*LABEL[:2], "app")]
     assert hub.labels == ["ci"]
 
 
@@ -912,17 +1035,334 @@ def test_the_platform_s_clean_review_1_on_a_draft_gets_ci_first() -> None:
     ],
 )
 def test_no_label_where_the_gate_would_not_start_or_ci_is_there(hub: Hub, body: str, run: str) -> None:
-    assert label_first(hub, body, run) is False
+    assert label_wanted(hub, body, run) is False
     assert hub.writes == []
 
 
-def test_a_refused_label_posts_nothing() -> None:
-    """The order would be wrong again: the operation fails and the comment is not posted."""
+@pytest.mark.parametrize("status", [403, 409, 422])
+def test_a_refused_label_posts_nothing_and_names_the_step_and_the_status(status: int) -> None:
+    """The order would be wrong again: the operation fails and the comment is not posted; the failure names the
+    step, the writer and GitHub's status (the incident of 2026-12-22 answered only "GitHub refused the request.")."""
     hub = Hub()
-    hub.refuse[f"/repos/{REPO}/issues/1105/labels"] = 403
-    with pytest.raises(GitHubError):
-        label_first(hub, review_body())
+    hub.refuse_app[f"/repos/{REPO}/issues/1105/labels"] = status
+    with pytest.raises(OperationFailed) as failed:
+        add_label(hub)
+    assert failed.value.code == "upstream_error"
+    assert failed.value.message is not None
+    assert failed.value.message.startswith(
+        f"Label ci refused by dfx-agent: POST /repos/{{r}}/issues/*/labels answered HTTP {status} ("
+    )
+    assert failed.value.message.endswith("): refused.")
     assert hub.writes == []
+
+
+def review_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def check(*_args: Any) -> a38.Checked:
+        return checked()
+
+    monkeypatch.setattr(a38, "check", check)
+    monkeypatch.setattr(a38, "finish", lambda *_args: {"run": "first"})
+
+
+COMMENT = ("POST", f"/repos/{REPO}/issues/1105/comments")
+
+
+def test_an_author_with_the_role_read_gets_the_label_from_the_company_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The production incident of 2026-12-22 (#1920, #1924, #1925, #1952, #2010): authors with the role read in the
+    repository may comment, but GitHub refused their account the label, so no Review 1 of theirs was posted. Now the
+    company App `dfx-agent` sets the label, then the author's account posts the comment - in that order."""
+    hub = Hub(role="pull")
+    hub.refuse[f"/repos/{REPO}/issues/1105/labels"] = 403  # the author's account may not label
+    opened: list[app.Scope] = []
+    with_company_app(monkeypatch, hub, opened)
+    review_ok(monkeypatch)
+    log: list[str] = []
+    result = post(hub, comment_ctx(log))
+    assert result["comment_id"] == 1
+    assert hub.by == [(*LABEL[:2], "app"), (*COMMENT, "t")]
+    assert hub.labels == ["ci"]
+    assert opened == [app.Scope(labeller.LABEL_TYPE, REPO)]
+    # least privilege: a label of a pull request is `pull_requests` write, nothing more (`app.ON_PULL`)
+    assert app.wanted(labeller.LABEL_TYPE) == dict(app.ON_PULL)
+    assert log == ["runner.github a38_review operation_id=op label=ci by=dfx-agent\n"]
+
+
+@pytest.mark.parametrize("may_label", [True, False])
+def test_the_label_of_a_review_1_is_always_the_company_app_s(monkeypatch: pytest.MonkeyPatch, may_label: bool) -> None:
+    """The owner's decision of 2026-12-22: also an author who may label gets the label from the App."""
+    hub = Hub(role="pull" if not may_label else "push")
+    with_company_app(monkeypatch, hub, [])
+    review_ok(monkeypatch)
+    ctx = comment_ctx([])
+    ctx.data = {labeller.MAY_LABEL: may_label}
+    post(hub, ctx)
+    assert hub.by == [(*LABEL[:2], "app"), (*COMMENT, "t")]
+
+
+@pytest.mark.parametrize(
+    ("apps", "reason"),
+    [([], labeller.NO_INSTALLATION), ([OTHER_APP], labeller.NO_INSTALLATION), (None, labeller.RECORDS_UNREADABLE)],
+)
+def test_without_the_company_app_the_review_1_fails_visibly_and_posts_nothing(
+    monkeypatch: pytest.MonkeyPatch, apps: list[app.App] | None, reason: str
+) -> None:
+    """Review 1 of #2050: no silent fall back to the author's account, which may not label (KONZEPT E-76); an App of
+    another owner is no App for this repository (`approval_gate.app_for`); a store of records that does not read names
+    its reason and logs the error."""
+    hub = Hub(role="pull")
+    if apps is None:
+
+        async def unreadable(_context: Any) -> list[tuple[Any, app.App]]:
+            raise psycopg.OperationalError("down")
+
+        monkeypatch.setattr(approval_gate, "app_records", unreadable)
+    else:
+        device_apps(monkeypatch, apps)
+    review_ok(monkeypatch)
+    log: list[str] = []
+    with pytest.raises(OperationFailed) as failed:
+        post(hub, comment_ctx(log))
+    assert failed.value.code == "upstream_error"
+    assert failed.value.message == (
+        "Label ci: the company App must write them, and there is no company App for octo-org on this device"
+        f" ({reason}); nothing was changed in {REPO}."
+    )
+    assert hub.writes == []
+    expected = ["runner.github labeller apps_unreadable error=OperationalError\n"] if apps is None else []
+    assert log == expected
+
+
+def test_another_organizations_app_never_writes_the_label_of_a_review_1(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2050 at a1e7d3d: an App of another organization on the same device whose installation names the
+    repository's owner is no App of this task (`identity.usable`: the record's owner is not the task's organization);
+    the Review 1 fails visibly and nothing is written."""
+    hub = Hub(role="pull")
+    device_apps(monkeypatch, [(FOREIGN_APP, OTHER_ORG)])
+    review_ok(monkeypatch)
+    with pytest.raises(OperationFailed) as failed:
+        post(hub, comment_ctx([]))
+    assert failed.value.message == (
+        "Label ci: the company App must write them, and there is no company App for octo-org on this device"
+        f" ({labeller.NOT_THIS_ORGANIZATION}); nothing was changed in {REPO}."
+    )
+    assert hub.writes == []
+
+
+def no_app_message(reason: str) -> str:
+    return (
+        "Label ci: the company App must write them, and there is no company App for octo-org on this device"
+        f" ({reason}); nothing was changed in {REPO}."
+    )
+
+
+@pytest.mark.parametrize("refusal", ["revoked", "owner_unknown", "does_not_open"])
+def test_the_task_s_own_app_whose_record_may_not_act_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch, refusal: str
+) -> None:
+    """Review 1 of #2050 at 26d732c: the task's own App names the owner, but the identity rules refuse its record -
+    a revoked author (`identity.unverifiable`), a task owner who is not known (`identity.person`), a record that does
+    not open (`identity.opens` False): `not_this_organization`, nothing written."""
+    hub = Hub(role="pull")
+    device_apps(monkeypatch, [COMPANY_APP])
+    if refusal == "owner_unknown":
+
+        def person(_operation: Any) -> str:
+            raise CheckFailed("identity_forbidden", message="unknown")
+
+        monkeypatch.setattr(identity, "person", person)
+    else:
+
+        async def opens(_context: Any, _operation: Any, record: Any, **_kw: Any) -> bool:
+            if refusal == "revoked":
+                raise identity.unverifiable(record.id, record.owner)
+            return False
+
+        monkeypatch.setattr(identity, "opens", opens)
+    review_ok(monkeypatch)
+    with pytest.raises(OperationFailed) as failed:
+        post(hub, comment_ctx([]))
+    assert failed.value.message == no_app_message(labeller.NOT_THIS_ORGANIZATION)
+    assert hub.writes == []
+
+
+def test_a_record_that_does_not_open_is_passed_over_for_the_next(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The loop of `company_app` moves on: a record of the task's organization that does not open comes first, the
+    task's own App after it writes the label."""
+    hub = Hub(role="pull")
+    with_company_app(monkeypatch, hub, [])
+    device_apps(monkeypatch, [(FOREIGN_APP, TASK_ORG), COMPANY_APP])
+    asked: list[str] = []
+
+    async def opens(_context: Any, _operation: Any, record: Any, **_kw: Any) -> bool:
+        asked.append(record.id)
+        return bool(record.id == record_of(COMPANY_APP).id)
+
+    monkeypatch.setattr(identity, "opens", opens)
+    review_ok(monkeypatch)
+    post(hub, comment_ctx([]))
+    assert asked == [record_of(FOREIGN_APP).id, record_of(COMPANY_APP).id]
+    assert hub.by == [(*LABEL[:2], "app"), (*COMMENT, "t")]
+
+
+@pytest.mark.parametrize("failing", ["loaded", "usable_in"])
+def test_an_unreadable_store_behind_the_identity_rules_is_records_unreadable(
+    monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    hub = Hub(role="pull")
+    device_apps(monkeypatch, [COMPANY_APP])
+
+    async def down(*_args: Any, **_kw: Any) -> Any:
+        raise psycopg.OperationalError("down")
+
+    monkeypatch.setattr(identity, failing, down)
+    review_ok(monkeypatch)
+    log: list[str] = []
+    with pytest.raises(OperationFailed) as failed:
+        post(hub, comment_ctx(log))
+    assert failed.value.message == no_app_message(labeller.RECORDS_UNREADABLE)
+    assert hub.writes == []
+    assert log == ["runner.github labeller apps_unreadable error=OperationalError\n"]
+
+
+def test_the_task_s_own_app_is_chosen_beside_another_organizations(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(role="pull")
+    with_company_app(monkeypatch, hub, [])
+    device_apps(monkeypatch, [(FOREIGN_APP, OTHER_ORG), COMPANY_APP])  # the foreign one first: skipped
+    review_ok(monkeypatch)
+    post(hub, comment_ctx([]))
+    assert hub.by == [(*LABEL[:2], "app"), (*COMMENT, "t")]
+
+
+def test_a_posted_comment_whose_answer_is_no_object_keeps_its_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2050 at a1e7d3d: the comment is posted (201) but its answer is no object - the label stays (the
+    Review 1 exists), and the operation fails `upstream_error` (`ops.obj` after the label's `try`)."""
+    hub = Hub(role="pull")
+    with_company_app(monkeypatch, hub, [])
+    review_ok(monkeypatch)
+    original = hub.write
+
+    def write(path: str, body: Any) -> httpx.Response:
+        if path == COMMENT[1]:
+            return httpx.Response(201, json=["not", "an", "object"])
+        return original(path, body)
+
+    hub.write = write  # type: ignore[method-assign]
+    log: list[str] = []
+    with pytest.raises(GitHubError) as failed:
+        post(hub, comment_ctx(log))
+    assert failed.value.kind == "invalid_response"
+    assert ops.failure(failed.value).code == "upstream_error"  # the executor's mapping (`ops.executor`)
+    assert hub.by == [(*LABEL[:2], "app"), (*COMMENT, "t")]
+    assert hub.labels == ["ci"]
+    assert not any("label_back" in line for line in log)
+
+
+def test_an_app_client_writes_the_label_itself() -> None:
+    """The operation's client is already a company App's (a company account): it writes its own label."""
+    hub = Hub()
+
+    async def main() -> tuple[bool, str]:
+        async with client_of(hub, "app") as own:
+            own.company_app = "dfx-agent"
+            ctx: Any = SimpleNamespace(data={}, context=None, operation=SimpleNamespace(id="op"))
+            async with labeller.labeller(ctx, own, REPO, comments.STEP, always=True) as (writer, who):
+                return writer is own, who
+
+    assert asyncio.run(main()) == (True, "dfx-agent")
+
+
+def test_a_retryable_refusal_of_a_step_stays_retryable() -> None:
+    error = GitHubError("server_error", status=502, retryable=True, call="POST /x")
+    assert labeller.refused(comments.STEP, "dfx-agent", error) is error
+
+
+@pytest.mark.parametrize(
+    ("permissions", "expected"),
+    [
+        ({"pull": True, "triage": True}, True),
+        ({"pull": True, "push": True}, True),
+        ({"maintain": True}, True),
+        ({"admin": True}, True),
+        ({"pull": True}, False),
+        (None, False),
+    ],
+)
+def test_the_pre_check_names_whether_the_account_may_label(
+    monkeypatch: pytest.MonkeyPatch, permissions: dict[str, bool] | None, expected: bool
+) -> None:
+    """Review 1 of #2050 (REVIEW.md E-93): the executor reads no `GET /repos/{r}` of its own; the pre-check's read of
+    the repository names the fact (`labeller.MAY_LABEL`) for the types that may write labels, and for no other."""
+    answer = {"full_name": REPO} if permissions is None else {"full_name": REPO, "permissions": permissions}
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=answer)
+
+    @asynccontextmanager
+    async def identity_client(*_args: Any) -> AsyncIterator[GitHubClient]:
+        async with client_of(handle) as client:  # type: ignore[arg-type]
+            yield client
+
+    monkeypatch.setattr(ops, "identity_client", identity_client)
+    monkeypatch.setattr(identity, "current", lambda: SimpleNamespace(data=dict))
+
+    def run(op_type: str) -> dict[str, object]:
+        request: Any = SimpleNamespace(
+            params={"repo": REPO}, operation=SimpleNamespace(type=op_type), context=None, settings=None
+        )
+        return dict(asyncio.run(precheck.repo_access(request)).data)
+
+    assert run("github.comment") == {labeller.MAY_LABEL: expected}
+    assert run("github.update_pull_request") == {labeller.MAY_LABEL: expected}
+    assert run("github.get_pull_request") == {}
+
+
+def test_the_company_app_takes_its_label_back_when_the_comment_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(role="pull")
+    hub.refuse[f"{COMMENT[1]}"] = 422
+    with_company_app(monkeypatch, hub, [])
+    review_ok(monkeypatch)
+    log: list[str] = []
+    with pytest.raises(OperationFailed) as failed:
+        asyncio.run(_executed(hub, comment_ctx(log)))
+    assert hub.by == [(*LABEL[:2], "app"), (*UNLABEL[:2], "app")]
+    assert hub.labels == []
+    assert failed.value.message is not None
+    assert failed.value.message.startswith(
+        "GitHub refused the request: POST /repos/{r}/issues/*/comments answered HTTP"
+    )
+    assert log[:2] == [
+        "runner.github a38_review operation_id=op label=ci by=dfx-agent\n",
+        "runner.github a38_review operation_id=op label_back=removed by=dfx-agent\n",
+    ]
+
+
+def test_a_label_the_company_app_is_refused_names_the_app_and_posts_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(role="pull")
+    hub.refuse_app[f"/repos/{REPO}/issues/1105/labels"] = 403
+    with_company_app(monkeypatch, hub, [])
+    review_ok(monkeypatch)
+    with pytest.raises(OperationFailed) as failed:
+        post(hub, comment_ctx([]))
+    assert failed.value.message == (
+        "Label ci refused by dfx-agent: POST /repos/{r}/issues/*/labels answered HTTP 403 (forbidden): refused."
+    )
+    assert hub.by == []
+
+
+async def _executed(hub: Hub, ctx: Any) -> dict[str, Any]:
+    """The comment through `ops.executor` with the author's client, as the pipeline runs it."""
+
+    @asynccontextmanager
+    async def data_client(*_args: Any) -> AsyncIterator[GitHubClient]:
+        async with client_of(hub) as client:
+            yield client
+
+    original = ops.data_client
+    ops.data_client = data_client  # type: ignore[assignment]
+    try:
+        return await comments.execute(ctx)
+    finally:
+        ops.data_client = original
 
 
 def comment_ctx(log: list[str]) -> Any:
@@ -930,6 +1370,7 @@ def comment_ctx(log: list[str]) -> Any:
         params={"repo": REPO, "number": 1105, "body": review_body(), "a38_review": True},
         data={},
         operation=SimpleNamespace(id="op"),
+        session=SESSION,
         context=SimpleNamespace(log=SimpleNamespace(write=log.append)),
     )
 
@@ -947,6 +1388,7 @@ def test_the_executor_sets_the_label_after_the_guard_check_and_before_it_posts(m
     current head, and immediately before the comment - never the comment first (the order problem of #1142)."""
     hub = Hub()
     order: list[str] = []
+    with_company_app(monkeypatch, hub, [])
 
     async def check(*_args: Any) -> a38.Checked:
         order.append(f"check writes={len(hub.writes)}")
@@ -959,7 +1401,7 @@ def test_the_executor_sets_the_label_after_the_guard_check_and_before_it_posts(m
     assert result["comment_id"] == 1
     assert order == ["check writes=0"]  # nothing was written before the guard check passed
     assert [write[:2] for write in hub.writes] == [LABEL[:2], ("POST", f"/repos/{REPO}/issues/1105/comments")]
-    assert log == ["runner.github a38_review operation_id=op label=ci\n"]
+    assert log == ["runner.github a38_review operation_id=op label=ci by=dfx-agent\n"]
 
 
 def test_a_comment_the_guard_would_not_count_gets_no_label(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -989,7 +1431,8 @@ def test_a_comment_that_fails_after_the_label_takes_the_label_back(
     hub = Hub()
     hub.refuse[f"/repos/{REPO}/issues/1105/comments"] = 422
     if removal is not None:
-        hub.refuse[UNLABEL[1]] = removal
+        hub.refuse_app[UNLABEL[1]] = removal
+    with_company_app(monkeypatch, hub, [])
 
     async def check(*_args: Any) -> a38.Checked:
         return checked()
@@ -1002,8 +1445,8 @@ def test_a_comment_that_fails_after_the_label_takes_the_label_back(
     assert hub.writes == expected
     assert hub.labels == ([] if removal is None else ["ci"])
     assert log == [
-        "runner.github a38_review operation_id=op label=ci\n",
-        f"runner.github a38_review operation_id=op label_back={outcome}\n",
+        "runner.github a38_review operation_id=op label=ci by=dfx-agent\n",
+        f"runner.github a38_review operation_id=op label_back={outcome} by=dfx-agent\n",
     ]
 
 
@@ -1025,7 +1468,9 @@ def update(hub: Hub, params: dict[str, Any]) -> tuple[dict[str, Any], list[str]]
     log: list[str] = []
     ctx = SimpleNamespace(
         params={"repo": REPO, "number": 1105, **params},
+        data={labeller.MAY_LABEL: hub.role != "pull"},  # the pre-check's fact (`precheck.repo_access`)
         operation=SimpleNamespace(id="op"),
+        session=SESSION,
         context=SimpleNamespace(log=SimpleNamespace(write=log.append)),
     )
 
@@ -1090,6 +1535,164 @@ def test_a_pull_request_without_its_default_branch_dispatches_nothing() -> None:
     hub.pull = lambda: {**original(), "base": {"ref": "develop"}}  # type: ignore[method-assign]
     _result, log = update(hub, {"labels": ["ci"]})
     assert log == []
+
+
+def test_labels_of_an_author_with_the_role_read_are_written_by_the_company_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub drops the labels of an account with the role read silently and refuses it the gate's dispatch: the
+    company App writes both; the author's account keeps every other step."""
+    hub = Hub(role="pull", labels=("bug",))
+    opened: list[app.Scope] = []
+    with_company_app(monkeypatch, hub, opened)
+    result, log = update(hub, {"labels": ["bug", " CI "], "title": "New"})
+    assert result["labels"] == ["bug", " CI "]
+    assert (
+        hub.by
+        == [
+            ("PATCH", f"/repos/{REPO}/pulls/1105", "t"),
+            ("POST", f"/repos/{REPO}/issues/1105/labels", "app"),  # only `ci`, never the whole list
+            (*DISPATCH[:2], "app"),
+        ]
+    )
+    assert hub.writes[1] == ("POST", f"/repos/{REPO}/issues/1105/labels", {"labels": [" CI "]})
+    # least privilege: `actions` write only for the dispatch of a newly added `ci` (`app.GATE`)
+    assert opened == [app.Scope(labeller.LABEL_TYPE, REPO, app.GATE)]
+    assert app.wanted(labeller.LABEL_TYPE, app.GATE) == {**app.ON_PULL, "actions": "write"}
+    assert log == ["runner.github gate operation_id=op pr=1105 gate=dispatched\n"]
+
+
+def test_the_company_app_removes_only_ci_for_an_author_with_the_role_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #2050 at 008dacc (option a): the App removes each label the request leaves out, one at a time."""
+    hub = Hub(role="pull", labels=("bug", "ci", "needs review"))
+    opened: list[app.Scope] = []
+    with_company_app(monkeypatch, hub, opened)
+    _result, log = update(hub, {"labels": ["Bug"]})  # GitHub matches label names without regard to case
+    assert hub.by == [
+        ("DELETE", f"/repos/{REPO}/issues/1105/labels/ci", "app"),
+        ("DELETE", f"/repos/{REPO}/issues/1105/labels/needs review", "app"),  # sent as `needs%20review`
+    ]
+    assert hub.labels == ["bug"]
+    assert opened == [app.Scope(labeller.LABEL_TYPE, REPO)]  # no `ci` added: no `actions` write
+    assert log == []
+
+
+def test_other_labels_of_an_author_with_the_role_read_are_written_one_by_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #2050 at 008dacc (option a): exactly the requested difference, label by label - never a
+    replacement of the whole set, and no gate without a new `ci`."""
+    hub = Hub(role="pull", labels=("old",))
+    opened: list[app.Scope] = []
+    with_company_app(monkeypatch, hub, opened)
+    result, log = update(hub, {"labels": ["bug", "docs", "bug"]})
+    assert hub.writes == [
+        ("POST", f"/repos/{REPO}/issues/1105/labels", {"labels": ["bug"]}),
+        ("POST", f"/repos/{REPO}/issues/1105/labels", {"labels": ["docs"]}),
+        ("DELETE", f"/repos/{REPO}/issues/1105/labels/old", None),
+    ]
+    assert {who for _method, _path, who in hub.by} == {"app"}
+    assert result["labels"] == ["bug", "docs"]
+    assert opened == [app.Scope(labeller.LABEL_TYPE, REPO)]
+    assert log == []
+
+
+def test_an_unchanged_label_set_of_an_author_with_the_role_read_writes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(role="pull", labels=("bug",))
+    opened: list[app.Scope] = []
+    with_company_app(monkeypatch, hub, opened)
+    _result, log = update(hub, {"labels": ["BUG"]})
+    assert hub.by == []
+    assert opened == []
+    assert log == ["runner.github labels operation_id=op pr=1105 unchanged=true\n"]
+
+
+def test_a_refused_single_label_names_the_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(role="pull", labels=("old",))
+    hub.refuse_app[f"/repos/{REPO}/issues/1105/labels/old"] = 403
+    with_company_app(monkeypatch, hub, [])
+    with pytest.raises(OperationFailed) as failed:
+        update(hub, {"labels": []})
+    assert failed.value.message == (
+        "Label old refused by dfx-agent: DELETE /repos/{r}/issues/*/labels/* answered HTTP 403 (forbidden): refused;"
+        " already written: nothing; not written: -old."
+    )
+
+
+def test_a_refusal_partway_names_what_was_written_and_writes_ci_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #2050 at 8c42ac3: the second of three writes is refused - the first stays, the message names it
+    and the rest, and `ci` (requested first) was not written, so no `ci` stays without the gate's dispatch and a
+    repeat still adds it."""
+    hub = Hub(role="pull", labels=("old",))
+    hub.refuse_app[f"/repos/{REPO}/issues/1105/labels/old"] = 403
+    with_company_app(monkeypatch, hub, [])
+    with pytest.raises(OperationFailed) as failed:
+        update(hub, {"labels": ["ci", "bug"]})
+    assert failed.value.message == (
+        "Label old refused by dfx-agent: DELETE /repos/{r}/issues/*/labels/* answered HTTP 403 (forbidden): refused;"
+        " already written: +bug; not written: -old, +ci."
+    )
+    assert hub.writes == [("POST", f"/repos/{REPO}/issues/1105/labels", {"labels": ["bug"]})]
+    assert hub.labels == ["old", "bug"]
+    # the repeat: `ci` is still missing, so it is added - last - and the gate is dispatched
+    del hub.refuse_app[f"/repos/{REPO}/issues/1105/labels/old"]
+    hub.writes.clear()
+    _result, log = update(hub, {"labels": ["ci", "bug"]})
+    assert hub.writes == [
+        ("DELETE", f"/repos/{REPO}/issues/1105/labels/old", None),
+        ("POST", f"/repos/{REPO}/issues/1105/labels", {"labels": ["ci"]}),
+        DISPATCH,
+    ]
+    assert log == ["runner.github gate operation_id=op pr=1105 gate=dispatched\n"]
+
+
+def test_a_long_refusal_keeps_the_writes_within_the_contract() -> None:
+    error = GitHubError("forbidden", status=403, message="x" * 2000, call="DELETE /repos/{r}/issues/*/labels/*")
+    failed = labeller.refused("Label old", "dfx-agent", error, (["+bug"], ["-old", "+ci"]))
+    assert isinstance(failed, OperationFailed)
+    assert failed.message is not None
+    assert len(failed.message) <= ops.REFUSED_MAX
+    assert failed.message.endswith("...; already written: +bug; not written: -old, +ci.")
+
+
+def test_labels_of_an_author_who_may_label_stay_with_the_author(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(role="triage")
+    opened: list[app.Scope] = []
+    with_company_app(monkeypatch, hub, opened)
+    update(hub, {"labels": ["ci"]})
+    assert hub.by == [("PATCH", f"/repos/{REPO}/issues/1105", "t"), (*DISPATCH[:2], "t")]
+    assert opened == []
+
+
+def test_a_refused_ci_names_the_step_the_writer_and_the_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(role="pull")
+    hub.refuse_app[f"/repos/{REPO}/issues/1105/labels"] = 403
+    with_company_app(monkeypatch, hub, [])
+    with pytest.raises(OperationFailed) as failed:
+        update(hub, {"labels": ["ci"]})
+    assert failed.value.message == (
+        "Label ci refused by dfx-agent: POST /repos/{r}/issues/*/labels answered HTTP 403 (forbidden): refused;"
+        " already written: nothing; not written: +ci."
+    )
+
+
+def test_another_organizations_app_never_writes_the_labels_of_an_update(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2050 at a1e7d3d: `github.update_pull_request` of an author with the role read never borrows another
+    organization's App (and its `actions` write for a new `ci`); it fails visibly and writes nothing."""
+    hub = Hub(role="pull", labels=("old",))
+    device_apps(monkeypatch, [(FOREIGN_APP, OTHER_ORG)])
+    with pytest.raises(OperationFailed) as failed:
+        update(hub, {"labels": ["bug", "ci"]})
+    assert failed.value.message == (
+        "Labels: the company App must write them, and there is no company App for octo-org on this device"
+        f" ({labeller.NOT_THIS_ORGANIZATION}); nothing was changed in {REPO}."
+    )
+    assert hub.writes == []
+
+
+def test_ci_of_an_author_with_the_role_read_without_the_app_fails_visibly() -> None:
+    hub = Hub(role="pull")
+    with pytest.raises(OperationFailed) as failed:
+        update(hub, {"labels": ["ci"]})
+    assert failed.value.message is not None
+    assert failed.value.message.startswith("Labels: the company App must write them, and there is no company App")
+    assert hub.writes == []
 
 
 def test_labels_with_ci_ask_the_app_for_actions_write() -> None:
