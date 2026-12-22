@@ -103,7 +103,9 @@ An answer with the newer head does not say who took the pull request out of draf
 same head that wrote first, or by a person after a push.
 So this compensation, like the one of an unclear Ready below, writes back only on positive evidence that the readied
 Ready's own write made it ready (`prflow.ready._hub_wrote`, with `prflow.ready.OTHER_READY`); it waits while the
-facts of exactly the current head do not read or do not name it yet (at most `store.LIVE_WINDOW`), and it is `stale`
+facts of exactly the current head do not read or do not name it yet (at most `store.LIVE_WINDOW`: a compensation
+whose facts never arrive within it expires unwritten and the newer head stays ready, the same bound as a reader that
+stays behind, a missing node ID or a missing writer), and it is `stale`
 for a person, another bot or app, an event outside that Ready's own write, or another hub Ready claimed or done after
 its claim.
 While the reader is behind - its row still shows the readied head, or a newer head still a draft because the push's
@@ -144,9 +146,9 @@ one's or `settled` from the first one's own head.
 Within the group the look stays open while any Ready of it is not settled (it judges the first of them, ranked as
 above); once all are, it answers `reverted` when any compensation of the group was written and `settled` only when
 none was.
-So two Readies in flight together - auto-merge's and a session's of one head, where the first one's compensation set
-the newer head back to draft and the second one's then ended `stale` - are told `ready_reverted` once, never hidden
-as `settled`.
+So two Readies in flight together - auto-merge's and a session's of one head, both answered with the newer head or
+one of them unclear, where one compensation set the newer head back to draft and the other then ended `stale` - are
+told `ready_reverted` once, never hidden as `settled`.
 For a Ready the job closed (`done`, `failed`, `refused:github_5xx`) the fallback records nothing of its own: the job
 records in the outcome's transaction the compensation of every answer with another head or none and of every unclear
 outcome, so a closed Ready whose compensation `readying.REVERT_RECORDED` finds under neither key was answered with
@@ -186,6 +188,14 @@ unreviewed and is written back.
 A retry of the readied head that ended `done` is such a Ready (Review 1 of c8ead03): it is a legitimate Ready of the
 reviewed head, and the App's event and a draft change of a later push read together with it are its own, so the
 compensation is `stale` and the session's later push is never set back to draft.
+That holds only for a retry without a clear compensation of its own (Review 1 of 5b8c774; `prflow.ready.RECORDED_KEYS`
+probes the clear compensation keys of the candidates `OTHER_READY` returns on `core_pull_intent_key`): the job records
+one in the outcome's transaction exactly when GitHub answered the retry with another head, so such a retry raced as
+well and is no legitimate Ready of the reviewed head.
+Two Readies of one head that both raced therefore never count against each other; and once one compensation has set
+the pull request back to draft after the other Ready's write, the other compensation is `stale`
+(`prflow.ready.WRITTEN_BACK`: `convertPullRequestToDraft` acts on the pull request, not on a head), so the newer head
+is written back exactly once.
 The job owns its claims: it holds the advisory lock of a Ready's key for the whole write (`prflow.ready._held_write`,
 session-level on a connection idle outside every transaction, with the server's TCP keepalives so a backend whose
 client is gone ends, and its lock with it, within `readying.CLAIM_WINDOW`; an error of the unlock is logged and never

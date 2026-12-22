@@ -519,6 +519,70 @@ def test_a_ready_answered_with_a_newer_head_after_another_hub_ready_is_never_com
     assert found == readying.SETTLED
 
 
+def _told(connection: Any, repo: UUID, state: Any, now: datetime) -> tuple[Any, list[Any]]:
+    """One report of auto-merge's link that marks `HEAD` readied while its head is `NEXT` (`automerge.store._reverted`):
+    the state after it and the events it told."""
+    from agent_hub.automerge import store as automerge_store  # noqa: PLC0415
+
+    decision = automerge_store.Decision(state, [])
+    automerge_store._reverted(connection, decision, hubfacts.Kept(repo, 7, NEXT, {}, True, ()), now)
+    return decision.state, decision.events
+
+
+@pytest.mark.parametrize("gap", [0, 10])
+def test_two_readies_of_the_head_that_both_race_are_written_back_once(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, gap: int
+) -> None:
+    """Review 1 of 5b8c774: two hub Readies of `HEAD` (auto-merge's and a session's), in the same pass or `gap` seconds
+    apart, are both answered `NEXT` by the race, so the job records a clear compensation of each (C1, C2). Each other
+    Ready of the same head that ended `done` has its own clear compensation - it raced as well -, so it is no legitimate
+    Ready against the other one's evidence (`OTHER_READY` with `RECORDED_KEYS`); the first compensation writes `NEXT`
+    back to draft, and the second, finding the pull request written back after its own Ready's write
+    (`WRITTEN_BACK`), ends `stale`: exactly one `draft_hold` is written, the fallback answers `reverted`, and auto-merge
+    tells `ready_reverted` once."""
+    from agent_hub.automerge import store as automerge_store  # noqa: PLC0415
+
+    repo = _seed(owner)
+    start = clock()
+    r1 = _intent(owner, repo, "ready", start, mode="hub")
+    racing, _ = writers(Lifecycle(answered=NEXT))
+    first_end = start + timedelta(seconds=2)
+    if gap:
+        assert ready.run_pass(hub_pool, start, racing, lambda: first_end) == {"done": 1}
+    r2 = _intent(owner, repo, "ready", start + timedelta(seconds=gap), mode="hub")
+    second_end = start + timedelta(seconds=gap + 2)
+    # with a gap, C1 waits in the second pass: the reader still shows the readied head
+    expected = {"done": 1, "deferred": 1} if gap else {"done": 2}
+    assert ready.run_pass(hub_pool, start + timedelta(seconds=gap), racing, lambda: second_end) == expected
+    c1, c2 = (ready.compensation(REPO, 7, HEAD, key)[0] for key in (r1, r2))
+    keys = owner.execute("SELECT key FROM hub.core_pull_intent WHERE kind = 'draft_hold'").fetchall()
+    assert sorted(row[0] for row in keys) == sorted([c1, c2])
+    read = second_end + timedelta(seconds=3)
+    _head_change(owner, repo, HEAD, NEXT, read)
+    _change(owner, repo, "false", read)
+    owner.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false WHERE repo_id = %s", (NEXT, repo))
+    state: Any = automerge_store.State(
+        "waiting", reason="draft", head_key=hubfacts.head_key(repo, 7, NEXT), readied=hubfacts.head_key(repo, 7, HEAD)
+    )
+    state = dataclasses.replace(state, head_sha=NEXT)
+    with hub_pool.connection() as connection:
+        state, told = _told(connection, repo, state, read)
+    assert (state.readied, told) == (hubfacts.head_key(repo, 7, HEAD), [])  # open: the compensations have not run
+    Fixed.found = _readied_by("hub", first_end)  # the App's event of R1's own write
+    orgs, lifecycle = writers()
+    look = read + timedelta(seconds=5)
+    assert ready.run_pass(hub_pool, look, orgs) == {"done": 1, "stale": 1}
+    assert [(write.kind, write.head_sha) for write in lifecycle.written] == [("draft_hold", NEXT)]
+    assert sorted(_runs(owner)[key] for key in (c1, c2)) == ["done", "stale"]
+    with hub_pool.connection() as connection:
+        found = readying.revert(connection, repo, 7, NEXT, readied=hubfacts.head_key(repo, 7, HEAD), now=look)
+        assert found == readying.REVERTED
+        state, told = _told(connection, repo, state, look)
+        assert told == [(automerge_store.NOT_READY, None, automerge_store.READY_REVERTED, None)]
+        assert state.readied is None
+        assert _told(connection, repo, state, look)[1] == []  # told once
+
+
 def test_a_ready_answered_with_a_newer_head_never_undoes_a_persons_ready(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
@@ -748,7 +812,7 @@ def test_the_evidence_of_the_hubs_own_write(hub_pool: Pool, owner: psycopg.Conne
         ({"ready": "hub"}, "stale"),
     ]
     with hub_pool.connection() as connection:
-        assert [ready._hub_wrote(connection, row, fact) for fact, _ in cases] == [found for _, found in cases]
+        assert [ready._hub_wrote(connection, row, fact, REPO) for fact, _ in cases] == [found for _, found in cases]
 
 
 def _github_time(at: datetime) -> str:

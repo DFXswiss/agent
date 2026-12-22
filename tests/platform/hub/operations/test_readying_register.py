@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from datetime import timedelta
+from datetime import UTC, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -922,14 +922,77 @@ class _Marked:
         return bool(self.state is not None and self.state.readied is not None)
 
 
-@pytest.mark.parametrize("second", ["done", "failed", "refused:github_502"])
+class _Racing:
+    """The coordinator role's writer of the job (`live.Writer`): every Ready is answered with `answered` (the race's
+    newer head), every compensation written; it records each write."""
+
+    def __init__(self, answered: str) -> None:
+        self.answered = answered
+        self.written: list[live.Write] = []
+
+    def available(self) -> bool:
+        return True
+
+    def write(self, write: live.Write) -> str | None:
+        self.written.append(write)
+        return self.answered if write.kind == "ready" else None
+
+
+def test_two_readies_of_the_head_in_flight_together_are_told_reverted_once_through_the_job(
+    ops: Ops, facts: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of 07edfac and of 5b8c774, through the real job (`prflow.ready.run_pass`): auto-merge's Ready R1 and a
+    session's Ready R2 of `HEAD`, recorded a second apart, are both carried out in one pass and both answered with the
+    race's newer head, so the job records C1 and C2. The look stays `OPEN` while they wait; the next pass writes the
+    newer head back once (C1 `done`, C2 `stale`: the pull request is a draft again after R2's write); the fallback then
+    answers `REVERTED` and auto-merge tells `ready_reverted` exactly once."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    ops.desk.execute("UPDATE hub.core_pull SET node_id = 'PR_node' WHERE repo_id = %s", repo)
+    now = ops.hub.clock()
+    newer = "b" * 40
+    r1, r2 = "1" * 64, "2" * 64
+    _ready_of_head(ops, repo, r1, now)
+    _ready_of_head(ops, repo, r2, now + timedelta(seconds=1))
+    writer = _Racing(newer)
+    orgs = live.OrgWriters({UUID(ops.desk.org): writer})
+    monkeypatch.setattr(ready_job, "FactsAssessor", Fixed)
+    ended = now + timedelta(seconds=3)
+    assert ready_job.run_pass(ops.hub.pool, now + timedelta(seconds=1), orgs, lambda: ended) == {"done": 2}
+    c1, c2 = (ready_job.compensation(REPO, 7, HEAD, key)[0] for key in (r1, r2))
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", newer)
+    _change(ops, repo, "head", old=HEAD, new=newer, at=ended + timedelta(seconds=2))
+    _change(ops, repo, "draft", old="true", new="false", at=ended + timedelta(seconds=2))
+    marked = _Marked(repo, newer)
+    assert marked.look(ops, ended + timedelta(seconds=4))  # both compensations wait for their run
+    hold = {"state": "none", "holder": None, "else": "none", "ready": {"by": "hub", "at": _github_time(ended)}}
+    Fixed.found = dataclasses.replace(CLEAN, review2="missing", ready_hold=hold)  # the App's event of the race
+    look = ended + timedelta(seconds=10)
+    assert ready_job.run_pass(ops.hub.pool, look, orgs) == {"done": 1, "stale": 1}
+    assert [(write.kind, write.head_sha) for write in writer.written if write.kind == "draft_hold"] == [
+        ("draft_hold", newer)
+    ]
+    runs = dict(ops.desk.rows("SELECT key, outcome FROM hub.core_pull_intent_run WHERE outcome <> 'claimed'"))
+    assert sorted(runs[key] for key in (c1, c2)) == ["done", "stale"]
+    assert not marked.look(ops, look)  # told and dropped
+    assert not marked.look(ops, look + timedelta(seconds=1))
+    assert marked.told == [(marked.store.NOT_READY, None, marked.store.READY_REVERTED, None)]
+
+
+def _github_time(at: Any) -> str:
+    """A time as GitHub's REST timeline writes `created_at`: whole seconds, UTC, `Z`."""
+    return str(at.astimezone(UTC).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
+@pytest.mark.parametrize("second", ["failed", "refused:github_502"])
 def test_two_readies_of_the_head_in_flight_together_are_told_reverted_once(ops: Ops, facts: Any, second: str) -> None:
     """Review 1 of 07edfac: auto-merge's Ready R1 and a session's Ready R2 of `HEAD` are recorded a second apart and
-    are in flight together. R1 is answered with the race's newer head (the job's compensation C1); R2 ends `done`
-    answered with that head as well, `failed` or `refused:github_5xx` (the job's compensation C2); C1 is written back
-    to draft, and C2 then ends `stale`. R2 was recorded before R1 was settled, so the two are judged together: the
-    look stays `OPEN` until C2 ended and then answers `REVERTED` - never `SETTLED` from C2 - and auto-merge tells
-    `ready_reverted` exactly once; the fallback records no compensation of its own."""
+    are in flight together. R1 is answered with the race's newer head (the job's compensation C1); R2 ends `failed` or
+    `refused:github_5xx` (the job's unclear compensation C2); C1 is written back to draft, and C2 then ends `stale`. R2
+    was recorded before R1 was settled, so the two are judged together: the look stays `OPEN` until C2 ended and then
+    answers `REVERTED` - never `SETTLED` from C2 - and auto-merge tells `ready_reverted` exactly once; the fallback
+    records no compensation of its own. R2 answered with the newer head as well runs through the job
+    (`..._through_the_job`, Review 1 of 5b8c774)."""
     task, session = ops.session()
     repo = seed(ops, task, session)
     now = ops.hub.clock()
@@ -946,10 +1009,7 @@ def test_two_readies_of_the_head_in_flight_together_are_told_reverted_once(ops: 
     c1 = _compensation_of(ops, repo, r1, newer, now + timedelta(seconds=5), unclear=False)
     assert marked.look(ops, now + timedelta(seconds=6))  # C1 waits for its run
     _readied_runs(ops, r2, (second, now + timedelta(seconds=6)))
-    if second == "done":  # GitHub answered the newer head as well
-        c2 = _compensation_of(ops, repo, r2, newer, now + timedelta(seconds=6), unclear=False)
-    else:  # the job's unclear compensation, in the outcome's transaction
-        c2 = _compensation_of(ops, repo, r2, HEAD, now + timedelta(seconds=6), unclear=True)
+    c2 = _compensation_of(ops, repo, r2, HEAD, now + timedelta(seconds=6), unclear=True)  # in the outcome's transaction
     assert marked.look(ops, now + timedelta(seconds=7))
     _readied_runs(ops, c1, ("claimed", now + timedelta(seconds=8)), ("done", now + timedelta(seconds=9)))
     ops.desk.execute("UPDATE hub.core_pull SET draft = true")  # C1 set the newer head back to draft

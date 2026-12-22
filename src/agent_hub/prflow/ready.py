@@ -223,24 +223,54 @@ CLOCK_SKEW_LIMIT = timedelta(seconds=5)
 whole seconds): a write in the claim's own second, or on a clock a little behind, still counts as after the claim
 (Review 1 of 0ba7ad6)."""
 OTHER_READY = (
-    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id"
-    " AND r.key = i.key AND r.outcome IN ('claimed', 'done') AND r.ran_at > %s"
+    "SELECT DISTINCT i.key, i.head_sha FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r"
+    " ON r.org_id = i.org_id AND r.key = i.key AND r.outcome IN ('claimed', 'done') AND r.ran_at > %s"
     " WHERE i.repo_id = %s AND i.number = %s AND i.recorded_at >= %s AND i.kind = 'ready' AND i.mode = 'hub'"
-    " AND i.key <> %s AND (i.head_sha <> %s OR r.outcome = 'done'))"
+    " AND i.key <> %s AND (i.head_sha <> %s OR r.outcome = 'done')"
 )
-"""Another hub Ready of the pull request claimed or written after the readied Ready's claim less `CLOCK_SKEW_LIMIT`
-(Review 1 of 0ba7ad6 and of 53ec47b: the evidence window starts there as well): the
-App's `ready_for_review` may be that one's legitimate write, so it is no evidence of the readied Ready's own write. A
-Ready of another head counts once claimed; a retry of the readied head itself (auto-merge's next attempt after
-`readying.failed`, or H3e and auto-merge on the same head) counts only once it ended `done` (Review 1 of 463c859 and
-c8ead03): while it is only claimed it readies the same head and the race's newer head stays unreviewed, but a retry that
-wrote is a legitimate Ready of the reviewed head, and the App's event and the draft change of a later push read
-together with it are that retry's, not the readied Ready's. Bounded by `store.LIVE_WINDOW` before the claim (an intent
-is claimed at most that long after its record); `core_pull_intent_pull` with repository and number, `recorded_at`
-checked in the index, then the run's key."""
+"""The other hub Readies of the pull request claimed or written after the readied Ready's claim less
+`CLOCK_SKEW_LIMIT` (Review 1 of 0ba7ad6 and of 53ec47b: the evidence window starts there as well), with their keys and
+heads: the App's `ready_for_review` may be that one's legitimate write, so it is no evidence of the readied Ready's own
+write. A Ready of another head counts once claimed; a retry of the readied head itself (auto-merge's next attempt after
+`readying.failed`, or H3e and auto-merge on the same head) is returned only once it ended `done` (Review 1 of 463c859
+and c8ead03): while it is only claimed it readies the same head and the race's newer head stays unreviewed, but a
+retry that wrote is a legitimate Ready of the reviewed head, and the App's event and the draft change of a later push
+read together with it are that retry's, not the readied Ready's. Such a retry counts only when no clear compensation
+of it is recorded (`RECORDED_KEYS`, `_other_ready`, Review 1 of 5b8c774): the job records one in the outcome's
+transaction exactly when GitHub answered it with another head, so that retry raced as well and is no legitimate
+Ready of the reviewed head. Bounded by `store.LIVE_WINDOW` before the claim (an intent is claimed at most that long
+after its record); `core_pull_intent_pull` with repository and number, `recorded_at` checked in the index, then the
+run's key."""
+RECORDED_KEYS = "SELECT key FROM hub.core_pull_intent WHERE org_id = %s AND key = ANY(%s)"
+"""Which of the given intent keys are recorded (`core_pull_intent_key`): the clear compensations of the done retries
+of the readied head `OTHER_READY` returned."""
+WRITTEN_BACK = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id"
+    " AND r.key = i.key AND r.outcome = 'done' AND r.ran_at >= %s"
+    " WHERE i.repo_id = %s AND i.number = %s AND i.recorded_at >= %s AND i.kind = 'draft_hold' AND i.mode = 'hub'"
+    " AND i.key <> %s)"
+)
+"""Another compensation of the pull request was written back to draft at or after the readied Ready's newest run row
+(Review 1 of 5b8c774): `convertPullRequestToDraft` acts on the pull request, not on a head, so whatever the readied
+Ready's write made ready is a draft again - two Readies of one head that both raced write it back once. Bounded as
+`OTHER_READY` (`core_pull_intent_pull`, then the run's key)."""
 
 
-def _hub_wrote(connection: Any, row: Sequence[Any], ready_hold: object) -> str | None:
+def _other_ready(connection: Any, row: Sequence[Any], full_name: str, after: datetime, since: datetime) -> bool:
+    """Another hub Ready counts against the evidence of the readied one (`OTHER_READY`): one of another head, or a done
+    retry of the readied head without a clear compensation (`RECORDED_KEYS`, Review 1 of 5b8c774)."""
+    readied_key, readied_head = _readied_head(row, "readied_key"), _readied_head(row)
+    found = connection.execute(OTHER_READY, (after, row[1], int(row[2]), since, readied_key, readied_head)).fetchall()
+    if any(str(head) != readied_head for _, head in found):
+        return True
+    if not found:
+        return False
+    wanted = {compensation(full_name, int(row[2]), readied_head, str(key))[0]: str(key) for key, _ in found}
+    recorded = {str(key) for (key,) in connection.execute(RECORDED_KEYS, (row[0], list(wanted))).fetchall()}
+    return any(key not in recorded for key in wanted)
+
+
+def _hub_wrote(connection: Any, row: Sequence[Any], ready_hold: object, full_name: str) -> str | None:
     """The positive evidence every compensation needs before it writes back (Review 1 of f98a351 for an unclear one, of
     53ec47b for one GitHub answered with the newer head, which the mutation answers alike on a pull request already out
     of draft; ADR-1939 section 2): the kept fact of the current head (`hubfacts.READY_HOLD`, its `ready`, from the
@@ -249,10 +279,13 @@ def _hub_wrote(connection: Any, row: Sequence[Any], ready_hold: object) -> str |
     `CLOCK_SKEW_LIMIT`) and no later than `readying.CLAIM_WINDOW` after its newest run row, while no other hub Ready of
     another head of the pull request was claimed or written after that claim, from `CLOCK_SKEW_LIMIT` before it
     (`OTHER_READY`: the App's event may be that one's, Review 1 of 0ba7ad6; a retry of the readied head counts only
-    once it ended `done`, Review 1 of 463c859 and c8ead03). `DEFERRED` while the fact does not read (a build before
-    it, a timeline that did not read: the intent waits, at most `store.LIVE_WINDOW`); `stale` when a person, another
-    bot or app, or an event outside that window took it out of draft - the hub's Ready never wrote, so it never undoes
-    that Ready; None with the evidence."""
+    once it ended `done`, Review 1 of 463c859 and c8ead03, and only without a clear compensation of its own, Review 1
+    of 5b8c774), and no other compensation of the pull request was written back after the readied Ready's newest run
+    row (`WRITTEN_BACK`: the pull request is a draft again, so two Readies that both raced are written back once;
+    `full_name` names the pull request's repository for the compensation keys; `_superseded`). `DEFERRED` while the
+    fact does not read (a build before it, a timeline that did not read: the intent waits, at most
+    `store.LIVE_WINDOW`); `stale` when a person, another bot or app, or an event outside that window took it out of
+    draft - the hub's Ready never wrote, so it never undoes that Ready; None with the evidence."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` imports this package
 
     ready = ready_hold.get("ready", "missing") if isinstance(ready_hold, Mapping) else "missing"
@@ -273,15 +306,20 @@ def _hub_wrote(connection: Any, row: Sequence[Any], ready_hold: object) -> str |
     # readied head that wrote
     if not claimed.replace(microsecond=0) - CLOCK_SKEW_LIMIT <= at <= last + readying.CLAIM_WINDOW:
         return "stale"
+    return "stale" if _superseded(connection, row, full_name, claimed, last) else None
+
+
+def _superseded(connection: Any, row: Sequence[Any], full_name: str, claimed: datetime, last: datetime) -> bool:
+    """Another hub write accounts for the App's event or already undid the readied Ready's write (`_hub_wrote`):
+    another hub Ready that ran from `CLOCK_SKEW_LIMIT` before the claim on - the evidence window reaches that far back,
+    so its App event could be read as the readied Ready's (Review 1 of 53ec47b: one that readied the pull request right
+    before this Ready's claim; `_other_ready`) -, or another compensation that set the pull request back to draft after
+    this Ready's write (`WRITTEN_BACK`, Review 1 of 5b8c774)."""
     since = claimed - store.LIVE_WINDOW
-    readied = (_readied_head(row, "readied_key"), _readied_head(row))
-    # another hub Ready that ran from `CLOCK_SKEW_LIMIT` before the claim on: the window above reaches that far back, so
-    # its App event could be read as the readied Ready's (Review 1 of 53ec47b: one that readied the pull request right
-    # before this Ready's claim)
-    after = claimed - CLOCK_SKEW_LIMIT
-    other = connection.execute(OTHER_READY, (after, row[1], int(row[2]), since, *readied))
-    found = other.fetchone()
-    return "stale" if found is not None and found[0] else None
+    if _other_ready(connection, row, full_name, claimed - CLOCK_SKEW_LIMIT, since):
+        return True
+    written = connection.execute(WRITTEN_BACK, (last, row[1], int(row[2]), since, str(row[5]))).fetchone()
+    return written is not None and bool(written[0])
 
 
 def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | None:
@@ -313,7 +351,7 @@ def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | No
     if readying.refusal_of(assessment) is None:
         return "stale"  # the current head's own clean reviews: it may stay ready
     # the evidence of the hub's own write, for every compensation (Review 1 of f98a351 and of 53ec47b)
-    return _hub_wrote(connection, row, assessment.ready_hold)
+    return _hub_wrote(connection, row, assessment.ready_hold, pull.full_name)
 
 
 def _decided(connection: Any, pull: store.Pull, row: Sequence[Any], writers: live.OrgWriters) -> str | None:
