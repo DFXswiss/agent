@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["hub_instance", "text"],
+    ["connected_at", "timestamp with time zone"],
+    ["last_heartbeat_at", "timestamp with time zone"],
+    ["inbox_drained", "ARRAY"],
+    ["disconnected_at", "timestamp with time zone"],
+    ["runner_reported", "boolean"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "migration 0063_device_pull_epochs: the scopes the device's last pull drained",
+      "migration 0095_device_presence_kept: when the row's connection ended",
+      "migration 20261215141500_device_runner_version: the connection's runner version was judged (E-89)"
+    ]
+  }
+}

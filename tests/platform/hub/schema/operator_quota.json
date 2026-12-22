@@ -1,0 +1,9 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["at", "timestamp with time zone"],
+    ["snapshot", "jsonb"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

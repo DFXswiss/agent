@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["watch_id", "uuid"],
+    ["tag", "text"],
+    ["at", "timestamp with time zone"],
+    ["state", "text"],
+    ["class", "text"],
+    ["draft", "boolean"],
+    ["release", "boolean"],
+    ["counted", "boolean"],
+    ["ci", "text"],
+    ["mergeable", "text"],
+    ["review", "text"],
+    ["epoch", "integer"],
+    ["sealed", "text"],
+    ["fp", "text"],
+    ["links", "jsonb"],
+    ["superseded_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

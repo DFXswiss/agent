@@ -1,0 +1,32 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["device_id", "uuid"],
+    ["origin_seq", "bigint"],
+    ["kind", "text"],
+    ["at", "timestamp with time zone"],
+    ["amount_micro_usd", "bigint"],
+    ["price_version", "integer"],
+    ["quantity", "jsonb"],
+    ["fx_n", "integer"],
+    ["fx_day", "date"],
+    ["chf_per_usd_e8", "bigint"],
+    ["amount_micro_chf", "bigint"],
+    ["part", "integer"],
+    ["triggered_by", "uuid"]
+  ],
+  "unique": [
+    "device_id, origin_seq, part"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "columns": [
+      "KOR-50, migration 0025: the shares of one per-device key booking"
+    ]
+  }
+}

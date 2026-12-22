@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["charge_id", "uuid"],
+    ["org_id", "uuid"],
+    ["at", "timestamp with time zone"],
+    ["amount_micro_usd", "bigint"],
+    ["purchased_micro_usd", "bigint"],
+    ["other_micro_usd", "bigint"],
+    ["uncovered_micro_usd", "bigint"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true
+}

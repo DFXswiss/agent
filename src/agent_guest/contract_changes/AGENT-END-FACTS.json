@@ -1,0 +1,6 @@
+{
+  "summary": "A failed record of an agent that ended by itself carries details: its exit status, the seconds of its run and what systemd wrote about its unit's end.",
+  "parts": [
+    "contracts/guest/journal/record.json"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["operation_id", "uuid"],
+    ["role", "text"],
+    ["source", "text"],
+    ["at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true
+}

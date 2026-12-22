@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["milestone_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["task_id", "uuid"],
+    ["added_at", "timestamp with time zone"],
+    ["added_by", "uuid"],
+    ["session_id", "uuid"],
+    ["ended_at", "timestamp with time zone"],
+    ["ended_by", "uuid"]
+  ],
+  "indexes": [
+    "(milestone_id, wg_id, epoch, tag) WHERE (ended_at IS NULL)",
+    "(wg_id, epoch, tag) WHERE (ended_at IS NULL)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

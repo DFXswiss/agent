@@ -65,21 +65,39 @@ def frames_of(items: Iterable[Item], limit: int = FRAME_BYTES) -> list[dict[str,
     return frames
 
 
+KINDS = ("device", "vm", "session", "workvm")
+"""The sampled entity kinds (the CHECK of `hub.metric_sample.entity_kind`), as literals of `FRESH` so the planner reads
+`metric_latest_recent` once per kind."""
+FRESH = (
+    "SELECT n.entity_kind, n.entity_id, n.ts, {columns}, prev.ts, prev.net_rx_bytes, prev.net_tx_bytes"
+    " FROM hub.metric_latest l JOIN hub.metric_sample n ON n.entity_kind = l.entity_kind AND n.entity_id = l.entity_id"
+    " AND n.ts = l.ts{previous}"
+    " WHERE l.entity_kind IN ({kinds}) AND l.ts > %s ORDER BY n.entity_kind, n.entity_id"
+).format(
+    columns=latest_select("n"),
+    previous=PREVIOUS.format(kind="n.entity_kind", id="n.entity_id", ts="n.ts"),
+    kinds=", ".join(f"'{kind}'" for kind in KINDS),
+)
+"""The newest sample of every entity sampled since `%s`: its key from `hub.metric_latest` (index
+`metric_latest_recent`, kept by the outbox handler in the transaction of the samples), the sample by its primary key,
+and the sample before it (`PREVIOUS`). It reads one row per fresh entity, never the raw samples of the window (rule
+E-87, ADR-1191: the window's `DISTINCT ON` read every sample of it)."""
+WORKVM_AUDIENCE = (
+    "SELECT l.entity_id, s.org_id, s.wg_id FROM hub.metric_latest l JOIN hub.session s ON s.id = l.session_id"
+    " WHERE l.entity_kind = 'workvm' AND l.entity_id = ANY(%s::text[])"
+)
+"""The org and workgroup of the session the newest sample of each work VM names, by the primary key of
+`hub.metric_latest` (never the work VM's raw samples: a `DISTINCT ON` over them took 110 to 200 ms for 2,200 work VMs
+beside requests on one core)."""
+
+
 def fresh_samples(connection: Connection, now: datetime) -> list[tuple[str, str, Item]]:
-    """`(entity_kind, entity_id, item)` of the newest sample of every entity sampled within `FRESH_SECONDS`, with its
-    network rates since the sample before it (`agent_hub.monitoring.read.net_rates`); a VM's and a work VM's item also
-    carries the `cpu_state` of that sample as the overview computes it (CPU-HEALTH), so the page never shows a live
-    sample beside the state of an older one."""
+    """`(entity_kind, entity_id, item)` of the newest sample of every entity sampled within `FRESH_SECONDS` (`FRESH`),
+    with its network rates since the sample before it (`agent_hub.monitoring.read.net_rates`); a VM's and a work VM's
+    item also carries the `cpu_state` of that sample as the overview computes it (CPU-HEALTH), so the page never shows
+    a live sample beside the state of an older one."""
     width = len(LATEST_COLUMNS)
-    rows = connection.execute(
-        f"SELECT n.entity_kind, n.entity_id, n.ts, {latest_select('n')},"
-        " prev.ts, prev.net_rx_bytes, prev.net_tx_bytes FROM (SELECT DISTINCT ON (entity_kind, entity_id)"
-        f" entity_kind, entity_id, ts, {', '.join(LATEST_COLUMNS)} FROM hub.metric_sample WHERE ts > %s"
-        " ORDER BY entity_kind, entity_id, ts DESC) n"
-        + PREVIOUS.format(kind="n.entity_kind", id="n.entity_id", ts="n.ts")
-        + " ORDER BY n.entity_kind, n.entity_id",
-        (now - timedelta(seconds=FRESH_SECONDS),),
-    ).fetchall()
+    rows = connection.execute(FRESH, (now - timedelta(seconds=FRESH_SECONDS),)).fetchall()
     found = [
         (
             str(row[0]),
@@ -121,12 +139,7 @@ def targets(connection: Connection, found: list[tuple[str, str, Item]]) -> dict[
         "SELECT id, org_id, wg_id FROM hub.session WHERE id = ANY(%s::uuid[])", (_ids(found, "session"),)
     ):
         scoped[("session", str(session_id))] = (org, wg)
-    for workvm_id, org, wg in connection.execute(
-        "SELECT DISTINCT ON (m.entity_id) m.entity_id, s.org_id, s.wg_id FROM hub.metric_sample m"
-        " JOIN hub.session s ON s.id = m.session_id WHERE m.entity_kind = 'workvm' AND m.entity_id = ANY(%s::text[])"
-        " ORDER BY m.entity_id, m.ts DESC",
-        (_ids(found, "workvm"),),
-    ):
+    for workvm_id, org, wg in connection.execute(WORKVM_AUDIENCE, (_ids(found, "workvm"),)):
         scoped[("workvm", str(workvm_id))] = (org, wg)
     out: dict[Target, list[Item]] = defaultdict(list)
     for kind, entity_id, item in found:

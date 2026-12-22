@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["device_id", "uuid"],
+    ["assigned_seq", "integer"],
+    ["unassigned_seq", "integer"]
+  ],
+  "primary_key": ["wg_id", "device_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

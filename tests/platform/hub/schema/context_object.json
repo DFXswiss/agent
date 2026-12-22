@@ -1,0 +1,50 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["author_id", "uuid"],
+    ["state", "text"],
+    ["chunks", "integer"],
+    ["size", "bigint"],
+    ["epoch", "integer"],
+    ["digest", "text"],
+    ["manifest_text", "text"],
+    ["sig", "bytea"],
+    ["created_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"],
+    ["completed_at", "timestamp with time zone"],
+    ["kind", "text"],
+    ["released_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(org_id) WHERE ((kind = 'workspace'::text) AND (released_at IS NULL))"
+  ],
+  "archive_indexes": [
+    "(org_id)",
+    "(id)",
+    "(session_id, id) WHERE ((kind = 'context'::text) AND (state = 'complete'::text))"
+  ],
+  "closed": [
+    ["state", ["uploading", "complete"]],
+    ["kind", ["context", "log", "workspace"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "archived": true,
+  "notes": {
+    "columns": [
+      "2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)",
+      "KOR-43, migration 0024",
+      "ADR-631 section 8, migration 0105_handed_runs: a workspace copy no longer used (E-66)"
+    ],
+    "archive_indexes": [
+      "the archive trigger of the chunks finds a removed object and the newer checkpoints of its session (migration",
+      "20261214164822_narrow_archives)"
+    ],
+    "closed": [
+      "workspace: ADR-631, 0105_handed_runs"
+    ]
+  }
+}

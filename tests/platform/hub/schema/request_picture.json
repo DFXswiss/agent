@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["request_id", "uuid"],
+    ["frame", "integer"],
+    ["after_seq", "integer"],
+    ["envelope", "text"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "unlogged": true,
+  "notes": {
+    "columns": [
+      "the relayed picture of a check for humans of a login, the newest only (ADR-100 amendment of 2026-12-12, migration",
+      "20261212144627_request_pictures)"
+    ]
+  }
+}
