@@ -61,15 +61,6 @@ async def add_label(writer: GitHubClient, who: str, repo: str, number: int) -> N
         raise labeller.refused(STEP, who, error) from None
 
 
-async def label_first(client: GitHubClient, repo: str, number: int, checked: a38.Checked, body: str) -> bool:
-    """`label_wanted`, then `add_label` with the same client (an App's client already, or a test's); True when it was
-    added. The executor chooses the writer itself (`comment`, `labeller.labeller`)."""
-    if not await label_wanted(client, repo, number, checked, body):
-        return False
-    await add_label(client, client.company_app or labeller.AUTHOR, repo, number)
-    return True
-
-
 async def label_back(
     ctx: OperationContext, writer: GitHubClient, repo: str, number: int, who: str = labeller.AUTHOR
 ) -> None:

@@ -4,7 +4,7 @@
 A pull request's author whose GitHub account holds only the role read in the repository (a contributor through a fork)
 may comment, but GitHub refuses that account the label (`POST /repos/{r}/issues/{n}/labels`: `403`) and silently drops
 the labels of `PATCH /repos/{r}/issues/{n}`; the dispatch of the gate (`POST /actions/workflows/{id}/dispatches`) needs
-write as well. The platform's own label `ci` of a Review 1 (`comments.label_first`, ADR-1145) therefore never reached
+write as well. The platform's own label `ci` of a Review 1 (`comments.add_label`, ADR-1145) therefore never reached
 GitHub, and the Review 1 comment was never posted.
 
 This module reads nothing at GitHub itself (REVIEW.md E-93): whether the account may label is a fact of the pre-check

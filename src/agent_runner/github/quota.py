@@ -180,7 +180,7 @@ WORDS = frozenset(
         "heads",
         "installations",
         "issues",
-        "labels",  # the label `ci` of `comments.label_first`, named in a refusal (`ops.refused_text`)
+        "labels",  # the label `ci` of `comments.add_label`, named in a refusal (`ops.refused_text`)
         "merge",
         "merge-upstream",
         "pulls",

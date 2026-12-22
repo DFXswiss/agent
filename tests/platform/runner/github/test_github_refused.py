@@ -2,7 +2,7 @@
 
 The production incident of 2026-12-22: `github.comment` with `a38_review` failed for one account with the bare
 `upstream_error` "GitHub refused the request." - without the request that failed, the status or GitHub's message, so
-nobody could tell the refused label `ci` (`comments.label_first`) from a refused comment. Here: the client names the
+nobody could tell the refused label `ci` (`comments.add_label`) from a refused comment. Here: the client names the
 request in its failure (`GitHubError.call`), `ops.failure` builds the message from it (`ops.refused_text`, secrets
 masked, within the contract's 1024 printable characters) and the executor writes the log line `github_refused`."""
 

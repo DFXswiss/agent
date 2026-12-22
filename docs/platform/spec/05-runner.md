@@ -4939,7 +4939,7 @@ Pipeline for every `request_operation`:
    `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
    number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
    review comment, always on a pull request, `pull_requests` write and `contents` read (`app.ON_PULL`);
-   the label `ci` the company App writes for an author on a pull request (`labeller.LABEL_TYPE`, `github.label`)
+   the labels the company App writes for an author on a pull request (`labeller.LABEL_TYPE`, `github.label`)
    `pull_requests` write (`app.ON_PULL`), with the gate's dispatch of a newly added `ci` also `actions` write
    (`app.GATE`);
    `github.create_issue` `issues` write; `github.update_issue` `issues` write and `pull_requests` write (`app.EITHER`:
@@ -5109,8 +5109,8 @@ Pipeline for every `request_operation`:
   - Steps: `PATCH /repos/{r}/issues/{n}` with the given fields only (`state_reason` with `state`; `labels` replaces all)
 - Type: `github.update_pull_request` (HOT-30)
   - Steps: `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all) with the session's account when the pre-check found that it may label (`may_label`: triage, push, maintain or admin in the `permissions` of `GET /repos/{r}`);
-    else only `ci` changes, written by the company App (`labeller.labeller`: `POST /repos/{r}/issues/{n}/labels {labels: [ci]}` or `DELETE /repos/{r}/issues/{n}/labels/{ci}`, and the gate's dispatch), other labels stay; no company App for the owner on the device fails `upstream_error` naming the step and the reason;
-    a refused step fails `upstream_error` as `<step> refused by <writer>: <call> answered HTTP <status> (<kind>): <GitHub's message>` (masked)
+    else the company App (`labeller.labeller`) writes exactly the requested difference to the labels of the first `GET`, label by label: `POST /repos/{r}/issues/{n}/labels {labels: [<name>]}` for each added label, `DELETE /repos/{r}/issues/{n}/labels/{name}` for each removed one, never a replacement of the whole set, plus the gate's dispatch when `ci` is newly added (`app.GATE` only then); no difference writes nothing; no company App for the owner on the device fails `upstream_error` naming the step and the reason;
+    a refused write fails `upstream_error` as `Label <name> refused by <writer>: <call> answered HTTP <status> (<kind>): <GitHub's message>` (masked)
     → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL mutation of the runner, ADR-1298's allowlist: REST cannot change the draft state;
     `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close;
     `markPullRequestReadyForReview` only after the Ready rule passed once more right before it (`ready_rule.check`, ADR-1298: the trusted `.github/pr-guard.json`, then the A38 review comments of the head with `review_rule`; else `rights_denied` with `ready_rule=<code>` and the log line `runner.github ready_refused`) and under its permit (`ready_rule.permit`)
