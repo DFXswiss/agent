@@ -271,6 +271,30 @@ def test_two_reporters_of_one_device_keep_the_lower_remaining_in_a_new_hour(watc
     assert budget["hours"][-1]["used"] == 6650
 
 
+def test_two_reporters_of_one_device_keep_one_word_in_a_new_hour_after_a_raise(watch: Watch) -> None:
+    """ADR-1051 addendum "limit and remaining of one word": one device, two reporters of one budget, one window over
+    two hours. The controller names the raised limit (500 used of 12500), the daemon repeats its idle word of the old
+    limit (100 used of 5000). In the next hour the daemon comes first and is kept: its kept budget carries the device's
+    word with the most used, both figures of it (`_merged_word`), and the controller's unchanged word after it is not
+    kept. Red before: the kept budget kept the daemon's own word, so the hour showed 100 used of 5000."""
+    _hour(watch, 0)
+    window = item(watch, 4900, reset_in=4000)  # resets in the next hour
+    daemon_idle = {**window, "limit": 5000}
+    controller = {**window, "limit": 12500, "remaining": 12000, "counted": {"write": 0, "read": 5, "background": 0}}
+    report(watch, watch.shared, daemon_idle)
+    watch.hub.clock.advance(10)
+    report(watch, watch.shared, {**controller, "seen": int(watch.now().timestamp())})
+    assert watch.desk.rows("SELECT rate_limit, remaining FROM hub.github_budget_word") == [(12500, 12000)]
+    _hour(watch, 1)
+    report(watch, watch.shared, daemon_idle)  # the device's first word in the new hour, kept
+    assert watch.desk.rows("SELECT rate_limit, remaining FROM hub.github_budget_word") == [(12500, 12000)]
+    watch.hub.clock.advance(10)
+    controller_idle = {**controller, "counted": {"write": 0, "read": 0, "background": 0}}
+    assert test_github_budgets.report(watch, watch.shared, controller_idle).status_code == 200
+    assert watch.desk.rows("SELECT count(*) FROM hub.github_budget_report") == [(0,)]  # not kept: the word did not move
+    assert [row[:2] for row in _hours(watch)] == [(12500, 12000), (12500, 12000)]
+
+
 def test_an_idle_reporter_of_an_ended_window_with_an_older_limit_keeps_no_row(watch: Watch) -> None:
     """Review 1 of a6f8aa2: a reporter repeating the word of an ended window that named an older limit (5000) differs
     from the device's word (`WORD_UPSERT` keeps the live window's limit 6750 against it); the limit counts only within
@@ -405,6 +429,8 @@ def test_an_hour_takes_its_consumption_from_one_word_when_the_limit_changes(
             report(watch, watch.shared, word)
     limit, remaining, used, ratio = expected
     assert _hours(watch) == [(limit, remaining, 0, 0)]
+    # the minute pairs them the same way (`store._minutes` within one report, `MINUTE_UPSERT` across reports)
+    assert watch.desk.rows("SELECT rate_limit, remaining_min FROM hub.github_budget_count") == [(limit, remaining)]
     [budget] = admin(watch).browser.get(CAPACITY, params={"hours": "1"}).json()["budgets"]
     [hour] = budget["hours"]
     assert (hour["limit"], hour["used"], hour["margin"], hour["share"]) == (limit, used, remaining, ratio)

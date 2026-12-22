@@ -24,8 +24,9 @@ ROUNDS = 10
 
 PASSES = textwrap.dedent(
     """
-    import gc, json, sys, threading
+    import gc, json, sys, threading, time
     from agent_hub.health import memory
+    from agent_hub.pulls import github_app  # loaded in the served hub by its reader long before any pass
 
     allocator = memory.glibc()
     kept, lock = [], threading.Lock()
@@ -48,7 +49,11 @@ PASSES = textwrap.dedent(
             thread.join()
         gc.collect()
         found = memory.release(allocator)
-        passes.append({"seconds": found.seconds, "released": found.released})
+        begun = time.perf_counter()
+        # the figures the line adds (task 01a29f27): the split of the resident memory, the threads, the ETag caches
+        memory.anon_file_bytes(), memory.thread_count(), memory.kept_answers()
+        figures = time.perf_counter() - begun
+        passes.append({"seconds": found.seconds, "released": found.released, "figures": figures})
     print(json.dumps(passes))
     """
 )
@@ -71,5 +76,5 @@ def test_every_single_pass_stays_within_the_budget() -> None:
     passes = json.loads(done.stdout.strip().splitlines()[-1])
     assert len(passes) == ROUNDS
     assert all(item["released"] is not None and item["released"] > 0 for item in passes), passes
-    slowest = max(item["seconds"] for item in passes)
+    slowest = max(item["seconds"] + item["figures"] for item in passes)
     assert slowest < timing.BUDGET_SECONDS, f"slowest pass {slowest * 1000:.1f} ms of {passes}"

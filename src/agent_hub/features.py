@@ -281,6 +281,12 @@ owner's order of 2026-12-21): the web client's field "Working modes" of a new ta
 the agent tool's `task create` names it unless `--no-coordinator` is given; the person sees it, may untick it, and the
 mode is switched on as that person's choice (ADR-098 sections 2 and 3, ways `web` and `tool`). Off, the field starts
 empty and the tool names only the modes given. The hub only publishes it: no route, no default of the hub."""
+VM_LAUNCHER = "vm_launcher"
+"""The hub's side of the minimal VM launcher of a runner device (ADR-2020 section 4, package ML-03 of
+docs/platform/runner-host-inventory.md, contracts/changes/ML-03.md): the three routes of `agent_hub.launcher.routes`
+(`GET /v1/device/launcher/orders`, `POST /v1/device/launcher/orders/{id}/result`, `POST /v1/device/launcher/report`)
+and the job `launcher.expire`. Off, none of the routes exists and the job reads and writes nothing; the tables stay.
+No producer queues an order yet (ML-09 and ML-10 will), and no launcher calls the routes yet (ML-04, ML-08)."""
 GITHUB_HOOK_KINDS = "github_hook_kinds"
 """The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
 route accepts a delivery signed with an `app` hook for an installation of its App that a public organization of the
@@ -336,6 +342,7 @@ FEATURES = (
     E93_AGENT_DB_AUTHORITY,
     PULLS_AGE_FILTER,
     COORDINATOR_DEFAULT,
+    VM_LAUNCHER,
     GITHUB_HOOK_KINDS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
