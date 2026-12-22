@@ -31,7 +31,8 @@ A moved target branch never changes that and is never a reason to wait, to pause
 A task that will change a repository opens its draft pull request **before any code is written**.
 Its first step is: create the feature branch from the base, create **one signed initial commit** (an empty commit is allowed), **push** it, and **open a draft pull request**.
 Only then does the task write files in that checkout.
-The feature branch starts from the freshly fetched working branch of the repository, never from an older commit and as a rule never from another pull request's branch; the same page or the same files are no reason to stack (the same rule as the team skill of DFXswiss/tools#218).
+The feature branch starts from the freshly fetched head of the base branch the pull request will target, as a rule the repository's working branch (for example `develop`, or the default branch where there is none), never from an older commit and as a rule never from another pull request's branch.
+The same page or the same files are no reason to stack (the same rule as the team skill of DFXswiss/tools#218).
 Stacking is allowed only when the work is impossible without that pull request's unmerged code and that pull request is free of conflicts at that moment (`mergeable` freshly read true); it is named under `Depends on`, and the stacked pull request still targets the base branch, never the other pull request's branch.
 `mergeable` is read right after the draft is opened and after every push; only `true` passes, and a conflict is resolved before further work.
 A task that only reads or researches opens no pull request.

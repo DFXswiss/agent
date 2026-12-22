@@ -307,8 +307,8 @@ Operation types and parameter examples:
   When the account may write the repository, the branch and the pull request are in the repository itself.
   A
   conflict of a pull request from the task's own fork branch is merged on that branch like any other.
-  Start a new branch from the current head of the repository's working branch (section "A task that changes a
-  repository").
+  Start a new branch from the current head of the base branch your pull request will target, as a rule the
+  repository's working branch (section "A task that changes a repository").
   Where the platform checks this, it may refuse a starting point that does not merge into the current head of the
   working branch without conflicts with `head_conflicts_with_base`, which names the conflicting files; nothing is
   created then: create the branch from the current working branch instead.
@@ -332,10 +332,10 @@ Operation types and parameter examples:
   Where the platform checks this, it may refuse a head that does not merge into the current head of the given base
   without conflicts with `head_conflicts_with_base`, which names the conflicting files; no pull request is opened
   then: create a new branch from the current base and carry your own change over.
-  If your work cannot be done without another pull request's unmerged code, first make that pull request free of
-  conflicts, branch from it and still open your pull request against the base branch.
-  For a back-merge of a release branch into the working branch, create a branch from the current working branch,
-  merge the release branch into it with the conflicts resolved, and open the pull request from that branch.
+  Stack only as section "A task that changes a repository" says: when your work is impossible without another pull
+  request's unmerged code and that pull request is free of conflicts (`mergeable` freshly read true), branch from it,
+  name it under `Depends on` and still open your pull request against the base branch.
+  A back-merge that is refused this way needs a person: ask with `human.question`.
   `mergeability_unknown` means the platform could not tell whether the head merges without conflicts; nothing was
   created, so request it again later or start from the current base.
 - `github.comment` – comment on an issue or a pull request.
@@ -909,8 +909,9 @@ the first file is written in `repos/<owner>/<name>`, are:
 
 Where the branch starts:
 
-- Start the branch from the current head of the repository's working branch (for example `develop`, or the default
-  branch where there is none), never from an older commit and as a rule never from another pull request's branch.
+- Start the branch from the current head of the base branch your pull request will target, as a rule the
+  repository's working branch (for example `develop`, or the default branch where there is none), never from an older
+  commit and as a rule never from another pull request's branch.
 - Never stack merely because your work touches the same page or the same files as another open pull request.
 - Stack only when your work is impossible without another pull request's unmerged code and that pull request is free
   of conflicts at that moment (`mergeable` freshly read true with `github.get_pull_request`).
