@@ -283,8 +283,7 @@ def test_the_frames_are_owed_until_nothing_is_left_to_move(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SELECT set_config('hub.subtask_follow', %s, true)", (story,))
         connection.execute("UPDATE hub.task SET topic_id = %s WHERE id = %s", (b, story))
-    with transaction(_context(desk).pool) as connection:
-        follow.frame(connection, due, desk.hub.clock(), Effects())
+    follow.frame(_context(desk), due)
     assert _state(desk, story) == ("running", 0, None, UUID(a))
     assert _run(desk) == 2
     assert _state(desk, story) == ("done", 0, None, UUID(a))

@@ -389,6 +389,7 @@ def measure_steps(
     found = Steps(count)
     story = scene.stories[count]
     pool = open_pool(parse_connection_string(database.writer_url), max_size=1)
+    context = type("Context", (), {"pool": pool, "clock": staticmethod(clock)})()
     try:
         for index in range(STEP_ROUNDS):
             target = scene.topic_b if index % 2 == 0 else scene.topic_a
@@ -405,8 +406,7 @@ def measure_steps(
                     with transaction(pool) as connection:
                         moved = follow.step(connection, due, clock(), Effects())
                     if moved == 0:
-                        with transaction(pool) as connection:
-                            follow.frame(connection, due, clock(), Effects())
+                        follow.frame(context, due)
                 found.seconds.append(time.perf_counter() - started)
                 owned = [s for s in figures.snapshot().statements if s.owner.endswith("workitems.follow")]
                 found.statements.append(sum(s.count for s in owned))

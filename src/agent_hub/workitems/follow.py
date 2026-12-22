@@ -29,8 +29,10 @@ task took meanwhile run out). A failed follow leaves the remaining sub-tasks in 
 starts a new follow.
 
 **Bounds** (ADR-1191 section 3: a job holds no lock a call waits for beyond the bound). A step moves at most `BATCH`
-sub-tasks, so it holds the workgroup's lock of its trees for the time of `BATCH` rows; a pass makes at most
-`PASS_STEPS` steps; the job runs every `INTERVAL_SECONDS`. The job runs whatever the feature `work_management` says:
+sub-tasks, so it holds the workgroup's lock of its trees for the time of `BATCH` rows; the frames go out in chunks of
+`FRAMES_CHUNK` without a lock; the job pauses `PAUSE_SECONDS` after each step and chunk, so its work never takes a
+core in one stretch from the requests of the same process; a pass makes at most `PASS_STEPS` steps; the job runs every
+`INTERVAL_SECONDS`. The job runs whatever the feature `work_management` says:
 it finishes a write the hub already answered (ADR-1191 section 6: a repair is never behind a feature switch), and its
 rows exist only after a move of a parent with sub-tasks.
 """
@@ -38,6 +40,7 @@ rows exist only after a move of a parent with sub-tasks.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -64,6 +67,12 @@ the workgroup's hierarchy waits for. Measured on a work VM of one core with the 
 V39): a step of 50 held it up to 137 ms, so 10."""
 PASS_STEPS = 50
 """The steps of one pass: at most 500 sub-tasks, one parent of `CHILDREN_MAX`."""
+FRAMES_CHUNK = 50
+"""The frames of sub-tasks read and sent at once (`frame`)."""
+PAUSE_SECONDS = 0.01
+"""The pause after each step and each chunk of frames: the job runs in the hub's process, and its work in one stretch
+took a share of a core that a request waited for (a request over 100 ms beside 500 frames read at once, measured on a
+work VM of one core; inventory V39)."""
 INTERVAL_SECONDS = 1.0
 """The time between two passes: the sub-tasks of a move start to follow within a second."""
 ATTEMPTS_MAX = 5
@@ -229,16 +238,30 @@ def step(connection: Connection, follow: Follow, now: datetime, effects: Effects
     return len(batch)
 
 
-def frame(connection: Connection, follow: Follow, now: datetime, effects: Effects) -> None:
-    """The frames of the sub-tasks of `follow` whose parent moved under another epic, then its end: one read of their
-    frames (at most `CHILDREN_MAX`) and no lock of the trees or of their rows - a frame takes no write -, and the end
-    only while nothing is left to move (a move of the parent meanwhile left work to the next pass)."""
-    children = connection.execute(
-        f"SELECT t.id, t.org_id FROM hub.task t WHERE {_SUBTASK} ORDER BY t.created_at, t.id", (follow.task_id,)
-    ).fetchall()
-    framed = rows.tasks_json(connection, [child for child, _org in children])
-    for child, org in children:
-        effects.org_frame(org, "task", framed.get(child) or {})
+def frame(context: Any, follow: Follow) -> None:
+    """The frames of the sub-tasks of `follow` whose parent moved under another epic, then its end: their frames in
+    chunks of `FRAMES_CHUNK`, each read in one statement and sent at once, with a pause after each, and no lock of the
+    trees or of their rows - a frame takes no write -; then the end, only while nothing is left to move (a move of the
+    parent meanwhile left work to the next pass, which sends the frames again)."""
+    with context.pool.connection() as connection:
+        children = connection.execute(
+            f"SELECT t.id, t.org_id FROM hub.task t WHERE {_SUBTASK} ORDER BY t.created_at, t.id", (follow.task_id,)
+        ).fetchall()
+    for start in range(0, len(children), FRAMES_CHUNK):
+        chunk = children[start : start + FRAMES_CHUNK]
+        effects = Effects()
+        with context.pool.connection() as connection:
+            framed = rows.tasks_json(connection, [child for child, _org in chunk])
+        for child, org in chunk:
+            effects.org_frame(org, "task", framed.get(child) or {})
+        effects.flush()
+        time.sleep(PAUSE_SECONDS)
+    with transaction(context.pool) as connection:
+        ended(connection, follow, context.clock())
+
+
+def ended(connection: Connection, follow: Follow, now: datetime) -> None:
+    """The end of `follow` once its frames are sent: only while it owes them and nothing is left to move."""
     connection.execute(
         "UPDATE hub.task_follow f SET state = 'done', frames = false, finished_at = %s"
         " WHERE f.task_id = %s AND f.state = 'running' AND f.frames AND NOT EXISTS ("
@@ -306,9 +329,8 @@ def run(context: Any) -> int:
             with transaction(context.pool) as connection:
                 count = step(connection, follow, context.clock(), effects)
             if count == 0:
-                # nothing left to move, the frames are owed: in a transaction of their own, without the step's locks
-                with transaction(context.pool) as connection:
-                    frame(connection, follow, context.clock(), effects)
+                # nothing left to move, the frames are owed: after the step, without its locks
+                frame(context, follow)
         except Exception as error:
             reason = _reason(error)
             if reason is None and not isinstance(error, _TRANSIENT):
@@ -319,6 +341,7 @@ def run(context: Any) -> int:
             continue
         effects.flush()
         total += count or 0
+        time.sleep(PAUSE_SECONDS)
     if total:
         LOG.info("workitems.follow moved=%d", total)
     return total
