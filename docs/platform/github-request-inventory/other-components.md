@@ -594,7 +594,7 @@ A workflow cannot read the hub's stored deliveries, so the workflow rows keep th
 The verdict is the one the ADR's rule "every read gets one of three verdicts" asks for, in the plan's codes.
 
 - `a`: replaced completely; a delivery carries the fact, and "Why" names the event.
-- `b`: replaced except for a reconciliation read.
+- `b`: replaced except for a read on a stated interval or at a stated trigger.
 - `c-key`: cannot be replaced; asked once per immutable key.
 - `c-event`: cannot be replaced; asked once per event that can change it.
 - `c-content`: cannot be replaced; file or Git content, a log or a download.

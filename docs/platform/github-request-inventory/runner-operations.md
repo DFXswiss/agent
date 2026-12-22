@@ -604,7 +604,7 @@ Any write to a repository ends every fresh answer of that repository on the daem
 The verdict codes are those of ADR-2032 section 3.3, split as the plan splits them.
 
 - `a`: replaced completely; the fact comes from stored deliveries and this call site's request is removed.
-- `b`: replaced except for a reconciliation read of the hub's synchronizer on a stated interval.
+- `b`: replaced except for a read of the hub's synchronizer on a stated interval or at a stated trigger.
 - `c-event`: no delivery carries the fact; the hub reads it once after a delivery says its inputs changed, and this call site reads the mirror.
 - `c-key`: no delivery carries the fact, and it is immutable per key; it is read once per key and kept, and this call site reads the kept answer.
 - `c-content`: a transfer of content; it stays.

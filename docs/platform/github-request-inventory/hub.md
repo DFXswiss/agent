@@ -434,7 +434,7 @@ The provider's allow-list (`WRITES` in `dfx_app/provider.py`) names `pull.commen
 ## 7. Verdict per row
 
 The verdict of every row of the inventory table under ADR-2032 sections 3.3, 3.6 and 5, decided from what the answer is used for.
-The codes: `a` replaced completely, `b` replaced except for a reconciliation read, `c-event` read once after an event, `c-key` read once per immutable key, `c-content` content transfer, `c-token` token exchange, `write` and `none` (no code reaches this call site at this commit).
+The codes: `a` replaced completely, `b` replaced except for a read on a stated interval or at a stated trigger, `c-event` read once after an event, `c-key` read once per immutable key, `c-content` content transfer, `c-token` token exchange, `write` and `none` (no code reaches this call site at this commit).
 A row of the legacy hub or of the command line tool has the verdict of its kind and is not planned, as its cell "Read that remains" says.
 `a (conditional)` is `a` once the comparison of package S4 confirmed the named assumption; until then the read stays.
 The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.

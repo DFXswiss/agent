@@ -92,7 +92,7 @@ Completeness is shown by the exit functions: every request leaves through one of
 - A fact GitHub computes on demand is read when a delivery says its inputs changed, never on a timer: whether a pull request can be merged, after a `push` to its head or to its base, once per pair of head and base commit.
 - A fact of an immutable key is read once and kept: the files and the commits of a pull request per head and merge base, a comparison per pair of commits, a commit's parents and verification, the annotations of a finished check run.
 - Such a read is started by the delivery that creates its key or by a change of the mirror's own rows, not by a consumer's call (E-93 point 3).
-- The exceptions are named and are the owner's to decide: the reads of O-8, and the reads of O-9, which a stored decision, a registered wait or a key no delivery can create start.
+- The exceptions are named and are the owner's to decide: the reads of O-8, and the reads of O-9, which a decision before it is stored as allowed, a merge about to be sent, a registered wait or a key no delivery can create start.
 - Three reads cannot be given to the synchronizer: the tip of a branch immediately before a forced update of that branch, a tag for which no delivery is held, and a ref of a fork whose owner has no hook.
 - Whether they stay reads of their operation is open decision O-8, because E-93 point 3 excludes a read an operation triggers and only the owner decides an exception.
 - A file the rules read at a branch's head is read again only when a `push` to that branch names its path, and the hub keeps the parsed result, never the file ([E-67](../KONZEPT.md#e-67)).
@@ -160,7 +160,6 @@ In short: repositories and installations, refs and commits, pull requests with t
 | File contents, trees, archives, bundles, pushes | content, which the hub never stores | the transfer itself |
 | Parents and verification of a commit | `push` omits both | one read per commit, kept |
 | Annotations and logs of a run | payloads carry a count and a link | one read per finished run, logs on request |
-| Effective permission of a person | events report direct grants only | one read at the delivery of that person's review or command |
 | Evaluated rules of a branch | events carry definitions, not the evaluation | one read after each rule event |
 | Tokens of an installation | a token is issued, not announced | one exchange per token lifetime |
 | Every write | a write is an act | the write, confirmed by its own delivery |

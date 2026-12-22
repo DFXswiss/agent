@@ -516,7 +516,7 @@ The packages are the work packages S0 to S12 of the ADR's section 9.
 The verdict codes:
 
 - `a`: replaced completely, the fact comes from stored deliveries and this call site's request is removed.
-- `b`: replaced except for a reconciliation read of the hub's synchronizer on a stated interval.
+- `b`: replaced except for a read of the hub's synchronizer on a stated interval or at a stated trigger.
 - `c-event`: computed by GitHub and carried by no delivery, read once by the hub after a delivery says its inputs changed.
 - `c-key`: carried by no delivery and immutable per key, read once per key and kept.
 - `c-content`: a content transfer, which stays.
@@ -584,7 +584,7 @@ A verdict never rests on the position of a switch: the rows of the approval gate
 | B-054 | `a` | `pull_request` every action (state, head, base, draft, labels, title) | none | S10 |
 | B-055 | `a` | `pull_request` every action | none | S10 |
 | B-056 | `a` | `issue_comment` `created`, the command parsed at projection | the import parses the comments of every open pull request once | S10 |
-| B-057 | `b` | no delivery carries the effective permission | one read at the command's `issue_comment` delivery, never a kept answer | S10 |
+| B-057 | `b` | `member`, `team`, `membership`, `organization` report direct grants only; the effective permission is read | one read at the command's `issue_comment` delivery, never a kept answer | S10 |
 | B-058 | `c-event` | `push` to the base that names `.agent/ci.json` | one read per such `push`, the parsed definition kept | S10 |
 | B-059 | `c-content` | no delivery, the code the checks run on | one tarball per accepted head | - |
 | B-060 | `a` | `issue_comment`, the A38 review record parsed at projection | the import parses the comments of every open pull request once | S10 |
