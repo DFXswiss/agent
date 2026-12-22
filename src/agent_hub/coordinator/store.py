@@ -628,12 +628,19 @@ def _one_job(
     and the turn has ended (`machine.decide` decides nothing while it runs). A decision without a new job is always
     taken. A kept pull request that is no longer open (closed, or its link gone) and whose delivered job's turn may run
     (`busy`; `step` keeps its state as it was meanwhile) holds as well (Review 1 of #2055 at 5bf1801): a closing job
-    delivered just before the merge is not cut short by the next job of another one. So a second prompt never reaches
+    delivered just before the merge is not cut short by the next job of another one; so does the task's newest one
+    that closes in the pass, whose decision `closed` waits the same way. So a second prompt never reaches
     the session while the first job's turn runs, and no job waits behind another one long enough to count as
     undelivered (`machine._unconfirmed`)."""
     held = {item.key for item in decisions if running(item.before)} | busy
     found: list[Decision] = []
     for item in decisions:
+        if item.after.step == machine.CLOSED and _delivered(item.before) and running(item.before):
+            # it closes while its delivered job's turn may still run (`machine.decide` drops the job): as `busy`, its
+            # decision `closed` waits, its state stays as it was and holds (Review 1 of #2055 at 7dd5b13)
+            found.append(replace(item, after=item.before))
+            held.add(item.key)
+            continue
         if _new(item.before.order, item.after.order) and held - {item.key}:
             if item.key is None or item.key in kept:
                 found.append(replace(item, after=item.before))

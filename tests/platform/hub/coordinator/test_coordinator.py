@@ -1134,6 +1134,34 @@ def test_a_closing_pull_request_s_delivered_job_holds_the_next(ops: Ops) -> None
     assert (renewed.order.kind, renewed.order.head) == ("review_1", "d" * 40)
 
 
+def test_the_newest_pull_request_closing_with_a_delivered_job_holds_the_next(ops: Ops) -> None:
+    """Review 1 of #2055 at 7dd5b13: the task's newest pull request that closes before the session's `working` for its
+    delivered job arrived keeps its state - its decision `closed`, which drops the job, waits - and holds the older
+    one's first job until the turn ran; then it is decided `closed` and the older one's job follows."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)  # the older pull request NUMBER
+    newest_repo = _second_repo(ops)
+    _another(ops, task, newest_repo, NUMBER + 5, "e" * 40)  # the newest one
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    before = _state(ops, task)
+    _set(ops, _repo_of(ops, NUMBER + 5), state="closed")
+    _sweep(ops, now + timedelta(minutes=1))
+    assert _state(ops, task) == before  # not `closed` yet: its delivered job's turn may still run
+    assert store.OTHERS not in _driver(ops, task)  # the older one's first job waits
+    assert _jobs(ops) == []
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=2))
+    assert _state(ops, task).step == "closed"
+    older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert older.order is not None
+    [second] = _jobs(ops)
+    assert second["id"] == str(older.order.id)
+
+
 def test_a_resumed_session_holds_the_next_job_until_its_working(ops: Ops) -> None:
     """Review 1 of #2055 at 942f8fe: a `suspended` session the device resumes for a delivered job reports `resuming` and
     `idle` before its `working`; the task's next job of another pull request waits until the hub received that
