@@ -22,8 +22,11 @@
 > Target of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md)): every work, test and
 > browser VM is self-contained and placed by the hub on its own; when its device cannot admit it, the hub gives that
 > VM alone to another eligible device, without moving its session.
-> Where this chapter puts a VM on its session's device (§2 capacity, the mirror), it describes today's state, an open
-> gap of ADR-1774 section 5.
+> Where this chapter puts a VM on its session's device (§2 capacity, the mirror, §12.2a, §13.2), it describes today's
+> state, an open gap of ADR-1774 section 5 and an open deviation of E-78, never a rule.
+> The owner sharpened [E-78](../KONZEPT.md#e-78) point 6 on 2026-12-22: "es muss vollständig egal sein auf welchem
+> gerät die vm läuft"; packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end the
+> binding, with the workspace transfer of ADR-2020 D-2020-13.
 
 Decision of the client of 2026-11-23 (ADR-059).
 A session requests its own isolated Ubuntu VM through a platform
@@ -602,6 +605,12 @@ A job gets `PYTEST_XDIST_AUTO_NUM_WORKERS` = vCPU − 1 unless its session sets 
 state file while it waits and asks systemd once, for its answer.
 
 ## 6. The outside boundary (threat model `docs/platform/security/work-vm-threat-model.md`)
+
+**Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes** ([KONZEPT E-96](../KONZEPT.md#e-96), 2026-12-22): sections 6.1 to 6.4 and 6.6 describe the boundary as it runs on macOS today.
+These are the slot accounts, their sudo rule and wrapper, the remount of their volume by the runner, the packet filter per account and its root watcher every 2 seconds, and the runner's fail-closed check of that boundary through `sudo -n` every minute with the tear-down of every work VM when it fails (section 6.4).
+On macOS only the launcher of ADR-2020 runs, as one account without sudo (hard limit L6), and the boundary of the VMs without slot accounts is its open decision O-2020-2 (work package ML-07 of [runner-host-inventory.md](../runner-host-inventory.md)).
+Until then this section holds as written and is not extended.
+
 ### 6.1 Slot accounts
 - Slot accounts `<prefix>wvm00` … (ADR-059 addendum 4: as many standard work VMs as the device's admission could
   admit - the RAM above `MEMORY_RESERVE_MIB` times the bounded overcommit (`MEMORY_OVERCOMMIT`, ADR-364) - at most 250
@@ -1405,7 +1414,8 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   ended run_id= state= exit_code= output_bytes=`.
 
 ### 12.2a A run stays on the device of its session (ADR-631, addendum of 2026-12-12)
-A run executes on the device of its session, where its workspace is, and obtains its grant from the central queue (§2).
+Today's state, an open deviation of E-78 (owner's sharpening of 2026-12-22) that package ML-19 of [runner-host-inventory.md](../runner-host-inventory.md) ends, never a rule:
+a run executes on the device of its session, where its workspace is, and obtains its grant from the central queue (§2).
 It is never handed to another device:
 the hub stores no copy of a workspace, also not encrypted (owner decision of 2026-12-12; ADR-631 section 8 is
 withdrawn).
