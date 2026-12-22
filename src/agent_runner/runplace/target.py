@@ -177,16 +177,25 @@ class Target:
             self.stops.pop(placement, None)
 
     async def _carry(self, order: Mapping[str, Any]) -> None:
-        from agent_runner.workvm.manager import RUN_SCOPE  # noqa: PLC0415
-
-        placement, source = str(order["placement_id"]), str(order["source"])
-        holder = self._holder(order)
+        placement = str(order["placement_id"])
         try:  # the run VM's lifetime (ADR-1849) is this device's, which holds the VM: read once, before the VM
             policy = self.runs.workvms.run_lifetime()
         except lifetime.PolicyMissing:  # never a bound of the device's own (rule E-76): nothing ran, the hub goes on
             self.log(f"runner.runplace refused placement_id={placement} cause=decision_missing")
             await self._report(placement, "refused", reason="decision_missing")
             return
+        await self._carry_with(order, policy)
+
+    def _life(self, policy: lifetime.Policy | None, vm: Any) -> lifetime.Lifetime | None:
+        """The VM's lifetime from its allocation on this device (`lifetime.lifetime_for`, as `TestRuns._run`)."""
+        got = self.runs.clock()
+        return lifetime.lifetime_for(policy, self.runs.workvms.allocated_at(vm.id), now=got, wall=self.runs.store.now())
+
+    async def _carry_with(self, order: Mapping[str, Any], policy: lifetime.Policy | None) -> None:
+        from agent_runner.workvm.manager import RUN_SCOPE  # noqa: PLC0415
+
+        placement, source = str(order["placement_id"]), str(order["source"])
+        holder = self._holder(order)
         begun = self.clock()
         # the lease is reported from the start, also while the VM starts (a cold start may take longer than a lease)
         alive = asyncio.ensure_future(self._alive(placement))
@@ -200,10 +209,7 @@ class Target:
             await _stop(alive)
             raise
         ready_ms = int((self.clock() - begun) * 1000)
-        got = self.runs.clock()
-        life = lifetime.lifetime_for(
-            policy, self.runs.workvms.allocated_at(vm.id), now=got, wall=self.runs.store.now()
-        )
+        life = self._life(policy, vm)
         deleted = False
         try:
             accepted = await self._report(placement, "accepted")
