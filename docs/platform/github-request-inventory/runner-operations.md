@@ -81,7 +81,7 @@ Callers of E1 (`request`, `items`, `graphql`, `graphql_read`, `graphql_try`) in 
 - `a38.py` (`GuardApi.request`, `GuardApi.paginate`, `poster_id`), `access.py`, `actions.py`, `app.py`, `branches.py`, `bundle.py`, `checkout.py`, `comments.py`, `commit.py`.
 - `device_flow.py`, `dispatch.py`, `fork.py`, `identity.py`, `issues.py`, `label_ci.py`, `merge.py`, `merge_base.py`, `migration_numbers.py`, `ops.py` (`app_installation_lists`).
 - `checks_rule.py` holds two more call sites of E1 that no code reaches (R-115, R-117).
-- `people.py`, `precheck.py`, `pull_list.py`, `pull_text.py`, `pull_update.py`, `pullbatch.py`, `pullquery.py`, `pulls.py`, `push.py`, `reach.py`, `ready_rule.py`, `rebase.py`, `repos.py`, `review_once.py`, `revoke.py`, `text_gate.py`.
+- `people.py`, `precheck.py`, `pull_list.py`, `pull_text.py`, `pull_update.py`, `pullbatch.py`, `pullquery.py`, `pulls.py`, `push.py`, `reach.py`, `ready_rule.py`, `rebase.py`, `repos.py`, `review_once.py`, `revoke.py`, `start_conflicts.py`, `text_gate.py`.
 
 Callers of E1 in the background modules:
 
@@ -179,8 +179,8 @@ A write is marked **WRITE** in the endpoint column.
 | R-030 | src/agent_runner/github/merge.py | checks_of | REST | `GET /repos/{r}/commits/{ref}/check-runs` (paginated) | get_checks, brief get_pull_request fallback, merge pre-check | Per page of 100, up to 10; fresh for a full SHA. | caller's lane, core | The one `state` and the list of check runs. | Never older than the last check event. |
 | R-031 | src/agent_runner/github/merge.py | checks_of | REST | `GET /repos/{r}/commits/{ref}/status?per_page=100` | Same | Once per read; fresh for a full SHA. | caller's lane, core | Status contexts and the resolved `sha`. | The same as R-030. |
 | R-032 | src/agent_runner/github/pullbatch.py | _ask | GraphQL | Batch of up to `MAX_PULLS` pull requests with their branch tips | Background rounds only (keeper, watch); none in a session operation | One per round, repository and key, plus the settle queries. | background, `keeper`, graphql | Replaces `read_pull` and `_tip` inside a round. | Part of the background inventory. |
-| R-033 | src/agent_runner/github/pulls.py | _open_pull | REST | `GET /repos/{r}/pulls?head=&base=&state=open` | `github.create_pull_request` executor | Once before the `POST`, once more after a `422`. | write, `github.create_pull_request`, core | An open pull request of the same head and base. | Now; guards against a double creation. |
-| R-034 | src/agent_runner/github/pulls.py | create_pull_request | REST | **WRITE** `POST /repos/{r}/pulls` | `github.create_pull_request` executor | Once per operation. | write, `github.create_pull_request`, core | Number, URL, ID and draft of the result. | A write. |
+| R-033 | src/agent_runner/github/pulls.py | _open_pull | REST | `GET /repos/{r}/pulls?head=&base=&state=open` | `github.create_pull_request` executor, before R-140 to R-142 (ADR-2039) | Once before the `POST`, once more after a `422`. | write, `github.create_pull_request`, core | An open pull request of the same head and base. | Now; guards against a double creation. |
+| R-034 | src/agent_runner/github/pulls.py | create_pull_request | REST | **WRITE** `POST /repos/{r}/pulls` | `github.create_pull_request` executor, after R-140 to R-142 (ADR-2039) | Once per operation. | write, `github.create_pull_request`, core | Number, URL, ID and draft of the result. | A write. |
 | R-035 | src/agent_runner/github/pull_text.py | contributing | REST | `GET /repos/{r}/contents/{CONTRIBUTING path}?ref={base}` | Text gate of create and update_pull_request; merge text rule | Up to 3 paths until one exists; ETag only. | write, calling type, core | The repository's text rule. | The base branch's current file. |
 | R-036 | src/agent_runner/github/pull_text.py | compared | REST | `GET /repos/{r}/compare/{base}...{head}` | Text gate of a new pull request with a body | Once when the rule requires sections. | write, `github.create_pull_request`, core | Whether the new pull request is Markdown-only. | Now; the head was just pushed. |
 | R-037 | src/agent_runner/github/text_gate.py | _pull_of | REST | `GET /repos/{r}/pulls/{n}` | Pre-check of `github.update_pull_request` | Up to twice per pre-check (text facts, Ready check). | write, `github.update_pull_request`, core | Base ref, release flag, `changed_files`, draft. | Now. |
@@ -221,12 +221,12 @@ A write is marked **WRITE** in the endpoint column.
 | R-072 | src/agent_runner/github/issues.py | update_issue | REST | `GET /repos/{r}/issues/{n}` | `github.update_issue` executor | Once before the `PATCH`. | write, `github.update_issue`, core | Whether the number is a pull request. | Now. |
 | R-073 | src/agent_runner/github/issues.py | update_issue | REST | **WRITE** `PATCH /repos/{r}/issues/{n}` | Same | Once. | write, `github.update_issue`, core | Changes the issue, or closes or reopens a pull request. | A write. |
 | R-074 | src/agent_runner/github/pull_list.py | list_pull_requests | REST | `GET /repos/{r}/pulls?state&sort&direction&per_page&page[&base]` | `github.list_pull_requests` executor | One page. | read, `github.list_pull_requests`, core | The page of pull requests. | The current listing. |
-| R-075 | src/agent_runner/github/branches.py | resolve | REST | `GET /repos/{r}/git/ref/heads/{from}` or `GET /repos/{r}/commits/{short sha}` | `github.create_branch` executor | Once, none for a full SHA. | write, `github.create_branch`, core | The commit the branch starts at. | Now; the tip of the base. |
-| R-076 | src/agent_runner/github/branches.py | create_branch | REST | **WRITE** `POST /repos/{r}/git/refs` | Same (two call sites: the widened App token or the own one) | Once. | write, `github.create_branch`, core | Creates the branch. | A write. |
+| R-075 | src/agent_runner/github/branches.py | resolve | REST | `GET /repos/{r}/git/ref/heads/{from}` or `GET /repos/{r}/commits/{short sha}` | `github.create_branch` executor, before R-140 to R-142 (ADR-2039) | Once, none for a full SHA. | write, `github.create_branch`, core | The commit the branch starts at. | Now; the tip of the base. |
+| R-076 | src/agent_runner/github/branches.py | create_branch | REST | **WRITE** `POST /repos/{r}/git/refs` | Same (two call sites: the widened App token or the own one), after R-140 to R-142 | Once. | write, `github.create_branch`, core | Creates the branch. | A write. |
 | R-077 | src/agent_runner/github/push.py | app_widens_new_ref | REST | `GET /repos/{r}` | create_branch of a company App | Once; the fresh window applies. | write, `github.create_branch`, core | The default branch to compare with. | Minutes. |
 | R-078 | src/agent_runner/github/push.py | workflows_between | REST | `GET /repos/{r}/compare/{base}...{target}` | An App's writes of a ref: push, create_branch, rebase | Once per move of a ref by an App. | write, calling type, core | Whether the move changes `.github/workflows/`. | Now; the base may be a branch name. |
 | R-079 | src/agent_runner/github/checkout.py | check | REST | `GET /repos/{r}/commits/{ref}` | Pre-check of `github.checkout` | Once; cached for good for a full SHA. | read, `github.checkout`, core | The resolved commit SHA. | Now for a branch, none for a SHA. |
-| R-080 | src/agent_runner/github/archives.py | plain | REST | `GET /repos/{r}/tarball/{sha}` and its codeload redirect | Executors of checkout and merge_base | Once per key, repository and SHA; kept on disk. | caller's lane, core | The commit's files. | None; immutable content. |
+| R-080 | src/agent_runner/github/archives.py | plain | REST | `GET /repos/{r}/tarball/{sha}` and its codeload redirect | Executors of checkout and merge_base, and the check of R-142 (ADR-2039) | Once per key, repository and SHA; kept on disk. | caller's lane, core | The commit's files. | None; immutable content. |
 | R-081 | src/agent_runner/github/bundle.py | _resolve | REST | `GET /repos/{r}/commits/{ref}` | Pre-check of `github.bundle` (the head, and the base) | Once or twice; cached for full SHAs. | read, `github.bundle`, core | The resolved head and base SHAs. | Now for a branch. |
 | R-082 | src/agent_runner/github/bundle.py | bundle | git | `POST <web>/{r}.git/git-upload-pack` (a fetch of protocol version 2) | `github.bundle` executor | Once per operation; never cached. | no lane, no budget | The pack of the head and the base. | Content of fixed SHAs. |
 | R-083 | src/agent_runner/github/commit.py | _parent | REST | `GET /repos/{src}/git/ref/heads/{branch}` | Pre-check of `github.commit` | Once; ETag only. | write, `github.commit`, core | The parent commit, which is the branch head. | Now; a stale head makes a wrong parent. |
@@ -249,8 +249,8 @@ A write is marked **WRITE** in the endpoint column.
 | R-100 | src/agent_runner/github/merge_base.py | _tip | REST | `GET /repos/{r}/git/ref/heads/{base}` | Same; background helper | Once; from the round's batch in the background. | caller's lane, core | The base's real tip. | Now; the pull request's `base.sha` lags. |
 | R-101 | src/agent_runner/github/merge_base.py | _merge_base | REST | `GET /repos/{r}/compare/{tip}...{head}` | Same | Once; cached (two SHAs). | caller's lane, core | The merge base commit. | None once the tips are known. |
 | R-102 | src/agent_runner/github/merge_base.py | _contains | REST | `GET /repos/{r}/compare/{commit}...{head or branch}` | Same, the workspace protection | Up to twice per pre-check. | write, `github.merge_base`, core | Whether a committed snapshot was pushed. | Now for the form with a branch name. |
-| R-103 | src/agent_runner/github/merge_base.py | tree_files | REST | `GET /repos/{r}/git/commits/{sha}`, then `GET /repos/{r}/git/trees/{tree}?recursive=1` | merge_base, rebase, merge commit; background helper | Two per commit and key, then cached. | caller's lane, core | A commit's file list. | None; immutable. |
-| R-104 | src/agent_runner/github/merge_base.py | blob | REST | `GET /repos/{r}/git/blobs/{sha}` | merge_base, rebase, migration `requires`; background helper | One per blob and key, up to `MAX_BLOB_READS`, 8 at once. | caller's lane, core | File contents for the three-way merge. | None; immutable. |
+| R-103 | src/agent_runner/github/merge_base.py | tree_files | REST | `GET /repos/{r}/git/commits/{sha}`, then `GET /repos/{r}/git/trees/{tree}?recursive=1` | merge_base, rebase, merge commit, the check of R-142 (ADR-2039); background helper | Two per commit and key, then cached. | caller's lane, core | A commit's file list. | None; immutable. |
+| R-104 | src/agent_runner/github/merge_base.py | blob | REST | `GET /repos/{r}/git/blobs/{sha}` | merge_base, rebase, migration `requires`, the check of R-142; background helper | One per blob and key, up to `MAX_BLOB_READS`, 8 at once. | caller's lane, core | File contents for the three-way merge. | None; immutable. |
 | R-105 | src/agent_runner/github/merge_base.py | _upload_hidden | REST | **WRITE** `POST /repos/{r}/git/blobs` | `github.merge_base` executor, merged protected texts | One per such blob. | write, `github.merge_base`, core | Stores a merged protected file. | A write. |
 | R-106 | src/agent_runner/github/merge.py | _pull | REST | `GET /repos/{r}/pulls/{n}` | `github.list_reviews`; `github.merge` pre-check | Once; always asked for a merge. | caller's lane, core | Open, draft, head SHA, base ref, branches. | Now; `merge_outdated` depends on it. |
 | R-107 | src/agent_runner/github/merge.py | _reviews | REST | `GET /repos/{r}/pulls/{n}/reviews` (paginated) | `github.list_reviews`; merge criterion `github_approvals` | Per page of 100. | caller's lane, core | GitHub's reviews and the approvals of the head. | Now for a merge. |
@@ -286,6 +286,9 @@ A write is marked **WRITE** in the endpoint column.
 | R-137 | src/agent_runner/install/build.py | fetch_input | web | `GET` of a pinned input's address, for some inputs a release download on `github.com` | Build of the device package | Once per input and digest; kept in the build cache. | no lane, no budget, unauthenticated | A pinned build input, checked against its SHA-256. | None; pinned by digest. |
 | R-138 | src/agent_runner/install/hosttools.py | _install | web | `GET` of a pinned tool's address, a release download on `github.com` for one tool | Host tool installation on a device | Once per tool and digest; none while the tool is installed. | no lane, no budget, unauthenticated | A pinned program archive, checked against its SHA-256. | None; pinned by digest. |
 | R-139 | src/agent_runner/vaultuse/web.py | send | web | One HTTPS request to the address the vault item names, possibly a GitHub host | Operation `web.request` of a session | Once per operation; never cached. | no lane, no budget of the platform | The answer handed to the session, note 17. | The session's own business. |
+| R-140 | src/agent_runner/github/start_conflicts.py | tip | REST | `GET /repos/{r}/git/ref/heads/{name}`, in the fork for a fork's head | Conflict check of ADR-2039 (`conflict_free_start`): the working branch, or base and head | Per name of the order until one exists, or twice. | write, calling type, core | The tip to merge into, and the head commit. | Now; the head was just pushed. |
+| R-141 | src/agent_runner/github/start_conflicts.py | _default | REST | `GET /repos/{r}` | Same, `github.create_branch` only, when the order reaches `:default` | Once. | write, `github.create_branch`, core | The default branch, whose tip R-140 reads. | Minutes. |
+| R-142 | src/agent_runner/github/start_conflicts.py | _common | REST | `GET /repos/{r}/compare/{tip}...{head}`, encoded; `<owner>:<branch>` for a fork's head | Same, both types, unless the start is the tip itself | Once; then R-103, R-104, R-080 when both sides diverged. | write, calling type, core | The merge base; a `404` is no common history, both sides just read. | None; per pair. |
 
 Notes:
 
@@ -458,9 +461,9 @@ Counts that depend on data are per page or per item, as the code says.
   - Content reads: R-049, R-044, R-045.
 - `github.create_pull_request`
   - Pre-check: P, the fork route (R-012 to R-016) when the identity may not push, R-035 one to three times, [R-036].
-  - Executor: R-033, R-034 (a write), [R-033 again].
-  - Fact reads: R-033.
-  - Content reads: R-035, R-036.
+  - Executor: R-033, [the conflict check of ADR-2039 while `conflict_free_start` is on: R-140 twice, R-142, R-103 three times, R-104 and R-080 as needed], R-034 (a write), [R-033 again].
+  - Fact reads: R-033, [R-140, R-142].
+  - Content reads: R-035, R-036, [R-103, R-104, R-080].
 - `github.update_pull_request`, text or labels
   - Pre-check: P, R-037, R-035 one to three times, [R-038], [R-054, R-055, R-056].
   - Executor: R-062, [R-063], [R-064], R-062, [R-067].
@@ -473,9 +476,9 @@ Counts that depend on data are per page or per item, as the code says.
   - Content reads: R-060 and the guard's reads named by a SHA.
 - `github.create_branch`
   - Pre-check: P, and the fork route when the identity may not push.
-  - Executor: R-075, [R-019, R-020, R-021], [R-077, R-078], R-076 (a write).
-  - Fact reads: R-075 (a tip).
-  - Content reads: R-078.
+  - Executor: R-075, [the conflict check of ADR-2039 while `conflict_free_start` is on: R-140 once per name of the order, [R-141], [R-142, R-103 three times, R-104 and R-080 as needed]], [R-019, R-020, R-021], [R-077, R-078], R-076 (a write).
+  - Fact reads: R-075 (a tip), [R-140, R-141, R-142].
+  - Content reads: R-078, [R-103, R-104, R-080].
 - `github.checkout`
   - Pre-check: R-011, R-079.
   - Executor: R-080, none for a commit already kept.
@@ -762,6 +765,9 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-137 | `c-content` | Content: a pinned build input. | The download once per input and digest. | - |
 | R-138 | `c-content` | Content: a pinned program archive. | The download once per tool and digest. | - |
 | R-139 | `c-content` | A session's own request with a released credential: outside the plan. | The request of the session. | - |
+| R-140 | `a` | `push` (the tip of a branch). | None; for a fork's head outside the hooked owner the read stays, as for R-016. | S9 |
+| R-141 | `a` | The repository object of every payload (default branch). | None. | S9 |
+| R-142 | `c-key` | `push` gives the tips; no payload names the merge base of two commits. | One comparison per pair of commits, kept. | S6 |
 
 ### Notes on the verdicts
 
@@ -809,12 +815,14 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 - R-115, R-116, R-117: `none`; nothing outside `github/checks_rule.py` names that module, and `automerge.trusted_config` is called only from it.
   The pre-check of `github.merge` left the light-check rule to the hub with WP-29c (note 18), and the device carries out no auto-merge attempt any more.
 - A scan of the syntax trees of `src/` for functions that only unreached code names found no other row without a caller.
+- R-140 to R-142: the reads of the conflict check of ADR-2039, which the owner allowed on 2026-12-22 as a limited, temporary exception to E-93 (KONZEPT E-93, "Ausnahme des Auftraggebers"); the central synchronization replaces them with the packages named, together with the implementation of E-93.
+  R-140 is `a` like R-075 inside the hooked owner and stays for a fork's head outside it, as R-016; R-142 is `c-key` like R-078, as a merge base never changes for a pair of commits.
 
 ### Counts
 
 | Verdict | Rows |
 |---|---|
-| `a` | 31 |
+| `a` | 33 |
 | `a (conditional)` | 6 |
 | `a (conditional) + c-event` | 1 |
 | `a + b` | 0 |
@@ -824,12 +832,12 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | `b` | 6 |
 | `c-direct` | 4 |
 | `c-event` | 5 |
-| `c-key` | 17 |
+| `c-key` | 18 |
 | `c-content` | 12 |
 | `c-token` | 17 |
 | `write` | 24 |
 | `none` | 3 |
-| all | 139 |
+| all | 142 |
 
 ### Rows by kind for the saving
 
@@ -837,7 +845,7 @@ Every row is in exactly one group.
 
 - (i) identity, tokens and repository access (unchanged), 25 rows: R-001 to R-012, R-017 to R-018, R-022 to R-025, R-042, R-131 to R-136.
 - (ii) fact reads of reading operations, 19 rows: R-026 to R-027, R-029 to R-032, R-068 to R-070, R-074, R-079, R-081, R-093, R-106 to R-107, R-118 to R-121.
-- (iii) fact reads inside writing operations, 52 rows: R-014, R-033, R-035 to R-041, R-043 to R-050, R-054 to R-062, R-072, R-075, R-077 to R-078, R-083, R-089 to R-090, R-092, R-094, R-096, R-099 to R-102, R-108 to R-114, R-123, R-125 to R-128.
+- (iii) fact reads inside writing operations, 55 rows: R-014, R-033, R-035 to R-041, R-043 to R-050, R-054 to R-062, R-072, R-075, R-077 to R-078, R-083, R-089 to R-090, R-092, R-094, R-096, R-099 to R-102, R-108 to R-114, R-123, R-125 to R-128, R-140 to R-142.
 - (iv) content reads, 12 rows: R-028, R-080, R-082, R-084 to R-085, R-095, R-103 to R-104, R-122, R-137 to R-139.
 - (v) writes, 24 rows: R-019, R-021, R-034, R-051 to R-053, R-063 to R-067, R-071, R-073, R-076, R-086 to R-088, R-091, R-097 to R-098, R-105, R-124, R-129 to R-130.
 - (vi) reads that stay direct (`c-direct`), 4 rows: R-013, R-015 to R-016, R-020.
@@ -852,8 +860,8 @@ Every row is in exactly one group.
 Rows by package:
 
 - S5, 5 rows: R-003 to R-006, R-025.
-- S6, 23 rows: R-035 to R-036, R-038, R-044 to R-047, R-049, R-056, R-060, R-078, R-092 to R-094, R-096, R-101, R-108, R-111 to R-114, R-127 to R-128.
-- S9, 48 rows: R-008, R-010 to R-011, R-014, R-026 to R-027, R-029, R-033, R-037, R-039 to R-041, R-043, R-048, R-050, R-054 to R-055, R-057 to R-059, R-061 to R-062, R-068 to R-070, R-072, R-074 to R-075, R-077, R-079, R-081, R-083, R-089 to R-090, R-099 to R-100, R-102, R-106 to R-107, R-109 to R-110, R-118 to R-121, R-123, R-125 to R-126.
+- S6, 24 rows: R-035 to R-036, R-038, R-044 to R-047, R-049, R-056, R-060, R-078, R-092 to R-094, R-096, R-101, R-108, R-111 to R-114, R-127 to R-128, R-142.
+- S9, 50 rows: R-008, R-010 to R-011, R-014, R-026 to R-027, R-029, R-033, R-037, R-039 to R-041, R-043, R-048, R-050, R-054 to R-055, R-057 to R-059, R-061 to R-062, R-068 to R-070, R-072, R-074 to R-075, R-077, R-079, R-081, R-083, R-089 to R-090, R-099 to R-100, R-102, R-106 to R-107, R-109 to R-110, R-118 to R-121, R-123, R-125 to R-126, R-140 to R-141.
 - S10, 2 rows: R-030 to R-031.
 - S11, 1 row: R-032.
 - no package, 60 rows: R-001 to R-002, R-007, R-009, R-012 to R-013, R-015 to R-024, R-028, R-034, R-042, R-051 to R-053, R-063 to R-067, R-071, R-073, R-076, R-080, R-082, R-084 to R-088, R-091, R-095, R-097 to R-098, R-103 to R-105, R-115 to R-117, R-122, R-124, R-129 to R-139.
@@ -876,10 +884,10 @@ The reads the hub keeps by key or by event are the hub's, once per key or event 
 - `github.comment`, a plain comment: 1 write remains (R-053).
 - `github.comment`, a review record: 1 or 2 writes (R-051, R-053) and for a person's token `GET /user` (R-042) remain; R-040, R-041, R-043 to R-047 and R-050 end.
 - `github.comment`, a local CI report: 1 write and for a person's token `GET /user` remain; R-043, R-044, R-045, R-046, R-048 and R-049 end.
-- `github.create_pull_request`: 1 write remains (R-034); R-033, R-035 and R-036 end, and a head in a fork keeps R-012 to R-016.
+- `github.create_pull_request`: 1 write remains (R-034); R-033, R-035 and R-036 end, and a head in a fork keeps R-012 to R-016; of the conflict check of ADR-2039 R-140 ends (a fork's head keeps it), R-142 is kept per pair of commits, and the trees and contents (R-103, R-104, R-080) remain.
 - `github.update_pull_request`, text or labels: 1 to 3 writes remain (R-063, R-064, R-067); R-035, R-037, R-038, R-054, R-055, R-056 and both R-062 end.
 - `github.update_pull_request`, `draft: false`: 1 write remains (R-066); both runs of the Ready rule (R-057, R-058, R-059, R-060, R-061) and R-037 and R-062 end.
-- `github.create_branch`: 1 write remains (R-076), with R-019 to R-021 for a new fork; R-075, R-077 and R-078 end.
+- `github.create_branch`: 1 write remains (R-076), with R-019 to R-021 for a new fork; R-075, R-077 and R-078 end; of the conflict check of ADR-2039 R-140 and R-141 end, R-142 is kept per pair of commits, and the trees and contents (R-103, R-104, R-080) remain.
 - `github.checkout`: the tarball remains, none for a kept commit (R-080); R-079 ends, except for a tag without a held delivery.
 - `github.bundle`: 1 pack fetch remains (R-082); R-081 ends, except for a tag without a held delivery.
 - `github.commit`: 2 kept content reads (R-084, R-085) and 2 writes plus 1 per binary file remain (R-086 to R-088); R-083 ends.
