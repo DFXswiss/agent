@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["session_id", "uuid"],
+    ["seq", "integer"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["at", "timestamp with time zone"],
+    ["received_at", "timestamp with time zone"],
+    ["reported_by", "uuid"]
+  ],
+  "primary_key": ["session_id", "seq"],
+  "indexes": [
+    "(session_id, received_at) WHERE ((state = 'working'::text) AND (reason = 'typed_prompt'::text))"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true
+}

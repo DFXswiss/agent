@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["entry_n", "integer"],
+    ["earning_micro_usd", "bigint"],
+    ["at", "timestamp with time zone"]
+  ],
+  "primary_key": ["org_id", "entry_n"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "primary_key": [
+      "ADR-1104: a purchase earns once"
+    ]
+  }
+}

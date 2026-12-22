@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["scope", "text"],
+    ["scope_id", "uuid"],
+    ["org_id", "uuid"],
+    ["name", "text"],
+    ["operations", "ARRAY"],
+    ["reads", "text"],
+    ["updated_by", "uuid"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["scope", "scope_id", "name"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)"
+    ]
+  }
+}

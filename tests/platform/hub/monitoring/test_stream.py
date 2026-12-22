@@ -68,6 +68,21 @@ def test_frames_carry_fresh_samples_to_the_orgs_that_see_them(watch: Watch, publ
     assert own["sample"]["cpu_ratio"] == 2.5
 
 
+def test_a_work_vm_goes_to_the_session_its_newest_sample_names(watch: Watch, published: MemoryPublisher) -> None:
+    """The frames read the newest sample of each entity through `hub.metric_latest` (`stream.FRESH`) and a work VM's
+    audience from the session that sample names (`stream.WORKVM_AUDIENCE`), never from its older raw samples."""
+    _, before = watch.session(watch.own, watch.mine.default_wg)
+    _, now = watch.session(watch.own, watch.hidden)
+    watch.sample("workvm", "wvm-0a1b2c3d", watch.own, age=20, session=before, net_rx_bytes=100)
+    watch.sample("workvm", "wvm-0a1b2c3d", watch.own, age=5, session=now, net_rx_bytes=400)
+    publish_metrics(watch.hub.app.state.hub)
+    items = metrics(published)
+    assert entities(items, watch.mine.id, watch.hidden) == {"wvm-0a1b2c3d"}
+    assert entities(items, watch.mine.id, watch.mine.default_wg) == set()
+    [sample] = [sample["sample"] for item in items for sample in item.data["samples"]]
+    assert sample["net_rx_rate"] == 20.0  # the newest sample, its rate since the one before it: 300 bytes in 15 s
+
+
 def test_a_vm_s_frame_carries_the_cpu_state_of_its_sample(watch: Watch, published: MemoryPublisher) -> None:
     """CPU-HEALTH: a live VM or work VM sample comes with the CPU state of that very sample, as the overview computes
     it, so the page never shows a new value beside an older badge; a device has none."""

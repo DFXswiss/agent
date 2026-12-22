@@ -1,0 +1,34 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["branch", "text"],
+    ["state", "text"],
+    ["via", "text"],
+    ["reached_at", "timestamp with time zone"],
+    ["reason", "text"],
+    ["release_number", "integer"],
+    ["merge_sha", "text"],
+    ["carrier_sha", "text"],
+    ["branch_sha", "text"],
+    ["checked_at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "repo_id",
+    "branch",
+    "branch_sha"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the stages of a merged core pull request and its revert (TASK-GLANCE, migration",
+      "20261214173809_core_pull_stages)"
+    ],
+    "plaintext_allowed": [
+      "the stages of a merged core pull request (TASK-GLANCE, migration 20261214173809_core_pull_stages): the",
+      "repository's row ID, the name of a branch of its release flow and the head the check saw - never a file"
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["kind", "text"],
+    ["at", "timestamp with time zone"],
+    ["version", "text"],
+    ["commit_sha", "text"],
+    ["clean", "boolean"],
+    ["oom_kill", "bigint"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "columns": [
+      "every start and orderly stop of the hub process (agent_hub.health.restarts, migration 20261222203500_hub_start)"
+    ],
+    "append_only": [
+      "every start and orderly stop of the hub process (agent_hub.health.restarts, migration 20261222203500_hub_start)"
+    ]
+  }
+}

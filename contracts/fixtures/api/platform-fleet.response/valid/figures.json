@@ -264,5 +264,12 @@
     "disk_devices": 1
   },
   "devices_truncated": true,
-  "vms_truncated": true
+  "vms_truncated": true,
+  "hub_starts": {
+    "last_start": "2026-12-22T20:35:00.000Z",
+    "starts_1h": 1,
+    "starts_24h": 4,
+    "unclean_24h": 3,
+    "oom_kill": 0
+  }
 }

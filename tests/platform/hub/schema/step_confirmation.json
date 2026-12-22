@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["user_id", "uuid"],
+    ["agent_id", "uuid"],
+    ["method", "text"],
+    ["route", "text"],
+    ["target", "text"],
+    ["request_sha256", "bytea"],
+    ["fields", "jsonb"],
+    ["created_at", "timestamp with time zone"],
+    ["expires_at", "timestamp with time zone"],
+    ["decided_at", "timestamp with time zone"],
+    ["outcome", "text"],
+    ["proven_by", "text"],
+    ["used_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the person's step confirmations (ADR-1750 gap G1, migration 20261219174500_step_confirmation)"
+    ],
+    "writer": [
+      "decided and used, never deleted (E-66, migration 20261219174500_step_confirmation)"
+    ]
+  }
+}
