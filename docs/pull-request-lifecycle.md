@@ -37,7 +37,7 @@ Stacking is allowed only when the work is impossible without another open pull r
 Its text names the lower pull request under `Depends on`, which commits belong to it, and the merge order `after <repo>#<n>`.
 It stays a draft, without a review comment, Ready or merge, until the lower pull request is merged and the upper branch is brought over; then the lower one is dropped from `Depends on`.
 After the lower pull request's (squash) merge the upper branch is brought over with `github.merge_base`, never `github.rebase`: in each conflict the base side wins for the lower pull request's content, and the diff against the base must then show only the pull request's own change.
-DFXswiss/tools#218 adds the same rule to the team skill `plugins/dfx/skills/git-konventionen/SKILL.md` of DFXswiss/tools.
+The team's git conventions skill states the same rule.
 `mergeable` is read right after the draft is opened and after every push; only `true` passes, and a conflict is resolved before further work.
 A task that only reads or researches opens no pull request.
 That initial commit is the task's **first signed task commit**: where another document says the draft is published immediately after the first signed task commit (for example `AGENTS.md` and the agent-base line of `CONTRIBUTING.md`), it means this initial commit, made before any code.

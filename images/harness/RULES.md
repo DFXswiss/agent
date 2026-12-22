@@ -313,7 +313,8 @@ Operation types and parameter examples:
   working branch without conflicts with `head_conflicts_with_base`, which names the conflicting files, or with
   `mergeability_unknown` when that cannot be told; nothing is created then: when your pull request will target the
   working branch, create the branch from its current head instead; when it will target another base, ask a person
-  with `human.question`; after `mergeability_unknown` request it again later.
+  with `human.question`; after `mergeability_unknown` request it again later, or create the branch from the current
+  head of the working branch, which always passes.
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
   commit does not move the branch; protected branches are refused; `allow_empty: true` makes a commit without a
   change instead of the refusal `no_changes` - the signed initial commit of section "A task that changes a
