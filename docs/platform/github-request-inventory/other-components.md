@@ -598,7 +598,7 @@ The verdict is the one the ADR's rule "every read gets one of three verdicts" as
 - `c-key`: cannot be replaced; asked once per immutable key.
 - `c-event`: cannot be replaced; asked once per event that can change it.
 - `c-content`: cannot be replaced; file or Git content, a log or a download.
-- `c-token`: cannot be replaced; a token exchange (no row of this part is one on its own).
+- `c-token`: cannot be replaced; a token exchange or the read of the account a token belongs to (`GET /user`).
 - `write`: a write at GitHub.
 
 The scope says where the request runs and whether the plan touches it.
@@ -607,12 +607,12 @@ The scope says where the request runs and whether the plan touches it.
 - `legacy`: the legacy `agent` command line, the guard's own command line or the legacy runner image, not run by the platform today; not planned.
 - `outside`: the request spends a workflow token, a person's token, a test account's token or none, and runs where the hub's stored deliveries cannot be read; not planned unless the platform takes the job over.
 
-A row that asks for several facts carries the verdict of the fact that binds it: a pull request read that is sent for the merge state is `c-key`, and a probe that reads and writes is `write`.
+A row that asks for several facts carries the verdict of the fact that binds it: a pull request read that is sent for the merge state is `c-event` (one read per pair of head and base commit after a `push`), and a probe that reads and writes is `write`.
 A range holds only rows of the same verdict, scope and reason.
 
 | IDs | Verdict | Scope | Why | What the plan does |
 | --- | --- | --- | --- | --- |
-| X-001 | `c-key` | `runner` | no delivery names the account or owner behind a login; one read per login | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
+| X-001 | `c-token` | `runner` | no delivery names the account of a token; one read per token | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-002 | `a` | `runner` | `pull_request` carries head, base, draft, state, labels, author and text | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-003 | `b` | `runner` | `push` carries the commits of own branches; a fork's commits need a read | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
 | X-004 | `c-content` | `runner` | file content, trees or blobs, which the hub never stores | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide it |
@@ -642,14 +642,14 @@ A range holds only rows of the same verdict, scope and reason.
 | X-039 | `a` | `legacy` | `pull_request` carries the set of open pull requests and their heads | not planned |
 | X-040 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
 | X-041 | `a` | `legacy` | `pull_request` carries the set of open pull requests and their heads | not planned |
-| X-042 | `c-key` | `legacy` | GitHub computes the merge state on demand; one read per head and base | not planned |
+| X-042 | `c-event` | `legacy` | GitHub computes the merge state on demand; one read per pair of head and base commit after a `push` | not planned |
 | X-043 | `write` | `legacy` | a write at GitHub | not planned |
 | X-044 | `a` | `legacy` | `workflow_run` carries runs, attempts and conclusions | not planned |
 | X-045 | `a` | `legacy` | `check_run`, `check_suite` and `status` carry the checks of a head | not planned |
 | X-046 | `a` | `legacy` | `workflow_job` carries the jobs of a run | not planned |
 | X-047 | `a` | `legacy` | `status` carries the commit statuses | not planned |
 | X-048 | `write` | `legacy` | a write at GitHub | not planned |
-| X-049 | `c-key` | `legacy` | GitHub computes the merge state on demand; one read per head and base | not planned |
+| X-049 | `c-event` | `legacy` | GitHub computes the merge state on demand; one read per pair of head and base commit after a `push` | not planned |
 | X-050 to X-052 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
 | X-053 | `a` | `legacy` | `workflow_run` carries runs, attempts and conclusions | not planned |
 | X-054 | `a` | `legacy` | `pull_request` carries the set of open pull requests and their heads | not planned |
@@ -680,14 +680,14 @@ A range holds only rows of the same verdict, scope and reason.
 | X-082 | `c-key` | `legacy` | no payload carries a comparison; one read per pair of commits | not planned |
 | X-083 | `c-content` | `legacy` | a Git transfer of code | not planned |
 | X-084 | `write` | `legacy` | a write at GitHub | not planned |
-| X-085 | `c-key` | `legacy` | GitHub computes the merge state on demand; one read per head and base | not planned |
+| X-085 | `c-event` | `legacy` | GitHub computes the merge state on demand; one read per pair of head and base commit after a `push` | not planned |
 | X-086 | `a` | `legacy` | `check_run`, `check_suite` and `status` carry the checks of a head | not planned |
 | X-087 | `a` | `legacy` | `issue_comment` carries the comments | not planned |
 | X-088 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
 | X-089 to X-090 | `write` | `legacy` | a write at GitHub | not planned |
 | X-091 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
 | X-092 | `write` | `legacy` | a write at GitHub | not planned |
-| X-093 | `c-key` | `legacy` | no delivery names the account or owner behind a login; one read per login | not planned |
+| X-093 | `c-token` | `legacy` | no delivery names the account of a token; one read per token | not planned |
 | X-094 | `a` | `legacy` | `pull_request_review` and the review thread events carry reviews and threads | not planned |
 | X-095 | `write` | `legacy` | a write at GitHub | not planned |
 | X-096 | `a` | `legacy` | `issue_comment` carries the comments | not planned |
@@ -707,10 +707,10 @@ A range holds only rows of the same verdict, scope and reason.
 | X-115 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
 | X-116 | `a` | `legacy` | `repository` and each payload's repository object carry visibility and default branch | not planned |
 | X-117 | `c-content` | `legacy` | a Git transfer of code | not planned |
-| X-118 to X-120 | `c-key` | `legacy` | no delivery names the account or owner behind a login; one read per login | not planned |
+| X-118 to X-120 | `c-token` | `legacy` | no delivery names the account of a token; one read per token | not planned |
 | X-121 | `c-content` | `legacy` | a Git transfer of code | not planned |
 | X-122 to X-123 | `a` | `legacy` | `issue_comment` carries the comments | not planned |
-| X-124 | `c-key` | `legacy` | GitHub computes the merge state on demand; one read per head and base | not planned |
+| X-124 | `c-event` | `legacy` | GitHub computes the merge state on demand; one read per pair of head and base commit after a `push` | not planned |
 | X-125 | `a` | `legacy` | `pull_request` carries head, base, draft, state, labels, author and text | not planned |
 | X-126 | `c-event` | `legacy` | events carry rule definitions, not the evaluated protection of a branch | not planned |
 | X-127 | `a` | `legacy` | `push` carries the new tip of a branch | not planned |
@@ -718,7 +718,7 @@ A range holds only rows of the same verdict, scope and reason.
 | X-129 to X-130 | `write` | `legacy` | a write at GitHub | not planned |
 | X-131 to X-132 | `c-content` | `legacy` | a Git transfer of code | not planned |
 | X-133 | `write` | `legacy` | a write at GitHub | not planned |
-| X-134 | `c-key` | `legacy` | no delivery names the account or owner behind a login; one read per login | not planned |
+| X-134 | `c-token` | `legacy` | no delivery names the account of a token; one read per token | not planned |
 | X-135 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
 | X-136 | `c-key` | `legacy` | no delivery names the account or owner behind a login; one read per login | not planned |
 | X-137 | `a` | `legacy` | `issues` carries title, text, state and assignment with its sender | not planned |
@@ -802,22 +802,22 @@ A range holds only rows of the same verdict, scope and reason.
 The runner rows are in [runner-operations.md](runner-operations.md) (R-043 to R-049: the guard's reads for a review or report comment) and in [runner-background.md](runner-background.md) (B-035, B-043, B-044 and B-062 with its notes 6 and 7: the review facts, the approval gate and Review 1 of the CI controller).
 The runner sends them through two bridges, `GuardApi` (`agent_runner/github/a38.py`) and its subclass `GateApi`; section 4 above names only the second.
 The verdicts those rows get are given there; the verdicts of X-001 to X-030 here say what each guard read asks for, so the two can be compared.
-The reads with a `c` verdict are the kinds the ADR lists under "What cannot be replaced": merge state, file lists and comparisons, file contents, parents of a commit, logs and evaluated branch rules; the effective permission of a person is `b`, read at the delivery that needs it.
+The reads with a `c` verdict are the kinds the ADR lists under "What cannot be replaced": merge state, file lists and comparisons, file contents, parents of a commit, logs and evaluated branch rules, and three kinds the ADR does not list: the reactions of a comment, the kind of an owner and the account of a token; the effective permission of a person is `b`, read at the delivery that needs it.
 
 Counts per verdict (238 rows):
 
 - `a`: 102 rows.
 - `b`: 18 rows.
-- `c-key`: 30 rows.
-- `c-event`: 1 rows.
+- `c-key`: 20 rows.
+- `c-event`: 5 rows.
 - `c-content`: 42 rows.
-- `c-token`: 0 rows.
+- `c-token`: 6 rows.
 - `write`: 45 rows.
 
 Counts per scope:
 
-- `runner`: 30 rows (`a` 7, `b` 4, `c-key` 9, `c-content` 10).
-- `legacy`: 145 rows (`a` 80, `b` 4, `c-key` 17, `c-event` 1, `c-content` 14, `write` 29).
+- `runner`: 30 rows (`a` 7, `b` 4, `c-key` 8, `c-content` 10, `c-token` 1).
+- `legacy`: 145 rows (`a` 80, `b` 4, `c-key` 8, `c-event` 5, `c-content` 14, `c-token` 5, `write` 29).
 - `outside`: 63 rows (`a` 15, `b` 10, `c-key` 4, `c-content` 18, `write` 16).
 
 Of the `outside` rows, 12 are candidates (`a`, and "a candidate if the platform takes the job over"): X-200, X-204, X-206 to X-208, X-212, X-214 to X-218 and X-220.
