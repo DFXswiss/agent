@@ -1962,6 +1962,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.pull_open_all",
+      "group": "read"
+    },
+    {
       "action": "read.org.pull_open_history",
       "group": "read"
     },

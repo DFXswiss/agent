@@ -11,7 +11,7 @@ from typing import Any
 from agent_runner.crypto.log import vectors as v
 from agent_runner.requests.service import Flow
 
-from ..credentials.kit import Env, pid, seal_request
+from ..credentials.kit import WALL, Env, pid, seal_request
 from ..reconcile.rig import CERT_SEQ, DEVICE, World, org_log, standard_world
 from ..settle import until
 from .test_service import make_service, run, settle, state
@@ -122,3 +122,34 @@ def test_an_agent_of_a_user_the_device_does_not_serve_is_refused(store_dsn: str)
     spec.log.agent_add("carol", "bot3", "carol", 1)
     spec.log.add("device_assign", spec.founder, device=pid(DEVICE), wg=pid("a/wg/one"), platform_seq=CERT_SEQ)
     run(store_dsn, refused(world, "bot3", "device_not_assigned"), world=world)
+
+
+def test_the_agent_of_a_user_or_of_an_admin_is_never_the_person_of_a_login(store_dsn: str) -> None:
+    """ADR-100 section 4 and ADR-1892: a check for humans, consents and a screen take-over count only from a person
+    (`Incoming.person`). A request the user's agent signs acts for its user but is no person - for the user's own login
+    and for the login and the screen of the organization the user is an admin of alike (refused there, or not a
+    person) - while the same requests the user signs are."""
+    seen: list[tuple[str, str, bool]] = []
+    org = pid("a/org")
+
+    async def handler(flow: Flow) -> None:
+        seen.append((flow.request.kind, flow.requester, flow.person))
+        await flow.respond({"step": "done"}, final=True)
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"claude.login": handler, "vnc.open": handler})
+        own = env.hub.add_request(seal_request("claude.login", {"mode": "manual"}, user="bot"))
+        login = env.hub.add_request(seal_request("claude.login", {"mode": "automatic", "owner": org}, user="bot"))
+        screen = env.hub.add_request(seal_request("vnc.open", {"kind": "login", "id": login, "owner": org}, user="bot"))
+        for request_id in (own, login, screen):
+            await service.process(request_id)
+        await settle(service)
+        by_agent = [entry for entry in seen if entry[1] == pid("bot")]
+        assert ("claude.login", pid("bot"), False) in by_agent
+        assert all(person is False for _kind, _requester, person in by_agent)
+        mine = env.hub.add_request(seal_request("claude.login", {"mode": "manual"}, ts=WALL + 1))
+        await service.process(mine)
+        await settle(service)
+        assert ("claude.login", pid("alice"), True) in seen
+
+    run(store_dsn, body, world=agent_world())
