@@ -47,6 +47,9 @@ MANY = "octo-org/many"
 MANY_FILES = merge_base.BLOB_READS_CHEAP + 1
 """More files changed on both sides than `merge_base.BLOB_READS_CHEAP`: the base's contents come from its archive."""
 RENAMES = "octo-org/renames"
+ODD_NAMES = ("fix#12", "fix%12")
+"""Branch names `rules.branch_valid` allows that a path must percent-encode: unencoded, `#` cuts the path and `%`
+starts an escape."""
 TASK = "01a29df2-b9a0-741e-bc53-d9cc8e202c29"
 
 
@@ -86,6 +89,10 @@ def world() -> dict[str, Any]:
                     {"name": "side", "from": "main", "commits": [{"files": {"README.md": "hello\nside\n"}}]},
                     {"name": "stacked", "from": "pulls-every-open-pr", "commits": [{"files": {"docs/s.md": "s\n"}}]},
                     {"name": "gh-pages", "commits": [{"files": {"index.html": "<p>pages</p>\n"}}]},
+                    *(
+                        {"name": name, "from": "pulls-every-open-pr", "commits": [{"files": {"docs/h.md": "h\n"}}]}
+                        for name in ODD_NAMES
+                    ),
                     # stacked on the conflict-free pull request of `clean-feature`, whose unmerged code it needs
                     {
                         "name": "on-clean-feature",
@@ -144,6 +151,7 @@ def world() -> dict[str, Any]:
                 "branches": [
                     {"name": "forkwork", "from": "pulls-every-open-pr", "commits": [{"files": {"docs/f.md": "f\n"}}]},
                     {"name": "forkclean", "from": "develop", "commits": [{"files": {"docs/g.md": "g\n"}}]},
+                    # the fork holds the repository's branches as well, also those of `ODD_NAMES`
                 ],
             },
             {
@@ -441,6 +449,28 @@ def test_a_head_in_the_identity_s_fork_is_merged_with_the_repository_s_base(stor
         assert posted(double) == []
         opened = await execute(env, "github.create_pull_request", pull("forkclean"), data=routed("forkclean"))
         assert opened["fork"] == FORK
+
+    run(store_dsn, double, body)
+
+
+@pytest.mark.parametrize("name", ODD_NAMES)
+def test_a_branch_name_a_path_must_encode_is_still_checked(store_dsn: str, double: GitHub, name: str) -> None:
+    """A branch name with `#` or `%` built on the conflicting branch: in the identity's fork its label goes into the
+    compare percent-encoded, so GitHub compares that branch and the conflict is found (unencoded, `#` cut the path, the
+    compare answered `404` and the head counted as unrelated and clean). The same names in the repository itself are
+    refused by both executors as well; nothing is created."""
+
+    async def body(env: Env) -> None:
+        routed = {"fork": {"repo": FORK, "head": f"octo-user:{name}"}}
+        refused = await fails(env, "github.create_pull_request", pull(name), data=routed)
+        assert refused.code == "head_conflicts_with_base"
+        assert str(refused.message).endswith(f"Conflicting files (1): {APP}.")
+        refused = await fails(env, "github.create_pull_request", pull(name))
+        assert refused.code == "head_conflicts_with_base"
+        refused = await fails(env, "github.create_branch", {"repo": REPO, "branch": "w", "from": name})
+        assert refused.code == "head_conflicts_with_base"
+        assert "refs/heads/w" not in refs(double)
+        assert posted(double) == []
 
     run(store_dsn, double, body)
 

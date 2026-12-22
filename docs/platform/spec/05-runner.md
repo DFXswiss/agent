@@ -5155,7 +5155,7 @@ Pipeline for every `request_operation`:
     the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without the answer, then without `existing`; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05), `github.pulls`) → else `POST /repos/{r}/pulls` (a `422` "already exists": the same lookup);
     CI counts only a result without `existing`, of the runner's own records the newest (spec 16 §17.3);
     while the device state names the order `conflict_free_start` (ADR-2039, `start_conflicts`), between the lookup and the `POST`: `GET /git/ref/heads/{base}` and the head's `GET /git/ref/heads/{head}` (in the fork for a fork's head; a missing one is `not_found`) →
-    `GET /compare/{tip}...{head}` (`<fork owner>:<head>` for a fork's head) → the merge as for `github.create_branch` → `head_conflicts_with_base` or `mergeability_unknown`, and no `POST`
+    `GET /compare/{tip}...{head}` (`<fork owner>:<head>` for a fork's head, percent-encoded as every ref in a path; a `404` means no common history, as both sides were just read) → the merge as for `github.create_branch` → `head_conflicts_with_base` or `mergeability_unknown`, and no `POST`
 - Type: `github.list_issues`
   - Steps: `GET /repos/{r}/issues?state&labels&sort&direction&per_page&page` (one page; entries with `pull_request` are left out; `next_page` from the `Link` header)
 - Type: `github.get_issue`
