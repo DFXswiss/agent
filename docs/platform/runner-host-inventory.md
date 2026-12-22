@@ -108,7 +108,8 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 
 The launchd limit key is a removed risk, not only a removed file entry.
 launchd.plist(5) documents that `NumberOfFiles` and `NumberOfProcesses` of `SoftResourceLimits` or `HardResourceLimits` in a system daemon also set `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and `kern.maxprocperuid` for the whole machine.
-The runner's plist carried `SoftResourceLimits.NumberOfFiles` since HOT-61, so by that reading every device installed since then may run with a machine-wide cap of open files for every process, root included: a candidate contributor to the stall of 2026-12-22, not proven.
+The runner's plist carried `SoftResourceLimits.NumberOfFiles` since HOT-61, so by that reading every device installed since then may run with a machine-wide cap of open files for every process, root included.
+On the device of the stall of 2026-12-22 it did not: after a reboot with the key still in the plist, `kern.maxfiles` was 245760, so the candidate is refuted for that stall ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), Context, "What the device data prove").
 Pull request #2031 (ML-02) removes every launchd limit key of the platform's plists and lets each daemon lower its own limits with `setrlimit` at its start; no plist of the launcher carries one either (ADR-2020 D-2020-12).
 
 ## Periodic jobs
@@ -316,7 +317,7 @@ No package introduces or keeps a start that is possible only on the caller's own
   - Release first: no, the hub only
   - Owner: no
 - Package: ML-04
-  - Title: The launcher program with the limits L1 to L10 and their tests (ADR-2020 section 6), built and signed by the release, installed nowhere
+  - Title: The launcher program with the limits L1 to L10 and their tests (ADR-2020 section 6), the watchdog's snapshot of a stall included (D-2020-17), built and signed by the release, installed nowhere
   - Depends on: ML-03
   - Release first: no
   - Owner: no; the language is D-2020-1
