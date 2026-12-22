@@ -29,8 +29,9 @@ All values historised (§4, §5).
   - Session (sandbox unit): cgroup `memory.current`, `memory.max`, `memory.events oom_kill`
 - Metric (logical): Disk
   - Device (physical Mac): `statvfs` of the volume holding `$LIMA_HOME` (or, before the first VM, of the nearest existing parent): used as its total less its available space, and the available space (`disk_avail_bytes`); a work VMs' volume with a limit of its own apart (`host_work_*`); `disk_host_probe` names the read (`agent_runner.metrics.device`, DISK-SERIES)
-  - VM (Lima): allocated blocks of `<instance>/disk` (`stat`; a work VM's in its slot account's home read as that account through the slot wrapper, `agent_runner.workvm.accounts.DISK_VERB`), status `disk_host_probe`;
-    inside the guest one bounded `stat -f` of the root file system and of a work VM's task volume over the control channel (`agent_runner.metrics.guestdisk`; a session VM's root from its `GET /v1/metrics`): total, used, available bytes and free inodes (`guest_root_*`, `guest_task_*`), status `disk_guest_probe`;
+  - VM (Lima): allocated blocks of `<instance>/disk` (`stat`; a work VM's in its slot account's home is not read, status `no_permission`, until the launcher of ADR-2020 reads it with `fstatat`), status `disk_host_probe`;
+    inside the guest one bounded `stat -f` of the root file system and of a work VM's task volume, printed by the call of the work VM's CPU read before its `/proc` files, so no further process starts on the host (E-96; `agent_runner.metrics.guestdisk`;
+    a session VM's root from its `GET /v1/metrics`): total, used, available bytes and free inodes (`guest_root_*`, `guest_task_*`), status `disk_guest_probe`;
     a figure without a read is a gap with its reason, never a zero; the 5-minute rollups keep the peaks of used and the lowest available bytes and inodes and the bucket's coverage (`disk_probed`, `disk_missing`), and `GET /v1/monitoring/series` serves them
   - Session (sandbox unit): workspace bytes (scanner), cgroup `io.stat` read/write bytes
 - Metric (logical): Network

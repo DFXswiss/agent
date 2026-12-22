@@ -119,10 +119,9 @@ from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.monitoring.read import (
-    DISK_COLUMNS,
     ENDED,
+    FLEET_COLUMNS,
     FLOAT_COLUMNS,
-    LATEST_COLUMNS,
     MEMORY_COLUMNS,
     PREVIOUS,
     SAMPLE_COLUMNS,
@@ -239,7 +238,7 @@ def sample_select(sample: str) -> str:
     previous = ", ".join(
         f"CASE WHEN f.text IS NULL THEN prev.{name} END" for name in ("ts", "net_rx_bytes", "net_tx_bytes")
     )
-    return f"{sample}.ts, {', '.join(column(name) for name in LATEST_COLUMNS)}, {previous}, f.text"
+    return f"{sample}.ts, {', '.join(column(name) for name in FLEET_COLUMNS)}, {previous}, f.text"
 
 
 def written(sample: str) -> str:
@@ -303,13 +302,13 @@ def _json_share(sample: str, used: str, present: str) -> str:
 def fragment_sql(sample: str) -> str:
     """SQL of the JSON text of the newest sample `sample` (an alias, the sample before it joined as `prev`), byte for
     byte what `json.dumps` of `agent_hub.monitoring.read.sample_json` writes for it in the fleet's answer: the same
-    keys in the same order (`cpus` only when set, the memory columns only with `mem_state`, the disk columns only with a
-    read status), the same numbers and times. NULL without a sample and wherever `FLOAT_SQL` gives no text; `sample_of`
-    then writes it in the hub.
+    keys in the same order (`cpus` only when set, the memory columns only with `mem_state`), the same numbers and
+    times. NULL without a sample and wherever `FLOAT_SQL` gives no text; `sample_of` then writes it in the hub.
 
     The database writes it in its own process, beside the hub's work and without the hub's interpreter lock (rule
     E-87: 2,552 samples took the hub about 25 ms of a 60 ms answer); test_fleet holds it equal to `sample_json` for
-    every column of `LATEST_COLUMNS`, so a new column of the sample fails there instead of being left out."""
+    every column of `FLEET_COLUMNS`, so a new column of the sample fails there instead of being left out. The disk reads
+    of DISK-SERIES are no column of it (#1865): the fleet answers what it answered before them."""
     stale = f"{sample}.ts + interval '{STALE_SECONDS} seconds'"
     return (
         f"(CASE WHEN current_setting('extra_float_digits')::int > 0 THEN"
@@ -323,9 +322,6 @@ def fragment_sql(sample: str) -> str:
         f" || ',\"disk_share\":' || {_json_share(sample, 'disk_used_bytes', 'disk_limit_bytes')}"
         f" || ',\"guest_mem_available_share\":'"
         f" || {_json_share(sample, 'guest_mem_available_bytes', 'guest_mem_total_bytes')}"
-        # DISK-SERIES (#1865): the disk columns only with a read status, as `sample_json` gives them
-        f" || CASE WHEN {sample}.disk_host_probe IS NULL AND {sample}.disk_guest_probe IS NULL THEN ''"
-        f" ELSE {_json_pairs(sample, DISK_COLUMNS)} END"
         f" || ',\"stale_at\":\"' || {TIME_SQL.format(t=stale)} || '\"}}' END)"
     )
 
@@ -361,11 +357,11 @@ def view(sample: Latest | dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 _READ = {
-    name: 1 + LATEST_COLUMNS.index(name)
+    name: 1 + FLEET_COLUMNS.index(name)
     for name in ("state", "cpu_ratio", "mem_used_bytes", "mem_alarms", "disk_used_bytes", "disk_limit_bytes")
 }
 """The columns of `sample_select` (after `ts`) whose values a `Latest` gives to the fleet's rules."""
-_MEM_STATE = 1 + LATEST_COLUMNS.index("mem_state")
+_MEM_STATE = 1 + FLEET_COLUMNS.index("mem_state")
 
 
 def newest_sample(kind: str, entity: str) -> str:
@@ -387,10 +383,10 @@ def sample_of(columns: tuple[Any, ...] | list[Any]) -> Latest | dict[str, Any] |
     ts = columns[0]
     if ts is None:
         return None
-    width = len(LATEST_COLUMNS)
+    width = len(FLEET_COLUMNS)
     text = columns[4 + width]
     if text is None:
-        return sample_json(ts, columns[1 : 1 + width], columns[1 + width : 4 + width])
+        return sample_json(ts, columns[1 : 1 + width], columns[1 + width : 4 + width], disk=False)
     values = {name: columns[index] for name, index in _READ.items()}
     if values["cpu_ratio"] is not None:
         values["cpu_ratio"] = float(values["cpu_ratio"])

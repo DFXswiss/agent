@@ -23,7 +23,6 @@ PROBE_TIMEOUT_S = 5.0
 SYSCTL = "/usr/sbin/sysctl"
 TOP = "/usr/bin/top"
 VM_STAT = "/usr/bin/vm_stat"
-DF = "/bin/df"
 NETSTAT = "/usr/sbin/netstat"
 LSOF = "/usr/sbin/lsof"
 PS = "/bin/ps"

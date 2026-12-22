@@ -28,8 +28,7 @@
 -- Online: each table gets one `ALTER TABLE` - nullable columns without a default (no rewrite, catalog only) and their
 -- CHECKs `NOT VALID` (no scan: every existing row has NULL there, which satisfies them; every new and changed row is
 -- checked), so the ACCESS EXCLUSIVE lock is taken once per table and held only for the catalog change, under the
--- migration's `lock_timeout` (`agent_hub.db.migrate`). Measured on a copy of production's scale in the work VM (the
--- pull request names the figures).
+-- migration's `lock_timeout` (`agent_hub.db.migrate`).
 
 ALTER TABLE hub.metric_sample
   ADD COLUMN disk_host_probe text NULL,

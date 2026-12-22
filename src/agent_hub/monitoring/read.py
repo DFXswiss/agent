@@ -185,17 +185,23 @@ DISK_COLUMNS = (
     "guest_task_inodes_free",
 )
 """The disk reads of a sample and the guest's file systems (DISK-SERIES, #1865, migration
-`20261219200000_disk_series`): in `latest` only when the runner reported a read status (an older runner sends none;
+`20261219200000_disk_series`): in a live frame's sample only when the runner reported them (an older runner sends none;
 its sample is a gap, never a zero)."""
-LATEST_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS, *DISK_COLUMNS)
+FLEET_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS)
+"""What the lists of many entities read and answer of a stored sample - the overview (`latest_samples`) and
+`GET /v1/platform/fleet` (`agent_hub.platform.fleet`): the columns before the disk reads of DISK-SERIES, which they
+leave out (#1865: thousands of samples per answer, V57 and V43 of ADR-1191, take no more work); a prefix of
+`LATEST_COLUMNS` that `sample_json` reads with `disk` false. The disk is served by the series and the live frames."""
+LATEST_COLUMNS = (*FLEET_COLUMNS, *DISK_COLUMNS)
 """What a stored sample returns: `cpus` (a VM's or work VM's configured vCPUs) only when set, the memory columns only
 with `mem_state`."""
 
 
-def latest_select(sample: str) -> str:
-    """The `LATEST_COLUMNS` of the raw sample `sample` (an alias) in their order, `cpu_ratio` as the cores the rollup
-    takes for it (`rollup.cores`), so the overview and the live frames show the figure of the charts."""
-    return ", ".join(cores(sample) if name == "cpu_ratio" else f"{sample}.{name}" for name in LATEST_COLUMNS)
+def latest_select(sample: str, columns: Sequence[str] = LATEST_COLUMNS) -> str:
+    """The `columns` (`LATEST_COLUMNS`, or `FLEET_COLUMNS`) of the raw sample `sample` (an alias) in their order,
+    `cpu_ratio` as the cores the rollup takes for it (`rollup.cores`), so the overview and the live frames show the
+    figure of the charts."""
+    return ", ".join(cores(sample) if name == "cpu_ratio" else f"{sample}.{name}" for name in columns)
 
 
 RAW_ONLY = ("state", "cpu_probe")
@@ -326,12 +332,14 @@ def stale_at(ts: datetime) -> str:
     return format_time(ts + timedelta(seconds=STALE_SECONDS))
 
 
-def sample_json(ts: datetime, values: Sequence[Any], previous: Sequence[Any] | None = None) -> dict[str, Any]:
-    """A stored sample (`ts` and the values of `LATEST_COLUMNS`) as `objects.json#/$defs/metric_sample`, with the
-    network rates since `previous` (`net_rates`), the shares of memory and disk in use (`share`: `mem_share`,
-    `disk_share`), the available share of the memory inside the VM (`guest_mem_available_share`, null without it) and
-    `stale_at`; `cpus` only when set, the memory columns only when the sample has them (`mem_state` set), the disk
-    columns only when it has a read status (`DISK_COLUMNS`)."""
+def sample_json(
+    ts: datetime, values: Sequence[Any], previous: Sequence[Any] | None = None, *, disk: bool = True
+) -> dict[str, Any]:
+    """A stored sample (`ts` and the values of `LATEST_COLUMNS`, or of `FLEET_COLUMNS` with `disk` false) as
+    `objects.json#/$defs/metric_sample`, with the network rates since `previous` (`net_rates`), the shares of memory and
+    disk in use (`share`: `mem_share`, `disk_share`), the available share of the memory inside the VM
+    (`guest_mem_available_share`, null without it) and `stale_at`; `cpus` only when set, the memory columns only when
+    the sample has them (`mem_state` set), the disk columns (`DISK_COLUMNS`) only with `disk` and a read status."""
     # by position (`_AT`, `_PARTS`) instead of a mapping of every column per sample: the overview turns thousands of
     # samples into JSON in one request (2,200 work VMs in `monitoring/test_overview_workvm_timing.py`); every caller
     # passes exactly the values of `LATEST_COLUMNS` (`latest_select`)
@@ -352,11 +360,14 @@ def sample_json(ts: datetime, values: Sequence[Any], previous: Sequence[Any] | N
     found["guest_mem_available_share"] = share(
         values[_AT["guest_mem_available_bytes"]], values[_AT["guest_mem_total_bytes"]]
     )
-    # DISK-SERIES (#1865): the disk reads and the guest's file systems only when the runner reported a read status;
-    # a null figure beside a status other than `ok` is the gap with its reason
-    if values[_AT["disk_host_probe"]] is not None or values[_AT["disk_guest_probe"]] is not None:
+    # DISK-SERIES (#1865): the read statuses and the figures of the disk only where the runner reported them - a device
+    # has no guest figures and a VM no volume figures, so their nulls would only widen the answer (2,200 work VMs in
+    # one overview); an absent figure beside a status other than `ok` is the gap with its reason, and a sample of an
+    # older runner has neither
+    if disk:
         for name, at in _DISK_AT:
-            found[name] = values[at]
+            if (value := values[at]) is not None:
+                found[name] = value
     found["stale_at"] = stale_at(ts)
     return found
 
@@ -383,19 +394,20 @@ def cpu_state(sample: Mapping[str, Any] | None, now: datetime, kind: str = "vm")
 
 
 def latest_samples(connection: Connection, kind: str, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
-    """The newest raw sample of every entity of `kind` among `ids` that has one, with its network rates."""
+    """The newest raw sample of every entity of `kind` among `ids` that has one, with its network rates, without the
+    disk reads (`FLEET_COLUMNS`: the overview lists thousands of entities, #1865)."""
     wanted = sorted(set(ids))
     if not wanted:
         return {}
-    width = len(LATEST_COLUMNS)
+    width = len(FLEET_COLUMNS)
     rows = connection.execute(
-        f"SELECT e.id, s.ts, {latest_select('s')}, prev.ts, prev.net_rx_bytes,"
+        f"SELECT e.id, s.ts, {latest_select('s', FLEET_COLUMNS)}, prev.ts, prev.net_rx_bytes,"
         " prev.net_tx_bytes FROM unnest(%s::text[]) AS e(id) CROSS JOIN LATERAL (SELECT * FROM hub.metric_sample m"
         " WHERE m.entity_kind = %s AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) s"
         + PREVIOUS.format(kind="s.entity_kind", id="s.entity_id", ts="s.ts"),
         (wanted, kind),
     ).fetchall()
-    return {str(row[0]): sample_json(row[1], row[2 : 2 + width], row[2 + width :]) for row in rows}
+    return {str(row[0]): sample_json(row[1], row[2 : 2 + width], row[2 + width :], disk=False) for row in rows}
 
 
 def memory_alarmed(items: Iterable[Mapping[str, Any]]) -> int:

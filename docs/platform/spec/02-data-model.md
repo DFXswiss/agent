@@ -1424,7 +1424,7 @@ board).
   - Columns: same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters
     Since `20261214164822_narrow_archives` also `received_through` timestamptz NULL: the newest `received_at` of the raw samples the rollup took in, at most the pass's start minus `LATE_COMMIT_SECONDS` (NULL for a rollup written before `20261214164822_narrow_archives`)
     Since `20261219200000_disk_series` (DISK-SERIES) the disk's peaks and low watermarks of the bucket, bigint NULL: `guest_root_used_bytes_max`, `guest_task_used_bytes_max`, `guest_root_avail_bytes_min`, `guest_task_avail_bytes_min`, `guest_root_inodes_free_min`, `guest_task_inodes_free_min`, `disk_avail_bytes_min`, `host_work_avail_bytes_min`,
-    and its coverage, integer NULL: `disk_probed` (samples with a read status), `disk_missing` (those of them without a figure); `metric_sample_removed` and `metric_rollup_removed` (§2.10) take the same columns
+    and its coverage, integer NULL: `disk_probed` (the samples that carried the disk: a VM's guest read, a stopped VM's host read, a device's volume read), `disk_missing` (every other sample of a device or VM, one without any read status of an older runner included; a session is neither); `metric_sample_removed` and `metric_rollup_removed` (§2.10) take the same columns
   - Notes: 90 days in the live table, then moved to `metric_rollup_removed` (§2.10); built every 5 min
 - Table: `metric_rollup_2h`
   - Columns: same key with `ts` = two-hour bucket (a multiple of 7200 s); `entity_kind` CHECK in (`device`,`session`,`workvm`); `device_id` uuid (of the newest 5-minute rollup); `samples` bigint (≥ 1);

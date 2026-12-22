@@ -18,6 +18,7 @@ from typing import Any, BinaryIO
 
 from agent_runner import sealfile
 from agent_runner.ci.build import COPY_SCRIPT
+from agent_runner.metrics import workvm as workvm_metrics
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import diskfit
@@ -308,10 +309,9 @@ class FakeHelper:
             return await self._copy(vm, argv, limit, out)
         if list(argv[:3]) in (["sudo", "-n", browser_helper.HELPER], ["sudo", "-n", "/bin/sh"]):
             return await self.world.browser(vm, argv, stdin=stdin)
-        if argv[0] == "tail":  # the CPU probe of the monitoring (CPU-HEALTH)
-            return self.world.proc_answer
-        if argv[0] == "stat":  # the guest's file systems (DISK-SERIES, `metrics.guestdisk`)
-            return self.world.disk_answer
+        if tuple(argv) == workvm_metrics.PROBE_ARGV:  # the CPU probe (CPU-HEALTH) with the file systems (DISK-SERIES)
+            proc = self.world.proc_answer
+            return ShellResult(proc.returncode, self.world.disk_text + proc.stdout, proc.truncated)
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
@@ -636,9 +636,9 @@ class World:
     """`workvm-job memory ID` answers per job, `*` for every job (JOB-TIMELINE); else `not_found`."""
     proc_answer: ShellResult = field(default_factory=lambda: ShellResult(0, PROC_TEXT, False))
     """What the CPU probe (`cpu.WORKVM_ARGV`) prints in every fake VM (CPU-HEALTH)."""
-    disk_answer: ShellResult = field(default_factory=lambda: ShellResult(0, GUEST_DISK_TEXT, False))
-    """What the guest disk probe (`guestdisk.ARGV`) prints in every fake VM: a root file system and a task volume of
-    its own (DISK-SERIES)."""
+    disk_text: bytes = GUEST_DISK_TEXT
+    """What the counters of the guest's file systems (`guestdisk.ARGV`, before the CPU files in the same call) print in
+    every fake VM: a root file system and a task volume of its own (DISK-SERIES)."""
     reported: list[dict[str, Any]] | None = None
     """The `job_memory` items handed to `Deps.report_memory`; None: no reporter (the default of `Deps`)."""
     packfile: bytes | None = None

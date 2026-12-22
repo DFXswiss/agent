@@ -953,7 +953,7 @@
               "type": "null"
             }
           ],
-          "description": "DISK-SERIES (optional): the host's read of the entity's disk (disk_used_bytes: a VM's allocated backing blocks, a device's volume): ok; no_permission = the runner's own read of the file was refused (a work VM in a slot account's home is read as that account through the slot wrapper instead: ok or failed); not_running = no host value of a VM that does not run; failed = the read gave nothing. Null from a runner before DISK-SERIES and for a session"
+          "description": "DISK-SERIES (optional): the host's read of the entity's disk (disk_used_bytes: a VM's allocated backing blocks, a device's volume): ok; no_permission = the runner may not read the file (a work VM in a slot account's home: the gap stays until the launcher of ADR-2020 reads it); not_running = no host value of a VM that does not run; failed = the read gave nothing. Null from a runner before DISK-SERIES and for a session"
         },
         "disk_guest_probe": {
           "anyOf": [

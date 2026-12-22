@@ -158,20 +158,24 @@ def test_a_hanging_listing_does_not_hold_up_the_round(world: World, monkeypatch:
 
 
 @pytest.mark.parametrize(
-    ("answer", "probe"),
+    ("answer", "probe", "disk"),
     [
-        (ShellResult(0, PROC_TEXT, False), "ok"),
-        (ShellResult(1, PROC_TEXT, False), "ok"),  # `tail` of a kernel without /proc/pressure/cpu
-        (ShellResult(124, b"", False), "unavailable"),  # no answer within the probe's time
-        (ShellResult(255, b"", False), "unavailable"),  # the shell refused
-        (ShellResult(0, PROC_TEXT, True), "unavailable"),  # more than the probe reads
-        (ShellResult(0, b"garbage", False), "unavailable"),
-        (OSError("no limactl"), "unavailable"),
+        (ShellResult(0, GUEST_DISK_TEXT + PROC_TEXT, False), "ok", guestdisk.OK),
+        # `tail` of a kernel without /proc/pressure/cpu
+        (ShellResult(1, GUEST_DISK_TEXT + PROC_TEXT, False), "ok", guestdisk.OK),
+        (ShellResult(0, PROC_TEXT, False), "ok", guestdisk.FAILED),  # the counters printed nothing
+        (ShellResult(124, b"", False), "unavailable", guestdisk.TIMEOUT),  # no answer within the probe's time
+        (ShellResult(255, b"", False), "unavailable", guestdisk.FAILED),  # the shell refused
+        (ShellResult(0, GUEST_DISK_TEXT + PROC_TEXT, True), "unavailable", guestdisk.FAILED),  # more than it reads
+        (ShellResult(0, b"garbage", False), "unavailable", guestdisk.FAILED),
+        (OSError("no limactl"), "unavailable", guestdisk.FAILED),
+        (TimeoutError(), "unavailable", guestdisk.TIMEOUT),
     ],
 )
-def test_the_cpu_probe_of_a_work_vm(answer: ShellResult | Exception, probe: str) -> None:
-    """CPU-HEALTH: one bounded `tail` over the VM's control channel; anything but an answer in the format is
-    `unavailable` (no reading), never 0 and never an older value."""
+def test_the_cpu_and_disk_probe_of_a_work_vm(answer: ShellResult | Exception, probe: str, disk: str) -> None:
+    """CPU-HEALTH and DISK-SERIES: one bounded call over the VM's control channel prints the file systems' counters and
+    then the CPU files (E-96: the disk starts no process of its own); anything but an answer in the format is
+    `unavailable` for the CPU (no reading), never 0 and never an older value, and a disk read with its reason."""
     calls: list[tuple[list[str], float, int]] = []
 
     async def shell(argv: Any, *, stdin: Any, timeout: float, limit: int, out: Any = None) -> ShellResult:
@@ -180,13 +184,15 @@ def test_the_cpu_probe_of_a_work_vm(answer: ShellResult | Exception, probe: str)
             raise answer
         return answer
 
-    reading = asyncio.run(workvm_metrics.cpu_health(shell))
+    reading, found = asyncio.run(workvm_metrics.guest_probe(shell))
     if probe == "unavailable":
         assert reading is None or reading.counters is None
     else:
         assert reading == cpu.parse_proc(FILES)
+    assert found.status == disk
     # the guest probe's limit, as for the memory read of the same VM and a workgroup VM's guest read
-    assert calls == [(list(cpu.WORKVM_ARGV), metrics_vm.GUEST_TIMEOUT_S, cpu.PROBE_LIMIT)]
+    limit = cpu.PROBE_LIMIT + guestdisk.LIMIT
+    assert calls == [(list(guestdisk.probe_argv(cpu.WORKVM_ARGV)), metrics_vm.GUEST_TIMEOUT_S, limit)]
 
 
 def test_a_starting_work_vm_has_no_cpu_probe(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -360,8 +366,7 @@ if [ "$name" = "$(cat "{blocked}")" ]; then
 fi
 case "$1" in
     cat) exec cat "{proc}" ;;
-    tail) exec cat "{cpu}" ;;
-    stat) exec cat "{disk}" ;;
+    sh) exec cat "{disk}" "{cpu}" ;;
 esac
 exit 2
 """
@@ -438,9 +443,10 @@ def test_a_guest_that_does_not_answer_holds_up_neither_the_round_nor_the_other_v
         assert silent.disk.status in (guestdisk.TIMEOUT, guestdisk.FAILED)
         assert silent.disk.disk is None
     starts = [line.split() for line in lines("starts")]
-    # the probes of the first round (three) and one of the second reach `LINGER_LIMIT` (4): no further one starts
-    assert sorted(probe for name, probe in starts if name == blocked_name) == ["cat", "cat", "stat", "tail"]
-    assert len([name for name, _probe in starts if name != blocked_name]) == 9  # three probes per round
+    # the probes of the first two rounds (two each: the disk rides on the CPU call, E-96) reach `LINGER_LIMIT` (4): no
+    # further one starts
+    assert sorted(probe for name, probe in starts if name == blocked_name) == ["cat", "cat", "sh", "sh"]
+    assert len([name for name, _probe in starts if name != blocked_name]) == 6  # two probes per round
     assert cleared
 
 

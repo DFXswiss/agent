@@ -303,8 +303,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - #2078: slowest 19.0, 21.8 and 19.6 ms, medians 3.5, 3.5 and 3.7 ms; 0 of 120 pushes over 100 ms.
 - An earlier head of #2078 that decided again for the refused session right after the push measured medians of about 10 ms and one run with a request of 97.3 ms at the hub (115.7 ms at the client), so #2078 moves that decision to the periodic review.
 - The cell of the metrics item holds on 1 core at the test's volume and at production's; the other cells of this entry are unchanged and not measured on 4 cores or in CI, so the call stays a violation until a run of CI decides.
-- #1865 (DISK-SERIES) writes 14 more columns of every sample (`handlers_metrics.COLUMNS`); `tests/platform/hub/outbox/test_metrics_push_timing.py` (3,000 work VMs with 20 samples each), develop bbd0895 and #1865 in turn twice, 1-core work VM, PostgreSQL 16, 2026-12-22:
-  develop first push 41.5 and 44.4 ms, 10 pushes slowest 40.2 and 42.7 ms; #1865 first push 52.2 and 53.6 ms, slowest 47.4 and 48.6 ms; the samples' `INSERT` 17.5 against 21.1 and 24.2 ms at most; 0 over 100 ms.
+- #1865 (DISK-SERIES) writes 14 more columns of every sample (`handlers_metrics.COLUMNS`); `tests/platform/hub/outbox/test_metrics_push_timing.py` (3,000 work VMs with 20 samples each), 1-core work VM, PostgreSQL 16, 2026-12-22:
+  without disk reads in the pushed samples, develop bbd0895 and #1865 in turn twice: develop first push 41.5 and 44.4 ms, 10 pushes slowest 40.2 and 42.7 ms; #1865 first push 52.2 and 53.6 ms, slowest 47.4 and 48.6 ms.
+  Since #1865 every pushed sample carries the disk reads a runner sends (both statuses and the guest's root and task volume), two runs: first pushes 48.4 to 63.6 ms, every push at most 68.6 ms; 0 over 100 ms.
 
 ### V3
 
@@ -1541,10 +1542,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The repeated fleet work of concurrent reads is already shared (one computation and one encoded answer for every admin read that arrives while it runs, #1832).
 - What each request still does alone is its authentication, nonce, right and read log, which stay per request.
 - These results do not close V43: the original phases breach, and the unpinned controls breach once each.
-- #1865 (DISK-SERIES) adds the disk reads to each sample's JSON the database writes (`fleet.fragment_sql`, only with a read status) and 14 columns to `sample_select`, NULL wherever the database wrote the text.
-  The test's scene on 1 core (a work VM with 1 core and PostgreSQL 16, 2026-12-22, `-p no:statement_budget`), develop bbd0895 and #1865 in turn, two runs each: develop warm 82.0 to 101.0 and 81.4 to 103.5 ms, #1865 warm 94.6 to 115.4 and 84.3 to 103.9 ms; cold 193.7 / 211.4 against 211.4 / 191.2 ms.
-  The phases with 8 clients over the bound on both (develop 30 to 40, #1865 39 to 40 of 40); the work VMs' read at most 191.5 / 172.4 against 182.5 / 158.4 ms.
-  On 1 core the call breaches on develop and on #1865 alike; the runs differ by the drift of the work VM, not by #1865.
+- #1865 (DISK-SERIES) leaves the disk reads out of the fleet (`read.FLEET_COLUMNS`: its `sample_select`, `fragment_sql` and `sample_json` with `disk` false), so the call reads and answers what it did before; an earlier head that wrote them measured on 1 core, develop bbd0895 and it in turn, warm 81.4 to 103.5 against 84.3 to 115.4 ms, over the bound on both.
 - #1909 adds `disk_free_bytes` to every device and three disk sums to `hardware_total`, computed in Python from the device samples the call already reads.
 - Owner decision of 2026-12-21 on the timing of #1909: "es gibt keine messpflicht, es gibt nur die pflicht code so zu bauen dass man davon ausgehen kann die erwartungen zu erfüllen".
 - So #1909 is judged by its code, not by a measurement: it adds no statement and no read, only work on values the call already holds in memory.
@@ -1941,8 +1939,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Repair: #2025 reads the overview without JIT (`SET LOCAL jit = off` in one transaction), counts the alarmed work VMs from the newest samples it reads anyway when the session cap cut no visible session (`read.memory_alarmed`) and, when it cut, probes each alarmed work VM's session by its key (`LATERAL ... OFFSET 0`, 4 ms), and turns a stored sample into JSON by position.
 - Repair figures, the same scene and driver, two runs of 1 cold and 20 warm requests each: develop 2e41dc3c cold 91.7 and 104.5 ms, warm 72.9 to 86.6 ms, 1 of 42 over 100 ms; #2025 at d66b35dc cold 55.8 and 60.5 ms, warm 41.7 to 49.6 ms, 0 of 42 over; the visible sessions 3.6 to 6.4 ms, the alarm count not run (every session listed).
 - The call stays a violation until a run of CI measures it within the bound.
-- #1865 (DISK-SERIES) answers the disk reads of every listed work VM's newest sample (`read.sample_json`, 14 more values each when the runner sent a read status); since #1865 every sample of the test's scene carries them.
-  The same scene and driver in a 1-core work VM with PostgreSQL 16, 2026-12-22, develop bbd0895 (samples without disk) and #1865 in turn twice: develop cold 78.1 and 65.0 ms, warm 50.3 to 71.5 ms; #1865 cold 91.1 and 88.0 ms, warm 56.6 to 71.4 ms; 0 of 84 over 100 ms.
+- #1865 (DISK-SERIES): every sample of the test's scene carries the disk reads, and the overview leaves them out of its answer (`read.latest_samples` reads `read.FLEET_COLUMNS`); the series and the live frames serve them.
+  An earlier head that answered them reached 102.7 ms once (a cold request).
+  With them left out, the same scene and driver in a 1-core work VM with PostgreSQL 16, 2026-12-22, develop bbd0895 (samples without disk) and #1865 in turn twice: develop cold 69.7 and 73.4 ms, warm at most 66.5 and 69.8 ms; #1865 cold 80.4 and 93.7 ms (the wider rows of the scene), warm at most 64.7 and 68.8 ms; 0 of 84 over 100 ms.
 - Earlier figures of #1891 without ended sessions (head 4c818de, two runs): develop at most 163.7 ms, 21 of 21 over; the repair of two statements at most 88.9 ms; the work VM read alone, before the split, reached 105.1 ms.
 - The record of M17: 20 warm requests, median 29.1 ms, slowest 32.3 ms with the rollups done (before #1415: median 25.2 ms, slowest 31.1 ms); median 24.9 ms, slowest 32.0 ms while the pass has never run; volume and source as M32 (since #1734 [V34](#v34)), measured by #1415.
 

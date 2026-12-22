@@ -992,8 +992,15 @@ class MetricSample(Strict):
             vm = self.entity_kind in ("vm", "workvm")
             object.__setattr__(self, "disk_guest_probe", "failed" if vm else None)
         if self.entity_kind != "device" or not _device_volume_consistent(self):
+            given = any(getattr(self, name) is not None for name in DEVICE_DISK_FIELDS)
             for name in DEVICE_DISK_FIELDS:
                 object.__setattr__(self, name, None)
+            # a device's dropped volume figures are a gap of its host read, never an `ok` read without its figures
+            if self.entity_kind == "device" and given:
+                object.__setattr__(self, "disk_host_probe", "failed")
+        if self.entity_kind == "session":
+            # a session has no host read of a disk (the contract: null), whatever a runner sends
+            object.__setattr__(self, "disk_host_probe", None)
         return self
 
     @model_validator(mode="after")

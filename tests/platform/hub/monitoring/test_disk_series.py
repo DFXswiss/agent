@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.monitoring import read
-from agent_hub.monitoring.rollup import roll_up
+from agent_hub.monitoring.rollup import RAW_RETENTION, bucket_start, roll_up
 from agent_hub.outbox.bodies import MetricSample
 from tests.platform.hub.monitoring.support import Watch
 
@@ -96,13 +96,17 @@ def test_a_devices_volume_figures_and_their_gaps() -> None:
     good = {"disk_limit_bytes": 100 * GIB, "disk_avail_bytes": 40 * GIB, "disk_host_probe": "ok"}
     work = {"host_work_total_bytes": 100 * GIB, "host_work_used_bytes": 15 * GIB, "host_work_avail_bytes": 85 * GIB}
     sample = MetricSample.model_validate({**device, **good, **work})
-    assert (sample.disk_avail_bytes, sample.host_work_avail_bytes) == (40 * GIB, 85 * GIB)
+    assert (sample.disk_avail_bytes, sample.host_work_avail_bytes, sample.disk_host_probe) == (40 * GIB, 85 * GIB, "ok")
     for bad in ({"disk_avail_bytes": 101 * GIB}, {"host_work_used_bytes": None}, {"host_work_avail_bytes": 101 * GIB}):
         gap = MetricSample.model_validate({**device, **good, **work, **bad})
         assert (gap.disk_avail_bytes, gap.host_work_total_bytes) == (None, None)
         assert gap.disk_limit_bytes == 100 * GIB
-    on_a_vm = MetricSample.model_validate({**WORKVM, **work, "disk_avail_bytes": GIB})
+        assert gap.disk_host_probe == "failed"  # the dropped figures are a gap with its reason, never `ok`
+    on_a_vm = MetricSample.model_validate({**WORKVM, **work, "disk_avail_bytes": GIB, "disk_host_probe": "ok"})
     assert (on_a_vm.disk_avail_bytes, on_a_vm.host_work_total_bytes) == (None, None)
+    assert on_a_vm.disk_host_probe == "ok"  # its own disk file was read; the device's figures were no part of it
+    session = {**BASE, "entity_kind": "session", "entity_id": "0193000a-0000-7000-8000-0000000000a2"}
+    assert MetricSample.model_validate({**session, "disk_host_probe": "ok"}).disk_host_probe is None
 
 
 def test_only_vms_have_a_guest_read_and_only_work_vms_a_task_volume() -> None:
@@ -166,11 +170,15 @@ def test_the_newest_sample_carries_the_reads_and_their_gaps() -> None:
     assert "disk_guest_probe" not in without  # an older runner's sample: no read, so no disk field
     columns.update({"disk_guest_probe": "timeout", "disk_host_probe": "failed"})
     gap = read.sample_json(datetime.now(UTC), list(columns.values()))
-    assert (gap["disk_guest_probe"], gap["disk_host_probe"], gap["guest_root_used_bytes"]) == (
-        "timeout",
-        "failed",
-        None,
-    )
+    # the statuses say why; a figure that was not read is absent, never null and never zero
+    assert {key: gap[key] for key in read.DISK_COLUMNS if key in gap} == {
+        "disk_guest_probe": "timeout",
+        "disk_host_probe": "failed",
+    }
+    columns.update({"disk_guest_probe": "ok", "guest_root_total_bytes": 10 * GIB, "guest_root_used_bytes": 3 * GIB})
+    read_root = read.sample_json(datetime.now(UTC), list(columns.values()))
+    assert (read_root["guest_root_used_bytes"], "guest_task_used_bytes" in read_root) == (3 * GIB, False)
+    assert "disk_guest_probe" not in read.sample_json(datetime.now(UTC), list(columns.values()), disk=False)
 
 
 def test_the_disk_history_through_the_agent_api_with_its_gaps(watch: Watch) -> None:
@@ -205,3 +213,43 @@ def test_the_disk_history_through_the_agent_api_with_its_gaps(watch: Watch) -> N
     coverage = series("disk_coverage")
     assert coverage[1] is None  # no sample: an outage of the whole series
     assert (round(coverage[0], 4), coverage[2]) == (round(2 / 3, 4), 1.0)
+
+
+ROLLUP_ROW = (
+    "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, reachable, state,"
+    " guest_root_used_bytes_max, guest_root_avail_bytes_min, disk_probed, disk_missing)"
+    " VALUES ('vm', %s, %s, %s, 20, true, 'running', %s, %s, %s, %s)"
+)
+
+
+def test_the_disk_history_from_the_rollups(watch: Watch) -> None:
+    """A range before the raw retention reads the 5-minute rollups (`read.disk_aggregate` with `rollup`): the peak of
+    the buckets' peaks, the lowest of their low watermarks and the coverage summed over the buckets; a bucket rolled up
+    before DISK-SERIES (its disk columns null) counts in none of them - a gap, never a zero."""
+    vm = watch.vm(watch.own, watch.mine.default_wg)
+    start = bucket_start(watch.now() - RAW_RETENTION - timedelta(hours=1))
+    rows = [
+        (start, 6 * GIB, 3 * GIB, 18, 2),
+        (start + timedelta(minutes=5), 7 * GIB, 2 * GIB, 20, 0),
+        (start + timedelta(minutes=10), None, None, None, None),  # rolled up before DISK-SERIES
+    ]
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        for ts, used, avail, probed, missing in rows:
+            connection.execute(ROLLUP_ROW, (vm, ts, watch.own.id, used, avail, probed, missing))
+
+    def series(metric: str) -> list[Any]:
+        query = {
+            "entity_kind": "vm",
+            "entity_id": vm,
+            "metric": metric,
+            "from": format_time(start),
+            "to": format_time(start + timedelta(minutes=15)),
+            "step": "600",
+        }
+        response = watch.member.browser.get("/v1/monitoring/series", params=query)
+        assert response.status_code == 200, response.text
+        return [value for _, value in response.json()["points"]]
+
+    assert series("guest_root_used_bytes") == [7 * GIB, None]
+    assert series("guest_root_avail_bytes") == [2 * GIB, None]
+    assert series("disk_coverage") == [38 / 40, None]

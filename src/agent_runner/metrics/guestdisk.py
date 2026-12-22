@@ -4,24 +4,26 @@ section 1; contracts/changes/DISK-SERIES.md).
 2026-12-19: no work VM sample since 2 December carried a disk figure. The runner read a work VM's disk only from the
 host (`metrics.vm._allocated`, the allocated blocks of its disk file), and a work VM's instance lies in its slot
 account's home of mode 0700, so the read always failed and the sample said nothing, not even why. The isolation stays:
-the runner never reads into a slot's home itself (the host's figure is read as the slot account through the slot
-wrapper, `metrics.workvm.slot_disk`). The guest is asked as well, over the channel the CPU and RAM reads already use
-(`metrics.workvm.read_memory`, `cpu_health`): one `stat -f` of the root file system and of the task volume
-(`TASK_PATH`), bounded by the guest probe's limit - it reads the file systems' own counters, never a file's content and
-never a directory tree.
+the runner never reads into a slot's home, and the host's figure of such a VM stays the explicit gap `no_permission`
+(`metrics.vm._allocated`) until the launcher of ADR-2020 reads it with `fstatat`. The guest is asked instead, in the
+call the CPU read already makes over the VM's control channel (`metrics.workvm.guest_probe`, `probe_argv`): one
+`stat -f` of the root file system and of the task volume (`TASK_PATH`) before that read, bounded by the guest probe's
+limit - it reads the file systems' own counters, never a file's content and never a directory tree, and the runner
+starts no further process on macOS for it (E-96).
 
 The two file systems are one figure each: the task volume only when it is a file system of its own (its file system ID
 differs from the root's); a task directory on the root file system, or a bind mount of it, is never counted a second
 time. On the host `/var/lib/workvm-task` preallocates the task volume (13-work-vm.md): that file is the guest's task
 volume seen from outside, so the host's figures and the guest's are reported apart and never added.
 
-Each read ends in a status (`OK`, `NOT_RUNNING`, `TIMEOUT`, `FAILED`, `NO_CHANNEL`): a sample whose guest gave no
-figure says why, it is never a silent null and never a zero.
+Each read ends in a status (`OK`, `TASK_UNREADABLE`, `NOT_RUNNING`, `TIMEOUT`, `FAILED`, `NO_CHANNEL`): a sample whose
+guest gave no figure, or not every figure, says why; it is never a silent null and never a zero.
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import shlex
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,7 +37,7 @@ FORMAT = "%i %S %b %f %a %c %d %n"
 inodes, then the path (last: it may hold spaces)."""
 ARGV = ("stat", "-f", "-c", FORMAT, ROOT_PATH, TASK_PATH)
 LIMIT = 4096
-"""Bytes of output at most (two short lines)."""
+"""Bytes of output the counters add to the call that carries them (two short lines)."""
 OK, NOT_RUNNING, TIMEOUT, FAILED, NO_CHANNEL = "ok", "not_running", "timeout", "failed", "no_channel"
 TASK_UNREADABLE = "task_unreadable"
 """The root was read, the task volume a work VM must have was not (absent, unreadable, or no file system of its own):
@@ -123,31 +125,32 @@ def parse(stdout: str) -> GuestDisk | None:
     return GuestDisk(root, None if task is None or task.fs_id == root.fs_id else task)
 
 
-Shell = Callable[..., Awaitable[Any]]
+def probe_argv(then: Sequence[str]) -> tuple[str, ...]:
+    """The argv of one guest call that prints the file systems' counters (`ARGV`, its own errors dropped: a missing task
+    volume is told by its absent line) and then runs `then` in the shell's place (`exec`, so the call answers with
+    `then`'s exit status): the disk rides on a read the runner makes anyway, and no further process is started on the
+    host (E-96, ADR-2020)."""
+    return ("sh", "-c", f"{shlex.join(ARGV)} 2>/dev/null; exec {shlex.join(then)}")
 
 
-async def read(  # noqa: PLR0911 - each status has its own answer
-    shell: Shell | None, *, running: bool, timeout: float, task_expected: bool = False
-) -> Reading:
-    """The guest's disk (module docstring): `NOT_RUNNING` for a VM that does not run, `NO_CHANNEL` without a shell to
-    it, else one `stat -f` within `timeout`. `stat` exits 1 when the task volume is absent; the root still counts, and
-    where the task volume is expected (`task_expected`, a work VM) the read is `TASK_UNREADABLE`, not `OK`."""
-    if not running:
-        return Reading(NOT_RUNNING)
-    if shell is None:
-        return Reading(NO_CHANNEL)
-    try:
-        result = await shell(ARGV, stdin=None, timeout=timeout, limit=LIMIT)
-    except TimeoutError:
+def split(stdout: str, marker: str) -> tuple[str, str]:
+    """The output of `probe_argv`: the counters' lines (before the first line that starts with `marker`, the first
+    output of `then`) and the rest."""
+    lines = stdout.splitlines(keepends=True)
+    first = next((index for index, line in enumerate(lines) if line.startswith(marker)), len(lines))
+    return "".join(lines[:first]), "".join(lines[first:])
+
+
+def answer(result: Any, text: str, *, task_expected: bool) -> Reading:
+    """The read of the guest's disk from the answer of the call that carried it (`probe_argv`): `TIMEOUT` when the guest
+    did not answer in time (a `TimeoutError` as `result`, or the shell's own timeout status), `FAILED` for any other
+    failure or an answer outside the form, else the figures of `text` (`split`). Where the task volume is expected
+    (`task_expected`, a work VM: 13-work-vm.md) the root alone is `TASK_UNREADABLE`, never `OK`."""
+    if isinstance(result, TimeoutError) or getattr(result, "returncode", None) == EXIT_TIMEOUT:
         return Reading(TIMEOUT)
-    except Exception:
+    if isinstance(result, BaseException) or result.returncode not in (0, 1) or result.truncated:
         return Reading(FAILED)
-    if result.returncode == EXIT_TIMEOUT:  # the shell's own answer when the guest did not answer in time
-        return Reading(TIMEOUT)
-    if result.returncode not in (0, 1) or result.truncated:
-        return Reading(FAILED)
-    disk = parse(result.stdout.decode("utf-8", "replace"))
+    disk = parse(text)
     if disk is None:
         return Reading(FAILED)
-    # a work VM has its task volume of its own (13-work-vm.md): the root alone is no complete read
     return Reading(TASK_UNREADABLE if task_expected and disk.task is None else OK, disk)

@@ -15,10 +15,12 @@ files and writes nothing (ADR-059 addendum 7; addendum 1 stays: nothing is insta
 that does not answer has no memory values that round.
 
 CPU inside a running work VM (CPU-HEALTH, `agent_runner.metrics.cpu`): beside the memory read, one `tail` of three
-world-readable `/proc` files per round over the same control channel (`cpu_health`; ADR-059 addendum 8), concurrently
+world-readable `/proc` files per round over the same control channel (`guest_probe`; ADR-059 addendum 8), concurrently
 for all running work VMs and bounded by `vm.GUEST_TIMEOUT_S` like the memory read and a workgroup VM's guest read, so
-a busy VM costs the round at most that long and is `unavailable` for it. These two reads are the only commands the
-monitoring sampler runs in a work VM (a job's timeline is read once after the job, `agent_runner.workvm.jobmemory`).
+a busy VM costs the round at most that long and is `unavailable` for it. The same call first prints the counters of the
+guest's file systems (`stat -f`, DISK-SERIES, `agent_runner.metrics.guestdisk`), so the disk adds no call and no process
+on the host (E-96). These two calls are the only commands the monitoring sampler runs in a work VM (a job's timeline is
+read once after the job, `agent_runner.workvm.jobmemory`).
 
 With slot accounts the runner may not be able to read a slot's Lima home or its processes (homes are 0700, `lsof` sees
 only the runner's own processes); the probes then answer None and the entry still carries the configured memory and
@@ -55,7 +57,6 @@ from agent_runner.workvm import records, work_cap
 from agent_runner.workvm.jobs import Shell
 from agent_runner.workvm.manager import LOGIN_SCOPE, SlotState, StartTimes
 from agent_runner.workvm.service import existing
-from agent_runner.workvm.shell import DISK_OK, DiskBlocks, SlotCommand
 
 LIST_TIMEOUT_S = 10.0
 MIB = 1024 * 1024
@@ -93,7 +94,7 @@ class WorkvmEntry:
     memory: Judged | None = None
     """Memory inside the work VM and its light (`agent_runner.metrics.memory`); None when it was not read."""
     cpu_reading: cpu.Reading | None = None
-    """What the probe read of the CPU (`cpu_health`, CPU-HEALTH); None without an answer or while it starts."""
+    """What the probe read of the CPU (`guest_probe`, CPU-HEALTH); None without an answer or while it starts."""
     probed: bool = False
     """The VM runs, so it was asked (its CPU sample is then `ok` or `unavailable`, never absent)."""
     cpu: Cpu | None = None
@@ -102,8 +103,8 @@ class WorkvmEntry:
     """The disk inside the work VM (`agent_runner.metrics.guestdisk`, #1865): its root file system and its task volume,
     or the status that says why there is no figure."""
     disk_host_probe: str = guestdisk.HOST_NOT_RUNNING
-    """The status of the host's read of its backing disk (`disk_used_bytes`, `host_disk_status`): through the slot
-    wrapper `ok` or `failed`; in self mode the runner's own read's status."""
+    """The status of the host's read of its backing disk (`disk_used_bytes`, `host_disk_status`): the runner's own
+    read's status, `no_permission` for a VM in a slot account's home."""
     purpose: str | None = None
     """`work`, `test_run` or `ci` by the VM's scope (`work_cap.purpose`, ADR-1836 section 4); None while the hub does
     not take it (`report_vm_purpose`), so an older hub never gets the field."""
@@ -198,28 +199,16 @@ async def entries(
     running = [row for row in rows if row.state in RUNNING_STATES]
     slots = sorted({row.slot for row in running})
     probed = [row for row in rows if row.state == "running"]
-    listings, readings, disks = await asyncio.gather(
+    listings, probes = await asyncio.gather(
         asyncio.gather(*(listing(slot) for slot in slots)),
-        asyncio.gather(*(cpu_health(workvms.deps.shell_for(row)) for row in probed)),
-        asyncio.gather(
-            *(
-                guestdisk.read(
-                    workvms.deps.shell_for(row), running=True, timeout=vm.GUEST_TIMEOUT_S, task_expected=True
-                )
-                for row in probed
-            )
-        ),
+        asyncio.gather(*(guest_probe(workvms.deps.shell_for(row)) for row in probed)),
     )
     for listed in listings:
         instances.update((instance.name, instance) for instance in listed)
-    health = dict(zip((row.id for row in probed), readings, strict=True))
-    guest = dict(zip((row.id for row in probed), disks, strict=True))
+    health = {row.id: reading for row, (reading, _disk) in zip(probed, probes, strict=True)}
+    guest = {row.id: disk for row, (_reading, disk) in zip(probed, probes, strict=True)}
     known = {row.lima_name for row in running}
     host = await vm.host_values(tools, [instance for name, instance in instances.items() if name in known])
-    # the disk file of every work VM, running or stopped, read as its slot account (#1865): the runner may not look
-    # into a slot home (0700); in self mode the host values above read it
-    found_disks = await asyncio.gather(*(slot_disk(workvms.deps.shell_for(row)) for row in rows))
-    blocks = {row.id: read for row, read in zip(rows, found_disks, strict=True) if read is not None}
     found = list(ended)
     for row in rows:
         values = host.get(row.lima_name) if row.state in RUNNING_STATES else None
@@ -232,7 +221,7 @@ async def entries(
                 cpu_ratio=None if values is None else values.cpu_ratio,
                 memory_bytes=None if values is None else values.memory_bytes,
                 memory_limit_bytes=row.memory_mib * MIB,
-                disk_used_bytes=host_disk(blocks.get(row.id), values),
+                disk_used_bytes=None if values is None else values.disk_used_bytes,
                 disk_limit_bytes=row.disk_gib * GIB,
                 uptime_seconds=runtime,
                 net_rx_bytes=None if values is None else values.net_rx_bytes,
@@ -242,42 +231,17 @@ async def entries(
                 cpu_reading=health.get(row.id),
                 probed=row.id in health,
                 disk=guest.get(row.id, guestdisk.Reading(guestdisk.NOT_RUNNING)),
-                disk_host_probe=host_disk_status(blocks.get(row.id), values),
+                disk_host_probe=host_disk_status(values),
                 purpose=work_cap.purpose(row.scope) if named else None,
             )
         )
     return tuple(found)
 
 
-DISK_READ_TIMEOUT_S = 5.0
-"""The bound of one read of a work VM's disk file through its slot's wrapper (`SlotCommand.disk_blocks`)."""
-
-
-async def slot_disk(shell: Any) -> DiskBlocks | None:
-    """The host's read of a work VM's disk file as its slot account (`SlotCommand.disk_blocks`, #1865) - the shell's
-    own slot command, so the read goes exactly where the VM's shell goes; None in self mode (no slot accounts: the
-    runner reads the file itself, `metrics.vm.host_values`) or for a shell of another kind."""
-    command = getattr(shell, "command", None)
-    if not isinstance(command, SlotCommand) or not command.accounts:
-        return None
-    # the pool of the `limactl` calls, never the loop's default one (`vm.lima.blocking`)
-    return await blocking(command.disk_blocks, shell.slot, shell.lima_name, DISK_READ_TIMEOUT_S)
-
-
-def host_disk(read: DiskBlocks | None, values: vm.HostVm | None) -> int | None:
-    """The host's figure of a work VM's disk: the slot wrapper's read where there is one, else the runner's own (self
-    mode: `metrics.vm.host_values`, only of a running VM)."""
-    if read is not None:
-        return read.allocated_bytes
-    return None if values is None else values.disk_used_bytes
-
-
-def host_disk_status(read: DiskBlocks | None, values: vm.HostVm | None) -> str:
-    """The status of that figure (`guestdisk.HOST_*`): `ok`; `failed` for a read the wrapper refused, an instance or
-    disk that is not there, a slot without its home or a wrapper of an older installation; in self mode the runner's
-    own read's status, `not_running` for a VM without host values."""
-    if read is not None:
-        return guestdisk.HOST_OK if read.status == DISK_OK else guestdisk.HOST_FAILED
+def host_disk_status(values: vm.HostVm | None) -> str:
+    """The status of the host's figure of a work VM's disk (`guestdisk.HOST_*`): the runner's own read's status
+    (`metrics.vm._allocated`: `no_permission` for a VM in a slot account's home, which the runner never reads into),
+    `not_running` for a VM without host values."""
     return guestdisk.HOST_NOT_RUNNING if values is None else values.disk_host_probe
 
 
@@ -316,15 +280,27 @@ async def _ended(workvms: Any, at: datetime) -> tuple[WorkvmEntry, ...]:
     )
 
 
-async def cpu_health(shell: Shell) -> cpu.Reading | None:
-    """The CPU health inside a running work VM (`agent_runner.metrics.cpu`): one `tail` over the VM's control channel
-    within the guest probe's limit `vm.GUEST_TIMEOUT_S` (like `read_memory`); no answer in time, a refusal or an answer
-    outside the format is None (`unavailable`)."""
+PROBE_ARGV = guestdisk.probe_argv(cpu.WORKVM_ARGV)
+"""The one guest call of the CPU read: the file systems' counters (DISK-SERIES, #1865), then the `tail` of the CPU
+files (`cpu.WORKVM_ARGV`) in the shell's place."""
+CPU_MARKER = "==> "
+"""The start of `tail`'s first file header: where the CPU files follow the counters (`guestdisk.split`)."""
+
+
+async def guest_probe(shell: Shell) -> tuple[cpu.Reading | None, guestdisk.Reading]:
+    """The CPU health (`agent_runner.metrics.cpu`) and the disk (`agent_runner.metrics.guestdisk`) inside a running work
+    VM from one call over its control channel (`PROBE_ARGV`) within the guest probe's limit `vm.GUEST_TIMEOUT_S` (like
+    `read_memory`): the disk adds no call and no process (E-96). No answer in time, a refusal or an answer outside the
+    format is a CPU reading of None (`unavailable`) and a disk read with the status that says why."""
     try:
-        result = await shell(cpu.WORKVM_ARGV, stdin=None, timeout=vm.GUEST_TIMEOUT_S, limit=cpu.PROBE_LIMIT)
-    except (OSError, RunnerError):
-        return None
+        result: Any = await shell(
+            PROBE_ARGV, stdin=None, timeout=vm.GUEST_TIMEOUT_S, limit=cpu.PROBE_LIMIT + guestdisk.LIMIT
+        )
+    except (OSError, RunnerError) as error:
+        return None, guestdisk.answer(error, "", task_expected=True)
+    disk_text, cpu_text = guestdisk.split(result.stdout.decode("ascii", errors="replace"), CPU_MARKER)
+    disk = guestdisk.answer(result, disk_text, task_expected=True)
     # `tail` exits 1 when a kernel without PSI has no /proc/pressure/cpu; the other files still count
     if result.returncode not in (0, 1) or result.truncated:
-        return None
-    return cpu.parse_proc(cpu.sections(result.stdout.decode("ascii", errors="replace")))
+        return None, disk
+    return cpu.parse_proc(cpu.sections(cpu_text)), disk

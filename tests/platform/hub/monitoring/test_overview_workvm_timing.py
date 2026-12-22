@@ -7,7 +7,8 @@ VMs of the resting sessions and `KEPT_VMS` running work VMs of as many ended ses
 work VM, `read._VISIBLE_SESSION`), each sampled every `STEP` seconds over the 15-minute grace (`WINDOW` samples); and
 `OLD_VMS` work VMs of the ended sessions that ended an hour ago with `WINDOW` samples each - outside the grace, so no
 list reads them, but their raw samples lie in the table. Every sample carries the disk reads of a runner since #1865
-(DISK-SERIES: both statuses and the guest's root and task volume), so the answer holds them for every work VM.
+(DISK-SERIES: both statuses and the guest's root and task volume); the overview leaves them out (`read.FLEET_COLUMNS`),
+so wider rows are all they cost it.
 
 Measured at the hub as ADR-1191 section 2 says (`HubTime`: from the request handed to the application to the last byte
 handed to the transport): the first request after the estate was written and analysed (`cold`) and `TRIES` requests

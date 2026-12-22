@@ -78,10 +78,10 @@ def work_volume(tools: Tools) -> Volume | None:
 
 
 def volume_path(path: str, exists: Callable[[str], bool] = os.path.isdir) -> str:
-    """The path whose volume the device's disk is read of (`df -k`): the Lima home, else its nearest existing parent
-    (#1865): a device without VMs, or before its first one, has no `~/.lima` yet, and `df` of a missing path failed
-    every time (an org laptop of 2026-12-19 had CPU and memory in all 1,439 samples and its disk in none). The parent
-    lies on the volume the Lima home is created on; the root `/` at the latest."""
+    """The path whose volume the device's disk is read of (`statvfs`, `volume`): the Lima home, else its nearest
+    existing parent (#1865): a device without VMs, or before its first one, has no `~/.lima` yet, and the former `df`
+    of a missing path failed every time (an org laptop of 2026-12-19 had CPU and memory in all 1,439 samples and its
+    disk in none). The parent lies on the volume the Lima home is created on; the root `/` at the latest."""
     found = Path(path)
     while not exists(str(found)) and found != found.parent:
         found = found.parent
