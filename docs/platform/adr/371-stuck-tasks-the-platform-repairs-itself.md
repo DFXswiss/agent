@@ -349,7 +349,27 @@ smallest ID, so mostly on the device it had just failed on.
   a child session whose start failed gets no attempt on another device (section 1 covers main sessions only), and a
   session that already worked and whose resume failed is neither avoided nor counted (its attempt is placed like a new
   session).
+- The addendum of 2026-12-22 below closes this last point for a resume the watchdog ended.
 - No contract change: the log line and the textfile are internal.
+
+## Addendum (2026-12-22): a resume that does not come back after an ended turn
+
+### Finding
+- Task 01a29cae, session 01a29cae-045d on an online device: `idle` (its turn ended to wait for its subagent on another device), `suspended`, `resuming`, and 20 minutes later the watchdog's `failed/stalled`.
+- The attempt found nothing to take - no undelivered prompt, and the turn had ended, so it was no cut - and the task stood `failed` until a person wrote; the subagent's end woke nobody.
+- The runner leaves a resume that answered `retry` after its `resuming` transition in `resuming` (`agent_runner.prompts.resume`), and no caller retries it by itself.
+- The prompt delivery retries it only for a prompt of the queue, a terminal wake only when a person opens the terminal, and the continuations of a credit or model pause only for a recorded pause.
+- The runner's notice callers (pull request watch, keeper, moved target, auto-fix) resume only a `suspended` session and skip a `resuming` one.
+
+### Decision
+- When the watchdog ends a main session in `resuming` whose newest turn ended with an `idle` that is no cut while a subagent or an operation below it was at work (`recovery.open_below`), the attempt takes its last instruction again, as for a cut turn, unless a prompt reached the hub after the rest began (`recovery._repeats_open`).
+- Such a session with nothing open only rests, like a session whose agent exited after its turn: the task is `idle`, not `failed` (`recovery.resume_stalled`, `taskstate.RESTING_FAILURES`).
+- A session `suspended` after its turn for a reason other than the idle timer, `device_restart` or `vm_lost` (a credit, budget, model-quota or model-switch pause) does not rest: its device resumes it for a continuation it keeps on the device only, so the task stays `failed`, as ADR-076 says for a session suspended with `credit_exhausted`.
+- The attempt after a resume the watchdog ended avoids that device while another one is eligible, also when the session had worked; it is no start failure and is not counted (`health.STALLED_RESUME`).
+
+### Consequences
+- A stalled resume of a resting session never leaves its task `failed` by itself, except after a credit, budget, model-quota or model-switch pause after its turn; the attempts stay bounded by `MAX_ATTEMPTS`.
+- Still open: a resume failure the runner reports itself after an ended turn (`vm_start_failed`, `agent_start_failed`, `guest_unreachable`) is neither avoided nor rests, and the runner's resume has no deadline of its own.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

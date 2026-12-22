@@ -284,6 +284,8 @@ So, superseding only the automatic starts of sections 8 and 9:
   `develop`.
   Only a dispatch of the gate on `main` runs main's file; since release #1805 (main 814752e) it holds this amendment,
   so no gate file on `main`, `staging` or `develop` starts a suite.
+- Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): `platform-web` of the release suites also holds the checks that no push runs any more, the web and E2E static checks, the web consistency and UI tests and the release build checks of the web client, in its jobs `web`, `vitest` and the new `e2e static`.
+  The gate requires `web` and `e2e static` by name (`REQUIRED_JOBS`), so a run of `platform-web` without one of them never passes; every job of the run must succeed, as before.
 
 ## Consequences
 

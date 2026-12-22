@@ -24,9 +24,10 @@ agents, none is replaced). The flow at the hub:
    verified log before it passes the handover into the VM. The tool in the VM claims as a remote agent does.
 5. **End** (`end_session`, called by every session transition into `stopped`, `failed` or `suspended` - a suspended
    VM holds no keys -, in its transaction): every confirmed or active orchestrator of the session is revoked
-   (`session_ended`), an open pairing of it is deleted. `revoke_unfit` does the same when the session stops fitting
-   while it runs: another user joins the private organization (`orgs.append`) or the device is decertified
-   (`platform.log`).
+   (`session_ended`), an open pairing of it is deleted - except the hosted orchestrator's main session that ended by
+   itself, which parks its active orchestrator for the next main session of its task (step 7). `revoke_unfit`
+   does the same when the session stops fitting while it runs: another user joins the private organization
+   (`orgs.append`) or the device is decertified (`platform.log`).
 6. **The claim in the VM** (`report_claim`, the outbox item `orchestrator_claim`, ADR-320 section 4): the session's
    device reports what it measured of the active orchestrator's claim in the session's VM. `claimed` and `missing`
    (the device keeps its state) are stored on the agent (`vm_claim`); while it is `missing` the hub orders the restore
@@ -37,6 +38,17 @@ agents, none is replaced). The flow at the hub:
    session runs: the hub bounds a restore that keeps failing (`report_claim`, `expire_restores`); a pause counts
    nothing, its resume starts the bound anew (`resumed`). The device view names the stored claim
    (`device_view`, `pairing.claim`).
+7. **Takeover by the next main session** (the owner's decision of 2026-12-22, ADR-940 section 7 amendment): when the
+   main session of a hosted orchestrator's task ends by itself (`stopped` or `failed`, not a person's stop, not a
+   closed task: `hosted.parks`), its active orchestrator is not revoked but parked (`end_session(park=True)`,
+   `_park`): it stays `active` with its claim `missing`, and the device keeps the state it sealed under the owner's
+   credential key. The next main session of the same task and owner that runs on that device takes it over
+   (`take_over`, at its first `working`/`idle`): the agent is rebound to it, and the restore of step 6 puts the state
+   into its VM - without a new browser approval, as a VM switch does. Never another task or owner, never a revoked
+   or replaced pairing, never one the owner paired anew (`drop_parked` at the registration of new keys), never on
+   another device (`dropped`, revoked), never after its task was closed (`drop_parked_of_tasks`); a parked one nobody
+   takes over within `TAKEOVER_BOUND_SECONDS` is revoked
+   (`expire_restores`). Each step is audited `agent.takeover` (`parked`, `taken`, `dropped`).
 
 `allowed` (ADR-082 section 9.6): a main session (`not_main`) of a task in the owner's private organization - private,
 created by the owner and with no other active user member (`not_private`), of a task that is no analysis
@@ -60,6 +72,7 @@ import psycopg
 import psycopg.errors
 
 from agent_hub.agents import combinations, store
+from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto import agent as agent_format
@@ -234,7 +247,9 @@ def _view(connection: Connection, found: SessionFacts, now: datetime) -> dict[st
     }
 
 
-def _audit(connection: Connection, action: str, now: datetime, *, actor: tuple[str, UUID], **target: Any) -> None:
+def _audit(
+    connection: Connection, action: str, now: datetime, *, actor: tuple[str, UUID | None], **target: Any
+) -> None:
     kind, actor_id = actor
     append_audit(
         connection,
@@ -334,6 +349,8 @@ def register(connection: Connection, device: UUID, body: Registration, now: date
     # gesture of the person)
     if not _requested(found, _newest(connection, body.session_id)):
         raise _refuse("not_requested")
+    # the owner pairs this session anew: a parked orchestrator of the task is never taken over (step 7)
+    drop_parked(connection, found.task, found.owner, body.session_id, now)
     expires_at = now + timedelta(seconds=store.PAIRING_SECONDS)
     if stored is not None:
         # the same keys again after their pairing expired unconfirmed: the pairing opens anew
@@ -535,6 +552,10 @@ def report_claim(connection: Connection, device: UUID, report: ClaimReport, now:
     missing `RESTORE_BOUND_SECONDS` after it is `lost` as well, but only while the session runs (`RUNNING`): a paused
     session takes no restore, so its bound does not run out."""
     found = _on_device(connection, device, report.session_id)
+    if found.state in ("stopped", "failed"):
+        # a late report of an ended session (its outbox still held it): its orchestrator was revoked or parked at the
+        # end, and a `claimed` must never take a parked one out of the takeover and its bound (step 7)
+        return None
     row = connection.execute(
         "SELECT user_id, vm_claim_at, vm_claim, vm_claim_missing_since FROM hub.agent WHERE id = %s"
         " AND session_id = %s AND state = 'active' FOR UPDATE",
@@ -568,9 +589,15 @@ def expire_restores(connection: Connection, now: datetime) -> list[tuple[UUID, U
     now. A paused session keeps its agent: no restore was ordered meanwhile."""
     rows = connection.execute(
         "SELECT a.id, a.user_id FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
-        " WHERE a.state = 'active' AND a.vm_claim = %s AND a.vm_claim_missing_since <= %s"
-        " AND s.state = ANY(%s::text[]) ORDER BY a.id FOR UPDATE OF a",
-        (MISSING, now - timedelta(seconds=RESTORE_BOUND_SECONDS), sorted(RUNNING)),
+        " WHERE a.state = 'active' AND a.vm_claim = %s AND ((a.vm_claim_missing_since <= %s"
+        " AND s.state = ANY(%s::text[])) OR (a.vm_claim_missing_since <= %s AND s.state IN ('stopped', 'failed')))"
+        " ORDER BY a.id FOR UPDATE OF a",
+        (
+            MISSING,
+            now - timedelta(seconds=RESTORE_BOUND_SECONDS),
+            sorted(RUNNING),
+            now - timedelta(seconds=TAKEOVER_BOUND_SECONDS),  # a parked orchestrator nobody took over (step 7)
+        ),
     ).fetchall()
     revoked = []
     for agent_id, user in rows:
@@ -591,9 +618,13 @@ def resumed(connection: Connection, session_id: UUID, now: datetime) -> None:
     )
 
 
-def end_session(connection: Connection, session_id: UUID, now: datetime) -> list[tuple[UUID, UUID]]:
+def end_session(
+    connection: Connection, session_id: UUID, now: datetime, *, park: bool = False
+) -> list[tuple[UUID, UUID]]:
     """At the end of a session (in the transition's transaction): revoke its confirmed or active orchestrator
-    (`session_ended`) and delete an open pairing of it; the `(user, agent)` pairs revoked now."""
+    (`session_ended`) and delete an open pairing of it; the `(user, agent)` pairs revoked now. With `park` (the hosted
+    orchestrator's main session ended by itself, `hosted.parks`) an active orchestrator is parked instead (step 7 of
+    the module docstring, `_park`); a confirmed one that never claimed is revoked as before."""
     rows = connection.execute(
         "SELECT id, state, user_id FROM hub.agent WHERE session_id = %s AND state <> 'revoked' ORDER BY id FOR UPDATE",
         (session_id,),
@@ -602,10 +633,149 @@ def end_session(connection: Connection, session_id: UUID, now: datetime) -> list
     for agent_id, state, user in rows:
         if state == "open":
             connection.execute("DELETE FROM hub.agent WHERE id = %s", (agent_id,))
+        elif park and state == "active":
+            _park(connection, agent_id, session_id, now)
         else:
             store.revoke(connection, user, agent_id, now, reason="session_ended")
             revoked.append((user, agent_id))
     return revoked
+
+
+TAKEOVER_BOUND_SECONDS = 86400
+"""How long a parked orchestrator waits for the next main session of its task (step 7 of the module docstring; the
+runner keeps the sealed state of the ended session as long, `agent_runner.orchestrator.moves.TAKEOVER_SECONDS`): after
+it, it is revoked (`session_ended`, `expire_restores`) and the page "Orchestrator" connects the next session anew."""
+TAKEOVER = "agent.takeover"
+"""The audit action of the takeover (detail `agent`, `step` `parked`, `taken` or `dropped`, and the other session)."""
+_PARKED = (
+    "SELECT a.id, a.user_id, a.device_id, a.session_id FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
+    " WHERE s.task_id = %(task)s AND s.depth = 0 AND s.id <> %(session)s AND s.state IN ('stopped', 'failed')"
+    " AND s.owner_id = %(owner)s AND a.user_id = %(owner)s AND a.state = 'active' AND a.vm_claim = 'missing'"
+    " AND a.vm_claim_missing_since > %(after)s"
+    f" AND EXISTS (SELECT 1 FROM {ROWS} h WHERE h.task_id = s.task_id AND h.user_id = %(owner)s)"
+    " ORDER BY s.created_at DESC, s.id DESC FOR UPDATE OF a"
+)
+"""The parked orchestrators of the hosted orchestrator task `task` of `owner` (step 7): active, of an ended main session
+of that same task and owner, other than `session`, newest session first."""
+
+
+def _takeover_audit(
+    connection: Connection, agent_id: UUID, step: str, session_id: UUID, *, other: UUID | None, now: datetime
+) -> None:
+    found = facts(connection, session_id)
+    detail: dict[str, Any] = {"agent": str(agent_id), "step": step}
+    if other is not None:
+        detail["from_session" if step == "taken" else "session"] = str(other)
+    _audit(
+        connection,
+        TAKEOVER,
+        now,
+        actor=("hub", None),
+        target_kind="agent",
+        target_id=str(agent_id),
+        org_id=found.org,
+        wg_id=found.wg,
+        task_id=found.task,
+        session_id=session_id,
+        device_id=found.device,
+        detail=detail,
+    )
+
+
+def _park(connection: Connection, agent_id: UUID, session_id: UUID, now: datetime) -> None:
+    """Keep the active orchestrator of the ended session for the next main session of its task (step 7): it stays
+    `active`, its claim is `missing` from now (the VM is gone; the device keeps the sealed state), so no session serves
+    it until a takeover; audited `agent.takeover` `parked`."""
+    connection.execute(
+        "UPDATE hub.agent SET vm_claim = %s, vm_claim_at = COALESCE(vm_claim_at, claimed_at, %s),"
+        " vm_claim_missing_since = %s WHERE id = %s",
+        (MISSING, now, now, agent_id),
+    )
+    _takeover_audit(connection, agent_id, "parked", session_id, other=None, now=now)
+
+
+def take_over(connection: Connection, session_id: UUID, now: datetime) -> tuple[bool, list[tuple[UUID, UUID]]]:
+    """The new main session `session_id` of a hosted orchestrator's task enters `working` or `idle` (in the
+    transition's transaction): it takes over the parked orchestrator of the same task and owner (step 7, the owner's
+    decision of 2026-12-22) when it has no pairing of its own and runs on the device that keeps the parked state - the
+    agent is rebound to it with its claim `missing`, so `pending` orders the device's restore into the new VM, and the
+    session inherits the ended session's request (`orchestrator_at`, so no new keys are asked). On another device the
+    state is not there: the parked orchestrator is revoked (`session_ended`, `dropped`) and the page "Orchestrator"
+    connects the session anew. `(taken, (user, agent) pairs revoked now)`; the caller hints the device of a rebind."""
+    found = facts(connection, session_id)
+    if found.depth != 0 or found.device is None:
+        return False, []
+    if connection.execute("SELECT 1 FROM hub.agent WHERE session_id = %s LIMIT 1", (session_id,)).fetchone():
+        return False, []  # a pairing of its own (or a takeover done already)
+    parked = connection.execute(_PARKED, _parked_of(found.task, session_id, found.owner, now)).fetchall()
+    revoked: list[tuple[UUID, UUID]] = []
+    taken = False
+    for agent_id, user, device, ended in parked:
+        if not taken and device == found.device:
+            connection.execute(
+                "UPDATE hub.agent SET session_id = %s, vm_claim_missing_since = %s WHERE id = %s",
+                (session_id, now, agent_id),
+            )
+            connection.execute(
+                "UPDATE hub.session SET orchestrator_at = (SELECT orchestrator_at FROM hub.session WHERE id = %s)"
+                " WHERE id = %s",
+                (ended, session_id),
+            )
+            _takeover_audit(connection, agent_id, "taken", session_id, other=ended, now=now)
+            taken = True
+            continue
+        # on another device (its state is not there), or an older one beside the taken one: never served again
+        store.revoke(connection, user, agent_id, now, reason="session_ended")
+        _takeover_audit(connection, agent_id, "dropped", session_id, other=ended, now=now)
+        revoked.append((user, agent_id))
+    return taken, revoked
+
+
+def _parked_of(task: UUID, session_id: UUID, owner: UUID, now: datetime) -> dict[str, Any]:
+    """The parameters of `_PARKED`: a parked orchestrator counts only within `TAKEOVER_BOUND_SECONDS` of its park, so a
+    takeover never comes after the bound, whenever the job `agents.restore_bound` revokes it."""
+    after = now - timedelta(seconds=TAKEOVER_BOUND_SECONDS)
+    return {"task": task, "session": session_id, "owner": owner, "after": after}
+
+
+def parked_device(connection: Connection, task: UUID, owner: UUID, now: datetime) -> UUID | None:
+    """The device that keeps the state of the task's newest parked orchestrator (step 7), None without one: the monitor
+    sweep prefers it for the next main session (`agent_hub.monitorops.orchestrator.place`), so the takeover finds the
+    state there. Read without a lock (`_PARKED` without `FOR UPDATE`)."""
+    sql = _PARKED.replace(" FOR UPDATE OF a", " LIMIT 1")
+    row = connection.execute(sql, _parked_of(task, task, owner, now)).fetchone()
+    return None if row is None or row[2] is None else cast(UUID, row[2])
+
+
+def drop_parked(connection: Connection, task: UUID, owner: UUID, session_id: UUID, now: datetime) -> list[UUID]:
+    """A new pairing is registered for the main session `session_id` of the task (the owner pairs anew): the parked
+    orchestrators of the task are never taken over (`replaced`, `dropped`); the agents revoked now."""
+    parked = connection.execute(_PARKED, _parked_of(task, session_id, owner, now)).fetchall()
+    for agent_id, user, _device, ended in parked:
+        store.revoke(connection, user, agent_id, now, reason="replaced")
+        _takeover_audit(connection, agent_id, "dropped", session_id, other=ended, now=now)
+    return [row[0] for row in parked]
+
+
+_PARKED_OF_TASKS = (
+    "SELECT a.id, a.user_id, a.session_id FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
+    " WHERE s.task_id = ANY(%s::uuid[]) AND s.depth = 0 AND s.state IN ('stopped', 'failed') AND a.state = 'active'"
+    f" AND a.vm_claim = 'missing' AND EXISTS (SELECT 1 FROM {ROWS} h WHERE h.task_id = s.task_id)"
+    " ORDER BY a.id FOR UPDATE OF a"
+)
+
+
+def drop_parked_of_tasks(connection: Connection, task_ids: list[UUID], now: datetime) -> list[tuple[UUID, UUID]]:
+    """The tasks are closed (`agent_hub.sessions.taskstate.close_tasks`, in its transaction): the parked orchestrators
+    of their ended main sessions are revoked (`session_ended`, audited `agent.takeover` `dropped`), so a reopen of a
+    closed hosted orchestrator (ADR-763) never takes one over (step 7); the `(user, agent)` pairs revoked now."""
+    if not task_ids:
+        return []
+    rows = connection.execute(_PARKED_OF_TASKS, (task_ids,)).fetchall()
+    for agent_id, user, ended in rows:
+        store.revoke(connection, user, agent_id, now, reason="session_ended")
+        _takeover_audit(connection, agent_id, "dropped", ended, other=None, now=now)
+    return [(user, agent_id) for agent_id, user, _ended in rows]
 
 
 UNFIT = frozenset({"not_private", "not_platform"})

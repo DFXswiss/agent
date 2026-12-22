@@ -109,6 +109,7 @@ This replaces the first version of this ADR in the same pull request, which keye
 - The writer reads the acting installation's repositories in the executor's job, outside every request and transaction, at most every 300 seconds (30 after a failed read), and the organization's list once per pass (section 1).
 - PRD's record of its read-only reader App says `writer=no`, so PRD's executor writes only through the shared provider, as before.
 - The auto-merge hand-over (`app._merging_started`) follows the same decision: it hands auto-merge orders to the executor exactly when `source_of` names a token source (and the switches and the workgroups' kept constraints hold, ADR-1316 D-7); otherwise they stay with the device.
+  Status note of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device merges any more, so otherwise the links wait `executor_unavailable` instead.
   Per #1751 it hands over only the organizations that same source can give a writer's token for now (`merging.jobs.writable_of`): the shared provider's own `organizations`, or the organization of the installation with `writer=yes`.
 - While the containment of ADR-1759 section 0 holds, a DEV or STG hub leaves the reader's settings unread, so the installation on the double is not loaded there yet; lifting or narrowing the containment is a reviewed change of its own once the isolation is verified (ADR-1759 section 0), and then the provisioning record of section 3 decides.
 - Every feature and job runs the same code there; without an installation it reads and writes nothing for any organization and keeps running.
@@ -140,6 +141,38 @@ They cover the device's hub mismatch, no request to any other host, and the scop
 2. Provision each hub's installation for its own organization: set `AGENT_HUB_GITHUB_APP_*`, `AGENT_HUB_CORE_REPOS_ORG`, `AGENT_HUB_GITHUB_API_URL` and `AGENT_HUB_GITHUB_APP_PROVISIONED` together (runbook [hub-operation.md](../runbooks/hub-operation.md) section 2.1).
 3. On DEV and STG use a test GitHub account's App or the double, and the DEV or STG organization's own ID (runbook section 2.3).
 4. After each deploy, check the start log: no line `github.credential_not_loaded` where an installation is expected, and that line where none is.
+
+### 9. Proposed amendment (#1890, for the owner's review): a head read installation of the same App
+
+Status: proposed, not an owner decision; behind the switch `head_read_installation` (`src/agent_hub/features.json`).
+It changes the one-installation reading of section 1.1 and of [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 1 for one read only, so it takes effect only once the owner accepts it and a reviewed change switches it on.
+Part of that decision: an admin can name any installation of the App on any account, and the hub verifies the App and the account's ID at GitHub but cannot verify that the organization controls that account.
+
+- **Why**: a central image build may take its recipe from a repository of a second GitHub account on which the same existing App is installed.
+  The organization lists the repository, but the hub reads with exactly the installation it chose, so the head read of such a rule is refused (`not_found`), while the executor of the build already finds the repository's installation itself (`agent_runner.central.buildrun.AppReads`, its own key from its socket).
+- **The organization's explicit authorization**: an active admin of the organization names, on its company record that holds the App, one more installation of that App and the ID of the GitHub account it is on.
+  It is the route `PUT /v1/github-identities/{id}/head-read-installation`, the columns `head_read_installation_id` and `head_read_account_id` of `hub.github_app` (migration `20261221090532_github_app_head_read_installation`) and the audit `github.head_read_installation`.
+  It is refused for the record's own chosen installation or account, needs the same rights as the choice of section 1 of ADR-1759 and leaves that choice, the operator's setting `AGENT_HUB_DFX_APP_INSTALLATION_ID` and every other operation as they are; two records with different authorizations are ambiguous and authorize nothing.
+- **Verification in the background**: the job `dfx_app.verify` checks it after the provider's own verification passed (`DfxAppProvider.verify_head_read`).
+  GitHub must name the installation as one of this App on exactly the authorized account (by its ID, of type Organization), not suspended, granting the one operation `heads.read` (metadata and contents at read, `dfx_app.json`).
+  The job then reads the repositories the account's owners selected for it, with a token of metadata at read.
+  No other key, App, credential or user token is used: the provider's own key signs for both installations of the same App.
+- **One read, at use**: the job `centralbuilds.loop` reads a rule's branch head through it (`dfx_app.reader_app.HeadReaderApp`, nothing but `GET /repos/{owner}/{name}/branches/{branch}`) only when the repository is outside the scope of section 1 and all of these hold in that pass:
+  - the rule's task belongs to the organization of the provider (no other organization, `cross_tenant`);
+  - the organization's current overview setting names the repository and its current authorization names exactly the verified installation and account (`centralbuilds.jobs.head_allowed`, two keyed statements read in the pass);
+    so a repository taken off the setting and a withdrawn authorization read nothing from the next pass on, also while the projected list `hub.core_repo` lags the setting (its sync job, #1889);
+  - the projected list lists it (`Scope.lists`), so a name not yet projected is not read either;
+  - GitHub reports the repository for that installation, on its account.
+  A token is minted per read for exactly that repository and `heads.read`, with the echo checks of section 1.4.
+- **Revocation and failure**: a withdrawn authorization, a removed record, another App on the record, any mismatch at GitHub, a refusal of the provider's own binding and a verification older than 600 seconds end it and drop its tokens; a client made before is refused as well.
+  A refusal of the provider's own binding while the head read installation is checked at GitHub drops the result of that check.
+  Every such refusal leaves the provider's own installation and its users untouched.
+- **Not changed**: the pull reader, the coordinator, the glance and the merge writer read and write only through the installation of section 1; the reader App of ADR-1137 has no head read installation; no write, merge or coordination permission is added, no grant is changed, and DEV and STG stay contained by ADR-1759 section 0.
+- **Tests**:
+  - `tests/platform/hub/dfx_app/test_head_read.py`: two accounts of the same App on synthetic doubles - the confirmed read, the primary unchanged, every refusal, revocation, staleness, the switch, the choice of the client at use;
+  - `tests/platform/hub/github/test_head_read_installation.py`: the route, the binding, the wait table's check and the at-use decision on the real database;
+  - `tests/platform/hub/github/test_head_read_installation_timing.py` and `test_head_read_installation_lock_timing.py`: ADR-1191 at volume and under a held audit lock ([V59](../hub-call-inventory.md#v59)).
+- **ADR-1191**: the route's own row and its write log rows take the route-specific way of `agent_hub.audit.readwait` (#1889, extended by exactly this route, migration `20261221113000_audit_wait_head_read`), so no request of it waits for a holder of the global audit lock; [V59](../hub-call-inventory.md#v59) keeps its figures until a run of CI measures the route within the bound.
 
 ## Consequences
 
