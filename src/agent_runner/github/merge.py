@@ -45,8 +45,9 @@
   the pull request's migrations are checked against the current tip of the base in the pre-check (`migration_refusal`,
   ADR-855): a number the base took meanwhile, a number twice, a gap or a changed base migration is `merge_outdated`
   with the number to take, worded as the branch keeper's note (`keeper_migrations.merge_refusal`; a repair the review
-  decides does not block) - also while no CI runs. `serialised` (one merge per repository and base of this store) is
-  the lock of the device's auto-merge path (`automerge`).
+  decides does not block) - also while no CI runs. `serialised` (one merge per repository and base of this store) was
+  the lock of the device's auto-merge path (`automerge`), which WP-29a (RG-04) removed; only the parity copy of that
+  path (`tests/platform/hub/automerge/rules/device_original.py`) still takes it.
   A release is refused by the hub, not here (`merge_release_base`, `agent_hub.operations.releases`, the pattern of
   ADR-983): the pre-check reads the pull request's branches (`merge_release.branches_of`, kept in its data as
   `BRANCHES`), and the registration names the facts against the release branches the hub sends
@@ -859,8 +860,10 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
 @contextlib.contextmanager
 def _own_permissions() -> Iterator[None]:
     """Clients opened in the block read nothing of what the gates read (`app.READING` empty): the merge call runs while
-    the gates' reading scope is open (under the lock of `serialised`), and its widened token holds only the type's
-    permissions and `workflows` (ADR-681 section 2)."""
+    the gates' reading scope is open, and its widened token holds only the type's permissions and `workflows` (ADR-681
+    section 2). The merge call ran under the lock of `serialised` on the device's auto-merge path, which WP-29a (RG-04)
+    removed; since then only the parity copy of that path (`tests/platform/hub/automerge/rules/device_original.py`)
+    uses it."""
     token = app.READING.set(frozenset())
     try:
         yield

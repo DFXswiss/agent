@@ -629,6 +629,7 @@ def test_a_ci_vm_is_listed_and_counted_as_ci_never_as_work(watch: Watch) -> None
         before["summary"]["vms"],
     )
     assert found["summary"]["active_test_vms"]["ci"] == before["summary"]["active_test_vms"]["ci"] + 2
+    assert found["summary"]["active_test_vms"] == {"ci": 2, "test_run": 0}
     groups = found["summary"]["groups"]
     assert (groups["ci"], groups["work"]) == (2, before["summary"]["groups"]["work"] - 2)
     assert sum(groups.values()) == found["summary"]["vms"]
@@ -661,23 +662,30 @@ def test_the_summary_of_the_lists_is_the_count_of_the_database(watch: Watch) -> 
 
 
 class HeldOverview:
-    """`fleet.overview` held open until `release`: counts its calls, signals each start and raises `fail` once."""
+    """The route's read of the answer (`routes._fleet_overview`) held open until `release`: counts its calls, signals
+    each start and raises `fail` once (`install` puts it in place)."""
 
     def __init__(self) -> None:
         self.calls = 0
         self.started = threading.Event()
         self.released = threading.Event()
         self.fail: Exception | None = None
-        self.real = fleet.overview
+        self.real = routes._fleet_overview
 
-    def __call__(self, connection: Any, now: Any, online: int) -> dict[str, Any]:
+    def hold(self) -> None:
         self.calls += 1
         self.started.set()
         assert self.released.wait(30), "the held overview was never released"
         if self.fail is not None:
             failure, self.fail = self.fail, None
             raise failure
-        return self.real(connection, now, online)
+
+    async def __call__(self, context: Any, now: Any, online: int) -> bytes:
+        await asyncio.to_thread(self.hold)
+        return await self.real(context, now, online)
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(routes, "_fleet_overview", self)
 
 
 def in_thread(call: Any) -> tuple[threading.Thread, list[Any]]:
@@ -694,7 +702,7 @@ def test_reads_at_the_same_time_share_one_computation(watch: Watch, monkeypatch:
     first, second = admin(watch), admin(watch, "inviter")
     scene(watch)
     held = HeldOverview()
-    monkeypatch.setattr(fleet, "overview", held)
+    held.install(monkeypatch)
     one, answers = in_thread(lambda: first.browser.get("/v1/platform/fleet"))
     assert held.started.wait(30)
     two, joined = in_thread(lambda: second.browser.get("/v1/platform/fleet"))
@@ -717,7 +725,7 @@ def test_a_failed_computation_reaches_every_reader_and_the_next_read_computes_ag
     first, second = admin(watch), admin(watch, "inviter")
     held = HeldOverview()
     held.fail = HubError("unavailable")
-    monkeypatch.setattr(fleet, "overview", held)
+    held.install(monkeypatch)
     one, answers = in_thread(lambda: first.browser.get("/v1/platform/fleet"))
     assert held.started.wait(30)
     two, joined = in_thread(lambda: second.browser.get("/v1/platform/fleet"))
@@ -778,7 +786,7 @@ def test_a_read_after_an_ended_computation_computes_again(watch: Watch, monkeypa
     monkeypatch.setattr(routes, "_FLEET_RUNNING", registered)
     held = HeldOverview()
     held.released.set()
-    monkeypatch.setattr(fleet, "overview", held)
+    held.install(monkeypatch)
     assert read(reader)["devices"]
     assert held.calls == 1
     assert dict(registered) == {}
@@ -1083,6 +1091,17 @@ def test_the_central_executor_is_no_device_of_the_list(
         assert found["hardware_total"] == before["hardware_total"]
     with watch.hub.pool.connection() as connection:
         assert fleet._summary(connection, watch.now(), watch.hub.config.device_online_seconds) == summary
+        # the route's VM reads pick their devices themselves (`fleet.of_devices` with None): they leave the hosts out
+        # as the device read does, also when the list is cut, so they read the VMs of exactly the listed devices
+        hidden = fleet.central_hosts(connection)
+        assert set(hidden) == {executor.id, named.id}
+        listed = [item["device_id"] for item in found["devices"]]
+        now = watch.now()
+        for by_ids, by_query in (
+            (fleet.agent_vms(connection, listed), fleet.agent_vms(connection, None, hidden)),
+            (fleet.work_vms(connection, listed, now), fleet.work_vms(connection, None, now, hidden)),
+        ):
+            assert [vm["vm_id"] for vm in by_query[0]] == [vm["vm_id"] for vm in by_ids[0]]
 
 
 def test_a_device_named_after_its_hardware(watch: Watch) -> None:
