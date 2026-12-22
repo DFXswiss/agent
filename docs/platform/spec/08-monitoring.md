@@ -1175,7 +1175,8 @@ The ranges are those of §6.3; the bars are the UTC hours the range's window tou
 
 **Measurement.**
 The figures are those of the runner capacity per person (§6.3): the core-seconds of the 5-minute rollups of the sessions and work VMs, each with the person and workgroup of `runner_usage_entity`, only of the workgroups the caller reads.
-The rollup pass keeps them per workgroup, UTC hour, person and kind in `runner_usage_hour`, per workgroup, hour and kind in `runner_usage_hour_kind`, per workgroup, hour and person in `runner_usage_person_hour` (migration `20261222135242_runner_usage_person_hour`) and per workgroup, UTC day and person in `runner_usage_person_day` (migration `20261215132200_runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FILL`).
+The rollup pass keeps them per workgroup, UTC hour, person and kind in `runner_usage_hour`, per workgroup, hour and kind in `runner_usage_hour_kind`,
+per workgroup, hour and person in `runner_usage_person_hour` (migration `20261222135242_runner_usage_person_hour`) and per workgroup, UTC day and person in `runner_usage_person_day` (migration `20261215132200_runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FILL`).
 It recomputes every hour a received sample or a newly recorded CI VM touches (`TOUCHED_HOURS`) and back-fills the history the same way in bounded, restartable steps behind `runner_usage_entity` (`hours_before`).
 The hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`, in `numeric`.
 The cores of a raw sample are one expression for every reader (`agent_hub.monitoring.rollup.cores`): the runner's host value `cpu_ratio`, else the busy share measured inside the guest (`cpu_busy_ratio`) times the configured vCPUs (`cpus`).

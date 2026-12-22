@@ -8,8 +8,15 @@
 -- reads the lines of the people it shows from it, one row per hour instead of one per kind: at 90 days and four kinds
 -- that read summed some 26,000 rows per request (release suites run 51039713383, 106.5 ms on staging 5067207e).
 --
--- The existing hours are summed here once from `runner_usage_hour`; an hour the pass recomputes later is summed again by
--- the pass. The index `runner_usage_person_hour_owner` serves the lines of the few people a chart draws: the caller's
+-- Back-fill: the existing hours are summed here once from `runner_usage_hour`; an hour the pass recomputes later is
+-- summed again by the pass. The statement reads every row of `runner_usage_hour`, whose rows are bounded by the history
+-- the rollup back-filled: the hours from the oldest 5-minute rollup it reached (the rollup retention, 90 days, before
+-- the table began on 2026-12-15) up to the release, one row per workgroup, hour, person and kind with use. It writes a
+-- quarter of them or fewer (one row per workgroup, hour and person). Measured on a work VM with 1 core and PostgreSQL 16:
+-- 178 to 188 ms for the 174,720 rows of `tests/platform/hub/monitoring/test_test_vm_timing.py` (20 people, 91 days, four
+-- kinds), 409 ms for three times its people (524,160 rows). The hub is stopped while the release runs `agent-hub migrate`
+-- (runbooks/platform-release.md steps 4 and 5, runbooks/hub-storage.md section 8), so no request waits for this
+-- statement, and the table starts equal to the per-person sums of `runner_usage_hour`. The index `runner_usage_person_hour_owner` serves the lines of the few people a chart draws: the caller's
 -- workgroups and the people shown both lead it, so the window of each pair is one range of the index (with the person
 -- first, the workgroups were only a filter over every workgroup of the person).
 
