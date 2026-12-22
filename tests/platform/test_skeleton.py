@@ -123,6 +123,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "workgroups",
         "workitems",
         "worklogs",
+        "workplace",
         "workplan",
         "wraps",
     ],

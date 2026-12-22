@@ -222,6 +222,13 @@ on it with the first child's session ID and names the reason in `get_subagent_re
 takes an instruction that names the first child (`sessions[].retry_of`). The hub creates an attempt only for a parent
 whose device announced it, places it only on a device that announced it and lists the fields only to such a device:
 the parser of an older runner refuses unknown fields of the device state."""
+WORK_PLACED = "work.placed"
+"""The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
+docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer
+`placed` of `POST /v1/device/work-start` and sends the session's calls over the placement's stream, as the target it
+carries out `work_placements` of its desired state. While the switch `work_vm_anywhere` is on the hub places a work
+start of such a caller on any eligible device that announced it as well (`agent_hub.workplace.store`), and every other
+runner keeps today's answers: the parser of an older runner refuses the state `placed`."""
 CENTRAL_HOST = "host.central_executor"
 """The device is the central executor's Linux host (`agent_runner.sync.ws.CENTRAL_HOST`, ADR-538 sections 1 and 2): a
 VM on the hub host, never a runner device, so the platform's device list leaves it out (`agent_hub.platform.fleet`)."""

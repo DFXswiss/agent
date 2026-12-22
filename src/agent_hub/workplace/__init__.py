@@ -1,0 +1,3 @@
+"""Work VMs placed on any eligible device (ML-18 of docs/platform/runner-host-inventory.md, second part; ADR-1774 V1, V3
+and V4, ADR-2020 D-2020-13): the placements of kind `work` in the record of #1776 (`store`), their routes (`routes`)
+and the orders of the target's desired state (`device_state`)."""

@@ -55,7 +55,11 @@ the time-out at the earliest, and up to about 77 minutes at the latest, also whe
 look while the request is out of the queue is an open owner decision.
 
 The end of a released session moves the task as every move of ADR-631 does (`prompts.carry_over`: the next session on
-the target, `task.moved`, the cooldown); a work VM stays on its session's device, so the session moves.
+the target, `task.moved`, the cooldown). A work VM stays on its session's device while the switch `work_vm_anywhere` is
+off or the device lacks `work.placed`, so the session moves; with both (ML-18, second part, `agent_hub.workplace.store`)
+the work VM itself goes to any device with room and no session moves for it: a stuck start of such a device is placed
+anew instead (`place_anew`: its open tickets of the kind `work` are due at once, so the next poll judges every eligible
+device), and the rule records nothing and asks no release.
 """
 
 from __future__ import annotations
@@ -74,9 +78,11 @@ from agent_hub.capacity.steps import Steps
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
+from agent_hub.features import Switches
 from agent_hub.scheduler.core import STRAIN_SLOTS, Capacity, strain_key
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, ROW_LOCK, TaskRow, audit
+from agent_hub.workplace import store as work
 
 Connection = psycopg.Connection[Any]
 QUEUE_TIMEOUT_SECONDS = 900
@@ -231,12 +237,38 @@ def clear_stale(connection: Connection, task_id: UUID) -> bool:
     return True
 
 
-def consider(connection: Connection, item: Stuck, now: datetime, *, online: int, effects: Effects) -> str | None:
+PLACE_ANEW_SQL = (
+    "UPDATE hub.work_start w SET retry_at = %s FROM hub.session s WHERE s.id = w.session_id AND s.task_id = %s"
+    " AND w.caller = %s AND w.kind = 'work' AND w.closed_at IS NULL AND w.target IS NULL AND w.retry_at > %s"
+)
+"""The open tickets of the kind `work` of the task on the device become due at once (`place_anew`): over the index of
+open tickets of a caller, a handful of rows."""
+
+
+def place_anew(connection: Connection, item: Stuck, now: datetime) -> None:
+    """A stuck start of a device whose work VMs the hub places anywhere (module docstring): no move of the task, its
+    open work tickets on the device are judged again at their next poll, on every eligible device (one statement)."""
+    connection.execute(PLACE_ANEW_SQL, (now, item.task_id, item.device.device_id, now))
+
+
+def consider(  # noqa: PLR0911, PLR0912 - each outcome, and a device whose work VMs go anywhere, answers apart
+    connection: Connection,
+    item: Stuck,
+    now: datetime,
+    *,
+    online: int,
+    effects: Effects,
+    switches: Switches | None = None,
+) -> str | None:
     """The rule for one stuck start (module docstring); the outcome recorded, None when the task is not the device's
     to move (closed, its newest main session elsewhere, ended or starting, or a mark open already - also one another
-    hub process asked for after the first read, seen under the audit lock when the request here was not asked)."""
+    hub process asked for after the first read, seen under the audit lock when the request here was not asked), and
+    when the device's work VMs are placed anywhere (`place_anew`: no session moves for a work VM)."""
     row = _main(connection, item.task_id, now)
     if row is None or row[4] == "closed" or str(row[7]) != item.device.device_id or row[8] not in WAITING or row[9]:
+        return None
+    if work.anywhere(connection, switches, UUID(item.device.device_id)):
+        place_anew(connection, item, now)
         return None
     task, session_id = TaskRow(*row[:6]), UUID(str(row[6]))
     need: int | None = None
@@ -409,7 +441,10 @@ def run(context: Any, steps: Steps | None = None) -> int:
     for item in found:
 
         def step(connection: Connection, effects: Effects, item: Stuck = item) -> bool:
-            return consider(connection, item, context.clock(), online=online, effects=effects) == MOVING
+            outcome = consider(
+                connection, item, context.clock(), online=online, effects=effects, switches=context.config.features
+            )
+            return outcome == MOVING
 
         asked += found_steps.run("stuck", step, False)
     return asked

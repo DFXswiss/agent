@@ -275,6 +275,14 @@ which keeps only the pull requests open for longer than that; `GET /v1/orgs/{org
 `7d` as its `age` instead of `day`, `week` and `month` (`agent_hub.pulls.every.PAGE_AGES`), the other set refused at
 `/age`. Off, the query is no parameter of the first four routes and `open-all` keeps `day`, `week` and `month`; the
 snapshots of the open history count their pull requests per age whatever the switch, as data the hub keeps."""
+WORK_VM_ANYWHERE = "work_vm_anywhere"
+"""A work VM and a browser VM start on any eligible device with room (ML-18 of docs/platform/runner-host-inventory.md,
+second part; ADR-1774 V1 and V4, ADR-2020 D-2020-13 and D-2020-14, `agent_hub.workplace.store`): the hub's admission of
+work starts (`POST /v1/device/work-start`) places a start of the kind `work` of a caller that announced `work.placed`
+on the first eligible device with room by the occupancy order, the caller's own device one candidate among the
+others, without moving the session or its task; the target lists it in `work_placements` of its desired state. Off,
+every start of the kind `work` is admitted as before (`agent_hub.capacity.starts`), also for a caller with the feature.
+No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -321,6 +329,7 @@ FEATURES = (
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
     PULLS_AGE_FILTER,
+    WORK_VM_ANYWHERE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

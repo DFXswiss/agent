@@ -360,6 +360,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "work_vm_anywhere": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
     }
   }
 }

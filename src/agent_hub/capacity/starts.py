@@ -63,9 +63,14 @@ candidate's reservations), and its RAM covers the start with everything booked t
 records true (its target passed the same tests). `hub.work_start.room_elsewhere` keeps true once it was true
 (migration `20261222190010_work_start_room_elsewhere`): it is the measure of the binding that ML-18 ends - a ticket of
 the kind `work` that waited more than 60 s, or got no grant, while it was true waited only because the start is bound
-to its session's device. That binding is today's state, not a rule (D-2020-14): the caller's own device is still the
-only device a work VM starts on, a subagent's and a CI check's included (`pinned`), and a main session reaches another
-device only by the move of its task (`_move`), until the placement of a work VM on another device follows #1776.
+to its session's device. That binding is not a rule (D-2020-14) and ends with the second part of ML-18
+(`agent_hub.workplace.store`): while the switch `work_vm_anywhere` is on and the caller announced `work.placed`, a start
+of the kind `work` - a main session's and a subagent's alike - is placed on the first eligible device with room by the
+order of ADR-1452, the caller's own device one candidate among the others, without `stay()`, `stays` or a move of its
+task (`rebalance.consider` is not called), and a judgement without a placement records `room_elsewhere` false (no
+other device had room, or it would have been placed there). Otherwise the caller's own device is still the only device
+a work VM starts on, a subagent's and a CI check's included (`pinned`), and a main session reaches another device only
+by the move of its task (`_move`). The kind `ci` stays on its controller until ML-20.
 """
 
 from __future__ import annotations
@@ -88,6 +93,7 @@ from agent_hub.sessions import work_cap
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import CLASSES, memory_mib, offered_sql
+from agent_hub.workplace import store as work
 
 LEASE = timedelta(seconds=30)
 RETRY = timedelta(seconds=3)
@@ -205,9 +211,11 @@ def _admit(
         return (GRANT_YIELD if local_disk == disk.YIELD else "grant"), None
 
     if pinned:
-        # Today's state, not a rule (module docstring, "Room elsewhere"): a CI check runs on its controller and a
-        # subagent's work VM starts on its session's device, so only the caller's device is judged for the grant - and
-        # a disk it can never hold ends the start. Without a grant the other devices are judged for the record.
+        # Today's state, not a rule (module docstring, "Room elsewhere"): a CI check runs on its controller and, while
+        # the switch `work_vm_anywhere` is off or the caller lacks `work.placed`, a subagent's work VM starts on its
+        # session's device, so only the caller's device is judged for the grant - and a disk it can never hold ends the
+        # start. With the switch on and the feature a work start never reaches here (`agent_hub.workplace.store`, where
+        # nothing is pinned but the kind `ci`). Without a grant the other devices are judged for the record.
         return judged((IMPOSSIBLE, DISK) if local_disk == disk.NEVER else stay())
     if cooling or _answered_busy(db, req.session_id, now):
         # a session moved a moment ago stays until its cooldown ends (ADR-631), one whose release the device answered
@@ -549,22 +557,36 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
 ) -> dict[str, Any]:
     task_id, vm_class = _owner(db, device, req)
     key = (req.session_id, req.ticket, device, req.kind)
+    # ML-18 (module docstring, "Room elsewhere"): behind `work_vm_anywhere` a work start of a caller that announced
+    # `work.placed` is placed on any eligible device (`agent_hub.workplace.store`); one statement, only while it is on
+    placed = req.kind == "work" and work.anywhere(db, switches, device)
     if req.action == "close":
-        return _close(db, key, now)  # only ends the caller's own ticket: no placement lock (module docstring)
+        # only ends the caller's own ticket (and its placement that has not started): no placement lock
+        return work.close(db, key, now) if placed else _close(db, key, now)
     cap = work_cap.start_cap(switches, req.kind)
     if cap is not None and req.cpus > cap:
         # ADR-2054 (module docstring, "The one-core rule"): a constant comparison before any row of the task or
         # session is taken; the caller's own open ticket of the size, one from before the switch, ends as a close
-        _close(db, key, now)
+        if placed:
+            work.close(db, key, now)
+        else:
+            _close(db, key, now)
         return work_cap.start_refused(req.cpus, cap)
-    unjudged = _unjudged(db, device, req, now, task_id=task_id, vm_class=vm_class)
+    if placed:
+        unjudged = work.unjudged(db, device, req, now, task_id=task_id)
+    else:
+        unjudged = _unjudged(db, device, req, now, task_id=task_id, vm_class=vm_class)
     if unjudged is not None:
         return unjudged
     occupancy.lock(db)  # the audit lock while the request holds no row (module docstring, "Lock order")
     task, session = _lock_owner(db, device, req, task_id)
     _task_id, state, task_state, depth, moved, held = session
     if (req.kind == "work" and state not in LIVE) or task_state == "closed":
-        return _close(db, key, now)
+        return work.close(db, key, now) if placed else _close(db, key, now)
+    if placed:
+        # the session's device is one candidate among the others: no `stay()`, no move of the task, a subagent's start
+        # included (`pinned` holds only the kind `ci` on this path, until ML-20)
+        return work.dispatch(db, device, req, now, online, task=task, key=key, effects=effects)
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         raise HubError("request_invalid")
     need = memory_mib(req.cpus, vm_class)

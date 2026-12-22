@@ -5146,6 +5146,40 @@
       "owner": "WORK-START"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/work-placements/report",
+      "name": "device-work-placements-report",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-work-placements-report.request.json",
+      "response": "api/device-work-placements-report.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-18"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/work-placements/cancel",
+      "name": "device-work-placements-cancel",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-work-placements-cancel.request.json",
+      "response": "api/device-work-placements-cancel.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-18"
+    },
+    {
       "method": "GET",
       "path": "/v1/platform/github-budgets",
       "name": "platform-github-budgets",
