@@ -360,6 +360,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "coordinator_default": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
     }
   }
 }

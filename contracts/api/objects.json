@@ -1249,7 +1249,7 @@
               "type": "null"
             }
           ],
-          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, HOT-52, a github_wait record: an operation waits for the GitHub account's quota; FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a model rate limit, an overload or a server error ended) continues by itself (null: unknown); absent for every other reason and from an older hub"
+          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a model rate limit, an overload or a server error ended) continues by itself; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21) (null: unknown); absent for every other reason and from an older hub"
         },
         "agent_state": {
           "type": "string",
@@ -3695,6 +3695,174 @@
         "stale_at": {
           "$ref": "../common.json#/$defs/time",
           "description": "the moment the sample turns stale: ts plus 60 s (agent_hub.monitoring.read.stale_at); a reader that counts the age on its own clock greys the sample once its clock is past it"
+        },
+        "disk_host_probe": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "no_permission",
+                "not_running",
+                "failed"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (optional): the host's read of the entity's disk (disk_used_bytes: a VM's allocated backing blocks, a device's volume): ok; no_permission = the runner may not read the file (a work VM in a slot account's home: the gap stays until the launcher of ADR-2020 reads it); not_running = no host value of a VM that does not run; failed = the read gave nothing. Null from a runner before DISK-SERIES and for a session"
+        },
+        "disk_guest_probe": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "task_unreadable",
+                "not_running",
+                "timeout",
+                "failed",
+                "no_channel"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (optional, vm and workvm): the read of the guest's file systems over its control channel: ok; task_unreadable = the root was read, the task volume a work VM must have was not; else why there is no figure (a gap, never zero); null for the other entity kinds and from a runner before DISK-SERIES"
+        },
+        "disk_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): what can still be written on the volume of the VM storage (f_bavail), beside disk_used_bytes and disk_limit_bytes; null where not read"
+        },
+        "host_work_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): the size of the work VMs' volume while it has a limit of its own (a legacy APFS quota); reported apart, never added to the container's figures"
+        },
+        "host_work_used_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): its used bytes"
+        },
+        "host_work_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): what can still be written there"
+        },
+        "guest_root_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (vm, workvm; with disk_guest_probe ok): the size of the guest's root file system"
+        },
+        "guest_root_used_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its used bytes (total less free blocks)"
+        },
+        "guest_root_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: the bytes a process without root's reserve can still write there (f_bavail); null where the source does not report it"
+        },
+        "guest_root_inodes_free": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its free inodes; null where the source does not report it"
+        },
+        "guest_task_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (workvm only): the size of the task volume (/workspace) when it is a file system of its own; never the root counted again"
+        },
+        "guest_task_used_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its used bytes"
+        },
+        "guest_task_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: the bytes the workload can still write there (f_bavail)"
+        },
+        "guest_task_inodes_free": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its free inodes"
         }
       },
       "required": [
@@ -6605,7 +6773,7 @@
       }
     },
     "pr_untold": {
-      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, the hub's reader that does not keep the repository of the link's covered pull request current with its cause as read, no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
+      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, the hub's reader that does not keep the repository of the link's covered pull request current with its cause as read, a named pull request of a covered repository that the hub's records do not tie to the watching task (untied, read by no device), no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
       "anyOf": [
         {
           "type": "object",
@@ -6631,6 +6799,7 @@
                 "device_away",
                 "session_ended",
                 "reader",
+                "untied",
                 "unreported",
                 "untold",
                 "unread",
