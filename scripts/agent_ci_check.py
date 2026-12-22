@@ -34,7 +34,10 @@ and start only on a person's manual command.
    with this job's own CARGO_HOME, and the hash-checked wheels into this job's own virtual environment; each is used
    only when root owns it and nobody else may write it, and anything else installs as before.
 4. **The suite** (`suite`), with the steps, options and coverage gates of its workflow: `platform` (the shards, the
-   guest tests and `combine` in one VM with every CPU as an xdist worker), `legacy` (the shards with `fail_under`, then
+   guest tests and `combine` in one VM with every CPU as an xdist worker; its PostgreSQL keeps the data directory and
+   WAL in a tmpfs of `PG_TMPFS_SIZE`, as the workflows' service containers since #2117, and prints how full it is after
+   the tests; a CI VM with less than `PG_TMPFS_MIN_GIB` GiB keeps them on disk and says so, so its COMMITs then wait for
+   the VM disk's flush), `legacy` (the shards with `fail_under`, then
    the `timing` tests without coverage), `static` (`make platform-lint platform-types`), `web` (`build:check`, `lint`,
    `typecheck`, `test:coverage`, `build`).
 
@@ -333,6 +336,34 @@ PG_CLUSTER_SCRIPT = (
     '|| pg_createcluster "$1" main --port 5432'
 )
 """A fresh cluster `main` of this job when the VM has none (the work image holds no cluster and runs no server)."""
+PG_TMPFS_SIZE = "10G"
+"""The size of the tmpfs that holds the data directory and WAL of the check `platform` (`PG_TMPFS_SCRIPT`), as the job
+`timing` of `platform-runner.yml`: a volume test of the timing suite grew its data directory past 4.45 GB on a work VM
+(#2117); a tmpfs takes memory only for what is written, and one that fills ends the statement with "No space left on
+device", never with a hidden pass."""
+PG_TMPFS_MIN_GIB = 15
+"""The least memory (GiB, `MemTotal` rounded down) of the CI VM for the tmpfs: the check's 8 cores get 16 GiB in every
+class (`contracts/vm/packages.json`), which `MemTotal` shows a little below 16; a smaller VM keeps the cluster on disk
+and says so."""
+PG_TMPFS_SCRIPT = (
+    "set -euo pipefail; v=$1 size=$2 least=$3; "
+    'dir=$(pg_lsclusters -h | awk -v v="$v" \'$1 == v && $2 == "main" {print $6}\'); '
+    '[ -n "$dir" ] || { echo "agent-ci: no cluster main of PostgreSQL $v" >&2; exit 1; }; '
+    "gib=$(awk '/^MemTotal:/ {print int($2 / 1048576)}' /proc/meminfo); "
+    'if [ "$gib" -lt "$least" ]; then echo "agent-ci: $gib GiB of memory, below $least GiB: the data directory and WAL '
+    "stay on disk ($dir), so a COMMIT there waits for the VM disk's flush\"; exit 0; fi; "
+    'if ! mountpoint -q "$dir"; then pg_ctlcluster "$v" main stop || true; mv "$dir" "$dir.disk"; '
+    'install -d -o postgres -g postgres -m 0700 "$dir"; '
+    'mount -t tmpfs -o "size=$size,mode=0700,uid=$(id -u postgres),gid=$(id -g postgres)" tmpfs "$dir"; '
+    'cp -a "$dir.disk/." "$dir/"; rm -rf "$dir.disk"; pg_ctlcluster "$v" main start; fi; '
+    'df -h "$dir"'
+)
+"""The data directory of the cluster `main`, with its WAL (`pg_wal` inside it), in a tmpfs of `$2` (`PG_TMPFS_SIZE`), as
+the workflows' service containers keep theirs since #2117: a COMMIT flushes to memory, not to the CI VM's disk, so the
+check's hub statements are not timed with the disk's flush. A VM with less memory than `$3` GiB (`PG_TMPFS_MIN_GIB`)
+keeps the cluster on disk and prints why. Every durability setting stays as it is."""
+PG_DF_SCRIPT = 'dir=$(pg_lsclusters -h | awk -v v="$1" \'$1 == v && $2 == "main" {print $6}\'); df -h "$dir"'
+"""How full the file system of the cluster's data directory is after the tests (the tmpfs, or a small VM's disk)."""
 
 
 def image_owned(path: Path) -> bool:
@@ -452,10 +483,15 @@ def _install(steps: Steps, suite: str) -> None:
 
 
 def postgres(steps: Steps, suite: str) -> None:
-    """The servers of the workflows' service containers: the hub tests' (`platform`), or the two of the legacy suite
-    (trust, user `agent`: the agent_cli tests and the record tests of agent_core)."""
+    """The servers of the workflows' service containers: the hub tests' (`platform`, its data directory and WAL in a
+    tmpfs as in the workflows, `PG_TMPFS_SCRIPT`), or the two of the legacy suite (trust, user `agent`: the agent_cli
+    tests and the record tests of agent_core)."""
     version = pg_version()
     if suite == "platform":
+        steps(
+            ["bash", "-c", PG_TMPFS_SCRIPT, "pg-tmpfs", version, PG_TMPFS_SIZE, str(PG_TMPFS_MIN_GIB)],
+            what="PostgreSQL data in a tmpfs",
+        )
         steps(["pg_ctlcluster", version, "main", "restart"], what="PostgreSQL 5432")
         steps(
             ["runuser", "-u", "postgres", "--", "psql", "-qc", "ALTER USER postgres PASSWORD 'postgres'"],
@@ -538,6 +574,7 @@ def suite(steps: Steps, name: str, head: Head) -> str:
         ),
         what=f"platform tests ({len(targets)} targets)",
     )
+    steps(["bash", "-c", PG_DF_SCRIPT, "pg-df", pg_version()], what="the test database's tmpfs")
     if plan.get("guest_linux") != "false" and any((ROOT / "tests/platform/guest_linux").glob("test_*.py")):
         steps(
             [

@@ -318,8 +318,9 @@ jobs:
           code=$?
           if [ "$code" -eq 5 ]; then exit 0; fi
           exit "$code"
-      # whether the runner swapped during the tests (its swap file shares `/mnt` with the service's data directory):
-      # the counters against those of the step "The disks of the test database"
+      # whether the runner swapped during the tests (the counters against those of the step "The disks of the test
+      # database") and, through `df`, how full the test database's tmpfs is: the tmpfs's pages can go to the swap under
+      # memory pressure
       - name: Swap during the tests
         if: always()
         run: |
