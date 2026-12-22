@@ -107,8 +107,8 @@ The CI checks of `.agent/ci.json` are no work VMs: they keep their cores, and th
 
 - Reused:
   - the hub's cap of ADR-1836: `work_max_cpus` (`src/agent_hub/sessions/work_cap.py:61`) and `work_cap_scopes` (`:69`), named in the device state (`src/agent_hub/sessions/device_state.py:462`);
-  - the runner's reader `work_cap.of` (`src/agent_runner/workvm/work_cap.py:70`) and `WorkVms.size_for` (`src/agent_runner/workvm/manager.py:1461`), `within_cap` (`:1501`), `cores_for` (`:1512`), `drained` (`:1518`) and `requested_cpus` (`:5582`);
-  - the test run's sizing with its scope `RUN_SCOPE` (`src/agent_runner/workvm/manager.py:399`, `src/agent_runner/workvm/testrun.py:422`);
+  - the runner's reader `work_cap.of` (`src/agent_runner/workvm/work_cap.py:70`) and `WorkVms.size_for` (`src/agent_runner/workvm/manager.py:1466`), `within_cap` (`:1506`), `cores_for` (`:1517`), `drained` (`:1523`) and `requested_cpus` (`:5589`);
+  - the test run's sizing with its scope `RUN_SCOPE` (`src/agent_runner/workvm/manager.py:404`, `src/agent_runner/workvm/testrun.py:422`);
   - the admission `starts.dispatch` (`src/agent_hub/capacity/starts.py:357`) and its `_close` (`:307`), the answer `impossible` of WORK-DISK and the runner's handling of it (`src/agent_runner/workvm/service.py:220`).
 - Added:
   - the switch `work_vm_one_core_all` (`src/agent_hub/features.json:236`, `src/agent_hub/features.py:180`);
