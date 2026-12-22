@@ -740,7 +740,8 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
     """The limits of the platform's own restarts (HOT-51, `agent_hub.sessions.recovery`), decided as HOT-51 decides
     them: a session that failed is started again only for a failure HOT-51 answers with its own attempt
     (`recovery._applies`: a reason of `recovery.CAUSES`, `model_access_unavailable` only while the owner holds a model
-    credential) and only while HOT-51 has not given up on the task (`recovery.attempt_number` within
+    credential, or a start without a model access because of its device) and only while HOT-51 has not given up on
+    the task (`recovery.attempt_number` within
     `recovery.MAX_ATTEMPTS`: an exhausted task stays `failed` for a person's "Retry") - never for a credit, budget,
     runtime, quota or refusal stop a person must change; a session the closing of its task ended (audit `task.close`
     after the session started) is never started again, also when the task was reopened since without a session (by a

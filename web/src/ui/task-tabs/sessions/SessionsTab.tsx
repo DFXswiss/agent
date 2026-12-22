@@ -309,6 +309,11 @@ function NodeSheet({ item, onClose }: { readonly item: Item; readonly onClose: (
             {t('task.sessions.device_failed')}
           </span>
         )}
+        {row.state === 'stopped' && row.state_reason === 'runner_not_updated' && (
+          <span className="text-xs text-gray-600" data-testid="sessions.runner-not-updated">
+            {t('task.sessions.runner_not_updated')}
+          </span>
+        )}
         <TriggeredBy org={org} user={row.triggered_by} testId="session.triggered-by" />
         <NodeFacts node={node} taskIdentity={item.taskIdentity} />
       </div>

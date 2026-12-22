@@ -469,6 +469,10 @@ ADR-071 §3; the recovering agent then holds the identity again.
       other kind stays as above.
       Its rule (`credentials._reader_key`) names the owner, the active agent and any other
       active agent of the owner that no verified log revokes; the device of `telegram_bot` comes on top of these three.
+    - *Addendum ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) §2, 2026-12-22):* a subscription an
+      organization owns has no owner identity; its writers are the readers of the organization's own `cred` scope by
+      its verified log - its active admins, their agents no log revokes and its devices of KM-35 - each with the key
+      that log names, and the hub's verdict (`agent_hub.subscriptions.verdict`) judges such a record by them.
     - **The re-signer's rule for further records** (`agent_platform.resign`), used only to re-sign them: an agent A of
       user U is *replaced* when, in a verified log, an `agent_add` (or the `agent` member of `genesis`/`accept`) of a
       higher generation of U removed A at the same `seq` (`verify._add_agent`) and no removal by its owner (a
