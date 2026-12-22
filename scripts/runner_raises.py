@@ -1,23 +1,27 @@
-"""The runner raises against the base of a change and against develop's own history (KONZEPT E-89, ADR-1299 amendment
-of 2026-12-22), the way `scripts/guest_version.py` checks the guest's contract changes (ADR-491).
+"""The runner raises of a tree against develop's history (KONZEPT E-89, ADR-1299 amendment of 2026-12-22), the way
+`scripts/guest_version.py` checks the guest's contract changes against their base (ADR-491).
 
-Version N of the runner is the first N raises in merge order: the frozen raises 2 to `FROZEN_VERSION` in
-`agent_hub.device.runner_version.RAISES`, then one file per raise in `src/agent_hub/runner_raises/` (and its byte copy
-in `agent_runner`). A released number must never change its meaning, so the check (exit 1 with one line per finding)
-fails when, from a base to a head,
+Version N of the runner is the first N raises in merge order: the frozen raises 2 to 11 in
+`agent_hub.device.runner_version.RAISES`, then one raise per file of `src/agent_hub/runner_raises/` (and its byte copy
+in `agent_runner`), in the order develop added the files. A released number must never change its meaning, so the
+check compares the state of the tree with that order, not commit by commit:
 
-- a raise file of the base disappears without being frozen under its name with the same kind and reason, or a raise file
-  of the base is rewritten;
-- the runner version falls;
-- a frozen raise of the base changes, or the raises a change freezes do not take the numbers `FROZEN_VERSION + 1`, ...
-  in the order their files were added to develop (`git log --first-parent --diff-filter=A`): they must be exactly the
-  oldest raise files of the base, so every raise file merged before the last newly frozen one is frozen too.
+- the merge order is every raise file develop's first-parent history added up to the merge base of the tree with
+  `origin/develop` (`git log --first-parent --diff-filter=A`; a name added again counts at its last addition), then the
+  raise files of the tree that the base lacks, by name;
+- the tree must hold the oldest k raises of that order frozen in `RAISES` as 12, 13, ... with their kind and reason, and
+  every later one as a raise file with the bytes it was added with (a raise file is never rewritten, removed or
+  renamed);
+- a raise file of the tree that the base lacks must not reuse a name: neither one develop ever added (also after the
+  base) nor a decision record or name of `RAISES` - a name is never used twice;
+- the runner version must not fall below the base's.
 
-It compares the working tree with its merge base with `origin/develop`, and every first-parent commit of develop since
-the raise files began with its first parent, so what slipped into develop fails every later check until it is repaired.
-`scripts/light_consistency.py platform` runs it in the light check of every pull request head, the release heads
-included, before the tests: there the checkout is shallow, so it fetches develop's history without file contents
-first (`fetch`). Without git history to compare with it exits 2 and says what is missing.
+A slip that reached develop (a removed raise file, a freeze out of order) therefore fails every check until a change
+repairs the state, and the repair clears it. The check reads only what it needs: the base's `runner_version.py` and the
+added bytes of each raise file the tree freezes, fetched in one batch; the order and every other raise file compare by
+their blob ids. `scripts/light_consistency.py platform` runs it in the light check of every pull request and release
+head, before the tests: there the checkout is shallow, so it fetches develop's history without file contents first
+(`--fetch`). Without git history to compare with it exits 2 and says what is missing; a finding exits 1.
 
     python scripts/runner_raises.py            # check this tree
     python scripts/runner_raises.py --fetch    # fetch origin/develop's history first (the light check)
@@ -40,8 +44,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 BASE_REF = "origin/develop"
 HUB_DIR = f"src/agent_hub/{runner_version.RAISES_DIR}"
 HUB_FILE = "src/agent_hub/device/runner_version.py"
-README = f"{HUB_DIR}/README.md"
-"""The file whose addition began the rule on develop: its history is checked from there."""
+FROZEN_BASE = 11
+"""The last raise frozen before the rule: raises after it are files first, frozen as 12, 13, ... in merge order."""
 FETCH = (
     "git",
     "fetch",
@@ -51,7 +55,7 @@ FETCH = (
     "origin",
     f"+refs/heads/develop:refs/remotes/{BASE_REF}",
 )
-"""Develop's whole history without file contents (a blob is read when it is needed)."""
+"""Develop's whole history without file contents."""
 
 Entry = tuple[str, str, str]
 """A raise: its name (decision record or pull request), kind and reason."""
@@ -73,10 +77,27 @@ class Raises:
         return max(self.frozen) + len(self.files)
 
 
-def git(root: Path, *args: str) -> str:
-    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
+@dataclass(frozen=True)
+class Added:
+    """A raise file as develop added it: its name and the blob id of its bytes."""
+
+    name: str
+    blob: str
+
+
+@dataclass(frozen=True)
+class Base:
+    """What the check needs of the merge base: its raise files, its version and the merge order up to it."""
+
+    files: set[str]
+    version: int
+    order: list[Added]
+
+
+def git(root: Path, *args: str, stdin: bytes | None = None) -> bytes:
+    done = subprocess.run(["git", "-C", str(root), *args], input=stdin, capture_output=True, check=False)
     if done.returncode != 0:
-        raise Missing(f"git {' '.join(args)} failed: {done.stderr.strip()} (fetch {BASE_REF} first)")
+        raise Missing(f"git {' '.join(args[:3])} failed: {done.stderr.decode().strip()} (fetch {BASE_REF} first)")
     return done.stdout
 
 
@@ -113,91 +134,131 @@ def entry_of(name: str, data: str) -> Entry:
     return (name.removesuffix(".json"), str(found.get("kind")), str(found.get("reason")))
 
 
-def raises_at(root: Path, commit: str) -> Raises:
-    """The raises of `commit`."""
-    files: dict[str, Entry] = {}
-    if subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"{commit}:{HUB_DIR}"], check=False).returncode == 0:
-        for name in git(root, "ls-tree", "--name-only", f"{commit}:{HUB_DIR}").split():
-            if runner_version.RAISE_NAME.fullmatch(name):
-                files[name] = entry_of(name, git(root, "show", f"{commit}:{HUB_DIR}/{name}"))
-    return Raises(files, frozen_of(git(root, "show", f"{commit}:{HUB_FILE}")))
-
-
 def raises_here(root: Path) -> Raises:
     """The raises of the working tree `root`."""
     directory = root / HUB_DIR
-    names = runner_version.raise_files(directory) if directory.is_dir() else []
-    files = {
-        name: entry_of(name, (directory / name).read_text(encoding="utf-8"))
-        for name in names
-        if runner_version.RAISE_NAME.fullmatch(name)
-    }
+    names = [name for name in runner_version.raise_files(directory) if runner_version.RAISE_NAME.fullmatch(name)]
+    files = {name: entry_of(name, (directory / name).read_text(encoding="utf-8")) for name in names}
     return Raises(files, frozen_of((root / HUB_FILE).read_text(encoding="utf-8")))
 
 
-def merge_order(root: Path, ref: str = BASE_REF) -> list[str]:
-    """The raise files in the order develop's first-parent history added them, oldest first."""
+def blobs_here(root: Path, names: Sequence[str]) -> dict[str, str]:
+    """The blob ids of the raise files `names` of the working tree, in one local `git hash-object`."""
+    if not names:
+        return {}
+    found = git(root, "hash-object", *(f"{HUB_DIR}/{name}" for name in names)).decode().split()
+    return dict(zip(names, found, strict=True))
+
+
+def merge_order(root: Path, ref: str) -> list[Added]:
+    """The raise files develop's first-parent history added up to `ref`, oldest first, each at its last addition.
+    Trees only: `--raw` names the blob ids, and `--no-renames` keeps git from reading blobs to detect a rename."""
     listed = git(
         root,
         "log",
         "--first-parent",
         "--diff-merges=first-parent",
         "--diff-filter=A",
+        "--no-renames",
         "--reverse",
+        "--raw",
+        "--no-abbrev",
         "--format=",
-        "--name-only",
         ref,
         "--",
         HUB_DIR,
+    ).decode()
+    order: dict[str, Added] = {}
+    for meta, path in (line.split("\t", 1) for line in listed.splitlines() if line):
+        name = path.rsplit("/", 1)[-1]
+        if runner_version.RAISE_NAME.fullmatch(name):
+            order.pop(name, None)  # a name added again counts at its last addition
+            order[name] = Added(name, meta.split()[3])
+    return list(order.values())
+
+
+def base_files(root: Path, base: str) -> set[str]:
+    """The raise file names of the commit `base`, from its tree alone (no blob, no message on stderr)."""
+    names = {
+        path.rsplit("/", 1)[-1] for path in git(root, "ls-tree", "--name-only", base, f"{HUB_DIR}/").decode().split()
+    }
+    return {name for name in names if runner_version.RAISE_NAME.fullmatch(name)}
+
+
+def read_blobs(root: Path, blobs: Sequence[str]) -> dict[str, str]:
+    """The contents of `blobs`: in a partial clone fetched in one batch first, then read in one `cat-file --batch`, so
+    no blob is fetched on its own."""
+    wanted = list(dict.fromkeys(blobs))
+    promisor = subprocess.run(
+        ["git", "-C", str(root), "config", "--get", "remote.origin.promisor"], capture_output=True, check=False
     )
-    names = [line.rsplit("/", 1)[-1] for line in listed.splitlines() if line.strip()]
-    return list(dict.fromkeys(name for name in names if runner_version.RAISE_NAME.fullmatch(name)))
+    if promisor.stdout.strip() == b"true":
+        git(root, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", *wanted)
+    data = git(root, "cat-file", "--batch", stdin=("\n".join(wanted) + "\n").encode())
+    found: dict[str, str] = {}
+    while data:
+        header, data = data.split(b"\n", 1)
+        oid, _kind, size = header.decode().split()
+        found[oid] = data[: int(size)].decode("utf-8")
+        data = data[int(size) + 1 :]
+    return found
 
 
-def check(base: Raises, head: Raises, order: Sequence[str]) -> list[str]:
-    """The findings of `head` against `base` (module docstring); `order` is the merge order of the raise files."""
+def new_files(head: Raises, base_names: set[str], order: Sequence[Added], here: Mapping[str, str]) -> list[Added]:
+    """The raise files of the tree that the base lacks and the merge order does not know, by name: they come last."""
+    known = {added.name for added in order}
+    return [Added(name, here[name]) for name in sorted(head.files) if name not in base_names and name not in known]
+
+
+def frozen_numbers(head: Raises) -> list[int]:
+    return sorted(number for number in head.frozen if number > FROZEN_BASE)
+
+
+def check(base: Base, head: Raises, here: Mapping[str, str], develop: set[str], read: Mapping[str, str]) -> list[str]:
+    """The findings of the tree `head` (module docstring). `here` holds the blob ids of its raise files, `develop` the
+    names develop ever added, `read` the contents of the blobs of the raises the tree freezes."""
     findings: list[str] = []
-    top = max(base.frozen)
-    for number, entry in sorted(base.frozen.items()):
-        if head.frozen.get(number) != entry:
-            findings.append(f"the frozen raise {number} ({entry[0]}) changed or was removed")
-    added = sorted(number for number in head.frozen if number > top)
-    if added != list(range(top + 1, top + 1 + len(added))):
-        findings.append(f"the newly frozen raises {added} do not continue {top} without a gap")
-    rank = {name: index for index, name in enumerate(order)}
-    oldest = sorted(base.files, key=lambda name: (rank.get(name, len(rank)), name))
-    expected = [base.files[name] for name in oldest[: len(added)]]
-    frozen_now = [head.frozen[number] for number in added]
-    if frozen_now != expected:
-        findings.append(
-            f"the raises frozen as {added} must be the oldest raise files of the base in merge order with their kind"
-            f" and reason: {[entry[0] for entry in expected]}"
-        )
-    frozen_names = {entry[0]: entry for entry in frozen_now}
-    for name, entry in sorted(base.files.items()):
-        if name not in head.files:
-            if frozen_names.get(entry[0]) != entry:
-                findings.append(f"{name} was removed or renamed without being frozen under its name, kind and reason")
-        elif head.files[name] != entry:
-            findings.append(f"{name} was rewritten: a merged raise file is never changed")
+    names = {entry[0] for entry in head.frozen.values()}
+    for name in sorted(name for name in head.files if name not in base.files):
+        if name in develop or name.removesuffix(".json") in names:
+            findings.append(f"{name} reuses a raise name: a name is never used twice, take PR-<n>.json")
+    order = [*base.order, *new_files(head, base.files, base.order, here)]
+    numbers = frozen_numbers(head)
+    if numbers != list(range(FROZEN_BASE + 1, FROZEN_BASE + 1 + len(numbers))):
+        findings.append(f"the frozen raises {numbers} do not continue {FROZEN_BASE} without a gap")
+    for added, number in zip(order, numbers, strict=False):
+        if head.frozen[number] != entry_of(added.name, read[added.blob]):
+            findings.append(f"the frozen raise {number} must be {added.name} with its kind and reason (merge order)")
+        elif added.name in head.files:
+            findings.append(f"{added.name} is frozen as {number} and still a raise file")
+    if len(numbers) > len(order):
+        findings.append(f"the frozen raises {numbers[len(order) :]} have no raise file in merge order")
+    for added in order[len(numbers) :]:
+        if added.name not in head.files:
+            findings.append(f"{added.name} was removed or renamed without being frozen in merge order")
+        elif here[added.name] != added.blob:
+            findings.append(f"{added.name} was rewritten: a merged raise file is never changed")
     if head.version < base.version:
         findings.append(f"the runner version fell from {base.version} to {head.version}")
     return findings
 
 
-def history(root: Path, ref: str = BASE_REF) -> list[str]:
-    """The findings of develop's first-parent commits since the rule began (the commit that added `README` of the raise
-    directory) that touched the raises, each against its first parent; none while develop keeps the former rule."""
-    began = git(root, "log", "--first-parent", "--diff-filter=A", "--format=%H", ref, "--", README).split()
-    if not began:
-        return []
-    commits = git(root, "rev-list", "--first-parent", "--reverse", f"{began[-1]}..{ref}", "--", HUB_DIR, HUB_FILE)
-    order = merge_order(root, ref)
-    findings: list[str] = []
-    for commit in commits.split():
-        before = raises_at(root, f"{commit}^1")
-        findings += [f"develop {commit[:12]}: {line}" for line in check(before, raises_at(root, commit), order)]
-    return findings
+def run_check(root: Path) -> list[str]:
+    """`check` of the working tree `root` against its merge base with `origin/develop`."""
+    base = git(root, "merge-base", BASE_REF, "HEAD").decode().strip()
+    head = raises_here(root)
+    order = merge_order(root, base)
+    files = base_files(root, base)
+    here = blobs_here(root, sorted(head.files))
+    new = new_files(head, files, order, here)
+    frozen = [added.blob for added in order[: len(frozen_numbers(head))]]
+    source = git(root, "rev-parse", f"{base}:{HUB_FILE}").decode().strip()
+    read = read_blobs(root, [source, *frozen])
+    # a raise file new in this tree is in no commit yet: its bytes are the working tree's
+    read.update({added.blob: (root / HUB_DIR / added.name).read_text(encoding="utf-8") for added in new})
+    version = max(frozen_of(read[source])) + len(files)
+    develop = {added.name for added in merge_order(root, BASE_REF)}
+    return check(Base(files, version, order), head, here, develop, read)
 
 
 def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
@@ -207,12 +268,10 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
     try:
         if args.fetch:
             fetch = list(FETCH)
-            if git(root, "rev-parse", "--is-shallow-repository").strip() == "true":
+            if git(root, "rev-parse", "--is-shallow-repository").decode().strip() == "true":
                 fetch.insert(2, "--unshallow")
             git(root, *fetch[1:])
-        base = git(root, "merge-base", BASE_REF, "HEAD").strip()
-        order = merge_order(root)
-        findings = check(raises_at(root, base), raises_here(root), order) + history(root)
+        findings = run_check(root)
     except (Missing, OSError, ValueError) as exc:
         print(f"runner_raises: {exc}")
         return 2

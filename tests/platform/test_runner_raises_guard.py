@@ -3,8 +3,9 @@
 `scripts/light_consistency.py platform` runs the guard on this repository in the light check of every pull request and
 release head; these tests run it on throwaway repositories: develop merges a raise A of the kind `rule` and then a raise
 V of the kind `vm`, and a change freezes them. A removal, a fall of the version, a freeze out of merge order, a partial
-freeze that leaves an older file, a freeze with another kind or reason and a rewritten file are findings; the freeze of
-both in merge order passes. A bad freeze that reached develop fails every later check through develop's history.
+freeze, a freeze with another kind or reason, a rewritten file and a reused name are findings; the freeze in merge order
+passes. A slip on develop fails every later check until a repair restores the state. In a partial clone the guard
+starts a bounded number of fetches, whatever the length of develop's history.
 """
 
 from __future__ import annotations
@@ -33,18 +34,21 @@ def load() -> ModuleType:
 
 
 GUARD = load()
+Raise = tuple[str, str, str]
 OLD = {number: ("ADR-1000", "RULE", f"a runner of version {number - 1} misses a notice") for number in range(2, 12)}
 A = ("ADR-1965", "rule", "a runner of version 11 drops the notices of the kind A")
 V = ("PR-2059", "vm", "a runner of version 12 starts a VM without the order V")
+B = ("PR-2070", "rule", "a runner of version 13 drops the hint B")
+FILE_A, FILE_V, FILE_B = "ADR-1965.json", "PR-2059.json", "PR-2070.json"
 
 
-def source(frozen: dict[int, tuple[str, str, str]]) -> str:
+def source(frozen: dict[int, Raise], comment: str = "") -> str:
     """`runner_version.py` with `frozen`; a kind written in capitals is the name `VM` or `RULE`."""
     lines = [
         f"    {number}: Raise({adr!r}, {kind if kind.isupper() else repr(kind)}, {reason!r}),"
         for number, (adr, kind, reason) in sorted(frozen.items())
     ]
-    return "VM = 'vm'\nRULE = 'rule'\nRAISES: dict[int, Raise] = {\n" + "\n".join(lines) + "\n}\n"
+    return f"# {comment}\nVM = 'vm'\nRULE = 'rule'\nRAISES: dict[int, Raise] = {{\n" + "\n".join(lines) + "\n}\n"
 
 
 def git(root: Path, *args: str) -> str:
@@ -58,7 +62,7 @@ def git(root: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-def write(root: Path, frozen: dict[int, tuple[str, str, str]], files: dict[str, tuple[str, str, str]]) -> None:
+def write(root: Path, frozen: dict[int, Raise], files: dict[str, Raise], comment: str = "") -> None:
     hub = root / GUARD.HUB_DIR
     hub.mkdir(parents=True, exist_ok=True)
     (hub / "README.md").write_text("raises\n", encoding="utf-8")
@@ -67,7 +71,7 @@ def write(root: Path, frozen: dict[int, tuple[str, str, str]], files: dict[str, 
     for name, (_adr, kind, reason) in files.items():
         (hub / name).write_text(json.dumps({"kind": kind, "reason": reason}), encoding="utf-8")
     (root / GUARD.HUB_FILE).parent.mkdir(parents=True, exist_ok=True)
-    (root / GUARD.HUB_FILE).write_text(source(frozen), encoding="utf-8")
+    (root / GUARD.HUB_FILE).write_text(source(frozen, comment), encoding="utf-8")
 
 
 def commit(root: Path, message: str) -> str:
@@ -76,139 +80,166 @@ def commit(root: Path, message: str) -> str:
     return git(root, "rev-parse", "HEAD")
 
 
-def merge(
-    root: Path, branch: str, frozen: dict[int, tuple[str, str, str]], files: dict[str, tuple[str, str, str]]
-) -> None:
-    """Develop merges `branch`, which leaves the raises `frozen` and `files`, with a merge commit."""
+def merge(root: Path, branch: str, frozen: dict[int, Raise], files: dict[str, Raise], comment: str = "") -> None:
+    """Develop merges `branch`, which leaves the raises `frozen` and `files`; the change branch starts on it again."""
     git(root, "checkout", "-q", "-b", branch, "develop")
-    write(root, frozen, files)
+    write(root, frozen, files, comment)
     commit(root, branch)
     git(root, "checkout", "-q", "develop")
     git(root, "merge", "--no-ff", "-q", "-m", f"Merge {branch}.", branch)
     git(root, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    git(root, "checkout", "-q", "-B", "change", "develop")
 
 
-@pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    """Develop with the frozen raises 2 to 11 and the rule's README, then A, then V merged."""
-    root = tmp_path / "repo"
+def build(root: Path, touches: int = 0) -> Path:
+    """Develop with the frozen raises 2 to 11 and the rule's README, then A and V merged; `touches` more merges change
+    only a comment of `runner_version.py`."""
     root.mkdir()
     git(root, "init", "-q", "-b", "develop")
+    git(root, "config", "uploadpack.allowFilter", "true")
+    git(root, "config", "uploadpack.allowAnySHA1InWant", "true")
     (root / GUARD.HUB_FILE).parent.mkdir(parents=True)
     (root / GUARD.HUB_FILE).write_text(source(OLD), encoding="utf-8")
     commit(root, "before the rule")
     write(root, OLD, {})
     commit(root, "the rule")
     git(root, "update-ref", "refs/remotes/origin/develop", "HEAD")
-    merge(root, "a", OLD, {"ADR-1965.json": A})
-    merge(root, "v", OLD, {"ADR-1965.json": A, "PR-2059.json": V})
-    git(root, "checkout", "-q", "-b", "change", "develop")
+    git(root, "checkout", "-q", "-b", "change")
+    merge(root, "a", OLD, {FILE_A: A})
+    merge(root, "v", OLD, {FILE_A: A, FILE_V: V})
+    for index in range(touches):
+        merge(root, f"touch{index}", OLD, {FILE_A: A, FILE_V: V}, comment=f"touch {index}")
     return root
 
 
-def findings(root: Path, frozen: dict[int, tuple[str, str, str]], files: dict[str, tuple[str, str, str]]) -> list[str]:
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    return build(tmp_path / "repo")
+
+
+def findings(root: Path, frozen: dict[int, Raise], files: dict[str, Raise]) -> list[str]:
     write(root, frozen, files)
-    base = GUARD.raises_at(root, git(root, "merge-base", GUARD.BASE_REF, "HEAD"))
-    result: list[str] = GUARD.check(base, GUARD.raises_here(root), GUARD.merge_order(root))
+    result: list[str] = GUARD.run_check(root)
     return result
 
 
-def test_the_guard_reads_the_raises_and_their_merge_order(repo: Path) -> None:
-    assert GUARD.merge_order(repo) == ["ADR-1965.json", "PR-2059.json"]
-    found = GUARD.raises_at(repo, "develop")
-    assert found.files == {"ADR-1965.json": A, "PR-2059.json": V}
-    assert found.frozen[11] == ("ADR-1000", "rule", "a runner of version 10 misses a notice")
-    assert found.version == 13
-    assert GUARD.history(repo) == []
+def test_the_guard_reads_the_merge_order_from_trees(repo: Path) -> None:
+    assert [added.name for added in GUARD.merge_order(repo, "develop")] == [FILE_A, FILE_V]
+    assert GUARD.base_files(repo, "develop") == {FILE_A, FILE_V}
+    before = git(repo, "rev-list", "--max-parents=0", "HEAD")
+    assert GUARD.base_files(repo, before) == set()
+    assert GUARD.merge_order(repo, before) == []
 
 
 def test_an_unchanged_tree_and_a_new_raise_file_pass(repo: Path) -> None:
-    assert findings(repo, OLD, {"ADR-1965.json": A, "PR-2059.json": V}) == []
-    new = ("ADR-2100", "rule", "a runner of version 13 drops a hint")
-    assert findings(repo, OLD, {"ADR-1965.json": A, "PR-2059.json": V, "ADR-2100.json": new}) == []
+    assert findings(repo, OLD, {FILE_A: A, FILE_V: V}) == []
+    assert findings(repo, OLD, {FILE_A: A, FILE_V: V, FILE_B: B}) == []
 
 
-def test_the_freeze_of_both_in_merge_order_passes(repo: Path) -> None:
+def test_the_freeze_in_merge_order_passes(repo: Path) -> None:
     assert findings(repo, {**OLD, 12: A, 13: V}, {}) == []
-    assert findings(repo, {**OLD, 12: A}, {"PR-2059.json": V}) == []  # freezing the oldest one alone is in order
+    assert findings(repo, {**OLD, 12: A}, {FILE_V: V}) == []  # freezing the oldest one alone is in order
 
 
-def test_a_removal_is_a_finding(repo: Path) -> None:
-    assert findings(repo, OLD, {"ADR-1965.json": A}) == [
-        "PR-2059.json was removed or renamed without being frozen under its name, kind and reason",
+def test_a_removal_and_a_rename_are_findings(repo: Path) -> None:
+    assert findings(repo, OLD, {FILE_A: A}) == [
+        "PR-2059.json was removed or renamed without being frozen in merge order",
         "the runner version fell from 13 to 12",
     ]
-    renamed = {"ADR-1965.json": A, "PR-2060.json": ("PR-2060", *V[1:])}
-    assert findings(repo, OLD, renamed) == [
-        "PR-2059.json was removed or renamed without being frozen under its name, kind and reason"
+    assert findings(repo, OLD, {FILE_A: A, "PR-2060.json": ("PR-2060", *V[1:])}) == [
+        "PR-2059.json was removed or renamed without being frozen in merge order"
     ]
 
 
 def test_a_fall_of_the_version_is_a_finding(repo: Path) -> None:
-    """A freeze that forgets to delete nothing but also numbers nothing: the version falls by the file it lost."""
     assert "the runner version fell from 13 to 11" in findings(repo, OLD, {})
 
 
 def test_a_freeze_out_of_merge_order_is_a_finding(repo: Path) -> None:
     """The review's case: V frozen as 12 while A stays a file - released runner 12 carried only A."""
-    assert findings(repo, {**OLD, 12: V}, {"ADR-1965.json": A}) == [
-        "the raises frozen as [12] must be the oldest raise files of the base in merge order with their kind"
-        " and reason: ['ADR-1965']"
+    assert findings(repo, {**OLD, 12: V}, {FILE_A: A}) == [
+        "the frozen raise 12 must be ADR-1965.json with its kind and reason (merge order)",
+        "PR-2059.json was removed or renamed without being frozen in merge order",
     ]
     assert findings(repo, {**OLD, 12: V, 13: A}, {}) == [
-        "the raises frozen as [12, 13] must be the oldest raise files of the base in merge order with their kind"
-        " and reason: ['ADR-1965', 'PR-2059']"
+        "the frozen raise 12 must be ADR-1965.json with its kind and reason (merge order)",
+        "the frozen raise 13 must be PR-2059.json with its kind and reason (merge order)",
     ]
 
 
-def test_a_partial_freeze_that_leaves_an_older_file_is_a_finding(repo: Path) -> None:
-    """V frozen while A is deleted without being frozen: the number of V is right, A is lost."""
+def test_a_partial_freeze_is_a_finding(repo: Path) -> None:
+    """V frozen while A is deleted: the number of V is right, A is lost."""
     assert findings(repo, {**OLD, 12: V}, {}) == [
-        "the raises frozen as [12] must be the oldest raise files of the base in merge order with their kind"
-        " and reason: ['ADR-1965']",
-        "ADR-1965.json was removed or renamed without being frozen under its name, kind and reason",
+        "the frozen raise 12 must be ADR-1965.json with its kind and reason (merge order)",
+        "PR-2059.json was removed or renamed without being frozen in merge order",
         "the runner version fell from 13 to 12",
     ]
 
 
 def test_a_freeze_with_another_kind_or_reason_is_a_finding(repo: Path) -> None:
-    other_kind = ("ADR-1965", "vm", A[2])
-    other_reason = ("ADR-1965", "rule", "another reason")
-    for frozen in (other_kind, other_reason):
+    for frozen in (("ADR-1965", "vm", A[2]), ("ADR-1965", "rule", "another reason")):
         assert findings(repo, {**OLD, 12: frozen, 13: V}, {}) == [
-            "the raises frozen as [12, 13] must be the oldest raise files of the base in merge order with their kind"
-            " and reason: ['ADR-1965', 'PR-2059']",
-            "ADR-1965.json was removed or renamed without being frozen under its name, kind and reason",
+            "the frozen raise 12 must be ADR-1965.json with its kind and reason (merge order)"
         ]
 
 
-def test_a_gap_a_changed_frozen_raise_and_a_rewritten_file_are_findings(repo: Path) -> None:
-    assert findings(repo, {**OLD, 13: A}, {"PR-2059.json": V}) == [
-        "the newly frozen raises [13] do not continue 11 without a gap"
+def test_a_gap_a_surplus_a_double_and_a_rewrite_are_findings(repo: Path) -> None:
+    assert findings(repo, {**OLD, 13: A}, {FILE_V: V}) == ["the frozen raises [13] do not continue 11 without a gap"]
+    assert findings(repo, {**OLD, 12: A, 13: V, 14: B}, {FILE_B: B}) == [
+        "PR-2070.json reuses a raise name: a name is never used twice, take PR-<n>.json",
+        "PR-2070.json is frozen as 14 and still a raise file",
     ]
-    assert findings(repo, {**OLD, 11: ("ADR-1000", "VM", "changed")}, {"ADR-1965.json": A, "PR-2059.json": V}) == [
-        "the frozen raise 11 (ADR-1000) changed or was removed"
+    assert findings(repo, {**OLD, 12: A, 13: V, 14: B}, {FILE_A: A}) == [
+        "ADR-1965.json is frozen as 12 and still a raise file",
+        "the frozen raises [14] have no raise file in merge order",
     ]
-    assert findings(repo, OLD, {"ADR-1965.json": A, "PR-2059.json": ("PR-2059", "rule", V[2])}) == [
+    assert findings(repo, {**OLD, 12: A}, {FILE_A: A, FILE_V: V}) == [
+        "ADR-1965.json is frozen as 12 and still a raise file"
+    ]
+    assert findings(repo, OLD, {FILE_A: A, FILE_V: ("PR-2059", "rule", V[2])}) == [
         "PR-2059.json was rewritten: a merged raise file is never changed"
     ]
 
 
-def test_a_bad_freeze_on_develop_fails_through_its_history(repo: Path) -> None:
-    merge(repo, "bad", {**OLD, 12: V}, {"ADR-1965.json": A})
-    found = GUARD.history(repo)
-    assert len(found) == 1
-    assert found[0].startswith("develop ")
-    assert found[0].endswith(
-        "must be the oldest raise files of the base in merge order with their kind and reason: ['ADR-1965']"
-    )
+def test_a_slip_on_develop_fails_every_change_until_a_repair_clears_it(repo: Path) -> None:
+    merge(repo, "slip", OLD, {FILE_A: A})  # develop lost V
+    assert findings(repo, OLD, {FILE_A: A}) == [
+        "PR-2059.json was removed or renamed without being frozen in merge order"
+    ]
+    merge(repo, "repair", OLD, {FILE_A: A, FILE_V: V})  # V restored with its bytes: it counts at its last addition
+    assert [added.name for added in GUARD.merge_order(repo, "develop")] == [FILE_A, FILE_V]
+    assert findings(repo, OLD, {FILE_A: A, FILE_V: V}) == []  # an unrelated change passes again
 
 
-def test_main_checks_the_tree_against_its_base_and_develop(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    write(repo, OLD, {"ADR-1965.json": A, "PR-2059.json": V})
+def test_a_raise_name_is_never_used_twice(repo: Path) -> None:
+    merge(repo, "freeze", {**OLD, 12: A}, {FILE_V: V})
+    merge(repo, "b", {**OLD, 12: A}, {FILE_V: V, FILE_B: B})
+    again = ("ADR-1965", "rule", "a new raise under an old name")
+    assert findings(repo, {**OLD, 12: A}, {FILE_V: V, FILE_B: B, FILE_A: again}) == [
+        "ADR-1965.json reuses a raise name: a name is never used twice, take PR-<n>.json",
+        "ADR-1965.json is frozen as 12 and still a raise file",
+    ]
+    assert findings(repo, {**OLD, 12: A}, {FILE_V: V, FILE_B: B, "ADR-1000.json": again}) == [
+        "ADR-1000.json reuses a raise name: a name is never used twice, take PR-<n>.json"
+    ]
+    assert findings(repo, {**OLD, 12: A, 13: V, 14: B}, {}) == []
+
+
+def test_a_name_develop_added_after_the_base_is_reused(repo: Path) -> None:
+    """Two changes add the same name: the second, not merged with develop, finds it in develop's history."""
+    git(repo, "checkout", "-q", "-b", "second", "develop")
+    merge(repo, "first", OLD, {FILE_A: A, FILE_V: V, FILE_B: B})
+    git(repo, "checkout", "-q", "second")
+    assert findings(repo, OLD, {FILE_A: A, FILE_V: V, FILE_B: B}) == [
+        "PR-2070.json reuses a raise name: a name is never used twice, take PR-<n>.json"
+    ]
+
+
+def test_main_checks_the_tree_against_develop(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write(repo, OLD, {FILE_A: A, FILE_V: V})
     assert GUARD.main([], root=repo) == 0
     assert capsys.readouterr().out == "runner version 13\n"
-    write(repo, OLD, {"ADR-1965.json": A})
+    write(repo, OLD, {FILE_A: A})
     assert GUARD.main([], root=repo) == 1
     assert "the runner version fell from 13 to 12" in capsys.readouterr().out
 
@@ -221,26 +252,41 @@ def test_main_without_history_exits_2(tmp_path: Path, capsys: pytest.CaptureFixt
     assert "fetch origin/develop first" in capsys.readouterr().out
 
 
-def test_main_fetches_develop_unshallowing_a_shallow_checkout(repo: Path, tmp_path: Path) -> None:
-    """The light check's checkout is shallow: `--fetch` completes the history from `origin` and passes."""
+def fetches(trace: Path) -> int:
+    return trace.read_text(encoding="utf-8").count("built-in: git fetch") if trace.exists() else 0
+
+
+@pytest.mark.parametrize("touches", [0, 4])
+def test_a_partial_shallow_clone_fetches_a_bounded_number_of_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, touches: int
+) -> None:
+    """The light check's checkout: shallow, then develop's history without contents. Whatever the number of develop's
+    commits that touched `runner_version.py`, the guard starts two fetches: the history and one batch of blobs."""
+    server = build(tmp_path / "server", touches)
     clone = tmp_path / "clone"
-    subprocess.run(["git", "clone", "-q", "--depth=1", "--branch=change", f"file://{repo}", str(clone)], check=True)
+    url = f"file://{server}"
+    subprocess.run(
+        ["git", "clone", "-q", "--filter=blob:none", "--depth=1", "--branch=change", url, str(clone)], check=True
+    )
     assert git(clone, "rev-parse", "--is-shallow-repository") == "true"
+    write(clone, {**OLD, 12: A}, {FILE_V: V})  # a freeze: the guard reads the bytes A was added with
+    trace = tmp_path / "trace"
+    monkeypatch.setenv("GIT_TRACE", str(trace))
     assert GUARD.main(["--fetch"], root=clone) == 0
+    assert fetches(trace) == 2
     assert git(clone, "rev-parse", "--is-shallow-repository") == "false"
 
 
-def test_a_commit_before_the_rule_holds_no_raise_file_and_no_history(repo: Path) -> None:
-    before = git(repo, "rev-list", "--max-parents=0", "HEAD")
-    assert GUARD.raises_at(repo, before).files == {}
-    git(repo, "update-ref", "refs/remotes/origin/develop", before)
-    assert GUARD.history(repo) == []  # develop keeps the former rule: nothing of its history to check
-
-
-def test_main_fetches_develop_into_a_full_clone(repo: Path, tmp_path: Path) -> None:
+def test_a_full_clone_without_a_freeze_reads_no_raise_file(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full clone: the history fetch makes it a partial one, and the one batch reads the base's source alone."""
     clone = tmp_path / "full"
     subprocess.run(["git", "clone", "-q", "--branch=change", f"file://{repo}", str(clone)], check=True)
+    trace = tmp_path / "trace"
+    monkeypatch.setenv("GIT_TRACE", str(trace))
     assert GUARD.main(["--fetch"], root=clone) == 0
+    assert fetches(trace) == 2
 
 
 def test_the_script_runs_as_a_program(monkeypatch: pytest.MonkeyPatch) -> None:
