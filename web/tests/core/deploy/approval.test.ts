@@ -24,13 +24,15 @@ import {
   skKeyBlob,
   verifyApproval,
 } from '../../../src/core/deploy/sshsig';
-import type { DeployTarget } from '../../../src/core/deploy/targets';
-import { b64uDecode } from '../../../src/core/encoding/b64u';
+import { type DeployTarget, prepareTarget, sealTarget, storeTarget } from '../../../src/core/deploy/targets';
+import { b64uDecode, b64uEncode } from '../../../src/core/encoding/b64u';
 import { utf8 } from '../../../src/core/encoding/bytes';
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { ApprovalKey } from '../../../src/core/release/approvalKeys';
+import { setProfile } from '../../../src/core/store/slices/me';
 import type { TasksContext } from '../../../src/core/tasks/pull';
-import { FakeClient } from '../tasks/world';
+import { T0 } from '../log/world';
+import { FakeClient, taskWorld } from '../tasks/world';
 import { TargetsHub } from './targets-hub';
 import {
   approvalAuthenticator,
@@ -229,6 +231,21 @@ describe('the request of the page', () => {
     expect(deployed.status?.results.map((line) => line.kind)).toEqual(['approved']);
   });
 
+  it('takes no status of another target and skips entries without a header or meta', async () => {
+    const made = await world();
+    await made.put(made.text);
+    made.box.add(null);
+    made.box.add({ header: { kind: 'proposal' } });
+    await made.status(
+      'dfx-deploy-status-v1\ntarget host-b/api/service\ntime 2026-12-19T09:30:00Z\n' +
+        `deployed ${BASE}\nrequest ${made.id}\n`,
+    );
+    const found = await made.view();
+    expect(found.status).toBeNull();
+    expect(found.refusals).toEqual([]);
+    expect(offered(found)).toBe(true);
+  });
+
   it('refuses while the read of the mailbox stopped before its newest entries', async () => {
     const made = await world();
     await made.put(made.text);
@@ -375,6 +392,15 @@ describe('one signature with an approval passkey', () => {
     ).toBe('credential_invalid');
   });
 
+  it('refuses a signature whose key is not the one the person listed', async () => {
+    const made = await ready();
+    const listed = { ...made.first, fingerprint: made.second.fingerprint };
+    const view = await made.view();
+    expect(await failure(() => sign(made.context, made.auth.credentials, view, listed, RP, ORIGIN))).toBe(
+      'signature_invalid',
+    );
+  });
+
   it('does not count a passkey signature made for another origin', async () => {
     const made = await ready();
     const kept = await sign(made.context, made.auth.credentials, await made.view(), made.first, RP, ORIGIN);
@@ -423,5 +449,73 @@ describe('the address and the reader', () => {
   it('is not_found for an address of another form, before any read', async () => {
     const client = new FakeClient();
     expect(await failure(() => loadApproval(contextOf(client), 'x', 'a'.repeat(64), ORIGIN))).toBe('not_found');
+  });
+});
+
+describe('loading the page from the hub and the verified log', () => {
+  const OTHER = '0193d5c4-8f00-7000-8000-0000000000ff';
+
+  async function stored() {
+    const t = await taskWorld();
+    t.clock.now = NOW;
+    // an organization of the person whose log is not loaded yet comes first
+    setProfile(t.store, {
+      orgs: [
+        { org_id: OTHER, default_wg: OTHER, private: true },
+        { org_id: t.org, default_wg: t.wg, private: true },
+      ],
+    });
+    const hub = new TargetsHub(t.client, t.wg, t.me.id);
+    const by = await device();
+    const prepared = await prepareTarget(
+      {
+        label: 'Example service',
+        repository: 'example-org/service',
+        target: 'host-a/api/service',
+        deviceSig: by.line,
+        deviceKem: b64uEncode(by.kem.publicKey),
+        ask: [],
+      },
+      T0,
+    );
+    const target = await storeTarget(t.context, t.org, t.wg, await sealTarget(t.context, t.org, t.wg, prepared));
+    const text = approvalText();
+    hub.append(target.id, await proposal(by, target.readerKem, text, { target: target.id }));
+    const id = await requestIdOf(text);
+    const route = `GET /v1/deploy-targets/${target.id}`;
+    const load = (address = target.id) => loadApproval(t.context, address, id, ORIGIN);
+    return { t, hub, target, id, route, load };
+  }
+
+  it('opens the target in the organization whose log holds its workgroup, loading a log it does not know yet', async () => {
+    const made = await stored();
+    const { place, view } = await made.load();
+    expect(place).toEqual({ org: made.t.org, wg: made.t.wg });
+    expect(made.t.context.refreshLog).toHaveBeenCalledWith(OTHER);
+    expect(offered(view)).toBe(true);
+  });
+
+  it('is forbidden for a workgroup no log of the person holds, and for a person the log lets not read it', async () => {
+    const made = await stored();
+    const row = made.hub.row(made.target.id);
+    made.t.client.on(made.route, () => ({ target: { ...row, wg: OTHER } }));
+    expect(await failure(() => made.load())).toBe('forbidden');
+    const again = await stored();
+    again.t.store.update('me', (me) => ({ ...me, userId: null }));
+    expect(await failure(() => again.load())).toBe('forbidden');
+  });
+
+  it('is unavailable for an answer without a workgroup or of another target, and names why a record does not open', async () => {
+    const made = await stored();
+    made.t.client.on(made.route, () => null);
+    expect(await failure(() => made.load())).toBe('unavailable');
+    const other = await stored();
+    other.t.client.on(`GET /v1/deploy-targets/${OTHER}`, () => ({ target: other.hub.row(other.target.id) }));
+    expect(await failure(() => other.load(OTHER))).toBe('unavailable');
+    const broken = await stored();
+    broken.hub.row(broken.target.id).record = {};
+    const code = await failure(() => broken.load());
+    expect(code).not.toBe('none');
+    expect(code).not.toBe('unavailable');
   });
 });

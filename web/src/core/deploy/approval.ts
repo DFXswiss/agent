@@ -40,7 +40,7 @@ import {
   parseRequest,
   parseStatus,
   type RequestReason,
-  RequestRefused,
+  type RequestRefused,
 } from './request';
 import { NS_PROPOSAL, NS_STATUS, verifyApproval, verifyDeviceSignature, wrapAssertion } from './sshsig';
 import { type DeployTarget, openTarget } from './targets';
@@ -144,8 +144,8 @@ async function checkText(
   try {
     request = await parseRequest(opened.text);
   } catch (caught) {
-    if (!(caught instanceof RequestRefused)) throw caught;
-    return { request: null, refusals: [{ kind: 'text', reason: caught.reason }] };
+    // `parseRequest` throws nothing but `RequestRefused`
+    return { request: null, refusals: [{ kind: 'text', reason: (caught as RequestRefused).reason }] };
   }
   const notAfter = request.lines.find(([name]) => name === 'not-after')![1];
   if (request.requestId !== requestId || opened.meta.request !== requestId || opened.meta.not_after !== notAfter) {
@@ -164,8 +164,9 @@ async function checkText(
   try {
     checkTime(request, now);
   } catch (caught) {
-    if (!(caught instanceof RequestRefused)) throw caught;
-    refusals.push(caught.reason === 'expired' ? { kind: 'expired' } : { kind: 'text', reason: caught.reason });
+    // `checkTime` throws nothing but `RequestRefused`
+    const { reason } = caught as RequestRefused;
+    refusals.push(reason === 'expired' ? { kind: 'expired' } : { kind: 'text', reason });
   }
   return { request, refusals };
 }
@@ -298,7 +299,7 @@ async function placeOf(context: TasksContext, wg: string): Promise<Place> {
 export const validAddress = (target: unknown, request: unknown): boolean =>
   typeof target === 'string' && UUID7.test(target) && typeof request === 'string' && REQUEST_ID.test(request);
 
-/** The page of `/deploy/<target>/<request>` (module comment); a target that does not open is `header_invalid`. */
+/** The page of `/deploy/<target>/<request>` (module comment); a target that does not open is refused with its code. */
 export async function loadApproval(
   context: TasksContext,
   targetId: string,
@@ -312,7 +313,8 @@ export async function loadApproval(
   const place = await placeOf(context, wg);
   const target = await openTarget(context, place.org, wg, row);
   if (target.id !== targetId) return refused('unavailable', 200);
-  if (target.secret === null || target.reader === null) return refused(target.code ?? 'header_invalid', 200);
+  // a record that does not open leaves `secret` and `reader` null with its code (`openTarget`)
+  if (target.secret === null) return refused(target.code!, 200);
   const { entries, cut } = await readEntries(context, target.id);
   return { place, view: await assemble(target, entries, requestId, context.now(), origin, cut) };
 }
