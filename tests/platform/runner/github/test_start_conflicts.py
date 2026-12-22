@@ -265,6 +265,8 @@ def world() -> dict[str, Any]:
                                     ".mcp.json": {"target": "x"},
                                     "AGENTS.md": "a\n",
                                     ".gitconfig": "g\n",
+                                    "typed.md": "t\n",
+                                    "gone.md": "g\n",
                                 }
                             }
                         ],
@@ -281,6 +283,8 @@ def world() -> dict[str, Any]:
                                     ".gitconfig": "x" * (merge3.TEXT_LIMIT + 1),
                                     "claude.local.md": "x\n",
                                     "new.txt": "one\n",
+                                    "typed.md": {"target": "t"},
+                                    "gone.md": None,
                                 }
                             }
                         ],
@@ -296,6 +300,10 @@ def world() -> dict[str, Any]:
                     # added on both sides with different lines, no ancestor: a protected one and an ordinary one
                     {"name": "p-added", "from": "main", "commits": [{"files": {"claude.local.md": "y\n"}}]},
                     {"name": "added-both", "from": "main", "commits": [{"files": {"new.txt": "two\n"}}]},
+                    # a regular file on both sides of which the base made a link: both sides hold it
+                    {"name": "p-typed", "from": "main", "commits": [{"files": {"typed.md": "t\nmore\n"}}]},
+                    # a regular file the base deleted and the head made a link: the side that kept it is no file
+                    {"name": "p-link-gone", "from": "main", "commits": [{"files": {"gone.md": {"target": "g"}}}]},
                 ],
             },
         ],
@@ -398,6 +406,10 @@ def test_the_incident_is_refused_with_its_files_and_current_develop_passes(store
         assert f"Conflicting files (1): {APP}." in str(refused.message)
         assert "No pull request was opened" in str(refused.message)
         assert posted(double) == []
+        # a head of the repository itself is compared by its commit, not by its branch name
+        develop, head = refs(double)["refs/heads/develop"], refs(double)["refs/heads/pulls-age-filter"]
+        journal = [path.split("?")[0] for path in double.journal()]
+        assert f"GET /repos/{REPO}/compare/{develop}...{head}" in journal
         # the same work from the current develop passes: the branch at develop's head costs no merge
         before = len(double.paths())
         made = await execute(env, "github.create_branch", {"repo": REPO, "branch": "fresh", "from": "develop"})
@@ -1119,6 +1131,8 @@ def test_a_line_conflict_next_to_a_binary_one_is_refused(store_dsn: str, double:
         ("p-large", "mergeability_unknown", "Files it cannot judge (1): .gitconfig."),
         ("p-added", "head_conflicts_with_base", "Conflicting files (1): claude.local.md."),
         ("added-both", "head_conflicts_with_base", "Conflicting files (1): new.txt."),
+        ("p-typed", "head_conflicts_with_base", "Conflicting files (1): typed.md."),
+        ("p-link-gone", "head_conflicts_with_base", "Conflicting files (1): gone.md."),
     ],
 )
 def test_every_shape_of_a_protected_conflict_is_judged_by_its_sides(
@@ -1127,7 +1141,8 @@ def test_every_shape_of_a_protected_conflict_is_judged_by_its_sides(
     """ADR-2039 section 2 (`_reclassified`): a link changed on both sides and a regular file against a deleted link (an
     ancestor that is no regular file) stay `protected` and refuse; a protected name deleted on the head and changed on
     the base is `modify_delete`, one whose base version is over `merge3.TEXT_LIMIT` is `binary` - both unknown, not
-    retryable. Added on both sides with different lines (no ancestor), a protected and an ordinary file refuse."""
+    retryable. Added on both sides with different lines (no ancestor), a protected and an ordinary file refuse. A file
+    both sides hold, one as a link, and a file the base deleted that the head made a link stay `protected`: refused."""
 
     async def body(env: Env) -> None:
         failed = await fails(env, "github.create_pull_request", {**pull(head), "repo": PROTECT})

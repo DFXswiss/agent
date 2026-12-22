@@ -322,3 +322,14 @@ def test_an_untrusted_conflict_may_be_clean_only_from_the_end() -> None:
     assert not merge3._merge_lines(base[::-1], ours[::-1], theirs[::-1], LABELS, anchored=False)[1]
     assert merge3.merge_text(b"".join(base), b"".join(ours), b"".join(theirs), LABELS)[1]
     assert merge3.untrusted_only(b"".join(base), b"".join(ours), b"".join(theirs))
+
+
+def test_an_untrusted_conflict_may_be_clean_only_from_the_start() -> None:
+    """The mirror of `test_an_untrusted_conflict_may_be_clean_only_from_the_end`: the merge over every region is clean
+    when the lines are matched from the start and conflicts when they are matched from the end, so the conflict is only
+    of untrusted regions as well - neither direction alone decides."""
+    base, ours, theirs = [b"b\n", b"b\n"], [b"b\n"], [b"x\n", b"b\n", b"b\n"]
+    assert not merge3._merge_lines(base, ours, theirs, LABELS, anchored=False)[1]
+    assert merge3._merge_lines(base[::-1], ours[::-1], theirs[::-1], LABELS, anchored=False)[1]
+    assert merge3.merge_text(b"".join(base), b"".join(ours), b"".join(theirs), LABELS)[1]
+    assert merge3.untrusted_only(b"".join(base), b"".join(ours), b"".join(theirs))
