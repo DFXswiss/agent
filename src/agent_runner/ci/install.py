@@ -721,6 +721,9 @@ def configuration(existing: Mapping[str, Any] | None, options: Options) -> dict[
 
 
 def service_plist(options: Options, program: Sequence[str], textfile_dir: Path) -> dict[str, Any]:
+    """The controller's LaunchDaemon (module docstring step 6). It names no resource limit (launchd.plist(5): such keys
+    of a system-wide daemon also set the machine's `kern.max*`); the controller bounds itself at its start
+    (`rlimits.bound_ci`, ADR-2020 L2 and L3)."""
     log = options.base / "log"
     return {
         "Label": LABEL,

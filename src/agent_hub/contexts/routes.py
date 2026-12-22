@@ -60,6 +60,7 @@ from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
+from agent_hub.pulls import age as pull_age
 from agent_hub.pulls import core_repos, device_pull, tasks
 from agent_hub.pulls import routes as pull_routes
 from agent_hub.sessions.effects import Effects
@@ -581,6 +582,7 @@ def _pr_links(
     limit: int,
     state: str | None = None,
     person: str | None = None,
+    older: str | None = None,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
@@ -589,6 +591,7 @@ def _pr_links(
         return store.list_links(
             connection,
             wg,
+            older=older,
             task_id=task_id,
             cursor=cursor,
             limit=limit,
@@ -617,7 +620,7 @@ def _by_person(context: HubContext) -> bool:
     auth="browser",
     right="wg:read",
     read_resource="workgroup.pr_links",
-    query_features={"person": features.PULLS_ONE_PAGE},
+    query_features={"person": features.PULLS_ONE_PAGE, "age": features.PULLS_AGE_FILTER},
 )
 async def get_pr_links(
     context: Context,
@@ -629,15 +632,21 @@ async def get_pr_links(
     limit: str | None = None,
     state: str | None = None,
     person: str | None = None,
+    age: str | None = None,
 ) -> dict[str, Any]:
     """The links of a workgroup (03-api.md); `person` (the feature `pulls_one_page`, a parameter of the route only while
-    it is on: off, the pipeline refuses it like any unknown one) keeps the links of one responsible person."""
+    it is on: off, the pipeline refuses it like any unknown one) keeps the links of one responsible person; `age` (the
+    feature `pulls_age_filter`, likewise, one of `agent_hub.pulls.age.AGES`) keeps the links whose pull request is
+    older than that (ADR-1516 section 11)."""
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
     found_task, found_cursor = _query("task", task, UUID7_RE), _query("cursor", cursor, CURSOR_RE)
     found_state, found_person = _query("state", state, STATE_RE), _query("person", person, UUID7_RE)
-    if found_person is not None and (found_task is not None or found_state not in PERSON_STATES):
-        # `person` is a parameter of the workgroup's open list and its list of open obligations only (the two lists
-        # the one page reads, each measured, PULLS-ONE-PAGE): with any other list it is refused like an unknown query
+    if age is not None and age not in pull_age.AGES:
+        raise HubError("request_invalid", detail={"pointers": ["/age"]})
+    if (found_person is not None or age is not None) and (found_task is not None or found_state not in PERSON_STATES):
+        # `person` and `age` are parameters of the workgroup's open list and its list of open obligations only (the two
+        # lists the one page reads, each measured, PULLS-ONE-PAGE, PULLS-AGE-FILTER): with any other list they are
+        # refused like an unknown query
         raise HubError("request_invalid")
     count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
     work = functools.partial(
@@ -650,6 +659,7 @@ async def get_pr_links(
         limit=count,
         state=found_state,
         person=found_person,
+        older=age,
     )
     return await asyncio.to_thread(work)
 
