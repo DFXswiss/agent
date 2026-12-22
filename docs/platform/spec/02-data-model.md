@@ -1246,7 +1246,7 @@ board).
   - Notes: deliveries per UTC day: received by event (every event, `reason` CHECK `^[a-z][a-z0-9_]{0,63}$` NOT VALID since `20261221213000_github_delivery_raw`), refused by reason, stored ones whose hand-off to the pull reader failed by event (`handoff_failed`, hub migration `20261214184152_handoff_failed_count`, ADR-1137 section 3), for the hub's textfile; not exported
 - Table: `github_hook_delivered`
   - Columns: `hook_id` PK (a `github_hook`), `deliveries` bigint (> 0), `last_received_at`
-  - Notes: since 2026-12-22 (hub migration `20261222203238_github_hook_delivered`, the repair of V65 of `hub-call-inventory.md`) each hook's rows in `github_delivery` and the newest `received_at` of them, moved by the feed's write in the same statement (`agent_hub.webhooks.store.RECORD`) and read by key by the operator's list (`GET /v1/platform/github-hooks`), which counted the feed before;
+  - Notes: since 2026-12-22 (hub migration `20261222203238_github_hook_delivered`, the repair of V66 of `hub-call-inventory.md`) each hook's rows in `github_delivery` and the newest `received_at` of them, moved by the feed's write in the same statement (`agent_hub.webhooks.store.RECORD`) and read by key by the operator's list (`GET /v1/platform/github-hooks`), which counted the feed before;
     the migration filled it from the feed in steps of 100,000 `seq`; an update only adds a delivery and raises the time, no row is deleted (E-66); not exported
 - Table: `github_budget_word`
   - Columns: (`identity`, `resource`, `device_id` → `device.id`) PK, `rate_limit`, `remaining`, `reset_at`, `seen_at`, `received_at`

@@ -1631,7 +1631,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sealed", T),
     ],
     "github_delivery_count": [("day", "date"), ("outcome", T), ("reason", T), ("count", BI)],
-    # each hook's deliveries and newest delivery, kept by the feed's write (V65, 20261222203238_github_hook_delivered)
+    # each hook's deliveries and newest delivery, kept by the feed's write (V66, 20261222203238_github_hook_delivered)
     "github_hook_delivered": [("hook_id", U), ("deliveries", BI), ("last_received_at", TS)],
     # every accepted delivery of every event completely and in the clear, and the relay's position (ADR-1937 W1,
     # migration 20261221213000_github_delivery_raw)
@@ -3568,7 +3568,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "host_release": ("user_id", "wg_id"),  # ADR-904 stage S4a
     "host_request": ("operation_id", "attempt"),  # ADR-904 stage S4a
     "github_delivery_count": ("day", "outcome", "reason"),  # ADR-798 addendum 1
-    "github_hook_delivered": ("hook_id",),  # one row per hook (V65)
+    "github_hook_delivered": ("hook_id",),  # one row per hook (V66)
     # one row per budget and executor, per budget and minute, per budget and window, per App and executor, per owner and
     # executor; the reports upsert on these keys (ADR-1051, 20261212160512_github_budgets)
     "github_budget_word": ("identity", "resource", "device_id"),
@@ -4731,7 +4731,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             assert granted == {"SELECT", "INSERT"}, table
         elif table in ("github_hook", "github_delivery_count", "github_hook_delivered"):
             # a hook is retired, never deleted; the daily counters and each hook's kept figures only grow (E-66,
-            # ADR-798 A1.2, V65)
+            # ADR-798 A1.2, V66)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in (
             "task_pin",
