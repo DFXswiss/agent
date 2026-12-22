@@ -1309,6 +1309,12 @@ class Estate:
                 (self.session, now),
             ),
             (
+                # the test VM of one test.run of the session, by the purpose its runner named (ADR-1836)
+                "INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at, recorded_at)"
+                " VALUES ('wvm-0000e5e5', %s, 'test_run', %s, 2, %s, %s)",
+                (self.session, device.id, now, now),
+            ),
+            (
                 # the computed costs of the session per UTC hour (ADR-1010 section 4)
                 "INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg_id, source, model_id, quantity,"
                 " value_micro_usd) SELECT to_timestamp(floor(extract(epoch FROM %s::timestamptz) / 3600) * 3600), id,"
