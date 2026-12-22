@@ -448,11 +448,13 @@ PRIOR_WORDS = (
 def _needed(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> bool:
     """Whether the fold needs a budget of a report (ADR-1914 section 2b): requests counted or held, a breakdown, or a
     word the hours do not have yet - the device's first word on the budget, another limit, a new window, a remaining
-    lower than the device's word (consumption, also of other consumers) or the device's first word in this hour. An
-    idle budget whose word did not move is folded by nothing, so the kept reports grow with use, not with time. The
-    comparison is with the device's merged word (`hub.github_budget_word`, the lowest remaining of all its reporters
-    within a window), so a kept budget carries that merged word (`_merged_word`): a report that is not kept never
-    names a lower remaining than the fold already has."""
+    lower than the device's word (consumption, also of other consumers) or the device's first report in this hour (its
+    word's `received_at` before the hour). An idle budget whose word did not move is folded by nothing, so the kept
+    reports grow with use, not with time. The comparison is with the device's merged word (`hub.github_budget_word`:
+    the word of the newest window any of its reporters named, the lowest remaining within it), so a kept budget
+    carries that merged word (`_merged_word`), also when its own reporter names an older window: a report that is not
+    kept never names a newer window or a lower remaining than the fold already has, whichever reporter of the device
+    reports first in an hour (Review 2 of d833f1e)."""
     if any(item.counted.values()) or any(item.held.values()) or item.calls or item.session_calls:
         return True
     if prior is None:
@@ -468,15 +470,21 @@ def _needed(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> bool:
 
 
 def _merged_word(item: Item, prior: tuple[Any, ...] | None) -> Item:
-    """A kept budget with the device's merged word of its window, as `WORD_UPSERT` keeps it: within the window of the
-    device's word the lower remaining of the two with the item's limit, otherwise the item's own word. One device can
-    carry two reporters of one budget (the CI controller and its runner's daemon): the device's first word in an hour,
-    kept for the fold, then names the lowest remaining GitHub named to the device in that window, also when the
-    reporter that saw it reports only later and is not kept (Review 1 of 3e3dd5c)."""
+    """A kept budget with the device's merged word, as `WORD_UPSERT` keeps it, and the item's own counts, holds and
+    breakdown: within the window of the device's word the lower remaining of the two with the item's limit; for an
+    item of an older window the device's word itself (its limit, remaining and reset), which `WORD_UPSERT` keeps
+    against that item; for a newer window the item's own word, which replaces the device's. One device can carry two
+    reporters of one budget (the CI controller and its runner's daemon): the device's first report in an hour, kept for
+    the fold, then names the newest window and the lowest remaining GitHub named to the device, also when the reporter
+    that saw them reports only later and is not kept (Review 1 of 3e3dd5c), and also when the first reporter is an idle
+    one with the word of an ended window (Review 2 of d833f1e)."""
     if prior is None:
         return item
-    _limit, remaining, reset_at, _received = prior
-    if item.reset != reset_at.timestamp() or item.remaining <= remaining:
+    limit, remaining, reset_at, _received = prior
+    reset = int(reset_at.timestamp())
+    if item.reset < reset:
+        return replace(item, limit=int(limit), remaining=int(remaining), reset=reset)
+    if item.reset != reset or item.remaining <= remaining:
         return item
     return replace(item, remaining=int(remaining))
 

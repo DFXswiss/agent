@@ -253,8 +253,26 @@ def test_two_reporters_of_one_device_keep_the_lower_remaining_in_a_new_hour(watc
     report(watch, watch.shared, daemon_idle)  # the device's first word in the new hour, kept
     report(watch, watch.shared, controller_idle)  # not kept: nothing counted, not lower than the device's word
     assert [row[:2] for row in _hours(watch)] == [(6750, 100), (6750, 100)]
+
+
+def test_an_idle_reporter_of_an_ended_window_first_in_an_hour_keeps_the_device_s_live_word(watch: Watch) -> None:
+    """Review 2 of d833f1e: one device, two reporters of one budget. Reporter B names the live window W (reset in the
+    next hour, 4000 remaining); reporter A repeats the word of a window that ended two hours before. In the next hour A
+    reports first: it is kept (the device's first report in the hour) and moves the device's `received_at` into the
+    hour, while `WORD_UPSERT` keeps W. B's unchanged word after it is not kept. The kept budget of A carries the
+    device's word W (`_merged_word`), so the hour shows W, whichever reporter came first. Red before: A's kept budget
+    carried its own ended window, which names no consumption, and the hour had no row."""
+    _hour(watch, 0)
+    live = item(watch, 4000, reset_in=4500)  # W: resets in the next hour
+    report(watch, watch.shared, live)
+    _hour(watch, 1)
+    stale = {**item(watch, 6000), "reset": live["reset"] - 7200}  # A: a window that ended
+    report(watch, watch.shared, stale)  # kept: the device's first report in this hour
+    assert watch.desk.rows("SELECT remaining FROM hub.github_budget_word") == [(4000,)]  # WORD_UPSERT kept W
+    report(watch, watch.shared, {**live, "seen": int(watch.now().timestamp())})  # not kept: W did not move
+    assert [row[:2] for row in _hours(watch)] == [(6750, 4000), (6750, 4000)]
     [budget] = admin(watch).browser.get(CAPACITY, params={"hours": "1"}).json()["budgets"]
-    assert budget["hours"][-1]["used"] == 6650
+    assert budget["hours"][-1]["used"] == 2750  # W's limit 6750 minus its remaining 4000
 
 
 def test_each_report_adds_to_its_hour_and_the_view_names_peak_p95_and_margin(watch: Watch) -> None:

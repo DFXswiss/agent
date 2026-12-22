@@ -12,7 +12,8 @@
 -- limit and remaining of the one word that named the highest consumption (limit minus remaining, `store.HOUR_UPSERT`),
 -- so an hour never measures one window's remaining against another window's limit; the capacity view reads at most
 -- one row per budget and hour instead of sixty.
--- A report's word (limit, remaining) counts for an hour only while its window touches the hour (`store.record`): an
+-- A report's word (limit, remaining) counts for an hour only while its window touches the hour (`store.touches` in the
+-- fold's `store._Pass.words`): an
 -- executor reports every budget it ever saw, also one whose window ended long ago, and that old word must not read as
 -- consumption of every later hour. The table starts empty: the minute rows kept since 2026-12-12 cannot tell a word
 -- of an ended window from a live one (they keep no reset), so they are not copied. `limit_live` says whether the
