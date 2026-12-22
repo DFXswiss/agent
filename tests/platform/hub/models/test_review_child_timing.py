@@ -27,7 +27,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.device.features import MODEL_ACCESS_ORDER, SUBAGENT_RETRY
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.http import timing
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access
@@ -41,6 +41,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
 from tests.platform.hub.models.test_program_limits import _pinned, _record
 from tests.platform.hub.models.test_program_limits_timing import SEEDED, _estate
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
 
 pytestmark = pytest.mark.timing
@@ -56,6 +57,15 @@ BOUND = 0.1
 TRIES = 20
 CHILDREN = 20_000
 LOG_QUERIES = 50_000
+RUNTIME = "agent.codex-app-server"
+ROOM = {
+    **CAPACITY,
+    "vm_slots_total": 128,
+    "vm_slots_free": 128,
+    "vm_memory_budget_mib": 128 * placement.CHILD_MIB,
+    "memory_free_mib": 128 * placement.CHILD_MIB,
+}
+"""The capacity of the other device: room for every child the tests place there (`placement.room` books each one)."""
 
 _CHILDREN = """
 INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id, created_at)
@@ -78,6 +88,19 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.bind(keys.hub.config)
     yield
     settings.unbind()
+
+
+def _other_device(keys: Keys, *features: str) -> None:
+    """The second program runs on both devices and both take remote children; the other device (`keys.issuer`) is
+    online with room: a review child never stays on its parent's device (ADR-1882, amendment "the reviewer never starts
+    on its parent's device" of 2026-12-21; the deviation from rule E-92 is ADR-1774 section 5 gap (d)), so it goes
+    there, as in `test_review_child._main`."""
+    desk = _desk(keys)
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s", [*features, CAPACITY_MOVE, RUNTIME], keys.issuer.id
+    )
+    desk.online(keys.issuer, ROOM)
+    desk.set_capacity(keys.issuer, ROOM)
 
 
 def _slowest(call: Callable[[], object]) -> list[float]:
@@ -106,11 +129,21 @@ def _load(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) 
         if not BEFORE:
             connection.execute(_CHILDREN, {"count": CHILDREN})
         connection.execute(_LOG_QUERIES, {"count": LOG_QUERIES, "now": keys.hub.clock()})
-        # the live sessions of the volume run on another device (a device holds tens of sessions, not thousands); the
-        # device state measured is the scene device's with the sessions of this test
+        # the live sessions of the volume run on a third device, never online (a device holds tens of sessions, not
+        # thousands); the device states measured are the scene devices' with the sessions of this test - the parent's
+        # and the other device's, where its review children run (`_other_device`)
+        parked = new_id()
         connection.execute(
-            "UPDATE hub.session SET device_id = %s WHERE device_id = %s AND state NOT IN ('stopped', 'failed')",
-            (keys.issuer.id, keys.device.id),
+            "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'device', %s)", (parked, keys.hub.clock())
+        )
+        connection.execute(
+            "INSERT INTO hub.device SELECT (jsonb_populate_record(NULL::hub.device,"
+            " to_jsonb(d) || jsonb_build_object('id', %s::text))).* FROM hub.device d WHERE d.id = %s",
+            (parked, keys.issuer.id),
+        )
+        connection.execute(
+            "UPDATE hub.session SET device_id = %s WHERE device_id IN (%s, %s) AND state NOT IN ('stopped', 'failed')",
+            (parked, keys.device.id, keys.issuer.id),
         )
     owner.execute("ANALYZE hub.log_query")
     if not BEFORE:
@@ -125,16 +158,17 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     desk = _desk(keys)
     _pooled(keys)
-    _obeying(keys, "agent.codex-app-server")
+    _obeying(keys, CAPACITY_MOVE, RUNTIME)
     task, session = desk.started()
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
+    _other_device(keys, MODEL_ACCESS_ORDER)
     ops = keys.bill.meter.ops
     figures: dict[str, list[float]] = {}
 
-    def register(who: str, op_type: str, **extra: Any) -> None:
-        body = {**ops.request(who, op_type), **extra}
-        response = ops.register(body)
+    def register(who: str, op_type: str, device: Any = None, **extra: Any) -> None:
+        body = {**ops.request(who, op_type, device=device), **extra}  # from the device the session runs on
+        response = ops.register(body, device)
         assert response.status_code == 200, response.text
 
     figures["POST /v1/device/operations subagent.request (ordinary)"] = _slowest(
@@ -161,17 +195,18 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
         figures["POST /v1/device/operations subagent.request (review child)"] = _slowest(
             lambda: register(session, "subagent.request", child_model="gpt-6.3-astra", child_profile="review")
         )
-        [(child,)] = keys.rows(
-            "SELECT c.session_id::text FROM hub.session_combination c JOIN hub.session s ON s.id = c.session_id"
-            " WHERE s.parent_session_id = %s ORDER BY c.created_at LIMIT 1",
+        [(child, placed)] = keys.rows(
+            "SELECT c.session_id::text, s.device_id::text FROM hub.session_combination c"
+            " JOIN hub.session s ON s.id = c.session_id WHERE s.parent_session_id = %s ORDER BY c.created_at LIMIT 1",
             session,
         )
+        assert placed == keys.issuer.id  # never on its parent's device (ADR-1882)
         keys.bill.scene.sessions[child] = (task, _desk(keys).wg)
-        _desk(keys).walk(child, "vm_assigning", "prompt_delivering", "working")
+        _desk(keys).walk(child, "vm_assigning", "prompt_delivering", "working", device=keys.issuer)
         figures["POST /v1/device/operations dfx.debug (review child, refused)"] = _slowest(
-            lambda: register(child, "dfx.debug")
+            lambda: register(child, "dfx.debug", keys.issuer)
         )
-        figures["GET /v1/device/state (with review children)"] = _slowest(lambda: keys.bill.meter.state(keys.device))
+        figures["GET /v1/device/state (with review children)"] = _slowest(lambda: keys.bill.meter.state(keys.issuer))
         with keys.hub.pool.connection() as connection:
             figures["access.facts_of (review child)"] = _slowest(
                 lambda: access.facts_of(connection, child, now, keys.hub.config.platform_root_key)
@@ -217,43 +252,46 @@ def test_the_refusal_of_a_child_and_the_sweep_answer_within_100_ms_at_production
     monkeypatch.setattr(policy, "gates_take_decision", lambda: True)  # every device takes it (ADR-1932)
     desk = _desk(keys)
     _pooled(keys)
-    _obeying(keys, "agent.codex-app-server")
+    features = [MODEL_ACCESS_ORDER, SUBAGENT_RETRY]
+    _obeying(keys, SUBAGENT_RETRY, CAPACITY_MOVE, RUNTIME)
     task, session = desk.started()
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
     monkeypatch.setattr(acceptance, "accepted", lambda program: program == "codex-app-server")
-    features = [MODEL_ACCESS_ORDER, SUBAGENT_RETRY]
-    keys.execute(
-        "UPDATE hub.device SET features = %s WHERE id = %s", [*features, "agent.codex-app-server"], keys.device.id
-    )
-    keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", features, keys.issuer.id)
-    room = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 3 * placement.CHILD_MIB}
-    desk.online(keys.issuer, room)
-    desk.set_capacity(keys.issuer, room)
+    # the review children go to the other device (never their parent's); once it refused them, their attempts wait
+    # for a device that runs the program other than their parent's and the refusing one (`child_retry.candidates`)
+    _other_device(keys, *features)
+    desk.set_capacity(keys.device, ROOM)  # the parent's device takes every ordinary child of the test
+    devices = {keys.device.id: keys.device, keys.issuer.id: keys.issuer}
     ops = keys.bill.meter.ops
     figures: dict[str, list[float]] = {}
+    # the review children first: once the other device refused children of the task, it takes none of the task for a
+    # while, so the ordinary children that follow are placed on the parent's device and refused there
     for kind, extra in (
-        ("ordinary", {"child_model": "claude-fable-5-2"}),
         ("review", {"child_model": "gpt-6.3-astra", "child_profile": "review"}),
+        ("ordinary", {"child_model": "claude-fable-5-2"}),
     ):
-        children = []
+        children: list[tuple[str, Any]] = []
         for _ in range(TRIES):
             response = ops.register({**ops.request(session, "subagent.request"), **extra})
             assert response.status_code == 200, response.text
-            [(child,)] = keys.rows(
-                "SELECT id::text FROM hub.session WHERE parent_session_id = %s AND device_id = %s"
-                " AND state = 'requested' ORDER BY created_at DESC, id DESC LIMIT 1",
+            created = keys.rows(
+                "SELECT id::text, device_id::text FROM hub.session WHERE parent_session_id = %s"
+                " AND retry_of IS NULL AND state = 'requested' ORDER BY created_at DESC, id DESC LIMIT 1",
                 session,
-                keys.device.id,
             )
+            assert len(created) == 1, (kind, len(children), response.text)
+            [(child, placed)] = created
+            if kind == "review":
+                assert placed == keys.issuer.id  # never on its parent's device (ADR-1882)
             keys.bill.scene.sessions[child] = (task, desk.wg)
-            desk.walk(child, "vm_assigning")
-            children.append(child)
+            desk.walk(child, "vm_assigning", device=devices[placed])
+            children.append((child, devices[placed]))
         found = []
-        for child in children:
+        for child, runs_on in children:
             with contracts_after():
                 started = time.perf_counter()
-                desk.transition(child, "failed", "capacity_exhausted")
+                desk.transition(child, "failed", "capacity_exhausted", device=runs_on)
                 found.append(time.perf_counter() - started)
         figures[f"refusal capacity_exhausted ({kind} child)"] = found
     waiting = keys.rows(

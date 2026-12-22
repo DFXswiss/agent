@@ -34,15 +34,27 @@ of the epoch is not asked: that is the client's display. The writers are looked 
 readers of the owner's `CK` once (the verified logs are cached by their head, so they are always the database's),
 every other author once. The result of the signature check of step 3 is kept by a digest of the exact stored bytes
 and the key (`_signed_epoch`); the key and the epochs are read at every verdict.
+
+The signature checks leave the request path where they can (ADR-1191, pull request #1942: 1,000 checks took about
+40 ms of an access decision right after a restart): every write of a subscription record has the check of the bytes it
+stores made at once in a worker thread of its own (`prepare`, called by `agent_hub.credentials.records.verify_record`),
+and the job `subscriptions.warm_signatures` makes the check of every stored record of both `KINDS` right after the
+hub's start and every hour after (`warm`; it never holds the start up, and a failure of one owner leaves the others to
+it). A verdict that meets bytes not checked yet - a check still in the worker, a changed key, a record beyond
+`SIGNED_KEPT`, a decision in the first moments after a start before the job has judged its records - checks them
+itself, as before: no check is ever skipped.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import threading
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -64,9 +76,11 @@ from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.log.platform import PlatformState
 from agent_hub.log.wraps import cred_readers
-from agent_hub.orgs.logs import member_orgs, org_row, verified_log
+from agent_hub.orgs.logs import member_orgs, org_row, platform_state, verified_log
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.subscriptions")
+"""The log of `warm`'s failures (`subscriptions.warm_signatures ...`)."""
 VERIFIED, UNVERIFIABLE = "verified", "unverifiable"
 KINDS = frozenset({SUBSCRIPTION, "openai_subscription"})
 """The subscription kinds this rule judges, each sealed under the owner's `CK` (`agent_hub.crypto.credential.KINDS`):
@@ -77,15 +91,23 @@ SIGNED_KEPT = 8192
 record's bytes - about 2 MB at most per hub process, whatever size the stored records have."""
 _SIGNED: OrderedDict[bytes, Any] = OrderedDict()
 _SIGNED_LOCK = threading.Lock()
+_CHECKS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="subscription-signatures")
+"""The worker of the checks made at the write of a record (`prepare`): outside the request that writes it."""
+WARM_PAGE = 200
+"""The records one transaction of `warm` reads and checks."""
+_WARM = "SELECT id, owner_id FROM hub.credential WHERE kind = ANY(%s) AND id > %s ORDER BY id LIMIT %s"
+"""The next page of the stored subscription records (`warm`), by the primary key."""
 
 
-def _identities(connection: Connection, records: list[UUID]) -> dict[UUID, Identity]:
-    """The stored subscription records among `records`, by ID (`load_identity` of each, in one read)."""
+def _identities(
+    connection: Connection, records: list[UUID], kinds: Iterable[str] = (SUBSCRIPTION,)
+) -> dict[UUID, Identity]:
+    """The stored subscription records of `kinds` among `records`, by ID (`load_identity` of each, in one read)."""
     if not records:
         return {}
     rows = connection.execute(
-        f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE id = ANY(%s::uuid[]) AND kind = %s",
-        (records, SUBSCRIPTION),
+        f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE id = ANY(%s::uuid[]) AND kind = ANY(%s)",
+        (records, sorted(kinds)),
     ).fetchall()
     return {identity.id: identity for identity in map(identity_of, rows)}
 
@@ -215,6 +237,70 @@ def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Any:
     return epoch
 
 
+def prepare(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Future[Any]:
+    """Have the signature check of the bytes a write stores made now, in the worker `_CHECKS` and not in the request
+    that writes them (module docstring): the same check `_signed_epoch` makes, kept for the verdicts that read the
+    record later. Its future gives the epoch the check found (None: the signature does not verify under `key`)."""
+    return _CHECKS.submit(_signed_epoch, header_text, ct, sig, key)
+
+
+def warm(connect: Callable[[], AbstractContextManager[Connection]], root_key: bytes) -> int:
+    """The verdict of every stored subscription record of both `KINDS`, at most `SIGNED_KEPT` of them by ID,
+    `WARM_PAGE` records per transaction of `connect` (module docstring): the signature checks are then made before a
+    request asks for them. Nothing is written; the number of records judged. It only fills the kept checks, which every
+    verdict makes itself when they are missing, so a failure never stops it: a page whose verified platform state cannot
+    be read (`platform_state`) and an owner whose records cannot be judged (a log that does not verify, `verified_log`;
+    a failed statement, in a savepoint of its own) are logged by the kind of the failure and left out, and the next page
+    or owner goes on (`_owner`)."""
+    after, judged, kinds = UUID(int=0), 0, sorted(KINDS)
+    while judged < SIGNED_KEPT:
+        with connect() as connection:
+            page = connection.execute(_WARM, (kinds, after, min(WARM_PAGE, SIGNED_KEPT - judged))).fetchall()
+            if not page:
+                break
+            platform = _platform(connection, root_key)
+            if platform is not _UNREADABLE:
+                owners: dict[UUID, list[tuple[UUID, UUID]]] = {}
+                for record, owner in page:
+                    owners.setdefault(owner, []).append((record, owner))
+                for owner, pairs in owners.items():
+                    judged += _owner(connection, owner, pairs, platform, kinds)
+        after = page[-1][0]
+    return judged
+
+
+_UNREADABLE: Any = object()
+"""The answer of `_platform` for a platform state that could not be read."""
+
+
+def _platform(connection: Connection, root_key: bytes) -> Any:
+    """The verified platform state for one page of `warm`, or `_UNREADABLE` (logged with the kind of the failure)."""
+    try:
+        with connection.transaction():
+            return platform_state(connection, root_key)
+    except Exception as error:  # `warm` only fills a cache; the requests check themselves
+        LOG.warning("subscriptions.warm_signatures platform_unreadable error=%s", type(error).__name__)
+        return _UNREADABLE
+
+
+def _owner(
+    connection: Connection,
+    owner: UUID,
+    pairs: list[tuple[UUID, UUID]],
+    platform: PlatformState | None,
+    kinds: list[str],
+) -> int:
+    """`of_records` for the records of one owner in a savepoint of its own; the number judged, 0 when it failed
+    (logged with the owner and the kind of the failure, never its text)."""
+    try:
+        with connection.transaction():
+            of_records(connection, pairs, platform, kinds=kinds)
+    except Exception as error:  # `warm` only fills a cache; the requests check themselves
+        LOG.warning("subscriptions.warm_signatures owner_failed owner=%s error=%s", owner, type(error).__name__)
+        return 0
+    return len(pairs)
+
+
 def _author(identity: Identity) -> str | None:
     """The author the stored header names, when the header names the record's ID, owner and its own stored kind, one
     of `KINDS` (module docstring, step 1); else None."""
@@ -248,17 +334,23 @@ def _verdicts(
 
 
 def of_records(
-    connection: Connection, records: Iterable[tuple[UUID, UUID]], platform: PlatformState | None
+    connection: Connection,
+    records: Iterable[tuple[UUID, UUID]],
+    platform: PlatformState | None,
+    *,
+    kinds: Iterable[str] = (SUBSCRIPTION,),
 ) -> dict[UUID, str]:
     """The verdict of every given record `(ID, owner)` of any owners, by record ID: the one verdict the owner's "My
     subscriptions" shows, also for the rows of other owners' subscriptions (`summary.shared_rows`) and for the access
     plan that places sessions on them (`agent_hub.models.access`, ADR-818 section 3). A record the hub does not hold
-    as the owner's subscription is `unverifiable`."""
+    as the owner's subscription is `unverifiable`. `kinds`: the stored kinds a record may have - the first program's
+    subscriptions for every reader, both `KINDS` for `warm`, which judges the second program's logins as well (their
+    rows of "My subscriptions", `summary.program_rows`)."""
     owners: dict[UUID, list[Identity]] = {}
     pairs = list(records)
     asked = [record for record, _owner in pairs]
     # every record in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
-    stored = _identities(connection, asked)
+    stored = _identities(connection, asked, kinds)
     for record, owner in pairs:
         identity = stored.get(record)
         if identity is not None and identity.owner.id == owner:

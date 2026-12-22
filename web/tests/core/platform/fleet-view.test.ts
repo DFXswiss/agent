@@ -86,6 +86,7 @@ describe('what needs attention', () => {
       ['pool', false],
       ['work', false],
       ['ci', false],
+      ['test_run', false],
       ['stopped', false],
       ['broken', true],
     ]);
@@ -130,6 +131,7 @@ describe('what needs attention', () => {
       ['pool', false],
       ['work', false],
       ['ci', false],
+      ['test_run', false],
       ['stopped', false],
       ['broken', true],
     ]);
@@ -188,6 +190,9 @@ describe('the figures of the page', () => {
       vms: 40,
       activeVms: 9,
       activeSessions: 14,
+      // ADR-1836: this hub sends no test VMs per kind - not known, never zero
+      testVms: null,
+      activeTestVms: null,
     });
     // an older hub counts no paused devices and no active work: not known, never zero
     expect(fleetCounts(parseFleet(EMPTY))).toEqual({
@@ -197,6 +202,8 @@ describe('the figures of the page', () => {
       vms: 0,
       activeVms: null,
       activeSessions: null,
+      testVms: null,
+      activeTestVms: null,
     });
   });
 
@@ -213,7 +220,8 @@ describe('the figures of the page', () => {
       summary: { devices: 1, online: 1, paused: 0, vms: 11, memory_alarms: 0, active_vms: 1, active_sessions: 2 },
     });
     expect(counted.devices[0]!.group_counts).toMatchObject({ agent: 1, pool: 5, stopped: 3, broken: 2 });
-    expect(counted.devices[0]!.active).toEqual({ sessions: 2, vms: 1 });
+    // ADR-1836: a hub that names no active test VMs of the device - not known, never zero
+    expect(counted.devices[0]!.active).toEqual({ sessions: 2, vms: 1, tests: null });
     expect(fleetCounts(counted)).toMatchObject({ vms: 11, activeVms: 1, activeSessions: 2 });
   });
 });
