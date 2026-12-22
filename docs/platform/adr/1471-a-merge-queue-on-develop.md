@@ -44,6 +44,7 @@ Since the owner's order of 2026-12-21 (ADR-1921 correction) no merge queue of `d
   GitHub sends that event only for the queue of `develop`, so no merge group of another base starts a run, and the required check stays missing there instead of skipped.
 - A merge group is no CI before Review 1: only a pull request whose head already passed Review 1, Review 2 and its light checks enters the queue, so ADR-902's hold stays as it is.
 - The release build checks of the web client run in every merge group run, like in a push run of `develop`: the merge result is the commit `develop` gets.
+  Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): a push runs them no more; a merge group run still does, and the release head gets them in the job `web` of `platform-web`.
 - `platform-static.yml` names no `merge_group` trigger: its check `static` is no required check, the queue waits only for required checks, and the push run of `develop` checks the merged commit anyway; it keeps the same job condition and first step as `platform-pr-check`.
   Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `static` is a required check of the hub's merges now, so `platform-static.yml` names the same `merge_group` trigger.
   The queue's ruleset of section 5 is withdrawn (correction of ADR-1921 of 2026-12-21), so the trigger stays dormant.
