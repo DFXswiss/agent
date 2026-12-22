@@ -93,7 +93,11 @@ UNKNOWN_TEXT = (
 UNANSWERED = "GitHub did not answer a read of the merge"
 UNANSWERED_STEP = "The platform tries again by itself; when it still fails, request the operation again later."
 TOO_LARGE = "the merge needs more file reads or a larger tree listing than the platform makes"
-TOO_LARGE_STEP = "Start from the current head of {base} instead (github.create_branch with from {base})."
+TOO_LARGE_STEP = (
+    "Repeating it computes the same, so it is not retried: start a new branch from the current head of {base}"
+    " (github.create_branch with from {base}) and carry your change over, which always passes; or make the change"
+    " smaller, or resolve the merge with {base} locally and push it, so less of the two sides differs."
+)
 
 
 def take(desired: Mapping[str, Any] | None) -> None:

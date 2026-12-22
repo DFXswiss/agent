@@ -18,11 +18,15 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
-from agent_runner.github import start_conflicts
+from agent_doubles.github.repos import SeedError
+from agent_runner.github import merge_base, start_conflicts
+from agent_runner.github.client import GitHubError
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.operations.failures import OPERATION_ERROR_CODES
 from agent_runner.subagents import guest_features
@@ -65,6 +69,7 @@ def world() -> dict[str, Any]:
                     },
                     {"name": "clean-feature", "from": "develop", "commits": [{"files": {"docs/other.md": "o\n"}}]},
                     {"name": "age-from-develop", "from": "develop", "commits": [{"files": {"docs/age.md": "age\n"}}]},
+                    {"name": "at-develop", "from": "develop", "commits": []},
                     {"name": "side", "from": "main", "commits": [{"files": {"README.md": "hello\nside\n"}}]},
                     {"name": "stacked", "from": "pulls-every-open-pr", "commits": [{"files": {"docs/s.md": "s\n"}}]},
                     {"name": "gh-pages", "commits": [{"files": {"index.html": "<p>pages</p>\n"}}]},
@@ -419,3 +424,132 @@ def test_an_older_guest_reads_the_codes_as_codes_it_knows() -> None:
     assert guest_features.without_start_codes({"status": "ok"}) == {"status": "ok"}
     assert (guest_features.STARTS, guest_features.without_start_codes) in guest_features.older_forms()
     assert guest_features.STARTS.name == "ADR-2039"
+
+
+def test_a_rate_limit_stays_on_the_quota_hold(store_dsn: str, double: GitHub) -> None:
+    """ADR-2039 section 4 (b): a rate limit of a read of the merge is no `mergeability_unknown` - the executor answers
+    GitHub's failure as every GitHub executor does (`upstream_error`, retryable, which the pipeline holds for the
+    account's quota and then retries); it counts neither as clean nor as a conflict, and nothing is created."""
+
+    async def body(env: Env) -> None:
+        compare = "GET /repos/{owner}/{repo}/compare/{basehead}"
+        double.faults({"route": compare, "kind": "primary_rate_limit", "times": 100})
+        params = {"repo": REPO, "branch": "w", "from": "pulls-every-open-pr"}
+        limited = await fails(env, "github.create_branch", params)
+        assert (limited.code, limited.retryable) == ("upstream_error", True)
+        assert "refs/heads/w" not in refs(double)
+        assert posted(double) == []
+
+    run(store_dsn, double, body)
+
+
+def test_reading_passes_on_a_rate_limit_and_every_other_refusal() -> None:
+    """`reading` maps only a read GitHub did not answer; a rate limit and a refusal pass on unchanged."""
+
+    async def through(error: GitHubError) -> Exception:
+        try:
+            async with start_conflicts.reading("topic", "develop"):
+                raise error
+        except (GitHubError, OperationFailed) as found:
+            return found
+        raise AssertionError("reading swallowed the error")
+
+    limited = GitHubError("rate_limited", status=403, retryable=True, retry_after=60.0)
+    assert asyncio.run(through(limited)) is limited
+    refused = GitHubError("forbidden", status=403)
+    assert asyncio.run(through(refused)) is refused
+    unanswered = asyncio.run(through(GitHubError("server_error", status=502, retryable=True)))
+    assert isinstance(unanswered, OperationFailed)
+    assert (unanswered.code, unanswered.retryable) == ("mergeability_unknown", True)
+
+
+class Answers:
+    """A client of canned answers by path: an exception is raised, anything else is the answer's data."""
+
+    def __init__(self, answers: dict[str, Any]) -> None:
+        self.answers = answers
+
+    async def request(self, _method: str, path: str, **_kw: Any) -> Any:
+        found = self.answers[path]
+        if isinstance(found, BaseException):
+            raise found
+        return SimpleNamespace(data=found)
+
+
+def test_a_working_branch_that_cannot_be_read_is_an_invalid_answer() -> None:
+    """Without `develop`, a default branch that is no branch name, or one without a head, is an invalid answer of
+    GitHub (`upstream_error` of the executor), never a working branch of the device's own choice."""
+    repo = "o/r"
+    develop = f"/repos/{repo}/git/ref/heads/develop"
+    missing = GitHubError("not_found", status=404)
+    for answers in (
+        {develop: missing, f"/repos/{repo}": {"default_branch": ""}},
+        {develop: missing, f"/repos/{repo}": {}},
+        {
+            develop: missing,
+            f"/repos/{repo}": {"default_branch": "trunk"},
+            f"/repos/{repo}/git/ref/heads/trunk": missing,
+        },
+    ):
+        with pytest.raises(GitHubError) as caught:
+            asyncio.run(start_conflicts.working_branch(Answers(answers), repo))  # type: ignore[arg-type]
+        assert caught.value.kind == "invalid_response"
+    found = {develop: missing, f"/repos/{repo}": {"default_branch": "trunk"}}
+    found[f"/repos/{repo}/git/ref/heads/trunk"] = {"object": {"sha": "c" * 40}}
+    assert asyncio.run(start_conflicts.working_branch(Answers(found), repo)) == ("trunk", "c" * 40)  # type: ignore[arg-type]
+
+
+def test_the_double_compares_across_its_fork_network_and_seeds_merge_commits(
+    start_github: Callable[..., GitHub],
+) -> None:
+    """The GitHub double compares a head named `<owner>:<ref>` - of the repository's own owner, or of an account's
+    fork, 404 for an account without one - and refuses to seed a merge of a branch it does not know."""
+    github = start_github(world=world())
+    headers = {"Authorization": f"Bearer {TOKEN}", "Accept": "application/vnd.github+json"}
+
+    def compare(basehead: str) -> int:
+        return httpx.get(f"{github.url}/repos/{REPO}/compare/{basehead}", headers=headers, timeout=10).status_code
+
+    assert compare("main...octo-org:develop") == 200
+    assert compare("main...octo-user:forkwork") == 200
+    assert compare("main...nobody:develop") == 404
+    broken = world()
+    broken["repositories"][2]["branches"][4]["commits"][0]["merge"] = "no-such-branch"
+    with pytest.raises(SeedError, match="cannot merge"):
+        start_github(world=broken)
+
+
+def test_a_head_at_the_base_tip_needs_no_merge(store_dsn: str, double: GitHub) -> None:
+    """A head that is the base tip merges without conflicts and costs no compare; GitHub itself then refuses the pull
+    request without commits, as before (`upstream_error`)."""
+
+    async def body(env: Env) -> None:
+        failed = await fails(env, "github.create_pull_request", pull("at-develop"))
+        assert failed.code == "upstream_error"
+        assert not [path for path in double.paths() if "/compare/" in path]
+        assert posted(double) == [f"POST /repos/{REPO}/pulls"]
+
+    run(store_dsn, double, body)
+
+
+def test_a_merge_larger_than_the_platform_computes_is_not_retried(
+    store_dsn: str, double: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2039 section 4 (a): more file contents than `merge_base.MAX_BLOB_READS` is `mergeability_unknown`, not
+    retryable, with the way out named; nothing is created."""
+    monkeypatch.setattr(merge_base, "MAX_BLOB_READS", 0)
+
+    async def body(env: Env) -> None:
+        params = {"repo": REPO, "branch": "w", "from": "pulls-every-open-pr"}
+        large = await fails(env, "github.create_branch", params)
+        assert (large.code, large.retryable) == ("mergeability_unknown", False)
+        message = str(large.message)
+        assert "it is not retried" in message
+        assert "github.create_branch with from develop" in message
+        assert "make the change smaller, or resolve the merge with develop locally and push it" in message
+        large = await fails(env, "github.create_pull_request", pull("pulls-age-filter"))
+        assert (large.code, large.retryable) == ("mergeability_unknown", False)
+        assert "refs/heads/w" not in refs(double)
+        assert posted(double) == []
+
+    run(store_dsn, double, body)

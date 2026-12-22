@@ -38,8 +38,11 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
    A read GitHub did not answer (`unreachable`, a server error) ends the attempt with `mergeability_unknown`, retryable: a read of the base tip, of the head commit, of the working branch or of the merge itself (`start_conflicts.reading`).
    A ref GitHub answers missing (`404`) is no unknown state: a missing head or base of a pull request stays `not_found`, as GitHub's refusal of the `POST` would be, and a missing `develop` makes the default branch the working branch.
    The bounded retry is the operation pipeline's existing one, three more attempts after 2, 8 and 30 seconds, then the operation fails retryable; the device adds no retry policy of its own (ADR-820).
-   A rate limit keeps its own handling: the pipeline holds the operation for GitHub's quota.
-   A merge the platform cannot compute - more file contents than `merge_base.MAX_BLOB_READS`, or a tree GitHub lists only truncated - is `mergeability_unknown` as well, not retryable, as a repetition would compute the same; its way out, starting from the current base, always passes.
+   Two departures from the order that asked for every unknown result to end retryable as `mergeability_unknown` (decision of the task's main session, 2026-12-22):
+   - (a) A merge larger than the platform computes - more file contents than `merge_base.MAX_BLOB_READS`, or a tree GitHub lists only truncated - is `mergeability_unknown`, not retryable: repeating the same computation gives the same answer.
+     Its message names the way out: start a new branch from the current base and carry the change over, which always passes, or make the change smaller, or resolve the merge with the base locally and push it.
+   - (b) A GitHub rate limit is not mapped to `mergeability_unknown`: it stays on the platform's own bounded quota hold, after which the platform retries the operation itself.
+   In both, the result counts neither as clean nor as a conflict, and nothing is created.
    Nothing is created before the check answered.
 5. **No base is exempt; the semantics are exact instead.**
    - The given base of a pull request is the one checked, never `develop` by default: a base that is another pull request's branch is technically checked against that branch and refused by no name, but no text recommends such a base (section 5a).
