@@ -111,13 +111,13 @@ history, which the minimum of 6 covers anyway. A new runner version adds its ent
 RESERVED: dict[int, str] = {
     11: "#1970 (P9b)",
 }
-"""Runner versions open pull requests hold below this branch's own (the orchestrator's order of the open raises: #1970
-11, #1939 12), only while the branch is in review: never a version released on develop, never the minimum, and never a
-version beside its `RAISES` entry. It must be empty when the branch merges. #1939 merges only after #1970 has merged
-(a hard prerequisite, ADR-1939 section 5): a runner that names 12 without #1970's runner change would claim a version
-it does not carry out - #1970's handling of a moved target, so a session would be answered twice. In the final merge
-of develop #1970 brings its `RAISES` entry, and its entry here is removed
-(`tests/platform/hub/device/test_runner_minimum_vm_only.py` fails while a reserved version has a `RAISES` entry)."""
+"""Runner versions open pull requests hold below `agent_runner.sync.ws.RUNNER_VERSION` (the orchestrator's order of the
+open raises: #1970 11, #1939 12, #1966 13): never a version released on develop, never the minimum, and never a
+version beside its `RAISES` entry. A reservation may stay when a later version merges first (the orchestrator's
+decision of 2026-12-22, ADR-1939 section 5): the pull request that holds it brings its `RAISES` entry when it merges,
+and the next merge of develop removes its entry here (`tests/platform/hub/device/test_runner_minimum_vm_only.py` fails
+while a reserved version has a `RAISES` entry). `MINIMUM` never rises for a reserved version, so no device is judged
+by it."""
 MINIMUM = 6
 """The runner version this hub release expects (module docstring): at most `agent_runner.sync.ws.RUNNER_VERSION` of the
 same release, and only ever raised for a reason of the kind `VM` (`RAISES`). 6 since ADR-1836: a runner of version 5

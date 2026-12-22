@@ -89,12 +89,11 @@ def test_every_runner_version_names_its_reason_and_kind() -> None:
 
 
 def test_a_reserved_version_is_never_a_released_one() -> None:
-    """`RESERVED` (ADR-1939 section 5) holds versions of open pull requests below this branch's own, only while it is
-    in review: each one below `RUNNER_VERSION` and named by its pull request, the branch's own version a raise of its
-    own, and a reserved version never one with a raise, so never one released on develop - the pull request that holds
-    it brings its `RAISES` entry when it merges, and the merge of develop that takes it must drop the reservation. So
-    `RESERVED` is empty once each of its versions has merged, as it must be when the branch merges (its prerequisites
-    merge first)."""
+    """`RESERVED` (ADR-1939 section 5) holds versions of open pull requests: each one below `RUNNER_VERSION` and named
+    by its pull request, the newest version a raise, and a reserved version never one with a raise, so never one
+    released on develop - the pull request that holds it brings its `RAISES` entry when it merges, and the merge of
+    develop that takes it must drop the reservation. So `RESERVED` is empty once each of its versions has merged; a
+    reservation may stay while a later version merges first."""
     reserved, raised = set(runner_version.RESERVED), set(runner_version.RAISES)
     assert all(version < runner_ws.RUNNER_VERSION for version in reserved), sorted(reserved)
     assert runner_ws.RUNNER_VERSION in raised
