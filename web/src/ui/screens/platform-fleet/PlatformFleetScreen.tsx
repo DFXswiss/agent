@@ -700,7 +700,7 @@ function VmTotal({
         {word && (
           <span className="md:hidden" data-testid="platform-fleet.device.vms.word">
             {' '}
-            {t('platform-fleet.inventory.word')}
+            {t(vmCount(device) === 1 ? 'platform-fleet.inventory.word.one' : 'platform-fleet.inventory.word.many')}
           </span>
         )}
       </span>

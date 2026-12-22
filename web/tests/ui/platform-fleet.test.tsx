@@ -1788,6 +1788,23 @@ describe('platform overview: devices of one model and their work', () => {
       expect(tile('active')).toHaveTextContent(figureText);
       expect(within(devices()[0]!).getByTestId('platform-fleet.device.active')).toHaveTextContent(cell);
       expect(within(devices()[0]!).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(groups);
+      // eight VMs: the word of a phone's row in the plural
+      expect(within(devices()[0]!).getByTestId('platform-fleet.device.vms.word')).toHaveTextContent(/^VMs$/);
+      cleanup();
+      // one VM: the word in the singular, "1 VM"
+      const one = await adminWorld();
+      one.client.on(GET, () =>
+        fleetBody(one, {
+          devices: [deviceJson({ group_counts: { ...NO_GROUPS, agent: 1 } })],
+          vms: [],
+          summary: { devices: 1, online: 1, paused: 0, vms: 1, memory_alarms: 0, active_vms: 0, active_sessions: 0 },
+        }),
+      );
+      mount(one, at, '/platform/fleet', {}, locale);
+      await waitFor(() => expect(devices()).toHaveLength(1));
+      const vms = within(devices()[0]!).getByTestId('platform-fleet.device.vms');
+      expect(vms.firstElementChild).toHaveTextContent(/^1 VM$/);
+      expect(within(vms).getByTestId('platform-fleet.device.vms.word')).toHaveTextContent(/^VM$/);
       cleanup();
     }
   });
