@@ -1433,6 +1433,10 @@ it runs on the device whose controller holds its head archive.
   setup), and the result names it; the session's device reads none for it.
   A value the target cannot read refuses the attempt `decision_missing` before any VM (`runner.runplace refused
   placement_id=... cause=decision_missing`), and the hub places the run elsewhere (counted toward `RUN_ATTEMPTS`).
+  On the target, setup runs from `accepted` to `started` (the transfer of the workspace included) and ends by
+  `work_until`; a setup the bound ends deletes the VM first and then reports the attempt `refused` with the reason
+  `lifetime` (`runner.runplace lifetime_reached placement_id=... phase=setup`), nothing having run, and the hub places
+  the run elsewhere (counted toward `RUN_ATTEMPTS`); only a job the bound ends after `started` is `timed_out`.
 - It applies to the VM of one `test.run` (scope `run`) and of one CI check or central build (scope `ci`), and is read
   once per run or check before its VM is obtained.
 - The clock is the host's monotonic clock and starts when the VM is allocated (`WorkVms.allocated_at`: its row is
@@ -1442,8 +1446,8 @@ it runs on the device whose controller holds its head archive.
 - Setup and job run as one task the host cancels at the deadline minus both windows (`Lifetime.work_until`), also while the
   guest does not answer; the job's limit is the requested one (default 3600 s; a shorter one stays) or what is left
   until then when that is shorter, given to the guest's helper too.
-  A run or check the bound ended is `timed_out` with the reason `lifetime`; one whose setup left no second does not
-  start its job.
+  A run or check the bound ended is `timed_out` with the reason `lifetime` (a placed run's attempt whose setup on its
+  target the bound ended is refused instead, above); one whose setup left no second does not start its job.
 - The tail and the memory timeline take at most `finalize_seconds` and never past the deadline minus
   `teardown_seconds`; what is not read by then
   comes from the host's mirror of the output (§12.2) or is left out.

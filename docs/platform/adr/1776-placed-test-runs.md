@@ -88,6 +88,7 @@ Its kept result is sealed to the source's key, which the target does not hold; i
 
 The target runs the job with the same code as the session's device (`TestRuns._execute_job` and `TestRuns.conclude`): the workspace mirrored with its files and execute bits, the time limit, the output mirror, the cancel.
 The run VM's lifetime of ADR-1849 is the target's, which holds the VM: it reads the hub's policy before it obtains the VM and bounds setup (the transfer of the workspace included), job and finalization from the VM's allocation there; a policy it cannot read refuses the attempt `decision_missing` before any VM, and the hub places the run elsewhere.
+Setup on the target runs from `accepted` to `started`; when the lifetime ends it, the target deletes the VM first and then reports the attempt `refused` with the reason `lifetime`, nothing having run, and the hub places the run elsewhere (counted toward `RUN_ATTEMPTS`); only a job the lifetime ends after `started` is `timed_out` with the reason `lifetime`.
 The run's row and events stay on the session's device; the VM on the target belongs to the session and task (its billing key) and is deleted with the run.
 
 ### 8. Timing (rule E-87, ADR-1191)

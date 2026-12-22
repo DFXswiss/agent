@@ -215,7 +215,12 @@ class Target:
             try:
                 async with bulkio.scratch_dir(self.runs.workvms.deps.scratch, holder.task_id) as scratch:
                     exported = scratch / "export.tar"
-                    received = await self._before_job(placement, order, exported, life)
+                    cut, received = await self._before_job(placement, order, exported, life)
+                    if cut:  # the lifetime ended setup: the VM goes first, the hub hears of it after (ADR-1849)
+                        deleted = True
+                        await self.runs.workvms.delete(vm, reason="run_ended")
+                        await self._report(placement, "refused", reason=lifetime.REASON)
+                        return
                     if received is None:
                         return
                     result = await self._run(
@@ -242,13 +247,13 @@ class Target:
 
     async def _before_job(
         self, placement: str, order: Mapping[str, Any], exported: Path, life: lifetime.Lifetime | None
-    ) -> Mapping[str, object] | None:
-        """`accepted`, the workspace and `started` (module docstring, steps 1 to 3): the opened order once the hub
-        gave `go`, else None. With the hub's lifetime (ADR-1849) the whole phase is setup and ends by `work_until`, as
-        the session's own device ends its setup (`TestRuns._run`): a transfer that hangs or a hub that does not answer
-        never keeps the VM beyond it. The attempt is then given up `lifetime` before anything ran (a report the hub
-        records as a refusal, or answers as gone when the start already counted, which its lease then ends), and the
-        VM goes with the caller."""
+    ) -> tuple[bool, Mapping[str, object] | None]:
+        """`accepted`, the workspace and `started` (module docstring, steps 1 to 3): `(False, the opened order)` once
+        the hub gave `go`, `(False, None)` when it did not. With the hub's lifetime (ADR-1849) the whole phase is setup
+        and ends by `work_until`, as the session's own device ends its setup (`TestRuns._run`): a transfer that hangs or
+        a hub that does not answer never keeps the VM beyond it - `(True, None)`, and the caller deletes the VM before
+        it gives the attempt up `lifetime` (a report the hub records as a refusal, or answers as gone when the start
+        already counted, which its lease then ends): no report to a hub that is away holds the VM."""
 
         async def steps() -> Mapping[str, object] | None:
             accepted = await self._report(placement, "accepted")
@@ -265,13 +270,12 @@ class Target:
             return received
 
         if life is None:
-            return await steps()
+            return False, await steps()
         done, found = await lifetime.bounded(steps(), life.work_until, self.runs.clock, self.runs.tick)
         if done:
-            return found
+            return False, found
         self.log(f"runner.runplace lifetime_reached placement_id={placement} phase=setup")
-        await self._report(placement, "refused", reason=lifetime.REASON)
-        return None
+        return True, None
 
     def _fields(self, order: Mapping[str, Any]) -> dict[str, object]:
         return seal.placement_fields(
@@ -292,7 +296,8 @@ class Target:
     async def _receive(self, order: Mapping[str, Any], exported: Path) -> dict[str, object] | None:
         """The order and the whole workspace over `workspace` (module docstring, step 2); None when it was refused.
         A broken stream is joined again while the attempt lives: the hub ends it once its transfer window passed (the
-        lease report then stops it, `stops`), so no time of this device decides how long it waits (rule E-76)."""
+        lease report then stops it, `stops`), or the hub's run VM lifetime ends setup (`_before_job`), so no time of
+        this device's own decides how long it waits (rule E-76)."""
         placement, source = str(order["placement_id"]), str(order["source"])
         fields = self._fields(order)
         keys = self.peer_keys(source, str(order.get("org_id") or ""))

@@ -564,12 +564,20 @@ def short_life() -> Any:
 def test_a_transfer_that_outlives_the_lifetime_gives_the_attempt_up_and_the_vm_goes(tmp_path: Path) -> None:
     """ADR-1849 on the target: from the VM's allocation the transfer of the workspace is setup, and setup ends by
     `work_until` - a stream that never delivers does not keep the VM. The attempt is given up `lifetime` before
-    anything ran (no `started`), and the VM is deleted at once."""
+    anything ran (no `started`), and the VM is deleted at once - before the report, which a hub that is away would
+    keep waiting for."""
     hub = Hub([{"state": "accepted"}, {"state": "refused"}])
     runs = Runs(tmp_path, policy=short_life())
     host = Host()
     runs.clock = host
     runs.tick = Host.tick
+    delete = runs.workvms.delete
+
+    async def deleted_first(vm: Any, *, reason: str) -> None:
+        hub.events.append("delete")
+        await delete(vm, reason=reason)
+
+    runs.workvms.delete = deleted_first
 
     def hanging(placement: str, phase: str, role: str) -> Any:
         @contextlib.asynccontextmanager
@@ -581,7 +589,7 @@ def test_a_transfer_that_outlives_the_lifetime_gives_the_attempt_up_and_the_vm_g
 
     made, logs = make(tmp_path, hub, runs=runs, connect=hanging)
     carry(made)
-    assert [event for event in hub.events if event != "alive"] == ["accepted", "refused"]
+    assert [event for event in hub.events if event != "alive"] == ["accepted", "delete", "refused"]
     assert hub.bodies[-1]["reason"] == "lifetime"
     assert runs.deleted == ["run_ended"]
     assert any("lifetime_reached" in line and "phase=setup" in line for line in logs)
@@ -617,7 +625,14 @@ def test_a_job_that_outlives_the_lifetime_ends_timed_out_and_names_the_lifetime(
     runs.conclude = conclude
     made, logs = make(tmp_path, Hub([{"state": "running"}]), runs=runs)
     life = lifetime.lifetime_for(short_life(), None, now=host(), wall=NOW)
-    opened = {"kind": "unit", "command": "forever", "cwd": "/workspace", "cpus": 1, "timeout_seconds": 3600, "vault": []}
+    opened = {
+        "kind": "unit",
+        "command": "forever",
+        "cwd": "/workspace",
+        "cpus": 1,
+        "timeout_seconds": 3600,
+        "vault": [],
+    }
     exported = tmp_path / "scratch" / "export.tar"
     exported.parent.mkdir()
     holder = made._holder(ORDER)
