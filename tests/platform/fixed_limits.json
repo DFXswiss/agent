@@ -1964,6 +1964,12 @@
   "src/agent_hub/webhooks/relay.py": {
    "PASS_LIMIT": "page"
   },
+  "src/agent_hub/ghmirror/facts.py": {
+   "MAX_NAME": "size"
+  },
+  "src/agent_hub/ghmirror/projector.py": {
+   "PASS_LIMIT": "page"
+  },
   "src/agent_hub/webhooks/routes.py": {
    "MAX_BODY": "size"
   },

@@ -365,6 +365,21 @@ def _row(table: str) -> dict[str, Any]:
             "answer": Jsonb({"error": "rights_denied", "reason": "no_grant"}),
             "at": NOW,
         },
+        # every action of a pull request the mirror projected (ADR-2032 S3a, migration 20261222201947_github_mirror)
+        "gh_pull_event": {
+            "id": new(),
+            "pull_id": 1212,
+            "repository_id": 7,
+            "number": 12,
+            "action": "opened",
+            "at": NOW,
+            "actor_id": 1,
+            "actor_login": "octocat",
+            "detail": None,
+            "seq": 1,
+            "written_at": NOW,
+            "source": "delivery",
+        },
         # every accepted GitHub delivery, whole (ADR-1937 W1, migration 20261221213000_github_delivery_raw)
         "github_delivery_raw": {
             "seq": 1,
