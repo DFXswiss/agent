@@ -279,13 +279,14 @@ def _room_elsewhere(
     """Whether a device of `eligible` other than the caller has room for the start (module docstring, "Room
     elsewhere"): its reported RAM covers the start (a test in memory), then with everything booked there. The bookings
     are read for at most `WEIGHED` devices per judgement, together with those the move read (`bookings`, filled in
-    here); once that many had no room, the answer is false (ADR-1191: a bounded number of statements)."""
+    here); once that many are read, a device not yet read is passed and the devices read already are still judged, and
+    when none of them has room the answer is false (ADR-1191: a bounded number of statements)."""
     for _, item, _fit in eligible:
         if item.device_id == caller or not room.has_room(item, need, 0):
             continue
         if item.device_id not in bookings:
             if len(bookings) >= WEIGHED:
-                return False
+                continue
             bookings[item.device_id] = room.booked_mib(db, item.device_id, now)
         if room.has_room(item, need, bookings[item.device_id]):
             return True

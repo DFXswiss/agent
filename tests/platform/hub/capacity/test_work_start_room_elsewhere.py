@@ -245,6 +245,32 @@ def test_the_record_reads_the_bookings_of_at_most_weighed_devices(
     assert elsewhere(scene, sub) == [False]
 
 
+def test_a_device_the_move_read_counts_after_the_bound_is_used_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The move read the bookings of `starts.WEIGHED` devices; one of them has room for the start (not for the whole
+    moved task) and comes after a device with room by its reported RAM that the move never read: the record passes the
+    unread device without a statement and still finds the room of the read one (Review 1 of #2097, pass 2)."""
+
+    class Item:
+        def __init__(self, device_id: str) -> None:
+            self.device_id = device_id
+
+    read = [f"read-{n}" for n in range(starts.WEIGHED)]
+    eligible: Any = [(0, Item("caller"), None), (1, Item("unread"), None)]
+    eligible += [(2 + n, Item(device_id), None) for n, device_id in enumerate(read)]
+    bookings = dict.fromkeys(read[:-1], 10_000) | {read[-1]: 0}
+    reads: list[str] = []
+
+    def booked(_db: Any, device_id: str, _now: Any, **_kw: Any) -> int:
+        reads.append(device_id)
+        return 0
+
+    monkeypatch.setattr(room, "booked_mib", booked)
+    monkeypatch.setattr(room, "has_room", lambda _item, need, booked_now: booked_now + need <= 4096)
+    assert starts._room_elsewhere(None, "caller", eligible, need=2048, now=None, bookings=bookings)  # type: ignore[arg-type]
+    assert reads == []
+    assert "unread" not in bookings
+
+
 def test_the_move_and_the_record_share_their_bound(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
     """A main session whose targets are all booked full: the move weighs `starts.WEIGHED` of them, and the record of
     the waiting start reads no further booking."""

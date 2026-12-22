@@ -916,7 +916,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Admission with grant 50.7, 49.9, 47.5 and 45.1, 48.9, 43.2; with move 111.2, 92.6, 89.0 and 89.6, 102.5, 111.3; booked full 105.8, 90.5, 89.2 and 91.8, 86.8, 98.5; disk later 23.6, 23.5, 20.3 and 21.6, 23.3, 33.1; disk impossible 22.0, 22.2, 37.5 and 72.0, 20.8, 41.2; the pool's disk 61.1, 30.8, 30.5 and 21.1, 22.1, 21.3.
 - The paths this pull request changes: main session waiting for the disk 60.4, 44.2, 40.4 and 89.5, 92.1, 94.6 (median at most 43.3 and 43.1; statements per request 54 and 78); subagent 4.5, 5.1, 4.8 and 70.6, 33.4, 80.6 (median 4.4 and 31.9; statements 21 and 56); cooldown 5.1, 4.7, 4.7 and 29.6, 79.4, 35.9 (median 4.5 and 33.7; statements 21 and 56).
 - Backstop ending a disk wait 106.0, 90.8, 83.1 and 86.7, 44.8, 94.8 (statements 54 and 78); cold requests at most 97.9 ms (base, main session waiting) and 58.1 ms (head).
-- Requests over 100 ms: base 3 of 945 (move 111.2, booked full 105.8, backstop 106.0), head 2 of 945 (move 102.5 and 111.3), on paths whose statements this change does not alter (65.1 per request on both); slowest statement 11.5 ms base and 53.0 ms head (a `COMMIT` of the impossible path), no statement over 100 ms.
+- Requests over 100 ms: base 3 of 945 (move 111.2, booked full 105.8, backstop 106.0), head 2 of 945 (move 102.5 and 111.3).
+- The head's two overruns are on the move path, whose statements this change does not alter (65.1 per request on both); the booked-full path is unaltered as well (79 on both).
+- The backstop path is altered (54 statements per request on base, 78 on head); its slowest warm request is 106.0 ms on base and 94.8 ms on head.
+- Slowest statement 11.5 ms base and 53.0 ms head (a `COMMIT` of the impossible path), no statement over 100 ms.
 - The cost of the record: on a pinned or cooling start about 27 ms more median (the workgroup's candidates read once more, 35 more statements); on a main session's wait 24 more statements (four bookings read in vain, the worst case) and no change of the median; no path over 100 ms because of it on these runs.
 
 ### V24
