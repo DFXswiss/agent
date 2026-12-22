@@ -42,6 +42,8 @@ RULE_UIDS = (
     "agent-hub-data-volume-warning",
     "agent-hub-data-volume-critical",
     "agent-hub-github-deliveries-fill-disk",
+    "agent-hub-github-hook-unhealthy",
+    "agent-hub-github-deliveries-lost",
     "agent-runner-vm-broken",
     "agent-runner-store-pool-timeouts",
     "agent-runner-vm-start-failed",

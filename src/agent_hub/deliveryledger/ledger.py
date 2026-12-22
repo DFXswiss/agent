@@ -90,7 +90,7 @@ class Stats:
     listed: dict[tuple[str, str], int] = field(default_factory=dict)
     redelivery_sum: dict[str, float] = field(default_factory=dict)
     redelivery_count: dict[str, int] = field(default_factory=dict)
-    redelivery_max: dict[str, float] = field(default_factory=dict)
+    redelivery_longest: dict[str, float] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def _hook(self, hook: str) -> str:
@@ -114,7 +114,7 @@ class Stats:
             value = max(seconds, 0.0)
             self.redelivery_sum[key] = self.redelivery_sum.get(key, 0.0) + value
             self.redelivery_count[key] = self.redelivery_count.get(key, 0) + 1
-            self.redelivery_max[key] = max(self.redelivery_max.get(key, 0.0), value)
+            self.redelivery_longest[key] = max(self.redelivery_longest.get(key, 0.0), value)
 
     def lines(self) -> list[str]:
         """The counts in the Prometheus text format (08-monitoring.md section 1)."""
@@ -128,7 +128,7 @@ class Stats:
             seconds: tuple[tuple[str, str, list[tuple[str, float]]], ...] = (
                 ("sum", "counter", sorted(self.redelivery_sum.items())),
                 ("count", "counter", [(hook, float(n)) for hook, n in sorted(self.redelivery_count.items())]),
-                ("max", "gauge", sorted(self.redelivery_max.items())),
+                ("max", "gauge", sorted(self.redelivery_longest.items())),
             )
         found: list[str] = []
         for table, (items, label) in tables.items():

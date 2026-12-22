@@ -201,6 +201,20 @@ The double serves the App's JWT, installation tokens narrowed to one repository,
 Without the double and these settings the DEV or STG hub holds no installation: it reads and writes nothing on GitHub and keeps running.
 While the containment of ADR-1759 section 0 holds, a DEV or STG hub leaves `AGENT_HUB_GITHUB_APP_*` unread (its start writes `agent-hub: dfx_app.disabled reason=not_production ignored=...`), so steps 1 to 5 take effect only once that containment is lifted or narrowed by its own reviewed change.
 
+### 2.4 The ledger of GitHub's deliveries (ADR-2032 S1, switch `github_delivery_ledger`)
+
+While the switch `github_delivery_ledger` of `src/agent_hub/features.json` is on, the job `deliveryledger.compare` compares, every 30 seconds, the list of deliveries of each webhook of a GitHub App the hub holds the key of (the reader App of §2.1, and "DFX Agent" while its provider is verified) with the stored deliveries, and asks GitHub to send each missing one again.
+It needs no setting of its own: it lists with the App's JWT, which needs no permission; the organization webhooks stay unlisted until the owner decides O-3 of `github-request-inventory.md`.
+`GET /v1/platform/github-mirror` (platform admins) shows each hook with `healthy`, its `reasons`, how far its list was compared, its open gaps and the newest of them.
+
+- `agent-hub-github-hook-unhealthy` with the reason `signature`: GitHub signs the webhook's deliveries with a secret no active hook of the hub holds.
+  Set the App's webhook secret at GitHub to the secret of the hook the hub issued for it (§ "Hooks" of `03-api.md` section 4.17); once a delivery is accepted again, the job asks GitHub to send the refused ones again by itself.
+- The reason `missing`: deliveries GitHub could not deliver are open; the job asks for each at once, again after two minutes, at most three times.
+  It stays only while the route does not answer GitHub (§6, the hub's health) or GitHub refuses the redelivery.
+- The reasons `not_compared` and `list_failed`: the list was not read within 90 seconds; `error.code` of the route names why (`hook_missing`: the App has no webhook at GitHub; `rate_limited`: the App's own limit; `unauthorized`: its key).
+- `agent-hub-github-deliveries-lost`: a delivery is gone for good (`expired`: older than GitHub's three days, or three redeliveries did not arrive) or an import was asked for (`import`: more than 2 000 missing in one walk, or the hub was down longer than three days).
+  Until the import of package S3 exists, the reader's reconciliation of the core repositories (§2.1) brings their state back; name the hook and the time in the incident.
+
 ## 3. Database and start
 
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;

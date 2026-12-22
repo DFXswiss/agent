@@ -31,6 +31,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
+- Since #2090: the new route `GET /v1/platform/github-mirror` (behind its switch) holds as [M69](#m69), with the statements of the job `deliveryledger.compare`; the counts above leave it out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
@@ -2423,6 +2424,14 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured: 2026-12-22 by #2021 at the hub (`agent_hub.http.timing`) and at the client, in `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py` on a work VM with 1 core and PostgreSQL 16.
 - #2021 named it M66, which #1811 took on develop first, then M67, which #1840 took on develop first; the ID is M68.
 
+### M69
+
+- Call: `GET /v1/platform/github-mirror` (ADR-2032 S1, behind the switch `github_delivery_ledger`), the ledger of GitHub's deliveries for platform admins (`agent_hub.deliveryledger.routes`): the right's check and three keyed statements, the hooks' rows (at most 50), the newest 50 open gaps through the partial index `gh_delivery_gap_open`, and the newest stored delivery by the primary key.
+- Volume: 200,000 stored deliveries, 50 compared hooks, on one hook 250,000 open `signature` gaps (a wrong secret for GitHub's three days at about one delivery a second) and 2,000 open `failed` gaps, and 500,000 closed gaps of every hook.
+- Figures: 200 requests, slowest 3.3 ms, p99 3.1 ms, median 1.8 ms; 0 over 100 ms, which the test asserts for every request.
+- The statements of the job `deliveryledger.compare` (no route) at the same volume, each in its own transaction, 200 calls each: slowest `close_stored` 43.0 ms (p99 35.7), `close_exhausted` 18.9 ms, `close_for_import` 16.1 ms, every other at most 5.6 ms; 0 over 100 ms, which the test asserts for every call.
+- Measured: 2026-12-22 by #2090 at the hub (`Timer` around the app's whole stack) in `tests/platform/hub/monitoring/test_delivery_ledger_timing.py` on a work VM with 1 core and PostgreSQL 16.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -3127,6 +3136,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/platform/fleet` | browser | plain | violation [V43](#v43) |
 | GET | `/v1/platform/github-budgets` | browser | plain | not measured |
 | GET | `/v1/platform/github-hooks` | browser | plain | not measured |
+| GET | `/v1/platform/github-mirror` | browser | plain | holds [M69](#m69) |
 | POST | `/v1/platform/github-hooks` | browser | plain | not measured |
 | POST | `/v1/platform/github-hooks/{id}/retire` | browser | plain | not measured |
 | GET | `/v1/platform/invites` | browser | plain | not measured |

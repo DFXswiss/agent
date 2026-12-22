@@ -1200,6 +1200,16 @@ board).
 - Table: `github_delivery_relay`
   - Columns: `id` smallint PK (= 1), `seq` bigint (the newest stored delivery handed on), `relayed_at` NULL
   - Notes: the one position of the relay `webhooks.relay` in `github_delivery_raw` (ADR-1937 section 4.5), seeded at 0 by its migration and only moved forward; not exported
+- Table: `gh_hook_health` **(new, ADR-2032 S1)**
+  - Columns: `hook` text PK (`app:<App ID>`; `org:` reserved for an organization webhook of open decision O-3), `kind` (`app`, `org`), `created_at`, `updated_at`, `lease_until` NULL, `through_at` NULL, `compared_at` NULL;
+    `walk_cursor` NULL (GitHub's cursor, at most 256 characters), `walk_top_at` NULL, `walk_started_at` NULL, `walk_missing` integer, `accepted_at` NULL, `listed_at` NULL, `error` NULL, `error_at` NULL, `import_reason` NULL (`missing`, `window`), `import_at` NULL, `open_failed`, `open_signature`
+  - Notes: one row per webhook whose list of deliveries the job `deliveryledger.compare` compares (hub migration `20261222182000_github_delivery_ledger`, `agent_hub.deliveryledger`): the lease of the hub process comparing it, how far its list was compared (`through_at`, GitHub's time; `compared_at`, the hub's),
+    the walk in progress, the newest delivery GitHub lists as accepted, the last answered or failed list request, an import a walk asked for and the open gaps by reason; replaced by each pass (class `cursor`); not exported (no org's data)
+- Table: `gh_delivery_gap` **(new, ADR-2032 S1)**
+  - Columns: (`hook`, `delivery_id`) PK, `attempt_id` bigint (GitHub's ID of the listed attempt a redelivery names), `event` NULL, `action` NULL, `repository_id` NULL, `installation_id` NULL, `status_code` (0 to 999; 0: no answer), `reason` (`failed`, `signature`, `request`, `owner`, `size`), `delivered_at`, `listed_at`;
+    `asks` smallint, `asked_at` NULL, `closed_at` NULL, `closed_by` NULL (`stored`, `settled`, `expired`, `import`); partial indexes of the open gaps by hook and reason, of the asked ones, and of every open gap by `delivered_at`
+  - Notes: one row per delivery GitHub lists that the hub does not hold (hub migration `20261222182000_github_delivery_ledger`): a refusal the route keeps (`request` `400`, `owner` `403`, `size` `413`) is closed `settled` at once; `failed` and `signature` stay open until the delivery is stored after a redelivery (`stored`), cannot be had again (`expired`) or an import replaces it (`import`);
+    appended once, `asks` counted and `closed_at`/`closed_by` set once, never deleted (E-66, class `kept`); not exported (no org's data)
 - Table: `github_delivery_count`
   - Columns: (`day`, `outcome` CHECK in (`received`,`refused`,`handoff_failed`), `reason`) PK, `count`
   - Notes: deliveries per UTC day: received by event (every event, `reason` CHECK `^[a-z][a-z0-9_]{0,63}$` NOT VALID since `20261221213000_github_delivery_raw`), refused by reason, stored ones whose hand-off to the pull reader failed by event (`handoff_failed`, hub migration `20261214184152_handoff_failed_count`, ADR-1137 section 3), for the hub's textfile; not exported
@@ -1958,7 +1968,8 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Meaning: a position
   - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's lowest remaining, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration),
     `org_member_span_fill` (the cursor of the one-time fill of the membership spans, `20261215074814_org_member_span`),
-    `github_delivery_relay` (the relay's position in `github_delivery_raw`, only moved forward; `20261221213000_github_delivery_raw`)
+    `github_delivery_relay` (the relay's position in `github_delivery_raw`, only moved forward; `20261221213000_github_delivery_raw`),
+    `gh_hook_health` (how far a webhook's list of deliveries was compared, replaced by each pass of the ledger job; the gaps stay in `gh_delivery_gap`, `20261222182000_github_delivery_ledger`)
   - Tables (ADR-1191): `audit_verify` (how far the job `audit.verify` verified the audit chain, `20261215151724_audit_verify`)
 - Class: `additive`
   - Meaning: an update only adds
@@ -1975,6 +1986,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `20261211180947_work_watchers`), `work_log` (a void sets `voided_at` and `voided_by` once, an edit adds the log that replaces it, the trigger `work_log_kept` refuses every other change and every delete; every log and void is audited as `task.worklog` / `task.worklog_void`; `20261214072516_work_logs`), `telegram_bot_use` (a removed or replaced bot keeps its row with `removed_at`;
     every change of state, claim, device or counters is audited as `telegram.status` with the values it replaced; `0099_telegram_bot`), `github_hook` (`retired_at` is set by a retire or a rotation, both audited; `0100_github_webhooks`), `github_delivery` (the writer may only insert;
     `0100_github_webhooks`),
+    `gh_delivery_gap` (a gap is appended once, its `asks` counted and `closed_at` and `closed_by` set once; `20261222182000_github_delivery_ledger`),
     `child_prompt` (`accepted_at` or `refusal` set once, `0104_child_prompts`), `child_jobs` (`ended_at` set once, a new run adds a row, `0104_child_prompts`), `ci_handover` (the state only moves forward, `started_at`, the outcome and the cancel set once, every step of a device audited;
     `0105_handed_runs`), `central_certificate` (the writer may only insert, a new certificate adds a row; `20261210111730_central_executor`), `monitor_run` (the outcome, times, counts and sealed parts set once by the report or the sweep, `woke` once;
     `20261211141501_monitor`), `monitor_wake` (`delivered_at`, `delivered_by` or `cancelled_at` set once, `turn_session` with the delivery, `turn_ended_at` and `turn_end_reason` once, the order audited as `monitor.wake`; `20261211141501_monitor`, `20261212065926_monitor_turn_end`), `monitor_notice` (`delivered_at` and `delivered_by` set once, the delivery audited as `monitor.notice`;

@@ -356,6 +356,20 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_hub_github_delivery_bytes_total` (bytes of the stored GitHub deliveries' bodies since the hub process started, by event; the bytes per delivery are this over `agent_hub_github_deliveries_total`; hub textfile, ADR-2032 S0, W4 of ADR-1937; Grafana rule `agent-hub-github-deliveries-fill-disk`)
   - Type: counter
   - Labels: `event`
+- Metric: `agent_hub_github_hook_unhealthy` (1 while a GitHub webhook whose list of deliveries the hub compares is not healthy for the reason, else 0; from the hooks' rows, `hub.gh_hook_health`; hub textfile, ADR-2032 S1; Grafana rule `agent-hub-github-hook-unhealthy`) / `agent_hub_github_hook_compared_age_seconds` (since its list was compared) / `agent_hub_github_hook_open_gaps` (its open gaps)
+  - Reason: `not_compared` (not compared within 90 seconds), `list_failed` (a list request failed since the last answered one), `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's secret is wrong)
+  - Type: gauge
+  - Labels: `hook` (`app:<App ID>`), `reason` / `hook` / `hook`, `reason` (`failed`, `signature`)
+- Metric: `agent_hub_github_delivery_gaps_total` (listed deliveries the hub did not hold, by reason: `failed`, `signature`, `request`, `owner`, `size`; the deliveries found missing per day are `increase(...{reason="failed"}[1d])`) / `agent_hub_github_delivery_gaps_closed_total` (closed gaps, by how: `stored`, `expired`, `import`; Grafana rule `agent-hub-github-deliveries-lost`);
+  kept in the hub process since its start, like the counters of S0 (hub textfile, ADR-2032 S1)
+  - Type: counter
+  - Labels: `hook`, `reason` / `hook`, `closed_by`
+- Metric: `agent_hub_github_redeliveries_total` (redeliveries asked, by GitHub's answer: `asked`, `gone`, `failed`, or the code of a request that got none) / `agent_hub_github_delivery_lists_total` (list requests, `ok` or a failure code); kept in the hub process since its start (hub textfile, ADR-2032 S1)
+  - Type: counter
+  - Labels: `hook`, `outcome` / `hook`, `outcome`
+- Metric: `agent_hub_github_redelivery_seconds_sum`, `_count`, `_max` (seconds from the hub's first listing of a missing delivery to its stored redelivery; the sum and count since the hub process started, the largest of them; hub textfile, ADR-2032 S1)
+  - Type: counter, counter, gauge
+  - Labels: `hook`
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
@@ -828,6 +842,12 @@ The rules:
 - Rule: `agent-hub-github-deliveries-fill-disk` (warning, ADR-2032 S0, W4 of ADR-1937 section 4.8)
   - Expression (sketch): `max by (server) (agent_hub_data_volume_free_bytes) / clamp_min(sum by (server) (rate(agent_hub_github_delivery_bytes_total[6h])) * 86400, 1) < 30` - the free disk lasts fewer than 30 days at the stored deliveries' bytes per day of the last six hours (the hub deletes no delivery); the operator sizes the disk (ADR-1937 section 4.8)
   - For: 60m
+- Rule: `agent-hub-github-hook-unhealthy` (warning, ADR-2032 S1)
+  - Expression (sketch): `max by (server, hook, reason) (agent_hub_github_hook_unhealthy) > 0` - a compared GitHub webhook is not healthy for the reason in the labels; `GET /v1/platform/github-mirror` names the hook and its gaps (runbook `hub-operation.md`)
+  - For: 5m
+- Rule: `agent-hub-github-deliveries-lost` (warning, ADR-2032 S1)
+  - Expression (sketch): `sum by (server, hook, closed_by) (increase(agent_hub_github_delivery_gaps_closed_total{closed_by=~"expired|import"}[1h])) > 0` - a listed delivery could not be had again, or an import of the owner's state was asked for instead
+  - For: 0m
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
   - For: 0m

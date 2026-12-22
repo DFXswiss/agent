@@ -310,6 +310,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - An owner is healthy when all four signals hold.
 - Signal 1, the list: the list of deliveries of each hook the hub may list was compared within the last 90 seconds, and every listed delivery is stored or recorded in `gh_delivery_gap`.
   A listed delivery the route refused for its owner, its headers or its body is recorded there as settled with that reason and is never asked for again, so the refusals of today keep no owner unhealthy.
+  Amended on 2026-12-22: S1 (#2090) builds signal 1 for the App webhooks (`hub.gh_hook_health.compared_at`, the reasons of `GET /v1/platform/github-mirror`); a `signature` gap is asked for again once a newer delivery of the hook was accepted, because a redelivery while the secret is wrong is refused again.
 - Signal 2, the projector: its position is at most 10 seconds behind the newest stored row.
 - Signal 3, the lag: the newest deliveries that carry a true event time arrived less than 60 seconds after it.
   Counted are only actions whose payload time is the time of the event itself: `pull_request` `opened` and `synchronize`, `issue_comment` `created`, `pull_request_review` `submitted`, `status`, and `workflow_run` and `check_run` `completed` of GitHub Actions.
@@ -623,6 +624,17 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: deliveries found missing per day, the time from GitHub's listing to the stored redelivery, and the list's requests per hour per hook.
 - Removes: nothing yet; it is the ground of every removal.
 - Switch: `github_delivery_ledger`.
+- Built on 2026-12-22 by #2090 as its first part (`agent_hub.deliveryledger`): the job `deliveryledger.compare`, the tables `gh_hook_health` and `gh_delivery_gap`, the redelivery, `GET /v1/platform/github-mirror` and the alarms `agent-hub-github-hook-unhealthy` and `agent-hub-github-deliveries-lost`.
+  The echo of own writes (signal 4) is the named second step S1b: the hub records the object and the family of an own write only for some of its own writers, and an echo of every write would add a statement to the write path of a session's operation, which the owner's limits keep out.
+  Until S1b the case "the hook is silent" is covered only where GitHub sends and fails (the list shows the failed attempts); a hook that sends nothing is bounded by the anchor, as section 5.1 says for a hook without an echo.
+- Hooks listed until O-3 is decided: only the webhook of a GitHub App the hub holds the key of, `app:<App ID>`, with that App's JWT (the reader App's through `github_access.AppHookDeliveries`, exit E3; "DFX Agent"'s through `DfxAppProvider.hook_page`, exit E2, under its rate guard).
+  O-3 blocks the organization webhooks' list and redelivery and the check of section 5.2 that two hooks of one owner make of each other; the one place a "yes" changes is `deliveryledger.sources.organization_hooks`, which holds none today, and the tables and the route take an `org:` hook as they take an `app:` hook.
+- The requests, derived from the code (`ledger` module docstring): one list request per page of 100 attempts, every 30 seconds per hook, down to the last compared delivery less 60 seconds; so 120 an hour while a hook lists at most 100 attempts in 90 seconds (4 000 an hour), 240 up to 8 000 an hour, at most 600 an hour (5 pages a pass) while a walk catches up after a stop;
+  redeliveries add at most 10 a pass (1 200 an hour) while gaps are due.
+  All carry the App's JWT, which GitHub counts against the App's own limit, not the installation's `core`; S0's counter shows them (`agent_hub_github_requests_total{caller="job deliveryledger.compare"}`, endpoints `GET /app/hook/deliveries` and `POST /app/hook/deliveries/*/attempts`).
+- The queries of the measurement: deliveries found missing per day `sum by (hook) (increase(agent_hub_github_delivery_gaps_total{reason="failed"}[1d]))`; the time from listing to the stored redelivery `agent_hub_github_redelivery_seconds_sum / agent_hub_github_redelivery_seconds_count` and `_max`;
+  the list's requests per hour per hook `sum by (exit, endpoint) (increase(agent_hub_github_requests_total{caller="job deliveryledger.compare"}[1h]))`, one exit per App; nothing is measured before the release.
+- What S1 does not verify yet: that a deactivated hook lists nothing (the double models it so, production's lists are read after the release) and the two premises of O-10, which stays open; a listed `413` is recorded as a settled gap, and the read of its repository comes with the synchronizer (S3, S6).
 
 ### S2: hook kinds and every event
 
@@ -750,6 +762,7 @@ What the packages add before anything is removed:
 - A `push` is the exception: its commit rows are written 200 per statement for each of the two commit tables, so the largest `push` of 2 048 commits takes 22 such statements beside the fixed ones, each within the bound.
 - At the measured peak of 6 417 deliveries an hour the projector applies 1.8 deliveries a second; the relay already walks the same rows at that pace.
 - Every statement of the projector and of the synchronizer is timed as a job's statement and alarmed above 100 ms (`hub.statement`), and each package shows its timing at production-like volume.
+  Amended on 2026-12-22: S1's job closes at most 50 gaps per statement and reads every row by key or through a partial index of the open gaps; at 250 000 open gaps of one hook and 500 000 closed ones its slowest statement took 43 ms and its route 3.3 ms on one core (`hub-call-inventory.md`, M69).
 - No derived column is computed by a scan: each has an index on the key it is recomputed for, as `hub.core_pull (head_sha)` today.
 - The Agent API routes of the mirror read by key or by a partial index over open rows, and each is measured with 50 repositories and 50 000 pull requests before it is used.
 - A text is never parsed out of a stored body inside a route that also answers facts; the text route of section 4.4 is bounded by bytes per page and measured by itself.

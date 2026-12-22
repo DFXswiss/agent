@@ -326,6 +326,10 @@
         "e93_agent_db_authority": {
           "type": "boolean",
           "description": "KONZEPT E-93, ADR-1869 part 1: the job evaluation.decide keeps one stored decision per open pull request of a core repository, read only from the Agent DB; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "github_delivery_ledger": {
+          "type": "boolean",
+          "description": "ADR-2032 S1: the job deliveryledger.compare compares the list of deliveries of every App webhook the hub may list with the stored deliveries and asks for the missing ones, and the route GET /v1/platform/github-mirror shows the hook health; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

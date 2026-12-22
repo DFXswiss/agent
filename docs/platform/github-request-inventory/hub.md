@@ -81,6 +81,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   - `HubTokens.token` → `writer_token` → `_token`, called by E4 and E5.
   - `installed_repositories` ← `Scope.refresh_installed` ← the passes of the reader, `glance.stages`, `centralbuilds.loop` and `merging.execute`.
 - **E3:** `Scope.refresh_installed` (the same four jobs) and `InstallationTokens.token` ← `AppWriter._token`, only with a provisioning record `writer=yes`.
+- Amended on 2026-12-22: package S1 (#2090) adds one caller to E2 and E3 each, the job `deliveryledger.compare`: `DfxAppProvider.hook_page` and `hook_redeliver` (E2) and `AppHookDeliveries.page` and `redeliver`, a subclass of `_AppHttp` (E3), list and redeliver the deliveries of the App's own webhook with its JWT (`GET /app/hook/deliveries`, `POST /app/hook/deliveries/{id}/attempts`); no new exit.
 - **E4:** job `merging.execute` → `executor.run_pass` → `_run` → `_look`, `_retried`, `_record`, `_out_of_queue` → `merged_at`, `queued`, `dequeue`, `merge`.
 - **E5:** job `release.facts` → `collect` → `read_facts`.
 - **E6:** job `prflow.live` → `sweep` → `run_pass` → `_carried_out` → `OrgWriters.write`.

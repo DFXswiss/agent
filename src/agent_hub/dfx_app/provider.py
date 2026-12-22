@@ -62,6 +62,10 @@ the merge writer, the coordination writes and the approval check - takes its tok
   verification is at most `VERIFY_SECONDS` old (`head_read_stale`). Any refusal - also a removed authorization or a
   refusal of the provider's own binding - ends it and drops its tokens at once; no other operation, role or writer
   ever reaches it.
+- **The App's own webhook** (ADR-2032 S1): `hook_page` and `hook_redeliver` list and redeliver the deliveries of the
+  App's webhook with the App's JWT, which needs no permission and mints no token, under the same rate guard and bounds;
+  only the job `deliveryledger.compare` calls them, and only while the provider is verified
+  (`agent_hub.deliveryledger.sources`).
 
 Every failure is a `DfxAppError` with a `code`, GitHub's status and GitHub's own message at most; no body, header,
 key or token. Nothing runs inside an Agent API request: the provider is used by the hub's jobs only (ADR-1191).

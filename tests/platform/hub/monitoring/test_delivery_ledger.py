@@ -180,7 +180,7 @@ def test_a_delivery_that_never_comes_is_redelivered_and_stored_within_90_seconds
     assert scene.reasons() == []
     assert scene.health()["open_failed"] == 0
     assert ledger.STATS.redelivery_count == {HOOK: 1}
-    assert ledger.STATS.redelivery_max[HOOK] <= 90
+    assert ledger.STATS.redelivery_longest[HOOK] <= 90
     assert ledger.STATS.closed == {(HOOK, "stored"): 1}
     assert ledger.STATS.asked == {(HOOK, "asked"): 1}
 

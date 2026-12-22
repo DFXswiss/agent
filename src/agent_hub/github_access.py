@@ -34,6 +34,8 @@ this module, with the organization it acts for.
   executor's token source (`InstallationTokens`) where no shared provider is configured; without it the executor's
   writer is wired only on the shared provider, whose scope is that of its own installation (`merging.jobs`), never
   this installation's.
+- **The App's own webhook** (`AppHookDeliveries`, ADR-2032 S1): the list and the redelivery of the deliveries of the
+  installation's App's webhook with the App's JWT, for the job `deliveryledger.compare` only; no token is minted.
 """
 
 from __future__ import annotations
