@@ -2,7 +2,8 @@
 // `start_device_capacity`): `GET /v1/monitoring/runner-hours` answers per UTC hour of a range of the capacity charts the
 // measured CPU core-seconds of the organization's sessions, work VMs and CI VMs the caller reads - everybody's per hour,
 // one line per person (the most first; beyond four people the first three and the hub's sum of the others) and one per
-// kind (`session`: Claude sessions, `workvm`: Ubuntu VMs, `ci`: CI runs). An hour before the bound the hub's back-fill
+// kind (`session`: Claude sessions, `workvm`: Ubuntu VMs, `ci`: the test VMs of CI checks, `test_run`: the test VMs
+// of `test.run`, ADR-1836). An hour before the bound the hub's back-fill
 // reached (`complete_from`), and an hour not begun by the hub clock (the end of a `30d` or `90d` window), has no figure
 // (null), never 0.
 //
@@ -14,8 +15,9 @@ import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import type { ChartData } from './series';
 
-/** The kinds of the split by kind, in the hub's order of its lines. */
-export const KINDS = ['session', 'workvm', 'ci'] as const;
+/** The kinds of the split by kind, in the hub's order of its lines: the two kinds of test VM (`ci`, `test_run`,
+ *  ADR-1836) apart from the ordinary work VMs (`workvm`), each VM in exactly one of them. */
+export const KINDS = ['session', 'workvm', 'ci', 'test_run'] as const;
 export type RunnerKind = (typeof KINDS)[number];
 
 /** How the bars are split: one part per person or per kind. */

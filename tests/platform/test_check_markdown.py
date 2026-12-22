@@ -743,8 +743,8 @@ def test_make_platform_lint_runs_the_check() -> None:
 
 
 def test_the_required_check_runs_it_on_every_pull_request() -> None:
-    """`platform-pr-check` is dispatched for every pull request after Review 1, Markdown-only ones included; the gate
-    dispatches `platform-static` only for its paths."""
+    """`platform-pr-check` is dispatched for every pull request after Review 1, Markdown-only ones included, and so is
+    `platform-static` since ADR-1921."""
     workflow = (REPO_ROOT / ".github" / "workflows" / "platform-pr-check.yml").read_text(encoding="utf-8")
     assert "\n        run: python3 -I scripts/check_markdown.py\n" in workflow
 

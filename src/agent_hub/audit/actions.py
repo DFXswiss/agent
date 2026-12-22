@@ -9,6 +9,12 @@ from __future__ import annotations
 AUDIT_ACTIONS = frozenset(
     {
         "agent.claim",
+        "deploy.target",
+        "deploy.entry",
+        "deploy.auth_refused",
+        "read.workgroup.deploy_targets",
+        "read.deploy_target",
+        "read.deploy_target.entries",
         "agent_profile.set",
         "agent_profile.delete",
         "task.agent_profile",
@@ -81,6 +87,8 @@ AUDIT_ACTIONS = frozenset(
         "pull_ignore.add",
         "pull_ignore.remove",
         "read.org.pull_open_counts",  # ADR-1516
+        "read.org.pull_open_history",  # the history of the open pull requests (`agent_hub.pulls.history`)
+        "read.org.pull_open_list",  # ADR-1516 section 5
         "read.org.pull_overview",  # ADR-1516
         "org.pull_overview",  # ADR-1516
         "read.platform.github_hooks",
@@ -136,6 +144,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.auto_merge_setting",
         "pr.auto_merge",
         "pr.merge_request",  # ADR-1660
+        "pr.release_approval",  # ADR-1821
         "pr.auto_fix_setting",  # ADR-1088 section 7
         "pr.auto_fix",  # ADR-1088 section 10
         "task.github_identity",
@@ -233,6 +242,7 @@ AUDIT_ACTIONS = frozenset(
         "github.default",
         "github.enablement",
         "github.installation",
+        "github.head_read_installation",
         "agent.confirm",
         "agent.handover",
         "session.orchestrator",
@@ -242,6 +252,7 @@ AUDIT_ACTIONS = frozenset(
         "agent.pairing",
         "agent.register",
         "agent.revoke",
+        "agent.takeover",
         "audit.repeat",
         "auth.login",
         "auth.passkey_add",
@@ -266,6 +277,11 @@ AUDIT_ACTIONS = frozenset(
         "credential.delete",
         "credential.put",
         "credential.rotate",
+        "subscription.transfer_start",
+        "subscription.transfer_item",
+        "read.org.subscriptions",
+        "read.org.subscription_transfers",
+        "read.org.subscription_transfer",
         "vault.put",
         "vault.policy",
         "vault.revoke",
@@ -375,6 +391,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.notices",  # ADR-1316 P4
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_repos",
+        "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",
         "attachment.stored",
@@ -496,6 +513,7 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.merge_orders",  # ADR-1433
         "read.workgroup.merge_grants",  # ADR-1660
         "read.workgroup.merge_requests",  # ADR-1660
+        "read.workgroup.release_approvals",  # ADR-1821
         "read.org.merge_freeze",  # ADR-1660
         "read.org.merge_managers",  # ADR-1660, owner decision of 2026-12-18
         "read.org.pr_intents",  # ADR-1661: the read-only view of the orchestration's intents

@@ -1434,7 +1434,11 @@ def test_status_of_a_working_device(case: Case) -> None:
         "INSERT INTO runner.outbox (origin_seq, item_kind, body_ct) VALUES (1, 'audit', '\\x00'),"
         " (2, 'audit', '\\x00'), (3, 'audit', '\\x00')"
     )
-    for key, value in (("pushed_origin_seq", "1"), ("hub_ws_last_connect", "2026-11-21T12:00:00Z")):
+    for key, value in (
+        ("pushed_origin_seq", "1"),
+        ("hub_ws_last_connect", "2026-11-21T12:00:00Z"),
+        ("warm_pool", "on"),
+    ):
         case.sql("INSERT INTO runner.sync_state (key, value) VALUES (%s, %s)", key, value)
     code, out, _ = case.cli("--json", "status")
     assert code == 0
@@ -1460,8 +1464,13 @@ def test_status_of_a_working_device(case: Case) -> None:
     assert by_name["runner.status.session"] == [
         {"session_id": pid("s1"), "state": "working", "wg_id": pid("wg"), "vm_id": "vm-00000001", "depth": 0}
     ]
-    assert by_name["runner.status.pool"] == [{"size": 1, "ready": 1}]
+    # the hub's switch `warm_vm_pool` as the daemon applied it last (ADR-1824): on, the fixed pool of 1
+    assert by_name["runner.status.pool"] == [{"size": 1, "ready": 1, "warm": "on"}]
     assert "SECRET" not in out
+    case.sql("UPDATE runner.sync_state SET value = 'off' WHERE key = 'warm_pool'")
+    code, out, _ = case.cli("--json", "status")
+    pool = [fact for fact in json.loads(out)["facts"] if fact["fact"] == "runner.status.pool"]
+    assert (code, pool) == (0, [{"fact": "runner.status.pool", "size": 0, "ready": 1, "warm": "off"}])
 
 
 def _outbox(dsn: str, step: Callable[[Any, bytes], Awaitable[int | bool]]) -> int | bool:
@@ -1589,11 +1598,12 @@ def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 65536)  # 60 GiB, twice: 14 VMs of 8 GiB + 208
     case.env["AGENT_RUNNER_WORKVM_SLOTS"] = "0"
     [unbounded] = lines(case.cli("status")[1], "runner.status.workvm")
-    assert (unbounded["slots"], unbounded["held"], unbounded["disk_quota_gib"]) == ("14", "0", "none")
+    assert (unbounded["slots"], unbounded["held"]) == ("14", "0")
+    assert "disk_quota_gib" not in unbounded  # #1855: no work VM disk quota, the hub allocates the measured disk
     case.env["AGENT_RUNNER_MEMORY_RESERVE_MIB"] = "32768"  # a set reserve replaces the base need
     assert lines(case.cli("status")[1], "runner.status.workvm")[0]["slots"] == "7"
     del case.env["AGENT_RUNNER_WORKVM_SLOTS"]
-    case.env["AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB"] = "500"
+    case.env["AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB"] = "500"  # retired (#1855): ignored, never shown
     now = datetime(2026, 11, 26, 9, tzinfo=UTC)
     for number, (slot, state) in enumerate(((0, "running"), (1, "stopped"), (1, "deleted"), (3, "stopped")), start=1):
         scope_task = pid(f"t{number}")
@@ -1621,7 +1631,7 @@ def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPa
     cpu_max = str(round(admission.cpu_load_max(None) * 100))  # about 1-2 cores of the test machine stay free
     assert found == {"slots": "7", "held": "2", "free": "5", "stopped": "2", "waiting": "2",
                      "memory_free_mib": str(32768 - 2 * (8192 + 208)), "load_max_pct": cpu_max,
-                     "disk_used_gib": "200", "disk_quota_gib": "500"}  # fmt: skip
+                     "disk_used_gib": "200"}  # fmt: skip
     assert 90 <= oldest < 150
     assert load >= 0
     # the device's admission per kind: active instances and the queue (a session hold counts while it runs)

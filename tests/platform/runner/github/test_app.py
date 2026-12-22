@@ -233,7 +233,7 @@ SCOPES = {
     "github.rebase": {**META, "contents": "write"},
     # the pull request first (`GET /pulls/{n}`), then git objects
     "github.merge_base": {**META, "contents": "write", "pull_requests": "read"},
-    "github.merge": {**META, "contents": "write", "pull_requests": "read"},
+    "github.merge": {**META, "contents": "read", "pull_requests": "read"},  # ADR-1905: the device writes no merge
     "github.create_pull_request": {**META, "pull_requests": "write"},
     "github.update_pull_request": {**META, "pull_requests": "write"},
     # a comment on a number GitHub decides by `issues` (an issue) or `pull_requests` (a pull request), and so the state

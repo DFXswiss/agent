@@ -22,7 +22,7 @@ from agent_runner.store.pool import open_pool
 from agent_runner.sync import extensions, outbox
 from agent_runner.sync.runtime import ATTRIBUTE, SyncRuntime
 from agent_runner.vm import capacity as capacity_module
-from agent_runner.vm import heartbeat, hostload, records, tasks, uninstall
+from agent_runner.vm import heartbeat, hostload, lima, records, tasks, uninstall
 from agent_runner.vm.capacity import Usage
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import Lima
@@ -187,6 +187,27 @@ def test_idle_task_probes_every_5_s_and_stops_idle_vms_every_60_s(fake_clock: An
     assert calls.count("idle") == 1
     assert calls.index("idle") == calls.index("health") + 12 + 1
     assert set(fake_clock.sleeps) == {5.0}
+
+
+def test_the_central_executors_linux_host_builds_a_manager_that_runs_no_vm(
+    fake_clock: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Config.container_host` (ADR-538 sections 1 and 2): its Lima answers every call as missing and it keeps no warm
+    VM, whatever a central certificate says."""
+    config = SimpleNamespace(
+        vm_prefix=PREFIX, vm_pool_cpus=4, vm_pool_memory_mib=8192, vm_disk_gib=20, memory_reserve_mib=32768,
+        vm_class="M6", pool_size=POOL_SIZE, vm_idle_seconds=1800, home=tmp_path / "home", vm_load_max_percent=85,
+        cpu_load_max_percent=80, guest_operator_root=True, vm_disk_free_min_mib=4096, container_host=True,
+    )  # fmt: skip
+    ctx = context(fake_clock)
+    ctx.config = config
+    ctx.pool = object()
+    ctx.identity = None
+    monkeypatch.setattr(registry, "capacity_usages", lambda: [])
+    manager = tasks.build_manager(ctx)
+    assert manager.env.central() is True
+    with pytest.raises(lima.LimaNotInstalled):
+        manager.env.lima.version()
 
 
 def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -376,7 +397,8 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
             )  # fmt: skip
             ctx.identity = None
             manager = tasks.manager_for(ctx)
-            manager.env.lima = Lima(harness.fake, prefix=PREFIX)
+            # the hub's switch `warm_vm_pool` on (ADR-1824): the warm VM this test hands to its session
+            manager.env.lima, manager.env.warm_pool = Lima(harness.fake, prefix=PREFIX), lambda: True
             manager.env.physical_mib = lambda: 32768 + 4 * 8400
 
             async def idle() -> float:  # the test machine's own load and disk do not decide here
@@ -424,7 +446,8 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
     assert notified == (2, 2)  # pushed and the heartbeat brought forward per state change
     assert capacity == {"vm_memory_budget_mib": capacity["vm_memory_budget_mib"], "vm_memory_used_mib": 8400,
                         "vm_slots_total": capacity["vm_slots_total"], "vm_slots_free": capacity["vm_slots_total"] - 1,
-                        "pool_ready": 0, "cpus": os.cpu_count(), "memory_total_mib": 32768 + 4 * 8400,
+                        "pool_ready": 0, "vm_pool_cpus": 4, "cpus": os.cpu_count(),
+                        "memory_total_mib": 32768 + 4 * 8400,
                         "vms_running": 1, "sessions_active": 0, "work_vms_running": 0,
                         # the input of the capacity warning (DEVICE-CPU): the room beside the VM. The first
                         # heartbeat of a runner has no previous CPU reading, so it carries no load measurement, and

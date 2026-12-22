@@ -1,0 +1,48 @@
+{
+  "device_kem": "GvrANcI_4S-RyBpOTlEiIp3JhiZFCq8tQjV0B60pBDc",
+  "device_sig": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA/4fnLA/kXEMrnmx4nL2PLpqitlwMmC6MDjQtQXb3ha",
+  "device_sk": "VwvWMD8U1arupY6ENkmfER9sT4Ac6mglPq3QcnnEFyk",
+  "proposal": {
+    "boxes": {
+      "reader": "LIe3x-56DHlC7q7tnYavAwXEeF2DP9q2EIzlEzEDnTKhxBh21Pltu9t1az1a5r0nWQp-5wPh4ZzfPGkLJ5v2y3Olj6uG0XcAPh9WIFavz_mcpgkA7Rsqw2nkHsr5A-VtVFRav0my151vNc-Pz1J-I9kF5Q1hiv0QSgjCaKN6bS7x-mGjMZEGNzuzGiPAGCdx7mz7p5Vt0TSfVfejezDnmSZHud-7EYnCoz63lzFyJJiT_T1jVf8Gakc0EKAVkdHbomUaBLaEuTfmQtzr2EMObFneF3Gj1Je07hQja6pM2Mi2iWg5vDN_ujZPDDQ5CIclRpdPjnp-JbgWtymaOFhfU0IGcQzto_c43IixVjnSE10IbrJqXyDzJ-1A-CIOvIT82dYMl0wgFLiF9Z9h9ZUvW4zQXpZd7xem4LR6gHUzaTEf7ADSpBlbDEYzUNI6PFaKpklNA_au-GVhdYRAi3q6MTRIAjzD7lQ9DZFtKVzveA-vAKhongtumlWFCL3QlGEztLdrzpCRrx3xMDmLS4KXCN4gZZTzZ8576fzsxaI2slUyKp1BqJ2mAoBsHq1OOlg9OpTDL4OA_vOIqX5VBZiqiaFplGPixguufQFJ8Jq9YmEzoEpGKkGTeztOaJrdG5VrgfmTDI0wv9snrhnYnRUyQJi2zAGCfvRQdEWyJ7p-PyWccbrrATQEPM3shZ_-DWslrI93S2-yJPKhdR8XYaTH6GYgJSbfclGBdcW-TZmcjd4lgif8EbRAhQz1rQ18BdIE95BZG8GJHHlYTjkF27UML49JXLjUiEJbTw9OXpu7yoMvMkjB_3HxV-YNSyx0q25GDuA3As0c8Tkx3Fkmt35nFSNdwbd457lRJUsko2PTQUSKDZQAEtinKpLa0GzQ_TzgKBud3EUdm6ZUBf0yoXGB64gpR8Rl6iZUlTK0e8QGeYHoRv5mleKsZTtjXwkSSVSuVetZidexP6PxG3PhVJaHeH1PT0hvNMerPlaNhAOMw4DMB_5gTmNeB6TH4WDl0OdPiCzvCe_be-xpMy-v3JtKstx1IL3fSoO7fQ"
+    },
+    "header": {
+      "enc_alg": "HPKE-X25519-A256GCM",
+      "id": "01a28f43-d165-7bec-9be4-1f334c8d9b89",
+      "kind": "proposal",
+      "meta": {
+        "not_after": "2026-12-20T09:00:00Z",
+        "request": "0335995dcdd64b7694d97dca9fb84840bcf6dfa75afcbfcbf1fba2e4a6ba6d15"
+      },
+      "target": "0193d5c4-8f00-7000-8000-000000000001",
+      "ts": "2026-12-19T09:00:05.000Z",
+      "v": 1
+    }
+  },
+  "proposal_other_key": {
+    "boxes": {
+      "reader": "TJUma0aF7rrFK98bp8sMFNNS-3_4c-9IQK1Io7LuSBrdA1aulcZ3NWsy4oPRedUOFYCE87czEEuv-TCMY72hGXoeeqAAJXyFve25tEeemLpGZWfbrbE_7LJccZ4SMnaKLx5Fv_SaH6cK8cB6iBKiyjWmWB3EBr3iou3jpib-Pff6sCNw3ZL8ase_PM6Rgp8diOLZb-Q0PfOT1k7iGZhr2x0Sa1toy0iNyrf5DyRU_Mr0eLTxdt2ifBuDTdYPcEPmlcebQIGyUb5iRqgKE-VMwTo3psbqc-IqAb7jwEnyeQOIpVF3s_H56xE9aqNHfLc0exubFSi-ijWZ51qV-jiK_6QgnWU9fX4vERQvM7dxZHzPoX5mEuYyPzDBlgL-Tr2qZEquOs-moQBl50rF2fEuXS0huZ3ZLj13ckVWbIekEDUjPm8rDYLPh9NbO141TdngjCXAmRV5o4TdFHHW2vI9LzZwJwJ9SQMwrpRQQ3xzlh7gtYSgWhToXguAMQ8V57gNtwmlrdVb6hVJ-gtEGvVegb2Tp_ROZ1ObSMRXtZJsmGqUnOQhN7clkxPYtfy1E6STR3Wl9yCQUcyQvy3bbzapDbdZr4VRJLwyTKywGIwirF8pVl79AgX6uuHmGi6XknJ7pqXfxg49BH6SGXqTsG-AYbUeYYwtR_9aEgfHdwLkx_TgzosvpxSeQMQylbWWmf_aWozagVxOUcgfFGPAppAYma0hr4yaFA1IxNJ9U8-tkswFG12NWTkDySDOZpH5s-OubikPYAusIcIbgGu8IE5gehMxuVguKInQyCHQONJLf31Pmg8ux96aN9X-bMsLd6GcwzJVUiWjiFZrtJaA5XLMlLx-9V-vvwajtiUAYONO6mpT8c9r5WWdOjI9Hu3WJxD74BOPTuKlcOYpQrWFBzdX57e1_weNf3ElwMWv_4Dk9JF96ePR7fHpD0X8ujj658peOmi7sXWjmH9cNLMZafxYHehVc8Nz6hHFmrn1wlq6QO_1VNTkiIjrqSEzYvI9Q1cmpRMbb32C5HAI9kGFeo31ILlJFkFmG4W1Zw"
+    },
+    "header": {
+      "enc_alg": "HPKE-X25519-A256GCM",
+      "id": "01a28f43-d167-7414-aab2-dcb5912adfb5",
+      "kind": "proposal",
+      "meta": {
+        "not_after": "2026-12-20T09:00:00Z",
+        "request": "0335995dcdd64b7694d97dca9fb84840bcf6dfa75afcbfcbf1fba2e4a6ba6d15"
+      },
+      "target": "0193d5c4-8f00-7000-8000-000000000001",
+      "ts": "2026-12-19T09:00:05.000Z",
+      "v": 1
+    }
+  },
+  "reader_kem": "xzil9dIRbh-_jQLSa3BLsOMGuo7BYJ1NFZhqm9TuhD8",
+  "reader_sk": "n53nBSPmxu54WGBcYweEYBkxodSIh75kV4VQr29jOuA",
+  "request": "0335995dcdd64b7694d97dca9fb84840bcf6dfa75afcbfcbf1fba2e4a6ba6d15",
+  "sig_other_key": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg9kzwUtY2j9xOwE4TBbahaL8AXR\nRsaXgrN2KEb8Z3lUcAAAATZGZ4LWRlcGxveS1wcm9wb3NhbAAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEAhSmlzwrCdBaYis4mF6vBW3Rn6m/kAlEhj2s/mMKCvHE\nl+/0OCNqqa7wYOWCj5PKs76T2sMiVSRRENqwr+bigA\n-----END SSH SIGNATURE-----\n",
+  "sig_other_namespace": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgD/h+csD+RcQyuebHicvY8umqK2\nXAyYLowONC1BdveFoAAAARZGZ4LWRlcGxveS1zdGF0dXMAAAAAAAAABnNoYTUxMgAAAFMA\nAAALc3NoLWVkMjU1MTkAAABA38EXNuS5xLVOYUAWWsI10Art2MDQhopMRiXtwF3Q9Ij0Mm\nWZfw0IYEGcfzqNpEZSfzNoBkNY7uwBuP/Z8B0cDQ==\n-----END SSH SIGNATURE-----\n",
+  "sig_sha256": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgD/h+csD+RcQyuebHicvY8umqK2\nXAyYLowONC1BdveFoAAAATZGZ4LWRlcGxveS1wcm9wb3NhbAAAAAAAAAAGc2hhMjU2AAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEA7W9tTg/t69Y1qQ6mvw9DF7X6O2LyZsIbEqFEpcIEOwY\nwwA+691mpK9mH3IG59Y4cLLrYyiNsJWjbHQSdcwDMF\n-----END SSH SIGNATURE-----\n",
+  "sig_sha512": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgD/h+csD+RcQyuebHicvY8umqK2\nXAyYLowONC1BdveFoAAAATZGZ4LWRlcGxveS1wcm9wb3NhbAAAAAAAAAAGc2hhNTEyAAAA\nUwAAAAtzc2gtZWQyNTUxOQAAAEAYlulwkOLF7ATPQFicf0izdg9HGc04eEphTBFpF2zNCk\nz01WodZZ+derfu/2DhhOQUI+I+EqDmuAYBh5IjJbYC\n-----END SSH SIGNATURE-----\n",
+  "target": "0193d5c4-8f00-7000-8000-000000000001",
+  "text": "dfx-agent-release-v1\nrepository DFXswiss/agent\nenvironment prd\ntarget agent-core/agent-hub\npull 2274\nbranch main\nbase 1111111111111111111111111111111111111111\nhead-branch staging\nhead 2222222222222222222222222222222222222222\ntree 3333333333333333333333333333333333333333\nartifact source\nissued 2026-12-19T09:00:00Z\nnot-after 2026-12-20T09:00:00Z\nnonce 0123456789abcdef0123456789abcdef\n"
+}

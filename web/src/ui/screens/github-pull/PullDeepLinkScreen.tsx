@@ -10,6 +10,8 @@
 //   responsible person, the review verdict, auto-merge and the actions the user's rights allow): the first
 //   `OVERVIEW_LIMIT` in the calm overview (`Overview`, `OverviewList`), then "Show all {n}" to the sub-page
 //   (`PullDeepLinkAllScreen`, the shared `FullListPage` with the orders newest and oldest first).
+// - For the release pull request `staging` -> `main` of DFXswiss/agent, the one release action of each workgroup that
+//   links it (`release/ReleaseSection.tsx`, ADR-1821), to a person with a live release grant there only.
 // - Per organization that names it, who is responsible and the other tasks that took part (`ResponsibleAnswer`).
 // - A pull request no task of a readable workgroup touched, and one the user has no access to, read the same: nothing
 //   tells them apart, so the page never discloses that an inaccessible workgroup knows it.
@@ -47,6 +49,7 @@ import { mergeRequestsOn } from '../../../core/work/features';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { MergeRequestSection } from '../../merges/MergeRequestSection';
+import { ReleaseSections } from '../../release/ReleaseSection';
 import type { RowProps } from '../../lists/WindowedList';
 import { PullHead, PullRow } from '../../pulls/PullRow';
 import { ResponsibleAnswer } from '../../pulls/Responsible';
@@ -258,6 +261,7 @@ function Found({
         </section>
       )}
       <MergeSections pull={pull} hits={hits} />
+      <ReleaseSections pull={pull} hits={hits} />
       {tasks.map(({ org, responsible }) => (
         <section key={org} className={CARD_SECTION} data-testid="deeplink.tasks" data-org={org}>
           <OrgName org={org} />

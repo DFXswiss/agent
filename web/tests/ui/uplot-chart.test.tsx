@@ -121,6 +121,24 @@ describe('the uPlot chart', () => {
     expect(plots[2]!.gone).toBe(true);
   });
 
+  it('draws a point between two gaps as a dot only with isolated', () => {
+    type Points = { series: { points?: { show: boolean; size?: number; filter?: unknown } }[] };
+    plots.length = 0;
+    const gaps: ChartData = { x: [0, 60, 120, 180, 240], series: [{ metric: 'open', values: [3, null, 4, 5, null] }] };
+    const plain = render(<UPlotChart {...props(gaps)} />);
+    // without isolated: no points, as every other chart
+    expect((plots[0]!.options as unknown as Points).series[1]!.points).toEqual({ show: false });
+    plain.unmount();
+    const view = render(<UPlotChart {...props(gaps)} isolated />);
+    const points = (plots.at(-1)!.options as unknown as Points).series[1]!.points!;
+    expect(points.show).toBe(true);
+    expect(points.size).toBe(5);
+    // the filter names the indices of the points that stand alone, read from the plot's own data
+    const filter = points.filter as (plot: { data: readonly (readonly unknown[])[] }, seriesIndex: number) => number[];
+    expect(filter({ data: [gaps.x, gaps.series[0]!.values] }, 1)).toEqual([0]);
+    view.unmount();
+  });
+
   it('is built again in the colours of the theme when the look of the page changes', async () => {
     type Drawn = {
       series: { stroke?: string }[];

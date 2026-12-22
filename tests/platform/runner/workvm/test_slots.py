@@ -701,7 +701,7 @@ def test_a_stopped_vm_that_lima_did_not_delete_stays_and_its_release_says_so(one
 
 
 def test_a_short_disk_quota_does_not_loop_on_a_stopped_vm_that_lima_keeps(world: World) -> None:
-    """The disk quota is short and the oldest stopped VM's slot is held by another VM while Lima fails to delete it:
+    """The disk room is short and the oldest stopped VM's slot is held by another VM while Lima fails to delete it:
     it stays stopped, and the waiting request asks Lima again only at its next wake, not in a tight loop (Review 1 of
     #1401: 231 deletions in 2 s)."""
     world.settings = dataclasses.replace(world.settings, slots=3, queue_seconds=2)
@@ -717,7 +717,7 @@ def test_a_short_disk_quota_does_not_loop_on_a_stopped_vm_that_lima_keeps(world:
         await vms.request(of(TASK_E), {"cpus": 4})  # the stopped VM's slot, the last one free
         assert (await vm_of(vms, TASK_E)).slot == stopped.slot
         await vms.release(of(TASK_C), {})  # a slot is free again; the disk of 2 running VMs and the stopped one is not
-        vms.deps.settings = dataclasses.replace(vms.deps.settings, disk_quota_gib=120)
+        world.disk_free_gib = 120  # measured free disk (#1855)
         world.fail.add("delete")
         with pytest.raises(OperationFailed) as waited:
             await vms.request(of(TASK_D), {"cpus": 4})
@@ -798,7 +798,7 @@ def test_a_stopped_vm_whose_slot_is_free_is_marked_deleting_as_before(one_slot: 
 
 
 def test_a_short_disk_quota_deletes_the_oldest_stopped_vm_visibly(world: World) -> None:
-    world.settings = dataclasses.replace(world.settings, disk_quota_gib=120)
+    world.disk_free_gib = 120  # measured free disk (#1855)
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         await vms.request(of(TASK), {"cpus": 4})

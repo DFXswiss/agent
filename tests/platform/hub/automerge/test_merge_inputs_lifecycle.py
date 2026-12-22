@@ -52,7 +52,7 @@ def test_with_the_executor_on_a_build_keeps_the_inputs_beside_the_facts(scene: S
     assert stub_inputs == ["invented-org/invented-core"]
     assert kept_facts(scene)[merge_inputs.KEY] == KEPT
     found = scene.decided()  # auto-merge decides on its own facts as before
-    assert (found["state"], found["reason"]) == ("merging", None), found
+    assert (found["state"], found["reason"]) == ("waiting", "executor_unavailable"), found
 
 
 def test_the_engine_assesses_the_requested_head_on_the_kept_facts(scene: Scene, stub_inputs: list[str]) -> None:

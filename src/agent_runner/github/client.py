@@ -39,7 +39,8 @@ with `If-None-Match`, whose `304` GitHub does not count.
 ADR-798: before every request (also a tarball's download) the budget scheduler admits it by its lane
 (`quota.Budget.hold`: writes always, background work and reads above their floors - the hub's shared view across the
 daemons of the identity, else 40 % and 15 % of the budget (ADR-1051) - and reads, below 50 % while the budget is
-behind its window, within their session's fair part), else it fails `rate_limited` until the reset, noted for the step
+behind its window, within their session's fair part), else it fails `rate_limited` until the reset (the fair share
+until the budget is on pace, a floor of the hub until its view runs out, `quota.Budget.recheck`), noted for the step
 and counted as a hold of its lane. A daemon's clients (`GitHubSettings.client`) give a kept answer of the repository
 or of a commit's checks again without asking while it is fresh (`quota.fresh_for`; every write to the repository ends
 that), and a `GET` that is already on its way for the same token and URL is joined instead of sent again
@@ -79,6 +80,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
 
+from agent_runner import hub_binding
 from agent_runner.github import quota, ready_shapes, vendor_names
 from agent_runner.httpshare import tls_context
 
@@ -210,11 +212,31 @@ class ReadyRefused(GitHubError):
         self.refusal = refusal
 
 
+class HubMismatchRefused(GitHubError):
+    """A request of a device whose identity and configuration name hubs of different environments
+    (`agent_runner.hub_binding`, ADR-1778): refused before it is sent, kind `forbidden`, never retryable; `ops.failure`
+    makes it `rights_denied` with `refusal`."""
+
+    def __init__(self, refusal: str) -> None:
+        super().__init__("forbidden", message=refusal)
+        self.refusal = refusal
+
+
+async def _bound(_request: httpx.Request) -> None:
+    """The request hook of every client (ADR-1778): nothing leaves a misconfigured device (`hub_binding.check`) - an
+    API call, a redirect target, a download or a Git fetch."""
+    try:
+        hub_binding.check()
+    except hub_binding.HubMismatch as refused:
+        raise HubMismatchRefused(str(refused)) from None
+
+
 def refused_here(error: GitHubError) -> bool:
-    """Whether the client itself refused the request before it was sent (`TextRefused`, `ReadyRefused`): a handler
-    that reads GitHub's `unprocessable` or `conflict` as an answer of GitHub (an existing branch, a lease) raises such a
-    refusal on instead, so it reaches the session with its own code and sentence (`ops.failure`)."""
-    return isinstance(error, TextRefused | ReadyRefused)
+    """Whether the client itself refused the request before it was sent (`TextRefused`, `ReadyRefused`,
+    `HubMismatchRefused`): a handler that reads GitHub's `unprocessable` or `conflict` as an answer of GitHub (an
+    existing branch, a lease) raises such a refusal on instead, so it reaches the session with its own code and
+    sentence (`ops.failure`)."""
+    return isinstance(error, TextRefused | ReadyRefused | HubMismatchRefused)
 
 
 WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
@@ -538,6 +560,7 @@ class GitHubClient:
             timeout=timeout,
             trust_env=False,
             verify=tls_context(trust_env=False),  # one per process, not one per client (HOT-63)
+            event_hooks={"request": [_bound]},  # ADR-1778: nothing leaves a device configured for another hub
         )
 
     @property
@@ -643,7 +666,8 @@ class GitHubClient:
 
     def _admit(self, resource: str, method: str) -> str:
         """The budget scheduler's admission (`quota.Budget.hold`): a request its lane may not send now fails
-        `rate_limited` until the reset, noted for the running step (the pipeline holds or waits it; the keeper
+        `rate_limited` for the scheduler's wait (until the reset, or below a floor of the hub until its view runs out,
+        `quota.Budget.recheck`), noted for the running step (the pipeline holds or waits it; the keeper
         skips) and counted as a hold of its lane (`quota.Budget.waited`; not for a query with a REST fallback, `_held`).
         The lane of the admitted request."""
         kind, session = quota.CALLER.get()

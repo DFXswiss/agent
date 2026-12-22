@@ -81,10 +81,14 @@ GRANT_INSERT = (
     "INSERT INTO hub.relay_grant (grant_id, session_id, executor_id, boot_key, sealed, created_at)"
     " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (grant_id) DO NOTHING"
 )
-SESSION_COLUMNS = "s.id, s.device_id, s.org_id, s.owner_id, s.bound_family, s.model_access, c.provider_family"
+SESSION_COLUMNS = (
+    "s.id, s.device_id, s.org_id, s.owner_id, s.bound_family, s.model_access,"
+    " COALESCE(sc.provider_family, c.provider_family)"
+)
 LIVE_FROM = (
     " FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
+    " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
     " WHERE s.state <> ALL(%s) AND d.kind = 'platform' AND %s = ANY(d.features)"
 )
 LIVE_SESSIONS = f"SELECT {SESSION_COLUMNS}{LIVE_FROM} AND s.id > %s ORDER BY s.id LIMIT %s"

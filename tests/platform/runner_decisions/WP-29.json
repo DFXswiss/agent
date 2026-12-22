@@ -1,5 +1,5 @@
 {
-  "ceiling": 31,
+  "ceiling": 30,
   "names": {
     "agent_cli.a38": {
       "MAX_TIMEOUT_S": "EB-01",
@@ -43,8 +43,7 @@
     },
     "agent_runner.github.merge": {
       "LOCK_WAIT_S": "DY-02",
-      "_decide": "GA-47",
-      "merge.decide": "GA-47"
+      "_decide": "GA-47"
     }
   },
   "settings": {}

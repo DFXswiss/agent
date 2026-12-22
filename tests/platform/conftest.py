@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 from coverage import Coverage
 
-from agent_hub import features
+from agent_hub import features, github_access
+from agent_runner import hub_binding
 from tests.platform import feature_switches, timing_guard
 from tests.platform.hub import statement_budget
 
@@ -189,6 +190,18 @@ def test_feature_file(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(features, "switches", feature_switches.reading(path))
         yield path
+
+
+@pytest.fixture(autouse=True)
+def github_access_fresh() -> Iterator[None]:
+    """Every test starts without a hub binding of the runner and without an installation of the hub process
+    (ADR-1778, `agent_runner.hub_binding`, `agent_hub.github_access`): a test that loads a device's configuration or a
+    hub's installation must not leave it to the next test."""
+    hub_binding.unbind()
+    github_access.reset()
+    yield
+    hub_binding.unbind()
+    github_access.reset()
 
 
 @pytest.fixture(scope="session")

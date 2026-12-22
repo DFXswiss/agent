@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/deploy-status-put.response.json",
+  "title": "PUT /v1/deploy-targets/{id}/status response",
+  "description": "The seq of the entry: 201 when stored now, 200 for a repeat of the same entry.",
+  "type": "object",
+  "properties": {
+    "seq": {
+      "$ref": "../common.json#/$defs/positive"
+    }
+  },
+  "required": [
+    "seq"
+  ],
+  "additionalProperties": false
+}

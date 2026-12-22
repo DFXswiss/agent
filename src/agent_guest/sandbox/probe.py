@@ -38,7 +38,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import IO
+from typing import IO, Literal
 
 SESSIONS_ROOT = "/srv/sessions"
 PLATFORM_PORT = 7700
@@ -362,17 +362,59 @@ def _landlock() -> ModuleType:
     return module
 
 
+ELF_MAGIC = b"\x7fELF"
+ET_EXEC, ET_DYN = 2, 3
+SYSTEM_BINARY = "/usr/bin/id"
+"""A dynamic system executable whose ``PT_INTERP`` names the system's real loader (the loader checks run it anyway)."""
+
+
+def check_elf_executable(path: str) -> None:
+    """``ENOEXEC`` unless ``path`` is a regular file with a well-formed ELF header of an executable (``ET_EXEC`` or
+    ``ET_DYN``, ELF version 1, a program header table): a malformed or non-ELF program is never taken for a static
+    one."""
+    if not os.path.isfile(path):
+        raise OSError(errno.ENOEXEC, f"{path} is not a regular file")
+    with open(path, "rb") as fh:
+        header = fh.read(64)
+    if len(header) < 52 or header[:4] != ELF_MAGIC or header[4] not in (1, 2) or header[5] not in (1, 2):
+        raise OSError(errno.ENOEXEC, f"{path} is not an ELF file")
+    is64 = header[4] == 2
+    endian: Literal["little", "big"] = "little" if header[5] == 1 else "big"
+    if header[6] != 1 or (is64 and len(header) < 64):
+        raise OSError(errno.ENOEXEC, f"{path} has a malformed ELF header")
+    e_type = int.from_bytes(header[16:18], endian)
+    e_version = int.from_bytes(header[20:24], endian)
+    phnum = int.from_bytes(header[56:58] if is64 else header[44:46], endian)
+    if e_type not in (ET_EXEC, ET_DYN) or e_version != 1 or phnum == 0:
+        raise OSError(errno.ENOEXEC, f"{path} is no ELF executable")
+
+
+def loader_of(landlock: ModuleType, program: str) -> str:
+    """The ELF loader the loader checks run: the program's own ``PT_INTERP`` (a dynamic program, as before), or for a
+    static program - which has none, so the session's ruleset makes no loader executable - the system's real loader
+    (``PT_INTERP`` of ``SYSTEM_BINARY``), which the session must not be able to run. Fails closed (``ENOEXEC``) for a
+    malformed program and when no real loader is found: the checks never run against a made-up path."""
+    check_elf_executable(program)
+    interpreter = landlock.elf_interpreter(program)
+    if interpreter is None:
+        check_elf_executable(SYSTEM_BINARY)
+        interpreter = landlock.elf_interpreter(SYSTEM_BINARY)
+    if interpreter is None or not os.path.isfile(interpreter):
+        raise OSError(errno.ENOEXEC, f"no ELF loader for {program}")
+    return str(interpreter)
+
+
 def restrict_like_a_session(claude: str, session_args: Sequence[str]) -> str:
     """Second layer: the session's own ruleset (``landlock.plan``), so the interpreter that started the probe is no
-    longer executable, exactly like a session after ``execv``. Returns the ELF interpreter of the Claude binary."""
+    longer executable, exactly like a session after ``execv``. Returns the loader the loader checks run
+    (``loader_of``): the program's ELF interpreter, or the system's real loader for a static program; it is found
+    before the layer is installed, since the layer no longer lets the probe read ``SYSTEM_BINARY``."""
     landlock = _landlock()
-    interpreter = landlock.elf_interpreter(claude)
-    if interpreter is None:
-        raise OSError(errno.ENOEXEC, f"{claude} has no ELF interpreter")
+    interpreter = loader_of(landlock, claude)
     kernel = landlock.Kernel()
     options = landlock.parse_args([*session_args, "--", claude])
     landlock.apply(landlock.plan(options, kernel.abi()), kernel)
-    return str(interpreter)
+    return interpreter
 
 
 def main(argv: Sequence[str] | None = None, *, out: IO[str] | None = None) -> int:

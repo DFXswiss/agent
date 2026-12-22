@@ -15,7 +15,15 @@
         "pull_requests": "read",
         "checks": "read",
         "statuses": "read",
-        "actions": "read"
+        "actions": "read",
+        "issues": "read"
+      }
+    },
+    "heads.read": {
+      "role": "reader",
+      "permissions": {
+        "metadata": "read",
+        "contents": "read"
       }
     },
     "merge": {

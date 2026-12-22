@@ -113,6 +113,7 @@ def test_task_is_registered() -> None:
     assert [
         TaskSpec("workvm", tasks.run_workvm),
         TaskSpec("workvm_health", tasks.run_workvm_health),
+        TaskSpec("workvm_disk", tasks.run_workvm_disk),
     ] == tasks.TASKS
 
 
@@ -121,6 +122,7 @@ def test_without_work_vms_the_task_ends_at_once(monkeypatch: pytest.MonkeyPatch)
     context = SimpleNamespace(stopping=None)
     assert asyncio.run(tasks.run_workvm(context)) is None
     assert asyncio.run(tasks.run_workvm_health(context)) is None
+    assert asyncio.run(tasks.run_workvm_disk(context)) is None
 
 
 def test_the_health_task_asks_every_interval_until_stopping(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -333,3 +335,30 @@ def test_an_assigned_pool_entry_refills_at_once(monkeypatch: pytest.MonkeyPatch)
         "reconcile",
         *ROUND * 2,
     ]
+
+
+def test_the_disk_task_asks_the_wrappers_every_interval_until_stopping(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1855: the slots' wrappers are asked in a task of their own, outside every lock; a failing pass never ends it."""
+    monkeypatch.setattr(tasks, "DISK_INTERVAL", 0.01)
+
+    async def run() -> int:
+        stopping = asyncio.Event()
+        passes: list[int] = []
+
+        async def refresh_disk() -> int:
+            passes.append(1)
+            if len(passes) == 3:
+                stopping.set()
+            if len(passes) == 1:
+                raise OSError("the first pass fails; the task goes on")
+            return 1
+
+        class Disk:
+            deps = SimpleNamespace(log=print, refresh_disk=refresh_disk)
+            alarm = PassAlarm(print, "workvm")
+
+        monkeypatch.setattr(tasks, "workvms_for", lambda context: Disk())
+        await asyncio.wait_for(tasks.run_workvm_disk(SimpleNamespace(stopping=stopping)), 5)
+        return len(passes)
+
+    assert asyncio.run(run()) == 3

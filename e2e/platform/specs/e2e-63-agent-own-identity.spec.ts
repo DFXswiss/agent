@@ -436,8 +436,8 @@ test('@E2E-63 the main orchestrator acts with its own identity, its revocation i
   expect(Object.keys((await agentState(orchestrator, OLD)).state)).toContain('bundle_ct');
   const person = await newBrowser(browser, e2e);
   await anonymousBudget(COST.page + COST.recover);
-  await person.page.goto('/login');
-  await person.page.getByTestId('login.recover').click();
+  // the sign-in page offers recovery only after a failed sign-in: the recovery route directly
+  await person.page.goto('/recover');
   await expect(person.page).toHaveURL(/\/recover$/);
   await person.page.getByTestId('recover.code').fill(made.recovery_code as string);
   await person.page.getByTestId('recover.submit').click();

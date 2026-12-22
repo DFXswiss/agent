@@ -3,8 +3,11 @@
 Status: Accepted (2026-12-11; the owner took the decisions of §9 as proposed, built as §10 says)
 Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges itself"; the facts are read on the hub (work package P5), and the hub merges itself once it holds a write credential (P6; the owner decided D-1 for it on 2026-12-18, ADR-1660).
 The condition `criteria` is checked right before the merge call, by the pre-merge check under the merge lock (decision D-7 of ADR-1316).
+Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device merges and no check under the merge lock judges an auto-merge any more; the hub's merge executor merges and applies the kept constraints (status at the end of §10).
 Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): the user's hosted orchestrator sets a pull request's auto-merge for its user like the user (§1); every other session may only set `off`.
 Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) (2026-12-17, section 3): a `merge_queue` rule active on the base allows no merge method, so the hub orders no direct merge there.
+Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the review rule and the light-check rule of `github.merge` (the addenda of 2026-12-14 and 2026-12-15) are no check of the runner's pre-check any more; the hub's merge executor judges them on exactly the pinned head and refuses with its own reasons (`review1`, `review2`, `checks`, ...).
+The device codes `review_rule=<code>` (`review_head_mismatch`, `review2_missing`, ...) and `checks_rule=<code>` remain only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)
@@ -14,6 +17,7 @@ Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) (2026-12-17, section 3):
   Since the owner decision of 2026-12-14 ("Owner decision of 2026-12-14: merge by default" below) no person switches it on: the hub merges every finished pull request into `develop` by itself, and a link set `off` is the opt-out.
   Since the rule of 2026-12-15 ([ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), addendum below) only a head in a class that changes nothing in production; a person merges every other one.
   Since [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (2026-12-16) a pull request a person's merge order covers needs no class, and no session merges.
+  Since [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21) an authorized session asks the hub's executor for a merge as its person; the device never merges.
 
 The owner, 2026-12-05: "ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können
 dass er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die
@@ -151,6 +155,7 @@ an agent could merge a change that switches its own gate off (decision D2).
 ### 5. Who merges
 
 (Built as §10 says: the hub decides and the watching device carries the merge out; no driver of the runner decides.)
+Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device carries the merge out any more; the hub decides and its merge executor merges (status at the end of §10).
 A driver of the runner (`src/agent_runner/modes/drivers.py`) runs for a task with the mode and for a pull request set
 `on`.
 It wakes on the guard's status, on check events and on pushes (the CI controller already reads them); no model
@@ -424,6 +429,13 @@ The device's attempt row keeps the head (`runner.auto_merge_attempt.head_sha`), 
 The answer that orders the attempt of a classed link names the class (`change_class`), which the device's merge comment names; a tell of a red guard names its source (`guard_source`).
 The device carries out orders this way until the hub holds a write credential of its own (decision D-1 of ADR-1316, decided by the owner on 2026-12-18 for the merge; ADR-1660 builds the hub's merge executor, and the device's path ends where it runs).
 
+Status of 2026-12-21 (WP-29a, item RG-04 of the runner logic inventory, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): the device's path has ended.
+The hub orders no device to merge; an attempt goes only to its merge executor (ADR-1660).
+A candidate whose attempt the hub cannot hand over waits with the reason why - `executor_unavailable`, `out_of_scope` or `constraints_unjudged` - and is decided again at its next report.
+The runner's `carry_out`, its checks under the merge lock and its merge call are removed; an attempt an older hub still orders is recorded `outdated` with no GitHub write.
+An attempt a device was ordered before the deploy is still reported and settled (`pending_attempt`, `POST /v1/device/auto-merge-attempts`).
+The minimum runner version does not change (contracts/changes/ADR-695.md, "Only the hub's merge executor merges").
+
 ## Addendum of 2026-12-14: Markdown-only and tests-only pull requests
 
 The owner decided on 2026-12-14 that two low-risk classes no longer need a person: a pull request whose every changed file
@@ -619,6 +631,7 @@ It narrows the merge by default of the owner decision of 2026-12-14: every link 
 The settings of section 1 stay as they are, and `off` on the pull request still wins.
 Section 10 point 2 stays: only a link left `inherit` with its task's mode off carries `by_class`, so a link set `on` or of a task with the mode reports no class and waits `not_eligible` (`not_asked`) until the hub reads the class itself (ADR-1316, P5).
 Since ADR-1316 P5 (ADR-1276, addendum of 2026-12-16) the hub builds the class of every candidate's head itself, so a link set `on` or of a task with the mode is decided by its class as well; `by_class` only makes the order name the class for the device's merge comment, and `not_asked` stays only for kept facts without a class.
+Status of 2026-12-21 (WP-29a, RG-04): no device merges any more, so no order names the class and no merge comment is posted; `by_class` only marks that the link is decided by its class, and the class stays in the audit (`change_class`).
 
 ## Consequences
 

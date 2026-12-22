@@ -57,3 +57,58 @@ def test_a_lane_that_fails_while_it_migrates_lets_the_next_one_go() -> None:
     with module.one_migration_at_a_time(params):
         pass
     assert time.monotonic() - started < 5
+
+
+INHERITED = {
+    "PATH": "/usr/bin",
+    "AGENT_HUB_RELEASE_TRUST_DIR": "/inherited/trust",
+    "AGENT_HUB_RELEASE_TRUST_FIXTURE": "1",
+    "AGENT_HUB_DATABASE": "postgresql://inherited/db",
+}
+"""A caller's environment with inherited hub settings, which the test hub never takes."""
+BASE_ARGS = ["--port", "20262", "--root-key", "k"]
+
+
+def _hub_environment(argv: list[str]) -> dict[str, str]:
+    module = server()
+    return dict(module.hub_environment(INHERITED, module.arguments(argv), "postgresql://writer/t", "s" * 64))
+
+
+def test_without_the_option_the_test_hub_has_no_release_trust() -> None:
+    """ADR-1821: no fixture and no trusted directory unless the caller names one; an inherited one never passes."""
+    env = _hub_environment(BASE_ARGS)
+    assert "AGENT_HUB_RELEASE_TRUST_DIR" not in env
+    assert "AGENT_HUB_RELEASE_TRUST_FIXTURE" not in env
+    assert env["AGENT_HUB_DATABASE"] == "postgresql://writer/t"
+    assert env["PATH"] == "/usr/bin"
+    assert {key for key in env if key.startswith("AGENT_HUB_")} == {
+        "AGENT_HUB_PUBLIC_URL",
+        "AGENT_HUB_DATABASE",
+        "AGENT_HUB_SIGNING_KEY",
+        "AGENT_HUB_HUB_KEY_ID",
+        "AGENT_HUB_PLATFORM_ROOT_KEY",
+        "AGENT_HUB_HOST",
+        "AGENT_HUB_TRUSTED_PROXIES",
+        "AGENT_HUB_PORT",
+        "AGENT_HUB_MODEL_CATALOG",
+    }
+
+
+def test_the_option_sets_both_fixture_settings_to_its_directory_only(tmp_path: Path) -> None:
+    env = _hub_environment([*BASE_ARGS, "--release-trust-fixture-dir", str(tmp_path)])
+    assert env["AGENT_HUB_RELEASE_TRUST_DIR"] == str(tmp_path)  # never the inherited /inherited/trust
+    assert env["AGENT_HUB_RELEASE_TRUST_FIXTURE"] == "1"
+    assert server().child_base(INHERITED) == {"PATH": "/usr/bin"}  # the helpers' environment as well
+
+
+@pytest.mark.parametrize("value", ["relative/trust", "/does/not/exist", "file"])
+def test_the_option_takes_only_an_existing_absolute_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], value: str
+) -> None:
+    if value == "file":
+        value = str(tmp_path / "trust.txt")
+        Path(value).write_text("x")
+    with pytest.raises(SystemExit) as refused:
+        server().arguments([*BASE_ARGS, "--release-trust-fixture-dir", value])
+    assert refused.value.code == 2
+    assert "--release-trust-fixture-dir" in capsys.readouterr().err

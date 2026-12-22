@@ -6,7 +6,10 @@ The Triage migration, the update-only rulesets, the bypass clean-up and the outa
 
 The owner's mandate: the hub alone coordinates and carries out every normal merge, releases included, in `agent`, `app`, `front-api`, `wallet-api`, `packages`, `docs` and the private API repository.
 The internal repository stays outside hub-only merges: it works with direct pushes to `main` and has no CI (the orchestrator's decision of 2026-12-18 within the owner's order of that day, recorded here).
-`agent_hub.merging.MERGE_REPOS` and the tables of ADR-1660 still accept that repository until a code change of the merge executor removes it; until then no merge manager sets a grant for it and no merge order names it, so the hub merges nothing there.
+That exclusion is the organization's decision, held by its configuration: no merge manager sets a grant for it and no merge order names it, so the hub merges nothing there.
+The organization's own kept and coordinated scope decides what the hub may merge (ADR-1660 section 1), never a list in the code: the owner's clarification of 2026-12-19 removes a hardcoded repository list as the authorization decision and keeps the fail-closed protections until the isolation is verified.
+The fail-closed refusal stays, enforced by that scope: a repository the hub does not keep for the requesting organization, listed and coordinated, and an unknown one are refused at the request, at `enqueue_automatic`, at the hand-over and by the executor's revalidation before every write.
+Today that scope is the reader's inventory for the one organization, the same repositories as before; the tables of ADR-1660 grant nothing by themselves.
 This public text names the private repositories only by their role.
 It builds on [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (D-1, the hub's write credential) and [ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merging is the hub's work).
 It also builds on [ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) (the merge executor) and [ADR-1688](../adr/1688-the-merge-executor-decides-with-the-merge-assessment.md) (the release gate as a fact of the hub).
@@ -31,7 +34,7 @@ A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "n
 - `packages` has no active ruleset and no branch protection on `develop` and `main` today, so GitHub holds nothing there; a release into its `main` is held only by the person's release grant and the hub's assessment.
 - Where the rulesets require an approving review (`develop` of `front-api`, and `staging` and `main` of every other repository that has them), GitHub counts it only from an account with write access, so the hub's merge waits for that person's approval, exactly as a person's merge does today.
 - `main` stays a person's merge (`merge: human` in `src/agent_runner/github/approval-policy.json`), and the hub merges into `staging` or `main` only on a person's request under a release grant (ADR-1660), never on its own paths.
-- No ruleset of `develop` requires a merge queue today; should the queue of ADR-1471 be switched on, GitHub refuses the direct call and the pull request waits with the reason `merge_method` for a person's "Merge when ready" until the hub's own enqueue of ADR-1471 exists.
+- No ruleset of `develop` of DFXswiss/agent requires a merge queue or a status check, and none is applied (owner order of 2026-12-21, the correction of [ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)); should such a ruleset exist nevertheless, a person switches it off, since GitHub would also refuse a person's direct merge.
 - No ruleset gets a bypass actor: the App needs none, and adding one would weaken the base.
 
 ## Release requirements that stay
@@ -40,8 +43,8 @@ A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "n
 - The release gate of [ADR-1065](../adr/1065-a38-test-and-review-protocol.md) (every heavy suite on the newest `staging` head, the release review and the Cloudflare security review) exists for `main` of `agent`, `app` and `wallet-api`; `packages` and `docs` have none (ADR-1065 section 4).
 - The hub declares that gate for `main` of these three repositories and its merge executor waits for it ([ADR-1688](../adr/1688-the-merge-executor-decides-with-the-merge-assessment.md)); GitHub's `main` rulesets do not require the status `release gate` today, which ADR-1688 leaves to an admin and which this runbook does not change.
 - In `front-api` and the private API repository the items of ADR-1065 section 4 hold before the `staging` -> `main` merge as well; with no gate there, the person who asks the hub for that merge under a release grant checks them on the head, as ADR-1065 section 4 says.
-- agent.dfx.swiss production is released only after exactly two valid approvals of the release commit from whitelisted keys ([ADR-758 correction](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys)); a merge into `main` is not the release.
-- No tool for these two approvals exists yet ([platform-release.md](platform-release.md)); an operator runs the release steps by hand once the two approvals of that commit exist.
+- agent.dfx.swiss production is released only after one valid approval of the release commit from an allowlisted key ([ADR-758 correction](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)); a merge into `main` is not the release.
+- No tool for this approval exists yet ([platform-release.md](platform-release.md)); an operator runs the release steps by hand once the approval of that commit exists.
 - The other repositories of the mandate have no such key gate.
 - No further approval, key gate or check is added by hub-only merging.
 
@@ -58,9 +61,29 @@ There a merge asks for Contents write and Pull requests read (`github.merge`), a
 The hub's merge writer of #1682 asks the shared credential provider for a token of exactly one repository and one set per call: Contents and Pull requests write with Metadata read for a merge and the merge queue's enqueue and dequeue, Metadata and Pull requests read for its reads, never an installation-wide token.
 The other writers get their sets with the shared credential provider: Commit statuses write for the status `agent/hub`, Pull requests and Contents write for Ready and the draft hold, and Actions write for a cancel, a re-run or a dispatch.
 
+### Production only
+
+The owner's rule of 2026-12-19: DEV and STG are development environments and have no real access to DFX repositories.
+No hub, runner, executor, VM or job of DEV or STG reads, syncs, fetches, clones, builds, checks, approves or writes a DFX repository, not even read-only, because none of them is given a DFX connection, installation or credential.
+The App "DFX Agent" (6080269) and every other real DFX credential exist only in production; DEV and STG never receive one of its keys, a token minted from it, an installation of it or any other real DFX credential, and nothing is shared across environments.
+DEV and STG test against isolated synthetic fixtures only.
+The rule restricts real access and real credentials, not features (the owner's correction of 2026-12-19): every feature that is on in DEV or STG stays on there and runs its behavior against those fixtures.
+The approval gate is the one open point: the addendum of 2026-12-19 of ADR-871 (#1781) decides where the gate runs, and that it limits the gate's environments stands against this correction and is open for the owner (section "Coordination").
+A fixture must make real access impossible also under a wrong configuration: no real DFX repository, DFX data or DFX credential, and no GitHub call on a DFX repository, can be reached from an organization of DEV or STG.
+
+How the isolation is achieved (the owner's clarification of 2026-12-19):
+
+- Access to a repository is a decision of the organization, never of repository code: the trusted hub grants it from the organization's own GitHub connection or installation and its authorized repository scope, within the workgroup's restrictions and the user's permissions.
+- DEV and STG are isolated by their own organization configuration and identities: no organization of DEV or STG holds a DFX installation, connection or credential, and their test organizations reach only authorized synthetic fixtures.
+- No hardcoded list of DFX repositories, no tenant or organization name and no host or environment test in code is an authorization decision; lists of core repositories such as `core_repos.json` grant nothing, a check that refuses what is not authorized is only one of the fail-closed checks below, and the read-only inventory tool above is no gate.
+- The owner list `REAL_OWNERS` of `agent_runner.github.approval_policy` (ADR-871, addendum of 2026-12-19) refuses a policy by owner name and environment; it is such a fail-closed check, and whether it stands against this clarification is open for the owner.
+- No other organization is denied as a whole by this rule, and the existing fail-closed checks stay until the isolation is verified: the hub's merges keep refusing every repository outside the requesting organization's kept and coordinated scope (above), which took over the refusal of the removed list.
+
+So "the hub" below is always the production hub, and every step of this runbook that names the App or a real repository is a step of production.
+
 ### One key per host
 
-From the hub on, every new key of the App is made for one host: only the hub holds and uses its key for the hub's path.
+From the hub on, every new key of the App is made for one production host: only the production hub holds and uses its key for the hub's path.
 The key of the company record and the CI controller's copy on its pool devices stay shared as ADR-871 section 1 describes until their own follow-up rotates the key and moves the copy.
 A GitHub App can hold several active private keys, each generated on the App's settings page and revoked there on its own, so a host gets a new key instead of a copy of another host's key.
 
@@ -90,6 +113,8 @@ Statements that still assume a separate merge App, a separate reader App or a se
 
 - the hub's read-only reader App of ADR-1137;
 - the image builds' own App of ADR-538 section 4c, `central-executor.md`, `spec/04-crypto.md` section 4.15e and `spec/16-ci-runners.md` section 18.8;
-- the reader App in `spec/00-overview.md` and, as the owner's own rule E-83, in `KONZEPT.md` and `spec/01-requirements.md`, which stay with the owner.
+- the reader App in `spec/00-overview.md` and, as the owner's own rule E-83, in `KONZEPT.md` and `spec/01-requirements.md`, which stay with the owner;
+- the approval gate with this App on the central executor of DEV in ADR-871 (section 6, section 8 steps 3 and 5, the addenda of 2026-12-11 on phase 2 and phase 3), superseded by the rule of section "Production only" as far as they use the App or a real repository (ADR-871 carries the note).
+  Only an organization whose configuration holds the App's installation gives the gate real repositories; ADR-871's addendum of 2026-12-19 (#1781) decides where the gate runs, and whether it runs wherever features stay on, against isolated synthetic fixtures whose wiring belongs to the single-App work, is open for the owner.
 
 ADR-1316, ADR-871, ADR-1137, ADR-538, ADR-1660, ADR-1661, `hub-operation.md` section 2.1, `central-executor.md`, `spec/04-crypto.md`, `spec/16-ci-runners.md` and `spec/00-overview.md` carry a dated note of the decision meanwhile.

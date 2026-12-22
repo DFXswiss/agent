@@ -62,10 +62,10 @@ repository GitHub's runners cost minutes, so there the work VM stays the place f
    A
    repository the task never fetched through the platform, or fetched before this change, counts as not public: the
    rule never blocks a private repository by mistake.
-5. **The message** of both refusals names the repository and says what to do: push the head, wait for the checks of
-   the pull request with `github.get_checks`, name that result as evidence, read the logs of failed jobs with
-   `github.get_job_logs` and re-run a run of the pull request with `github.rerun` (Consequences); A38 needs no local
-   CI report there.
+5. **The message** of both refusals names the repository and tells the session to push the head, wait for the checks with `github.get_checks`, cite the result and read failed job logs with `github.get_job_logs`.
+   The session may use `github.rerun` only where the repository permits it.
+   In DFXswiss/agent a person starts any retry on the same head under the ten-minute automatic CI budget (ADR-1467 section 2).
+   A38 needs no local CI report for a public repository.
 
 The refusal reuses the existing codes (`repo_not_allowed` for the operation, `params_invalid` for the tool), so no
 contract, hub or web change is needed: both already carry a message.
@@ -116,6 +116,8 @@ both checks in `required_checks` of `.github/pr-guard.json` (since 4 December, C
 `platform-static` and `platform-web` run only for changes of their paths and so cannot be required workflows of
 every pull request: a required workflow that a path filter skips would hold every other pull request in draft; they
 stay GitHub checks of the pull requests they concern, and `develop` runs them on every push.
+Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` runs for every change now and is a required workflow of every pull request into `develop`.
+It is required by the platform's merges (`lifecycle` of `.github/pr-guard.json`), not by GitHub: since the correction of ADR-1921 of 2026-12-21 (owner order) no ruleset of `develop` requires a status check.
 The guard already
 reconciles when any of these workflows completes (`workflow_run`).
 
@@ -223,6 +225,8 @@ The adopters that still run the guard keep the two steps above.
 The sentences
 above about `test` and `platform-runner` among the required workflows of `.github/pr-guard.json` were stale before
 this addendum: its `lifecycle` names `platform-pr-check` alone, which auto-merge (ADR-695) requires.
+Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `lifecycle` names `platform-pr-check` and `platform-static`, and the gate dispatches `platform-static` for every change, so it is a required workflow of every pull request into `develop`.
+Since the correction of ADR-1921 of 2026-12-21 (owner order) that holds for the platform's merges only: no ruleset of `develop` requires a status check, and GitHub does not block a person's merge by hand on it.
 
 ## Addendum 2026-12-12: the excerpts reach the session only
 

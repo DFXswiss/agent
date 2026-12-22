@@ -422,7 +422,17 @@ ROOM: list[tuple[str, Candidate, int, bool, int | None]] = [
         2500,
     ),
     ("room left after pending", dev(A, per_vm=3, free=0, vms=(Vm(V1, "running", 1),), pending=1), 1, False, 2500),
-    ("the disk too full but a running VM", dev(A, disk=0, vm="running"), 1, False, 2500),
+    # #1855: a runner that measures its VM's room clones another VM when that one is full, and the hub reserves that VM
+    # for the session - so a full disk takes no session even beside a running VM; an older runner that names the room of
+    # its VMs (`sessions_per_vm`) still takes it there without new disk
+    (
+        "the disk too full beside a running VM whose room the runner measures",
+        dev(A, disk=0, vm="running"),
+        0,
+        False,
+        None,
+    ),
+    ("the disk too full but a running VM with room by count", dev(A, per_vm=4, disk=0, vm="running"), 1, False, 2500),
     ("a stopped VM", dev(A, free=0, vm="stopped"), 2, False, 6500),
     (
         "a stopped VM with room beside a full running one",

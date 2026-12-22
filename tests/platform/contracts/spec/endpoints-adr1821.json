@@ -1,0 +1,28 @@
+{
+  "description": "Endpoints added by ADR-1821 (contracts/changes/ADR-1821.md): the release approvals of DFXswiss/agent, two of which with distinct approval keys order the merge of the release pull request staging -> main (03-api.md section 4.5).",
+  "rights": [
+    "wg:read",
+    "wg:write"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/release-approvals",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/release-approvals",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.5"
+    }
+  ]
+}

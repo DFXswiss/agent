@@ -1,6 +1,6 @@
 // The organization's setting of the open pull request overview (ADR-1516 section 1), route
 // `/o/:org/settings/pull-overview`: the ordered list of repositories of the page "Open pull requests"
-// (`/o/:org/open-pulls`), one `owner/name` per line, as the hub answers it (`GET /v1/orgs/{org}/pull-overview`, read with
+// (`/o/:org/pulls`), one `owner/name` per line, as the hub answers it (`GET /v1/orgs/{org}/pull-overview`, read with
 // every visit and after every save, never kept). An admin of the organization edits the list and saves it whole (`PUT`);
 // a member reads it. There is no default: an organization without a setting shows an empty list. A refused save names
 // the lines the hub points at. A calm page (06-web.md section 12.3c): one field, no list. In the DFX Work design: the
@@ -85,7 +85,7 @@ export function PullOverviewScreen() {
           title={t('repos.setting.title')}
           testId="pull-overview"
           tools={
-            <Link className={BUTTON} to={`/o/${encodeURIComponent(org)}/open-pulls`} data-testid="pull-overview.page">
+            <Link className={BUTTON} to={`/o/${encodeURIComponent(org)}/pulls`} data-testid="pull-overview.page">
               {t('repos.setting.page')}
             </Link>
           }

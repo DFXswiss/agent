@@ -53,6 +53,11 @@ good on a `429` until a person wrote). **Credit first**: while the session's cre
 always suspended first, also when its order names the same access again before this run: its gateway holds no
 credential, and only the resume provisions one anew.
 
+**Released holds**: a run after which a session it held before is held no more (its pause ended: the hub's order waits
+no more - quota back, an urgency hold released -, a pending wait seen, a refusal settled) wakes the delivery
+(`release_wake`): the prompts that arrived during the wait are handed over at once - a session that stayed
+`suspended` is resumed for them (`deliver.Deliverer`) - and do not wait for the delivery's next round.
+
 **The sentence comes from the order's fields** (`cause.former`, `model.orders.Order.former_until` and `why`):
 `SWITCHED` with the release time the hub names for the former access, `REMOVED` when the hub says the owner's record
 was removed, else the neutral `ORDERED`; `AVAILABLE` when the session continues on the access it ran on. This device
@@ -527,6 +532,7 @@ async def _run(deliverer: Any, env: SessionEnv, context: Any) -> None:
         open_pauses = {pause.session_id: pause for pause in await pauses.open_pauses(conn)}
     state = pauses.state_of(context)
     before = set(state.sessions)
+    was_held = before | state.pending | state.refused
     held_now: set[str] = set()
     live = {session.id for session in local}
     for session_id in [sid for sid in open_pauses if sid not in live]:
@@ -551,3 +557,16 @@ async def _run(deliverer: Any, env: SessionEnv, context: Any) -> None:
             held_now.add(session.id)
     state.sessions = held_now
     state.pending -= set(open_pauses)
+    released = {sid for sid in was_held if not pauses.held(context, sid)}
+    if released:
+        # the prompts these sessions held go out now - a suspended one is resumed for them (`release_wake`)
+        _line(env, f"model_hold_released sessions={len(released)}")
+        release_wake(deliverer)
+
+
+def release_wake(deliverer: Any) -> None:
+    """Wake the delivery after a run let sessions go (module docstring, "Released holds"); a deliverer without a wake
+    (a test double) is left alone."""
+    wake = getattr(deliverer, "wake", None)
+    if callable(wake):
+        wake()

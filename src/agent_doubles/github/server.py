@@ -355,6 +355,7 @@ ROUTES = (
     Route("PATCH", "/repos/{owner}/{repo}/issues/{number}", "api", "update_issue"),
     Route("POST", "/repos/{owner}/{repo}/issues/{number}/labels", "api", "add_labels"),
     Route("GET", "/repos/{owner}/{repo}/issues/{number}/comments", "api", "list_comments"),
+    Route("GET", "/repos/{owner}/{repo}/issues/{number}/timeline", "api", "list_timeline"),
     Route("POST", "/repos/{owner}/{repo}/issues/{number}/comments", "api", "create_comment"),
     Route("POST", "/credentials/revoke", "revoke", "revoke_credentials"),
     Route("POST", "/graphql", "api", "graphql"),
@@ -414,6 +415,7 @@ READ_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "list_issues": ("issues",),
     "get_issue": ("issues",),
     "list_comments": ("issues", "pull_requests"),
+    "list_timeline": ("issues", "pull_requests"),
     "list_check_runs": ("checks",),
     "combined_status": ("statuses",),
     **dict.fromkeys(ACTIONS_READS, ("actions",)),
@@ -2004,9 +2006,132 @@ class _Handler(DoubleHandler):
             return self._background_pulls(call, query, variables)
         if query.startswith(f"query {BRIEF_PULL}("):
             return self._brief_pull(call, query, variables)
+        return self._more_queries(call, query, variables)
+
+    def _more_queries(self, call: Call, query: str, variables: dict[str, Any]) -> Result | None:
+        """The CI controller's open pulls (`_ci_open_pulls`) and the hub reader's queries (`_hub_reader`)."""
         if query.startswith(f"query {CI_OPEN_PULLS}("):
             return self._ci_open_pulls(call, variables)
+        if query.startswith(("query Reconcile(", "query Pull(")):
+            return self._hub_reader(call, query, variables)
         return None
+
+    def _hub_reader(self, call: Call, query: str, variables: dict[str, Any]) -> Result:
+        """The hub's pull reader (`agent_hub.pulls.graphql`, ADR-1137, ADR-1778): ``query Reconcile`` (a page of the
+        open pull requests, on the first page the default branch, the open issues and the listed branches' heads, and
+        `.github/pr-guard.json` of the default branch) and ``query Pull`` (one pull request with its comments and its
+        head), with ``rateLimit``. The double keeps no check runs on a branch's rollup: it answers ``statusCheckRollup``
+        null. The repository is checked as the REST read of a pull request: ``null`` with ``NOT_FOUND`` or
+        ``FORBIDDEN``. So a DEV or STG hub reads its synthetic repositories here with the same code as PRD."""
+        owner, name = variables.get("owner"), variables.get("name")
+        if not isinstance(owner, str) or not isinstance(name, str):
+            self.double.fail(f"{call.route.key}: malformed hub reader query")
+            return 200, graphql_error(None, "UNSUPPORTED", "The double does not answer this query."), []
+        rate = {"remaining": 4999, "resetAt": iso(int(self.double.clock()) + 3600)}
+        reading = replace(call, route=GET_PULL, params={"owner": owner, "repo": name, "number": "1"})
+        try:
+            self._check_repo_access(reading)
+        except Reply as refused:
+            kind = "NOT_FOUND" if refused.status == 404 else "FORBIDDEN"
+            refusal = graphql_error(None, kind, "Could not resolve to a Repository.")
+            return 200, {"data": {"rateLimit": rate, "repository": None}, **refusal}, []
+        repo = reading.the_repo
+        if query.startswith("query Pull("):
+            number = variables.get("number")
+            pull = repo.pulls.get(number) if isinstance(number, int) and not isinstance(number, bool) else None
+            if pull is None:
+                message = f"Could not resolve to a PullRequest with the number of {number}."
+                errors = [{"type": "NOT_FOUND", "path": ["repository", "pullRequest"], "message": message}]
+                return 200, {"data": {"rateLimit": rate, "repository": {"pullRequest": None}}, "errors": errors}, []
+            node = self._hub_pull(repo, pull, variables)
+            return 200, {"data": {"rateLimit": rate, "repository": {"pullRequest": node}}}, []
+        return 200, {"data": {"rateLimit": rate, "repository": self._hub_reconcile(repo, variables)}}, []
+
+    def _hub_listed(self, repo: Repo, pull: Pull) -> dict[str, Any]:
+        """A pull request in the fields of the hub reader's list (`_LIST_FIELDS`)."""
+        head = repo.head_of(pull) or ""
+        known = repo.read_mergeability(pull)
+        mergeable, _state = render.mergeability(repo, pull, known)
+        author = self.double.world.users.get(pull.user.lower())
+        merged = pull.merged_at is not None
+        return {
+            "number": pull.number,
+            "title": pull.title,
+            "isDraft": pull.draft,
+            "state": "MERGED" if merged else "OPEN" if pull.state == "open" else "CLOSED",
+            "createdAt": iso(pull.created),
+            "updatedAt": iso(pull.updated or pull.created),
+            "baseRefName": pull.base,
+            "headRefName": pull.head,
+            "headRefOid": head,
+            "mergeable": "UNKNOWN" if mergeable is None else "MERGEABLE" if mergeable else "CONFLICTING",
+            "reviewDecision": None,
+            "author": None if author is None else {"__typename": author.type, "login": author.login},
+            "labels": {"nodes": [{"name": label} for label in pull.labels]},
+            "comments": {"totalCount": repo.comment_count(pull.number)},
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": None}}]},
+        }
+
+    def _hub_reconcile(self, repo: Repo, variables: dict[str, Any]) -> dict[str, Any]:
+        listed = sorted((pull for pull in repo.pulls.values() if pull.state == "open"), key=lambda p: p.number)
+        cursor = variables.get("cursor")
+        start = int(cursor) if isinstance(cursor, str) and cursor.isdigit() else 0
+        page = listed[start : start + 100]
+        more = start + 100 < len(listed)
+        data: dict[str, Any] = {
+            "databaseId": repo.id,
+            "isPrivate": repo.private,
+            "pullRequests": {
+                "pageInfo": {"hasNextPage": more, "endCursor": str(start + 100) if more else None},
+                "nodes": [self._hub_listed(repo, pull) for pull in page],
+            },
+        }
+        if variables.get("first") is True:
+            data["defaultBranchRef"] = {"name": repo.default_branch} if repo.branch(repo.default_branch) else None
+            data["issues"] = {"totalCount": sum(1 for issue in repo.issues.values() if issue.state == "open")}
+            index = 0
+            while isinstance(variables.get(f"branch{index}"), str):
+                branch = str(variables[f"branch{index}"]).removeprefix("refs/heads/")
+                tip = repo.branch(branch)
+                data[f"branch{index}"] = None if tip is None else {"target": {"oid": tip, "statusCheckRollup": None}}
+                index += 1
+        if variables.get("guard") is True:
+            tip = repo.branch(repo.default_branch)
+            files = repo.objects.files(repo.tree_of(tip)) if tip is not None else {}
+            guard = files.get(".github/pr-guard.json")
+            text = None if guard is None else repo.objects.blob(guard.sha).decode("utf-8", errors="replace")
+            data["guardFile"] = None if text is None else {"text": text}
+        return data
+
+    def _hub_pull(self, repo: Repo, pull: Pull, variables: dict[str, Any]) -> dict[str, Any]:
+        node = self._hub_listed(repo, pull)
+        merged_by = self.double.world.users.get(pull.user.lower()) if pull.merged_at is not None else None
+        node.update(
+            {
+                "baseRefOid": repo.recorded_base(pull),
+                "merged": pull.merged_at is not None,
+                "mergedAt": None if pull.merged_at is None else iso(pull.merged_at),
+                "closedAt": None if pull.closed is None else iso(pull.closed),
+                "mergedBy": None if merged_by is None else {"__typename": merged_by.type, "login": merged_by.login},
+            }
+        )
+        if variables.get("withComments") is True:
+            comments = [comment for comment in repo.comments if comment.number == pull.number]
+            nodes = []
+            for comment in comments:
+                user = self.double.world.users.get(comment.user.lower())
+                nodes.append(
+                    {
+                        "databaseId": comment.id,
+                        "createdAt": iso(comment.created),
+                        "body": comment.body,
+                        "author": None if user is None else {"__typename": user.type, "login": user.login},
+                    }
+                )
+            node["allComments"] = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}
+        if variables.get("withContexts") is True:
+            node["head"] = {"nodes": [{"commit": {"oid": repo.head_of(pull) or "", "statusCheckRollup": None}}]}
+        return node
 
     def _ci_open_pulls(self, call: Call, variables: dict[str, Any]) -> Result:
         """The CI controller's query of the open pull requests of a repository (`agent_runner.ci.github.
@@ -2618,6 +2743,12 @@ class _Handler(DoubleHandler):
         found = [c for c in repo.comments if c.number == number]
         page, headers = self._paginate(call, found)
         return 200, [render.comment(self.double.urls, self.double.world, repo, c) for c in page], headers
+
+    def _r_list_timeline(self, call: Call) -> Result:
+        """The issue timeline of a pull request or issue, oldest first, as the tests added it (`Repo.timeline`)."""
+        number = self._issue_number(call)
+        page, headers = self._paginate(call, list(call.the_repo.timeline.get(number, [])))
+        return 200, page, headers
 
     def _r_create_comment(self, call: Call) -> Result:
         body = call.json_body()

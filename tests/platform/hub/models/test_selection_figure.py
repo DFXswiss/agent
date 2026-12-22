@@ -204,29 +204,33 @@ def test_a_subscription_without_a_reading_never_outranks_a_measured_one(keys: Ke
     assert (found[unread]["rank"], found[access.OWN_CANDIDATE]["rank"]) == (None, None)
 
 
-def test_a_partial_reading_never_beats_a_complete_one_and_serves_as_the_fallback(keys: Keys) -> None:
-    """A window the reading does not report is unknown, never whole: a 5-hour window 10 % used alone and a week 10 %
-    used alone both lose to a complete 60 % x 60 % - and they still serve when nothing is measured completely."""
+def test_a_partial_reading_is_measured_with_its_missing_window_whole(keys: Keys) -> None:
+    """ADR-818 amendment of 2026-12-21: the provider reports a window only while one is open, so a readable reading
+    without its 5-hour window or without its week is one nobody used there - the missing window is whole, as "My
+    subscriptions" counts it. A 5-hour window 10 % used alone and a week 10 % used alone both rank 90 % and beat a
+    complete 60 % x 60 %; a subscription never read stays unmeasured behind them."""
     _settings(keys, "subscription")
     reader = keys.bill.scene.reader.id
     later = format_time(_now(keys) + timedelta(hours=3))
     five_only = _further(keys, reader, windows=[window("five_hour", 10, later)], fetched=_now(keys))
     week_only = _further(keys, reader, windows=[window("seven_day", 10, later)], fetched=_now(keys))
     complete = _shared(keys, 40, 40)  # 60 % x 60 % = 36 %
+    unread = _shared(keys)
     session = _session(keys)
-    assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, complete)
-    found = _candidates(keys, session)
-    assert (found[five_only]["rank"], found[week_only]["rank"]) == (None, None)
-    assert found[five_only]["eligible"] is True
-    assert found[week_only]["eligible"] is True
-    # the complete one is used up: a partial one serves as the fallback, never no access
-    _mark(keys, complete, "exhausted", session, until=_now(keys) + timedelta(hours=1))
-    _wait(keys, 1)
-    fallback = _session(keys)
-    order = _decide(keys, fallback, _now(keys), applied=True)
+    order = _decide(keys, session, _now(keys), applied=True)
     assert order is not None
     assert order.key in (five_only, week_only)
-    assert order.wait_until is None
+    found = _candidates(keys, session)
+    assert found[five_only]["rank"] == pytest.approx(90.0)
+    assert found[week_only]["rank"] == pytest.approx(90.0)
+    assert found[complete]["rank"] == pytest.approx(36.0)
+    assert found[unread]["rank"] is None
+    # both partial ones used up: the complete one serves next, before the unmeasured one
+    for key in (five_only, week_only):
+        _mark(keys, key, "exhausted", session, until=_now(keys) + timedelta(hours=1))
+    _wait(keys, 1)
+    nxt = _session(keys)
+    assert _decide(keys, nxt, _now(keys), applied=True) == Order("subscription", SHARED, complete)
 
 
 def test_a_refused_own_subscription_opens_the_free_pool_but_no_paid_dfx_access(keys: Keys) -> None:

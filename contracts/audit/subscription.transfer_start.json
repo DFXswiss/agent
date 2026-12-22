@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/subscription.transfer_start.json",
+  "title": "audit detail subscription.transfer_start",
+  "description": "detail of audit rows with action subscription.transfer_start: a job that moves subscriptions between a user and an organization was started (ADR-1892). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "transfer_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "direction": {
+      "type": "string",
+      "enum": [
+        "to_org",
+        "to_user"
+      ]
+    },
+    "items": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200
+    }
+  },
+  "required": [
+    "transfer_id",
+    "direction",
+    "items"
+  ],
+  "additionalProperties": false
+}

@@ -72,9 +72,17 @@ from agent_runner.vm.lima import (
     LimaTimeout,
     PartialRemover,
 )
-from agent_runner.workvm.accounts import HOME_ROOT, PARTIAL_ABSENT, PARTIAL_REMOVED, PARTIAL_VERB
+from agent_runner.workvm.accounts import (
+    ALLOCATED_VERB,
+    HOME_ROOT,
+    PARTIAL_ABSENT,
+    PARTIAL_REMOVED,
+    PARTIAL_VERB,
+)
 from agent_runner.workvm.jobs import ShellResult
 
+ALLOCATED_TIMEOUT = 10.0
+"""The longest `SlotCommand.allocated` waits for the wrapper (a few `du` of instance directories)."""
 WRAPPER = "/usr/local/libexec/agent-runner-workvm-limactl"
 _REFUSED = re.compile(r"partial clone NOT removed: ([a-z_]+)")
 """The closed reason of a refusal of the wrapper's removal (`accounts.wrapper_script`)."""
@@ -162,6 +170,29 @@ class SlotCommand:
             raise LimaError("lima_failed", "delete", returncode=done.returncode, detail=detail)
 
         return remove
+
+    def allocated(self, slot: int, names: Sequence[str], timeout: float = ALLOCATED_TIMEOUT) -> dict[str, int | None]:
+        """The allocated bytes of the instance directories `names` in the slot's Lima home, by name (#1855), through
+        the wrapper's read-only verb as the slot account (`accounts.ALLOCATED_VERB`; the runner account may not read
+        the 0700 home). None for a name it does not report, and for every name in self mode (the runner measures its
+        own home itself), for a slot without its home, an older wrapper, a failure or a timeout: unknown, never 0."""
+        found: dict[str, int | None] = dict.fromkeys(names)
+        if not self.accounts or not names or not self.has_home(f"{self.home_root}/{self.accounts[slot]}"):
+            return found
+        command = [*self.prefix(slot), ALLOCATED_VERB, *names]
+        try:
+            done: subprocess.CompletedProcess[str] = spawner.run(
+                command, capture_output=True, text=True, timeout=timeout, check=False
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            return found
+        if done.returncode != 0:
+            return found
+        for line in done.stdout.splitlines():
+            words = line.split()
+            if len(words) == 2 and words[0] in found and words[1].isdigit():
+                found[words[0]] = int(words[1]) * 1024
+        return found
 
     def lima(self, slot: int, prefix: str) -> Lima:
         """The `Lima` of one slot: its `limactl` and its remover of interrupted clones go the same way."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from collections.abc import Callable
@@ -131,8 +132,10 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 def test_every_name_is_listed_once() -> None:
     # VM_CPUS and VM_MEMORY_MIB became VM_POOL_CPUS, WORKVM_MAX_SIZE became WORKVM_MAX_CPUS, VM_DISK_GIB is retired
+    # WORKVM_DISK_QUOTA_GIB is retired (#1855): the hub allocates the whole usable disk
     # (the sizes in cores, ADR-1085)
     assert len(NAMES) == len(set(NAMES)) == 74
+    assert "LOGIN_CONTAINER_IMAGE" in NAMES  # the login containers of the central executor's host (ADR-538 section 2)
     assert {"RELAY_URL", "RELAY_LISTEN"} <= set(NAMES)  # the central model relay (ADR-538 section 3a)
     assert "ARCHIVE_URL" in NAMES  # the address of a central executor's archive channel (ADR-538 section 4b)
     # the direct path of the second agent program has no device setting (E-76): its upstreams, login command and token
@@ -160,6 +163,71 @@ def test_non_darwin_is_refused(platform: str, base: dict[str, str]) -> None:
 
 def test_darwin_is_supported() -> None:
     check_platform("darwin")
+    check_platform("darwin", {PREFIX + "LOGIN_SANDBOX": "vm"}, "x86_64")  # macOS keeps every setting and machine
+
+
+IMAGE = "sha256:" + "ab" * 32
+
+
+def container_env(base: dict[str, str]) -> dict[str, str]:
+    return {**base, PREFIX + "LOGIN_SANDBOX": "container", PREFIX + "LOGIN_CONTAINER_IMAGE": IMAGE}
+
+
+@pytest.mark.parametrize("machine", ["aarch64", "arm64", "AARCH64"])
+def test_linux_aarch64_is_the_central_executors_host_only_with_the_container_sandbox(
+    machine: str, base: dict[str, str]
+) -> None:
+    """ADR-538 sections 1 and 2: the central executor's Linux host is admitted only by the explicit setting
+    `LOGIN_SANDBOX=container` on aarch64; it provides no VM (`container_host`)."""
+    cfg = load_config(container_env(base), platform="linux", machine=machine)
+    assert (cfg.login_sandbox, cfg.login_container_image, cfg.container_host) == ("container", IMAGE, True)
+    env = environment(cfg)
+    assert (env[PREFIX + "LOGIN_SANDBOX"], env[PREFIX + "LOGIN_CONTAINER_IMAGE"]) == ("container", IMAGE)
+    check_platform("linux", container_env(base), machine)
+
+
+@pytest.mark.parametrize(
+    ("sandbox", "machine"),
+    [("", "aarch64"), ("vm", "aarch64"), ("process", "aarch64"), ("container", "x86_64"), ("container", "")],
+)
+def test_linux_without_the_explicit_setting_or_on_another_machine_is_refused(
+    sandbox: str, machine: str, base: dict[str, str]
+) -> None:
+    env = {**container_env(base), PREFIX + "LOGIN_SANDBOX": sandbox}
+    with pytest.raises(RunnerError) as caught:
+        load_config(env, platform="linux", machine=machine)
+    assert (caught.value.code, caught.value.name) == ("unsupported_os", None)
+
+
+def test_the_container_sandbox_is_refused_on_macos(base: dict[str, str]) -> None:
+    """macOS keeps its behaviour: its logins run in login VMs (or a process), never in a container."""
+    refused(container_env(base), "LOGIN_SANDBOX")
+    assert load(base).container_host is False
+    assert load(base).login_container_image is None
+
+
+def test_the_container_image_is_required_with_the_container_sandbox_and_refused_without(base: dict[str, str]) -> None:
+    def refused_linux(env: dict[str, str], name: str) -> None:
+        with pytest.raises(RunnerError) as caught:
+            load_config(env, platform="linux", machine="aarch64")
+        assert (caught.value.code, caught.value.name) == ("config_invalid", name)
+
+    for image in ("", "sha256:" + "ab" * 31, "SHA256:" + "ab" * 32, "login:latest", "repo@sha256:" + "ab" * 32):
+        refused_linux({**container_env(base), PREFIX + "LOGIN_CONTAINER_IMAGE": image}, "LOGIN_CONTAINER_IMAGE")
+    refused({**base, PREFIX + "LOGIN_CONTAINER_IMAGE": IMAGE}, "LOGIN_CONTAINER_IMAGE")
+    refused(
+        {**base, PREFIX + "LOGIN_SANDBOX": "process", PREFIX + "LOGIN_CONTAINER_IMAGE": IMAGE}, "LOGIN_CONTAINER_IMAGE"
+    )
+
+
+@pytest.mark.parametrize("name", config_module.CONTAINER_HOST_REFUSED)
+def test_the_container_host_refuses_vm_and_operator_secret_settings(
+    name: str, base: dict[str, str], tmp_path: Path
+) -> None:
+    """The central executor's Linux host runs no VM and keeps no operator secret file (central-executor.md 1, 2)."""
+    with pytest.raises(RunnerError) as caught:
+        load_config({**container_env(base), PREFIX + name: str(tmp_path)}, platform="linux", machine="aarch64")
+    assert (caught.value.code, caught.value.name) == ("config_invalid", name)
 
 
 def test_unknown_prefixed_variable_is_refused(base: dict[str, str]) -> None:
@@ -897,7 +965,7 @@ def test_workvm_defaults_offer_no_work_vm(base: dict[str, str]) -> None:
     assert cfg.cpu_load_max_percent is None  # the device's one admission: about 1-2 cores stay free
     assert (cfg.workvm_idle_seconds, cfg.workvm_queue_seconds, cfg.workvm_pool_size) == (600, 900, 1)
     assert cfg.workvm_keep_stopped_seconds == 86400  # ADR-059 addendum 4
-    assert cfg.workvm_disk_quota_gib == 0
+    assert not hasattr(cfg, "workvm_disk_quota_gib")  # retired (#1855): the hub allocates the whole disk
     assert (cfg.workvm_ssh_port_base, cfg.workvm_template) == (47200, None)
     assert not any(name.startswith("AGENT_RUNNER_WORKVM_") for name in environment(cfg))
 
@@ -921,13 +989,15 @@ def test_workvm_settings_round_trip(base: dict[str, str], tmp_path: Path) -> Non
     cfg = load(base)
     assert (cfg.workvm_slots_self, cfg.workvm_max_cpus) == (True, 12)
     assert (cfg.workvm_idle_seconds, cfg.workvm_template, cfg.workvm_pool_size) == (900, template, 0)
-    assert (cfg.workvm_disk_quota_gib, cfg.workvm_keep_stopped_seconds) == (500, 3600)
+    # retired (#1855): an older setting is ignored and named once at the start, never a cap of the work VMs' disk
+    assert (cfg.retired, cfg.workvm_keep_stopped_seconds) == (("WORKVM_DISK_QUOTA_GIB",), 3600)
+    assert "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB" not in environment(cfg)
     assert cfg.cpu_load_max_percent == 70
     env = environment(cfg)
     assert env["AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS"] == "3600"
     assert env["AGENT_RUNNER_WORKVM_SLOTS_SELF"] == "1"
     assert env["AGENT_RUNNER_CPU_LOAD_MAX_PERCENT"] == "70"
-    assert load(env) == cfg
+    assert load(env) == dataclasses.replace(cfg, retired=())  # the retired setting is not written back
     assert "AGENT_RUNNER_MEMORY_RESERVE_MIB" not in env  # empty: the rule of every device
 
 

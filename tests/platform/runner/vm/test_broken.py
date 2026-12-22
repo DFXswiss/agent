@@ -183,7 +183,8 @@ def test_a_refused_slot_for_the_replacement_waits(harness: Harness) -> None:
     time_out_starts_of(harness, old.lima_name)
 
     async def body(manager: VmManager) -> Any:
-        free = iter([None])  # the restart gets its slot, the replacement does not
+        # the restart gets its slot (its passing and its measured check read the free space), the replacement does not
+        free = iter([None, None])
         manager.env.disk_free_mib = lambda: next(free, 0)
         with pytest.raises(RunnerError) as caught:
             await manager.ensure_vm(ORG, WG_A)

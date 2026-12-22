@@ -16,10 +16,12 @@ pass at a time. A pass:
    differing once GitHub lists an answer), whose stored `counted` the repository's counting base (its listed
    branches and the default branch just read) no longer gives, or whose stored class or `merge_ready` its stored
    facts no longer give under the current waiver list (the one just read, else the one this process or the database
-   keeps), and every one the hub holds open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason
-   `reconcile`). The waiver comparison rests on the stored row, not on a change of the list: a changed list written
-   to the database while its re-reads were lost (a restart) or failed still finds every stale row at the next
-   reconciliation;
+   keeps), whose current head has a valid Review 2 row whose model was never read (`store.Stored.unmodelled`, once
+   per pull request after migration `20261221172108_core_review_model`), whose runs were counted under another
+   Review 2 model than the policy names for its base now (`store.Stored.review2_model`), and every one the hub holds
+   open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason `reconcile`). The waiver comparison
+   rests on the stored row, not on a change of the list: a changed list written to the database while its re-reads
+   were lost (a restart) or failed still finds every stale row at the next reconciliation;
 3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
    holds due: a pull request in full (all pages of its comments and checks), written by
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
@@ -54,12 +56,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import core_repos, derive, frames, metrics, rules, store
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
@@ -115,6 +118,10 @@ class Reader:
     """The reader of one hub process (module docstring)."""
 
     app: GitHubApp | None
+    scope: github_access.Scope | None = None
+    """The authorized scope of the organization whose installation `app` is (`agent_hub.github_access`, ADR-1778):
+    each pass reads it again and reads only the listed repositories of that organization it covers; every other one
+    says `not_configured`. `reader_of` always sets it with the client; None only for a reader a test builds."""
     queue: DirtyQueue = QUEUE
     entries: Mapping[str, core_repos.CoreRepo] = field(default_factory=dict)
     due: dict[UUID, float] = field(default_factory=dict)
@@ -134,19 +141,23 @@ class Reader:
 
     async def _pass(self, context: Any) -> set[UUID]:
         now = context.clock()
+        if self.scope is not None:
+            self.scope.refresh_installed()  # GitHub's word on the installation, outside the transaction (ADR-1778)
         with transaction(context.pool) as connection:
+            if self.scope is not None:
+                self.scope.refresh(connection)
             repos = store.listed(connection)
             changed = {repo.org_id for repo in repos if self._set_state(connection, repo, now)}
         if self.app is None or self.app.guard.paused_until(now.timestamp()) is not None:
             self.was_held = self.app is not None
             return changed
-        readable = [repo for repo in repos if repo.full_name is not None]
+        readable = [repo for repo in repos if self._permitted(repo)]
         try:
             await self._reconcile_due(context, readable, now.timestamp(), changed)
             # read the repositories again: a reconciliation of this pass may have written a repository's default
             # branch (its first read), and a pull request read below derives `counted` from it
             with transaction(context.pool) as connection:
-                readable = [repo for repo in store.listed(connection) if repo.full_name is not None]
+                readable = [repo for repo in store.listed(connection) if self._permitted(repo)]
             await self._read_queue(context, {repo.id: repo for repo in readable}, changed)
             # the facts of auto-merge after the reader's own reads, on its loop and budget (ADR-1316 P5)
             from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
@@ -168,8 +179,15 @@ class Reader:
             self.reconciling.clear()
         return changed
 
+    def _permitted(self, repo: store.Repo) -> bool:
+        """Whether the pass reads `repo`: it has a name and, with a scope, its organization's installation covers it
+        (`scope`, ADR-1778)."""
+        if repo.full_name is None:
+            return False
+        return self.scope is None or self.scope.permits(repo.org_id, repo.full_name)
+
     def _set_state(self, connection: Any, repo: store.Repo, now: datetime) -> bool:
-        if self.app is None:
+        if self.app is None or (self.scope is not None and not self.scope.permits(repo.org_id, repo.full_name)):
             return store.set_reader(connection, repo, "not_configured", None, None)
         held = self.app.guard.paused_until(now.timestamp())
         if held is not None:
@@ -261,6 +279,14 @@ class Reader:
         counting_base: str | None = None
         changed = False
         waiver: tuple[str, ...] = ()
+        known: dict[str, str | None] = {}
+
+        def models(base: str) -> str | None:
+            """The policy's Review 2 model of a base, read once per base and reconciliation."""
+            if base not in known:
+                known[base] = store.review2_model(repo.full_name, base)
+            return known[base]
+
         while True:
             first = cursor is None
             answer = await self.app.graphql(
@@ -289,7 +315,7 @@ class Reader:
                 waiver = self._waiver(repo)
             for listed in page.pulls:
                 seen.add(listed.number)
-                if _differs(stored.get(listed.number), listed, counting_base, waiver):
+                if _differs(stored.get(listed.number), listed, counting_base, waiver, models):
                     queued.add(Key.pull(repo.id, listed.number))
                     self.queue.enqueue(Key.pull(repo.id, listed.number), "reconcile")
             if page.cursor is None:
@@ -412,14 +438,24 @@ class Reader:
         self.queue.enqueue(key, "mergeable", delay=MERGEABLE_DELAYS[min(tries, len(MERGEABLE_DELAYS) - 1)])
 
 
-def _differs(stored: store.Stored | None, listed: Listed, counting_base: str | None, waiver: tuple[str, ...]) -> bool:
+def _differs(
+    stored: store.Stored | None,
+    listed: Listed,
+    counting_base: str | None,
+    waiver: tuple[str, ...],
+    model_of: Callable[[str], str | None],
+) -> bool:
     """Whether a listed pull request's state fields differ from the stored ones (ADR-1137 section 3), its stored
     `counted` from the one the repository's current counting base gives (a changed default branch or listing), or its
     stored class or `merge_ready` from the ones its stored facts give under the current waiver list `waiver` (a
-    changed `one_review_authors`)."""
-    if stored is None or stored.state != "open":
-        return True
-    if stored.counted != derive.counts(stored.base, stored.head, counting_base):
+    changed `one_review_authors`), its head has a Review 2 row whose model was never read (`Stored.unmodelled`), or its
+    runs were counted under another Review 2 model than the one the policy names for its base now (`model_of`,
+    `Stored.review2_model`: a release changed the policy or accepted the preferred model's program)."""
+    if stored is None or stored.state != "open" or stored.unmodelled:
+        return True  # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once
+    # the runs rest on another model of the policy than the current one: count them again under it
+    remodelled = stored.review2_seen and stored.review2_model != model_of(stored.base)
+    if remodelled or stored.counted != derive.counts(stored.base, stored.head, counting_base):
         return True
     derived = derive.derive(stored.facts(), counting_base, one_review=rules.one_review(stored.author, waiver))
     if (stored.pull_class, stored.merge_ready) != (derived.pull_class, derived.merge_ready):
@@ -446,28 +482,24 @@ def app_of(config: Any) -> GitHubApp | None:
     """The reader's client from the configuration: with the settings of the one App of DFX Agent
     (`AGENT_HUB_DFX_APP_*`) the provider's role `reader` (`agent_hub.dfx_app.reader_app`, ADR-1759 section 7) once the
     job `dfx_app.verify` received the key from the secrets socket - None (`not_configured`) until then, never a wait for
-    the socket here -, else the reader App of ADR-1137 section 2, else None. The hub never starts with both (no parallel
-    credentials)."""
-    if getattr(config, "dfx_app", None) is not None:
-        from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this package's client
-        from agent_hub.dfx_app.reader_app import ReaderApp  # noqa: PLC0415
-
-        provider = shared.current()
-        return None if provider is None else ReaderApp(provider)
-    credentials = getattr(config, "github_app", None)
-    return None if credentials is None else GitHubApp(credentials)
+    the socket here -, else the reader App of ADR-1137 section 2 where its provisioning record admitted it, else None.
+    The hub never starts with both (no parallel credentials). Either is bound to the scope of the installation it reads
+    with (`agent_hub.github_access.client_for`, ADR-1778): a read outside it is refused `not_found` before a token."""
+    return github_access.client_for(config)
 
 
 def reader_of(context: Any) -> Reader:
-    """The reader of this hub process, made from the configuration (`app_of`) and kept once it has a client; while the
-    one App's key has not arrived, each pass gets a reader without a client (`not_configured`) and asks again."""
+    """The one reader of this hub process with its one event loop, made from the configuration (`app_of`) with the scope
+    of the installation it reads with (`agent_hub.github_access`, ADR-1778) on the first pass; while the one App's key
+    has not arrived it has no client (`not_configured`), and each pass asks again and sets the client on the same
+    reader once there is one (no new reader and no new event loop per pass); without any installation it reads
+    nothing."""
     found = _state["reader"]
     if found is None:
-        app = app_of(context.config)
-        if app is None and getattr(context.config, "dfx_app", None) is not None:
-            return Reader(None)
-        found = Reader(app)
+        found = Reader(app_of(context.config), github_access.scope_of(context))
         _state["reader"] = found
+    elif found.app is None and getattr(context.config, "dfx_app", None) is not None:
+        found.app = app_of(context.config)
     return found
 
 

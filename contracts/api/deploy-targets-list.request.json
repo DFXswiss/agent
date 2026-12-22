@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/deploy-targets-list.request.json",
+  "title": "GET /v1/workgroups/{wg}/deploy-targets request",
+  "description": "Query: one page of the workgroup's deploy targets, newest first, retired ones included; before the ID of the last target of the previous page, limit 1 to 50 (default 20).",
+  "type": "object",
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$"
+    }
+  },
+  "additionalProperties": false
+}

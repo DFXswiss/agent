@@ -138,6 +138,7 @@ def test_real_session_in_a_pool_vm_reaches_working(store_dsn: str) -> None:
                 tokens=TokenStore(scratch / "vm"),
                 physical_mib=physical_memory_mib,
                 log=lambda name, fields: lines.append(f"runner.{name} {fields}"),
+                warm_pool=lambda: True,  # the warm VM of this scenario (ADR-1824: the hub's switch on)
             )
             manager = VmManager(vm_env)
             try:

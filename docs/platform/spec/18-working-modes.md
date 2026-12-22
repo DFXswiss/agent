@@ -87,6 +87,15 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   Plaintext classification: 04-crypto.md §7 ("Working modes").
 - Audit: `task.mode_on {mode, version, way, chosen_by, operation_id, origin_task}`, `task.mode_off {mode, reason,
   chosen_by, operation_id}`, `task.mode_driver {mode, step}` (a new driver step), `read.modes`.
+  The hub's driver of `coordinator` writes `task.mode_driver` with `reason` once per new reason or code while it stays
+  in `start`, with `read_failed` and `read_throttled` also the failed read (`read_code`, `read_status`, `read_at`,
+  `read_remaining`, `read_reset_at`, as `pr.auto_merge`; ADR-1417 section 2).
+  It names `job` and `head` on the row of every new job, also when the step stays the same, and writes one row with
+  `reason` `undelivered` (with `job`, `head`) for a job that stays unconfirmed and one with `reason` `session_ended`
+  when it started a main session for a job (ADR-1417, addendum of 2026-12-21).
+  While it waits in a step without a job it writes `reason` once per new reason or code (`checks_pending`, `checks_held`,
+  `light_missing`, `auto_fix`, `conflict_list`, `rerun_pending`, `turn_open`, or in `checks` auto-merge's read reason with the
+  failed read; ADR-1417, addendum "Every silent wait names its reason").
 - The task row carries `modes` (the modes that are on; absent without), so the task list, the situation view and
   `agent-platform task show` show them; the web shows chips with "Ausschalten" and a notice line in the task header.
 
@@ -103,6 +112,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 
 - Device state section `task_modes {api: 1, tasks: {task_id: [{mode, version, chosen_by, way, changed_at, driver}]}}`
   for the tasks with live sessions on the device; the runner keeps it (`runner.task_mode`, migration 0053).
+  Since the ADR-1417 addendum of 2026-12-21 each entry also carries `turns`, the turn rules of a mode whose next turn the hub gives (`agent_hub.coordinator.turns`): `answer_turn_end`, `quiet_operations` and `wake_on_stopped_child`, null for every mode but `coordinator` and absent from an older hub.
+  The runner keeps them in `runner.task_mode.turns` (runner migration `20261221181125_task_mode_turns`) and carries them out in the turn-end guard of ADR-497 and the wake of `pings.wake`.
 - `agent_runner.modes.drivers`: a driver per mode (`DRIVERS`); `run_once` (reconcile step `mode_drivers`) works each
   due mode once: state in `runner.mode_driver` (take-over from the hub's last reported state on a new device), rate
   budget per GitHub identity (`runner.mode_rate`, 600 per hour for all drivers of the device), the step, its
@@ -122,6 +133,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   elsewhere (section 8).
   The hub takes no driver report for it (`404 not_found`) and sends its `driver` in `task_modes` as null: a state the
   hub keeps for such a mode (the coordinator's, ADR-1417) stays at the hub.
+  For the coordinator the hub sends the mode's turn rules in `turns` instead: the turn-end guard answers no turn end, and the end of `browser.close`, `mac.release`, `subagent.stop`, `workvm.release` or of a child the session stopped itself wakes no session.
 
 ## 8. The mode `auto_merge`
 

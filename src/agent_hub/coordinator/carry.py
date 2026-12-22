@@ -49,6 +49,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import github_access
 from agent_hub.automerge.rules import policy
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.automerge.rules.review import model_named
@@ -79,18 +80,20 @@ _CANDIDATES = (
 OWN = "SELECT DISTINCT run FROM hub.core_review WHERE repo_id = %s AND number = %s AND head_sha = %s"
 """The review runs that have a comment of the head itself."""
 TASK_PULL = (
-    "SELECT tm.task_id, tm.driver_state, x.full_name, x.repo_id, x.number, x.head_sha, x.base, x.author"
-    " FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id JOIN LATERAL (SELECT r.full_name, p.repo_id,"
+    "SELECT tm.task_id, tm.driver_state, x.full_name, x.repo_id, x.number, x.head_sha, x.base, x.author,"
+    " t.org_id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id JOIN LATERAL (SELECT r.full_name, p.repo_id,"
     " p.number, p.head_sha, p.base, p.author, p.state, coalesce(r.private, true) AS private FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
-    " WHERE ct.task_id = tm.task_id AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
+    " WHERE ct.task_id = tm.task_id AND r.org_id = t.org_id"
+    " AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
     " AND r.unlisted_at IS NULL AND r.coordinated ORDER BY p.number DESC, p.read_at DESC LIMIT 1) x ON true"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND x.state = 'open'"
     " AND tm.driver_state->>'head' = x.head_sha AND tm.task_id > %s"
 )
 """The tasks with the mode on whose driver state is at the open pull request's current head (the pull request of
-`store.facts`), after the task `%s`; the caller adds its own conditions and the order by the task's ID
-(`agent_hub.coordinator.scope` too)."""
+`store.facts`, of a repository the task's own organization lists: never a core pull request of another organization,
+ADR-1778), with the task's organization, after the task `%s`; the caller adds its own conditions and the order by
+the task's ID (`agent_hub.coordinator.scope` too)."""
 _DUE = (
     TASK_PULL + " AND NOT x.private AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
     " AND jsonb_array_length(coalesce(tm.driver_state->'carry', '[]'::jsonb)) < 2"
@@ -161,6 +164,8 @@ class Due:
     base: str
     head: str
     runs: tuple[Candidate, ...]
+    org_id: UUID | None = None
+    """The task's organization: only its own installation reads for it (`judge_due`, ADR-1778)."""
 
 
 def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST) -> tuple[list[Due], UUID]:
@@ -169,7 +174,7 @@ def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST
     found: list[Due] = []
     rows = connection.execute(_DUE, (store.MODE, after, limit)).fetchall()
     for row in rows:
-        task_id, state, repo, repo_id, number, head, base, author = row
+        task_id, state, repo, repo_id, number, head, base, author, org_id = row
         judged = State.of(state)
         own = {int(run[0]) for run in connection.execute(OWN, (repo_id, number, head)).fetchall()}
         runs = tuple(
@@ -178,7 +183,9 @@ def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST
             if run not in own and judged.judged(run) is None
         )
         if runs:
-            found.append(Due(cast(UUID, task_id), str(repo), cast(UUID, repo_id), int(number), str(base), head, runs))
+            found.append(
+                Due(cast(UUID, task_id), str(repo), cast(UUID, repo_id), int(number), str(base), head, runs, org_id)
+            )
     return found, cast(UUID, rows[-1][0]) if len(rows) == limit else store.FIRST
 
 
@@ -304,7 +311,10 @@ async def judge_due(context: Any, app: GitHubApp) -> int:
     with transaction(context.pool) as connection:
         found, _after[0] = due(connection, PER_PASS, _after[0])
     kept = 0
+    scope = github_access.scope_of(context)
     for item in found:
+        if scope is not None and not scope.permits(item.org_id, item.repo):
+            continue  # the task's organization holds no installation here, or not this repository (ADR-1778)
         judged = await judge(app, item, now)
         if judged is None:
             continue

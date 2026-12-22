@@ -24,7 +24,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   The gapless numbering stays - checksums, `schema_version`, the restore of backups and the separate runner and hub series rely on it.
   Instead every open pull request now carries the commit status `agent/migrations` and its state on the platform's "Pull requests" page says "Not mergeable" when its migration number is taken on the base, leaves a gap, is used twice or when it changes a migration the base has - with the number to take - and names other open pull requests that take the same number.
   Decided on 2026-12-02 and built: the branch keeper renames a branch's own new migration to the free number when it brings the base in (or names the free number when it cannot merge), the harness tells agents how to name migrations and to leave references to merged migrations and ADRs alone,
-  and agent/migrations becomes a required check of develop with "up to date before merging" (a setting of the owner); the CI checks on the merge result rest with the CI task
+  and agent/migrations becomes a required check of develop with "up to date before merging" (a setting of the owner); the CI checks on the merge result rest with the CI task;
+  withdrawn on 2026-12-21 by the owner's order (ADR-1921 correction): no ruleset of `develop` requires a status check.
 
 Implements HOT-54.
 Builds on ADR-027 §5 (a later migration takes the next free number; duplicates are refused at the
@@ -90,6 +91,7 @@ Nobody gives numbers by hand:
 - the check of section 2 makes a colliding pull request red the moment the base takes its number;
 - **required check**: `agent/migrations` becomes a required status check of `develop` with "Require branches to be up
   to date before merging" (a setting of the repository, made by the owner).
+  Withdrawn on 2026-12-21 by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), correction): no ruleset of `develop` requires a status check, so `agent/migrations` stays unrequired there.
   Without "up to date" a status computed
   before the other merge would still be green - exactly the three minutes between #320 and #370; with it GitHub accepts
   the merge only of a head that contains the current base, and that head is checked again;
@@ -255,6 +257,7 @@ The real gap is that no test runs at the merge.
 The CI controller runs `.agent/ci.json` on the head of a pull request;
 proposed for the CI task: run the checks on GitHub's merge result (`refs/pull/<n>/merge`, or the head after the keeper
 brought the base in) and make them required together with "up to date before merging".
+Withdrawn on 2026-12-21 for `develop` by the owner's order (ADR-1921 correction): no ruleset of `develop` requires a status check.
 `tests/platform/runner/
 test_store.py` and the hub's migration test would then have refused #370.
 The migration check of section 2 stays the
@@ -266,6 +269,7 @@ fast answer: it needs no VM and is red within one poll.
   as not mergeable on GitHub and on the "Pull requests" page, with the number to take.
 - It blocks the merge on GitHub only once `agent/migrations` is a required check of develop (section 1, a setting of
   the owner).
+  Since the owner's order of 2026-12-21 (ADR-1921 correction) no ruleset of `develop` requires a status check, so it never blocks the merge on GitHub; `github.merge` and the hub's merges still refuse a finding (amendment of ADR-855 below).
   Until the CI controller runs for the repository the GitHub status is missing; the page works with any
   device.
 - Nothing changes for the loaders, `schema_version`, backups or goldens.
@@ -293,3 +297,4 @@ repository and base, and refuses a finding with `merge_outdated` and the keeper'
 A
 merge on GitHub's page stays guarded only by the required check; whether `agent/migrations` becomes one is open
 decision D-855-1 of [ADR-855](855-the-merge-checks-migration-numbers-itself.md).
+D-855-1 is answered by the owner's order of 2026-12-21 (ADR-1921 correction): `agent/migrations` is no required check of `develop`, so a merge on GitHub's page is not held by it.

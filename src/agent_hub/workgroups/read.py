@@ -31,7 +31,9 @@
   while its org membership is active, with state `removed` and `{at, by, reason}`, so that the clients, which build the
   org's device list from the verified log, leave it out and show its admins the owed removal; null for every other row.
   Every row carries `runner_version` (KONZEPT E-89, `agent_hub.device.runner_version.state_json`): the running and the
-  expected runner version and the state, `below_minimum_version` for a device the hub gives no work.
+  expected runner version and the state, `below_minimum_version` for a device the hub gives no work. Every row
+  carries `start_failures` (rule E-78 point 6, task 01a29cae, `agent_hub.scheduler.health.state_json`): the starts
+  that failed on the device in the hub's window and whether they take it out of the placement of new sessions.
 
 Every device row of these lists carries the capacity fields of `agent_hub.scheduler.core.Capacity.fields` (the reported
 `capacity`, `capacity_low` with `capacity_reasons`, `memory_use`, `load` and `session_limit`): the scheduler's
@@ -57,6 +59,7 @@ from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.device import runner_version
 from agent_hub.events import paging
 from agent_hub.platformjoin.sql import self_joined
+from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import LOAD_COLUMNS, OCCUPYING, load_json, online_after, stored_load
 from agent_hub.vmswitch.service import shown
@@ -245,6 +248,8 @@ def org_devices(
         ).fetchall(),
         window.limit,
     )
+    # rule E-78 point 6, task 01a29cae: the start failures of the page's devices in one statement (`health.failures`)
+    failed = health.failures(connection, now, [str(row[0]) for row in rows])
     devices = []
     for row in rows:
         seen = row[3]
@@ -265,6 +270,8 @@ def org_devices(
                 "retired": retirement_json(row[15], row[16], row[17]),
                 # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work
                 "runner_version": runner_version.state_json(row[18]),
+                # the starts that failed there in the window and whether they take it out of the placement
+                "start_failures": health.state_json(failed.get(str(row[0]), 0)),
             }
         )
     return {"devices": devices, **window.extra((rows[-1][8], str(rows[-1][0])) if more else None)}

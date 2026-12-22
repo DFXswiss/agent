@@ -23,7 +23,7 @@ TOP_TESTS = $(sort $(wildcard tests/platform/test_*.py))
 
 .PHONY: platform-ci platform-ci-steps platform-ci-concurrent $(PLATFORM_CI_STEPS) platform-ci-linux \
 	platform-test-hub platform-test-runner platform-test-affected platform-volume platform-web-check platform-static-web \
-	platform-static-web-lint platform-static-web-types platform-static-e2e-js platform-static-e2e-py contracts-version runner-crypto-copy \
+	platform-static-web-lint platform-static-web-format platform-static-web-types platform-static-e2e-js platform-static-e2e-py contracts-version runner-crypto-copy \
 	runner-crypto-copy-check native-opaque
 
 platform-ci: $(PLATFORM_CI_STEPS)
@@ -49,7 +49,7 @@ platform-lint:
 	$(PYTHON) scripts/check_markdown.py
 
 platform-types:
-	$(PYTHON) -m mypy
+	$(PYTHON) -m mypy $(if $(MYPY_WORKERS),--num-workers $(MYPY_WORKERS))
 
 # Linux-only tests (marker linux) run in platform-ci-linux, live tests never run here.
 # Linux coverage data (.coverage.linux.*, fetched from the Linux job or the guest-ci VM) is kept and combined;
@@ -108,11 +108,14 @@ platform-web-check:
 # The static checks of the web client and of the E2E harness (lint, format, types) without the rest of platform-web and
 # platform-e2e: no build, test, service or browser, so the required light job `check` of platform-pr-check runs them for
 # every pull request (ADR-902, addendum of #1489). It needs the installed web/node_modules (`npm ci --prefix web`).
-# Its four parts are independent, so `make -j4 --output-sync=target platform-static-web` runs them side by side.
-platform-static-web: platform-static-web-lint platform-static-web-types platform-static-e2e-js platform-static-e2e-py
+# Keep ESLint and Prettier independent so make -j4 can schedule both immediately.
+platform-static-web: platform-static-web-lint platform-static-web-format platform-static-web-types platform-static-e2e-js platform-static-e2e-py
 
 platform-static-web-lint:
-	cd web && npm run lint
+	cd web && ./node_modules/.bin/eslint . --max-warnings 0
+
+platform-static-web-format:
+	cd web && ./node_modules/.bin/prettier --check .
 
 platform-static-web-types:
 	cd web && npm run typecheck

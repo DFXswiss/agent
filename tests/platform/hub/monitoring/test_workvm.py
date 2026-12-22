@@ -78,6 +78,17 @@ def test_a_stopped_work_vm_keeps_no_ended_session(watch: Watch) -> None:
     assert ended in {item["session_id"] for item in overview(watch, watch.admin)["sessions"]}
 
 
+def test_an_ended_session_is_kept_only_while_its_work_vm_still_runs(watch: Watch) -> None:
+    """V57: an ended session is kept by the newest sample of its work VM (`hub.metric_latest`): a VM that ran within
+    the grace and has stopped since keeps it no more."""
+    _, ended = watch.session(watch.own, watch.mine.default_wg, state="stopped")
+    watch.desk.execute("UPDATE hub.session SET ended_at = %s WHERE id = %s", watch.now() - timedelta(minutes=16), ended)
+    watch.sample("workvm", WVM, watch.own, age=60, session=ended, state="running")
+    assert ended in {item["session_id"] for item in overview(watch, watch.admin)["sessions"]}
+    watch.sample("workvm", WVM, watch.own, age=5, session=ended, state="stopped")
+    assert ended not in {item["session_id"] for item in overview(watch, watch.admin)["sessions"]}
+
+
 def test_work_vm_series_and_rights(watch: Watch) -> None:
     _, session = watch.session(watch.own, watch.mine.default_wg)
     _, hidden_session = watch.session(watch.own, watch.hidden)

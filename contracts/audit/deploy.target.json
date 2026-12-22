@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/deploy.target.json",
+  "title": "audit detail deploy.target",
+  "description": "detail of audit rows with action deploy.target: a member created a deploy target, changed the people to ask or retired it (ADR-849 sections 4 and 8); the target is the target. Never a label, a repository or a text. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "target": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "wg": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "created",
+        "people_changed",
+        "retired"
+      ]
+    },
+    "by": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "target",
+    "wg",
+    "action",
+    "by"
+  ],
+  "additionalProperties": false
+}

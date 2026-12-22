@@ -15,6 +15,7 @@ import yaml
 
 from agent_guest import config as guest_config
 from agent_runner.vm import golden as golden_build
+from agent_runner.workvm import image as workvm_image
 from tests.platform.test_import_boundaries import SRC, STDLIB, imports_of
 
 IMAGES = Path(__file__).resolve().parents[3] / "images"
@@ -141,7 +142,9 @@ def test_install_reads_every_pin_from_versions_json() -> None:
     used |= {f"{key}{suffix}" for key in runtimes for suffix in ("", "_tarball_url", "_tarball_sha256")}
     used |= {f"{key}_tarball_member{suffix}" for key in runtimes for suffix in ("", "_size")}
     # `buildkit_image` is the builder of an image build in a CI VM (ADR-865, `agent_runner.ci.build`), not provisioned
-    assert used == set(versions) - {"ubuntu_image_url", "ubuntu_image_digest", "buildkit_image"}
+    # the pins only the work image reads (`workvm/provision.sh`, checked by test_image_tag against SOURCE_PINS)
+    work_image_only = set(workvm_image.SOURCE_PINS) - used
+    assert used == set(versions) - {"ubuntu_image_url", "ubuntu_image_digest", "buildkit_image"} - work_image_only
     for value in versions.values():
         assert value not in text
 

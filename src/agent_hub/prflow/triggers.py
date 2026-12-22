@@ -131,7 +131,8 @@ TRIGGERS: tuple[Trigger, ...] = (
         "bot:PR-GUARD:CI-AUTH:v1",
         "bot_record",
         ("src/agent_cli/a38_guard.py",),
-        "the guard's authorization of held runs of a head",
+        "the guard's authorization of held runs of a head; the hub approves a fork's held runs from its own facts"
+        " (`ci_approve`) and never reads the record",
         "ignored",
     ),
     Trigger(

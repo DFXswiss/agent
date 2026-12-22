@@ -591,6 +591,26 @@ vectors of the operations `verify_vault_item` (`record`, `author_sig_pk`) and `o
 The Python reference and its runner copy are also tested by
 `tests/platform/hub/crypto/test_vault.py`.
 
+### 4.4b Deploy target record **(new, ADR-849 section 4)**
+
+```json
+{"header":{"v":1,"alg":"A256GCM-HKDF","id":"<target id>","wg":"<workgroup>","epoch":3,"author":"<user or agent>",
+           "ts":"…","salt":"…","nonce":"…"},
+ "ct":"<AES-GCM(k_target, body, AAD=canonical(header))>","sig":"<Ed25519_author(P‖'deploy-target-sig\\0'‖canonical(header)‖ct)>"}
+```
+
+The form of §4.4 with the workgroup in place of the owner (`agent_hub.deploy.record`): `k_target = HKDF(ikm=WK_e,
+salt=header.salt, info=P‖"deploy-target")`, `epoch` the workgroup key's current epoch when the target is created (the
+hub refuses another, `epoch_stale`), `id` the target's ID, `ct` at most 4 KiB.
+The body is `{label, repository, environment:"prd", branch:"main", target, reader_sk, release?}`: `repository` and
+`target` in the forms of the deploy gate, `reader_sk` the 32 bytes (b64u) of the reader's X25519 private key whose public
+key the hub keeps as `reader_kem`, `release` true only for `DFXswiss/agent` and `agent-core/agent-hub` (the one-step
+release of the gate; the mark is defined by ADR-1821, which amends ADR-849 section 4 for that target: a hint for the
+browser that decides nothing, the gate alone decides).
+Authors: a writer of the workgroup or that writer's own-identity agent; the hub checks the form and the author's
+signature and opens nothing; readers check the author against the verified log.
+A target's body never changes: a change is a new target and the retirement of the old one (ADR-849 section 4).
+
 ### 4.5 Device request and response **(new)**
 
 Requests from a user to one device (GitHub connect, Claude login, credential and mailbox check, the link of a Telegram account `telegram.link` of ADR-706 – its body carries `code_hash = b64u(SHA-256("telegram-link\0" ‖ code))`, never the code):
@@ -1147,8 +1167,10 @@ Implementations: `agent_hub.crypto.attachment`, the runner's copy `agent_runner.
   `canonical({"head_sha","number","repo","state"})` (each null when the delivery names none) to the `kem` of the newest
   certified epoch e with `info = P‖"platform-github-delivery\0"‖canonical({"epoch":e,"seq":s})`, s the delivery's
   `seq` in the hub's feed.
-  The hub seals them when it stores a verified delivery and keeps only the ciphertext
+  The hub seals them when its relay writes a stored delivery into the feed and keeps only the ciphertext there
   (`hub.github_delivery.sealed`); a platform device opens them with `PK_e` (`open_github_delivery`).
+  Since ADR-1937 W1 (rule E-94) the hub also keeps the whole delivery in the clear (`hub.github_delivery_raw`, §7), so
+  the seal no longer keeps these fields from the hub: it is the form in which the devices read the feed.
   No signature: the
   hub is the only writer and a device acts on a delivery only to end kept answers early and to wake waits, which the
   slow fallback poll reaches anyway.
@@ -2225,11 +2247,14 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   per pull request a person's auto-fix setting, who set it and when, and the version and time of the hub's last decision.
   Nothing a device sealed: the hub builds every field from the row "Pull requests of the core repositories" and its own state
   - Purpose: deciding, handing over and showing the fix of a conflict as priority 1 (ADR-1088 §4 to §10), its report to a person
-- Data: GitHub's webhooks (ADR-798 addendum 1): per hook the GitHub owner's login, the hub's own HMAC secret (made by the hub, answered once to the platform operator, never to a device), who created it and when, when it ends;
-  per verified delivery its GitHub delivery ID, hook, event, action, the time the payload names and the receipt time, and the daily counts of received deliveries by event and refused ones by reason.
-  The body of a delivery passes through the hub's memory while it verifies it (signature, owner) and is never stored; its repository, head commit, pull request number and state are stored only sealed for the platform key (§4.15).
-  A delivery of a core repository is also handed in memory to the hub's reader of ADR-1137, which writes what it reads into the row "Pull requests of the core repositories"
-  - Purpose: verifying GitHub's deliveries, replay guard, the feed of the platform devices, monitoring
+- Data: GitHub's webhooks (ADR-798 addendum 1, ADR-1937 W1): per hook the GitHub owner's login, the hub's own HMAC secret (made by the hub, answered once to the platform operator, never to a device), who created it and when, when it ends;
+  per accepted delivery of any event, completely and in the clear for every repository (rule E-94, the owner's decision of 2026-12-21; `hub.github_delivery_raw`): its GitHub delivery ID, hook, event, action, the owner and repository it names, GitHub's delivery headers with the signature,
+  the body byte for byte with every text, code excerpt and name it carries, its size and SHA-256, and the receipt time;
+  the relay's position in them (`hub.github_delivery_relay`); per delivery of an event the feed routes its feed position, the time the payload names and the receipt time, and the daily counts of received deliveries by event, refused ones by reason and failed hand-offs by event.
+  The feed of the platform devices keeps a delivery's repository, head commit, pull request number and state only sealed for the platform key (§4.15), as the devices read them.
+  A delivery of a core repository is also handed by the relay, after it is stored, to the hub's reader of ADR-1137, which writes what it reads into the row "Pull requests of the core repositories".
+  The body of a delivery that is refused passes through the hub's memory only
+  - Purpose: verifying GitHub's deliveries, replay guard, keeping every delivery GitHub sent (E-94), the feed of the platform devices, monitoring
 - Data: Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a);
   per operation that touched a pull request the same tag with the task, session, role and time, per person who asked a task the same with the user (ADR-650); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, from git or unsaved, fallback reason)
   - Purpose: storage, quotas, pruning, the newest checkpoint for a restore, PR → task lookup, the notice on the task

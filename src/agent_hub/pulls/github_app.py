@@ -43,6 +43,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Any, Literal
 
 import httpx
@@ -51,6 +52,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, ConfigError
+from agent_hub.github_access import NOT_FOUND, _minted, repo_of_path, repo_of_variables
 from agent_hub.http import timing
 
 API_URL = "https://api.github.com"
@@ -87,6 +89,22 @@ MAX_TOKEN_CHARS = 4096
 """An installation token is `ghs_<app id>_<JWT>` since GitHub's stateless tokens (2026): about 520 characters with
 no documented maximum, so the bound is generous; the characters are those of a JWT, safe in a header."""
 _TOKEN_RE = re.compile(rf"[A-Za-z0-9_.-]{{1,{MAX_TOKEN_CHARS}}}")
+READ_PERMISSIONS: Mapping[str, str] = MappingProxyType(
+    {
+        "actions": "read",
+        "checks": "read",
+        "contents": "read",
+        "issues": "read",
+        "metadata": "read",
+        "pull_requests": "read",
+        "statuses": "read",
+    }
+)
+"""The reads of the pull reader and every job that reads with its client, exactly the permissions of the one App's
+operation `pulls.read` (`dfx_app.json`, ADR-1759): the token of a provisioned installation is narrowed to them, so an
+installation that may write never lends the reader a token that can (ADR-1778)."""
+TOKEN_NOT_AS_ASKED = "token_not_as_asked"
+"""The message of an exchange whose answer is not exactly the asked token (`GitHubApp._exchange`)."""
 _SECONDARY = b"secondary rate limit"
 MESSAGE_CHARS = 200
 """The longest GitHub message an error keeps (`github_message`)."""
@@ -384,11 +402,22 @@ class GitHubApp:
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.time,
         api_url: str = API_URL,
+        scope: Callable[[str], bool] | None = None,
+        permissions: Mapping[str, str] | None = None,
     ) -> None:
         self._app = app
         self._transport = transport
         self._clock = clock
         self._api_url = api_url
+        self._permissions = None if permissions is None else dict(permissions)
+        """The exact permissions of the installation token (`READ_PERMISSIONS` for the hub's clients,
+        `github_access.client_for`): asked for in the exchange and required back exactly, with an installation token
+        and a valid expiry outside `TOKEN_EXPIRY_MARGIN_SECONDS`, else nothing is used or kept (ADR-1778). None only for
+        a client a test builds for its own fake: it asks for the installation's permissions as before."""
+        self._scope = scope
+        """The authorized scope of the organization's installation (`agent_hub.github_access`, ADR-1778): a repository
+        it does not cover is refused `not_found` before a token is asked or a request sent. The hub builds every
+        client with one (`github_access.client_of`); None only for a client a test builds for its own fake."""
         self._token: _Token | None = None
         self._lock = asyncio.Lock()
         self.guard = RateGuard()
@@ -397,6 +426,12 @@ class GitHubApp:
 
     def __repr__(self) -> str:
         return f"GitHubApp(app_id={self._app.app_id}, installation_id={self._app.installation_id})"
+
+    def _scoped(self, repo: str | None) -> None:
+        """Refuse `not_found` a call whose repository the scope does not cover, and one that names none, before
+        anything is sent (`scope`, ADR-1778); a client without a scope passes every call."""
+        if self._scope is not None and (repo is None or not self._scope(repo)):
+            raise GitHubAppError(NOT_FOUND, 404)
 
     def status(self) -> dict[str, Any]:
         """The reader's state for every answer: `ok` with the reconciliation's period, or `throttled` with
@@ -456,10 +491,16 @@ class GitHubApp:
     async def _exchange(self) -> _Token:
         now = self._clock()
         path = f"/app/installations/{self._app.installation_id}/access_tokens"
-        status, headers, body = await self._send(path, f"Bearer {app_jwt(self._app, now)}", None)
+        permissions = self._permissions
+        payload = None if permissions is None else {"permissions": dict(permissions)}
+        status, headers, body = await self._send(path, f"Bearer {app_jwt(self._app, now)}", payload)
         if not 200 <= status < 300:
             raise self._refusal(status, headers, body)
         found = _json(body)
+        if permissions is not None and _minted(found, permissions, None, now) is None:
+            # not exactly the asked token (`github_access._minted`): no installation token, other or missing
+            # permissions, no valid expiry - never used or kept, as on every other token path (ADR-1778)
+            raise GitHubAppError("invalid_answer", status, message=TOKEN_NOT_AS_ASKED)
         token = found.get("token") if isinstance(found, dict) else None
         expires_at = _instant(found.get("expires_at")) if isinstance(found, dict) else None
         renew_at = (
@@ -526,6 +567,7 @@ class GitHubApp:
             raise ValueError("a query of the reader asks rateLimit { remaining resetAt } (ADR-1137 section 3)")
         if READY in re.sub(r"\s+", "", query).casefold():
             raise ValueError("the reader never takes a pull request out of draft (ADR-1298)")
+        self._scoped(repo_of_variables(variables))
         self._admitted()
         token = await self.token()
         self._admitted()  # another call may have been refused with a rate limit while this one waited
@@ -549,6 +591,7 @@ class GitHubApp:
         patches, ADR-1468) never stays in the process beyond its caller (E-67)."""
         if not path.startswith("/") or "?" in path:
             raise ValueError("a REST path of the reader starts with / and carries no query")
+        self._scoped(repo_of_path(path))
         self._admitted()
         token = await self.token()
         self._admitted()
@@ -596,10 +639,3 @@ class RestAnswer:
 def reader_status(app: GitHubApp | None) -> dict[str, Any]:
     """The reader's state of every answer: `not_configured` without the App's variables (ADR-1137 section 2)."""
     return {"reader": "not_configured"} if app is None else app.status()
-
-
-def from_environ(environ: Mapping[str, str], *, transport: httpx.AsyncBaseTransport | None = None) -> GitHubApp | None:
-    """The hub's App client, or None (`not_configured`) without the variables; `ConfigError` when they are out of
-    form."""
-    found = credentials(environ)
-    return None if found is None else GitHubApp(found, transport=transport)

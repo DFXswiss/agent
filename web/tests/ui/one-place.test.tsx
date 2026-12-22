@@ -81,6 +81,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   // figure of its own, not the count "Open" of the repositories page, so no second rendering and no exception to E-61
   // (owner decision of 2026-12-18) -, and the setting on its page of the category "Organization"
   OpenPullsScreen: 'src/ui/screens/open-pulls/routes.tsx',
+  // ADR-1516 section 9 (the owner's order of 2026-12-21, the feature `pulls_one_page`): the one complete page "Pull
+  // Requests" at the address of the entry, in place of the overview while the feature is on; the workgroup pages and
+  // their sub-pages lead there then, so every view of the pull requests has this one place
+  OnePullsPage: 'src/ui/screens/open-pulls/routes.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
@@ -89,6 +93,12 @@ const VIEWS: Readonly<Record<string, string>> = {
   MergeRequestSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   MergeGrantsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   MergeManagersSection: 'src/ui/merges/MergeGrantsSection.tsx',
+  // ADR-1821: the first use of the one-step production release of DFXswiss/agent - the card on the workgroup's pull
+  // request page (the person's two approval keys are `SHARED`), and the one release action of a release pull request,
+  // on that pull request's page only
+  ReleaseSections: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  // ADR-849 section 4: the deploy targets of a workgroup, in its settings only
+  DeployTargetsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-695: the auto-merge switch and merge account of a workgroup, and the auto-merge of one linked pull request
   // (its line and settings, a part of the one row of a link)
   AutoMergeSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
@@ -230,6 +240,15 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     reason: 'the exact values of the buckets of the chart it stands below (it shows the series it is given)',
   },
   // the course of the cost monitoring (ADR-1010) in its card, open on the overview and on a person's page
+  // ADR-1821: the first use of the one-step production release of DFXswiss/agent, on the workgroup's pull request page
+  // while the feature `pulls_one_page` is off, on the one page "Pull Requests" while it is on (ADR-1516 section 9),
+  // which the workgroup's page then leads to: one component, never on two pages at once
+  ReleaseCard: {
+    modules: ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'src/ui/screens/pulls/PullsScreen.tsx'],
+    reason:
+      'the entry of the one-step production release on the pull request page of a workgroup, which is the one page ' +
+      '"Pull Requests" while the hub has `pulls_one_page` on (the workgroup page leads there then)',
+  },
   CourseCard: {
     modules: ['src/ui/screens/costs/CostsScreen.tsx', 'src/ui/screens/costs/CostsPersonScreen.tsx'],
     reason:
@@ -246,6 +265,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       // the used device capacity per hour (ADR-1291)
       'src/ui/screens/monitoring/RunnerHoursChart.tsx',
+      // the open pull requests over time at the top of the Pull Requests page (ADR-1516 section 8)
+      'src/ui/screens/open-pulls/OpenPullHistory.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
       'src/ui/subscriptions/HoursChart.tsx',
       'src/ui/subscriptions/WorkspaceHoursChart.tsx',
@@ -299,6 +320,15 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'continue): on an entry of the situation view of the start page, and right below the head of the task page where the ' +
       'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
       'next step at the two places where a person decides it',
+  },
+  // ADR-1821 section 2: the person's two approval keys, set up inline where the release is approved
+  ApprovalKeys: {
+    modules: ['src/ui/release/ReleaseCard.tsx', 'src/ui/release/ReleaseSection.tsx'],
+    reason:
+      "the two key steps of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
+      "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
+      'action of the release pull request while the person has fewer than two registered keys - one component, the ' +
+      'same read of `GET /v1/me/approval-passkeys`, never both on one page',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
@@ -384,6 +414,14 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       'the subscriptions that served one session in its detail page; the tab "Consumption" is the task\'s account ' +
       'of all its sessions (ADR-103 section 5)',
+  },
+  // KONZEPT E-89, ADR-1299: "Outdated" of a device whose runner is below the minimum runner version
+  RunnerBelow: {
+    modules: ['src/ui/screens/devices/DeviceCard.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
+    reason:
+      "the one state badge of a device's `runner_version`, shown where the state of that device is shown: beside " +
+      "the other badges of its device card and beside its presence on the platform operator's fleet, read from the " +
+      'same field through this one component; each page shows it once',
   },
   // ADR-1153: "merged, review pending" / "merged, fix pending" of a link
   MergeObligation: {
@@ -480,9 +518,10 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
 };
 
 /** The names of view components the generic scan looks at: overviews, lists, figures and forms by their names, the
- *  fields of how a task is handled (ADR-1012), and the answer form of an attention record (`Actions`, TASK-GLANCE). */
+ *  fields of how a task is handled (ADR-1012), the answer form of an attention record (`Actions`, TASK-GLANCE) and the
+ *  key steps of the one-step release (`ApprovalKeys`, ADR-1821). */
 const VIEW_NAME =
-  /(View|List|Table|Overview|Chart|Card|Section|Group|Board|Timeline|Manager|Usage|Tab|Handling|HandlingChoice|HandlingSelect)$|^Actions$/;
+  /(View|List|Table|Overview|Chart|Card|Section|Group|Board|Timeline|Manager|Usage|Tab|Handling|HandlingChoice|HandlingSelect)$|^Actions$|^ApprovalKeys$/;
 
 /** The one places a link may lead to from elsewhere, and the modules that may link there. */
 const LINKS: Readonly<Record<string, readonly string[]>> = {
@@ -544,10 +583,16 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/monitoring/MonitoringScreen.tsx',
     'src/ui/shell/AccountMenu.tsx',
   ],
-  // the open pull request overview (ADR-1516): from the page of its setting, whose list it shows, and the way back of
-  // its full table
-  '/o/:org/open-pulls': [
+  // the one entry "Pull Requests" (ADR-1516 section 5): from the page of its setting, whose list it shows, and the way
+  // back of its sub-pages
+  '/o/:org/pulls': [
+    'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
     'src/ui/screens/pull-overview/PullOverviewScreen.tsx',
+  ],
+  // the pull requests of a workgroup, a secondary page of that entry: from its landing page, and from the deep link of
+  // one pull request to the list of its workgroup
+  '/o/:org/w/:wg/pulls': [
+    'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
   ],
   // the monitoring page: from the device capacity on the start page (ADR-1291), and the way back of its sub-page of
@@ -751,20 +796,15 @@ const SUB_PAGES: Readonly<
     // every task of one workgroup with its filters
     module: 'src/ui/screens/tasks/TaskListScreen.tsx',
   },
-  // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters
-  '/o/:org/pulls/all': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
+  // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters; the
+  // default workgroup's former addresses below `/o/:org/pulls` lead to these (owner decision of 2026-12-19)
   '/o/:org/w/:wg/pulls/all': { landing: '/o/:org/w/:wg/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
   // every responsible person of the open pull requests older than 24 hours (PR-STALE-BY-PERSON)
-  '/o/:org/pulls/people': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsPeopleScreen.tsx' },
   '/o/:org/w/:wg/pulls/people': {
     landing: '/o/:org/w/:wg/pulls',
     module: 'src/ui/screens/pulls/PullsPeopleScreen.tsx',
   },
   // the merged pull requests whose reviews or fixes are pending (ADR-1153), which the open list never holds
-  '/o/:org/pulls/obligations': {
-    landing: '/o/:org/pulls',
-    module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',
-  },
   '/o/:org/w/:wg/pulls/obligations': {
     landing: '/o/:org/w/:wg/pulls',
     module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',
@@ -794,8 +834,13 @@ const SUB_PAGES: Readonly<
   // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
   '/o/:org/repos/:owner/:name': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
-  // ADR-1516 as a calm page (owner decision of 2026-12-18): every repository of the open pull request overview
-  '/o/:org/open-pulls/all': { landing: '/o/:org/open-pulls', module: 'src/ui/screens/open-pulls/OpenPullsScreen.tsx' },
+  // ADR-1516 as a calm page (owner decision of 2026-12-18), below the one entry "Pull Requests" (owner decision of
+  // 2026-12-19): every repository of the open pull request overview, and one repository's open pull requests
+  '/o/:org/pulls/repos': { landing: '/o/:org/pulls', module: 'src/ui/screens/open-pulls/OpenPullsScreen.tsx' },
+  '/o/:org/pulls/repos/:owner/:name': {
+    landing: '/o/:org/pulls',
+    module: 'src/ui/screens/open-pulls/RepoPullsScreen.tsx',
+  },
 };
 
 function sources(dir: string): string[] {

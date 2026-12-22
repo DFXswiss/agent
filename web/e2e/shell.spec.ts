@@ -8,16 +8,67 @@ import { navigateInApp, onboard } from './helpers/onboard.ts';
 import { appendPlatform } from './helpers/platform.ts';
 import { PageUser } from './helpers/user.ts';
 
-test('anonymous visitors see the sign-in link and are sent to the sign-in page', async ({ page }) => {
+test('anonymous visitors are sent to the sign-in page, and see the sign-in link on the other pages', async ({
+  page,
+}) => {
   await page.goto('/app');
   await expect(page).toHaveURL(/\/login$/);
-  await expect(page.getByTestId('shell.signin')).toBeVisible();
+  await expect(page.getByTestId('login.submit')).toBeVisible();
+  // the sign-in page signs in with its own button: no sign-in link in its header
+  await expect(page.getByTestId('shell.brand')).toBeVisible();
+  await expect(page.getByTestId('shell.signin')).toHaveCount(0);
   await expect(page.getByTestId('shell.settings')).toHaveCount(0);
   await page.goto('/o/0190f000-0000-7000-8000-000000000000/w/x');
   await expect(page).toHaveURL(/\/login\?next=%2Fo%2F0190f000-0000-7000-8000-000000000000%2Fw%2Fx$/);
+  await expect(page.getByTestId('shell.signin')).toHaveCount(0);
   await page.goto('/nowhere');
   await expect(page.getByTestId('notfound.title')).toBeVisible();
   await expect(page.getByTestId('shell.header')).toBeVisible();
+  await expect(page.getByTestId('shell.signin')).toBeVisible();
+});
+
+test('the sign-in page fits phone and desktop, and offers recovery only after a failed sign-in', async ({ page }) => {
+  await page.goto('/login');
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(page.getByTestId('login.submit')).toBeEnabled();
+    await expect(page.getByRole('checkbox')).toHaveCount(0);
+    await expect(page.getByTestId('login.recover')).toHaveCount(0);
+    await expect(page.getByTestId('shell.signin')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    // heading, instruction and button, in that order, with nothing (no empty box) after the button
+    expect(
+      await page
+        .getByTestId('login.page')
+        .evaluate((main) =>
+          [...main.children].map((child) => child.tagName + (child.getAttribute('data-testid') ?? '')),
+        ),
+    ).toEqual(['H1', 'P', 'BUTTONlogin.submit']);
+  }
+  await page.setViewportSize({ width: 360, height: 800 });
+  // a dismissed passkey dialog: the error and "Recover your account", reachable by keyboard
+  await page.evaluate(() => {
+    const credentials = navigator.credentials;
+    const original = credentials.get;
+    credentials.get = () => {
+      credentials.get = original;
+      return Promise.reject(new DOMException('cancelled', 'NotAllowedError'));
+    };
+  });
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('login.error')).toHaveText('Sign-in was cancelled – try again.');
+  const link = page.getByRole('link', { name: 'Recover your account' });
+  await expect(link).toBeVisible();
+  expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await link.focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/recover$/);
+  await expect(page.getByTestId('recover.page')).toBeVisible();
+  // a fresh sign-in page shows no recovery again
+  await page.goto('/login');
+  await expect(page.getByTestId('login.submit')).toBeEnabled();
+  await expect(page.getByTestId('login.recover')).toHaveCount(0);
 });
 
 test('the connection banner shows offline and reconnecting', async ({ page, context, baseURL }) => {

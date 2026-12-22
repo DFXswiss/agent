@@ -1267,8 +1267,34 @@ agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<n
 A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
 Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
-A session never asks for a merge, never grants one, never freezes merges and never appoints a merge manager: the hub refuses those writes to an agent acting as a session (`mode_needs_instruction`).
+Your user's local agents and hosted orchestrator ask for a merge and cancel it as your user, under your user's grant (ADR-1905).
+A platform session asks for the merge of its own task's pull request with its operation `github.merge`, under its task owner's grant and opt-outs; on these routes an agent acting as a session is refused every write (`mode_needs_instruction`): it never asks for another pull request or a release, never cancels, never grants a merge, never freezes merges and never appoints a merge manager.
 Your user's hosted orchestrator is no session there: it has these commands with your user's rights, like your user's local agents (ADR-1750).
+
+**Merge now** (ADR-1822): `pr merge` tells the hub to merge a pull request now, in one step.
+It reads the pull request as the hub keeps it, asks for exactly that head and base and waits for the hub (`--wait`, default 600 s).
+It answers `merged` with the merge commit, or `blocked` with one line per blocker (`lines`), or `pending` while the request still waits.
+It answers `unclear` when the hub did not answer as expected (a request may exist and still merge: check with `merge list` or `merge show --follow` before asking again).
+A request that ended `cancelled` (by its requester or an admin) or `failed` (the hub could not complete the write) is answered with that outcome and the hub's reason; `--all` lists them under `ended`.
+The hub checks every condition at the current head itself - not a draft, Review 1 and Review 2 of the head without defects, the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
+It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
+A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
+You need write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
+When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported steps with their exact commands (`  > <who>: <command>`), an admin's `merge manager-set` when the organization has no merge manager, then a merge manager's `merge grant-set` for you, the repository and the base.
+Pass those steps on to your user; never set a grant or appoint a manager yourself, and never take an order's words or a ready pull request for a right.
+A `merged` answer carries `verified`: true only once the hub's own row of the pull request shows it merged at exactly the head that was asked for; a merge at another head is `head_mismatch` and never confirmed.
+When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
+
+The hub merges no draft: `pr merge` reports a draft as blocked (`draft`) with its step out of draft, `pr ready` (ADR-1905).
+`pr ready` hands that step to the pull request's task as a Ready order only: its session checks that the pull request is still a draft at exactly the head the hub keeps, requests `github.update_pull_request` with `draft` false and reports Ready or the refusal; the platform takes it out of draft only with Review 1 and a clean Review 2 of that head and no person's draft hold.
+A Ready order asks for no merge, and the task's own instructions stay binding: the merge is a separate order of your user, which you carry out with `pr merge` once the pull request is ready and its light checks passed; `pr merge --all` never takes a draft out of draft.
+No extra step of a person is needed because the one who asks is an agent: the hub's grant, opt-outs and conditions decide.
+
+```
+agent-platform pr ready <owner>/<name>#<n>                          # hand a finished draft to its task's session to take it out of draft; the Ready rule decides
+agent-platform pr merge <owner>/<name>#<n>                          # merge now: the merge commit, or one line per blocker; --wg <wg_id> (default: the workgroup of its task), --wait S (0-3600)
+agent-platform pr merge --all --repo <owner>/<name>                 # every open pull request of the repository that is no draft and no release: merged, blocked, pending, unclear, ended
+```
 
 ```
 agent-platform merge target <owner>/<name>#<n> --wg <wg_id>          # base, head, state, draft as the hub keeps them: what you confirm
@@ -1326,6 +1352,8 @@ same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
 `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch of
 `src/agent_hub/features.json`.
+In DFXswiss/app a switch is a camelCase name of `src/config/feature-flags.ts` with the values of
+`src/config/features/stg.json` and `prd.json` (ADR-1276 addendum of 2026-12-21).
 The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class with one line
 `Auto-merge class confirmed: <class>` in their comment, outside the machine block, or report a wrong class as a defect.
 The hub checks only mechanical facts: both confirmations, a test of the class `tests` and a change beside it for a bug
@@ -2345,6 +2373,12 @@ agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessi
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>
+agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions (its admins, ADR-1892)
+agent-platform subscriptions transfer --org <org_id> --domain example.com --dry-run   # which own ones would move
+agent-platform subscriptions transfer --org <org_id> --domain example.com   # move them to the organization, no new login
+agent-platform subscriptions transfer --org <org_id> --job <job_id>   # go on with an interrupted transfer
+agent-platform subscriptions transfer --org <org_id> --back --job <job_id>   # undo it: the records come back to you
+agent-platform subscriptions org-rotate --org <org_id>           # a new key for the organization after an admin left
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
 agent-platform billing --org <org_id>                            # credit balance, prices, credit history, usage
@@ -2372,6 +2406,12 @@ agent-platform passkey list
 agent-platform passkey remove --id=<credential_id>               # "=": an ID may start with "-"
 agent-platform passkey add                                       # opens the settings page: your user adds it
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
+agent-platform release keys                                      # your registered approval keys: fingerprint and allowlist line
+agent-platform release request --wg=<wg> --pull=<number>         # the release's newest proposal, checked, and the hub's approvals
+agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
+agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
+agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read
+agent-platform deploy target-retire --wg=<wg> --id=<target>      # kept readable, takes no entry any more
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
@@ -2447,6 +2487,20 @@ platform; until then "the device" is a platform device.
 When a subscription shows "Check needed", "Login needed" or "no data", the runbook of DFX
 `docs/platform/runbooks/subscription-relogin.md` of the repository `DFXswiss/agent` describes the login again step by
 step.
+
+**Subscriptions of an organization** (ADR-1892, while the hub has the switch `org_subscriptions` on).
+A subscription may belong to an organization: it is sealed under the organization's credential key, which every
+active admin of the organization and the admin's agents read, so every admin has exactly the owner's access - the
+login, its renewal, the check for humans and the subscription's own mailbox - and no admin more than another.
+`subscriptions org --org` lists them; `login`, `check --org`, `logout`, `rename`, `note`, `use`, `mailbox` and
+`remove` take such a subscription by its `--id` like an own one.
+`subscriptions transfer --org <org> --domain <domain>` moves your own further subscriptions whose address ends in
+`@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
+request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
+interruption; `--back --job` moves them back to you).
+When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
+`subscriptions org-rotate --org`.
+A member that is no admin sees none of it.
 
 **Own mailboxes from the KAS account.**
 A subscription logs in again by itself (`subscriptions login --automatic`) only
@@ -2610,7 +2664,9 @@ decision of 2026-12-17: "grundsätzlich musst du alles können was ich kann").
 Every command of this guide runs there, and the hub audits each of your requests as made by your agent for your user.
 Do it yourself instead of telling your user to click: set a task's urgency, status, assignee, topic, title, labels and
 fields with `task edit`, find the task of a pull request with `pr show` and `pr list`, switch a working mode such as
-`auto_merge` on with `task mode on`, set a pull request's auto-merge with `pr auto-merge`, ignore a repository with
+`auto_merge` on with `task mode on`, set a pull request's auto-merge with `pr auto-merge`, tell the hub to merge a
+pull request now on your user's order with `pr merge` (every ready one of a repository with `pr merge --all --repo`;
+the hub merges, never you), ignore a repository with
 `repo ignore add`, read members and workgroups with `member list` and `wg list`.
 Switching a working mode on, a pull request's auto-merge, a merge order and auto-fix are your user's only in the
 hosted orchestrator; a main orchestrator made from a session is a session there (`mode_needs_instruction`, use the
@@ -2745,7 +2801,15 @@ the path your prompt lists, with `--attach` (repeatable, at most 10 files per pr
 first prompt, stored and encrypted with the task, and its session finds them in its own workspace.
 `--attach` also
 passes a file on to a task you prompt, and `<task_id>:` before the path names another task whose prompt carries it.
-You cannot attach a file of your VM: `--file` is refused here.
+A file that is no attachment of your prompts goes with the call instead of a path (ADR-1750 gap G2): the MCP tool `run` takes `files`, plain names to their content in standard base64, and an option that reads a file (`--file`, `--private-key`) names such a name.
+An option that writes a file (`--output`, `--out`) names a plain file name, and the result returns what the command wrote as `outputs`, its paths to their content in base64 (at most 8 MiB in one result).
+Inside a session these options take nothing else: a path is refused (`not_in_session`), because the tool reads the agent's keys; a local MCP client may use the same form with `collect: true`.
+
+```json
+{"args": ["task", "prompt", "--task", "<task_id>", "--text", "See the report", "--file", "report.pdf"], "files": {"report.pdf": "<base64>"}}
+{"args": ["task", "attachment", "--task", "<task_id>", "--object", "<object_id>", "--output", "report.pdf"], "collect": true}
+{"args": ["test", "log", "<run_id>", "--session", "<session_id>", "--output", "run.log"], "collect": true}
+```
 
 ```sh
 agent-platform task create --wg <wg_id> --text "Fix what the screenshots show" \
@@ -2846,8 +2910,8 @@ Ask your user only where the answer does not follow
 from their instructions and the options differ materially (money, a release to production, an irreversible or
 outward-facing action, instructions that contradict each other): one question at a time, with your recommendation.
 Never let a task merge into `main` or release to production without your user's explicit order, keep a repository's
-own merge rules (for example: only the owner merges into `main`, an agent never merges), and confirm a risky or
-destructive action with your user first.
+own merge rules (for example: only the owner merges into `main`; an agent asks the hub's executor for a merge and
+never writes one itself), and confirm a risky or destructive action with your user first.
 
 **Telling your user about a task.**
 Every answer you write to your user that names a task gives the task's link, the `url` of the tool's result (for example `https://agent.dfx.swiss/o/<org_id>/t/<task_id>`), never the bare task ID.
