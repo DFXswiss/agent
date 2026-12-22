@@ -312,10 +312,11 @@ and the agent tool.
 - ID: E2E-48
   - Name: Work VM on request (KOR-29, ADR-059)
   - Topology: T1
-  - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs, warm pool of one); the session checks out a repository through the platform, gets a work VM, runs the failing tests as root, fixes the code, runs them green and opens a draft pull request; a follow-up prompt starts a web service in the same VM and reads its page with the VM's browser;
-    a VM with more cores than the device's `WORKVM_MAX_CPUS` is requested (`limit_exceeded`), and a request without `cpus` or with a size that is not in the table of the device's class (M6: 1, 2, 4, 8, 12) is refused (`vm_size_invalid`, ADR-1085); the task is closed
-  - Asserted outcomes: Pool entry assigned (start time measured, cold start of the pool entry measured); `workvm.run` items in the chat with exit codes 1 then 0; draft PR #1 on the double; the page text in the answer; `limit_exceeded` named in the answer; one VM per task;
-    after closing the task the VM row is `deleted` with `task_closed` (KOR-43: the device state names the task closed and the runner deletes its VMs before its sessions stop); no plaintext at the hub.
+  - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs); the session checks out a repository through the platform, requests a work VM without a size, runs the failing tests as root, fixes the code, runs them green and opens a draft pull request.
+    A follow-up prompt starts a web service in the same VM, reads its page with the VM's browser and requests a work VM of 4 cores, which is offered nowhere (a work VM has exactly 1 core, KONZEPT E-97, ADR-2054); the task is closed.
+  - Asserted outcomes: The work VM has 1 core and 2048 MiB and no size name, cloned on demand (its start time recorded); `workvm.run` items in the chat with exit codes 1 then 0; draft PR #1 on the double; the page text in the answer; one VM per task.
+    The request of 4 cores is refused with `vm_size_invalid` and the sentence `work_vm.message` of the catalogue, and the answer names that refusal.
+    After closing the task the VM row is `deleted` with `task_closed` and 1 core (KOR-43: the device state names the task closed and the runner deletes its VMs before its sessions stop); no plaintext at the hub.
     Deviation from the egress rule: connections of a work VM's host agent are recorded, not refused (a work VM has internet by design, ADR-059); the scenario itself needs none.
     The device capacity queue and a task VM used by a later session are covered by the runner's tests
 - ID: E2E-49
@@ -1044,7 +1045,9 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Jobs: `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*`
 - Workflow: `platform-release-suites.yml` (`release suites`)
   - Trigger: manual only, by a person on `staging` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9 as amended 2026-12-19; on any other branch its suites are skipped)
-  - Jobs: one call per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`), so their jobs show in the Checks of the release pull request `staging` -> `main`,
+  - Jobs: one call per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`), each granting `statuses: write`,
+    so the suites post commit statuses `... (workflow_dispatch)` that the release pull request `staging` -> `main` shows ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md)),
+    one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`,
     and one `report <suite>` job per suite that dispatches the release gate on `main` once the suite ended, only when the gate file of `main` names this workflow ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9)
 - Workflow: `platform-release-source.yml`
   - Trigger: every PR to `staging` or `main` (opened, reopened, new head, edited, ready)

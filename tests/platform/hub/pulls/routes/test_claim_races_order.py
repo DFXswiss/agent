@@ -100,9 +100,9 @@ def test_many_tasks_in_one_transaction_hold_a_bounded_number_of_prefix_locks(
     """Migration `20261222190503_core_pull_responsible_task`: the lock of an organization and a task prefix is one of
     256 in all (`hub.core_pull_title_lock`, the organization and the prefix hashed together), so one statement that
     inserts thousands of tasks of distinct prefixes outside a restore - the form of the seeds of the volume tests, on
-    the writer's own connection as theirs - holds the audit lock and at most 256 prefix locks, never one per task, in one
-    organization as over many (with one per prefix, 20,000 tasks ran out of shared memory; with 256 per organization,
-    100,000 tasks of 100 organizations did). Each seed is rolled back."""
+    the writer's own connection as theirs - holds the audit lock and at most 256 prefix locks, never one per task, in
+    one organization as over many (with one per prefix, 20,000 tasks ran out of shared memory; with 256 per
+    organization, 100,000 tasks of 100 organizations did). Each seed is rolled back."""
     count = 3000
     one = "%(org)s::uuid"
     many = "pg_catalog.md5('org-' || (i %% 100))::uuid"  # 100 organizations, as `test_build_rules_timing.SEED_TASKS`

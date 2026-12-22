@@ -15,7 +15,10 @@
         "pool_ready": 1,
         "cpus": 36,
         "memory_total_mib": 524288,
-        "memory_free_mib": 265216
+        "memory_free_mib": 265216,
+        "disk_container_free_mib": 120000,
+        "disk_container_growth_mib": 101500,
+        "disk_container_size_mib": 233705
       },
       "capacity_low": false,
       "capacity_reasons": [],
@@ -31,7 +34,14 @@
         "cpu_pct": 63,
         "memory_pct": 47,
         "measured_at": "2026-12-08T12:00:00.000Z",
-        "fresh": true
+        "fresh": true,
+        "free": 0.079,
+        "free_binding": "disk",
+        "free_shares": {
+          "cpu": 0.37,
+          "memory": 0.53,
+          "disk": 0.079
+        }
       },
       "session_limit": null,
       "assigned_wgs": [
@@ -69,7 +79,14 @@
         "cpu_pct": 63,
         "memory_pct": 47,
         "measured_at": "2026-12-08T11:00:00.000Z",
-        "fresh": false
+        "fresh": false,
+        "free": null,
+        "free_binding": null,
+        "free_shares": {
+          "cpu": 0.37,
+          "memory": 0.53,
+          "disk": null
+        }
       },
       "session_limit": null,
       "assigned_wgs": [

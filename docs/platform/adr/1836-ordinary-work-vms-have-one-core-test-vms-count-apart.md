@@ -84,3 +84,12 @@ The one sample of state `deleted` of point 6 goes to every work VM whose deletio
 Without it an ordinary work VM that was deleted stayed in the platform overview with its last `running` sample until the 15-minute grace ended.
 A login VM gets none (its session is a login request, no hub session), a VM whose deletion failed or whose runner went silent gets none and keeps the grace, and the first round of a process looks back that grace (`agent_runner.metrics.workvm.ENDED_FIRST`).
 `work_cap.TEST_SCOPES` is gone with its last reader, so the lines of `src/agent_runner/workvm/work_cap.py` named above moved up by three.
+
+## Addendum 2 (2026-12-22, #2054): the test VM of test.run is capped too
+
+The owner's decision of 2026-12-22, in the owner's words: "das ist ein problem, es sollen nur 1 core arbeits vm erlaubt sein" ([KONZEPT E-97](../KONZEPT.md#e-97)).
+While the switch `work_vm_one_core_all` is on, [ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md) applies in place of points 2 and 5 of this decision.
+The hub names the scope `run` among the capped scopes, also while `work_vm_one_core` is off, and its admission of work starts refuses a start of the kind `work` above one core with the reason `cap`.
+The VM of one CI check and a login VM keep their sizes as this decision says.
+While only `work_vm_one_core` is on, this decision applies unchanged.
+The lines of `src/agent_hub/sessions/work_cap.py` and `src/agent_runner/workvm/work_cap.py` named above moved with that change; the names stay.

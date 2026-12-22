@@ -3,15 +3,17 @@
 ADR-1027 section 6 pins every session of a task to the task's combination: a subagent runs the task's program, family
 and access kind. ADR-1882 makes one narrow exception, for Review 2 only: once a base's preferred Review 2 model is in
 effect (`agent_hub.automerge.rules.policy.in_effect`: the release accepts its program, `agent_hub.agents.acceptance`,
-and every device takes the decision, ADR-1932 section 2), a `subagent.request` of a session of a first-program
-task that asks for exactly that model with the rights profile `review` gets a child that runs the second program with
-its own combination (`hub.session_combination`), while the task and every other session of it keep the task's pin.
+and every device the hub gives gate work takes the decision, ADR-1932 section 2), a `subagent.request` of a session
+of a first-program task that asks for exactly that model with the rights profile `review` gets a child that runs the
+second program with its own combination (`hub.session_combination`), while the task and every other session of it
+keep the task's pin.
 
 `decide` (check H4b of `agent_hub.operations.register`, before any child or device) answers, for such a request:
 
 - None - not such a request: the profile is not `review`, it names no model or a model that is no base's preferred
   Review 2 model, that model is not in effect - the release does not accept its program, or a device the hub gives
-  work does not take the decision (ADR-1932 section 2, `agent_hub.automerge.rules.policy.in_effect`; then the hub
+  gate work does not take the decision (ADR-1932 section 2 as amended on 2026-12-22,
+  `agent_hub.automerge.rules.policy.in_effect`; then the hub
   decides the base's `review2_model` for Review 2, `policy.decide`, and the request takes the ordinary path, which
   refuses a model outside the task's pin) -, the switch `multi_agent` is off, or the task is pinned to another program
   than the first one (whose own subagents need no exception);

@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["request_id", "uuid"],
+    ["seq", "integer"],
+    ["envelope", "text"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["request_id", "seq"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

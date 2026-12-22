@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["wake_id", "uuid"],
+    ["hit_id", "uuid"],
+    ["task_id", "uuid"],
+    ["before_at", "timestamp with time zone"],
+    ["before_wake", "uuid"],
+    ["told_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["wake_id", "hit_id"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "primary_key": [
+      "ADR-940, migration 20261211141501_monitor"
+    ]
+  }
+}

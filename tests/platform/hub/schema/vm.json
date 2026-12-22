@@ -1,0 +1,29 @@
+{
+  "columns": [
+    ["id", "text"],
+    ["device_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["state", "text"],
+    ["golden_version", "text"],
+    ["cpus", "integer"],
+    ["memory_mib", "integer"],
+    ["disk_gib", "integer"],
+    ["created_at", "timestamp with time zone"],
+    ["state_at", "timestamp with time zone"],
+    ["upgrade", "jsonb"],
+    ["replaced_by", "text"],
+    ["switch_requested_at", "timestamp with time zone"],
+    ["switch_requested_by", "uuid"],
+    ["taken_at", "timestamp with time zone"]
+  ],
+  "closed": [
+    ["state", ["pool", "assigning", "running", "stopping", "stopped", "deleted"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "0035 (KOR-70, ADR-093): the switch to the newest golden",
+      "20261220024000_vm_taken_at (#1855): when the VM got its workgroup"
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["watch_id", "uuid"],
+    ["at", "timestamp with time zone"],
+    ["kind", "text"],
+    ["tag", "text"],
+    ["item_id", "uuid"],
+    ["ref", "text"],
+    ["from_value", "text"],
+    ["to_value", "text"]
+  ],
+  "writer": ["SELECT", "INSERT"]
+}
