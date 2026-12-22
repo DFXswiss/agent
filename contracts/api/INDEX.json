@@ -567,6 +567,25 @@
       "owner": "CTR-01"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/access",
+      "name": "org-access",
+      "section": "4.3",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-access.request.json",
+      "response": "api/org-access.response.json",
+      "read_resource": "org.access",
+      "streaming": false,
+      "owner": "ADR-1811"
+    },
+    {
       "method": "POST",
       "path": "/v1/orgs/{org}/log",
       "name": "org-log-append",
@@ -3916,6 +3935,61 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-1660"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/step-confirmations",
+      "name": "me-step-confirmations",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-step-confirmations.request.json",
+      "response": "api/me-step-confirmations.response.json",
+      "read_resource": "me.step_confirmations",
+      "streaming": false,
+      "owner": "ADR-1750"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/step-confirmations/{confirmation_id}/confirm",
+      "name": "me-step-confirmation-confirm-post",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "confirmation_id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/me-step-confirmation-confirm-post.request.json",
+      "response": "api/me-step-confirmation-confirm-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1750"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/step-confirmations/{confirmation_id}/decline",
+      "name": "me-step-confirmation-decline-post",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "confirmation_id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/me-step-confirmation-decline-post.request.json",
+      "response": "api/me-step-confirmation-decline-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1750"
     },
     {
       "method": "GET",
@@ -7357,6 +7431,25 @@
       "request": "api/pulls-open-list.request.json",
       "response": "api/pulls-open-list.response.json",
       "read_resource": "org.pull_open_list",
+      "streaming": false,
+      "owner": "ADR-1516"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/open-all",
+      "name": "pulls-open-all",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/pulls-open-all.request.json",
+      "response": "api/pulls-open-all.response.json",
+      "read_resource": "org.pull_open_all",
       "streaming": false,
       "owner": "ADR-1516"
     },

@@ -43,6 +43,10 @@ the probes of the monitoring every round, `workvm-job list` of the test runs' re
 orphan per round. A cancelled call never lingers. A lingering call ends with its descendant: when the guest answers or
 goes (its instance stopped or deleted, the forwarded SSH port closed), and at the latest with its event loop: the
 registry is kept per loop, so what a loop left behind never refuses a call of another one.
+
+A start the device-wide process bound of `agent_runner.spawner` refuses (`SpawnRefused`, logged there) starts nothing
+either: `VmShell` answers it `EXIT_REFUSED` like the linger bound, a `limactl` call of `sync_runner` a failed call with
+`EXIT_REFUSED`, and `allocated` an unknown answer.
 """
 
 from __future__ import annotations
@@ -91,7 +95,8 @@ LINGER_LIMIT = 4
 """Lingering calls of one VM from which on every new call to it answers `EXIT_REFUSED` without starting a process
 (module docstring, WV-48): the bound of the device's own processes and pipes that a guest answering nothing costs."""
 EXIT_REFUSED = 125
-"""The exit status of a call the linger bound refused: no process was started (module docstring)."""
+"""The exit status of a call the linger bound or the device's process bound (`spawner.RUNNING`, VM-58) refused: no
+process was started (module docstring)."""
 Held = dict[tuple[int, str], list[tuple[str, ...]]]
 _lingering: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Held] = weakref.WeakKeyDictionary()
 """Per event loop, the argv of the lingering calls per (slot, Lima name), one entry per call (module docstring)."""
@@ -136,6 +141,8 @@ class SlotCommand:
                 return subprocess.CompletedProcess(command, EXIT_NOT_FOUND, "", "limactl: not found")
             except subprocess.TimeoutExpired:
                 return subprocess.CompletedProcess(command, EXIT_TIMEOUT, "", "limactl: timed out")
+            except spawner.SpawnRefused as refused:  # nothing started (the device's process bound): a failed call
+                return subprocess.CompletedProcess(command, EXIT_REFUSED, "", f"limactl: {refused}")
 
         return run
 
@@ -184,7 +191,7 @@ class SlotCommand:
             done: subprocess.CompletedProcess[str] = spawner.run(
                 command, capture_output=True, text=True, timeout=timeout, check=False
             )
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+        except (FileNotFoundError, subprocess.TimeoutExpired, spawner.SpawnRefused):
             return found
         if done.returncode != 0:
             return found
@@ -242,12 +249,15 @@ class VmShell:
             if self.log is not None:
                 self.log(f"runner.workvm shell_refused slot={self.slot} vm={self.lima_name} lingering={count}")
             return ShellResult(EXIT_REFUSED, b"", False)
-        process = await spawner.start(
-            self.argv(argv),
-            stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
+        try:
+            process = await spawner.start(
+                self.argv(argv),
+                stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        except spawner.SpawnRefused:  # nothing started (the device's process bound, logged by the spawner)
+            return ShellResult(EXIT_REFUSED, b"", False)
         feeder = asyncio.ensure_future(_feed(process, stdin))
         try:
             return await asyncio.wait_for(self._talk(process, feeder, limit, out), timeout)

@@ -101,8 +101,8 @@ the principal is the **user** (an account), whoever or whatever operates it, wit
 registering agent of an account without a person" becomes the holder of an access key of that account (KM-46, KM-50),
 and "Agent of the user" means only the delegated agent.
 
-A **subagent** is a platform session like its parent ([A1](KONZEPT.md#a-1)): same workgroup, a device of the one order of every candidate, its parent's judged like any other (with no device with room it waits without one or its request is denied;
-[ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) section 7, [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) gap V5), same rights, no keys.
+A **subagent** is a platform session like its parent ([A1](KONZEPT.md#a-1)): same workgroup, same device (or a device with room when the parent's device has none or is strained,
+[ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) section 7, always since [ADR-1284](adr/1284-the-least-strained-device-first.md)), same rights, no keys.
 A **human that instructs another user's session** ([idea 36](KONZEPT.md#k-idee-36)) acts with its own
 identity (its prompt is an event signed by itself); the session reads with the rights of the task owner
 ([§8](#8-reading-across-workgroups)).
@@ -1392,6 +1392,9 @@ bearing on keys).
   - Bearing on the key model: For the same user, a locally connected agent and the hosted orchestrator have the same platform actions ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): a rule on which agent of a user may act, not on keys.
     Personal confirmations and hardware-backed proofs, among them the per-device age keys and the YubiKeys, stay required of both sides alike, and a file of the hosted orchestrator's agent tool never exposes the agent's keys (gap G2).
     The hosted orchestrator's agent tool takes files through its MCP call into a private stage and never opens a path its model names, so the agent's keys stay with the guest's account that holds them.
+    The step confirmation of gap G1 (feature `step_confirmation`) uses the existing passkey assertion of a `recovery_rotate` ceremony, checked as before a further passkey is added.
+    The hub keeps only the SHA-256 of the confirmed request's body, its decisive fields and the reference of the confirming passkey.
+    The decisive fields are the top-level booleans, integers, nulls and UUIDs the person sees, with the defaults the handler fills in, and never text, so no secret.
     No new key, no new key holder.
   - Status: none
   - Section: –

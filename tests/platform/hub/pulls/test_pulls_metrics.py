@@ -50,6 +50,7 @@ def test_the_process_histogram_has_every_route_and_the_bound_of_100_ms() -> None
         "open_list",
         "overview",
         "open_history",
+        "open_all",
     )
     assert 0.1 in metrics.READ_SECONDS.buckets
 

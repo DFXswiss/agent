@@ -14,6 +14,10 @@
       "group": "auth"
     },
     {
+      "action": "auth.step_confirmation",
+      "group": "auth"
+    },
+    {
       "action": "auth.passkey_add",
       "group": "auth"
     },
@@ -926,6 +930,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.access",
+      "group": "read"
+    },
+    {
       "action": "read.org.market_prices",
       "group": "read"
     },
@@ -1766,6 +1774,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.step_confirmations",
+      "group": "read"
+    },
+    {
       "action": "read.mailbox",
       "group": "read"
     },
@@ -1951,6 +1963,10 @@
     },
     {
       "action": "read.org.pull_open_list",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_open_all",
       "group": "read"
     },
     {

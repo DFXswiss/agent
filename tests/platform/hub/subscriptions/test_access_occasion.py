@@ -33,6 +33,7 @@ from tests.platform.hub.credentials.test_device import (
 from tests.platform.hub.credentials.test_device import _device_put as _own_device_put
 from tests.platform.hub.credentials.test_device import _request as _own_request
 from tests.platform.hub.credentials.test_rotate import _rotate, _rotated, _wraps
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.subscriptions.test_records import KIND, _created, _device_put, _put, _record, _request
 
 Call = tuple[str, str, str | None, bool]
@@ -323,7 +324,8 @@ def test_a_measurement_of_another_account_during_an_upload_of_the_same_one_ends_
     with desk.hub.pool.connection() as connection, connection.transaction():
         accounts.measured(connection, UUID(writer.id), None, other, desk.hub.clock() + timedelta(seconds=1))
         upload.start()
-        upload.join(2)
+        # released as soon as the upload waits for the naming row, not after a fixed hold (`lock_waits`)
+        until_waiting(desk.hub.pool, what="the upload (for the measurement's naming row)")
         assert upload.is_alive(), "the upload did not wait for the measurement's naming row"
     upload.join(30)
     assert answers == [200]
@@ -348,7 +350,8 @@ def test_the_write_takes_its_time_once_it_holds_the_owner(desk: Desk, monkeypatc
     with desk.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (writer.id,))
         upload.start()
-        upload.join(2)
+        # released as soon as the upload waits for the principal, not after a fixed hold (`lock_waits`)
+        until_waiting(desk.hub.pool, what="the upload (for the owner's principal)")
         assert upload.is_alive(), "the upload did not wait for the owner's principal"
         desk.hub.clock.advance(30)
     upload.join(30)

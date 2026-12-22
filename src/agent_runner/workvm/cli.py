@@ -525,7 +525,8 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     # start there), then their processes - their VMs - end, while the old anchor still names them; the new anchor
     # blocks them entirely. The running daemon keeps its slot number until it restarts: starts there fail meanwhile.
     retired = _retired(config, run, len(planned))
-    machine.write_file(accounts.WRAPPER_PATH, accounts.wrapper_script(names), 0o755)
+    wrapped = {slot.account: slot.uid for slot in slots}  # the UIDs written in: no lookup per call
+    machine.write_file(accounts.WRAPPER_PATH, accounts.wrapper_script(wrapped), 0o755)
     out.fact("workvm.install", {"step": "wrapper", "path": accounts.WRAPPER_PATH})
     machine.write_file(accounts.SUDOERS_PATH, sudoers_text, 0o440)
     out.fact("workvm.install", {"step": "sudoers", "path": accounts.SUDOERS_PATH})

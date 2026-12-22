@@ -32,6 +32,7 @@ import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.centralbuilds import loop, store
+from tests.platform.hub import statement_budget
 from tests.platform.hub.central.test_central import certificate, features, post
 from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.conftest import HubDatabase
@@ -124,6 +125,16 @@ class HubTime:
 
 
 def _seed(desk: Desk, executor: Actor, device: Actor) -> tuple[list[str], list[str], list[str], list[str]]:
+    """The bulk rows (`_bulk`) as marked fixture setup (`tests/platform/hub/statement_budget.py`): its inserts are the
+    test's own SQL, reported with the test, not hub work; then the measured builds (`_runs`), whose `store.append` is
+    hub work and stays unmarked."""
+    with statement_budget.fixture_setup("seeded"):
+        _bulk(desk)
+    return _runs(desk, executor, device)
+
+
+def _bulk(desk: Desk) -> None:
+    """The rules, builds and audit rows at volume (`SEED_RULES`, `SEED_BUILDS`, `SEED_AUDIT`), then `ANALYZE`."""
     with desk.hub.pool.connection() as connection:
         connection.autocommit = True
         connection.execute(SEED_RULES, {"task": TASK_ID, "rules": RULES, "versions": VERSIONS})
@@ -133,6 +144,10 @@ def _seed(desk: Desk, executor: Actor, device: Actor) -> tuple[list[str], list[s
         connection.execute(SEED_AUDIT, {"head": head, "hash": last, "at": at or datetime.now(UTC), "count": AUDIT_ROWS})
         for table in ("build_rule", "central_build", "audit"):
             connection.execute(f"ANALYZE hub.{table}")
+
+
+def _runs(desk: Desk, executor: Actor, device: Actor) -> tuple[list[str], list[str], list[str], list[str]]:
+    """The builds the timed reports move, `RUNS` of each kind, appended by the hub's own `store.append`."""
     judged: list[str] = []
     built: list[str] = []
     publishing: list[str] = []
@@ -175,18 +190,27 @@ def _figures(name: str, seconds: list[float]) -> None:
     )
 
 
-@pytest.mark.timing
-def test_the_reports_of_the_builds_hold_the_bound(
-    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+Seeded = tuple[Actor, Actor, tuple[list[str], list[str], list[str], list[str]]]
+
+
+@pytest.fixture
+def seeded(desk: Desk, migrated_db: HubDatabase) -> Seeded:
+    """The executor, the device and the builds of `_seed`, seeded before the test's call; only the seed's bulk inserts
+    run as marked fixture setup (`_seed`)."""
     executor: Actor = desk.fleet.platform_device()[0]
     post(desk, certificate(desk, executor))
     features(desk, executor, store.FEATURE)
     online(desk, executor)
     device: Actor = desk.fleet.platform_device()[0]
     features(desk, device, store.DEVICE_FEATURE)
-    judged, built, publishing, refusing = _seed(desk, executor, device)
+    builds = _seed(desk, executor, device)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed call
+    return executor, device, builds
+
+
+@pytest.mark.timing
+def test_the_reports_of_the_builds_hold_the_bound(desk: Desk, seeded: Seeded, monkeypatch: pytest.MonkeyPatch) -> None:
+    executor, device, (judged, built, publishing, refusing) = seeded
     stack = desk.hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
