@@ -15,7 +15,8 @@ work management switched on, one worker) and the data its tests create through t
 with the statuses "Open", "Working", "In review" and "Done".
 The device's colour scheme was set to light or dark.
 Desktop: 1280 × 720 CSS px; phone: the suite's profile Pixel 7.
-Each picture is the viewport of the list of topics with the header search open.
+Each picture is the viewport of the list of topics with the header search open; the spec checks that its options are
+visible before each picture is taken.
 Every picture's page passed the suite's checks first: no axe violation in both themes, no layout problem, no sideways
 scroll.
 
@@ -32,3 +33,8 @@ scroll.
   words of the query field with the field it concerns ("This is no query: No such name (status)."), the field marked
   invalid, the refusal announced, nothing covering it, and only the title search of the same text offered - a refused
   query is never led to the query field ("moves and refusals are announced"; "contrast holds in both themes").
+- `03-unmarked` - the text `topic in (Payments)`, a query in lower case without an operator or a keyword in capitals,
+  which may as well be a title: the title search of the text is the first option and chosen, so Enter searches the
+  titles as before the query language came to the header, and the query is the second option; the status counts two
+  results and names the arrow keys, and the field is not marked invalid ("Top bar": "a search, which takes a key, a
+  title or a query"; "Accessibility": every option reached by the keyboard).

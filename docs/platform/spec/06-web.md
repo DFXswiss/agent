@@ -5282,14 +5282,18 @@ there.
   refuses that holds an operator of the language or one of its keywords written in capitals as a word of its own; any
   other text the parser refuses is a title.
   The header search resolves a query with the organization's sealed names, the same reads as the query field of the task
-  overview (§5.1a, "The query field"), each shared with it, and runs no query itself: a query the resolver takes is the
-  one option, "Find the tasks of this query on the task overview", which leads it to that query field with the text in
-  the fragment (`/o/:org/tasks#query=<text>`), the one place that applies a query; no request names the text.
-  A refused query is said in the status with the character or the field it concerns ("This is no query: …"), the field
-  is marked invalid, the polite live region says it, and the one option is the title search of the same text: a refused
-  query is never led to the query field.
-  While the names are read or the keys a query writes are resolved, the status says the search is running and nothing
-  is offered; names that could not be read are said, with the title search.
+  overview (§5.1a, "The query field"), each shared with it, and runs no query itself: a marked query the resolver takes
+  is the one option, "Find the tasks of this query on the task overview", which leads it to that query field with the
+  text in the fragment (`/o/:org/tasks#query=<text>`), the one place that applies a query; no request names the text.
+  A text the parser takes without such a mark (`urgency is empty`, `order by urgency`) may as well be a title: the title
+  search of the text is its first option at once, so Enter searches the titles as before, and the query is the second
+  option once the resolver takes it ("2 results"); a text the resolver refuses is simply a title and is never said as a
+  refused query, and names that could not be read leave the title search alone.
+  A refused marked query is said in the status with the character or the field it concerns ("This is no query: …"), the
+  field is marked invalid, the polite live region says it, and the one option is the title search of the same text: a
+  refused query is never led to the query field.
+  While the names are read or the keys a query writes are resolved, the status says the search is running and no query
+  is offered; names that could not be read are said for a marked query, with the title search.
 - **"Create"** (`web/src/ui/work/CreateDialog.tsx`, `web/src/core/work/capture.ts`).
   The prominent button of the header opens the one capture form (§5.1a, `CaptureForm.tsx`) in the dialog, preset from
   the page it was opened on: the workgroup of a workgroup's pages, the topic of a topic's pages or of the overview's

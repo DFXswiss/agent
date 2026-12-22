@@ -5,6 +5,8 @@
 // - a query the resolver takes is offered and leads, by keyboard, to the query field of the task overview with the text
 //   in the fragment; no request of the page names the text or a name of it, and the header reads nothing in a shape the
 //   query field of the overview does not read already;
+// - a lower-case query without an operator or a keyword in capitals keeps the title search as its first option, the
+//   query as its second, and Enter searches the titles, as before WM-11b;
 // - a query the resolver refuses is said with the field it concerns, announced, the field marked invalid, nothing
 //   covering it, and only the title search of the same text is offered; Escape closes the listbox only;
 // - the page with the header at rest stays calm (ADR-796 C2, C3, C8).
@@ -27,14 +29,16 @@ test.describe.configure({ timeout: 150_000 });
 
 const SHOTS = process.env.DESIGN_ACCEPTANCE ?? '';
 
-/** The pictures of the design acceptance: the viewport, light and dark, named by the project's device. */
-async function picture(page: Page, info: TestInfo, name: string): Promise<void> {
+/** The pictures of the design acceptance: the viewport, light and dark, named by the project's device; `shown` (the
+ *  open listbox's options) must be visible in each picture, so a picture never shows a state that closed. */
+async function picture(page: Page, info: TestInfo, name: string, shown: Locator): Promise<void> {
   if (SHOTS === '' || info.project.name === 'mobile-iphone') return;
   mkdirSync(SHOTS, { recursive: true });
   const device = phone(info) ? 'phone' : 'desktop';
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await expect(page.locator('html')).toHaveAttribute('data-theme', scheme);
+    await expect(shown.first()).toBeVisible();
     await page.screenshot({ path: join(SHOTS, `${name}-${scheme}-${device}.png`) });
   }
   await page.emulateMedia({ colorScheme: 'light' });
@@ -115,12 +119,13 @@ test('a query is led to the query field of the task overview, by keyboard, its t
   await expect(search).toHaveAttribute('aria-invalid', 'false');
   await expect(box.getByTestId('work.search.status')).toHaveText('1 result. Press Enter to open it.');
   await checks(page);
-  await picture(page, info, '01-query');
+  // the checks above move the focus: back to the field, whose listbox opens again with the same option
+  await search.focus();
+  await expect(option).toBeVisible();
+  await picture(page, info, '01-query', option);
   // the header evaluates no query: no task list or count was asked for it (ADR-1191: no hub call in a new shape; the
   // names it reads are the sealed events of the organization the query field of the overview reads as well)
   expect(sent.filter((url) => /\/v1\/.*\/tasks(\/counts)?\?/.test(url))).toEqual([]);
-  // the checks above move the focus: back to the field, whose listbox opens again with the same option
-  await search.focus();
   await expect(option).toBeVisible();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(new RegExp(`/o/${seed.org}/tasks#query=topic`));
@@ -131,6 +136,37 @@ test('a query is led to the query field of the task overview, by keyboard, its t
   await expect.poll(() => sent.some((url) => /\/tasks\?.*query=/.test(url))).toBe(true);
   // no request of the page names the text or a name of it
   expect(sent.filter((url) => /Payments|topic(\+| )=/.test(url))).toEqual([]);
+  expect(await focused(page)).not.toBe('body');
+});
+
+test('a lower-case query without a mark keeps the title search first, the query second, and Enter searches titles', async ({
+  page,
+  baseURL,
+}, info) => {
+  const seed = await setUp(page, baseURL!);
+  const box = await openSearch(page, info);
+  const search = box.getByTestId('work.search.field');
+  await search.focus();
+  await page.keyboard.type('topic in (Payments)');
+  const option = box.getByTestId('work.search.option');
+  await expect(option).toHaveText([
+    'Search the titles of all tasks for "topic in (Payments)"',
+    'Find the tasks of this query on the task overview',
+  ]);
+  await expect(box.getByTestId('work.search.status')).toHaveText(
+    '2 results. Use the arrow keys to choose one and Enter to open it.',
+  );
+  await expect(box.getByTestId('work.search.live')).toContainText('2 results');
+  await expect(search).toHaveAttribute('aria-invalid', 'false');
+  await expect(option.first()).toHaveAttribute('aria-selected', 'true');
+  await checks(page);
+  await search.focus();
+  await expect(option).toHaveCount(2);
+  await picture(page, info, '03-unmarked', option);
+  // Enter takes the first option: the title search, as before the query language came to the header
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(new RegExp(`/o/${seed.org}/tasks#q=topic`));
+  expect(page.url()).not.toContain('query=');
   expect(await focused(page)).not.toBe('body');
 });
 
@@ -155,7 +191,7 @@ test('a refused query is said, announced and marked, nothing covers it, and it i
   expect(await uncovered(page, status, 'work.search.status')).toBe(true);
   await checks(page);
   await search.focus();
-  await picture(page, info, '02-refused');
+  await picture(page, info, '02-refused', box.getByTestId('work.search.option'));
   // a text the parser refuses is said with the character it concerns
   await search.fill('status =');
   await expect(status).toContainText('This is no query: The query ends where more must follow (at character');

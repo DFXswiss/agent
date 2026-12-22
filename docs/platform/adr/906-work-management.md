@@ -1801,15 +1801,20 @@ What it settled:
   query writes through the resolution the field uses; it asks the hub for no task list and no count.
 - **A query is the fifth kind of a search text** (`classifySearch` of `core/work/search.ts`, beside empty, key, number and title): a text the parser of WM-11a takes, or a text it refuses that holds an operator of the language or one of its keywords written in capitals as a word of its own (`queryMarked`).
   Any other text the parser refuses is a title, as before; a key or a number keeps its own search.
-  The rule keeps a title that holds an English word such as "is", "and" or "in" a title, and says a mistyped query as a refused query instead of searching it as a title in silence.
+  A text the parser takes without such a mark (`urgency is empty`, `order by urgency`, `topic in (Payments)`) may as
+  well be a title, since the parser takes the keywords in lower case too: its title search stays the first option, so
+  Enter does what it did before WM-11b, the query is the second option once the resolver takes it, and a text the
+  resolver refuses is simply a title, never said as a refused query.
+  The rule keeps a title that holds an English word such as "is", "and" or "in" a title first, and says a mistyped
+  marked query as a refused query instead of searching it as a title in silence.
 - **The header search leads a query on, it runs none.**
-  A query the resolver takes with the organization's names (`useQuery` of WM-11a) is the one option, "Find the tasks of
-  this query on the task overview", which leads it to the query field of the overview with the text in the fragment
+  A marked query the resolver takes with the organization's names (`useQuery` of WM-11a) is the one option, "Find the
+  tasks of this query on the task overview" (an unmarked one the second, above), which leads it to the query field of the overview with the text in the fragment
   (`#query=`, `overviewQueryPath`): the overview is the one place that applies a query - its hub part with the reader's
   zone, the rest over the loaded rows, one zone for both - and the place of its saved filters, so the header shows no
   second list of tasks.
   The text never reaches a request address, a log or storage.
-- **A refused query is said and never led on.**
+- **A refused marked query is said and never led on.**
   The refusal of the parser or the resolver stands in the status of the search with the character or the field it
   concerns, in the words of the query field ("This is no query: …"), the field is marked invalid, the polite live
   region of the search says it once the typing rests, and the one option is the title search of the same text, which
@@ -3181,11 +3186,11 @@ three; a package that adds another names it in its pull request.
   `loadWorkNames` and `loadResolutionNames` (`web/src/core/work/names.ts:125`, `:186`), the shared pull `pullOnce` (`web/src/core/tasks/pull.ts:91`) of `PROFILE_KINDS` (`web/src/core/tasks/directory.ts:27`),
   and the verified log `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`)
   - For: whether the names a query reads are read (`useNamesRead`), each read shared with the query field, no read of its own
-- Reused: the search of WM-18, `SearchBox` with its listbox, status and `LiveRegion` (`web/src/ui/work/HeaderWork.tsx:145`, `web/src/ui/a11y/LiveRegion.tsx:14`), `overviewSearchPath` and `optionsForm` (`web/src/core/work/search.ts:77`, `:88`)
-  - For: the option of a query, the refusal in the status and its announcement, the title search of a refused query
-- Changed: `SearchText` and `classifySearch` (`web/src/core/work/search.ts:31`, `:64`): the fifth kind `query`; a key, a number and a title keep their search
-- Added: `queryMarked` with `MARK_WORDS` (`web/src/core/work/search.ts:49`, `:42`), `overviewQueryPath` (`web/src/core/work/search.ts:82`)
-- Added: `useNamesRead` with `NamesRead` (`web/src/ui/work/HeaderWork.tsx:113`, `:106`)
+- Reused: the search of WM-18, `SearchBox` with its listbox, status and `LiveRegion` (`web/src/ui/work/HeaderWork.tsx:148`, `web/src/ui/a11y/LiveRegion.tsx:14`), `overviewSearchPath` and `optionsForm` (`web/src/core/work/search.ts:85`, `:96`)
+  - For: the option of a query, the refusal in the status and its announcement, the title search of a refused or an unmarked query, the first option of an unmarked one
+- Changed: `SearchText` and `classifySearch` (`web/src/core/work/search.ts:32`, `:71`): the fifth kind `query`, with `marked`; a key, a number and a title keep their search
+- Added: `queryMarked` with `MARK_WORDS` (`web/src/core/work/search.ts:56`, `:49`), `overviewQueryPath` (`web/src/core/work/search.ts:90`)
+- Added: `useNamesRead` with `NamesRead` (`web/src/ui/work/HeaderWork.tsx:116`, `:109`)
 - Added: the texts `search.query`, `search.query-refused` and `search.query-unread` of the area `worknav` (`web/src/core/i18n/lazy/worknav.en.json:29`, `web/src/core/i18n/lazy/worknav.de.json:29`); changed: `search.placeholder` (`web/src/core/i18n/lazy/worknav.en.json:25`)
 
 ## 14. Open decisions of the owner
