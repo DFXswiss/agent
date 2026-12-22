@@ -4,13 +4,13 @@ Status: Accepted (2026-12-09; task c92f3ca0 of the owner's instruction after the
 Amends
 [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) §1: the refusal at the merge that §1 decided is now
 also made by `github.merge`, not only by a required status.
-Section 3 waits for decision D-855-1 of the owner.
+Section 3's decision D-855-1 is answered by the owner's order of 2026-12-21 (ADR-1921 correction): `agent/migrations` is no required check of `develop`.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
 - Summary: Since the owner's decision of 2026-12-09, 12:10 CET, pull requests that passed their review are merged into develop while CI does not run, and with it no check of the migration numbers; within three hours develop got hub 0100 twice and hub 0101 twice.
   `github.merge`, the operation every task and orchestrator merges with, now assesses the pull request against the current tip of its base right before it merges and refuses a merge that would leave a number twice, a gap or a changed base migration, with the number to take.
-  Merges on GitHub's own page stay guarded only by the required status `agent/migrations` of ADR-386 §1, which the owner sets.
+  Merges on GitHub's own page are not held by `agent/migrations`: no ruleset of `develop` requires a status check (owner order of 2026-12-21, ADR-1921 correction); they are checked only after the fact, by the static job on the push to develop.
 
 ## Context
 
@@ -110,16 +110,17 @@ For it to guard, three things are needed that no pull request can do:
 
 1. the CI controller posts it for this repository again (on 2026-12-09 the head of this pull request carried no
    `agent/migrations` status);
-2. `agent/migrations` is a required status check of `develop` (a setting of the repository);
+2. `agent/migrations` is a required status check of `develop` (a setting of the repository; not taken, see D-855-1);
 3. "Require branches to be up to date before merging", or the controller's poll after every push to develop: without
    either, a status computed before another merge stays green for up to one poll.
 
-### 3. Open decision D-855-1
+### 3. Decision D-855-1 (answered 2026-12-21)
 
 Whether `agent/migrations` becomes a required check of `develop`, with or without "up to date before merging" (which
 makes every open pull request merge develop in after each merge), is the owner's decision.
 Until it is taken, merges on
 GitHub's page are checked only after the fact, by the static job on the push to develop.
+Answered by the owner's order of 2026-12-21 ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), correction): no ruleset of `develop` requires a status check; `agent/migrations` stays unrequired there.
 
 ## Consequences
 

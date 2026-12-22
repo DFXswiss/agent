@@ -949,6 +949,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geschärft durch [E-73](#e-73)** (2026-12-08): Die Zahl „netto frei“ je Abo ist auch die Zahl, nach der der Hub
   das Abo einer Session wählt ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
   Seit dem 2026-12-16 nur bei einer vollständigen Messung: der Hub wählt nach dem Produkt aus 5-Stunden-Fenster und Woche, und eine Messung ohne eines der beiden Fenster zählt als ungemessen (ADR-818, Ergänzung).
+  Geändert 2026-12-21 (ADR-818, Ergänzung vom 2026-12-21): ein Fenster, das eine lesbare Messung nicht meldet, zählt als ganz, wie in „Meine Abos“; ungemessen bleibt nur ein Abo ohne Messung oder eines, dessen Messung weder das 5-Stunden-Fenster noch die Woche meldet.
   **Geändert 2026-12-11** (der Owner zur Seite „Meine Abos“: „Die Diagramme sind ja das Spannende.
   Die müssen nach
   oben.
@@ -3123,6 +3124,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   und die Gründe, die Menschen sehen.
   Unter den Abos, die eine Session nutzen darf, gewinnt das mit dem meisten freien
   Kontingent: seit der Regel des Auftraggebers vom 2026-12-16 (ADR-818, Ergänzung) das höchste ungerundete Produkt aus dem freien Anteil des 5-Stunden-Fensters und der Woche, über eigene, Organisations- und Operator-Abos; eine unvollständige Messung zählt als ungemessen, und laufende Starts entscheiden nur bei Gleichstand.
+  Geändert 2026-12-21 (ADR-818, Ergänzung vom 2026-12-21): ein Fenster, das eine lesbare Messung nicht meldet, zählt als ganz, sodass die Zahl der Wahl für jede lesbare Messung der Zahl „netto frei“ von „Meine Abos“ gleicht.
   Ein Runner-Gerät führt die Entscheidung nur aus; es
   enthält keine Auswahl, keine Rangfolge, keine Schätzung und keine Ausweichreihenfolge.
   Jede Entscheidung ist zentral
@@ -4065,6 +4067,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Auch ein neuer Prompt, eine neue Anweisung an einen Subagenten und die Läufe und Weckrufe eines Monitors sind Aufträge: Für sie gilt das Gerät wie ein Gerät, das offline ist.
      Als zentraler Ausführer übernimmt es keine Funktion.
      Die ruhende Session macht als Nachfolgerin auf einem Gerät mit der Mindestversion weiter, aus dem neuesten Checkpoint, wie nach einem Geräteausfall; ein Subagent dort endet wie einer auf einem ausgefallenen Gerät.
+     Ergänzt am 2026-12-21 ([ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md), Ergänzung vom 2026-12-21): Ein Release oder ein Runner-Rollout beendet keine ruhende Session.
+     Sie bleibt zwei Stunden auf ihrem Gerät (`agent_hub.failover.outdated.GRACE`), gezählt ab der ersten Verbindung, die der Hub unter der Mindestversion beurteilt hat, und nimmt ihre zurückgehaltene Anweisung dort an, sobald der Runner die Mindestversion meldet.
+     Erst danach zieht der Hub sie um, mit dem eigenen Grund `runner_not_updated` statt `device_failed`, denn das Gerät ist nicht ausgefallen.
+     Arbeit eines Monitors (ein Weckruf, ein fälliger Lauf, eine Nachricht an den gehosteten Orchestrator) wartet nicht auf diese Frist: Eine ruhende Session mit solcher Arbeit zieht sofort um.
+     Der Umzug wartet, bis der Checkpoint ihres letzten Arbeitsschritts vollständig ist, höchstens zehn Minuten (`agent_hub.failover.outdated.CHECKPOINT_WAIT`), und die Nachfolgerin stellt genau diesen wieder her.
      Was dort läuft, wird nicht beendet.
      Arbeit ohne anderes Gerät wartet sichtbar mit `device_outdated` und wird nie auf das alte Gerät gelegt.
   4. **Sichtbar.**

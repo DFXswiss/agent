@@ -183,8 +183,9 @@ def requirement_of(serves: bool, override: Base | None, central: Base | None) ->
     """Whether a merge into the base needs the A38 reviews (`review_rule.requirement` without its reads): None for a
     repository the policy does not serve; the base of the repository's override, else the central one (an override that
     leaves the base out narrows the bases, never the reviews); None unless that base asks for `a38` reviews. Its model
-    is the hub's decision (`policy.decide`, ADR-1882) - the one the device's original takes from the device state -,
-    never the base's `review2_model` as it stands while a preferred model is accepted."""
+    is the hub's decision (`policy.decide`, ADR-1882 as amended by ADR-1932 section 2) - the one the device's original
+    takes from the device state -, never the base's `review2_model` as it stands while a preferred model is in effect
+    (`policy.in_effect`: its program accepted and every device the hub gives work taking the decision)."""
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 
     if not serves:

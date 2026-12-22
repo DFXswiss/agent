@@ -9,7 +9,8 @@
 // nothing is shown. A main session that repeats a turn cut on a device short of room (`failover_of` with `cut`,
 // ADR-631 section 6) gets no device failure line: the move note shows it (`TaskMoveNote`). A main session that
 // continues a start the hub ended on a device without the task's chosen model (`model_outdated`, ADR-641 section 2 as
-// amended) gets its own line instead of the device failure line.
+// amended) gets its own line instead of the device failure line, and so does one that continues a resting session the
+// hub moved off a device whose runner stayed below the minimum version (`runner_not_updated`, after a release).
 import { logTime } from '../../../core/calm/time';
 import { localTimeZone, formatClock } from '../../../core/i18n';
 import { deviceFailure } from '../../../core/sessions/failover';
@@ -72,6 +73,13 @@ export function DeviceFailureNotice({ row }: { readonly row: TaskRow }) {
     return (
       <p className="text-xs text-gray-600" data-testid="task.model-outdated" data-from={failure.failoverOf!}>
         {t('resume.model-outdated')}
+      </p>
+    );
+  // a resting session moved off a device that stayed below the minimum runner version did not fail with its device
+  if (failure.runnerNotUpdated)
+    return (
+      <p className="text-xs text-gray-600" data-testid="task.runner-not-updated" data-from={failure.failoverOf!}>
+        {t('resume.runner-not-updated')}
       </p>
     );
   return (
