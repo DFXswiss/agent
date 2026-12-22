@@ -183,7 +183,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
         figures["access.facts_of (main session)"] = _slowest(
             lambda: access.facts_of(connection, session, now, keys.hub.config.platform_root_key)
         )
-        figures["loki OUTSIDE (task of the main session)"] = _slowest(
+        figures["loki OUTSIDE_KIND (task of the main session)"] = _slowest(
             lambda: loki_service.outside_anthropic(connection, UUID(task))
         )
     if not BEFORE:  # the calls of this change (module docstring)
@@ -211,7 +211,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
             figures["access.facts_of (review child)"] = _slowest(
                 lambda: access.facts_of(connection, child, now, keys.hub.config.platform_root_key)
             )
-            figures["loki OUTSIDE (task with a review child)"] = _slowest(
+            figures["loki OUTSIDE_KIND (task with a review child)"] = _slowest(
                 lambda: loki_service.outside_anthropic(connection, UUID(task))
             )
     print(

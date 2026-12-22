@@ -14,10 +14,10 @@ hub with the operation, the session, the attempt and the parameters. **Admission
    only sessions against the query are ones whose access the hub does not know yet - no access reported, or
    `resuming`, whose new access is reported only once it runs again - the refusal is retryable (`NOT_KNOWN`): the
    session's reports reach the hub through the device's outbox, the query by its own request, so a query sent right
-   after a start can arrive before the report that names the access, and the runner's next attempt passes this step
-   once it arrived. The retryable refusal comes only after steps 5 to 7 passed, since no report can change them. One
-   statement decides both (`OUTSIDE_KIND`): a session really outside keeps the refusal final (`NOT_ANTHROPIC`), also
-   next to one whose access is not known;
+   after a start can arrive before the report that names the access, and the runner's next attempt checks this step
+   again, passing it only when the reported access is a permitted one. The retryable refusal comes only after steps 5
+   to 7 passed, since no report can change them. One statement decides both (`OUTSIDE_KIND`): a session really outside
+   keeps the refusal final (`NOT_ANTHROPIC`), also next to one whose access is not known;
 5. the hub holds a login at the log store (`config.LokiLogin`);
 6. the parameters pass the rules of `params`;
 7. this attempt of the operation has not run yet;
@@ -158,17 +158,21 @@ OTHER_PROGRAM = (
 """The session's task is pinned to another agent program than the first (`hub.task_combination`, ADR-1027): its access
 kinds `api_key` and `subscription` have the first program's names but are not Anthropic's (owner decision of
 2026-12-14), so such a session counts as outside. A task without a row runs the first program."""
-OUTSIDE_KIND = (
-    f"SELECT bool_or((s.state <> %(resuming)s AND s.model_access IS NOT NULL) OR {CLAIM_OPEN} OR {OTHER_PROGRAM})"
-    " FROM hub.session s WHERE s.task_id = %(task)s AND s.state <> ALL(%(ended)s)"
+_OUTSIDE_ROW = (
+    "SELECT 1 FROM hub.session s WHERE s.task_id = %(task)s AND s.state <> ALL(%(ended)s)"
     f" AND (s.state = %(resuming)s OR s.model_access IS NULL OR s.model_access <> ALL(%(anthropic)s) OR {CLAIM_OPEN}"
     f" OR {OTHER_PROGRAM})"
 )
-"""The one check of the task's sessions (step 4 of the module docstring, also `outside_anthropic`): the sessions that
-have not ended and are outside - resuming, on no known access, on another access, with an open claim or of another
-program -, with whether one of them is outside in a way a later report cannot lift: a known access outside, an open
-claim or another program. NULL: none is outside; false: only sessions whose access is not known yet (none reported, or
-`resuming`); true: one is really outside."""
+OUTSIDE_KIND = (
+    f"SELECT CASE WHEN EXISTS ({_OUTSIDE_ROW}) THEN EXISTS ({_OUTSIDE_ROW} AND ((s.state <> %(resuming)s"
+    f" AND s.model_access IS NOT NULL) OR {CLAIM_OPEN} OR {OTHER_PROGRAM})) END"
+)
+"""The one check of the task's sessions (step 4 of the module docstring, also `outside_anthropic`): whether a session
+that has not ended is outside - resuming, on no known access, on another access, with an open claim or of another
+program - and, only then, whether one is outside in a way a later report cannot lift: a known access outside, an open
+claim or another program. Each `EXISTS` stops at its first row, and the second runs only when the first found one.
+NULL: none is outside; false: only sessions whose access is not known yet (none reported, or `resuming`); true: one is
+really outside."""
 COUNTS = (
     "SELECT count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s),"
     " count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s AND owner_id = %(owner)s),"
