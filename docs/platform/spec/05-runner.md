@@ -1410,7 +1410,7 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    As the last step, once the VM is stopped and nothing else keeps it, the switch ends the
    resting children (retire hook `release`, `Turns.release`: the same check again under the child's lock, never
    waited for; then the end of `subagent.stop` and of a parent's end, `stopped` at once on the stopped VM, which is
-   not started for it; `vm.golden_released`), judges again and then makes the new VM (step 4).
+   not started for it; `vm.golden_released`), judges again and then goes on with step 4 (the new VM, or none).
    The parent learns it
    at its next prompt: a `subagent.finished` notice of its own for this end (a ping ID distinct from those of the
    child's turns), `get_subagent_result` answers `stopped` with the last turn's `final_text` and `instruction_id`,
