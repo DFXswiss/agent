@@ -550,14 +550,15 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
             args.vm,
             auto=args.auto,
             github_identity=args.github_identity,
-            modes=named,
+            modes=named.modes,
             task=args.id,
             model_id=args.model,
             blobs=tasks.attached(account, args.attach) if args.attach else None,
             handling=chosen,
             # the coordinator default never fails a creation that succeeds without it (`coordinatordefault`)
-            optional_mode=coordinatordefault.optional(given, named),
+            optional_mode=coordinatordefault.optional(given, named.modes),
         )
+        created = coordinatordefault.warned(created, named)
     except PlatformError as error:
         created = _created_before(account, args, error)
     return created if interval is None else monitors.set_interval(account, created, interval)

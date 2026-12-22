@@ -7,6 +7,7 @@
   "task.label": "Working modes of this task",
   "chosen": "Switched on by {name} – {way}",
   "notice": "{title} switched on by {name} – {way}",
+  "handed": "Coordinator: {pull} is in a repository the hub does not coordinate – handed back, the agent runs its process itself.",
   "someone": "someone",
   "way.web": "in the web",
   "way.tool": "with the agent tool",

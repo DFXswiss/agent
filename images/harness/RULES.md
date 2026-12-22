@@ -1253,6 +1253,11 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    `github.merge` unless a job names it: in this mode the hub decides the merge.
 4. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it; then the sections above
    apply again.
+5. A job `hand_back` names a pull request in a repository the hub does not coordinate (reason `not_coordinated`): the
+   hub gives that pull request no further job.
+   Run its process yourself as the sections above say for a task without this mode - the repository's own rules,
+   Review 1, the light checks, Review 2 and Ready - and wait for what you start inside your turn.
+   The task's other pull requests stay with the hub.
 
 ## Process analysis
 

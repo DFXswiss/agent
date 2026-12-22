@@ -7,6 +7,7 @@
   "task.label": "Arbeitsweisen dieser Aufgabe",
   "chosen": "Eingeschaltet von {name} – {way}",
   "notice": "{title} eingeschaltet von {name} – {way}",
+  "handed": "Coordinator: {pull} liegt in einem Repository, das der Hub nicht koordiniert – zurückgegeben, der Agent führt den Ablauf selbst.",
   "someone": "jemandem",
   "way.web": "im Web",
   "way.tool": "mit dem Agentenwerkzeug",

@@ -5,7 +5,8 @@
 // - `catalogueEntry(value)`: the fields the web uses of an entry of `GET /v1/modes` (`contracts/modes/mode.json`),
 //   else null; `loadModes`: the catalogue once into the `modes` slice (again after a failure where asked to).
 // - `taskModes(row)`: the modes that are on for a task (`task_row.modes`; absent from hubs before KOR-75: none);
-//   malformed items are left out. `newestMode`: the one switched on last (the notice line of the task page).
+//   malformed items are left out. `newestMode`: the one switched on last (the notice line of the task page). The mode
+//   `coordinator` names the pull requests whose process the hub handed back to the session (`handed_back`, ADR-1417).
 // - `modeTitle` / `modeSummary`: the text of the user's language, the name where the catalogue does not know it.
 // - `missingNeeds(catalogue, chosen, name)`: the modes the hub names in `needs_all` of `name` (every mode it needs,
 //   directly or through another – the hub computes it, E-58) that are not chosen; `withNeeds`: the choice with `name`
@@ -48,6 +49,24 @@ export interface TaskMode {
   readonly way: ModeWay;
   readonly origin_task: string | null;
   readonly changed_at: string;
+  /** `coordinator` only: the pull requests whose process the hub handed back to the session (ADR-1417, the job
+   *  `hand_back`); absent while there is none. */
+  readonly handed_back?: readonly HandedBack[];
+}
+
+/** A pull request of the task the hub does not coordinate, whose process went back to the session. */
+export interface HandedBack {
+  readonly repo: string;
+  readonly number: number;
+}
+
+/** The well-formed entries of `handed_back`; malformed ones are left out. */
+function handedBackOf(value: unknown): readonly HandedBack[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is Record<string, unknown> => isRecord(item))
+    .filter((item) => isText(item.repo) && Number.isSafeInteger(item.number) && (item.number as number) >= 1)
+    .map((item) => ({ repo: item.repo as string, number: item.number as number }));
 }
 
 export const isModeName = (value: unknown): value is string => typeof value === 'string' && MODE_NAME_RE.test(value);
@@ -72,7 +91,9 @@ export function taskModeOf(value: unknown): TaskMode | null {
   const { mode, version, chosen_by: chosenBy, way, origin_task: origin, changed_at: changedAt } = value;
   if (!isModeName(mode) || !isVersion(version) || !isText(chosenBy) || !isWay(way)) return null;
   if (!(origin === null || isText(origin)) || !isText(changedAt) || Number.isNaN(Date.parse(changedAt))) return null;
-  return { mode, version, chosen_by: chosenBy, way, origin_task: origin, changed_at: changedAt };
+  const found = { mode, version, chosen_by: chosenBy, way, origin_task: origin, changed_at: changedAt };
+  const handed = handedBackOf(value.handed_back);
+  return handed.length > 0 ? { ...found, handed_back: handed } : found;
 }
 
 /** The modes that are on for a task (module comment). */

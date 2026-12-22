@@ -345,13 +345,24 @@ No mode is on by itself still (ADR-098 section 2): the default is a choice the c
 - While it is on, the field "Working modes" of a new task in the web client starts with `coordinator` ticked whenever the hub's catalogue offers it (`web/src/ui/composer/Composer.tsx`, `defaultModes`).
   The person sees it and may untick it; the first change makes the field the person's own, and what is ticked at the send goes with the task as `modes`.
 - While it is on, the agent tool's `task create` names `coordinator` with the task unless `--no-coordinator` is given (`src/agent_platform/coordinatordefault.py`); the answer names it among the task's modes.
+- Every `task create` without `--no-coordinator` reads the switch first, also while it is off: one more request to the hub per creation.
+  A failed read never fails the creation: the task is created with the modes given, without the default, and the answer names it (`warning` `coordinator_default_unread` with the read's error code) with one line on stderr.
 - The default never makes a `task create` fail that succeeds without it: an agent that acts as a platform session (a main orchestrator made from a session, ADR-082 section 6) may not choose a mode, and the hub refuses the whole creation with `mode_needs_instruction`; then the tool sends the same request once more without the default's `coordinator`.
   That request keeps its task ID, its sealed events and its files, which were sealed, uploaded and committed once before the first request; the refused request created no task.
   A `coordinator` the person named is the person's own and stays refused for such an agent; the user's hosted orchestrator chooses for its user and keeps the default.
 - The hub switches the mode on at the task's creation as that person's choice (ways `web` and `tool`, ADR-098 section 3), audited `task.mode_on` as before.
 - Every other way to create a task is unchanged and chooses no mode: `task capture`, a task a sentence of an instruction creates, a task the hub creates.
 - A task that already exists keeps its modes; the switch changes nothing for a running task.
-- Without a pull request the mode does nothing (section 1), so a task that opens none runs as without it.
+- A pull request of the task in a listed repository the hub does not coordinate (`coordinated` false, auto-merge's `not_core`) goes back to the session, whoever chose the mode (Review 2 of #2041 at a4736c1, the owner's choice of 2026-12-22).
+  Before, the machine stayed in `start` for it and wrote one audit row, while the session's brief told it to end its turn and wait for jobs: a silent stall.
+  Now the hub gives that pull request exactly one job `hand_back` (`agent_hub.coordinator.machine.hand_back`), with the reason `not_coordinated`, and keeps it in the step `handed_back`, so a repeat gives no second job.
+  The job names the reason and tells the session to run the process of that pull request itself, as without the mode: the repository's own rules, Review 1, the light checks, Review 2 and Ready.
+  The task's other pull requests stay with the hub, and the job waits behind another job of the task under the one-job rule.
+  The task page shows each handed-back pull request as a line of its own (`handed_back` of the mode's entry of the task row, `web/src/ui/screens/task/TaskModes.tsx`), so nothing waits unseen.
+  The audit names the job and the reason (`task.mode_driver` with `job` `hand_back`, then `reason` `not_coordinated`).
+- The mode's other effects stay with the task while it is on: the turn rules of `agent_hub.coordinator.turns`, and the supervision and the open-pull guard of ADR-1517, which leave a task in the mode to the hub.
+  For a handed-back pull request the job is that net: the session carries its process on in its own turns, and the task page names it.
+- A task that opens no pull request gets no job; the turn rules and the session's brief of the mode apply to it all the same, and its machine stays in `start` with the reason `not_tied`, audited once.
 - The owner's condition for switching it on in an environment is the evidence of one task that went from its implementation to a mergeable or merged pull request without any manual steering; switching it on is the one line of `features.json` for that environment (CONTRIBUTING.md).
 
 ## Later

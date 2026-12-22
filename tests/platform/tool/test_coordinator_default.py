@@ -135,9 +135,37 @@ def test_the_default_s_second_request_uploads_no_file_twice(
     assert "modes" not in created
 
 
-def test_a_hub_that_cannot_be_asked_is_no_switched_off_one(tool: Tool, hub: HubFake, account: User) -> None:
+def test_a_switch_that_cannot_be_read_creates_the_task_without_the_default_and_says_so(
+    tool: Tool, hub: HubFake, account: User, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review 2 of #2041 at a4736c1: a failed read of `GET /v1/config` never fails a creation that succeeds without the
+    default; the task is created with the modes given, and the answer and one line on stderr say that the default was
+    left out, with the read's error code."""
     wg = default_wg(hub, account)
     hub.override("r_config", lambda request, body: (503, {"error": "unavailable"}))
-    failed = tool.run("task", "create", "--wg", wg, "--text", "x")[1]
-    assert (failed["error"], failed["hub_error"]) == ("hub_refused", "unavailable")
-    assert tool.run("task", "create", "--wg", wg, "--text", "x", "--no-coordinator")[0] == 0
+    capsys.readouterr()
+    seen = len(hub.requests)
+    code, created = tool.run("task", "create", "--wg", wg, "--text", "x", "--mode", "test")
+    assert code == 0, created
+    assert _created_modes(hub) == ["test"]
+    assert _posts(hub, seen) == 1
+    assert created["warning"] == {"code": "coordinator_default_unread", "read_error": "unavailable"}
+    printed = capsys.readouterr().err.splitlines()
+    assert printed == [
+        "agent-platform: the hub's switch coordinator_default could not be read (unavailable);"
+        " the task is created without the default coordinator"
+    ]
+    # declined, the switch is not read, and nothing is said
+    code, created = tool.run("task", "create", "--wg", wg, "--text", "x", "--no-coordinator")
+    assert code == 0, created
+    assert "warning" not in created
+    assert capsys.readouterr().err == ""
+
+
+def test_a_switch_that_was_read_gives_no_warning(tool: Tool, hub: HubFake, account: User) -> None:
+    wg = default_wg(hub, account)
+    for features in ({"coordinator_default": True}, {"coordinator_default": False}):
+        hub.features = features
+        code, created = tool.run("task", "create", "--wg", wg, "--text", "x")
+        assert code == 0, created
+        assert "warning" not in created

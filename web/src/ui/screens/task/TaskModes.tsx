@@ -5,7 +5,9 @@
 // when it stops). Writers may switch on a further mode of the catalogue; a mode that needs another that is off offers
 // to switch on both in one step (E-05), and a `409 mode_needs` names the needed modes; a `403` says the right is
 // missing. The chat renders no audit lines, so the newest choice is the notice line below the chips, read from the task
-// row ("A38 switched on by <name> – from the instruction"); the row follows the live `task` frame. Nothing is shown
+// row ("A38 switched on by <name> – from the instruction"); the row follows the live `task` frame. A pull request
+// whose process the hub handed back to the session (the coordinator's `handed_back`, ADR-1417) is one line of its own,
+// so a task in the mode never waits for the hub unseen. Nothing is shown
 // for a task without modes when nothing can be switched on.
 import '../../../core/i18n/lazy/modes';
 import { useId, useState } from 'react';
@@ -137,6 +139,19 @@ export function TaskModes({
             </li>
           ))}
         </ul>
+      )}
+      {modes.flatMap((item) =>
+        (item.handed_back ?? []).map((pull) => (
+          <p
+            key={`${item.mode}:${pull.repo}#${pull.number}`}
+            className="text-xs text-amber-800"
+            role="status"
+            data-testid="task.modes.handed-back"
+            data-pull={`${pull.repo}#${pull.number}`}
+          >
+            {t('modes.handed', { pull: `${pull.repo}#${pull.number}` })}
+          </p>
+        )),
       )}
       {newest !== null && (
         <p className="text-xs text-gray-500" role="status" data-testid="task.modes.notice" data-mode={newest.mode}>

@@ -90,8 +90,27 @@ def _short(sha: str) -> str:
     return sha[:SHA_SHOWN]
 
 
+HAND_BACK_HEAD = "Platform job hand_back of the working mode coordinator for pull request {repo}#{number} (job {id}):"
+"""The head line of the job `hand_back`, whose pull request's head the hub may hold none of."""
+HAND_BACK_STEPS = (
+    "1. The hub does not coordinate the repository {repo} (reason not_coordinated): it gives this pull request no"
+    " further job, and its process is yours again.",
+    "2. Run the pull-request process of {repo}#{number} yourself as your rules say without the working mode"
+    " coordinator: the repository's own rules, Review 1, the light checks, Review 2 and Ready; wait for what you"
+    " start inside your turn.",
+    "3. The task's other pull requests stay with the hub, and the task page shows this pull request as handed back.",
+)
+HAND_BACK_END = "This is the hub's only job for this pull request: nothing of it waits for the hub any more."
+"""The steps and the closing line of the job `hand_back` (machine docstring, "A pull request the hub does not
+coordinate"): the process of that pull request goes back to the session, so the job's text says what the session does
+now, and its closing line no longer says that the hub decides the next step."""
+
+
 def text(order: Order, repo: str, number: int) -> str:
     """The prompt of the job `order` (module docstring)."""
+    if order.kind == machine.HAND_BACK:
+        steps = (step.format(repo=repo, number=number) for step in HAND_BACK_STEPS)
+        return "\n".join((HAND_BACK_HEAD.format(repo=repo, number=number, id=order.id), *steps, HAND_BACK_END))
     head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)
     return "\n".join((head, *_steps(order, repo, number), END))
 

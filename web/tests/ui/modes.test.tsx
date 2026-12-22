@@ -350,6 +350,31 @@ describe('the working modes of a task', () => {
     return { t, row };
   }
 
+  it('shows each pull request the hub handed back as a line of its own (ADR-1417)', async () => {
+    const handed = [
+      { repo: 'invented-org/elsewhere', number: 12 },
+      { repo: 'invented-org/other', number: 3 },
+      { repo: '', number: 4 }, // malformed: left out
+    ];
+    await page([mode('coordinator', { handed_back: handed }), mode('a38')]);
+    await waitFor(() => expect(screen.getAllByTestId('task.modes.handed-back')).toHaveLength(2));
+    const lines = screen.getAllByTestId('task.modes.handed-back');
+    expect(lines.map((node) => node.getAttribute('data-pull'))).toEqual([
+      'invented-org/elsewhere#12',
+      'invented-org/other#3',
+    ]);
+    expect(lines[0]).toHaveTextContent(
+      'Coordinator: invented-org/elsewhere#12 is in a repository the hub does not coordinate – handed back, the agent' +
+        ' runs its process itself.',
+    );
+  });
+
+  it('shows no handed-back line while the hub handed nothing back', async () => {
+    await page([mode('coordinator')]);
+    await waitFor(() => expect(screen.getAllByTestId('task.modes.title')).toHaveLength(1));
+    expect(screen.queryByTestId('task.modes.handed-back')).toBeNull();
+  });
+
   it('shows the chips with who chose them and how, and the newest choice as a notice line', async () => {
     await page(
       [

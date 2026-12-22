@@ -539,6 +539,25 @@ def test_every_job_kind_is_one_the_audit_takes() -> None:
     assert set(schema["enum"]) == set(machine.KINDS) == set(contract["properties"]["job"]["enum"])
 
 
+def test_a_pull_request_the_hub_does_not_coordinate_gets_one_job_hand_back() -> None:
+    """Review 2 of #2041 at a4736c1: one job `hand_back` with the reason `not_coordinated`, kept in `handed_back`; a
+    repeat - before or after its delivery - gives no second job; its text says what the session does now."""
+    handed = machine.hand_back(State(), REPO, 7, HEAD, now=NOW, make_id=make_id)
+    assert handed.order is not None
+    assert (handed.step, handed.order.kind, handed.order.reason) == ("handed_back", "hand_back", "not_coordinated")
+    assert (handed.repo, handed.number, handed.head, handed.wait_reason) == (REPO, 7, HEAD, "not_coordinated")
+    assert machine.hand_back(handed, REPO, 7, HEAD, now=NOW + timedelta(hours=1), make_id=make_id) is handed
+    taken = delivered(handed)
+    assert machine.hand_back(taken, REPO, 7, "b" * 40, now=NOW + timedelta(hours=2), make_id=make_id) is taken
+    assert State.of(taken.json(NOW)) == taken  # kept as written
+    text = texts.text(handed.order, REPO, 7)
+    assert text.splitlines()[0] == (
+        f"Platform job hand_back of the working mode coordinator for pull request {REPO}#7 (job {handed.order.id}):"
+    )
+    assert f"Run the pull-request process of {REPO}#7 yourself" in text
+    assert texts.END not in text
+
+
 def test_a_review_comment_the_hub_could_not_post_goes_back_with_its_record() -> None:
     """Review 2 of #1950: a recorded review comment that ended refused goes back to the session once as `write_back`,
     carrying its write, so the job text rebuilds the record and the run never waits `REVIEW_WAIT` for it; an `unclear`
