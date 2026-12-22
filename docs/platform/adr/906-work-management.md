@@ -456,12 +456,46 @@ the contract changes `contracts/changes/WM-03.md`).
   are strictly ordered, a tree has at most three levels and no cycle.
   The trigger `task_tree` guards the same for every
   writer and repairs what follows: a sub-task stays on its parent's topic and a colour stays only on an epic; the
-  trigger `task_subtask_topic` takes the sub-tasks of a moved task along, and the route audits each (`task.fields`,
-  `cause` `parent_moved`, with every value the move changed on it: the topic, `status`, `status_id` and
-  `resolution_id` of the new topic's workflow, `key_number`; and an own `status_id` the move kept, unchanged) and sends
-  its frame; the moved task's own row names its `key_number` too (the hook `TASK_DETAIL` of the fields route) and the
-  own `status_id` the move kept, so every stored change a request makes is in an audit row that names it (invariant 5)
-  and the audit alone tells the status after a move (the reports' projection, section 7).
+  moved task's own row names its `key_number` too (the hook `TASK_DETAIL` of the fields route) and the own `status_id`
+  the move kept, so every stored change a request makes is in an audit row that names it (invariant 5) and the audit
+  alone tells the status after a move (the reports' projection, section 7).
+  The sub-tasks of a task moved to another topic follow it after the request (inventory V39, owner decision of
+  2026-12-22: every request stays within 100 ms, longer work moves out of the request path and its status is exposed
+  through the Agent API).
+  The fields route moves the task, records the follow in the same transaction (`hub.task_follow`, one row per parent,
+  migration `20261222125420_task_follow`) and answers; a topic whose key numbers do not suffice for the task and its
+  sub-tasks still refuses the move (`409 conflict`, `keys_exhausted`).
+  The job `workitems.follow` (`agent_hub.workitems.follow`) then gives them the parent's topic in steps of at most 10,
+  each in the lock order below, and audits each as the route did before (`task.fields`, `cause` `parent_moved`, with
+  every value the move changed on it: the topic, `status`, `status_id` and `resolution_id` of the new topic's
+  workflow, `key_number`, `sprint_id`; and an own `status_id` the move kept, unchanged) and sends its frame.
+  Until a sub-task's step ran, readers see it in its old topic; `GET /v1/tasks/{task}/follow` says `running`, `done`
+  or `failed` with the counts of the parent's sub-tasks, which are tasks of the parent's workgroup (invariant 2).
+  A transient failure of a step is taken again after a pause, at most five times in a row (a step that moves
+  sub-tasks starts the count again), then the follow ends `failed` (`attempts_exhausted`); key numbers another task took meanwhile end it `failed` (`keys_exhausted`); the sub-tasks
+  left stay in their topic, and the next move of the parent starts a new follow (`done` in that request when every
+  sub-task has the new topic already).
+  Each follow has a `generation`, one above the follow it replaces; the job ends a follow and counts its failures
+  only while the row still has the generation it read, so a move that commits while the job ends the frames of the
+  previous follow is never marked `done` with its sub-tasks off the new topic; the task page and the agent tool never
+  hide sub-tasks without the parent's topic behind a state.
+  A second move of the parent replaces the follow (the job takes the parent's topic as it is at each step, under
+  `TREE_LOCK`), and while a follow runs a write that would change a sub-task's topic - its type or its parent - is
+  `409 conflict`, `follow_running`; every other write of a sub-task lands and leaves its topic to the job, so no
+  request of a sub-task takes the trees' lock after the sub-task's row while a step moves it.
+  A write does what it names: a write of a sub-task that names no field of the hierarchy never changes its topic,
+  whatever the state of the follow (none, running, failed, done); bringing a sub-task a failed follow left behind to
+  its parent's topic is the next move of the parent, or a write of that sub-task's topic, which takes `TREE_LOCK`
+  before its row.
+  The follow is the repair of a call of ADR-1191 and runs whatever the feature switch says (ADR-1191 section 6); only
+  its read route, the agent tool's `task subtasks-follow` and the line of the task page belong to the feature.
+  A writer that does not name the task in the setting `hub.subtask_follow` - the previous hub code, a session of the
+  owner - still moves the sub-tasks in its update through the trigger `task_subtask_topic`.
+  A move under another epic changes the epic every sub-task derives when its row is read: the request records that
+  their frames are owed (`frames` of the follow), and the job sends them in chunks of 50 once nothing is left to move,
+  without a lock of the trees - 500 frames read and sent in the request took 3 of 1,003 requests over 100 ms on a work
+  VM (V39); the job pauses 10 ms after each step and chunk, since it runs in the hub's process beside the requests.
+  A status and a sprint stay in the request: they hold 100 ms at 500 sub-tasks (V39).
   The epic of a task is derived when its row is read and stored nowhere.
   Invariant 3
   needs no exception.
@@ -3316,7 +3350,7 @@ reused element of the web client a file of the package imports it and uses it be
 - Reused: the agent tool's switch check and machine zone (`src/agent_platform/work.py:51` `command`, `src/agent_platform/querydays.py:103` `machine_zone`) and the command shape of the sprints (`src/agent_platform/sprints.py:352` `_command`): `agent_platform.reports`
 - Reused: one snapshot per request as the cost monitoring reads its overview (`src/agent_hub/costs/routes.py:71`, `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`): `agent_hub.reports.routes._read`, the scope's workgroups and their rows from one snapshot (invariant 2)
 - Reused: the rule that a move keeps an own status valid in the target workflow (`src/agent_hub/workflows/status.py:94` `Place.keeps`): the projection does not decide it again
-- Reused: the written row of a task (`src/agent_hub/tasks/fields.py:411` `_written`) and of a sub-task (`src/agent_hub/workitems/task_fields.py:242` `_followed`): the kept status named in the move's audit row (`agent_hub.tasks.fields._kept_status`)
+- Reused: the written row of a task (`src/agent_hub/tasks/fields.py:411` `_written`) and of a sub-task, which the job writes since #1957 (`src/agent_hub/workitems/follow.py:218` `step`, `:339` `changed` with `keep_status`): the kept status named in the move's audit row (`agent_hub.tasks.fields._kept_status`)
 - Reused: the quota refusal of the error contract (`contracts/common.json`, `quota.scope` `sprint`, `topic` and `board`): `413 quota_exceeded` of a reader of more workgroups than a page can probe
 - Added: the tables `report_cursor`, `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg`, `report_worklog` (migration `20261219174310_reports`); the job `reports.project`; the five routes and their read actions; the command `agent-hub reports-reset`; the agent tool's `report` group
 - New: the job `reports.project`

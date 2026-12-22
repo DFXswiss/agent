@@ -109,8 +109,11 @@ LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy
 A path takes 1, 2, 2b and 2c first in its transaction, before anything of 3 and 4 (a sprint act's own rows - the
 sprint, then the tasks it moves, in the order of their IDs - are rows of 3): the fields route (`lock_fields`, before
 the task's row), the create of a task with a topic (`lock_create`, before `append_events`), a start of keys
-(`lock_keys`, before its reads and its audit row) and a move of many tasks (`agent_hub.boards.ranks.move_many`, before
-the rows it moves). The triggers `task_tree` and `task_key_assign` take 1 and 2 as well, for every writer; for a path
+(`lock_keys`, before its reads and its audit row), a move of many tasks (`agent_hub.boards.ranks.move_many`, before
+the rows it moves) and a step of the job `workitems.follow` (`agent_hub.workitems.follow.step`: 1 and 2, then the
+parent's row of `hub.task_follow` and the sub-tasks' rows in the order of their IDs, then the audit lock; the fields
+route that moved the parent wrote that row after the parent's row, under 1, so the two never wait in a circle). The
+triggers `task_tree` and `task_key_assign` take 1 and 2 as well, for every writer; for a path
 of this release they hold already (advisory locks are re-entrant), so the trigger takes nothing new after 3 or 4. The
 trigger `task_rank_assign` takes no lock. A write that names none of these fields, and an insert without a topic (a
 captured task of a person request, a task created without one), takes none of the three locks. The writes of types,

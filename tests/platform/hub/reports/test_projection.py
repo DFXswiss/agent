@@ -29,6 +29,7 @@ from tests.platform.hub.sprints.support import (
 )
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import Flow, assign, move, status
+from tests.platform.hub.workitems.support import followed
 
 WG, TOPIC, OTHER, STATUS = (UUID(new_id()) for _ in range(4))
 AT = datetime(2026, 11, 21, 12, 7, 30, tzinfo=UTC)
@@ -326,9 +327,9 @@ def test_a_move_between_two_topics_of_one_workflow_keeps_the_own_status(desk: De
 
 
 def test_a_sub_task_that_follows_its_parent_keeps_its_own_status(desk: Desk) -> None:
-    """A sub-task follows its parent to the other topic (the trigger `task_subtask_topic`) and keeps its own status
-    there as the hub does (`Place.keeps`); its audit row of the move (`cause` `parent_moved`) names that status, so the
-    projection - and a rebuild from the audit - keeps it too."""
+    """A sub-task follows its parent to the other topic (the job `workitems.follow`, after the request) and keeps its
+    own status there as the hub does (`Place.keeps`); its audit row of the move (`cause` `parent_moved`) names that
+    status, so the projection - and a rebuild from the audit - keeps it too."""
     review = new_id()
     flow = Flow(desk, statuses=[status(review, "inProgress")])
     flow.transitions = [move(new_id(), None, review)]
@@ -341,6 +342,7 @@ def test_a_sub_task_that_follows_its_parent_keeps_its_own_status(desk: Desk) -> 
     sub = task_of(desk, "subtask", story)
     assert fields(desk, sub, {"status_id": review}).status_code == 200
     assert fields(desk, story, {"topic_id": second}).status_code == 200
+    assert followed(desk) == 1
     assert desk.rows("SELECT topic_id::text, status, status_id::text FROM hub.task WHERE id = %s", sub) == [
         (second, "inProgress", review)
     ]

@@ -869,7 +869,11 @@ switch says (ADR-906 §12, invariants 6 and 10):
   repairs a sub-task's topic to its parent's and clears `color` on a task that is no epic.
   A parent the same statement
   inserts later (the restore of a backup) is checked by the foreign key at the end of the statement.
-- `task_subtask_topic` (AFTER UPDATE OF `topic_id`) gives the sub-tasks of a moved task its topic.
+- `task_subtask_topic` (AFTER UPDATE OF `topic_id`) gives the sub-tasks of a moved task its topic, unless the
+  transaction names the moved task in the setting `hub.subtask_follow`: the fields route sets it, records the follow in
+  `task_follow` (below) and leaves the sub-tasks to the job `workitems.follow` (inventory V39, migration
+  `20261222125420_task_follow`); every other writer - the previous hub code, a session of the owner - moves them in its
+  update as before.
 - `task_key_assign` (AFTER INSERT OR UPDATE OF `topic_id`, acting when a task enters or leaves a topic) takes the
   organization's advisory lock of its keys (`agent_hub.workitems.store.KEY_LOCK`, which every start of keys takes
   first), ends the task's open key of another topic and, when the new topic has a counter, gives the next number; a
@@ -990,6 +994,20 @@ is kept (§2.10).
   - Notes: one row per task and UTC day on which the due-day job `dates.due` found the task's due day reached (`agent_hub.dates.due`, ADR-906 §12 invariant 15: the hub's day without a reader is the UTC day).
     It is the record of "once" - the job inserts with ON CONFLICT DO NOTHING and notifies only for the rows it inserted - and the event the trigger "a due day reached" of a rule (ADR-906 §8, WM-14) reads in the order of `task_due_day_order`.
     Append-only by grant.
+
+The sub-tasks that follow a task to another topic after the request (inventory V39; ADR-906 §2; migration
+`20261222125420_task_follow`) are recorded in `task_follow`, one row per parent.
+IDs, codes, a number and times only; nothing is deleted: the writer role has `SELECT`, `INSERT` and `UPDATE`, and every
+overwritten value is kept by `task_follow_history` (§2.10).
+
+- Table: `task_follow`
+  - Columns: `task_id` uuid PRIMARY KEY REFERENCES `task`, `org_id` uuid NOT NULL, `wg_id` uuid NOT NULL, `topic_id` uuid NULL, `requested_by` uuid NOT NULL, `requested_at` timestamptz NOT NULL, `state` text NOT NULL CHECK IN (`running`, `done`, `failed`), `attempts` integer NOT NULL DEFAULT 0 CHECK 0 to 5
+  - Columns (continued): `next_at` timestamptz NOT NULL, `finished_at` timestamptz NULL, `reason` text NULL CHECK IN (`keys_exhausted`, `attempts_exhausted`), `frames` boolean NOT NULL DEFAULT false
+  - Constraints: CHECK `task_follow_end` (`finished_at` set exactly when not `running`), CHECK `task_follow_reason` (`reason` set exactly when `failed`); index `task_follow_due` (`next_at`, `task_id`) WHERE `state` = 'running'
+  - Notes: written by the fields route in the transaction of the move (a new `running` follow in place of the parent's earlier one) and by the job `workitems.follow` (`agent_hub.workitems.follow`): a failed step raises `attempts` (the failed steps in a row) and `next_at`, a step that moves sub-tasks sets `attempts` back to 0, the end sets `done` or `failed` with `finished_at`.
+    `topic_id` is the topic the parent was moved to, `requested_by` the person who moved it, the actor of the sub-tasks' audit rows.
+    `frames`: the parent moved under another epic, so the sub-tasks' frames are owed; the job sends them once nothing is left to move.
+    `generation` bigint NOT NULL DEFAULT 1 CHECK at least 1: 1 for the parent's first follow, one more with each new follow; the job ends a follow or counts its failure only while the row still has the generation it read, so a new move of the parent never inherits the end or the failures of the follow it replaced.
 
 `task` gains two columns: `start_date` date NULL CHECK `task_start_date` and `due_date` date NULL CHECK
 `task_due_date`, each a day from 1900-01-01 to 2999-12-31 (`agent_hub.tasks.days.DAY_MIN` and `DAY_MAX`, the one bound

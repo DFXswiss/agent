@@ -190,6 +190,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.issue_types",
         "read.org.topic.types",
         "read.org.topic.key",
+        "read.task.follow",
         "board.put",
         "board.archive",
         "board.unarchive",

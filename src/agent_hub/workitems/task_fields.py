@@ -17,7 +17,16 @@ the task as the request leaves it:
   quota_exceeded`, scope `task`).
 - **Topic.** A sub-task has the topic of its parent: it gets it when it gets the parent, and a request that gives a
   sub-task another topic is `409 conflict`, `hierarchy`. A task that moves to another topic takes its sub-tasks with
-  it (the trigger `task_subtask_topic`; `after_update` writes their audit rows and frames).
+  it after the request: the request answers once the task is written and its follow recorded, and the job
+  `workitems.follow` moves the sub-tasks with their audit rows and frames (`agent_hub.workitems.follow`, inventory
+  V39). A move whose sub-tasks find no key number left in the new topic is `409 conflict`, `keys_exhausted`, as
+  before. While the follow runs, a request that would change a sub-task's topic - its type, its parent - is `409
+  conflict`, `follow_running`: the sub-task is moved by the job, never also by a person's write in between; every
+  other write of the sub-task lands and leaves its topic to the job. A write does what it names: a write of a
+  sub-task that names no field of the hierarchy (`store.HIERARCHY_FIELDS`) never gives it its parent's topic, whatever
+  the follow's state (none, running, failed, done) - that is the job's work, or that of a write naming the
+  hierarchy, which takes `TREE_LOCK` before the sub-task's row (review of #1957: a plain write that added the topic
+  waited for the trees' lock after its row's, and one of a sub-task a failed follow left behind was refused).
 - **Colour.** `color` is one of the eight label colours, only on an epic (`400 request_invalid` at `/color`); a task
   that leaves the level epic loses it in the same request.
 
@@ -34,33 +43,35 @@ from uuid import UUID
 
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_MANAGEMENT
-from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit
+from agent_hub.sessions.taskstate import Actor, TaskRow
 from agent_hub.tasks.fields import Connection, TaskField, check_code, optional_id
-from agent_hub.workitems import store
+from agent_hub.workitems import follow, store
 from agent_hub.workitems.codes import COLORS, CUSTOM, DEFAULT, EPIC, SUBTASK, TYPES, above
 
 ISSUE_TYPE, TYPE_ID, PARENT_ID, COLOR, TOPIC = "issue_type", "type_id", "parent_id", "color", "topic_id"
 CHILDREN_MAX = 500
 """The most children a parent holds (the scope `task` of `detail.quota`, as the links of a task)."""
-PARENT_MOVED = "parent_moved"
+PARENT_MOVED = follow.PARENT_MOVED
 """`cause` of the audit row of a sub-task that followed its parent to another topic."""
-_ROW = "id, org_id, wg_id, owner_id, state, state_reason"
+FOLLOW_RUNNING = "follow_running"
+"""`detail.reason` of `409 conflict` for a write that would change the topic of a sub-task while its parent's follow
+runs."""
 STATUS, STATUS_ID, RESOLUTION_ID, KEY_NUMBER = "status", "status_id", "resolution_id", "key_number"
 SPRINT_ID = "sprint_id"
 """The sprint a task leaves with a move to another topic (the trigger `task_tree_sprint`, ADR-906 section 4, WM-07)."""
-_FOLLOWED = (STATUS, STATUS_ID, RESOLUTION_ID, KEY_NUMBER, SPRINT_ID)
+_RETOPIC = frozenset({ISSUE_TYPE, TYPE_ID, PARENT_ID, TOPIC})
+"""The fields whose write gives a sub-task a topic (the trigger `task_tree` sets its parent's)."""
 _BEFORE: ContextVar[dict[UUID, tuple[Any, ...]]] = ContextVar("workitems_before")
-"""What a request that moves a task to another topic found before it is applied, per task (the task and its
-sub-tasks): the values of `_FOLLOWED`, compared afterwards by `audit_detail` and `after_update`, so the audit rows
-name every value the triggers changed (invariant 5: the workflow of the new topic sets a status and a resolution,
-`task_key_assign` ends and gives keys). One request runs in one thread from `settle` to `after_update`."""
-_STATE = (
-    "SELECT t.id, t.status, t.status_id, t.resolution_id,"
-    " (SELECT k.number FROM hub.task_key k WHERE k.task_id = t.id AND k.ended_at IS NULL), t.sprint_id"
-    " FROM hub.task t WHERE t.id = ANY(%s::uuid[])"
-)
+"""What a request that moves a task to another topic found on the task before it is applied: the values of
+`follow.FOLLOWED`, compared afterwards by `audit_detail`, so the task's audit row names every value the triggers
+changed (invariant 5: the workflow of the new topic sets a status and a resolution, `task_key_assign` ends and gives
+keys). One request runs in one thread from `settle` to `after_update`."""
+_DEFERRED: ContextVar[int] = ContextVar("workitems_deferred", default=0)
+"""The sub-tasks a request's move leaves to the job (`settle`), recorded by `after_update`."""
+_STATE = f"SELECT t.id, {follow.VALUES} FROM hub.task t WHERE t.id = ANY(%s::uuid[])"
+_TOPIC = "SELECT topic_id FROM hub.task WHERE id = %s"
+"""The topic of a task as the request left it (the follow of a move under another epic names it)."""
 
 
 def _invalid(pointer: str) -> HubError:
@@ -115,12 +126,18 @@ def settle(
     """The request as it is applied (module docstring), or its refusal. While the feature is off none of the four
     fields reaches here and a topic is written as before the feature, but for a sub-task (made while it was on), whose
     move to another topic is refused (`409 conflict`, `hierarchy`) because its row keeps its parent's topic. A request
-    that moves the task to another topic keeps what the task and its sub-tasks hold before (`_BEFORE`), in both switch
-    states: the triggers change their status, resolution and key with the move."""
+    that moves the task to another topic keeps what the task holds before (`_BEFORE`): the triggers change its status,
+    resolution and key with the move. Its sub-tasks without the new topic follow after the request (`follow.defer`,
+    recorded by `after_update`), in both switch states: the move of a parent answers within the bound however many
+    sub-tasks it has (ADR-1191 section 6, a repair is never behind a feature switch)."""
     result = _settled(connection, task, current, changes, on)
     moved = TOPIC in result and result[TOPIC] != current[TOPIC]
-    ids = [task.id, *(child.id for child in _subtasks(connection, task.id))] if moved else []
-    _BEFORE.set({row[0]: row[1:] for row in connection.execute(_STATE, (ids,)).fetchall()} if ids else {})
+    found = connection.execute(_STATE, ([task.id],)).fetchall() if moved else []
+    _BEFORE.set({row[0]: row[1:] for row in found})
+    deferred = follow.subtasks_off_topic(connection, task.id, result[TOPIC]) if moved else 0
+    if deferred:
+        follow.defer(connection, task.id)
+    _DEFERRED.set(deferred)
     return result
 
 
@@ -137,8 +154,20 @@ def _settled(
             if level == SUBTASK:
                 raise _hierarchy()
         return result
+    parent = current[PARENT_ID]
+    # a write does what it names (module docstring): only a request that names a field of the hierarchy - and so took
+    # `TREE_LOCK` before the task's row (`store.lock_fields`) - may give a sub-task its parent's topic; any other write
+    # leaves the topic as it is, whatever its parent's follow, and never takes the trees' lock after its row's
+    named = bool(set(changes) & store.HIERARCHY_FIELDS)
+    # the sub-task's topic is the job's to give while its parent's follow runs: a write that would change it is
+    # refused, and every other hierarchy write leaves it as it is (`_tree`); read under `TREE_LOCK`, which the
+    # parent's move holds until its commit, so the follow and the parent's topic are read in one state
+    following = named and parent is not None and follow.running(connection, parent)
+    retopic = following and any(name in result and result[name] != current[name] for name in _RETOPIC)
+    if retopic and store.level_of(connection, task.org_id, current[ISSUE_TYPE], current[TYPE_ID]) == SUBTASK:
+        raise HubError("conflict", detail={"reason": FOLLOW_RUNNING})
     kind, own, level = _type(connection, task, current, result)
-    topic = _tree(connection, task, current, result, level)
+    topic = _tree(connection, task, current, result, level, retopic=named and not following)
     if (kind, own) != (current[ISSUE_TYPE], current[TYPE_ID]):
         if (kind, own) not in store.offered(connection, topic, task.org_id):
             raise _invalid(f"/{TYPE_ID if kind == CUSTOM else ISSUE_TYPE}")
@@ -169,10 +198,18 @@ def _type(
 
 
 def _tree(
-    connection: Connection, task: TaskRow, current: Mapping[str, Any], result: dict[str, Any], level: str
+    connection: Connection,
+    task: TaskRow,
+    current: Mapping[str, Any],
+    result: dict[str, Any],
+    level: str,
+    *,
+    retopic: bool,
 ) -> UUID | None:
     """The task's parent checked against its level, and the topic the task has once the request is applied: a
-    sub-task takes its parent's (module docstring)."""
+    sub-task takes its parent's (module docstring) when the request may give it (`retopic`: it names a field of the
+    hierarchy and its parent's follow does not run); otherwise the request leaves the sub-task's topic as it is, and
+    the job, or a write that names the hierarchy, gives it."""
     parent = result.get(PARENT_ID, current[PARENT_ID])
     if parent is None:
         if level == SUBTASK:
@@ -190,20 +227,9 @@ def _tree(
     if TOPIC in result and result[TOPIC] != parent_topic:
         raise _hierarchy()
     result.pop(TOPIC, None)
-    if parent_topic != current[TOPIC]:
+    if parent_topic != current[TOPIC] and retopic:
         result[TOPIC] = parent_topic
     return parent_topic
-
-
-def _subtasks(connection: Connection, task: UUID) -> list[TaskRow]:
-    return [
-        TaskRow(*row)
-        for row in connection.execute(
-            f"SELECT {_ROW} FROM hub.task WHERE parent_id = %s AND hub.task_level(issue_type, type_id) = 'subtask'"
-            " ORDER BY created_at, id",
-            (task,),
-        ).fetchall()
-    ]
 
 
 def after_update(  # noqa: PLR0917 - the signature of the extension point `agent_hub.tasks.fields.TASK_AFTER`
@@ -216,43 +242,43 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
     *,
     previous: Mapping[str, Any],
 ) -> None:
-    """The sub-tasks the request changed with the task: those that followed it to another topic (the trigger
-    `task_subtask_topic`) get an audit row `task.fields` with the topic, `cause` `parent_moved` and every other value
-    the triggers changed on them with the move - the status code, `status_id` and `resolution_id` (the workflow of the
-    new topic, `task_workflow_status`) and `key_number` (`task_key_assign`) -, and an own `status_id` the move kept,
-    unchanged (`_followed` with `keep_status`), under the actor of the request; every
-    sub-task whose
-    epic changed - its parent's topic or parent changed; the epic is derived when a row is read, stored nowhere - gets
-    its frame, so no client holds a row with a stale topic or epic. `previous` is not needed: the values of the
-    sub-tasks before the move are kept by `settle`."""
-    del previous
-    before = _BEFORE.get({})
+    """The sub-tasks of a request that moved the task: a move to another topic leaves them to the job - the request
+    records their follow (`follow.record`, refused with `keys_exhausted` when the new topic has no number left for
+    them, `follow.room`), and the job moves them with their audit rows and frames (`agent_hub.workitems.follow`); a
+    move under another epic changes the epic every sub-task derives when its row is read (stored nowhere), so the
+    follow owes their frames (`frames`), which the job sends, and no client keeps a row with a stale epic. `previous`
+    and `effects` are not needed: the request sends no frame of a sub-task.
+
+    The request's work does not grow with the sub-tasks (ADR-1191, rule E-87; inventory V39): it writes one row of
+    `hub.task_follow`, whatever their number (500 frames read and sent in the request took a move under another epic
+    over 100 ms on a work VM)."""
+    del previous, effects
     _BEFORE.set({})
-    if TOPIC not in changed and PARENT_ID not in changed:
+    deferred = _DEFERRED.get()
+    _DEFERRED.set(0)
+    # a move whose sub-tasks follow, or one that finds a follow still running (it names the parent's topic now) or a
+    # failed one (the next move starts a new follow: a failed one never stays the answer after a move)
+    moved = TOPIC in changed and (deferred > 0 or follow.unfinished(connection, task.id))
+    reparented = PARENT_ID in changed and follow.has_subtasks(connection, task.id)
+    if not (moved or reparented):
         return
-    for child in _subtasks(connection, task.id):
-        if TOPIC in changed:
-            topic = changed[TOPIC]
-            detail = {TOPIC: None if topic is None else str(topic), "cause": PARENT_MOVED}
-            detail.update(_followed(connection, child.id, before.get(child.id), keep_status=True))
-            audit(connection, actor, "task.fields", child, now, detail=detail)
-        effects.org_frame(child.org_id, "task", rows.task_json(connection, child.id) or {})
+    if moved:
+        follow.room(connection, changed[TOPIC], deferred)
+    topic = changed[TOPIC] if TOPIC in changed else _topic(connection, task.id)
+    follow.record(connection, task, topic, actor, now, frames=reparented)
+    if moved and not deferred:
+        # nothing is off the new topic: the new follow ends `done` in the request, unless frames are owed
+        follow.settled(connection, task.id, now)
 
 
-def _followed(
-    connection: Connection, task: UUID, before: tuple[Any, ...] | None, *, keep_status: bool = False
-) -> dict[str, Any]:
-    """What the triggers changed on a task with its topic: each value of `_FOLLOWED` - the status code, `status_id`,
-    `resolution_id`, `key_number` - that differs from `before` (as the request found it), with its new value.
-    `keep_status`: an own `status_id` also when the move kept it, so the audit alone tells the status after the move
-    (as `agent_hub.tasks.fields.update` names it for the moved task itself; the reports' projection, ADR-906 section
-    7)."""
+def _topic(connection: Connection, task: UUID) -> UUID | None:
+    return cast(UUID | None, cast(tuple[Any], connection.execute(_TOPIC, (task,)).fetchone())[0])
+
+
+def _followed(connection: Connection, task: UUID, before: tuple[Any, ...] | None) -> dict[str, Any]:
+    """What the triggers changed on a task with its topic (`follow.changed`), read now."""
     after = cast(tuple[Any, ...], connection.execute(_STATE, ([task],)).fetchone())[1:]
-    return {
-        name: value if name in (STATUS, KEY_NUMBER) or value is None else str(value)
-        for name, old, value in zip(_FOLLOWED, before or (None,) * len(_FOLLOWED), after, strict=True)
-        if old != value or (keep_status and name == STATUS_ID and value is not None)
-    }
+    return follow.changed(before, after)
 
 
 def audit_detail(connection: Connection, task: TaskRow, changed: Mapping[str, Any]) -> dict[str, Any]:
