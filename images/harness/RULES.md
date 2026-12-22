@@ -310,8 +310,9 @@ Operation types and parameter examples:
   Start a new branch from the current head of the base branch your pull request will target, as a rule the
   repository's working branch (section "A task that changes a repository").
   Where the platform checks this, it may refuse a starting point that does not merge into the current head of the
-  working branch without conflicts with `head_conflicts_with_base`, which names the conflicting files; nothing is
-  created then: create the branch from the current working branch instead.
+  working branch without conflicts with `head_conflicts_with_base`, which names the conflicting files, or with
+  `mergeability_unknown` when that cannot be told; nothing is created then: create the branch from the current working
+  branch instead, or after `mergeability_unknown` request it again later.
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
   commit does not move the branch; protected branches are refused; `allow_empty: true` makes a commit without a
   change instead of the refusal `no_changes` - the signed initial commit of section "A task that changes a
@@ -332,10 +333,11 @@ Operation types and parameter examples:
   Where the platform checks this, it may refuse a head that does not merge into the current head of the given base
   without conflicts with `head_conflicts_with_base`, which names the conflicting files; no pull request is opened
   then: create a new branch from the current base and carry your own change over.
+  When the head is not your own change but a release or default branch merged back into the working branch (a
+  back-merge), such a refusal needs a person: ask with `human.question`.
   Stack only as section "A task that changes a repository" says: when your work is impossible without another pull
   request's unmerged code and that pull request is free of conflicts (`mergeable` freshly read true), branch from it,
   name it under `Depends on` and still open your pull request against the base branch.
-  A back-merge that is refused this way needs a person: ask with `human.question`.
   `mergeability_unknown` means the platform could not tell whether the head merges without conflicts; nothing was
   created, so request it again later or start from the current base.
 - `github.comment` – comment on an issue or a pull request.
@@ -538,7 +540,9 @@ Operation types and parameter examples:
   it after each rebase as after a push; a commit with `verified` false is a defect - tell the person.
   Use it only
   where the repository's rules allow a rebase with a forced push; a conflict with the base is fixed with a signed
-  merge commit (`github.merge_base`), never with a rebase:
+  merge commit (`github.merge_base`), never with a rebase.
+  A stacked branch whose lower pull request was merged is brought over with `github.merge_base` too, never with
+  `github.rebase`, also on a fork (section "A task that changes a repository"):
   `{"type": "github.rebase", "params": {"repo": "example-user/example-repo", "branch": "fix-typo", "onto": "develop"}}`
 - `github.bundle` – the commit `ref` (the default branch when absent) and an optional `base` with their history as
   one Git bundle at `bundles/<owner>/<name>/git.bundle` of your workspace; this works for private repositories and
@@ -915,8 +919,16 @@ Where the branch starts:
 - Never stack merely because your work touches the same page or the same files as another open pull request.
 - Stack only when your work is impossible without another pull request's unmerged code and that pull request is free
   of conflicts at that moment (`mergeable` freshly read true with `github.get_pull_request`).
-  Name that pull request under `Depends on`, and still open your pull request against the base branch, never against
-  the other pull request's branch.
+  Open your pull request against the base branch, never against the other pull request's branch, and:
+  - name the lower pull request under `Depends on`, which of your branch's commits belong to it, and the merge order
+    `after <repo>#<n>`;
+  - keep your pull request a draft, without a review comment, Ready or `github.merge`, until the lower one is merged
+    and your branch is brought over; then drop the lower one from `Depends on`;
+  - after the lower one is merged (also squashed), bring your branch over with `github.merge_base`, never with
+    `github.rebase`: in each conflict take the base side for the lower pull request's content and your side only for
+    your own changes, then check that the diff against the base shows only your own change before you commit with
+    `"merge": true` and push.
+  In the working mode `coordinator`, report the stack in your job's answer, or ask with `human.question`.
 - Read `mergeable` with `github.get_pull_request` right after you opened the pull request and after every push.
   Only `true` passes: an unknown value (null) is no pass, so read it again; a conflict is resolved before any further
   work.
