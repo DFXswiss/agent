@@ -1594,7 +1594,7 @@
           "type": "null"
         }
       ],
-      "description": "why a run ended error or cancelled, or timed_out by its VM's lifetime; null otherwise (vault_helper: its VM's job helper places no vault items, an older work image; vault_refused: the hub refused a vault item when the run's turn came - ADR-904 stage S1c; both end the run before its job started, the sentence in tail; lifetime: state timed_out because the hard lifetime of the run's VM left less than the requested time limit, ADR-1849)"
+      "description": "why a run ended error or cancelled, timed_out by its VM's lifetime, or failed or timed_out on its VM's full disk; null otherwise (disk_full: state failed or timed_out while no byte was available on / or /workspace of the run's VM, ADR-1085 addendum of 2026-12-22; vault_helper: its VM's job helper places no vault items, an older work image; vault_refused: the hub refused a vault item when the run's turn came - ADR-904 stage S1c; both end the run before its job started, the sentence in tail; lifetime: state timed_out because the hard lifetime of the run's VM left less than the requested time limit, ADR-1849)"
     },
     "test_run_lifetime": {
       "type": "object",

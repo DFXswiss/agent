@@ -1287,7 +1287,9 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   failed, skipped, errors}` from the last recognised summary line of the tail: pytest, vitest/jest, go test, cargo
   test, mocha, ESLint/ruff problems; else null), `log` (`log_ref` or null without output), `tail` (last ≤ 8192
   characters), `reason` (`credit_exhausted`, `restart`, `start_failed`, `transfer_failed`, `vm_lost`, `cancelled`,
-  `vault_helper`, `vault_refused` (ADR-904 stage S1c, below), or null).
+  `vault_helper`, `vault_refused` (ADR-904 stage S1c, below), `lifetime` (state `timed_out`, ADR-1849), `disk_full`
+  (state `failed` or `timed_out` while no byte was available on `/` or `/workspace` of the run's VM, ADR-1085 addendum
+  of 2026-12-22), or null).
 - The operation fails only when nothing ran: `credit_exhausted`, `limit_exceeded` (size cap only: no fixed number of
   run VMs, ADR-075 addendum 2), `workvm_unavailable`, `timeout` of the
   capacity queue, `upstream_error` (workspace not readable, VM did not start; retryable).

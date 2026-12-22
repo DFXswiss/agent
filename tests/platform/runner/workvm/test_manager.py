@@ -3223,6 +3223,51 @@ def test_a_work_start_names_the_purpose_that_sizes_its_disk(
     assert vm.disk_gib == (cores_gib if purpose is None else vm_size.run_disk_gib(vm_size.DEFAULT_CLASS))
 
 
+def test_a_test_or_ci_vm_of_the_pools_cores_is_cloned_fresh_and_the_pool_entry_stays(world: World) -> None:
+    """ADR-1085 addendum of 2026-12-22 (`_from_pool`, `start_purpose`): a pool entry holds the disk of the pool's cores
+    (60 GiB), more than the cap of a test or CI VM. A `test.run` and a CI check of `POOL_CPUS` cores with a ready entry
+    each get a fresh clone at the class's `run_disk_gib` (15 GiB); the entry is not taken and stays ready."""
+    pooled(world, size=1, slots=3)
+    cap_gib = vm_size.run_disk_gib(vm_size.DEFAULT_CLASS)
+    assert (manager_module.POOL_CPUS, cap_gib) == (4, 15)
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        assert await vms.pool_pass() == 1
+        [entry] = await records.pool(vms.deps.db)
+        cpus = manager_module.POOL_CPUS
+        run_vm = await vms.obtain(session(), scope=manager_module.RUN_SCOPE, cpus=cpus)
+        ci_vm = await vms.obtain(session(CHILD, task_id=TASK_B), scope=manager_module.CI_SCOPE, cpus=cpus, kind="ci")
+        return entry, run_vm, ci_vm, await records.pool(vms.deps.db)
+
+    entry, run_vm, ci_vm, left = world.run(body)
+    assert [(found.lima_name, found.state) for found in left] == [(entry.lima_name, "ready")]  # not taken
+    for vm in (run_vm, ci_vm):
+        assert (vm.cpus, vm.disk_gib) == (4, cap_gib)  # an assigned entry would book the pool's 60 GiB
+        assert vm.lima_name != entry.lima_name
+        assert f'.disk="{cap_gib}GiB"' in world.sets[vm.lima_name]  # a fresh clone at the cap
+    assert not any("pooled=1" in line for line in world.logs)
+
+
+def test_a_base_over_the_cap_books_its_disk_and_is_reported_once(world: World) -> None:
+    """ADR-1085 addendum of 2026-12-22 (`_clone_gib`): a base of 50 GiB is larger than the 15 GiB cap of a test or CI
+    VM; Lima never shrinks a clone, so the VM's row books the base's 50 GiB, and the runner reports it as
+    `runner.alert workvm_disk_over_cap` once per base and cap - not again at the second start."""
+    world.settings = manager_module.Settings(**{**world.settings.__dict__, "slots": 3})
+    assert world.image is not None
+    world.bases[world.image] = world.known_bases[world.image] = 50  # `Deps.base_disk_gib`
+    cap_gib = vm_size.run_disk_gib(vm_size.DEFAULT_CLASS)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        first = await vms.obtain(session(), scope=manager_module.RUN_SCOPE, cpus=4)
+        second = await vms.obtain(session(CHILD, task_id=TASK_B), scope=manager_module.CI_SCOPE, cpus=4, kind="ci")
+        return [await records.get(vms.deps.db, vm.id) for vm in (first, second)]
+
+    booked = world.run(body)
+    assert [row.disk_gib for row in booked] == [50, 50]  # the base's disk, not the 15 GiB cap
+    alerts = [line for line in world.logs if "workvm_disk_over_cap" in line]
+    assert alerts == [f"runner.alert workvm_disk_over_cap scope=run cap_gib={cap_gib} base_gib=50"]
+
+
 def test_central_wait_cancelled_during_poll_closes_ticket(world: World) -> None:
     actions = []
 

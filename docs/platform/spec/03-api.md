@@ -4841,7 +4841,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The hint `github_events` (§6.2) says that there is more
 - Endpoint: `POST /v1/device/work-start` **(WORK-START)**
   - Right: device, `device` (a session of the device; for `ci` also a session of a workgroup the device is assigned to with a pull-request link, else `403 forbidden`)
-  - Request → Response: body `{session_id, ticket, cpus, kind, action}` (`ticket` 16 hex digits chosen by the runner, `cpus` an offered size of the device's class else `400 request_invalid`, `kind` `work` or `ci`, `action` `poll`, `refuse` or `close`) → `{state}` (`waiting`, `moving`, `grant`, `grant_yield` or `closed`) or the final `impossible` (**WORK-DISK**).
+  - Request → Response: body `{session_id, ticket, cpus, kind, action, purpose?}` (`ticket` 16 hex digits chosen by the runner, `cpus` an offered size of the device's class else `400 request_invalid`, `kind` `work` or `ci`, `action` `poll`, `refuse` or `close`, `purpose` below) → `{state}` (`waiting`, `moving`, `grant`, `grant_yield` or `closed`) or the final `impossible` (**WORK-DISK**).
+    The optional `purpose` is `work`, `test_run` or `ci` (ADR-1836); absent, it is `ci` for the kind `ci` and `work` for every other start.
+    The disk need of a `test_run` or `ci` start is the `run_disk_gib` of the device's class whatever its cores, the disk its clone is capped at; every other start needs the disk of its cores ([ADR-1085 addendum of 2026-12-22](../adr/1085-vm-sizes-are-cpu-packages.md), [contracts/changes/ADR-1085-run-disk.md](../../../contracts/changes/ADR-1085-run-disk.md)).
     `grant_yield` is a grant whose disk fits only with the device's ready agent pool VMs, which the runner then gives back.
     A signed device polls a session-owned ticket, refuses its grant or closes it.
     The hub weighs the disk of the size with the device's disk figures (contracts/changes/WORK-DISK.md): no grant while it does not fit the caller's device now, no move to a target where it does not fit now.
