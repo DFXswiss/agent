@@ -29,7 +29,7 @@ that is not the caller's.
   only on such a device.
   The hub keeps up to 56 announced tokens (`agent_hub.device.features.MAX_FEATURES`, before 48;
   `api/me-devices.response.json` `devices[].features` up to 56).
-- Runner version 12 (`agent_hub.device.runner_version.RAISES`, kind `rule`): the minimum does not rise.
+- One raise file of the runner version, `PR-2098.json` in `src/agent_hub/runner_raises/` and `src/agent_runner/runner_raises/` (kind `rule`): the minimum does not rise.
 
 ## The runner's CI area (local socket, not a contract of the hub)
 

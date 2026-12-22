@@ -154,7 +154,7 @@ from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH, external_command
 from agent_runner.ci.build import SHA as BUILD_SHA
 from agent_runner.ci.build import command as build_command
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
-from agent_runner.ci.github import REF
+from agent_runner.ci.github import ARCHIVE_MAX, REF
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, repo_name
 from agent_runner.ci.setup import SLUG
@@ -176,6 +176,18 @@ LOST_S = LOST_SECONDS
 KEEP_S = 3600.0
 NUMBER_MAX = 2**31 - 1
 UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --strip-components=1 -f - -C "$1"'
+FETCH_SCRIPT = (
+    'umask 077 && IFS= read -r url && t="$(mktemp)"'
+    ' && curl -fsS --proto =https --max-redirs 0 --max-filesize "$2" --max-time "$3" -o "$t" -- "$url"'
+    ' && [ "$(wc -c < "$t")" -le "$2" ]'
+    ' && umask 022 && mkdir -p "$1" && tar -xz --no-same-owner --strip-components=1 -f "$t" -C "$1" && rm -f "$t"'
+)
+"""A check the hub placed on this device (ML-20, `Check.fetch`): the CI VM downloads the head's archive from the
+order's short-lived codeload link itself, from inside the VM (the link on stdin, never in an argument; at most
+`ARCHIVE_MAX` bytes, no redirect followed, only HTTPS), and unpacks it as `UNPACK_SCRIPT` does. The runner on the host
+neither downloads it nor keeps a copy (D-2020-14)."""
+FETCH_SECONDS = int(SYNC_TIMEOUT) - 30
+"""The download's own bound inside the VM, below the shell call's (`SYNC_TIMEOUT`)."""
 ARCHIVE = re.compile(r"[A-Za-z0-9_-]{1,120}\.tar\.gz")
 CHECK_ID = re.compile(r"ck-[0-9a-f]{12}")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -463,7 +475,8 @@ class Check:
     key: str
     owner: Owner
     spec: Spec
-    archive: Path
+    archive: Path | None
+    """The head archive in the controller's spool; None for a check the hub placed here (`fetch`)."""
     env: tuple[tuple[str, str], ...] = ()
     """The command's environment (`head_env`)."""
     state: str = "queued"
@@ -499,6 +512,9 @@ class Check:
     """The head's short-lived download link the controller named (ML-20): the check may run on another device."""
     placement: str | None = None
     """The hub's placement of a check that runs on another device (`agent_runner.ci.placed`); None: on this one."""
+    fetch: str | None = None
+    """A check the hub placed on this device (ML-20, `Area.placed_check`): the head's short-lived codeload link, which
+    its CI VM downloads itself (`FETCH_SCRIPT`)."""
 
     def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None) -> None:
         self.state, self.reason, self.exit_code = state, reason, exit_code
@@ -868,12 +884,13 @@ class Area:
         found.task = asyncio.ensure_future(self._run(found))
         found.task.add_done_callback(lambda task: self._settled(found, task))
 
-    def placed_check(self, owner: Owner, key: str, spec: Spec, archive: Path, head: object) -> Check:
-        """A check the hub placed on this device (ML-20, `agent_runner.ci.placed.carry`): the head archive `archive`
-        the device downloaded itself, run exactly as a check of the controller's device (`_run`: a fresh CI VM of the
-        owner, the same unpacking, command, environment, limits and end states), its VM placed by the hub. Answers the
-        record at once; its task runs to the check's end."""
-        found = Check("ck-" + secrets.token_hex(6), key, owner, spec, archive, head_env(head), hub_placed=True)
+    def placed_check(self, owner: Owner, key: str, spec: Spec, url: str, head: object) -> Check:
+        """A check the hub placed on this device (ML-20, `agent_runner.ci.placed.carry`), run exactly as a check of the
+        controller's device (`_run`: a fresh CI VM of the owner, the same unpacking, command, environment, limits and
+        end states), its VM placed by the hub - except that its CI VM downloads the head from `url` itself
+        (`FETCH_SCRIPT`): nothing is downloaded or kept on this host. Answers the record at once; its task runs to the
+        check's end."""
+        found = Check("ck-" + secrets.token_hex(6), key, owner, spec, None, head_env(head), hub_placed=True, fetch=url)
         self.checks[found.check_id] = found
         self._start(found)
         self.log(f"runner.ci placed_check_started check_id={found.check_id} task_id={owner.task_id}")
@@ -883,7 +900,9 @@ class Area:
         """A check on another device (ML-20, `agent_runner.ci.placed`): handed to the hub and followed there; its record
         takes the placement's states and the opened result, so `result`, `cancel` and `report` answer as for a check of
         this device. Without a placement (no device had room, or the hub was not reached), or when the placement came
-        back before it ran (`placed.BACK`), the check runs here as before, from the archive the controller holds."""
+        back before it ran (`placed.BACK`), the check runs here as before, from the archive the controller holds. A
+        request to place whose answer was lost is asked again with the same ticket every `poll_s` until the hub answers
+        definitely (`placed.Placer.place` None): the check never runs here while a placement of it may exist."""
         from agent_runner.ci import placed  # noqa: PLC0415 - the placement module imports this one
 
         order = {
@@ -900,7 +919,13 @@ class Area:
             "url": found.url,
         }
         owner = found.owner
-        answer = await self.placer.place(owner.wg_id, owner.session_id, found.key, found.spec.cpus, order)
+        while True:
+            answer = await self.placer.place(owner.wg_id, owner.session_id, found.key, found.spec.cpus, order)
+            if answer is not None:
+                break
+            # the answer was lost: a placement may exist, so the same ticket is asked again (the hub answers its row)
+            self.log(f"runner.ci placement_unsure check_id={found.check_id}")
+            await self.workvms.deps.sleep(self.poll_s)
         ident = answer.get("id")
         if not isinstance(ident, str):
             self.log(f"runner.ci placement_none check_id={found.check_id} state={answer.get('state')}")
@@ -1056,13 +1081,13 @@ class Area:
 
     async def _execute(self, vm: WorkVm, found: Check, life: lifetime.Lifetime | None = None) -> None:
         shell = self.workvms.deps.shell_for(vm)
+        if found.fetch is not None:  # placed here (ML-20): the VM downloads the head itself, the link on stdin
+            argv = ["sudo", "-n", "/bin/sh", "-c", FETCH_SCRIPT, "sh", WORKSPACE, str(ARCHIVE_MAX), str(FETCH_SECONDS)]
+            stdin: bytes | Path | None = (found.fetch + "\n").encode("ascii")
+        else:
+            argv, stdin = ["sudo", "-n", "/bin/sh", "-c", UNPACK_SCRIPT, "sh", WORKSPACE], found.archive
         try:
-            unpacked = await shell(
-                ["sudo", "-n", "/bin/sh", "-c", UNPACK_SCRIPT, "sh", WORKSPACE],
-                stdin=found.archive,
-                timeout=SYNC_TIMEOUT,
-                limit=4096,
-            )
+            unpacked = await shell(argv, stdin=stdin, timeout=SYNC_TIMEOUT, limit=4096)
         except WorkVmError:
             unpacked = None
         if unpacked is None or unpacked.returncode != 0:

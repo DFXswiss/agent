@@ -13,42 +13,45 @@ check to the hub (`place`) instead of waiting. The order - the head, the check, 
 the workgroup key; the hub stores ciphertext only. The area follows the placement (`poll`), maps it onto its own record
 of the check, so `result`, `cancel` and `report` answer the controller exactly as for a check of its own device, and
 opens the result. A check the hub could not place (`no_room`), or that went back before it ran (`gone` with `refused` or
-`lost`), runs on the controller's device as before, from the archive the controller already holds.
+`lost`), runs on the controller's device as before, from the archive the controller already holds. A request to place
+whose answer was lost (the hub not reached, or a server error) is asked again with the same ticket, which the hub
+answers idempotently, until a definite answer: the check never runs here while a placement of it may exist at the hub.
 
 **The target** (`device_step`, reconcile step 77): for each order of `ci_placements` the device opens the order with the
-workgroup key of its epoch, downloads the head's archive from GitHub itself (`fetch`, the link of the order, at most
-`ARCHIVE_MAX` bytes, only from GitHub's codeload host), runs the check in a fresh CI VM of scope `ci` exactly as the
-controller's device would (`Area.placed_check`: the same unpacking, command, environment, limits and end states), and
-reports `running` once the VM is ready and `ended` with the sealed result (state, reason, exit code, times, summary,
-the log reference and the masked failure tail of a red check). A VM the device refused before it existed is reported
-`refused` (ADR-1774 section 1.4): nothing ran, and the hub places the check on the next device. A cancel of the
-controller reaches it through the order and cancels the check like the controller's own cancel. An end is reported again
-every pass until the hub no longer lists the order.
+workgroup key of its epoch, checks that its link points to GitHub's codeload host (`allowed`), and runs the check in a
+fresh CI VM of scope `ci` exactly as the controller's device would (`Area.placed_check`: the same unpacking, command,
+environment, limits and end states) - except that the CI VM downloads the head's archive from that link itself, from
+inside the VM (`agent_runner.ci.area.FETCH_SCRIPT`, at most `ARCHIVE_MAX` bytes, no redirect followed). It reports
+`running` once the VM is ready and `ended` with the sealed result (state, reason, exit code, times, summary, the log
+reference and the masked failure tail of a red check). A VM the device refused before it existed is reported `refused`
+(ADR-1774 section 1.4): nothing ran, and the hub places the check on the next device. A cancel of the controller reaches
+it through the order and cancels the check like the controller's own cancel. An end is reported again every pass until
+the hub no longer lists the order; a check the hub no longer lists is cancelled in its area first (its VM is deleted)
+and then forgotten.
 
 **Sealing** (04-crypto.md section 4.11e): `MAGIC || epoch (4 bytes) || nonce (12) || AES-256-GCM(k, canonical JSON,
 aad)`, base64url without padding; `k = HKDF(WK_e, info = P || "ci-placement")`; `aad = P || "ci-placement" || 0x00 ||
 kind || 0x00 || wg_id || 0x00 || epoch || 0x00 || ref`, `kind` `order` (ref: the ticket) or `result` (ref: the
 placement's ID), so an order never opens as a result and a result never opens for another placement.
 
-Nothing new on macOS (D-2020-14): the requests go over the hub client the runner holds, the archive into the spool of
-the CI area, the VM through the work VMs as every CI VM. Log lines carry IDs and codes only.
+Nothing new on macOS (D-2020-14): the runner on the target neither downloads the archive nor keeps a spool of its own.
+It passes the sealed order's link into the start of the CI VM, which fetches it from inside the VM with the network it
+has for everything else, and it relays the requests and reports over the hub client it already holds. The VM goes
+through the work VMs as every CI VM. Log lines carry IDs and codes only, never the link.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import struct
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
-import httpx
-
-from agent_runner import bulkio
 from agent_runner.crypto import aead
 from agent_runner.crypto.encoding import P, b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
@@ -67,12 +70,11 @@ NO_ROOM = "no_room"
 BACK = frozenset({"refused", "lost"})
 """The reasons of a `gone` placement that never ran: the check goes back to its controller's device."""
 CODELOAD = "codeload.github.com"
-"""The only host a target downloads a head from (GitHub's archive host; the link comes from `AppGitHub.archive_url`)."""
-ARCHIVE_MAX = 2 * 1024**3
-"""The largest head archive a target downloads (the controller's own bound, `agent_runner.ci.github.ARCHIVE_MAX`)."""
+"""The only host a target's CI VM downloads a head from (GitHub's archive host; the link comes from
+`AppGitHub.archive_url`)."""
 URL_MAX = 4096
-SPOOL = "ci-placed"
-"""The target's spool below its home: `<placement>.tar.gz` while the check runs."""
+STOPPED = "stopped"
+"""The reason a target cancels a check with when the hub no longer lists its order (`agent_runner.ci.area.STOPPED`)."""
 
 
 class SealError(Exception):
@@ -149,34 +151,51 @@ def keys_of(db: Any, storage_key: bytes) -> Keys:
     return keys
 
 
+class Unsure(Exception):
+    """The hub's answer was lost (not reached, or a server error): the request may have taken effect or not."""
+
+
 @dataclass
 class Placer:
-    """The source's requests at the hub (module docstring, **The source**). Every request that fails answers as the
-    hub had said no: the check stays on its own device."""
+    """The source's requests at the hub (module docstring, **The source**). A request the hub refused answers as the
+    hub had said no; one whose answer was lost answers so too, except `place`, which says it does not know (None)."""
 
     hub: Hub
     keys: Keys
     log: Callable[[str], None]
 
-    async def _request(self, target: str, body: Mapping[str, Any]) -> dict[str, Any] | None:
+    async def _send(self, target: str, body: Mapping[str, Any]) -> dict[str, Any] | None:
+        """The hub's answer; None for a refusal (4xx: a definite no); `Unsure` when the answer was lost."""
         from agent_runner.sync.http import HubRefusal, HubTransportError  # noqa: PLC0415 - the sync area imports ci
 
         try:
             return dict(await self.hub.request("POST", target, dict(body)))
         except HubRefusal as refused:
             self.log(f"runner.ci placement_refused target={target.rsplit('/', 1)[-1]} code={refused.code}")
+            if refused.status >= 500:
+                raise Unsure from None
         except HubTransportError as failed:
             self.log(f"runner.ci placement_unreachable {failed.describe()}")
+            raise Unsure from None
         return None
+
+    async def _request(self, target: str, body: Mapping[str, Any]) -> dict[str, Any] | None:
+        try:
+            return await self._send(target, body)
+        except Unsure:
+            return None
 
     async def room(self, session_id: str, cpus: int) -> bool:
         """Whether another device of the session's workgroup has room for the check now."""
         answer = await self._request(ROOM, {"session_id": session_id, "cpus": cpus})
         return answer is not None and answer.get("room") is True
 
-    async def place(self, wg_id: str, session_id: str, key: str, cpus: int, order: Mapping[str, Any]) -> dict[str, Any]:
-        """Hand the check to the hub: its placement, or `{state: no_room}` (also when the hub is not reached or this
-        device holds no key of the workgroup)."""
+    async def place(
+        self, wg_id: str, session_id: str, key: str, cpus: int, order: Mapping[str, Any]
+    ) -> dict[str, Any] | None:
+        """Hand the check to the hub: its placement, or `{state: no_room}` (also when the hub refused the request or
+        this device holds no key of the workgroup); None when the answer was lost - a placement of the ticket may
+        exist, so the caller asks again with the same ticket (the hub answers a known ticket with its row)."""
         found = await self.keys(wg_id, None)
         if found is None:
             return {"state": NO_ROOM}
@@ -184,7 +203,10 @@ class Placer:
         ticket = ticket_of(key)
         sealed = seal(key_bytes, epoch, dict(order), kind=ORDER, wg_id=wg_id, ref=ticket)
         body = {"session_id": session_id, "ticket": ticket, "cpus": cpus, "epoch": epoch, "order_sealed": sealed}
-        answer = await self._request(BASE, body)
+        try:
+            answer = await self._send(BASE, body)
+        except Unsure:
+            return None
         return {"state": NO_ROOM} if answer is None else answer
 
     async def poll(self, ident: str) -> dict[str, Any] | None:
@@ -213,40 +235,13 @@ class Placer:
 # -- the target ------------------------------------------------------------------------------------------------------
 
 
-Fetch = Callable[[str, Path], Awaitable[int]]
-"""`fetch(url, target)`: the head's archive into `target`, the bytes written."""
-
-
 def allowed(url: object) -> bool:
-    """A download link a target follows: `https://codeload.github.com/...` without credentials in the address."""
+    """A download link a target's CI VM follows: `https://codeload.github.com/...` without credentials in the
+    address."""
     if not isinstance(url, str) or len(url) > URL_MAX:
         return False
     parts = urlsplit(url)
     return parts.scheme == "https" and parts.netloc == CODELOAD and parts.username is None and parts.password is None
-
-
-async def download(url: str, target: Path) -> int:
-    """The archive of `url` into `target` (mode 0600, at most `ARCHIVE_MAX` bytes, no redirect followed)."""
-    if not allowed(url):
-        raise ValueError("url_refused")
-    total = 0
-    sink = await bulkio.run(lambda: target.open("wb"))
-    try:
-        async with (
-            httpx.AsyncClient(timeout=httpx.Timeout(60.0), follow_redirects=False) as client,
-            client.stream("GET", url) as response,
-        ):
-            if response.status_code != 200:
-                raise ValueError(f"status_{response.status_code}")
-            async for chunk in response.aiter_bytes():
-                total += len(chunk)
-                if total > ARCHIVE_MAX:
-                    raise ValueError("archive_too_large")
-                await bulkio.run(sink.write, chunk)
-    finally:
-        await bulkio.run(sink.close)
-    await bulkio.run(target.chmod, 0o600)
-    return total
 
 
 @dataclass
@@ -258,7 +253,8 @@ class TargetState:
     """The area's record of each check (`Area.placed_check`), so a cancel of the order reaches it."""
     outcomes: dict[str, dict[str, Any]] = field(default_factory=dict)
     """The report of a check's end, sent again every pass until the hub no longer lists the order."""
-    fetch: Fetch = download
+    dropped: set[str] = field(default_factory=set)
+    """The placements the hub no longer lists whose check is still being stopped: no end of theirs is kept or sent."""
     area: Any = None
     """The CI area the checks run in (`Area`); None until the first order."""
     keys: Any = None
@@ -315,8 +311,9 @@ ERROR_RESULT: dict[str, Any] = {
     "started": None,
     "finished": None,
 }
-"""The result of a check whose order did not open or whose head did not download: it ends `error` like a check of the
-controller's device whose archive did not reach its VM (`transfer_failed`)."""
+"""The result of a check whose order did not open or whose link is not GitHub's archive host (`allowed`): it ends
+`error` like a check whose archive did not reach its VM (`transfer_failed`; a download that fails inside the VM ends so
+by the area itself)."""
 
 
 def open_order(workgroup_key: bytes, order: Mapping[str, Any]) -> dict[str, Any]:
@@ -335,38 +332,39 @@ def open_order(workgroup_key: bytes, order: Mapping[str, Any]) -> dict[str, Any]
     return body
 
 
-async def carry(hub: Hub, keys: Keys, order: Mapping[str, Any], spool: Path, kept: TargetState) -> None:
+async def carry(hub: Hub, keys: Keys, order: Mapping[str, Any], kept: TargetState) -> None:
     """One check placed on this device, from its order to its reported end (module docstring, **The target**)."""
     from agent_runner.ci.area import class_of, owner_of, spec_of  # noqa: PLC0415 - the area imports this module
     from agent_runner.ci.central_build import refused_before_start  # noqa: PLC0415 - it imports the area
 
     area = kept.area
     ident = str(order["id"])
-    archive = spool / f"{ident}.tar.gz"
     try:
         found_key = await keys(str(order["wg_id"]), int(order["epoch"]))
         if found_key is None:
             raise SealError("key_missing")
         body = open_order(found_key[1], order)
+        url = body.get("url")
+        if not allowed(url):
+            raise SealError("url_refused")
         owner = owner_of(body["owner"])
         spec = spec_of(body["check"], class_of(area.workvms))
-        head = body.get("head")
-        await kept.fetch(str(body["url"]), archive)
-        found = area.placed_check(owner, str(body["key"]), spec, archive, head)
+        # the CI VM downloads the head from the link itself (module docstring): nothing is fetched on this host
+        found = area.placed_check(owner, str(body["key"]), spec, str(url), body.get("head"))
     except Exception as error:  # every failure before the VM is an end of its own, never a silent wait
         area.log(f"runner.ci placed_order_failed placement={ident} error={type(error).__name__}")
-        await bulkio.run(archive.unlink, missing_ok=True)
-        await _ended(hub, keys, order, ERROR_RESULT, kept)
+        if ident not in kept.dropped:
+            await _ended(hub, keys, order, ERROR_RESULT, kept)
         return
     kept.checks[ident] = found
     reported = False
-    try:
-        while found.task is not None and not found.task.done():
-            if found.state == "running" and not reported:
-                reported = await _report(hub, {"id": ident, "state": "running"}) is not None
-            await asyncio.wait({found.task}, timeout=1.0)
-    finally:
-        await bulkio.run(archive.unlink, missing_ok=True)
+    while found.task is not None and not found.task.done():
+        if found.state == "running" and not reported and ident not in kept.dropped:
+            reported = await _report(hub, {"id": ident, "state": "running"}) is not None
+        await asyncio.wait({found.task}, timeout=1.0)
+    if ident in kept.dropped:  # the hub no longer lists it: stopped in the area, nothing to report (`step`)
+        area.log(f"runner.ci placed_dropped placement={ident} state={found.state}")
+        return
     if refused_before_start(found):  # no VM, no command: the hub places it on the next device (ADR-1774 section 1.4)
         area.log(f"runner.ci placed_refused placement={ident}")
         kept.outcomes[ident] = {"id": ident, "state": "refused"}
@@ -393,22 +391,41 @@ def _settled(kept: TargetState) -> None:
         if task.done():
             del kept.tasks[ident]
             kept.checks.pop(ident, None)
+            if ident in kept.dropped:
+                kept.dropped.discard(ident)
+                kept.outcomes.pop(ident, None)
             if not task.cancelled():
                 task.exception()  # retrieved: a failed pass is logged by its own lines
 
 
-async def step(hub: Hub, keys: Keys, orders: list[Mapping[str, Any]], spool: Path, kept: TargetState) -> None:
+async def _drop(kept: TargetState, ident: str) -> None:
+    """Forget a check the hub no longer lists: its area's check is cancelled first, so its VM is deleted (one still
+    waiting for its VM ends without one), and its data go once its carrier ended (`_settled`)."""
+    from agent_runner.ci.link import LinkRefused  # noqa: PLC0415 - the link imports the area, which imports this
+
+    kept.outcomes.pop(ident, None)
+    task = kept.tasks.get(ident)
+    if task is None:
+        kept.checks.pop(ident, None)
+        return
+    if ident in kept.dropped:
+        return  # stopped on an earlier pass: its carrier ends with its check
+    kept.dropped.add(ident)
+    found = kept.checks.get(ident)
+    if found is None:
+        task.cancel()  # still opening its order: nothing started
+        return
+    with contextlib.suppress(LinkRefused):  # a check the area forgot already has no VM left
+        await kept.area.cancel({"check_id": found.check_id, "reason": STOPPED})
+
+
+async def step(hub: Hub, keys: Keys, orders: list[Mapping[str, Any]], kept: TargetState) -> None:
     """One pass over the orders of `ci_placements` (module docstring, **The target**): start each new order, pass the
     controller's cancel on, report a kept end again, and stop and forget a check the hub no longer lists."""
     _settled(kept)
     listed = {str(order["id"]): order for order in orders}
-    for ident in [ident for ident in (*kept.tasks, *kept.outcomes) if ident not in listed]:
-        task = kept.tasks.pop(ident, None)
-        if task is not None:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-        kept.outcomes.pop(ident, None)
-        kept.checks.pop(ident, None)
+    for ident in [ident for ident in {*kept.tasks, *kept.outcomes} if ident not in listed]:
+        await _drop(kept, ident)
     for ident, order in listed.items():
         cancel = order.get("cancel")
         found = kept.checks.get(ident)
@@ -417,7 +434,7 @@ async def step(hub: Hub, keys: Keys, orders: list[Mapping[str, Any]], spool: Pat
         if ident in kept.outcomes:
             await _report(hub, kept.outcomes[ident])  # again, until the hub no longer lists it
         elif ident not in kept.tasks:
-            kept.tasks[ident] = asyncio.ensure_future(carry(hub, keys, order, spool, kept))
+            kept.tasks[ident] = asyncio.ensure_future(carry(hub, keys, order, kept))
 
 
 async def device_step(run: Any) -> None:
@@ -438,9 +455,7 @@ async def device_step(run: Any) -> None:
             return
         kept.area = Area(workvms, _no_audit, lambda text: _line(context, text))
         kept.keys = keys_of(service.env.db, service.env.storage_key)
-    spool = Path(context.config.home) / SPOOL
-    await bulkio.run(lambda: spool.mkdir(mode=0o700, exist_ok=True))
-    await step(cache._sync(context).client, kept.keys, [dict(order) for order in orders], spool, kept)
+    await step(cache._sync(context).client, kept.keys, [dict(order) for order in orders], kept)
 
 
 async def _no_audit(item: Mapping[str, Any]) -> None:

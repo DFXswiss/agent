@@ -5,8 +5,9 @@ same result, the same head in the VM and the same command, each command exactly 
 Real path, real PostgreSQL: the hub of the hub suites (its routes as the devices call them, `agent_hub.ciplace`), the
 runners' CI areas with their own database (`agent_runner.ci.area`, `agent_runner.ci.placed`) and the fake Lima and job
 helper of the runner suites (`tests/platform/runner/workvm/kit.py`). The two runners share the fake Lima: what each
-device ran is told apart by the calls it made. The head's download from GitHub is the one double of the target
-(`TargetState.fetch`): it writes the archive GitHub's codeload host would send.
+device ran is told apart by the calls it made. The head's download from GitHub is the one double of the target: the
+target's CI VM downloads it itself (`area.FETCH_SCRIPT`, D-2020-14), and the fake Lima answers it with the archive
+GitHub's codeload host would send (`FakeBrowser.codeload`); the target's runner downloads nothing.
 """
 
 from __future__ import annotations
@@ -20,10 +21,11 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from agent_runner.ci import placed
-from agent_runner.ci.area import Area
+from agent_runner.ci.area import FETCH_SECONDS, Area
+from agent_runner.ci.github import ARCHIVE_MAX
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal
-from agent_runner.workvm.manager import WorkVms
+from agent_runner.workvm.manager import WORKSPACE, WorkVms
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.ciplace.test_routes import FULL, announce, scene
 from tests.platform.hub.device.support import Fleet
@@ -82,13 +84,6 @@ class Full:
 async def _keys(wg_id: str, epoch: int | None) -> tuple[int, bytes] | None:
     del wg_id, epoch
     return 1, WG_KEY
-
-
-async def _fetch(url: str, target: Path) -> int:
-    assert url == URL
-    data = head_archive()
-    await asyncio.to_thread(target.write_bytes, data)
-    return len(data)
 
 
 def _linked(moves: Moves) -> dict[str, str]:
@@ -165,6 +160,7 @@ def test_the_same_check_on_one_device_and_on_two_gives_the_same_result(  # noqa:
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, ROOM)
     both, spool_s = _runner(runner_dsn, tmp_path, "two")
+    both.browser.codeload[URL] = head_archive()  # GitHub's archive host, as the target's CI VM reaches it
     source_hub, target_hub = HubOver(fleet.client(scene.short)), HubOver(fleet.client(scene.room))
 
     async def two(workvms: WorkVms) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -177,9 +173,7 @@ def test_the_same_check_on_one_device_and_on_two_gives_the_same_result(  # noqa:
             env=SimpleNamespace(desired={"ci_placements": []}),
             placer=placed.Placer(source_hub, _keys, both.logs.append),
         )
-        kept = placed.TargetState(fetch=_fetch, area=Area(workvms, _no_audit, both.logs.append, poll_s=0.0), keys=_keys)
-        spool_r = tmp_path / "two" / "placed"
-        spool_r.mkdir()
+        kept = placed.TargetState(area=Area(workvms, _no_audit, both.logs.append, poll_s=0.0), keys=_keys)
         try:
             room = await source.handle("capacity", {"cpus": 2, "owner": dict(owner)})
             assert room == {"fits": True, "reason": None, "elsewhere": True}
@@ -189,7 +183,7 @@ def test_the_same_check_on_one_device_and_on_two_gives_the_same_result(  # noqa:
                 state = await asyncio.to_thread(scene.state, scene.room)
                 orders = list(state.get("ci_placements") or [])
                 seen.extend(orders)
-                await placed.step(target_hub, _keys, orders, spool_r, kept)
+                await placed.step(target_hub, _keys, orders, kept)
                 answer = dict(await source.handle("result", {"check_id": check_id}))
                 if answer["state"] in {"passed", "failed", "timed_out", "cancelled", "error"}:
                     await asyncio.gather(*kept.tasks.values(), return_exceptions=True)
@@ -210,6 +204,11 @@ def test_the_same_check_on_one_device_and_on_two_gives_the_same_result(  # noqa:
     assert [_ran(item) for item in both.started] == ran_alone
     assert len(both.started) == 1
     assert list(both.browser.uploads) == unpacked_alone
+    # the target's CI VM downloaded the head itself, once, the link on stdin; no file of it on the target's host
+    assert [(url, args[1:]) for _vm, url, args in both.browser.fetched] == [
+        (URL, [WORKSPACE, str(ARCHIVE_MAX), str(FETCH_SECONDS)])
+    ]
+    assert all(path.parent == spool_s for path in (tmp_path / "two").rglob("*.tar.gz*"))
     # the hub ended the placement with the sealed result, and no copy of code or link stayed in its row
     [(state, sealed)] = scene.desk.rows("SELECT state, result_sealed FROM hub.ci_placement")
     assert state == "ended"
