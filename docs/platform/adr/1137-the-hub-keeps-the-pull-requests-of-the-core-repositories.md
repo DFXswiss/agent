@@ -261,6 +261,7 @@ Privacy effect: for the core repositories only, the hub sees which task worked o
 - The links are append-only, and the hub deletes no task and moves none to another organization, so nothing else changes the inputs.
 - The writes keep the lock order of `20261214231556_core_pull_claimed`, with a link of role `created` now taking its task's lock shared, as a working link does.
 - The column is derived, so a change of it alone keeps no version (a bump column of `hub.keep_row()`, E-66); the migration fills it for every existing pull request.
+- For the same reason a change of it alone moves no `changed_at` (ADR-1316 P5, `hub.core_pull_changed()`), the back-fill included; a changed title still does.
 - `agent_hub.pulls.tasks.responsible` and the read routes of section 7 still apply the rule itself: they also answer how the task was found (`via`, `role`, `at`), and `test_pull_overview.py` compares the stored task with that answer after every kind of change.
 
 ### 7. The read: one indexed query, below 100 ms

@@ -2,6 +2,7 @@
 -- requires: 20261219004512_task_close_triggers
 -- requires: 20261215213012_core_pull_facts
 -- requires: 20261214173809_core_pull_stages
+-- requires: 20261218204032_core_pull_changed_ci
 --
 -- `core_pull.responsible_task` is the responsible task of ADR-1137 section 6 (`agent_hub.pulls.tasks.responsible`) of the
 -- pull request: the task the rule takes from its rows of `hub.core_pull_task` (`created` while open, `working`,
@@ -11,7 +12,11 @@
 -- index `core_pull_open_responsible` for the person's tasks, instead of running the rule over the person's or every open
 -- pull request at each request (ADR-1191 V47: up to 154 ms on a work VM of 1 core). The column is derived like
 -- `claimed` (migration `20261214231556_core_pull_claimed`), so a change of it alone keeps no version (a bump column of
--- `hub.keep_row()`, `agent_hub.storage.history`); every existing pull request gets its value here.
+-- `hub.keep_row()`, `agent_hub.storage.history`); every existing pull request gets its value here. For the same reason
+-- a change of it alone moves no `changed_at` (ADR-1316 P5): `hub.core_pull_changed()` is replaced with the function of
+-- `20261218204032_core_pull_changed_ci`, unchanged except that `responsible_task` joins the columns whose change alone
+-- moves nothing, before the back-fill, so neither the back-fill nor a link, a task closed, opened again or created or
+-- a change of `coordinated` moves it; a changed title still does.
 --
 -- The database keeps it in the transaction of every write of its inputs, so a read never sees a value older than the rows
 -- it reads and needs no fallback to the rule:
@@ -190,6 +195,25 @@ DROP TRIGGER core_pull_history ON hub.core_pull;
 CREATE TRIGGER core_pull_history AFTER UPDATE OR DELETE ON hub.core_pull
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', '', '',
     'read_at,written_by,delivery_seq,claimed,changed_at,responsible_task');
+
+-- the function of `20261218204032_core_pull_changed_ci` with `responsible_task` among the columns whose change alone
+-- moves no `changed_at` (the header); the trigger and the function's rights stay as they are (`CREATE OR REPLACE`)
+CREATE OR REPLACE FUNCTION hub.core_pull_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    NEW.changed_at := COALESCE(NEW.changed_at, NEW.read_at);
+  ELSIF (to_jsonb(NEW) - ARRAY['read_at', 'written_by', 'delivery_seq', 'claimed', 'changed_at', 'ci', 'ci_counts',
+        'class', 'merge_ready', 'responsible_task'])
+      IS DISTINCT FROM
+      (to_jsonb(OLD) - ARRAY['read_at', 'written_by', 'delivery_seq', 'claimed', 'changed_at', 'ci', 'ci_counts',
+        'class', 'merge_ready', 'responsible_task']) THEN
+    NEW.changed_at := GREATEST(OLD.changed_at, NEW.read_at);
+  ELSE
+    NEW.changed_at := GREATEST(OLD.changed_at, NEW.changed_at);  -- a check or review comment set it, never back
+  END IF;
+  RETURN NEW;
+END
+$$;
 
 -- the back-fill: every pull request's task in one grouped pass over the rows, the title match for the others
 UPDATE hub.core_pull p SET responsible_task = COALESCE(r.task, hub.core_pull_title_task(p.repo_id, p.org_id, p.title))

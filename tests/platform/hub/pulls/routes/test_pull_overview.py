@@ -8,13 +8,15 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+import agent_hub
 from agent_hub import github_access
 from agent_hub.glance import read as glance_read
 from agent_hub.pulls import overview, sync, tasks
@@ -739,6 +741,103 @@ def test_the_stored_responsible_task_is_the_rule_after_every_kind_of_change(desk
     assert stored_is_the_rule(desk, seed)[(app, 5)] == w["titled"]
     assert by_person(writer) == {"example-org/app": 2, "example-org/lib": 2}
     assert lib  # every pull request of both repositories was compared above
+
+
+def changed_at(desk: Desk, seed: Seed) -> dict[tuple[str, int], datetime]:
+    """The `changed_at` of every pull request of the organization by `(repo_id, number)`."""
+    with desk.hub.pool.connection() as connection:
+        return {
+            (str(repo), int(number)): at
+            for repo, number, at in connection.execute(
+                "SELECT repo_id, number, changed_at FROM hub.core_pull WHERE org_id = %s", (seed.org,)
+            ).fetchall()
+        }
+
+
+def read_later(seed: Seed) -> None:
+    """Every pull request read an hour later without a change: `read_at` moves and `changed_at` stays (a bump column
+    alone moves nothing), so a write that moved `changed_at` to `read_at` would show."""
+    seed.run("UPDATE hub.core_pull SET read_at = read_at + interval '1 hour' WHERE org_id = %(org)s", {"org": seed.org})
+
+
+def test_a_change_of_only_the_stored_responsible_task_moves_no_change_time(desk: Desk, seed: Seed) -> None:
+    """ADR-1316 P5, migration `20261222190503_core_pull_responsible_task`: `responsible_task` is derived, so a write
+    that changes only it - a link, a task closed, opened again or created, a repository's `coordinated` - leaves
+    `changed_at` as it was (`hub.core_pull_changed()`), while a changed title still moves it to the row's `read_at`."""
+    w = people_world(desk, seed)
+    app = w["app"]
+
+    def link(number: int, role: str) -> None:
+        seed.insert(
+            "core_pull_task",
+            {
+                "id": seed.id(),
+                "org_id": seed.org,
+                "repo_id": app,
+                "number": number,
+                "task_id": w["theirs"],
+                "operation_id": seed.id(),
+                "role": role,
+                "source": "operation",
+                "at": seed.now + timedelta(minutes=5),
+            },
+        )
+
+    read_later(seed)
+    before = changed_at(desk, seed)
+    # a working link of the admin's open task on the writer's app#1 (no change of its task), a `created` link on app#4
+    link(1, "pushed")
+    link(4, "created")
+    assert stored_is_the_rule(desk, seed)[(app, 4)] == w["theirs"]
+    # the writer's creating task closed (app#1 goes to the admin's working task) and opened again (back to the writer)
+    seed.run(
+        "UPDATE hub.task SET state = 'closed', closed_at = %(now)s WHERE id = %(id)s",
+        {"id": w["mine"], "now": seed.now},
+    )
+    assert stored_is_the_rule(desk, seed)[(app, 1)] == w["theirs"]
+    seed.run("UPDATE hub.task SET state = 'working', closed_at = NULL WHERE id = %(id)s", {"id": w["mine"]})
+    assert stored_is_the_rule(desk, seed)[(app, 1)] == w["mine"]
+    # the repository no longer and again coordinated: app#5's title match goes and comes back
+    seed.run("UPDATE hub.core_repo SET coordinated = false WHERE id = %(r)s", {"r": app})
+    assert stored_is_the_rule(desk, seed)[(app, 5)] is None
+    seed.run("UPDATE hub.core_repo SET coordinated = true WHERE id = %(r)s", {"r": app})
+    assert stored_is_the_rule(desk, seed)[(app, 5)] == w["titled"]
+    assert changed_at(desk, seed) == before
+    # a changed title moves its row's change time to its `read_at`; then a task of the new prefix moves nothing
+    seed.run("UPDATE hub.core_pull SET title = 'cafe0002 - later' WHERE repo_id = %(r)s AND number = 5", {"r": app})
+    assert stored_is_the_rule(desk, seed)[(app, 5)] is None
+    with desk.hub.pool.connection() as connection:
+        row = connection.execute(
+            "SELECT read_at FROM hub.core_pull WHERE repo_id = %s AND number = 5", (app,)
+        ).fetchone()
+    assert row is not None
+    titled = changed_at(desk, seed)
+    assert titled == {**before, (app, 5): row[0]} != before
+    seed.run(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES ('cafe0002-0000-7000-8000-000000000001', %(org)s, %(wg)s, %(owner)s, 'working', %(now)s, %(now)s,"
+        " %(now)s)",
+        {"org": seed.org, "wg": desk.scene.wg, "owner": w["writer"], "now": seed.now},
+    )
+    assert stored_is_the_rule(desk, seed)[(app, 5)] == "cafe0002-0000-7000-8000-000000000001"
+    assert changed_at(desk, seed) == titled
+
+
+def test_the_back_fill_of_the_stored_responsible_task_moves_no_change_time(desk: Desk, seed: Seed) -> None:
+    """The migration's back-fill sets every pull request's task without moving its `changed_at` (ADR-1316 P5): the
+    statement of the migration run again on rows without a stored task."""
+    w = people_world(desk, seed)
+    source = (
+        Path(agent_hub.__file__).parent / "db" / "migrations" / "20261222190503_core_pull_responsible_task.sql"
+    ).read_text(encoding="utf-8")
+    back_fill = source.split("-- the back-fill:", 1)[1].split("\n", 1)[1].split(";\n", 1)[0]
+    assert back_fill.startswith("UPDATE hub.core_pull p SET responsible_task")
+    read_later(seed)
+    before = changed_at(desk, seed)
+    seed.run("UPDATE hub.core_pull SET responsible_task = NULL WHERE org_id = %(org)s", {"org": seed.org})
+    seed.run(back_fill, {})
+    assert stored_is_the_rule(desk, seed)[(w["app"], 5)] == w["titled"]
+    assert changed_at(desk, seed) == before
 
 
 def test_the_stored_rule_is_the_rule_of_the_code(desk: Desk) -> None:
