@@ -24,6 +24,7 @@ from agent_runner.ci.build import command as build_command
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
+from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import RUN_LIFETIME
 from agent_runner.workvm import lifetime
 from agent_runner.workvm.jobs import ShellResult
@@ -331,6 +332,44 @@ def test_a_guest_without_the_contract_change_gets_the_result_it_knows(
         assert "lifetime" not in result
     final = [body for _i, kind, body in world.events if kind == "test.run"][-1]
     assert final["reason"] == "lifetime"  # the event of the hub keeps it either way
+
+
+@pytest.mark.parametrize(
+    ("changes", "kept"),
+    [
+        ([], False),  # an older guest reads the stored result of a run a newer guest of its task requested
+        ([RUN_LIFETIME.name], True),
+    ],
+)
+def test_every_reader_of_a_stored_result_gives_an_older_guest_the_form_it_knows(
+    world: World, changes: list[str], kept: bool
+) -> None:
+    """`guest_features.answer_for`, the path of `get_operation` and of a duplicate's answer
+    (`operations.pipeline`): the stored result of a bounded `test.run` reaches a guest before `RUN_LIFETIME` without
+    `lifetime` and with the reason null, a guest with the change unchanged; an answer of another operation, or a run
+    the bound did not end, stays as it is for both."""
+    life = {"limit_seconds": 5400, "deadline_at": "2026-12-22T13:30:00.000Z", "reached": True, "cleanup": "deleted"}
+    bounded_run = {"run_id": "tr-0123456789ab", "state": "timed_out", "exit_code": None, "reason": "lifetime"}
+    stored = {"operation_id": OP, "status": "succeeded", "result": {**bounded_run, "lifetime": life}}
+    plain = {"operation_id": OP, "status": "succeeded", "result": {**bounded_run, "reason": None}}
+    other = {"operation_id": OP, "status": "succeeded", "result": {"reason": "lifetime", "lifetime": life}}
+    assert guest_features.LIFETIME_REASON == lifetime.REASON
+    assert (RUN_LIFETIME, guest_features.without_lifetime) in guest_features.older_forms("test.run")
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        await guest(vms, changes)
+        return [
+            await guest_features.answer_for(vms.deps.db, VM_ID, answer, op_type)
+            for answer, op_type in ((stored, "test.run"), (plain, "test.run"), (other, "github.comment"))
+        ]
+
+    seen, unbounded, unrelated = world.run(body)
+    if kept:
+        assert seen == stored
+    else:
+        assert seen == {**stored, "result": {**bounded_run, "reason": None}}
+    assert unbounded == plain
+    assert unrelated == other
 
 
 async def quick(_seconds: float) -> None:

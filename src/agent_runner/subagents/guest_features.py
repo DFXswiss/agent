@@ -69,8 +69,11 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   `waiting` in a `pending` operation answer (HOT-52): `without_waiting(answer)` leaves it out, and the pipeline never
   answers such a guest's call early with it. A guest before `RELEASE_IN_USE` knows no `in_use` in the result of
   `workvm.release` (a task VM another session holds stays): `without_in_use(answer)` leaves it out (the answer stays
-  `released: false`). A guest before `APP_LOGINS` refuses the bot login `<slug>[bot]` of a company account's GitHub
-  App in `github.list_identities` (ADR-681): `without_app_logins(answer)` leaves such an identity out of the list.
+  `released: false`). A guest before `RUN_LIFETIME` knows neither `lifetime` in the result of `test.run` nor its
+  reason `lifetime` (ADR-1849): `without_lifetime(answer)` leaves the field out and names the reason null, for the
+  executor's answer, a stored result read with `get_operation` and a duplicate's answer alike.
+  A guest before `APP_LOGINS` refuses the bot login `<slug>[bot]` of a company account's GitHub App in
+  `github.list_identities` (ADR-681): `without_app_logins(answer)` leaves such an identity out of the list.
   A guest before `MAC_BOOKING` knows no scope `workgroup` of a dedicated Mac (ADR-1106): `task_scope(answer)` names
   the scope `task` in the result of `mac.request`.
   A guest before `READABLE` knows neither `body_offset` nor `body_next_offset` in the full results of `github.get_issue`
@@ -163,6 +166,28 @@ def without_in_use(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+LIFETIME_REASON = "lifetime"
+"""The reason of a `test.run` its VM's lifetime ended (`workvm.lifetime.REASON`, ADR-1849)."""
+
+
+def without_lifetime(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `RUN_LIFETIME` accepts: a `test.run` result (its `run_id` names a
+    run, `tr-...`) without `lifetime` and with the reason null for `lifetime` (ADR-1849); every other answer stays as it
+    is. The executor's own answer, the stored result a later `get_operation` reads and a duplicate's answer all take it
+    (`answer_for`)."""
+    out = dict(answer)
+    result = out.get("result")
+    if not isinstance(result, dict) or not str(result.get("run_id", "")).startswith("tr-"):
+        return out
+    if "lifetime" not in result and result.get("reason") != LIFETIME_REASON:
+        return out
+    older = {key: value for key, value in result.items() if key != "lifetime"}
+    if older.get("reason") == LIFETIME_REASON:
+        older["reason"] = None
+    out["result"] = older
+    return out
+
+
 def task_scope(answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form a guest before `MAC_BOOKING` accepts: a `mac.request` result of a Mac of the
     workgroup's booking (scope `workgroup`, ADR-1106) names scope `task`, the scope such a guest knows; the Mac is the
@@ -194,7 +219,8 @@ async def answer_for(
     """An operation answer of an operation of `op_type` in the form the guest of `vm_id` accepts (`older_answer` before
     `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
-    `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_move_codes` without
+    `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_lifetime` before
+    `RUN_LIFETIME`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
     without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_release_codes` without `RELEASES`,
     `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_app_logins` before
@@ -230,6 +256,7 @@ def older_forms(
         (LOST, without_lost_codes),
         (RESOURCES, without_resources),
         (RELEASE_IN_USE, without_in_use),
+        (RUN_LIFETIME, without_lifetime),
         (WAITING, without_waiting),
         (VERIFICATION, without_verification),
         (SHA256, without_sha256),
