@@ -14,6 +14,7 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -88,26 +89,41 @@ class Repo:
         return [answer for answer in self.sent[start:] if answer[1] != 304]
 
 
+PASS_AT = datetime(2027, 1, 15, 8, 0, tzinfo=UTC)
+"""The reader's clock of a pass (`hubfacts.AppRead` keeps an answer for `MEMO_S` of it)."""
+
+
 class Reader:
-    """The hub's App client over `repo`, reading the rule as now or as before (every path probed)."""
+    """The hub's App client over `repo`, reading the rule as now or as before (every path probed). Each `rule` is the
+    build of a pass of its own, so it reads through a new `hubfacts.AppRead`, as `build_due` makes one per pass;
+    `builds` reads several builds of one pass through one `AppRead`."""
 
     def __init__(self, key: rsa.RSAPrivateKey, repo: Repo, *, before: bool, monkeypatch: pytest.MonkeyPatch) -> None:
         credentials = AppCredentials(app_id=42, installation_id=77, key=key)
-        app = GitHubApp(
+        self.app = GitHubApp(
             credentials, transport=httpx.MockTransport(repo.handle), clock=Clock(), api_url="https://api.github.test"
         )
-        self.read = hubfacts.AppRead(app)
         self.repo = repo
         self.before = before
         self.monkeypatch = monkeypatch
 
     def rule(self) -> tuple[tuple[str, str] | None, list[tuple[str, int]]]:
-        """The text and path found, and the answers this read got."""
+        """The text and path found by the build of a new pass, and the answers this read got."""
+        found, sent = self.builds(1)
+        return found[0], sent
+
+    def builds(self, count: int) -> tuple[list[tuple[str, str] | None], list[tuple[str, int]]]:
+        """The text and path found by `count` builds of one pass, and the answers they got together."""
         start = len(self.repo.sent)
+        read = hubfacts.AppRead(self.app, lambda: PASS_AT)
+
+        async def run() -> list[tuple[str, str] | None]:
+            return [await text_read.contributing(read, "o/r", "develop") for _ in range(count)]
+
         with self.monkeypatch.context() as patch:
             if self.before:
                 patch.setattr(text_read, "_named", always)
-            found = asyncio.run(text_read.contributing(self.read, "o/r", "develop"))
+            found = asyncio.run(run())
         return found, self.repo.sent[start:]
 
 
@@ -196,3 +212,20 @@ def test_a_repository_without_github_keeps_its_one_404(key: rsa.RSAPrivateKey, m
     now, before = pair(key, {"src/app.py": "x = 1"}, monkeypatch)
     assert now.rule() == (None, [(".github", 404), (ROOT, 404), ("docs/CONTRIBUTING.md", 404)])
     assert before.rule() == (None, [(HIDDEN, 404), (ROOT, 404), ("docs/CONTRIBUTING.md", 404)])
+
+
+def test_the_builds_of_one_pass_ask_once_before_and_now(
+    key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`hubfacts.AppRead` keeps every answer of a pass for `MEMO_S`, a `404` too (#2076): the five builds of one pass
+    cost the counted `404` of `.github/CONTRIBUTING.md` once before, and now the listing once instead. So the saving is
+    one counted `404` per pass with a build of the base, not per build."""
+    now, before = pair(key, {ROOT: "Rule one.", WORKFLOW: "on: push"}, monkeypatch)
+    now.rule()
+    before.rule()
+    found, sent = now.builds(5)
+    assert found == [("Rule one.", ROOT)] * 5
+    assert sent == [(".github", 304), (ROOT, 304)]
+    old, old_sent = before.builds(5)
+    assert old == found
+    assert old_sent == [(HIDDEN, 404), (ROOT, 304)]
