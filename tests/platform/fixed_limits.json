@@ -50,6 +50,9 @@
   "src/agent_hub/github_access.py": {
    "MAX_INSTALLED": "page"
   },
+  "src/agent_hub/github_calls.py": {
+   "MAX_KEYS": "answer"
+  },
   "src/agent_hub/openpulls/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -1959,6 +1962,9 @@
   "src/agent_hub/webhooks/routes.py": {
    "MAX_BODY": "size"
   },
+  "src/agent_hub/webhooks/sizes.py": {
+   "MAX_EVENTS": "answer"
+  },
   "src/agent_hub/webhooks/store.py": {
    "FEED_LIMIT": "page",
    "MAX_ACTIVE": "rate",
@@ -2415,6 +2421,9 @@
    "LABEL_LIMIT": "size",
    "MESSAGE_LIMIT": "size",
    "SECTION_LIMIT": "size"
+  },
+  "src/agent_hub/automerge/rules/text_read.py": {
+   "LISTING_MAX": "external"
   },
   "src/agent_hub/notices/routes.py": {
    "CODE_MAX": "size"

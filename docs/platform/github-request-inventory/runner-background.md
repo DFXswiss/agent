@@ -425,6 +425,9 @@ T is 30 at `TICK_S` alone and at most 240 with events.
 - The hub's `hub.github_budget_window` holds the sessions per window.
 - The CI controller exports only `agent_ci_github_errors_total{call}`.
   Its requests are not in `agent_runner_github_requests_total`, because its client is built without the daemon's meter.
+  Amended on 2026-12-22: S0 (#2065) gives all the controller's clients its one meter (`ci.github.AppGitHub.meter`, beside its one response cache `AppGitHub.cache`), which lasts as long as the controller, and its textfile writes `agent_ci_github_requests_total{type,endpoint,outcome}` with the runner's outcomes (`counted`, `not_modified`, `cached`, `fresh`, ...).
+  The central builds count into the daemon's meter as `type="central_build"`, and every request of a `GitHubClient` GitHub answers but a `304` - tarball downloads and Git fetches included - also counts by whether its owner's webhooks are live (`agent_runner_github_owner_requests_total{type,hooked}`); the anonymous Git fetch of an external build rule, the installer and `web.request` stay outside.
+  That split by the owner's hook is not F11, which counts by the anchor's scope (below): `hooked="yes"` also holds reads for repositories of hooked owners outside the scope, and `hooked="no"` also holds reads for listed repositories whose owner has no live hook; the split by the scope is measured on the hub with S11.
 
 The hub's counts per lane, resource and identity for one hour:
 
@@ -443,6 +446,7 @@ Needs a production figure:
 - The same query for `type="outcomes"`, `type="auto_merge"` and `type="other"`.
 - The CI controller's requests: the SQL above for `identity = 'installation:<id>'`, minus the daemons' share from the metric; there is no counter per call.
 - The central builds have no counter at all: own client, no meter, and no budget report was found.
+  Amended on 2026-12-22: after S0 both are queries of section 11 of the plan (F2 and the central builds).
 - P, R, K, M and the number of ticks per hour cannot be derived from the code.
 
 ## 6. Packages of runner-coordination-inventory.md
