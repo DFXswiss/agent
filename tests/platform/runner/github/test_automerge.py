@@ -1,9 +1,8 @@
-"""ADR-695 section 10 points 3 and 5: the watching device measures the facts of an auto-merge candidate and carries out
-the merge the hub ordered (`agent_runner.github.automerge`). GitHub is a recorded fake client (`FakeClient`): every
-answer form the reader takes is simulated and every request it sends is asserted; the attempts are kept in the real
-store (PostgreSQL). Each fact is read fail closed: a fact that cannot be read is its failing value, never a pass.
-
-Red on the old state: the device read no facts, carried out no merge and the module did not exist."""
+"""ADR-695 section 10: what is left of auto-merge on the watching device (`agent_runner.github.automerge`) - it reads
+the hub's order, reports and settles the outcome of an attempt a hub before WP-29a ordered, and carries out the hub's
+`dispatch` and `ready` orders; it merges nothing since WP-29a (RG-04), the hub's merge executor merges. GitHub is a
+recorded fake client (`FakeClient`): every answer form is simulated and every request sent is asserted; the attempts
+are kept in the real store (PostgreSQL)."""
 
 from __future__ import annotations
 
@@ -14,7 +13,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
@@ -28,9 +27,6 @@ from agent_runner.github import (
     app,
     approval_policy,
     automerge,
-    checks_rule,
-    merge,
-    migration_numbers,
     ops,
     pull_update,
     ready_rule,
@@ -65,9 +61,7 @@ ANSWERS = object()
 """`[ANSWERS, [a, b, ...]]` as a route: GitHub answers a, then b, ...; the last answer stays."""
 SENTINEL: Any = object()
 GUARD_SYNC = original.guard_sync
-"""The guard's readers themselves (the facts' tests replace them, `_guard_read`)."""
-REAL_LIGHT = checks_rule.refusal
-"""The light-check rule of every merge itself (`_guard_read` replaces it; its tests put it back)."""
+"""The guard's readers themselves (`guard_world` replaces what they read)."""
 
 
 def key_of(byte: int) -> str:
@@ -162,133 +156,12 @@ CONFIG: dict[str, Any] = {
 }
 
 
-def run(name: str, conclusion: str | None = "success", status: str = "completed") -> dict[str, Any]:
-    return {"name": name, "status": status, "conclusion": conclusion}
-
-
-def status(context: str, state: str = "success", creator: str = GUARD) -> dict[str, Any]:
-    return {"context": context, "state": state, "creator": {"login": creator}}
-
-
-def commit_routes(
-    sha: str, runs: list[dict[str, Any]], statuses: list[dict[str, Any]], *, total: int | None = None
-) -> dict[tuple[str, str], Any]:
-    return {
-        ("ITEMS", f"/repos/{REPO}/commits/{sha}/check-runs"): runs,
-        ("GET", f"/repos/{REPO}/commits/{sha}/status"): {
-            "sha": sha,
-            "statuses": [{"context": s["context"], "state": s["state"]} for s in statuses],
-            "total_count": len(statuses) if total is None else total,
-        },
-        ("ITEMS", f"/repos/{REPO}/commits/{sha}/statuses"): statuses,
-    }
-
-
-def review(user: str | None, state: str, commit: str = HEAD, ident: int = 1) -> dict[str, Any]:
-    return {"id": ident, "user": None if user is None else {"login": user}, "state": state, "commit_id": commit}
-
-
-MERGER_ID = 900
-"""The merge account's own GitHub user (`FactsApi.resolve_own_user`)."""
 AUTHOR_ID = 3
-"""The pull request's author, who also posted the counted review comments."""
-MERGER_LOGIN = "Merge-Bot"
-
-
-def permission(login: str, level: str = "write", role: str | None = "write") -> dict[tuple[str, str], Any]:
-    """GitHub's answer of `GET /repos/{r}/collaborators/{login}/permission`."""
-    answer: dict[str, Any] = {"permission": level}
-    if role is not None:
-        answer["role_name"] = role
-    return {("GET", f"/repos/{REPO}/collaborators/{login}/permission"): answer}
-
-
-def commit(author: int | None, committer: int | None = None, sha: str = HEAD) -> dict[str, Any]:
-    """A commit of the pull request's list with GitHub's `author` and `committer` users (None: no user)."""
-    return {
-        "sha": sha,
-        "author": None if author is None else {"id": author},
-        "committer": None if committer is None else {"id": committer},
-    }
-
-
-def routes(
-    *,
-    pull: dict[str, Any] | None = None,
-    config: Any = CONFIG,
-    runs: list[dict[str, Any]] | None = None,
-    statuses: list[dict[str, Any]] | None = None,
-    merge_runs: list[dict[str, Any]] | None = None,
-    reviews: list[dict[str, Any]] | None = None,
-    files: list[dict[str, Any]] | None = None,
-) -> dict[tuple[str, str], Any]:
-    """Every answer of one read of the facts of a pull request whose every condition holds."""
-    found: dict[tuple[str, str], Any] = {
-        ("GET", f"/repos/{REPO}/pulls/5"): pull or pull_data(),
-        ("GET", f"/repos/{REPO}/contents/.github/pr-guard.json"): contents(config),
-        ("ITEMS", f"/repos/{REPO}/pulls/5/reviews"): reviews if reviews is not None else [review("person", "APPROVED")],
-        ("ITEMS", f"/repos/{REPO}/pulls/5/files"): files if files is not None else [{"filename": "src/app.py"}],
-        ("GET", f"/repos/{REPO}/commits/{HEAD}"): {"commit": {"committer": {"date": "2026-12-11T10:00:00Z"}}},
-        ("GET", f"/repos/{REPO}/activity"): [{"after": HEAD, "timestamp": "2026-12-11T10:00:00Z"}],
-        ("ITEMS", f"/repos/{REPO}/pulls/5/commits"): [commit(AUTHOR_ID)],
-        **permission("person"),
-    }
-    found.update(
-        commit_routes(
-            HEAD,
-            runs if runs is not None else [run("lint")],
-            statuses if statuses is not None else [status(A38), status("agent/migrations")],
-        )
-    )
-    found.update(commit_routes(MERGE, merge_runs if merge_runs is not None else [run("test")], []))
-    return found
+"""The pull request's author (`AUTHORED`)."""
 
 
 TARGET = automerge.Target(WG, 1, TAG, TASK, SESSION, REPO, 5, KEYS)
 ORDER = automerge.Order(IDENTITY, (".github/workflows/**",), frozenset({"main", "staging"}), (), None)
-
-
-@pytest.fixture(autouse=True)
-def _guard_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The base declares migration series. The review rule of every merge
-    (`review_rule.refusal`) is proved in `test_review_rule.py` and `test_merge_reviews.py`; here it lets the head
-    merge, and `test_the_review_rule_refuses_the_attempt_before_the_merge_call` puts it back."""
-
-    async def reviewed(*args: Any, **kwargs: Any) -> None:
-        return None
-
-    monkeypatch.setattr(review_rule, "refusal", reviewed)
-    monkeypatch.setattr(checks_rule, "refusal", reviewed)  # proved below (`REAL_LIGHT`) and in `test_checks_rule.py`
-
-    async def declared(client: Any, repo: str, ref: str) -> tuple[Any, ...]:
-        return ("runner",)
-
-    monkeypatch.setattr(migration_numbers, "read_series", declared)
-
-
-NAMES = (frozenset({"staging", "main"}), frozenset({"develop", "staging", "main"}))
-"""The release branches the hub sends (`limits.release_bases`, `limits.release_heads`)."""
-
-
-def facts_read(
-    client: Any,
-    order: automerge.Order = ORDER,
-    settings: WorkgroupSettings = SETTINGS,
-    gate: Any = None,
-    names: Any = NAMES,
-) -> Any:
-    async def body() -> original.Read:
-        return await original.read_facts(
-            client,
-            pool=None,
-            settings=settings,
-            target=cast(Any, TARGET),
-            order=cast(Any, order),
-            gate=gate,
-            names=names,
-        )
-
-    return asyncio.run(body())
 
 
 PASSING = {
@@ -489,19 +362,7 @@ def test_without_the_exclusion_the_head_time_would_change_the_facts_key(monkeypa
 # --- the facts ------------------------------------------------------------------------------------------------------
 
 
-def base(ref: str, default: str = "main") -> dict[str, Any]:
-    return {"ref": ref, "repo": {"full_name": REPO, "default_branch": default}}
-
-
 APPROVAL_APP = 6080269
-
-
-@pytest.fixture
-def guard_removed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The shipped policy with the guard of `REPO` removed (ADR-871 section 7 phase 3)."""
-    shipped = approval_policy.load()
-    removed = replace(shipped, a38_inline=(REPO,), a38_guard_removed=(REPO,))
-    monkeypatch.setattr(approval_policy, "load", lambda: removed)
 
 
 def test_the_shipped_policy_reads_the_verdict_for_this_repository_only() -> None:
@@ -578,28 +439,6 @@ def test_the_branches_and_labels_of_a_pull_request() -> None:
     asyncio.run(body())
     assert automerge._labels(pull_data(labels=[{"name": "ci"}, {"name": 5}])) == frozenset({"ci"})
     assert automerge._labels(pull_data(labels=None)) == frozenset()
-
-
-def wf(
-    path: str = CI,
-    conclusion: str | None = "success",
-    status_word: str = "completed",
-    *,
-    at: str | None = "2026-12-11T10:00:00Z",
-    ident: Any = 1,
-    links: Any = None,
-) -> dict[str, Any]:
-    """A workflow run of `GET /actions/runs`."""
-    found: dict[str, Any] = {
-        "id": ident,
-        "path": path,
-        "status": status_word,
-        "conclusion": conclusion,
-        "created_at": at,
-    }
-    if links is not None:
-        found["pull_requests"] = links
-    return found
 
 
 @pytest.mark.parametrize(
@@ -794,7 +633,7 @@ def test_a_transient_failure_of_the_guards_readers_is_raised(monkeypatch: pytest
         GUARD_SYNC(api, REPO, 5, HEAD, CONFIG)
 
 
-# --- the device's records and the merge -----------------------------------------------------------------------------
+# --- the device's records of attempts before WP-29a -----------------------------------------------------------------
 
 
 class Env:
@@ -865,17 +704,14 @@ READING = (ops.READ_CONTENTS, automerge.READS)
 
 
 class Merger:
-    """The merge account's client (`merger_client`) as a recorded fake: every client it opens and every call; the
-    migration check of `github.merge` answers `migration` (it is proved in `merge`'s own tests)."""
+    """The merge account's client (`merger_client`) as a recorded fake: every client it opens and every call. GitHub
+    would accept a merge (`PUT .../merge`), so `puts` shows that the device sends none (WP-29a)."""
 
     def __init__(self, answer: Any = None, settings: WorkgroupSettings = SETTINGS) -> None:
         self.client = FakeClient(
             {
                 ("PUT", f"/repos/{REPO}/pulls/5/merge"): answer or {"merged": True, "sha": MERGE},
                 ("GET", f"/repos/{REPO}/pulls/5"): read_as(),
-                ("GET", "/user"): {"id": MERGER_ID, "login": MERGER_LOGIN},
-                ("ITEMS", f"/repos/{REPO}/pulls/5/reviews"): [],
-                ("ITEMS", f"/repos/{REPO}/pulls/5/commits"): [commit(AUTHOR_ID)],
             }
         )
         self.settings = settings
@@ -885,8 +721,6 @@ class Merger:
         self.reviewed: list[tuple[str, int, str, Any]] = []
         self.opened: list[tuple[str, tuple[str, ...]]] = []
         self.scopes: list[frozenset[str]] = []  # the reading scope (`app.READING`) each client is opened in
-        self.migration: str | None = None
-        self.migrations: list[tuple[str, frozenset[str]]] = []
         self.leaving: BaseException | None = None
         self.checked: list[tuple[str, int, str]] = []  # the Ready rule's calls of `ready` (`readier`, ADR-1298)
 
@@ -902,12 +736,6 @@ class Merger:
             if self.leaving is not None and op_type == ops.READ_CONTENTS:
                 raise self.leaving
 
-        async def migration_refusal(github: Any, *, repo: str, number: int, base_ref: str) -> str | None:
-            assert (github, repo, number) == (self.client, REPO, 5)
-            # the scope the facts' client reads in: the pull request's files of the migration check among them
-            self.migrations.append((base_ref, app.READING.get()))
-            return self.migration
-
         async def facts(github: Any, repo: str, number: int, head: str, need: Any) -> review_rule.Reviews:
             assert github is self.client
             self.reviewed.append((repo, number, head, need))
@@ -916,7 +744,6 @@ class Merger:
             return self.reviews
 
         monkeypatch.setattr(automerge, "merger_client", merger_client)
-        monkeypatch.setattr(merge, "migration_refusal", migration_refusal)
         monkeypatch.setattr(review_rule, "facts", facts)
 
     def puts(self) -> list[Any]:
@@ -1325,9 +1152,6 @@ def test_the_merge_accounts_client_is_scoped_to_the_repository(monkeypatch: pyte
     asyncio.run(body())
 
 
-# --- the pull request text (owner decision of 2026-12-14, ADR-702 amendment) ----------------------------------------
-
-
 # --- the classes (ADR-695, addendum of 2026-12-14) -----------------------------------------------------------------
 
 BY_CLASS = replace(ORDER, by_class=True)
@@ -1350,10 +1174,6 @@ def test_a_hubs_read_errors_asks_this_device_for_nothing_and_only_true_is_its_fo
 # --- the owner's rule of 2026-12-14: the facts of a finished pull request, the method, the start and the notice -------
 
 FINISHED = replace(ORDER, finished=True)
-RULES_ROUTE = ("GET", f"/repos/{REPO}/rules/branches/develop")
-REPO_ROUTE = ("GET", f"/repos/{REPO}")
-EVERY_SETTING = {"allow_merge_commit": True, "allow_squash_merge": True, "allow_rebase_merge": True}
-HUB_SERIES = (migration_numbers.Series("hub", "src/agent_hub/db/migrations", True),)
 
 
 def test_an_order_of_the_owners_rule_is_read_and_only_true_is_its_form() -> None:

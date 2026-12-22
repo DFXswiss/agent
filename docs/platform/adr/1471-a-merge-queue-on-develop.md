@@ -33,6 +33,7 @@ His words: "macht das alles sinn? falls ja dann go".
   GitHub sends `merge_group` only where a ruleset of the base requires a merge queue.
 - Today the hub decides auto-merge and the watching device carries out its merge call with the merge account (`PUT /repos/{r}/pulls/{n}/merge`, ADR-695 §10).
   The hub carries out merges itself only once it holds a write credential (work package P6 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md); the owner decided D-1 for it on 2026-12-18, and [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4 enqueues).
+  Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device carries out a merge call any more; the hub's merge executor merges every auto-merge.
 
 ## Decision
 

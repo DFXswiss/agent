@@ -40,7 +40,8 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
     of the head merges it. Since the owner's decision of 2026-12-19 on one App (ADR-1660 section 7) the hub merges as
     the same App of DFX Agent that also authors and pushes the agents' commits, and the hub keeps no record of who made
     or pushed the commits of a head, so it cannot show the rule holds and never counts it as met: such a workgroup's
-    merges stay with its devices (the owner's decision, ADR-1660 amendment of 2026-12-19);
+    finished links wait `constraints_unjudged` and a person merges them (the owner's decision, ADR-1660 amendment of
+    2026-12-19; no device merges since WP-29a);
   - `facts_unread`: checks or approvals are asked for and the hub's kept facts of the pull request
     (`hub.core_pull_facts`) are not fresh for exactly the pinned head (`agent_hub.automerge.hubfacts.fresh`), or its
     checks did not read in the build;

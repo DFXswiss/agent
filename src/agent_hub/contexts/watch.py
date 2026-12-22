@@ -445,7 +445,7 @@ def assigned(
 def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime) -> str | None:
     """Store the state of the item; the conflict key a session of the watching task `task_id` was told of (None: none,
     also a key a session of another task took, `_TOLD`). `checking` is pending data (GitHub has not computed the
-    state, the device's merge has not confirmed it, or the device could not read the link this round): it only renews
+    state, a merge has not been confirmed yet, or the device could not read the link this round): it only renews
     `polled_at` (the assignment order) and the device's `reason` of a stored state and changes nothing else - a kept
     conflict, its start, its notice and the time it was read (`checked_at`) stay. A first report of a link creates its
     row, also a `checking` one (state `checking`, both times that report's: the link enters the assignment order; `pr
