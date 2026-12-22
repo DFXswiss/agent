@@ -363,7 +363,6 @@ def test_every_write_request_of_the_runner_is_judged_or_carries_no_text() -> Non
 _NAMED_WRITE = re.compile(r"""request\(\s*"(POST|PATCH|PUT|DELETE)",\s*([A-Za-z_][\w.]*)\s*,""")
 VARIABLE_WRITES: dict[tuple[str, str], tuple[str, str] | None] = {
     ("pull_update.py", "path"): ("PATCH", "/repos/o/r/pulls/1"),  # title and text of a pull request
-    ("merge.py", "path"): ("PUT", "/repos/o/r/pulls/1/merge"),  # the merge, with its commit title and message
     ("rebase.py", "path"): None,  # the ref of the rebased branch
     ("keeper.py", "ref"): None,  # the ref of the kept branch
     ("device_flow.py", "SIGNING_PATH"): None,  # the account's signing key, titled by the platform
