@@ -54,6 +54,9 @@
 # run's name names the pull request and the comment (`gate pr <n> comment <id>`; a dispatch: `gate pr <n> dispatch`),
 # so the platform's CI controller tells the run of one Review 1 comment from the runs of every other comment of the
 # repository before it starts this gate itself (ADR-1145); the name is an expression of event facts only, no code.
+# Right before each dispatch it posts the commit status `<workflow> / <job> (workflow_dispatch)` `pending` on the head,
+# linking this run, which the dispatched run then sets to its own result (ADR-2111: GitHub lists no check run of a
+# dispatched run in a pull request's checks); a dispatch GitHub refuses sets it to `error`.
 name: ci after review 1
 run-name: >-
   ${{ github.event_name == 'issue_comment'
@@ -75,6 +78,7 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
+  statuses: write
 
 # No concurrency group: a skipped run of an ordinary comment must never replace a waiting gate run, and the platform
 # refuses duplicate Review 1 comments for the same head. Check existing workflow runs before dispatch below.
@@ -100,6 +104,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.issue.number || inputs.pr }}
           COMMENT_ID: ${{ github.event.comment.id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           import json, os, re, subprocess, sys
 
@@ -121,6 +126,12 @@ jobs:
           LIGHT = {
               "platform-pr-check.yml": None,
               "platform-static.yml": None,
+          }
+          # The commit status of each light workflow's dispatch (ADR-2111), the same context its run posts: GitHub lists
+          # no check run of a workflow_dispatch run in a pull request's checks. No context is a check run's name.
+          CONTEXTS = {
+              "platform-pr-check.yml": "platform-pr-check / check (workflow_dispatch)",
+              "platform-static.yml": "platform-static / static (workflow_dispatch)",
           }
 
 
@@ -289,7 +300,22 @@ jobs:
               declares `head`, so its first step checks the head. There is no dispatch without inputs and no second
               try: any error fails the gate (ADR-902)."""
               fields = [f"{name}={value}" for name, value in (("pr", number), ("head", head)) if name in inputs]
-              gh("workflow", "run", workflow, "--repo", repo, "--ref", branch, *[arg for field in fields for arg in ("-f", field)])
+              status(repo, head, workflow, "pending", "dispatched after Review 1; waiting for the run")
+              try:
+                  gh("workflow", "run", workflow, "--repo", repo, "--ref", branch, *[arg for field in fields for arg in ("-f", field)])
+              except subprocess.CalledProcessError:
+                  status(repo, head, workflow, "error", "the gate's dispatch failed")
+                  raise
+
+
+          def status(repo, head, workflow, state, description):
+              """The commit status of a light workflow's dispatch on the head, linking this run (ADR-2111); any error
+              fails the gate."""
+              gh(
+                  "api", "-X", "POST", f"repos/{repo}/statuses/{head}", "-f", f"state={state}",
+                  "-f", f"context={CONTEXTS[workflow]}", "-f", f"description={description}",
+                  "-f", f"target_url={os.environ['RUN_URL']}",
+              )
 
 
           def may_write(repo, comment):
