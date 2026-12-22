@@ -2757,9 +2757,7 @@ class Controller:
         reason = answer.get("reason")
         return WAIT_ROOM, room_text(cpus, reason if isinstance(reason, str) else None)
 
-    async def _start(
-        self, head: Head, run: Run, fits: dict[int, tuple[str, str] | None]
-    ) -> tuple[str, str] | None:
+    async def _start(self, head: Head, run: Run, fits: dict[int, tuple[str, str] | None]) -> tuple[str, str] | None:
         """Start the check when a VM of its cores fits; its wait `(WAITS code, text)` when it waits for room or for the
         runner's answer to `capacity` (`advance` then starts no check of a later head in this tick, and their status
         names it, `_advance_runs`), else None. A check that does not start names why (`_wait`)."""
