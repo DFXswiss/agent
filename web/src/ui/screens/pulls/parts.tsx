@@ -45,14 +45,15 @@ export type ScopeState =
   | { readonly kind: 'not-found' }
   | { readonly kind: 'ready'; readonly scope: PullsScope };
 
-/** The scope of the route (module comment). */
-export function usePullsScope(): ScopeState {
+/** The scope of the route (module comment); `chosen` is the workgroup a page without `:wg` names in its address (the
+ *  one page "Pull Requests", its query `wg`), '' or absent for the default workgroup. */
+export function usePullsScope(chosen = ''): ScopeState {
   const { org, wg: param } = useParams() as { readonly org: string; readonly wg?: string };
   const { t } = useI18n();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
   if (state === null || userId === null) return { kind: 'loading' };
-  const wg = param ?? state.defaultWg;
+  const wg = param ?? (chosen === '' ? state.defaultWg : chosen);
   if (!state.canRead(userId, WG, wg)) return { kind: 'not-found' };
   // every member reads the default workgroup; it comes first, the others by ID
   const others = state
@@ -84,10 +85,16 @@ export function useLocked(org: string, wg: string): boolean {
   return useStore(select, app.store) !== null;
 }
 
-/** The loading and "not found" states, else the page of the scope. */
-export function ScopeGate({ children }: { readonly children: (scope: PullsScope) => ReactNode }) {
+/** The loading and "not found" states, else the page of the scope (`wg` as `chosen` of `usePullsScope`). */
+export function ScopeGate({
+  children,
+  wg = '',
+}: {
+  readonly children: (scope: PullsScope) => ReactNode;
+  readonly wg?: string;
+}) {
   const { t } = useI18n();
-  const found = usePullsScope();
+  const found = usePullsScope(wg);
   if (found.kind === 'loading') {
     return (
       <p className="p-4" data-testid="pulls.screen.loading">
