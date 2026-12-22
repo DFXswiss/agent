@@ -6,7 +6,8 @@ its claim deadline has passed (ADR-067 section 3).
 
 `agents.restore_bound`: a session orchestrator whose claim in its VM stays `missing` longer than
 `orchestrator.RESTORE_BOUND_SECONDS` while its session runs becomes `lost` and is revoked (ADR-320 section 4,
-`orchestrator.expire_restores`; a paused session keeps its agent);
+`orchestrator.expire_restores`; a paused session keeps its agent), and so does a parked orchestrator of the hosted
+orchestrator that no next main session took over within `orchestrator.TAKEOVER_BOUND_SECONDS` (ADR-940 section 7);
 after the commit the streams of its key are closed and its device is hinted, as for a revocation by the user.
 """
 

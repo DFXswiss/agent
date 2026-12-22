@@ -148,7 +148,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "091ba4428050ae3803e7e9c96b0728519438cbeb5e2287b6eedfa5ebfe340a05",
     "platform-release-source.yml": "74571be7e48f62fa1f8be4ac09d4589f4a0a5a28bf8504bc09ce828301b0a193",
-    RELEASE_GATE_FILE: "93e4806f812bd04fc691a3f7a9dd2d57e239bcc3eece1d7c9de9631252744922",
+    RELEASE_GATE_FILE: "1003da452724c1ecc1ae16ae56f30dd9e299d3c76d96e3bdec9bb1e3b9c50266",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -164,11 +164,11 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "c4839067240781c07d888eb762fe943cc17e955d1bd435d417340eb1d204d03a",
+    f"{WF}ci-after-review-1.yml": "f4eb91d6384de5dcc9b6943c49103613387657d7457e4b8b82a9917b7b19720f",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
-    f"{WF}platform-release-source.yml": "ca0719bdb6acfc4c41f0fc83d93e99681956b7961f48d64403d278c0be09e784",
-    f"{WF}{RELEASE_GATE_FILE}": "ae8c02439080b4cd6ed955c239fa2af104550d490fbbc933ec823611867f2883",
+    f"{WF}platform-release-source.yml": "350b660811041598a42e736ae4170cbb49f10a5c61944d7aeade58e232f68672",
+    f"{WF}{RELEASE_GATE_FILE}": "9ad8a52ac4b8b7e77fca630a18b02a48a6b89c46a89226d579ded04468bd3df8",
     f"{WF}{RELEASE_SUITES_FILE}": "c6b88c2c1975de9a22ecc4e2c58060cab4b39c516b73da99d51a8818cc400929",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
@@ -180,7 +180,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "347773f057f09e6c100bb976eecfc52b522c8ad92a6ca089b30dc736fd368fa9"
+GATE_SCRIPT_SHA256 = "d0b9fc3a8e496668b5c5adca442f2161ca41d212ab69c16c6c38da5b03b495ea"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -262,10 +262,17 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
     # on the newest commit (the owner's words of 2026-12-16: "auf dem neusten commit, da verlange ich grüne ci"); its
     # script keeps the order itself and a superseded run ends green
     RELEASE_GATE_FILE: None,
+    # the release source check has no group either: the run of another event of the release pull request for the same
+    # head, or a new attempt of an earlier run of that head (a re-run, or the approval of a run that waited for
+    # approval), cancelled the run in the group, whose cancelled check run turned the release pull request red (run
+    # 51043233105 of #1997, `ready_for_review`, cancelled by the approved attempt 2 of the `opened` run 51037535471);
+    # every run and attempt ends within its minute and reports on its own head
+    "platform-release-source.yml": None,
 }
 """Workflows serialized on purpose and today's group (None: no concurrency at all). A group holds one running and one
 pending run: `cancel-in-progress: false` keeps a release step in progress from being cancelled, while a
-newer run of the group replaces the waiting one and the newest run decides; the deploys and the gate have no group. So
+newer run of the group replaces the waiting one and the newest run decides; the deploys, the gates and the release
+source check have no group. So
 none of them may get `cancel-in-progress: true` or another group."""
 MANUAL = frozenset({"workflow_dispatch", "workflow_call"})
 LIGHT_TRIGGERS = frozenset({"push", "workflow_dispatch"})
@@ -303,9 +310,9 @@ LIGHT_GATE = (
 requests take its result, ADR-957); a dispatch whose head is still the branch's tip; a run of the merge queue of develop
 (ADR-1458), which only the workflows of `QUEUE_FILES` name as an event, so it never fires for another light job.
 `startsWith` compares without case; the first step compares the queue's branch with case."""
-QUEUE_FILES = frozenset({"platform-pr-check.yml"})
-"""The light workflows the merge queue of develop runs (ADR-1458): the required check `check` on the merge result of
-every queued pull request. No other workflow may name the event `merge_group`."""
+QUEUE_FILES = frozenset({"platform-pr-check.yml", "platform-static.yml"})
+"""The light workflows the merge queue of develop runs (ADR-1458, ADR-1921): both required checks, `check` and `static`,
+on the merge result of every queued pull request. No other workflow may name the event `merge_group`."""
 QUEUE_TRIGGER = {"types": ["checks_requested"], "branches": ["develop"]}
 """The exact `merge_group` trigger of a workflow of `QUEUE_FILES`: the queue of develop only."""
 RELEASE_GATE = (
@@ -384,7 +391,11 @@ PR_EVENTS = frozenset(
 """The events of a pull request (a comment, a review, a run of a pull request) on which a run may start."""
 FORBIDDEN_EVENTS = frozenset({"pull_request_target", "pull_request_review", "pull_request_review_comment"})
 GROUP = "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
-"""The exact concurrency group of the release signal and the release refusal (pull request triggers only)."""
+"""The exact concurrency group `_concurrency_breaches` demands of a workflow with a `pull_request` trigger that is
+neither light, heavy nor serialized: today only the release signal of the consumer example
+(`examples/a38-pr-event.yml`). It was also the group of the release refusal (`platform-release-source.yml`, `REFUSAL`),
+which has no group since #2001 (`SERIALIZED_GROUPS`); the mutation cases `K-release-source-gets-a-group...` give it
+this group and expect a breach."""
 REF_GROUP = "${{ github.workflow }}-${{ github.ref }}"
 """The exact concurrency group of every other workflow that is not serialized (a heavy suite: by branch)."""
 DOCKER = re.compile(r"\bdocker(?:-compose|\s+(?:build|compose|buildx|run))\b")
@@ -581,7 +592,7 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     # by hand only (default CI budget, ADR-1065 section 11)
     RELEASE_SUITES_FILE: {"workflow_dispatch": {}},
     "platform-runner.yml": HEAVY_TRIGGER_SET,
-    "platform-static.yml": LIGHT_TRIGGER_SET,
+    "platform-static.yml": LIGHT_TRIGGER_SET | {"merge_group": QUEUE_TRIGGER},
     "platform-web-e2e.yml": HEAVY_TRIGGER_SET,
     "platform-web.yml": HEAVY_TRIGGER_SET,
     "test.yml": HEAVY_TRIGGER_SET,
@@ -785,9 +796,10 @@ def _release_breaches(name: str, jobs: dict[str, Any], filters: Any) -> list[str
     return found
 
 
-RELEASE_NEWER_COMMIT = "a newer commit of a release pull request may start no run and cancel nothing"
-"""A newer commit cancels everything of the older one: on a release pull request only the workflow's own newer run, in
-the same group, does that (no canceller fires for a commit of develop or staging as the head of a pull request)."""
+RELEASE_NEWER_COMMIT = "a newer commit of a release pull request may start no run"
+"""Every newer commit of a release pull request starts a newer run of each release workflow, which judges the new head
+(no canceller fires for a commit of develop or staging as the head of a pull request, and no release workflow has a
+concurrency group, so the older run ends by itself and reports on the older head only)."""
 
 
 def _release_trigger_breaches(name: str, filters: Any) -> list[str]:
@@ -812,30 +824,42 @@ light workflows have none: a release pull request takes the result of its head's
 RELEASE_COMMIT_RULE = (
     "On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no "
     "`paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that "
-    "leaves the pull request without a merge conflict starts a newer run in the same group, which cancels the older "
-    "run at once, also when the newer commit drops every change such a filter would match."
+    "leaves the pull request without a merge conflict starts a newer run, also when the newer commit drops every "
+    "change such a filter would match. Neither `release source branch` nor the release gate has a concurrency group, "
+    "so GitHub cancels none of their runs: a run of an older head ends by itself and reports on that older head only, "
+    "and no cancelled check run of a second run for the same head turns the release pull request red."
 )
 RELEASE_CONFLICT_RULE = (
     "For the same reason a newer commit of `develop` or `staging` that leaves a release pull request with a merge "
-    "conflict starts no `pull_request` run: no newer run joins the groups of `a38 pr event` and `release source "
-    "branch`, the older run goes on to its end, and its check runs stay on the older head. No workflow closes this "
-    "gap: a canceller on the push of `develop` or `staging` would race the new `pull_request` run of a release pull "
-    "request without a conflict and could cancel that newer run instead. The light checks of a release pull request "
+    "conflict starts no `pull_request` run: the run of the older head goes on to its end, and its check runs stay on "
+    "the older head. So the new head has no run of `release source branch`, and where the branch protection requires "
+    "that check, the missing check blocks the merge until the conflict is resolved and a newer commit starts a run; a "
+    "missing required check never passes. The light checks of a release pull request "
     "are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` replaces "
     "the pending run and a push on `staging` cancels the older run."
 )
 """A review of another repository of the rule: GitHub starts no `pull_request` run while a pull request has a merge
 conflict, so a conflicted
-release pull request's older run is not cancelled; a push canceller would race the newer run, so no workflow changes."""
+release pull request starts no newer run and its older head keeps the only run; its new head lacks the required check
+`release source branch`, which blocks the merge (a missing required check never passes) until a newer commit without a
+conflict starts a run, so no workflow changes."""
 RELEASE_WRONG = (
     "each newer commit starts a newer run in the same group",
+    # Review 1 of #2001: not cancelling is the rule for every release pull request, not a gap of the conflicted one
+    "No workflow closes this gap",
+    "a newer commit that leaves a release pull request with a merge conflict, a commit with a skip",
+    "a conflicted release pull request, a skip instruction",
     # the testing spec without the conflict limit (Review 1 at 6d03e219)
     "runs both on every commit, also",
     "runs it on every commit,",
     "runs it on every commit)",
     "every commit of the release PRs into `staging` or `main` (opened",
 )
-"""The unqualified claim (a conflicted release pull request starts no newer run)."""
+"""Wordings no document of the rule may hold: the unqualified claim that every commit of a release pull request starts
+a run (a conflicted release pull request starts no newer run), and the former claims that a newer run of a release
+pull request cancels the older one in a shared group, that a conflicted release pull request leaves a gap no workflow
+closes, and that only a conflicted release pull request is an exception to cancelling (none of its runs is cancelled
+since #2001)."""
 
 
 def test_exactly_these_workflows_run_on_a_release_pull_request() -> None:
@@ -874,31 +898,28 @@ def test_the_required_check_of_a_release_pull_request_comes_from_the_push_run() 
 
 
 @pytest.mark.parametrize("name", RELEASE_WORKFLOWS)
-def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer_run_in_the_same_group(
+def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer_run_and_cancels_none(
     name: str,
 ) -> None:
-    """Evidence per workflow: no paths filter, `synchronize` among the types, and a group that is the same for every
-    commit of one pull request (its number, or `github.ref`, which is `refs/pull/<n>/merge` on `pull_request`) with
-    `cancel-in-progress: true`, so the newer run cancels the older one - whenever GitHub starts a `pull_request` run,
-    that is unless the newer commit leaves the pull request with a merge conflict (`RELEASE_CONFLICT_RULE`)."""
+    """Evidence per workflow: no paths filter and `synchronize` among the types, so every newer commit starts a newer
+    run - whenever GitHub starts a `pull_request` run, that is unless the newer commit leaves the pull request with a
+    merge conflict (`RELEASE_CONFLICT_RULE`) -, and no concurrency group at the workflow or the job level, so GitHub
+    cancels no run and no cancelled check run stays on a release head. The release gate's script keeps the order of
+    its runs, and a run that finds a newer judging run ends green (`tests/platform/test_release_gate.py`); a run of the
+    release source check ends within its minute and reports on the head it started on (the `ready_for_review` run
+    51043233105 of #1997 was cancelled by the approved attempt 2 of the `opened` run 51037535471 for the same head and
+    turned the release pull request red)."""
     data = load(WORKFLOWS / name)
     trigger = triggers(data)["pull_request"]
     assert not {"paths", "paths-ignore"} & set(trigger)
     assert "synchronize" in trigger["types"]
-    if name == RELEASE_GATE_FILE:
-        # the release gate has no group (`SERIALIZED_GROUPS`): its script keeps the order of its runs, and a run that
-        # finds a newer judging run ends green instead of being cancelled (`tests/platform/test_release_gate.py`)
-        assert "concurrency" not in data
-        return
-    group = _group(data) or ""
-    assert "github.event.pull_request.number" in group or group == normal(light_group(data))
-    assert "github.sha" not in group
-    assert "head.sha" not in group
-    assert data["concurrency"]["cancel-in-progress"] is True
+    assert SERIALIZED_GROUPS[name] is None
+    assert "concurrency" not in data
+    assert all("concurrency" not in job for job in data["jobs"].values())
 
 
 @pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
-def test_the_docs_state_when_a_release_pull_request_s_newer_commit_cancels_the_older_run(relative: str) -> None:
+def test_the_docs_state_when_a_release_pull_request_s_newer_commit_starts_a_newer_run(relative: str) -> None:
     text = _doc(relative)
     assert normal(RELEASE_COMMIT_RULE) in text
     assert normal(RELEASE_CONFLICT_RULE) in text
@@ -941,12 +962,12 @@ TESTING_SENTENCES = (
     "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
     "repository into `develop` (inputs",
     "dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this "
-    "repository into `develop` that changes `src/`",
-    "then dispatches `platform-pr-check` and, when the change touches the platform paths its script lists, "
-    "`platform-static` for that head",
-    "the gate dispatches `platform-static` for an ordinary pull request only when the change touches the platform "
-    "paths its script lists, while a release pull request takes it from the push run of its head on every commit, so "
-    "it cannot be the required one.",
+    "repository into `develop`, whatever it changes (ADR-1921;",
+    "then dispatches `platform-pr-check` and `platform-static` for that head, whatever the change touches",
+    "`check` of `platform-pr-check` and `static` of `platform-static`, the light jobs the release gate judges "
+    "(ADR-1921).",
+    "The gate dispatches both for every ordinary pull request, and a release pull request takes both from the push "
+    "run of its head on every commit.",
     "A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and then the "
     "defect-free Review 1 comment of its head, so its author marks it ready only after both (the flow: label "
     "`ci`, defect-free Review 1 comment, light checks, Ready).",
@@ -954,11 +975,10 @@ TESTING_SENTENCES = (
     "Since ADR-871 phase 3 no guard and no lifecycle run in this repository: Draft and Ready are the author's, and the "
     "approval gate's `agent/approval` judges A38.",
     "A fork's pull request gets no CI from the gate, and no workflow approves a held run of it.",
-    "`platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the "
-    "platform paths its script lists (a release pull request takes it from the push run of its head on every "
-    "commit), and `platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of "
-    "`tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release "
-    "build checks of the web client (`make platform-web-check`).",
+    "`platform-static`, which the gate dispatches for every ordinary pull request (a release pull request takes it "
+    "from the push run of its head on every commit), and `platform-pr-check`, one job of a few minutes that also "
+    "runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what "
+    "the release build reads, the release build checks of the web client (`make platform-web-check`).",
 )
 """Review 1 pass 7: the CI definitions of the testing spec, as ADR-902 and the workflows have them."""
 TESTING_WRONG = (
@@ -967,6 +987,10 @@ TESTING_WRONG = (
     "for its paths, `platform-static`",
     "`platform-static` runs only for its paths",
     "`platform-static` only for changes of its paths",
+    # ADR-1921: static is required and dispatched for every change
+    "the platform paths its script lists",
+    "into `develop` that changes `src/`",
+    "`platform-pr-check` alone:",
     "skipped until the label `ci` is set",
     "a run skipped for a label other than `ci`",
     # Review 2: the superseded ADR-889 sentences
@@ -1959,7 +1983,8 @@ CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
 SETUP_NODE_ACTION = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
 LIGHT_ACTIONS: dict[str, frozenset[str]] = {
-    "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION}),
+    # ADR-1998: static runs Python lint and types alone, so it needs no setup-node any more
+    "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
     # setup-python v7.1.0 for the fast consistency tests of the platform, setup-node v7.2.0 for those of the web client
     # and the release build checks of the web client (each one's `runs`: `main` and `post`, no `pre`)
     "platform-pr-check.yml/check": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION}),
@@ -2136,7 +2161,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             ("status", "platform-pr-check.yml"),
             ("check_suite", "platform-release-source.yml"),
             ("check_run", "agent-core-dev.yaml"),
-            ("merge_group", "platform-static.yml"),
+            ("merge_group", "test.yml"),  # only the two light workflows of QUEUE_FILES run on the queue (ADR-1921)
             ("repository_dispatch", "auto-release-pr.yaml"),
             ("deployment_status", "ci-after-review-1.yml"),
         )
@@ -2172,7 +2197,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "trigger set changed",
     ),
     # a release pull request's newer commit starts a newer run of every workflow that ran for the older one, which
-    # cancels it in the same group: no paths filter, and the type synchronize (a review of another repository)
+    # judges the new head; nothing is cancelled: no paths filter, and the type synchronize (a review of another
+    # repository)
     *[
         (
             f"R-release-{how}-{name}",
@@ -2528,7 +2554,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "G1-misses-a-light-workflow",
         GATE_FILE,
-        lambda d: _gate_script(d, '"platform-static.yml": (', '"platform-lint.yml": ('),
+        lambda d: _gate_script(d, '"platform-static.yml": None', '"platform-lint.yml": None'),
         GATE_SCRIPT_CHANGED,
     ),
     (
@@ -3410,10 +3436,18 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     # K) exact groups
     (
-        "K-release-source-group-run-id",
+        "K-release-source-gets-a-group",
         "platform-release-source.yml",
-        lambda d: d["concurrency"].update({"group": GROUP + "-${{ github.run_id }}"}),
-        "concurrency group is not",
+        lambda d: d.update({"concurrency": {"group": GROUP, "cancel-in-progress": True}}),
+        "serialized workflow got a concurrency group",
+    ),
+    (
+        "K-release-source-gets-a-group-per-head",
+        "platform-release-source.yml",
+        lambda d: d.update(
+            {"concurrency": {"group": GROUP + "-${{ github.event.pull_request.head.sha }}", "cancel-in-progress": True}}
+        ),
+        "serialized workflow got a concurrency group",
     ),
     (
         "K-light-workflow-group",
@@ -4772,15 +4806,17 @@ def test_the_gate_dispatches_every_light_workflow_with_the_verified_head(tmp_pat
         assert call[3:] == ["--repo", "DFXswiss/agent", "--ref", "feature", "-f", "pr=7", "-f", f"head={HEAD}"]
 
 
-def test_the_gate_dispatches_platform_static_only_for_its_paths(tmp_path: Path) -> None:
+def test_the_gate_dispatches_platform_static_for_every_change(tmp_path: Path) -> None:
+    """ADR-1921: `static` is a required check of the develop merge gate, so the gate starts it whatever the change
+    touches; before, a change outside its paths merged without it."""
     calls = run_gate(tmp_path, comments=[review_comment()], files=["docs/a38.md", "web/src/x.ts"])
-    assert _dispatched(calls) == ["platform-pr-check.yml"]
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
 
 
 def test_concept_only_changes_get_the_current_head_check(tmp_path: Path) -> None:
     files = ["docs/platform/KONZEPT.md", "docs/platform/spec/01-requirements.md", "CONTRIBUTING.md", "REVIEW.md"]
     calls = run_gate(tmp_path, comments=[review_comment()], files=files)
-    assert _dispatched(calls) == ["platform-pr-check.yml"]
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
     assert all("extended" not in " ".join(call) for call in calls)
     tests = json.loads((ROOT / "tests/platform/light-consistency.json").read_text("utf-8"))
     assert "tests/platform/test_key_model.py" in tests["platform"]
@@ -5446,6 +5482,22 @@ def test_adr_889_s_consequence_on_the_label_ci_refers_to_adr_902() -> None:
     assert expected in text
 
 
+def test_adr_889_no_longer_says_the_release_source_check_cancels_per_pull_request() -> None:
+    """Review 1 of #2001 (D3): the release source check has no concurrency group since #2001 (ADR-902 section 1 point
+    3), so ADR-889 names that change instead of its former group per pull request; `a38-pr-event`, which ADR-871 phase
+    3 removed (`GUARD_REMOVED`), stands in the past tense as well."""
+    text = _doc("docs/platform/adr/889-one-ci-start-rule.md")
+    assert "already cancel" not in text
+    assert (
+        normal(
+            "`a38-pr-event` cancelled per pull request until ADR-871 phase 3 removed it, and `platform-release-source` "
+            "did so until #2001, since which it has no concurrency group, so GitHub cancels none of its runs "
+            "([ADR-902](902-no-ci-before-review-1.md) section 1 point 3)"
+        )
+        in text
+    )
+
+
 COMMENT_RULE = (
     "The gate's job runs only for a Review 1 comment of an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` who is "
     "no bot (`user.type` is not `Bot`), whose write access the gate then checks, or of an allowlisted platform App, "
@@ -5605,8 +5657,10 @@ def test_the_workflow_comments_state_that_a_bot_s_association_never_counts(relat
 
 CANCEL_EXCEPTIONS_RULE = (
     "A newer commit or the close of a pull request cancels nothing in five cases, each stated below: the close of a "
-    "pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge "
-    "conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), a "
+    "pull request that GitHub reports as conflicting, a newer commit of a release pull request (the `pull_request` "
+    "runs of `release source branch` and the release gate have no concurrency group and are never cancelled; with a "
+    "merge conflict no newer run starts at all), a commit with a skip instruction (`[skip ci]` and the like, or the "
+    "trailer `skip-checks: true`), a "
     "newer commit pushed to a branch created before this rule, until `develop` is merged into it once, and a push that "
     "changes no file (an empty commit, or a forced push to a commit with the same tree)."
 )
@@ -5636,7 +5690,9 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "A newer commit cancels everything of the older one at once, without a runner (`ci-cancel.yml`, one run per "
         "push, [ADR-957](platform/adr/957-fewer-ci-runs-per-head.md)), apart from the "
         "five cases CONTRIBUTING.md states: the close of a pull request that GitHub reports as conflicting, a newer "
-        "commit that leaves a release pull request with a merge conflict, a commit with a skip instruction "
+        "commit of a release pull request (the `pull_request` runs of `release source branch` and the release gate "
+        "have no concurrency group and are never cancelled; with a merge conflict no newer run starts at all), a "
+        "commit with a skip instruction "
         "(`[skip ci]` and the like, or the trailer `skip-checks: true`), a newer commit pushed to a branch created "
         "before this rule, until `develop` is merged into it once, and a push that changes no file (an empty commit, "
         "or a forced push to a commit with the same tree).",
@@ -5650,7 +5706,8 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "The label `ci` does not lift that gate, and a new commit voids it.",
         "Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; "
         "a newer commit cancels everything of the older one at once without a runner, apart from the five cases of "
-        "section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a "
+        "section 1 point 3 (a conflicted close, a newer commit of a release pull request, a skip instruction, a push "
+        "to a "
         "branch created before this rule, a push that changes no file); a heavy suite a person started by hand on "
         "develop, staging or main runs to its end; the deploy workflows keep their serialization.",
         "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
@@ -6506,8 +6563,9 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # CSP/SRI, the guide's bytes, the first-load budget of web/build/budget.ts) ran only in the heavy suites, so pull
 # requests that crossed the budget stayed green and every release build refused at `build-image`. The required light
 # job `check` of `platform-pr-check`, which the gate dispatches for every pull request, now runs
-# `make platform-web-check` when the change touches what that build reads, and every push run of develop, staging and
-# main and every run of the merge queue of develop (ADR-1458) runs it.
+# `make platform-web-check` when the change touches what that build reads, and every dispatch on develop, staging or
+# main and every run of the merge queue of develop (ADR-1458) runs it. A push skips it (ADR-1998): the job `web` of
+# platform-web.yml runs the same commands on the release head.
 
 WEB_CHECK_STEP = "The release build checks of the web client"
 WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
@@ -6539,10 +6597,23 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     step = _web_check_step()
     index = steps.index(step)
     [setup_node] = [other for other in steps[:index] if other.get("uses") == SETUP_NODE_ACTION]
-    assert setup_node == {"uses": SETUP_NODE_ACTION, "with": {"node-version-file": "web/.nvmrc"}}
+    # ADR-1998: a push needs no Node, since it runs neither web step
+    assert setup_node == {
+        "uses": SETUP_NODE_ACTION,
+        "if": "github.event_name != 'push'",
+        "with": {"node-version-file": "web/.nvmrc"},
+    }
     assert set(step) == {"name", "env", "run"}
     assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
     assert step["run"].rstrip().endswith("\nmake platform-web-check")
+    # A push skips it (ADR-1998); the job `web` of platform-web.yml runs the same check on the release head
+    # (tests/platform/test_release_gate.py), and every other event reaches the comparison below.
+    lines = step["run"].split("\n")
+    assert lines[1:4] == [
+        'if [ "$EVENT" = push ]; then',
+        '  echo "a push runs no release build check (ADR-1998): the release suites run it on the release head"',
+        "  exit 0",
+    ]
     for path in WEB_CHECK_PATHS:
         assert path in step["run"].split("\n")[0]
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
@@ -6607,7 +6678,10 @@ def _web_static_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict
 
 def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> None:
     """The step runs on every run of the job every pull request gets, after `npm ci --prefix web` and the pinned Python
-    install (ruff, mypy). Push runs have a mandatory static job which takes this work."""
+    install (ruff, mypy). A push run skips it: only light checks run automatically (owner decision of 2026-12-22,
+    ADR-1998), and the release head gets these checks in platform-web.yml of the release suites, which the release gate
+    requires before main (tests/platform/test_release_gate.py). The push run of `static` runs Python lint and types
+    alone, the same work as on every other event."""
     steps = _pr_check_steps()
     step = _web_static_step()
     assert step == {
@@ -6621,22 +6695,13 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
         ),
     }
     static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
-    assert static[-2] == {"uses": SETUP_NODE_ACTION, "with": {"node-version-file": "web/.nvmrc"}}
     assert static[-1] == {
         "name": "Static checks for this branch",
-        "run": (
-            "targets=(platform-types platform-lint)\n"
-            'case "$GITHUB_REF" in\n'
-            "  refs/heads/develop|refs/heads/staging|refs/heads/main)\n"
-            "    npm ci --prefix web\n"
-            "    python3 -I scripts/light_consistency.py web\n"
-            "    python3 -I scripts/light_consistency.py ui\n"
-            "    targets+=(platform-static-web)\n"
-            "    ;;\n"
-            "esac\n"
-            'make -j4 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 "\x24{targets[@]}"\n'
-        ),
+        "run": "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint",
     }
+    assert [step for step in static if "uses" in step and step["uses"] == SETUP_NODE_ACTION] == []
+    runs = [str(step.get("run") or "") for step in static]
+    assert not any("npm" in run or "platform-static-web" in run or "light_consistency" in run for run in runs)
     index = steps.index(step)
     assert any(item.get("uses") == SETUP_NODE_ACTION for item in steps[:index])
     assert {"run": 'python3 -m pip install -q -e ".[platform,platform-test]"'} in steps[:index]
@@ -6763,8 +6828,10 @@ DISPATCH = "workflow_dispatch"
         ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/main"}, True),
         # bash compares with case, as the first step does: `Develop` is compared like any feature branch
         ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/Develop"}, False),
-        # every push run of develop, staging or main runs them: two changes that fit alone can exceed the budget
-        ({"event": "push", "changed": "docs/a.md", "ref": "refs/heads/develop"}, True),
+        # a push run of develop, staging or main skips them (ADR-1998): the job `web` of platform-web.yml runs them on
+        # the release head, and every release build runs build-check.mjs itself
+        ({"event": "push", "changed": "web/src/a.ts", "ref": "refs/heads/develop"}, False),
+        ({"event": "push", "changed": "web/src/a.ts", "ref": "refs/heads/staging"}, False),
         # every run of the merge queue of develop runs them on the merge result (ADR-1458): it is no dispatch, so it
         # never compares and never skips
         (
@@ -6777,7 +6844,7 @@ DISPATCH = "workflow_dispatch"
         ),
     ],
 )
-def test_the_web_check_runs_for_its_paths_on_every_push_and_fails_closed(
+def test_the_web_check_runs_for_its_paths_skips_a_push_and_fails_closed(
     tmp_path: Path, case: dict[str, Any], expected: bool
 ) -> None:
     assert run_web_check(tmp_path, _web_check_step()["run"], **case) is expected
@@ -6800,8 +6867,17 @@ def test_the_web_check_runs_for_its_paths_on_every_push_and_fails_closed(
             '{ git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}" || [ $? -gt 1 ]; }; then',
             {"event": DISPATCH, "changed": "docs/a.md", "diff_error": True},
         ),
-        # the push-run condition removed: a push would compare and skip
-        ("push-compares", '[ "$EVENT" = "workflow_dispatch" ]', "true", {"event": "push", "changed": "docs/a.md"}),
+        # the dispatch condition removed: a run of the merge queue would compare and skip
+        (
+            "queue-compares",
+            '[ "$EVENT" = "workflow_dispatch" ]',
+            "true",
+            {
+                "event": "merge_group",
+                "changed": "docs/a.md",
+                "ref": "refs/heads/gh-readonly-queue/develop/pr-7-" + "a" * 40,
+            },
+        ),
         # the ref condition removed: a dispatch on develop compares the tip with itself and skips
         (
             "long-lived-dispatch-compares",

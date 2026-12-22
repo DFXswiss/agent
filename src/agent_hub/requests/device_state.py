@@ -14,7 +14,8 @@ from agent_hub.requests.store import active_for_device
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field `requests` for the device of `request`."""
-    return {"requests": active_for_device(request.connection, request.device_id, request.now)}
+    root_key = request.config.platform_root_key
+    return {"requests": active_for_device(request.connection, request.device_id, request.now, root_key)}
 
 
 SECTION = Section(fields=("requests",), provide=provide)

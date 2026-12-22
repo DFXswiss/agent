@@ -4598,6 +4598,25 @@
     },
     {
       "method": "PUT",
+      "path": "/v1/github-identities/{id}/head-read-installation",
+      "name": "github-head-read-installation-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/github-head-read-installation-put.request.json",
+      "response": "api/github-head-read-installation-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1778"
+    },
+    {
+      "method": "PUT",
       "path": "/v1/github-defaults/{scope}/{scope_id}",
       "name": "github-default-put",
       "section": "4.8",
@@ -5286,6 +5305,123 @@
       "read_resource": null,
       "streaming": false,
       "owner": "KOR-69"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/subscriptions",
+      "name": "org-subscriptions",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-subscriptions.request.json",
+      "response": "api/org-subscriptions.response.json",
+      "read_resource": "org.subscriptions",
+      "streaming": false,
+      "owner": "ADR-1892"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/subscription-transfers",
+      "name": "org-subscription-transfer-create",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-subscription-transfer-create.request.json",
+      "response": "api/org-subscription-transfer-create.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1892"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/subscription-transfers",
+      "name": "org-subscription-transfers",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-subscription-transfers.request.json",
+      "response": "api/org-subscription-transfers.response.json",
+      "read_resource": "org.subscription_transfers",
+      "streaming": false,
+      "owner": "ADR-1892"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/subscription-transfers/{id}",
+      "name": "org-subscription-transfer-get",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-subscription-transfer-get.request.json",
+      "response": "api/org-subscription-transfer-get.response.json",
+      "read_resource": "org.subscription_transfer",
+      "streaming": false,
+      "owner": "ADR-1892"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}",
+      "name": "org-subscription-transfer-item",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "id": "uuid",
+        "subscription": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-subscription-transfer-item.request.json",
+      "response": "api/org-subscription-transfer-item.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1892"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/credentials/rotate",
+      "name": "org-credentials-rotate",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-credentials-rotate.request.json",
+      "response": "api/org-credentials-rotate.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1892"
     },
     {
       "method": "GET",
@@ -6710,6 +6846,27 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/core-pulls/{owner}/{name}/{number}",
+      "name": "device-core-pull",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/device-core-pull.request.json",
+      "response": "api/device-core-pull.response.json",
+      "read_resource": "device.core_pull",
+      "streaming": false,
+      "owner": "ADR-1417"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}",
       "name": "workgroup-pr-involvement",
       "section": "4.6",
@@ -7162,6 +7319,25 @@
       "request": "api/pulls-open-counts.request.json",
       "response": "api/pulls-open-counts.response.json",
       "read_resource": "org.pull_open_counts",
+      "streaming": false,
+      "owner": "ADR-1516"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/open-list",
+      "name": "pulls-open-list",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/pulls-open-list.request.json",
+      "response": "api/pulls-open-list.response.json",
+      "read_resource": "org.pull_open_list",
       "streaming": false,
       "owner": "ADR-1516"
     },

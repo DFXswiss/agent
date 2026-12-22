@@ -69,6 +69,7 @@ __all__ = [
     "Fit",
     "Reserved",
     "binding_room_mib",
+    "clone_mib",
     "incomplete",
     "judge",
     "judge_measured",
@@ -137,13 +138,20 @@ def need_mib(cpus: int, vm_class: str) -> int:
     return disk_gib(cpus, vm_class) * 1024
 
 
+def clone_mib(capacity: Capacity, need: int) -> int:
+    """The disk in MiB a work VM of the class disk `need` takes on a device with `capacity`: a clone never has less
+    disk than the work image's clone base (`BASE`; Lima does not shrink a disk, the runner's `_clone_gib`), so it is
+    the larger of both. `judge` admits it and a grant reserves it (`starts.dispatch`, `hub.work_start.disk_mib`), so
+    the disk a grant holds before the next measurement is the disk it was admitted on (release review of #1895)."""
+    return max(need, capacity.optional.get(BASE, 0))
+
+
 def judge(capacity: Capacity, need: int, *, reserved: Reserved = NONE) -> Fit:
     """Whether a device with `capacity` holds the disk `need` (MiB) of one work VM (module docstring); a device that
     reports the measured figures is judged by them (`judge_measured`, DISK-MEASURED.md), less `reserved`: what the hub
     granted on it since they were measured (`reservations`; a session VM's disk in the container alone)."""
     figures = capacity.optional
-    # a clone never has less disk than its base (Lima does not shrink a disk): the runner reserves the larger
-    need = max(need, figures.get(BASE, 0))
+    need = clone_mib(capacity, need)
     if MAX in figures and need > figures[MAX]:
         return NEVER
     measured = judge_measured(

@@ -179,6 +179,7 @@ The orchestrator session may give `review.verdict` and request `github.merge`: t
 (ADR-094 §4, verdicts of review sessions, green checks, approvals) decide as for every session, and the harness rule
 "merge only when your instruction asks for it" stays.
 Changed by [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (2026-12-16): no session merges, the orchestrator session neither; the hub refuses every session's `github.merge` and merges itself (by class or under a person's merge order), else a person merges.
+Changed again by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21): the orchestrator session marks a finished pull request ready and asks the hub's merge request with `github.merge`; the hub's executor merges.
 The mode `coordinator` (ADR-1417, superseding ADR-840) can be switched on for such a
 task as for any other; the hub gives the task's main session its jobs, such as fixing findings, which an
 orchestrator session delegates to a subagent.

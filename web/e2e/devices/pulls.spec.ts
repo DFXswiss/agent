@@ -40,9 +40,12 @@ test('a linked pull request takes its state from the hub, which names a reposito
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working']);
   await expect.poll(async () => (await mainSession(task)).state, { timeout: 20_000 }).toBe('working');
+  // the entry "Pull Requests" opens the one complete page (ADR-1516 section 9; the suite's hub has every feature on),
+  // which shows the pull requests of the default workgroup itself
   await openNav(page, 'pulls');
+  await expect(page.getByTestId('open-pulls.title')).toBeVisible();
   await expect(page.getByTestId('pulls.screen')).toBeVisible();
-  await expect(page.getByTestId('pulls.empty')).toBeVisible();
+  await expect(page.getByTestId('pulls.all').getByTestId('pulls.empty')).toBeVisible();
   // "Link a pull request" is one control that opens the form in a dialog (calm pages WP-6)
   await expect(page.getByTestId('pulls.link')).toHaveCount(0);
   await page.getByTestId('pulls.link.open').click();
@@ -111,7 +114,10 @@ test('the view lists the readable workgroups, offers the form only where the use
   const api = await PageUser.open(page, user.recoveryCode);
   const research = await api.createWorkgroup(user.org, 'Research', 'write');
   const watch = await api.createWorkgroup(user.org, 'Watch', 'read');
-  await visit(page, `/o/${user.org}/pulls`);
+  const me = (await api.request('GET', '/v1/me')) as { orgs: { org_id: string; default_wg: string }[] };
+  const home = me.orgs.find((item) => item.org_id === user.org)!.default_wg;
+  // the default workgroup's page, which leads to the one page with that workgroup (ADR-1516 section 9)
+  await visit(page, `/o/${user.org}/w/${home}/pulls`);
   await expect(page.getByTestId('pulls.screen')).toBeVisible();
   const levels = page.getByTestId('pulls.level');
   await expect(levels).toHaveCount(3);
@@ -121,13 +127,13 @@ test('the view lists the readable workgroups, offers the form only where the use
   await expect(page.getByTestId('pulls.link.open')).toBeVisible();
   await page.locator(`[data-testid="pulls.level"][data-wg="${watch}"]`).click();
   await expect(page.getByTestId('pulls.screen')).toHaveAttribute('data-wg', watch);
-  await expect(page.getByTestId('pulls.empty')).toBeVisible();
+  await expect(page.getByTestId('pulls.all').getByTestId('pulls.empty')).toBeVisible();
   await expect(page.getByTestId('pulls.link.open')).toHaveCount(0);
   await expect(page.getByTestId('pulls.link.input')).toHaveCount(0);
   // in-app navigation: a page load would drop the coverage of the page before
   await navigateInApp(page, `/o/${user.org}/w/${'0'.repeat(8)}-0000-7000-8000-${'0'.repeat(12)}/pulls`);
   await expect(page.getByTestId('pulls.not-found')).toBeVisible();
   // an organisation the user has no log of stays "loading"
-  await navigateInApp(page, `/o/${'1'.repeat(8)}-0000-7000-8000-${'0'.repeat(12)}/pulls`);
+  await navigateInApp(page, `/o/${'1'.repeat(8)}-0000-7000-8000-${'0'.repeat(12)}/w/${home}/pulls`);
   await expect(page.getByTestId('pulls.screen.loading')).toBeVisible();
 });

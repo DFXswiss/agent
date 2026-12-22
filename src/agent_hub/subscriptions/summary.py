@@ -110,7 +110,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import history
+from agent_hub.subscriptions import history, orgowned
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, released_in, usable_by
 from agent_hub.subscriptions.store import (
@@ -1577,6 +1577,16 @@ def owner_requests(
     return len(owner_keys(subscription_rows(records, files, programs=own)))
 
 
+def org_requests(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> int:
+    """How many subscriptions of the organizations the caller is an active admin of ask their owner to act (ADR-1892):
+    every admin sees the cases of the organization's subscriptions waiting for a login or check, by the rule of
+    `owner_keys` over the organization's records (`_records` with the organization as owner)."""
+    return sum(
+        len(owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform), [])))
+        for org in orgowned.admin_orgs(connection, user)
+    )
+
+
 def course_of(inputs: Inputs, span: history.Query) -> Course | None:
     """The samples of the course, built from the database's rows (`Inputs`); None without them."""
     if inputs.own is None:
@@ -1595,13 +1605,29 @@ class OrgFigure:
     accounts: int
 
 
-def org_rows(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> list[Row]:
+def org_rows(
+    connection: Connection,
+    org: UUID,
+    now: datetime,
+    platform: PlatformState | None,
+    devices: Sequence[UUID | str] | None = None,
+) -> list[Row]:
     """The rows of the subscriptions the sessions of `org` may use (module docstring): the token files while the
     verified platform log grants it the operator's subscriptions, then the further subscriptions the one rule releases
-    for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike."""
+    for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike.
+    `devices`: only the further subscriptions whose owner's records one of these devices opens
+    (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of `eligible_owners`, which the decision of a
+    session's access applies, `agent_hub.models.access._shared`, in one statement for every device) - the
+    subscriptions the sessions on these devices may actually run on; None: all of them."""
+    releases = released_in(connection, [str(org)], platform)
+    if devices is not None:
+        # imported here: only the urgency figure asks for it, and the summary's import graph stays as it was
+        from agent_hub.credentials.eligibility import eligible_owners_of  # noqa: PLC0415
+
+        opened = eligible_owners_of(connection, devices, {str(release.owner) for release in releases})
+        releases = [release for release in releases if UUID(str(release.owner)) in opened]
     usable = [
-        Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled)
-        for release in released_in(connection, [str(org)], platform)
+        Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled) for release in releases
     ]
     granted = [org] if platform is not None and platform.operator_subscribed(str(org)) else []
     files = [file_row(entry) for entry in _files(connection, granted, now)]

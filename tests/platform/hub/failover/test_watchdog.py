@@ -17,6 +17,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.failover import jobs as failover_jobs
 from agent_hub.failover import watchdog
 from agent_hub.models import moves
+from agent_hub.scheduler import health
 from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.sessions.effects import Effects
@@ -366,6 +367,10 @@ def test_a_turn_its_device_resumed_again_continues_by_itself(desk: Desk, publish
     assert desk.rows("SELECT failover_of::text, recovery_attempt FROM hub.session WHERE id = %s", attempt) == [
         (first, 1)
     ]
+    with desk.hub.pool.connection() as connection:
+        # its turn did not end before the resume: no resting resume, the attempt continues the turn
+        assert recovery.turn_ended(connection, UUID(first)) is None
+        assert not recovery.resume_stalled(connection, UUID(first))
     # the visible note: when the attempt continues by itself, while it waits for that time unplaced
     with desk.hub.pool.connection() as connection:
         row = rows.session_frame(connection, attempt)["session"]
@@ -387,9 +392,10 @@ def test_only_a_waiting_attempt_names_when_it_continues(desk: Desk) -> None:
         assert rows.session_frame(connection, first)["session"]["recovery_not_before"] is None
 
 
-def test_a_stalled_resume_after_a_finished_turn_takes_nothing_again(desk: Desk) -> None:
-    """A resume without a prompt (a wake) that stalls after the session's turn had ended: nothing is unanswered, so no
-    attempt - the next prompt starts a session as before."""
+def test_a_stalled_resume_after_a_finished_turn_leaves_the_task_resting(desk: Desk) -> None:
+    """A resume without a prompt (a wake, a notice of the runner) that stalls after the session's turn had ended:
+    nothing is unanswered, so no attempt - and the task is not `failed` for it (task 01a29cae, 2026-12-22): it rests
+    like an idle task, and the next prompt starts a session from the newest checkpoint."""
     task, first = desk.started()
     desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", "suspended", "resuming")
     with desk.hub.pool.connection() as connection:
@@ -398,6 +404,119 @@ def test_a_stalled_resume_after_a_finished_turn_takes_nothing_again(desk: Desk) 
     keep_online(desk)
     assert run(desk) == 1
     assert [row[1:3] for row in mains(desk, task)] == [("failed", "stalled")]
+    assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("idle", None)
+    with desk.hub.pool.connection() as connection:
+        assert recovery.resume_stalled(connection, UUID(first))
+        assert recovery.rests(connection, UUID(task), UUID(first))
+    assert audit_rows(desk, "session.recovered") == []
+    desk.hub.clock.advance(1)
+    started = desk.prompt(desk.scene.writer, task).json()["session_id"]
+    assert started != first
+    assert [row[0] for row in mains(desk, task)] == [first, started]
+
+
+@pytest.mark.parametrize("below", [False, True])
+@pytest.mark.parametrize("pause", ["credit_exhausted", "model_quota_exhausted"])
+def test_a_stalled_resume_after_a_pause_with_a_reason_keeps_the_task_failed(
+    desk: Desk, pause: str, below: bool
+) -> None:
+    """Review 1 at 73f72148: a credit or model-quota pause interrupts the turn (`idle`, no cut) and its device resumes
+    the session to hand over a continuation it keeps on the device only (`agent_runner.billing.pause`,
+    `agent_runner.model.fallback`). The hub cannot see that continuation, so a resume of it that stalls does not rest:
+    the task stays `failed` as before, and nothing is taken (ADR-076, the rest rule of 2026-12-14) - also when a
+    subagent was at work below it (`below`, Review 2 at 9dddb853: no attempt repeats the instruction then either)."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    child = working_child(desk, first) if below else None
+    desk.hub.clock.advance(1)
+    desk.transition(first, "idle")
+    if child is not None:
+        desk.hub.clock.advance(1)
+        desk.transition(child, "idle")
+    device = placed_on(desk, first)
+    if pause == "model_quota_exhausted":
+        desk.transition(first, "suspended", pause, device=device, wait=(desk.hub.clock() + timedelta(hours=1), False))
+    else:
+        desk.transition(first, "suspended", pause, device=device)
+    desk.transition(first, "resuming", device=device)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"])
+    keep_online(desk)
+    assert run(desk) == 1
+    assert [row[1:3] for row in mains(desk, task)] == [("failed", "stalled")]
+    assert desk.task(task)["state"] == "failed"
+    assert audit_rows(desk, "session.recovered") == []
+    with desk.hub.pool.connection() as connection:
+        assert recovery.turn_ended(connection, UUID(first)) is not None
+        assert recovery.open_below(connection, UUID(first)) is below
+        assert not recovery.resume_stalled(connection, UUID(first))
+        assert not recovery.rests(connection, UUID(task), UUID(first))
+
+
+def working_child(desk: Desk, main: str) -> str:
+    """A subagent of the main session on its device whose turn runs."""
+    child = new_id()
+    desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, parent_session_id, state,"
+        " agent_kind, created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, 1, id, 'vm_assigning',"
+        " agent_kind, created_at FROM hub.session WHERE id = %s",
+        child,
+        main,
+    )
+    desk.walk(child, "prompt_delivering", "working")
+    return child
+
+
+def resumed_while_its_subagent_worked(desk: Desk) -> tuple[str, str, str]:
+    """Task 01a29cae on 2026-12-22 (session 01a29cae-045d): the main session ended its turn (`idle`) to wait for its
+    subagent, was suspended, its device resumed it, and the subagent's turn ended while that resume hung - its end woke
+    nobody. `(task, session, first prompt)`."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    child = working_child(desk, first)
+    desk.hub.clock.advance(1)
+    desk.walk(first, "idle", "suspended", "resuming")
+    desk.hub.clock.advance(1)
+    desk.transition(child, "idle")
+    [(prompt,)] = desk.rows("SELECT id::text FROM hub.event WHERE task_id = %s AND kind = 'prompt'", task)
+    return task, first, prompt
+
+
+def test_a_stalled_resume_of_a_session_waiting_for_its_subagent_continues_elsewhere(desk: Desk) -> None:
+    """The case: the watchdog ended the resume `stalled` and the task stood `failed` - no prompt was pending and the
+    turn had ended, so the attempt found nothing to take. The instruction whose work was open below the session is
+    unanswered: the attempt takes it again, the task waits `recovering`, never `failed`, and the attempt avoids the
+    device whose resume did not come back."""
+    task, first, prompt = resumed_while_its_subagent_worked(desk)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"])
+    keep_online(desk)
+    assert run(desk) == 1
+    found = mains(desk, task)
+    assert found[0][1:3] == ("failed", "stalled")
+    assert found[1][1:] == ("requested", None, "stalled")
+    assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", "recovering")
+    attempt = found[1][0]
+    assert desk.rows("SELECT redeliver_event_id::text FROM hub.session WHERE id = %s", first) == [(prompt,)]
+    with desk.hub.pool.connection() as connection:
+        assert [p.event_id for p in prompts.routing(connection, [task])[attempt].pending] == [prompt]
+        assert health.avoided(connection, attempt) == str(desk.session(first)["device_id"])
+        assert not recovery.rests(connection, UUID(task), UUID(first))  # the subagent's work was open
+
+
+def test_a_prompt_after_the_rest_replaces_the_open_instruction(desk: Desk) -> None:
+    """A person wrote after the session's turn ended: a resume that had come back would have handed over only that
+    prompt, so the attempt takes it alone (as after a cut, `recovery._repeats_cut`)."""
+    task, first, _prompt = resumed_while_its_subagent_worked(desk)
+    follow = desk.prompt_event(desk.scene.writer, task)
+    assert desk.prompt(desk.scene.writer, task, follow).json()["session_id"] == first
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"])
+    keep_online(desk)
+    assert run(desk) == 1
+    attempt = mains(desk, task)[1][0]
+    assert desk.rows("SELECT redeliver_event_id FROM hub.session WHERE id = %s", first) == [(None,)]
+    with desk.hub.pool.connection() as connection:
+        assert [p.event_id for p in prompts.routing(connection, [task])[attempt].pending] == [
+            str(follow["header"]["id"])
+        ]
 
 
 def _run_ok(desk: Desk, task: str, session: str, at: datetime) -> None:

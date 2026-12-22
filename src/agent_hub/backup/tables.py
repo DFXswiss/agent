@@ -424,6 +424,8 @@ RULES: tuple[TableRule, ...] = (
     # merge grants, merge requests and the merge freeze (ADR-1660)
     TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
+    # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
+    TableRule("merge_operation", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
@@ -504,17 +506,23 @@ RULES: tuple[TableRule, ...] = (
     TableRule("unheld_cost_hour", ORG_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
-    # the newest reading of each non-primary subscription of the org's users (KOR-69, ADR-090)
-    TableRule("subscription_quota", "owner_id = ANY(%(users)s)"),
-    TableRule("subscription_use", "owner_id = ANY(%(users)s)"),
-    TableRule("subscription_account", "owner_id = ANY(%(users)s)"),  # HOT-39, ADR-081 section 8
-    TableRule("subscription_need", "owner_id = ANY(%(users)s)"),  # SUB-NEED, 05-runner.md section 10.6a
-    # the course of the readings of the org's users' subscriptions (ADR-091 section 3c)
-    TableRule("subscription_sample", "owner_id = ANY(%(users)s)"),
-    # the tokens per person on each subscription of the org's users (ADR-103)
-    TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
+    # the newest reading of each non-primary subscription of the org's users and of the org itself (KOR-69, ADR-090,
+    # ADR-1892: a subscription the org owns carries its mirrors under the org)
+    TableRule("subscription_quota", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    TableRule("subscription_use", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    TableRule("subscription_account", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # HOT-39, ADR-081 section 8
+    TableRule("subscription_need", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # SUB-NEED, 05-runner.md 10.6a
+    # the transfer jobs of subscriptions between the org's users and the org, with their items (ADR-1892)
+    TableRule("subscription_transfer", "org_id = %(org)s"),
+    TableRule(
+        "subscription_transfer_item", "transfer_id IN (SELECT id FROM hub.subscription_transfer WHERE org_id = %(org)s)"
+    ),
+    # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
+    TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
+    TableRule("subscription_usage", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
-    TableRule("mailbox_write", "owner_id = ANY(%(users)s)"),  # ADR-904 stage S2a
+    TableRule("mailbox_write", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # ADR-904 S2a, ADR-1892
     TableRule("personal_rules_use", "owner_id = ANY(%(users)s)"),  # ADR-478 section 3
     # the agent vault (ADR-101, ADR-904 S1a): the items of the org's, its workgroups' and its users' collections
     TableRule("vault_item", SCOPE_ROWS),
@@ -672,6 +680,15 @@ EXCLUDED: Mapping[str, str] = {
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
         " failed by event (handoff_failed): no org's data"
     ),
+    "github_delivery_raw": (
+        "every GitHub delivery of every hooked owner in the clear (ADR-1937 section 4.4): no org's export carries"
+        " another owner's texts and code, and who may read which body per organization is step 2 of E-94 (ADR-1937"
+        " section 4.9); the hub's backup of its database holds them"
+    ),
+    "github_delivery_relay": (
+        "the relay's position in github_delivery_raw (ADR-1937 section 4.5), which no export carries: a restored hub"
+        " starts at 0 against an empty table"
+    ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
         " has it again within ten seconds"
@@ -708,7 +725,7 @@ EXCLUDED: Mapping[str, str] = {
     ),
 }
 
-EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery", "prompt_route_start"})
+EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery", "github_delivery_raw", "prompt_route_start"})
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 

@@ -201,6 +201,31 @@ def test_refusals_are_failures() -> None:
     ]
 
 
+def test_each_accepted_request_records_booleans_only() -> None:
+    """``observed``: whether the provisioned credential was checked, a query arrived or another credential header
+    arrived; never a header value."""
+    double = ResponsesDouble(scenario([{"type": "text", "text": "a"}]), token="grant")
+    granted = {"authorization": "Bearer grant", "content-type": "application/json"}
+    double.answer("/d/s/v1/responses", granted, json.dumps(body(tools=[])).encode())
+    double.answer("/d/s/v1/responses?x=1", {**granted, "cookie": "c=secret-value"}, json.dumps(body(tools=[])).encode())
+    assert [e["observed"] for e in double.exchanges] == [
+        {"credential": True, "query": False, "foreign_credential": False},
+        {"credential": True, "query": True, "foreign_credential": True},
+    ]
+    assert "secret-value" not in json.dumps(double.exchanges)
+    assert "grant" not in json.dumps([e["observed"] for e in double.exchanges])
+    open_double = ResponsesDouble(scenario([{"type": "text", "text": "a"}]))  # no token: nothing was checked
+    open_double.answer("/v1/responses", {"x-api-key": "k"}, json.dumps(body(tools=[])).encode())
+    assert open_double.exchanges[0]["observed"] == {"credential": False, "query": False, "foreign_credential": True}
+    assert responses.observe("/v1/responses", {"authorization": "Bearer other"}, "grant")["credential"] is False
+    # a second Authorization hides in the dict of one value per name; the names of the request show it
+    repeated = responses.observe("/v1/responses", granted, "grant", ["authorization", "content-type", "authorization"])
+    assert repeated["credential"] is False
+    twice = ResponsesDouble(scenario([{"type": "text", "text": "a"}]), token="grant")
+    twice.answer("/v1/responses", granted, json.dumps(body(tools=[])).encode(), ["authorization", "authorization"])
+    assert twice.exchanges[0]["observed"]["credential"] is False
+
+
 def test_it_serves_over_http() -> None:
     double = ResponsesDouble(scenario([{"type": "text", "text": "served"}])).start()
     try:

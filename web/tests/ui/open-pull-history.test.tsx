@@ -24,7 +24,8 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({
 }));
 
 const PERSON = '0193002d-0000-7000-8000-000000000043';
-const PAGES = [{ path: '/o/:org/open-pulls', element: <OpenPullsScreen /> }];
+// the landing page of the one entry "Pull Requests" (ADR-1516 section 5), where the chart stands since #1828
+const PAGES = [{ path: '/o/:org/pulls', element: <OpenPullsScreen /> }];
 const COUNTS = { repos: [{ repo: 'example-org/app', open: 7 }], total: 7, uncounted: 0 };
 
 const slot = (index: number) => new Date(Date.UTC(2026, 11, 19, 10, 0) + index * 1_800_000).toISOString();
@@ -66,12 +67,22 @@ describe('the chart of the open pull requests over time', () => {
   it('stands at the top of the page and draws the hub points, a gap as null and never a zero', async () => {
     const t = await taskWorld();
     const queries = serve(t, () => SERIES);
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
     const chart = await screen.findByTestId('monitoring.chart');
     const section = screen.getByTestId('open-pulls.history');
     // above the table of the page
     const table = await screen.findByTestId('open-pulls.table');
     expect(section.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // ADR-796 section 10: directly below the heading - no control between them -, then the summary, then the filter
+    // "Responsible person" of the table (#1828)
+    const heading = screen.getByTestId('open-pulls.title');
+    const figures = screen.getByTestId('open-pulls.overview.figures');
+    const filter = screen.getByTestId('open-pulls.person');
+    expect(heading.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(filter.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(section.compareDocumentPosition(figures) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(figures.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(filter.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(section).toContainElement(chart);
     expect(section).toHaveAttribute('data-days', '30');
     expect(section).toHaveAttribute('data-person', '');
@@ -98,7 +109,7 @@ describe('the chart of the open pull requests over time', () => {
   it('reads the window and the responsible person of the address', async () => {
     const t = await taskWorld();
     const queries = serve(t, (query) => ({ ...SERIES, days: Number(query.get('days')), person: query.get('person') }));
-    mount(t, PAGES, `/o/${t.org}/open-pulls?person=${PERSON}&history=7d`);
+    mount(t, PAGES, `/o/${t.org}/pulls?person=${PERSON}&history=7d`);
     await screen.findByTestId('monitoring.chart');
     expect(queries.at(-1)!.get('days')).toBe('7');
     expect(queries.at(-1)!.get('person')).toBe(PERSON);
@@ -135,7 +146,7 @@ describe('the chart of the open pull requests over time', () => {
     ] as const) {
       const t = await taskWorld();
       serve(t, () => body);
-      mount(t, PAGES, `/o/${t.org}/open-pulls`);
+      mount(t, PAGES, `/o/${t.org}/pulls`);
       expect(await screen.findByTestId(said)).toHaveTextContent(text);
       expect(screen.queryByTestId('monitoring.chart')).toBeNull();
       cleanup();
@@ -161,7 +172,7 @@ describe('the chart of the open pull requests over time', () => {
           [5, 6, 'complete'],
         ]),
       );
-      mount(t, PAGES, `/o/${t.org}/open-pulls`);
+      mount(t, PAGES, `/o/${t.org}/pulls`);
       const sparkline = await screen.findByTestId('monitoring.chart.sparkline');
       // slots 0 and 2 stand alone between gaps; 4 and 5 are a line
       expect(sparkline.querySelectorAll('[data-part="isolated"]')).toHaveLength(2);
@@ -182,7 +193,7 @@ describe('the chart of the open pull requests over time', () => {
       days: 1,
       first_at: slot(-200),
     }));
-    mount(t, PAGES, `/o/${t.org}/open-pulls?history=24h`);
+    mount(t, PAGES, `/o/${t.org}/pulls?history=24h`);
     const chart = await screen.findByTestId('monitoring.chart');
     expect(screen.queryByTestId('open-pulls.history.one')).toBeNull();
     expect(JSON.parse((await within(chart).findByTestId('uplot')).dataset.values!)).toEqual([null, 9, null]);
@@ -192,7 +203,7 @@ describe('the chart of the open pull requests over time', () => {
   it('takes the default window for an unknown one and writes no window for the default', async () => {
     const t = await taskWorld();
     const queries = serve(t, (query) => ({ ...SERIES, days: Number(query.get('days')) }));
-    const { router } = mount(t, PAGES, `/o/${t.org}/open-pulls?history=90d`);
+    const { router } = mount(t, PAGES, `/o/${t.org}/pulls?history=90d`);
     await screen.findByTestId('monitoring.chart');
     expect(screen.getByTestId('open-pulls.history')).toHaveAttribute('data-days', '30');
     expect(queries.at(-1)!.get('days')).toBe('30');
@@ -211,7 +222,7 @@ describe('the chart of the open pull requests over time', () => {
       `GET /v1/orgs/${t.org}/pulls/open-history`,
       () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
     );
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(pending).toHaveLength(1));
     // a second read (another window) starts before the first ends
     fireEvent.click(screen.getByTestId('open-pulls.history.range.7d'));
@@ -247,7 +258,7 @@ describe('the chart of the open pull requests over time', () => {
       if (fail) throw new HubError('unavailable', 503);
       return SERIES;
     });
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
     const failed = await screen.findByTestId('open-pulls.history.failed');
     expect(failed).toHaveAttribute('role', 'alert');
     expect(screen.queryByTestId('monitoring.chart')).toBeNull();
@@ -263,7 +274,7 @@ describe('the chart of the open pull requests over time', () => {
       [1, 2, 'complete'],
     ]);
     serve(t, () => ({ ...old, latest_at: new Date(Date.now() - 2 * 3_600_000).toISOString() }));
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
     expect(await screen.findByTestId('open-pulls.history.stale')).toHaveAttribute('role', 'status');
   });
 });

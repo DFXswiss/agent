@@ -87,6 +87,8 @@ BOUNDS: dict[str, str] = {
     # per repository of that setting
     "/v1/orgs/{org}/pull-overview": "capped:50",
     "/v1/orgs/{org}/pulls/open-counts": "capped:50",
+    # the owner's decision of 2026-12-19: a page of one repository's open pull requests (`overview.OPEN_LIST_MAX`)
+    "/v1/orgs/{org}/pulls/open-list": "capped:50",
     # ADR-1516 section 8: one point per slot of 30 minutes of a window of at most 30 days (`pulls.history`)
     "/v1/orgs/{org}/pulls/open-history": "capped:1440",
     # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org
@@ -99,6 +101,7 @@ BOUNDS: dict[str, str] = {
     "/v1/device/notices": "capped:100",
     # ADR-1137 section 6: the listed core repositories of the one core organization (`pulls.tasks.device_list`)
     "/v1/device/core-repos": "structural: the listed core repositories of docs/a38.md (a closed list)",
+    "/v1/device/core-pulls/{owner}/{name}/{number}": ONE,  # ADR-1417 addendum of 2026-12-21 (`pulls.device_pull`)
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
     "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup
@@ -352,6 +355,12 @@ BOUNDS: dict[str, str] = {
     # approvals (`key_used` beyond one per key) and its one merge request
     "/v1/workgroups/{wg}/release-approvals": "capped:20",
     "/v1/orgs/{org}/merge-freeze": ONE,
+    # ADR-1892: an organization holds at most `records.MAX_SUBSCRIPTIONS` (200) records, its own and its pending
+    # items (`orgowned.start_transfer`); the newest `orgowned.MAX_JOBS` (20) transfer jobs without items; one job with
+    # at most `orgowned.MAX_ITEMS` (200) items
+    "/v1/orgs/{org}/subscriptions": "capped:200",
+    "/v1/orgs/{org}/subscription-transfers": "capped:20",
+    "/v1/orgs/{org}/subscription-transfers/{id}": "capped:200",
     # ADR-1316 D-7: the one row of the workgroup's kept merge constraints (at most 100 patterns, the settings' bound)
     "/v1/workgroups/{wg}/merge-constraints": ONE,
     # ADR-1660, owner decision of 2026-12-18: every live merge manager (at most `merging.managers.MAX_LIVE`, 100) and

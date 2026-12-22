@@ -1,6 +1,7 @@
 // The landing page "Pull requests" of a workgroup (KOR-48, ADR-084 sections 1-3, 06-web.md section 5.6), a calm page
-// (rule E-70, ADR-796, calm pages WP-6) in the DFX Work design (the prototype's `pullsPage`): `/o/:org/pulls` (the
-// default workgroup) and `/o/:org/w/:wg/pulls`. What a person sees who opens "Pull requests":
+// (rule E-70, ADR-796, calm pages WP-6) in the DFX Work design (the prototype's `pullsPage`): `/o/:org/w/:wg/pulls`, a
+// secondary page of the one entry "Pull Requests" whose landing page `/o/:org/pulls` links the default workgroup's
+// (ADR-1516 section 5). What a person sees who opens it:
 //
 // - the head "Pull requests" with, for users who may write in the workgroup, the primary control "Link a pull
 //   request", which opens the form (`LinkForm`: the address and the task, chosen with a search over the titles) in a
@@ -62,7 +63,7 @@ const FIELD = 'min-h-11 w-full min-w-0 rounded-[10px] border border-gray-300 bg-
 const FIELD_LABEL = 'flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600';
 
 /** The ring of a tile: what needs a person in the bad tone, what waits in the warn tone. */
-const FIGURE_RING: Readonly<Record<keyof PullCounts, Tone>> = {
+export const FIGURE_RING: Readonly<Record<keyof PullCounts, Tone>> = {
   open: 'busy',
   conflict: 'bad',
   untold: 'warn',
@@ -74,8 +75,9 @@ export function PullsScreen() {
   return <ScopeGate>{(scope) => <Landing key={scope.wg} scope={scope} />}</ScopeGate>;
 }
 
-/** "Link a pull request": the one control that opens the form in a dialog (C11: a control, not a standing form). */
-function LinkControl({ scope }: { readonly scope: PullsScope }) {
+/** "Link a pull request": the one control that opens the form in a dialog (C11: a control, not a standing form); the
+ *  one page "Pull Requests" (ADR-1516 section 9) shows the same control. */
+export function LinkControl({ scope }: { readonly scope: PullsScope }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   return (

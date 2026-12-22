@@ -161,7 +161,9 @@ TASK_ORCHESTRATOR_BRIEF = (
     'This session is the orchestrator session of its task. Follow the section "Orchestrator session" of the rules:'
     " you coordinate and write no code yourself; you start one executing subagent per piece of work (`profile`"
     " `development`), have its result reviewed by review subagents, give `review.verdict` and comment as the"
-    " repository's rules say; you never merge (ADR-1433): the hub merges, else a person."
+    " repository's rules say; you mark a finished pull request ready and, when the task's instructions ask for the"
+    " merge, ask the hub to merge it (`github.merge`, ADR-1905): the hub's executor merges; a draft-only, no-merge"
+    " or Ready-only instruction asks for none."
 )
 
 TOOLS: tuple[tuple[str, str, dict[str, Any]], ...] = (

@@ -9,10 +9,13 @@ So the statements below that run the approval gate with this App on the central 
 Two points of that addendum stand against the owner's later clarifications of the same day and are open for the owner: it limits the environments the gate runs in, while the owner keeps features on in DEV and STG against isolated synthetic fixtures, and it refuses by the owner list `REAL_OWNERS` in code, while the owner lets no tenant name in code decide access.
 The key of the company record (section 1) and the CI controller's copy are never copied, and the further Apps named above are retired by the single-App work.
 Amended on 2026-12-19 by the owner's rule that DEV and STG never reach a real DFX repository ([addendum](#addendum-2026-12-19-no-real-dfx-repository-outside-production)): access is decided by the organization records an environment's hub holds, never by a name in code; turning `environments.dev` on is task #2184's step once that isolation is verified.
+Amended on 2026-12-21 by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): the required check `agent/approval` is withdrawn for the `develop` rulesets of every repository of section 2.
+No instruction applies a required status check to a `develop` branch, and a person can always merge into `develop` by hand; `staging` and `main` stay as decided.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
 - Summary: A pull request may be merged only when the check run `agent/approval` of the GitHub App "DFX Agent" (App 6080269, slug `dfx-agent`; "DFX agent CI", `dfx-agent-ci`, until 2026-12-10) is green on its current head; the rulesets require that check from that App alone.
+  No ruleset of a `develop` branch requires it (withdrawn on 2026-12-21 by the owner's order, ADR-1921 correction): a person can always merge into `develop` by hand.
   The agent never submits an approving review; a person's approval keeps the meaning the rulesets give it.
   The App's gate judges each pull request by a versioned policy (`approval-policy.json`: Review 1 and Review 2 by the A38 guard's own rule or the owner's waiver line, every check of the head green, no conflict, the release rule `develop` -> `staging` -> `main`, merges into `main` by a person) and, once the guards stop doing it, also releases the held CI runs of a fork's pull request;
   a new head has no approval until it is judged.
@@ -191,6 +194,7 @@ is a **required check from one App**:
 - every ruleset of a branch that the policy names requires the status check `agent/approval` with `integration_id`
   6 080 269, the ID of "DFX Agent" (`GET /apps/dfx-agent`; until 2026-12-10 "DFX agent CI", `GET /apps/dfx-agent-ci`) - GitHub counts only check runs that App created, so no
   other App, workflow (`github-actions` is App 15 368), person or token can satisfy it;
+  withdrawn on 2026-12-21 for every `develop` branch by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), correction): no instruction applies a required status check to a `develop` branch, and a person can always merge into `develop` by hand;
 - the gate and agent CI post through the same App, so agent CI never reports under the gate's name: the CI
   definition reserves the check name `approval` (`definition.RESERVED`), and the controller's client refuses the
   context `agent/approval` as status and as check run - a check of the pull request's code can never satisfy the
@@ -221,6 +225,7 @@ from the public rulesets pages; the API repository's rulesets were not readable 
   - Branch: develop
   - Change: add rule "Require status checks to pass": `agent/approval`, source "DFX Agent" (`integration_id` 6080269; "DFX agent CI" until 2026-12-10); add bypass: Organization admin, "For pull requests only"
   - Unchanged: 0 approvals, squash only, no force push, no deletion
+  - Withdrawn on 2026-12-21 by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): no instruction applies a required status check to a `develop` branch; a person can always merge into `develop` by hand
 - Repository: `agent`
   - Ruleset (ID): `staging` (29046077)
   - Branch: staging
@@ -236,6 +241,7 @@ from the public rulesets pages; the API repository's rulesets were not readable 
   - Branch: develop
   - Change: check and bypass as above
   - Unchanged: 0 approvals
+  - Withdrawn on 2026-12-21 by the owner's order (ADR-1921 correction): no instruction applies a required status check to a `develop` branch; a person can always merge into `develop` by hand
 - Repository: `app`
   - Ruleset (ID): `staging` (29132565)
   - Branch: staging
@@ -251,6 +257,7 @@ from the public rulesets pages; the API repository's rulesets were not readable 
   - Branch: develop
   - Change: check and bypass
   - Unchanged: 0 approvals
+  - Withdrawn on 2026-12-21 by the owner's order (ADR-1921 correction): no instruction applies a required status check to a `develop` branch; a person can always merge into `develop` by hand
 - Repository: `wallet-api`
   - Ruleset (ID): `staging` (29132626)
   - Branch: staging
@@ -266,6 +273,7 @@ from the public rulesets pages; the API repository's rulesets were not readable 
   - Branch: develop
   - Change: check and bypass (the second ruleset `approve_develop`, 21212021, needs no change)
   - Unchanged: 1 approval
+  - Withdrawn on 2026-12-21 by the owner's order (ADR-1921 correction): no instruction applies a required status check to a `develop` branch; a person can always merge into `develop` by hand
 - Repository: `front-api`
   - Ruleset (ID): `staging` (29124349)
   - Branch: staging
@@ -281,6 +289,7 @@ from the public rulesets pages; the API repository's rulesets were not readable 
   - Branch: each
   - Change: check and bypass; `main` "Restrict updates"
   - Unchanged: its review counts
+  - Withdrawn on 2026-12-21 for its `develop` ruleset by the owner's order (ADR-1921 correction): no instruction applies a required status check to a `develop` branch; a person can always merge into `develop` by hand; `staging` and `main` stay as above
 
 The check goes in only after the gate posts `agent/approval` on every open pull request of the repository (section 8
 step 3); before, the ruleset would block every merge.
@@ -514,6 +523,8 @@ The release pull requests stay `agent CI`'s and the release workflows' (opening 
    update restriction; then the organization settings of section 2 (Actions may not approve pull requests; default
    workflow token read-only).
    The review counts stay.
+   Withdrawn on 2026-12-21 for `develop` of every repository by the owner's order (ADR-1921, "Correction of 2026-12-21 (owner order)"): no instruction applies a required status check to a `develop` branch; a person can always merge into `develop` by hand.
+   The steps for `staging` and `main` stay.
 5. **Production** (amended on 2026-12-19: STG, like DEV, holds no record of a real DFX organization, see the addendum of that day).
    `environments.prd` true in its own pull request, and `APPROVAL_GATE=on` on the production central executor.
 6. **Switch-over, per repository** (section 7 phase 2): `a38.inline` names it and `release_held_runs.enabled` turns on
@@ -680,9 +691,10 @@ hardware.
    organization) and its active webhook with the events of section 10.
 8. The issue coordinator's `await_ready` for a repository in `a38.guard_removed`: take the gate's `agent/approval`
    (from the App `check_app_id`) instead of the guard's status and Ready (second addendum of 2026-12-11).
-9. The `develop` ruleset of this repository requires the check `check` of `platform-pr-check` (GitHub Actions, App
+9. ~~The `develop` ruleset of this repository requires the check `check` of `platform-pr-check` (GitHub Actions, App
    15 368), so a person's merge also needs the light check that the guard's lifecycle demanded before (owner's admin
-   account; second addendum of 2026-12-11).
+   account; second addendum of 2026-12-11).~~
+   Withdrawn on 2026-12-21 by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): no ruleset of `develop` requires a status check, and GitHub never blocks a person's merge by hand into `develop` on a check.
 
 ## Alternatives considered
 
@@ -810,6 +822,7 @@ The owner's order of the addendum above, carried to its end: the separate A38 ru
   before it set Ready, which gated no merge.
   With the guard gone, auto-merge still demands it
   (`lifecycle.required_workflows`, ADR-695); for a person's merge it is the ruleset's to require (follow-up 9).
+  Withdrawn on 2026-12-21 (follow-up 9, ADR-1921 correction): no ruleset of `develop` requires it; the person who merges checks the light checks by hand.
   Who starts them (2026-12-18): this repository keeps its gate `ci-after-review-1.yml`; a repository whose phase 3
   also retired that gate names its light workflows in `lifecycle.light_workflows` of its trusted `.github/pr-guard.json`,
   and the platform's CI controller dispatches them after the defect-free Review 1 comment of the head (ADR-902,
@@ -863,6 +876,7 @@ The owner's order of the addendum above, carried to its end: the separate A38 ru
   webhook feed (ADR-538 P2, #1028, which replaces #944) and step 3 (`AGENT_RUNNER_APPROVAL_GATE=on` on that device,
   with the policy's switch for `dev` on in `approval-policy.json`).
   The check becomes a merge gate only with the rulesets of step 4.
+  For `develop` of every repository step 4 is withdrawn (owner order of 2026-12-21, ADR-1921 correction).
 - **Fail-closed effects to expect.**
   A head pushed before the merge may still carry a red `A38 / report` status;
   every failing status of a head keeps `agent/approval` red, so such a head needs a new push.

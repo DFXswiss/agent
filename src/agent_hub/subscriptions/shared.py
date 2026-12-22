@@ -53,12 +53,13 @@ SHARED_ANSWER = 5000
 8 MiB the signed clients accept (about 0.6 KB a row of the list and 1.1 KB of the summary; the summary also holds 200
 own records and 1000 token files). Reported when exceeded, never a cut (module docstring)."""
 OWNER_IN_ORG = (
-    "EXISTS (SELECT 1 FROM hub.org_member m WHERE m.principal_id = {owner} AND m.org_id::text = {org}"
-    " AND m.removed_seq IS NULL)"
+    "({owner}::text = {org} OR EXISTS (SELECT 1 FROM hub.org_member m WHERE m.principal_id = {owner}"
+    " AND m.org_id::text = {org} AND m.removed_seq IS NULL))"
 )
 """The membership condition of the rule: the owner `{owner}` is an active member of the organization `{org}` (a text
-ID) the use names. The mirror is written by the owner's client, so an organization the owner does not belong to - never
-did or left - never counts (ADR-788 section 1)."""
+ID) the use names, or is that organization itself (a subscription the organization owns, ADR-1892). The mirror is
+written by the owner's client, so an organization the owner does not belong to - never did or left - never counts
+(ADR-788 section 1)."""
 RELEASED = (
     "SELECT c.id, c.owner_id, u.pool, ARRAY(SELECT o.value FROM jsonb_array_elements_text(u.orgs) o(value)"
     " WHERE o.value = ANY(%(orgs)s::text[]) AND "
@@ -89,10 +90,19 @@ class Release:
 
 def released_in(connection: Connection, orgs: Sequence[str], platform: PlatformState | None) -> list[Release]:
     """The rule (module docstring): the further subscriptions sessions of `orgs` may use; the pool counts only with a
-    verified platform state."""
+    verified platform state. `RELEASED` runs without JIT compilation (`SET LOCAL jit = off`, in a transaction of its
+    own, or a savepoint of the caller's, whose rest then runs without it as well): at 1,000 released records the
+    planner's estimate passes the JIT thresholds, and with JIT every call compiled and took 82-165 ms; without it a call
+    takes 5 to 27 ms for 5 to 5,000 asked organizations (`test_release_statement_timing.py`;
+    `docs/platform/hub-call-inventory.md`, A11)."""
     asked = sorted(set(orgs))
     granted = [] if platform is None else [org for org in asked if platform.operator_subscribed(org)]
-    rows = connection.execute(RELEASED, {"orgs": asked, "pooled": bool(granted)}).fetchall()
+    with connection.transaction():
+        # no JIT: compiling costs more than this read takes, as `agent_hub.monitoring.capacity._no_jit` does it;
+        # importing that module here closes an import cycle (its imports reach `agent_hub.notifications.rules`, whose
+        # imports reach `agent_hub.agents.defaults` and this module)
+        connection.execute("SET LOCAL jit = off")
+        rows = connection.execute(RELEASED, {"orgs": asked, "pooled": bool(granted)}).fetchall()
     found = []
     for record, owner, pool, named in rows:
         # the pool counts only for a granted organization and when its owner holds the platform role `operator`

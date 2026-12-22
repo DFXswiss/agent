@@ -88,6 +88,7 @@ AUDIT_ACTIONS = frozenset(
         "pull_ignore.remove",
         "read.org.pull_open_counts",  # ADR-1516
         "read.org.pull_open_history",  # the history of the open pull requests (`agent_hub.pulls.history`)
+        "read.org.pull_open_list",  # ADR-1516 section 5
         "read.org.pull_overview",  # ADR-1516
         "org.pull_overview",  # ADR-1516
         "read.platform.github_hooks",
@@ -241,6 +242,7 @@ AUDIT_ACTIONS = frozenset(
         "github.default",
         "github.enablement",
         "github.installation",
+        "github.head_read_installation",
         "agent.confirm",
         "agent.handover",
         "session.orchestrator",
@@ -250,6 +252,7 @@ AUDIT_ACTIONS = frozenset(
         "agent.pairing",
         "agent.register",
         "agent.revoke",
+        "agent.takeover",
         "audit.repeat",
         "auth.login",
         "auth.passkey_add",
@@ -274,6 +277,11 @@ AUDIT_ACTIONS = frozenset(
         "credential.delete",
         "credential.put",
         "credential.rotate",
+        "subscription.transfer_start",
+        "subscription.transfer_item",
+        "read.org.subscriptions",
+        "read.org.subscription_transfers",
+        "read.org.subscription_transfer",
         "vault.put",
         "vault.policy",
         "vault.revoke",
@@ -383,6 +391,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.notices",  # ADR-1316 P4
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_repos",
+        "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",
         "attachment.stored",

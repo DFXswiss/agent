@@ -1,10 +1,11 @@
 # ADR-1299: No work for a device whose runner is below the minimum runner version
 
 Status: Accepted (2026-12-15), the owner's rule of 2026-12-15 after a hub release ran ahead of the runners
+Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) (2026-12-21): the minimum is at most the runner version of its release and rises for VM operation only (section 1).
 
 - [KONZEPT](../KONZEPT.md): [E-89](../KONZEPT.md#e-89), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
 - Deviates from DESIGN.md: no
-- Summary: Every release has one runner version, a whole number the runner names on every connection of its live channel; the hub release expects the version of its own release.
+- Summary: Every release has one runner version, a whole number the runner names on every connection of its live channel; the hub release expects a minimum that is never above the version of its own release (since ADR-1932 raised for VM operation only).
   A device whose running runner is below it, or names none, gets no new work from the hub: no session, follow-up, move, successor, subagent and no operation handed to it as a central executor.
   Running work is not stopped; work that has no other device waits visibly with `device_outdated` and is never placed on the old device.
   The device lists show `below_minimum_version` with the running and the expected version.
@@ -23,8 +24,8 @@ The owner's rule, in the owner's words: „wenn eine Maschine nicht die erwartet
 ### 1. One runner version per release, one source
 
 `agent_runner.sync.ws.RUNNER_VERSION` is the runner version of the release, a whole number.
-`agent_hub.device.runner_version.MINIMUM` is the version the hub of the release expects; a test keeps both equal, so the number exists once per release and a hub never expects a runner its own release does not ship.
-A release raises the number when its hub needs the runner of that release: an order, a field or an answer an older runner does not carry out.
+`agent_hub.device.runner_version.MINIMUM` is the version the hub of the release expects; a test keeps it at most `RUNNER_VERSION`, so a hub never expects a runner its own release does not ship.
+A release raises `RUNNER_VERSION` when its runner carries out something an older runner does not; since ADR-1932 the minimum follows only for VM operation, never for a business rule.
 It is no setting, neither of a device nor of an environment, and no feature switch: a bug fix never sits behind a switch.
 Versions compare as numbers.
 
@@ -50,7 +51,8 @@ The runner decides nothing with the number (rule E-76); the hub judges it.
   - Its device state lists no pending prompt of a session that has started and no open instruction of a child placed apart from its parent (`runner_version.withheld`); a follow-up prompt to such a main session sends no hint and tells its author that it waits for a device.
     A start the hub handed before keeps its first instruction.
   - The failover sweep (every 15 s) takes each task with a session there that rests (`idle`, `suspended`) and holds a pending prompt or an open instruction, while none of its sessions there does something.
-    Its main session there: the task's sessions on that device end `stopped` with `device_failed` and their operations end, and the successor takes the pending prompts from the newest checkpoint (`agent_hub.sessions.failover.successor`), placed on a device that meets the minimum.
+    It takes such a task only once the device has been below the minimum for two hours (`outdated.GRACE`, amendment of 2026-12-21 below).
+    Its main session there: the task's sessions on that device end `stopped` with `runner_not_updated` and their operations end, and the successor takes the pending prompts from the newest checkpoint (`agent_hub.sessions.failover.successor`), placed on a device that meets the minimum.
   - Without such a device the successor waits with the scheduler's reason, `device_outdated` when every online device is below the minimum, and the rescheduling places it once a device meets it.
   - A child there whose main session runs elsewhere ends like a child on a failed device; the main session may ask for a new subagent.
   - A running turn is never ended: the task is taken once its sessions there rest.
@@ -73,7 +75,7 @@ A waiting session is placed by the next rescheduling once a device meets the min
 
 ### 6. Release order: the runners before the hub
 
-A release that raises the runner version releases its runners first and its hub after them, an exception to "update the hub before the runners" ([hub-operation.md §1](../runbooks/hub-operation.md#1-operating-rules)).
+A release that raises the minimum runner version releases its runners first and its hub after them (since ADR-1932 a release that raises only `RUNNER_VERSION` keeps the usual order, because its hub accepts the older runners), an exception to "update the hub before the runners" ([hub-operation.md §1](../runbooks/hub-operation.md#1-operating-rules)).
 An older hub ignores the header `Agent-Runner-Version`, so the new runners run under it as before; when the hub of the release starts, every device whose runner switched meets the minimum at once, and only a device that really did not get the runner is held back.
 The release command lives with the hub stack in the operator's infrastructure repository, not in this repository, and its phases put the hub before the runners ([platform-release.md §1](../runbooks/platform-release.md#1-what-one-release-does)); the order an operator follows is in [platform-release.md §1.2](../runbooks/platform-release.md#12-a-release-that-raises-the-runner-version).
 The rule holds for every device ("eine Maschine"), also a device an organization owns: the runner package of the release for own devices is published before the hub as well ([own-device-release.md](../runbooks/own-device-release.md)), and such a device installs it by itself or its owner installs it at once.
@@ -93,3 +95,21 @@ The rule holds for every device ("eine Maschine"), also a device an organization
 
 - The commit of the release as the version: commits do not order, and a release that does not change the runner does not switch it (`release.plan runner=keep`), so the hub would refuse devices that run a fitting runner.
 - A feature token in `Agent-Features`: the tests and tools set the feature list of a device for many other reasons, and a token cut off by the bound of the list would read as an old runner.
+
+## Amendment of 2026-12-21: a release does not end resting sessions
+
+On 2026-12-21 the hub was released with a minimum its runners did not have yet, for more than an hour.
+In that time the failover sweep ended eight resting sessions on four online devices `stopped` with `device_failed`, each within seconds of a new prompt, and rebuilt them elsewhere: twenty minutes lost and a context restored for nothing.
+The device had not failed: it was online and only waited for its runner's update.
+
+- A resting session on a device below the minimum now stays there for `agent_hub.failover.outdated.GRACE` (two hours).
+  The grace counts from the first connection the hub judged below (`device.runner_below_since`, migration `20261221172355_device_runner_below_since`), so a reconnect with the same old runner does not restart it.
+  Its new instructions stay withheld, and the runner takes them in place once it reports the minimum: nothing is stopped and nothing replaced.
+- Monitor work does not wait for the grace (Review 2 at 31769a0): a monitor's wake or due run and a notice or open message to the owner's hosted orchestrator (`outdated.monitor_work`) reach no such device, and two hours without them would raise the monitor's dead-man alert in every release.
+  A resting session with monitor work moves at once, as before this amendment, with `runner_not_updated`.
+- Only after the grace does the sweep move it, as section 3 says, with the reason `runner_not_updated` instead of `device_failed`, for the ended sessions and the first transition of the successor.
+  `device_failed` stays for a device that is gone (`agent_hub.failover.sweep`).
+- The successor's row says `runner_not_updated: true`, and the device state lists no failover for it: the session it continues rested and accepted no instruction (contracts/changes/RUNNER-NOT-UPDATED.md).
+- The successor pins the task's newest complete checkpoint like every successor, so the move waits until the checkpoint of the session's last turn is complete, at most `agent_hub.failover.outdated.CHECKPOINT_WAIT` (10 minutes) after the session began to rest (Review 2 at c8baaac).
+- The operations of the ended sessions still end with the operation error code `device_failed`, whose texts already name a runner below the minimum.
+- `AGENT_HUB_DEVICE_FAILOVER_SECONDS` stays as it is: it bounds the wait for an offline device, while the grace bounds the wait for an online device whose runner is not updated yet.

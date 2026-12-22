@@ -143,6 +143,7 @@
   "rights_denied",
   "rotation_required",
   "rp_id_mismatch",
+  "runner_not_updated",
   "runner_outdated",
   "runtime_exceeded",
   "sandbox_failed",

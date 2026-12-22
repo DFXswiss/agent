@@ -7,8 +7,8 @@
 //   computer, the model settings, "Continue" after an empty balance, "Continue with DFX access" while the own
 //   subscription is used up (ADR-081 section 5), "Try again" only where a new attempt can help, nothing else (the
 //   entry's title is always the link to the task; a task on a failed device moves by itself, rule E-78 point 6);
-// - the text of a reason that continues by itself at a time (`quota_wait`, `quota_choice`, `github_wait`,
-//   `model_retry`) names that time
+// - the text of a reason that continues by itself at a time (`quota_wait`, `quota_choice`, `model_retry`) names
+//   that time, and that of `github_wait` the time it is checked again (ADR-1051 addendum of 2026-12-21)
 //   (`reason-text.ts`, only for the lazily loaded view);
 // - the prompt of an approval: exactly `Approved.` or `Declined.` (English in every locale, so the agent reads the
 //   same), then a blank line and the comment when one was given;
@@ -60,7 +60,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // platform's one wake did not finish it (ADR-1490): a person looks at the task
     'pulls_unfinished',
   ],
-  // `github_wait`: an operation waits for the GitHub account's quota and goes on by itself at a time (HOT-52);
+  // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
+  // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);
   // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)
   working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait', 'model_retry'],
   // `unstarted`: nobody started an agent on the task (HOT-53)

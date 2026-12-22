@@ -140,7 +140,7 @@ def connect(
     obeyed = announced(connection, device_id, MODEL_ACCESS_ORDER)
     record_features(connection, device_id, features)
     if runner is not None:
-        runner_version.record(connection, device_id, runner)
+        runner_version.record(connection, device_id, runner, now)
     if MODEL_ACCESS_ORDER in features and not obeyed:
         # the runner obeys the access orders from now on: its live sessions get orders that count (ADR-818 section 7)
         from agent_hub.models import access  # noqa: PLC0415 - the decision imports the session area, which imports this

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-subscription-transfer-item.request.json",
+  "title": "PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription} request",
+  "description": "One record of a job (ADR-1892 section 4), by the job's starter while it is an active admin: the record sealed for the new owner under its current epoch with the same ID and version expected_version + 1, or failed with the client's reason (a short code) when it could not move it.",
+  "type": "object",
+  "properties": {
+    "record": {
+      "$ref": "../common.json#/$defs/credential_record"
+    },
+    "expected_version": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "failed": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,64}$"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

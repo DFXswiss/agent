@@ -5,10 +5,27 @@ The owner's rule of 2026-12-15, in the owner's words: „wenn eine Maschine nich
 Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
 
 **The version.** A runner version is a whole number of the release, `agent_runner.sync.ws.RUNNER_VERSION`; a release
-raises it when its hub needs a runner of that release - an order, a field or an answer an older runner does not carry
-out. `MINIMUM` is the version this hub release expects; a test keeps both equal, so the number exists once per release
-and a hub never expects a version the runner of its own release does not have. Versions compare as numbers: a device
-meets the minimum when its running version is at least `MINIMUM`.
+raises it when its runner carries out something an older runner does not. `MINIMUM` is the version this hub release
+expects; it is never above the runner version of its own release (a test), so a hub never expects a version the runner
+of its own release does not have. Versions compare as numbers: a device meets the minimum when its running version is
+at least `MINIMUM`.
+
+**The minimum rises for VM operation only** (owner, 2026-12-21: „runner sind lim vm runner, sie lassen eine lim vm
+laufen“; rule E-78, ADR-538, ADR-820). A runner device runs, stops, sizes and connects Lima VMs; a business rule - which
+model Review 2 names, when a pull request may leave draft, which notices exist - is the hub's and never needs a runner
+release. So the hub raises `MINIMUM` only when a device that ignores a new order of VM operation would run a VM wrong
+(`work_max_cpus`, ADR-1836). `RAISES` records the reason of every runner version with its kind, and
+`tests/platform/hub/device/test_runner_minimum_vm_only.py` refuses a `MINIMUM` whose reason is not of the kind `VM`
+(ADR-1932). The incident that set the rule: ADR-1882 raised the
+minimum to 7 for `review2_models` (a business rule the runner's GitHub gates read); the hub was released on 2026-12-21
+before the runners, and from then on no new session of the DFX organization started (`device_outdated`). The minimum
+went back to 6: while it is below 7, the hub's decision of every base is the base's `review2_model`, also when the
+release's acceptance artifact accepts the preferred program (`agent_hub.automerge.rules.policy.gates_take_decision`),
+and a runner of version 6 takes that model itself, so its gates decide the same (the same test pins this until the
+gates leave the runner). Since WP-29c (ADR-1932, amendment of 2026-12-21) the pre-check of `github.merge` on a runner
+of this release judges no reviews, no Review 2 model and no light checks (the device's auto-merge attempt still does
+until #1938, WP-29a, and the Ready rule until #1939, WP-29b), and the same test also fails when a runner module reads
+the Review 2 model outside its shrinking allow-list.
 
 **What the device reports.** The runner names its version in the header `Agent-Runner-Version` of the signed upgrade
 request of `GET /v1/device/ws`, next to `Agent-Features` (a header: an older hub ignores it). The hub stores it on
@@ -35,6 +52,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
@@ -45,15 +63,44 @@ Connection = psycopg.Connection[Any]
 HEADER = "agent-runner-version"
 """The header of the upgrade request of `GET /v1/device/ws` that names the runner's version (lower case, as Starlette
 gives the headers)."""
-MINIMUM = 7
-"""The runner version this hub release expects (module docstring); equal to `agent_runner.sync.ws.RUNNER_VERSION` of
-the same release (a test keeps them equal). 2 since ADR-1316 P5: a runner of version 1 reads the facts itself and never
-carries out an attempt the hub orders with its own head key. 3 since ADR-1417: a runner of version 2 drops the notices
-of the kind `coordinator`. 4 since ADR-1517: a runner of version 3 drops the notices of the kind `pull`. 5 since
-ADR-1490: a runner of version 4 drops the notices of the kind `supervision`. 6 since ADR-1836: a runner of version 5
-ignores `work_max_cpus` of the device state and would start an ordinary work VM above the cap. 7 since ADR-1882: a
-runner of version 6 ignores `review2_models` of the device state, so its gates would keep requiring the base's
-`review2_model` after the hub decided the preferred one, and it refuses the review record of the preferred model."""
+VM = "vm"
+"""The kind of a runner version whose runner carries out a new order of VM operation - running, stopping, sizing or
+connecting a Lima VM - that an older runner would carry out wrong: the only kind `MINIMUM` may rise for."""
+RULE = "rule"
+"""The kind of a runner version whose runner reads a business rule or carries out work that is not VM operation: the
+hub never expects it (module docstring, "The minimum rises for VM operation only")."""
+
+
+@dataclass(frozen=True)
+class Raise:
+    """Why a runner version exists: its decision record, its kind (`VM` or `RULE`) and what an older runner misses."""
+
+    adr: str
+    kind: str
+    reason: str
+
+
+RAISES: dict[int, Raise] = {
+    2: Raise("ADR-1316", RULE, "a runner of version 1 never carries out an auto-merge attempt the hub orders"),
+    3: Raise("ADR-1417", RULE, "a runner of version 2 drops the notices of the kind coordinator"),
+    4: Raise("ADR-1517", RULE, "a runner of version 3 drops the notices of the kind pull"),
+    5: Raise("ADR-1490", RULE, "a runner of version 4 drops the notices of the kind supervision"),
+    6: Raise("ADR-1836", VM, "a runner of version 5 ignores work_max_cpus and starts a work VM above the cap"),
+    7: Raise("ADR-1882", RULE, "a runner of version 6 ignores review2_models; its GitHub gates take the base's model"),
+    8: Raise(
+        "ADR-1417",
+        RULE,
+        "a runner of version 7 ignores the turn rules of task_modes and reads a core pull request from GitHub",
+    ),
+}
+"""The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are
+history, which the minimum of 6 covers anyway. A new runner version adds its entry here; the test of the rule refuses a
+`MINIMUM` whose entry is not `VM`."""
+MINIMUM = 6
+"""The runner version this hub release expects (module docstring): at most `agent_runner.sync.ws.RUNNER_VERSION` of the
+same release, and only ever raised for a reason of the kind `VM` (`RAISES`). 6 since ADR-1836: a runner of version 5
+ignores `work_max_cpus` of the device state and would start an ordinary work VM above the cap. ADR-1882 had raised it
+to 7 for `review2_models`, a business rule; withdrawn on 2026-12-21 (module docstring)."""
 VERSION_MAX = 2**31 - 1
 """The largest version: an `integer` column of PostgreSQL."""
 BELOW_MINIMUM_VERSION = "below_minimum_version"
@@ -103,12 +150,22 @@ def device_below(connection: Connection, device_id: object) -> bool:
     return row is None or not row[0]
 
 
-def record(connection: Connection, device_id: object, reported: Reported) -> None:
+def record(connection: Connection, device_id: object, reported: Reported, now: datetime | None = None) -> None:
     """Store the version the device's runner reported on this connection (also None: an older runner replaced a newer
-    one); no write when it did not change."""
+    one), and since when it is below `MINIMUM` (`runner_below_since`, migration
+    `20261221172355_device_runner_below_since`): the hub time `now` of the first connection judged below, kept across
+    reconnects while the runner stays below - also after an update to another version still below -, cleared once it
+    meets the minimum (`agent_hub.failover.outdated.GRACE` counts from it). The live channel always names `now`; a
+    caller without a clock (the test doubles, which report the minimum) may leave it out. No write when nothing
+    changed."""
+    below_since = (now or datetime.now(UTC)) if below(reported.version) else None
     connection.execute(
-        "UPDATE hub.device SET runner_version = %s WHERE id = %s AND runner_version IS DISTINCT FROM %s",
-        (reported.version, device_id, reported.version),
+        "UPDATE hub.device SET runner_version = %s,"
+        " runner_below_since = CASE WHEN %s::timestamptz IS NULL THEN NULL"
+        " ELSE COALESCE(runner_below_since, %s::timestamptz) END"
+        " WHERE id = %s AND (runner_version IS DISTINCT FROM %s"
+        " OR (runner_below_since IS NULL) IS DISTINCT FROM (%s::timestamptz IS NULL))",
+        (reported.version, below_since, below_since, device_id, reported.version, below_since),
     )
 
 
