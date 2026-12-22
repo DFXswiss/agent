@@ -27,9 +27,11 @@ call still must stay below `BOUND`.
 **The state before the job.** `test_a_new_task_of_the_private_organization_before_the_signature_job` measures that
 state on its own: `BEFORE_JOB` requests of `POST /v1/tasks`, each right after `_restart` of #1942's timing test (the
 hub's process caches emptied, the kept signature checks among them, and new connections), without the job. The bound
-is asserted on every one of them by the hub's measure, strict, as on every other timed request of this file: no
-request of that state ever went over it in this test (42.1 to 88.7 ms by the hub's measure on 3a2fc45 and 43c0321).
-This file lists nothing as a known violation. The cold first request of a scene that was never warmed (174dbc0, the
+is asserted on every one of them by the hub's measure, strict, as on every other timed request of this file; in its
+own runs it took 42.1 to 88.7 ms by the hub's measure on 3a2fc45, 43c0321 and 09cb6de, but a review measured it on
+3a2fc45 at 78.9, 46.1 and 165.1 ms (1 of 3 at 100 ms or more), recorded in V7 of `docs/platform/hub-call-inventory.md`
+as a violation until a CI run measures the state within the bound. This file lists nothing as a known violation, so
+such a request fails it. The cold first request of a scene that was never warmed (174dbc0, the
 client's measure, 84.3 to 202.9 ms) stays recorded in V7 of `docs/platform/hub-call-inventory.md` as a violation with
 its figures; it is not the state this test measures."""
 
@@ -457,10 +459,13 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     /v1/tasks/{task}/prompts` to a task whose main session stopped (V6 of `docs/platform/hub-call-inventory.md`) and
     `POST /v1/device/operations` with a `subagent.request` of such a session (V33). Each new session is placed on one
     of the admin organizations' released subscriptions. Each request is judged by the hub's own measure (`_hub_each`);
-    the client's is printed beside it."""
+    the client's is printed beside it. The tasks whose main session ran and stopped (`_ended`) are the test's own setup,
+    no timed hub request: their session walk runs inside `statement_budget.fixture_setup`, so its statements (a slow
+    `COMMIT` of the test's own writes among them) are reported, not failed."""
     writer, desk, ops = keys.bill.scene.writer, keys.bill.meter.desk, keys.bill.meter.ops
     _only_scene_device(keys)
-    tasks = [_ended(keys) for _ in range(TRIES)]
+    with statement_budget.fixture_setup("ended_tasks"):
+        tasks = [_ended(keys) for _ in range(TRIES)]
     _task, parent = ops.session(keys.device)
     desk.set_capacity(
         keys.device,
