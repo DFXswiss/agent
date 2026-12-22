@@ -266,6 +266,31 @@ def test_a_pull_request_one_of_whose_links_ended_is_not_open(ops: Ops) -> None:
     assert (page["items"], page["counts"]["open"], page["counts"]["stale"]) == ([], 0, 0)
 
 
+def test_removing_the_oldest_link_keeps_the_pull_request_open_once(ops: Ops) -> None:
+    """A person's link is the oldest of the pull request; a device's link under the next epoch is marked with it. When
+    the person removes their link, the device's link becomes the counted one (`same.detach`): the pull request stays
+    one open row instead of disappearing from the list and every figure."""
+    scene, desk = ops.scene, ops.desk
+    task, _session = ops.session()
+    person = {"epoch": 1, "tag": tag(1), "sealed": body(task, scene.writer.id, scene.wg, 1), "task_id": task}
+    path = f"/v1/workgroups/{scene.wg}/pr-links"
+    assert error(scene.writer.browser.post(path, json=person))[0] == 201
+    rotate(ops, 2)
+    _second, continuer = ops.session()
+    assert link(ops, continuer, 2, aliases=aliases(1)) == (200, {"replayed": False})
+    made(ops, 1, 2 * DAY)
+    assert stored(ops) == [(1, tag(1), None, None), (2, tag(2), 1, tag(1))]
+    assert error(scene.writer.browser.delete(f"{path}/1/{tag(1)}")) == (200, {"deleted": True})
+    assert stored(ops) == [(2, tag(2), None, None)]
+    page = first_page(ops)
+    assert ([row["epoch"] for row in page["items"]], page["counts"]["open"]) == ([2], 1)
+    assert [(row[0], row[2], row[3]) for row in audit_rows(desk, same.SAME)][-1] == (
+        "user",
+        tag(2),
+        {"epoch": 2, "same_epoch": None, "same_tag": None},
+    )
+
+
 def test_refused_tags(ops: Ops) -> None:
     """At most one tag per epoch (a pull request has one tag under each key), none under the epoch of the request's
     own tag; the member's route needs `wg:write` and two tags."""

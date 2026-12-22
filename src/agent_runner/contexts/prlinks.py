@@ -21,8 +21,8 @@ so the link exists ("details unavailable") instead of failing.
 Every registration also names `aliases` (contracts/changes/PR-LINK-SAME.md): the tag of the pull request under every
 other epoch of the workgroup the device holds a key of (`aliases`, at most `ALIASES_MAX`), so the hub marks a link
 stored under an older epoch and this one as one pull request and counts it once. The involvement rows send them too
-(`contexts.involvement`). An older hub refuses the field (`request_invalid` at `/aliases`); the request is then sent
-once more without it (`send`).
+(`contexts.involvement`). An older hub refuses the field (`request_invalid` at the body's pointer `""`); the request
+is then sent once more without it (`send`).
 
 The operations are read from `runner.operation` (`store.pr_link_work`), not from the single `op_finished` notifier of
 RUN-14 (which pings sessions and is only called for answers that came after the MCP call returned `pending`): every
@@ -71,12 +71,13 @@ async def aliases(env: ContextEnv, wg_id: str, epoch: int, repo: str, number: in
 
 
 async def send(env: ContextEnv, target: str, body: dict[str, object]) -> None:
-    """`POST target` with `body`; once more without `aliases` when an older hub refuses the field (`request_invalid`
-    whose pointers name `/aliases`), so the registration is stored as before."""
+    """`POST target` with `body`; once more without `aliases` when an older hub refuses the field, so the registration
+    is stored as before: `request_invalid` whose pointers name the body itself (`""`, the pointer a hub gives an unknown
+    top-level field, `agent_hub.http.handlers.pointers`) or `/aliases`."""
     try:
         await env.hub.request("POST", target, body)
     except HubRefusal as refused:
-        if "aliases" not in body or not _names(refused, "/aliases"):
+        if "aliases" not in body or not (_names(refused, "") or _names(refused, "/aliases")):
             raise
         await env.hub.request("POST", target, {key: value for key, value in body.items() if key != "aliases"})
 

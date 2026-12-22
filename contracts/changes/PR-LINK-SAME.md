@@ -36,8 +36,8 @@ Additive contract change (ADR-027 section 3); the hub is released before the run
 
 ## Clients
 
-- The runner sends `aliases` with every link and involvement row it registers (`agent_runner.contexts.prlinks`, `agent_runner.contexts.involvement`): the tags of the pull request under every other epoch of the workgroup it holds a key of (`agent_runner.contexts.checkpoint.other_keys`).
-  - An older hub refuses the unknown field (`request_invalid` whose pointers name `/aliases`); the registration is then sent once more without it, as for `sealed`.
+- The runner sends `aliases` with every link and involvement row it registers (`agent_runner.contexts.prlinks`, `agent_runner.contexts.involvement`): the tags of the pull request under every other epoch of the workgroup it holds a key of (`agent_runner.contexts.prlinks.aliases`).
+  - An older hub refuses the unknown field (`request_invalid` whose pointers name the body itself, `""`, as the hub points at the object of an unknown field); the registration is then sent once more without it.
 - `agent-platform pr same --wg <wg>` (`agent_platform.prsame`) reads the workgroup's open links, opens each body with the user's key of its epoch, and names the tags of every pull request with more than one open link (`POST .../pr-links/same`); `--dry-run` only prints them.
 
 ## Rollout

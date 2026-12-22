@@ -182,7 +182,8 @@ def register(
     transaction (`pulls.tasks.link_operation`, ADR-1137 section 6; `core_org` the organization of
     `AGENT_HUB_CORE_REPOS_ORG`); a replay writes nothing. `aliases`, the tags of the same pull request under the
     workgroup's other epochs the device holds, mark its links with the oldest one (`same.record`,
-    contracts/changes/PR-LINK-SAME.md), for a new row and a replay alike, after the audit lock."""
+    contracts/changes/PR-LINK-SAME.md), for a new row and a replay alike; their rows are locked before the audit
+    lock."""
     session = store.own_session(connection, view, device, session_id, main=False)
     known = connection.execute(
         "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
@@ -216,9 +217,16 @@ def register(
         found = cast(tuple[Any, ...], _find(connection, operation_id))
         if found[2] != session.session_id or not _same(found, epoch, tag, role):
             raise HubError("id_conflict")
-        if not aliases or not _mark(connection, session, device, [(epoch, tag), *aliases], now=now):
+        changes = same.record(connection, session.wg_id, [(epoch, tag), *aliases]) if aliases else []
+        if changes:
+            _mark(connection, session, device, changes, now=now)
+        else:
             recorder.unchanged()
         return True
+    # the rows of the pull request's links are locked before the audit lock (the lock order of the link writers,
+    # `watch._reread`); the second pass after the link takes only the row this request inserted
+    places = [(epoch, tag), *aliases]
+    early = same.record(connection, session.wg_id, places) if aliases else []
     # the audit lock before the link: the link of a working role takes its task's lock and the repository's lock
     # (migration `20261214231556_core_pull_claimed`, its lock order), which a close or reopen of the task takes after
     # the audit lock - holding them while waiting for the audit lock would close a cycle with it
@@ -251,7 +259,7 @@ def register(
         # as a device's link) becomes the task's link, so the conflict watch assigns it (ADR-608 amendment 2026-12-12)
         store.new_link(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
     if aliases:
-        _mark(connection, session, device, [(epoch, tag), *aliases], now=now)
+        _mark(connection, session, device, [*early, *same.record(connection, session.wg_id, places)], now=now)
     return False
 
 
@@ -259,15 +267,15 @@ def _mark(
     connection: Connection,
     session: store.SessionRow,
     device: UUID,
-    places: Sequence[tuple[int, str]],
+    changes: Sequence[same.Change],
     *,
     now: datetime,
-) -> int:
-    """`same.mark` of the row's tag and its aliases (`places`), under the audit lock (the lock order of `register`: the
-    audit lock before the links); the number of links changed."""
+) -> None:
+    """The audit rows `pr.same` of the links `same.record` marked, under the audit lock, which is taken after the rows
+    of the links (`register`)."""
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     actor = same.Actor("device", device, session.org_id, session_id=session.session_id, device_id=device)
-    return same.mark(connection, session.wg_id, actor, places, now=now)
+    same.audit(connection, session.wg_id, actor, changes, now=now)
 
 
 def ask(

@@ -728,10 +728,16 @@ def link_pr(
     ).fetchone()
     if known is None:
         raise _invalid("/epoch")
+    places = [(epoch, tag), *aliases]
+    # the rows of the pull request's links are locked before the audit lock of the link's own audit (the lock order of
+    # the link writers, `watch._reread`); the second pass takes only the row this request inserted, and the `pr.same`
+    # rows are appended after both
+    early = same.record(connection, session.wg_id, places) if aliases else []
     replayed = _link_pr(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
     if aliases:
+        late = same.record(connection, session.wg_id, places)
         actor = same.Actor("device", device, session.org_id, session_id=session.session_id, device_id=device)
-        same.mark(connection, session.wg_id, actor, [(epoch, tag), *aliases], now=now)
+        same.audit(connection, session.wg_id, actor, [*early, *late], now=now)
     return replayed
 
 
@@ -1224,8 +1230,13 @@ def unlink(
         raise HubError("not_found")
     if row[5] is None:
         raise HubError("id_conflict")
+    # the links marked with this one take the oldest of them as their counted link (contracts/changes/PR-LINK-SAME.md),
+    # their rows locked before the audit lock
+    moved = same.detach(connection, wg_id, (epoch, tag))
     connection.execute("DELETE FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s", (wg_id, epoch, tag))
-    _user_audit(connection, user, (_org_of(connection, wg_id), wg_id), now=now, action=UNLINKED, row=row)
+    org = _org_of(connection, wg_id)
+    _user_audit(connection, user, (org, wg_id), now=now, action=UNLINKED, row=row)
+    same.audit(connection, wg_id, same.Actor("user", user, org), moved, now=now)
     mark_frame(connection, effects, row[3])
 
 

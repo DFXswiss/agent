@@ -124,6 +124,31 @@ def record(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]
     return changes
 
 
+def detach(connection: Connection, wg_id: UUID, root: tuple[int, str]) -> list[Change]:
+    """Before a person's link `root` is removed (`agent_hub.contexts.store.unlink`): the links marked with it take the
+    oldest of them as their counted link - it loses its mark, the others are marked with it -, so the pull request stays
+    in the open list; the links changed, nothing when no link is marked with `root`."""
+    rows = connection.execute(
+        "SELECT epoch, tag, task_id, created_at, same_epoch, same_tag FROM hub.pr_link WHERE wg_id = %s"
+        ' AND same_epoch = %s AND same_tag = %s ORDER BY epoch, tag COLLATE "C" FOR UPDATE',
+        (wg_id, *root),
+    ).fetchall()
+    if not rows:
+        return []
+    oldest = min(rows, key=_age)
+    heir = (int(oldest[0]), str(oldest[1]))
+    changes: list[Change] = []
+    for row in rows:
+        key = (int(row[0]), str(row[1]))
+        target = None if key == heir else heir
+        connection.execute(
+            "UPDATE hub.pr_link SET same_epoch = %s, same_tag = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            (None if target is None else target[0], None if target is None else target[1], wg_id, *key),
+        )
+        changes.append(Change(epoch=key[0], tag=key[1], task_id=row[2], same=target))
+    return changes
+
+
 def _age(row: tuple[Any, ...]) -> tuple[datetime, int, bytes]:
     """The order of the oldest link: its creation, then the epoch, then the tag byte by byte (`COLLATE "C"`)."""
     return row[3], int(row[0]), str(row[1]).encode()
