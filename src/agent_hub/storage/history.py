@@ -401,6 +401,22 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the minimal VM launcher (ADR-2020, ML-03, 20261222201830_launcher_orders): an order ends once (its state), and
+        # the boot data of a start are cleared then and never kept (a single-use enrollment code, D-2020-9); the newest
+        # report of a device keeps what changes the device's state (version, instances, images, evidence snapshot),
+        # never the moving figures the next report carries again; the hub deletes no row of either
+        "launcher_order": (
+            Kept(DEVICE, ("id",), excluded=("boot",), watched=("state",), events="UPDATE", changed=True),
+        ),
+        "launcher_report": (
+            Kept(
+                DEVICE,
+                ("device_id",),
+                watched=("version", "instances", "images", "evidence"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # an update fires only for a change of what is watched (`changed`): most updates of a session - its state, its
         # transitions, a stop - change none of these columns; a delete keeps the whole row, as before
         "session": (

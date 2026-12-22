@@ -4,7 +4,8 @@ buckets), every single statement within 100 ms at production's volume.
 
 The estate: `WORK_VMS` running work VMs, each sampled every 15 s for `SAMPLES` samples (`WORK_VMS * SAMPLES` raw
 samples, production's raw table over its 7 h retention as `docs/platform/hub-call-inventory.md` records it, V2); every
-sample counts (`rollup.ran`: a running work VM), the worst case of that table. The pass's cursor stands
+sample counts (`rollup.ran`: a running work VM), the worst case of that table, and every sample a pass reads carries
+the disk reads of a runner since #1865 (DISK-SERIES, `DISK`), which the rollup takes in. The pass's cursor stands
 `PASS_INTERVAL` back, as after the previous pass. Two scenes:
 
 - `steady`: each sample received a second after its time, as the runners send them; the pass finds what a pass in
@@ -50,12 +51,25 @@ PASS_INTERVAL = timedelta(minutes=5)
 """The pass runs every five minutes: its cursor is the start of the previous pass."""
 BOUND_SECONDS = 0.100
 """ADR-1191 section 1, for every single statement."""
+DISK = 300
+"""The newest samples of every work VM that carry the disk reads (75 minutes): every sample a pass of either scene
+reads, its late-commit window and the backlog's hour included. The older ones are as an older runner sent them,
+without, which writes the scene with less I/O on a work VM of one core; the pass reads none of them."""
+READ = f"g < {DISK} AND g %% 7 <> 0"
+"""A sample with the guest's figures: every seventh sample's guest read timed out (a gap)."""
 WVM = "'wvm-' || lpad(to_hex(v), 8, '0')"
 SAMPLES_SQL = f"""
 INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, cpu_ratio, mem_used_bytes,
-  mem_limit_bytes, disk_used_bytes, disk_limit_bytes, uptime_seconds, reachable, state, cpus, received_at)
+  mem_limit_bytes, disk_used_bytes, disk_limit_bytes, uptime_seconds, reachable, state, cpus, disk_host_probe,
+  disk_guest_probe, guest_root_total_bytes, guest_root_used_bytes, guest_root_avail_bytes, guest_root_inodes_free,
+  guest_task_total_bytes, guest_task_used_bytes, guest_task_avail_bytes, guest_task_inodes_free, received_at)
 SELECT 'workvm', {WVM}, %(now)s - g * interval '15 seconds', %(device)s, %(session)s, 0.5, 1024, 2147483648, 10,
-  16106127360, 60, true, 'running', 2,
+  16106127360, 60, true, 'running', 2, CASE WHEN g < {DISK} THEN 'ok' END,
+  CASE WHEN g >= {DISK} THEN NULL WHEN g %% 7 = 0 THEN 'timeout' ELSE 'ok' END,
+  CASE WHEN {READ} THEN 10737418240 END, CASE WHEN {READ} THEN 3221225472 + g END,
+  CASE WHEN {READ} THEN 7516192768 - g END, CASE WHEN {READ} THEN 600000 END,
+  CASE WHEN {READ} THEN 42949672960 END, CASE WHEN {READ} THEN 1073741824 + g END,
+  CASE WHEN {READ} THEN 41875931136 - g END, CASE WHEN {READ} THEN 2600000 END,
   CASE WHEN g < %(backlog)s THEN %(now)s - interval '60 seconds' + g * interval '250 milliseconds'
     ELSE %(now)s - g * interval '15 seconds' + interval '1 second' END
 FROM generate_series(1, %(vms)s) v CROSS JOIN generate_series(0, %(samples)s - 1) g

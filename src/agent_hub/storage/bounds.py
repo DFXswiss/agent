@@ -882,6 +882,19 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per attempt of a test run the hub placed on a device (ADR-1776), ended and never deleted; its changes"
             " of state and target are kept in row_history (E-66)",
         ),
+        "launcher_order": (
+            "record",
+            "one per order of the minimal VM launcher to a device (start, stop, delete; ADR-2020 section 4, ML-03,"
+            " 20261222201830_launcher_orders), ended once (done, failed or expired by the job launcher.expire) and"
+            " never deleted (E-66); grows with the orders, the boot data of a start cleared when it ends; readers load"
+            " the queued orders of one device (index launcher_order_queued)",
+        ),
+        "launcher_report": (
+            "latest",
+            "one row per device: the newest report of its minimal VM launcher (ML-03), replaced by the next every 15 s;"
+            " a replaced version, instances, images or evidence snapshot is kept in row_history, the moving figures of"
+            " capacity and health are not",
+        ),
         "ci_handover": (
             "record",
             "one per CI check a short device handed to a device with room before the ADR-631 addendum of"

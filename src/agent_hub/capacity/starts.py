@@ -87,7 +87,7 @@ from agent_hub.capacity import disk, marks, rebalance, room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, announced
 from agent_hub.errors import HubError, busy
-from agent_hub.features import Switches
+from agent_hub.features import PLACED_TEST_RUNS, Switches
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import load, occupancy
 from agent_hub.scheduler.core import Candidate, judge, order
@@ -938,6 +938,10 @@ def dispatch(
     if req.action == "close":
         # only ends the caller's own ticket (and a run's live attempt): no placement lock (module docstring)
         return _close(db, key, now, operation=req.operation_id)
+    if req.kind == "run" and (switches is None or not switches.enabled(PLACED_TEST_RUNS)):
+        # the switch `placed_test_runs` is off: no kind `run`, as before ADR-1776; a close above still ends a ticket
+        # from before the switch went off
+        raise HubError("request_invalid")
     cap = work_cap.start_cap(switches, req.kind)
     if cap is not None and req.cpus > cap:
         # ADR-2054 (module docstring, "The one-core rule"): a constant comparison before any row of the task or

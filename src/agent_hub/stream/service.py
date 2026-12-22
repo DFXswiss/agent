@@ -48,6 +48,7 @@ from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.events import watched as watched_kinds
 from agent_hub.events.notify import Appended
+from agent_hub.features import PLACED_TEST_RUNS
 from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
@@ -536,7 +537,9 @@ class StreamService:
 
     async def _admit_run_end(self, device: UUID, placement: UUID, phase: str, role: str) -> bool:
         """Whether an end may join a placed run's stream (`agent_hub.runplace.stream.admitted`), checked in a worker
-        thread with the statements of a short call."""
+        thread with the statements of a short call; never while the switch `placed_test_runs` is off (no statement)."""
+        if not self.context.config.features.enabled(PLACED_TEST_RUNS):
+            return False
         try:
             await asyncio.to_thread(
                 self._transaction,

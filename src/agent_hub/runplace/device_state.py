@@ -12,6 +12,9 @@ its lease. The device carries each out (`agent_runner.runplace.target`) and stop
 stream. Absent for any other device. One statement (`store.announced_orders`): the device's feature by its primary key
 and its live attempts over the partial index of the live attempts of a target - the device state, violation V1 of the
 hub call inventory, must not grow slower by the section (ADR-1191).
+
+Only while the switch `placed_test_runs` is on (`agent_hub.features.PLACED_TEST_RUNS`): off, the section is absent
+for every device and no statement runs, so every runner keeps its test runs on its own path, as with a hub before it.
 """
 
 from __future__ import annotations
@@ -20,10 +23,13 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.device.state import OMIT, Section, StateRequest
+from agent_hub.features import PLACED_TEST_RUNS
 from agent_hub.runplace import store
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
+    if not request.config.features.enabled(PLACED_TEST_RUNS):
+        return {"run_placements": OMIT}
     orders = store.announced_orders(request.connection, request.device_id)
     return {"run_placements": OMIT if orders is None else orders}
 

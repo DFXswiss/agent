@@ -1251,6 +1251,9 @@ business (addendum 1).
   and `/proc/loadavg` over its control channel, 2 s at most; `unavailable` when it does not answer): the samples carry
   the busy share of its vCPUs and of its job limit (vCPUs - 1, `cpu_job_busy_ratio`), the CPU pressure and the load,
   and the overview gives its `cpu_state`.
+  The same call first prints the counters of its root file system and task volume (`stat -f` of `/` and `/workspace`
+  in one `sh -c` that then runs the `tail` in its place; DISK-SERIES, ADR-059 addendum 9): the samples carry the
+  guest's disk with the status of the read, and no further process starts on the host.
   The job helper (`workvm-job`, section 5) samples every job's own memory and
   CPU time, the VM's MemAvailable and memory PSI every 5 s from start to end into `/var/lib/workvm/jobs/ID/memory.jsonl`
   and answers `workvm-job memory ID` with that timeline (peak and OOM kills of the job's cgroup); the runner sends it

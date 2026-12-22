@@ -51,7 +51,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.capacity.room import _readable_time
 from agent_hub.errors import HubError
-from agent_hub.monitoring.read import MEMORY_COLUMNS
+from agent_hub.monitoring.read import DISK_COLUMNS, MEMORY_COLUMNS
 from agent_hub.outbox.base import ItemContext, moment, on_device
 from agent_hub.outbox.bodies import MetricSample, MetricsBody
 
@@ -76,6 +76,7 @@ COLUMNS = (
     "cpu_psi_some_total_usec",
     "load1",
     "cpu_probe",
+    *DISK_COLUMNS,
 )
 
 KEY_TYPES = ("text", "text", "timestamptz", "uuid", "uuid")
@@ -111,6 +112,8 @@ COLUMN_TYPES = {
     "cpu_psi_some_total_usec": "bigint",
     "load1": "real",
     "cpu_probe": "text",
+    # DISK-SERIES (#1865, migration 20261219200000_disk_series): the two read statuses are text, the figures bigint
+    **{name: "text" if name.endswith("_probe") else "bigint" for name in DISK_COLUMNS},
 }
 """The column type of each of `COLUMNS` in `hub.metric_sample`, the type its array is cast to in `INSERT`; `mem_alarms`
 (text[]) travels as its alarms joined by commas (`joined_alarms`), so a two-dimensional array is never needed."""

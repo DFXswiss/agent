@@ -12,6 +12,9 @@ reads its orders from `run_placements` of its desired state (`agent_hub.runplace
 No route carries a transfer: the order, the workspace and the result pass in flight over the two devices' own sockets
 `GET /v1/device/ws` (`agent_hub.runplace.stream`), as background work of those sockets.
 
+Both routes exist only while the switch `placed_test_runs` is on (`agent_hub.features.PLACED_TEST_RUNS`); off, they
+are no route (`404`), as before ADR-1776.
+
 **Timing (ADR-1191).** `report` and `cancel` are short writes: the attempt's row under its primary key and the
 ticket's row, a handful of statements.
 
@@ -31,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.features import PLACED_TEST_RUNS
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.runplace import store
@@ -71,7 +75,7 @@ async def _write[T](context: HubContext, work: Callable[[Any], T]) -> T:
     return await asyncio.to_thread(run)
 
 
-@router.post("/v1/device/run-placements/report", auth="device", right="device")
+@router.post("/v1/device/run-placements/report", auth="device", right="device", feature=PLACED_TEST_RUNS)
 async def post_report(context: Context, principal: ActiveDevice, body: ReportRequest) -> dict[str, Any]:
     """The target's report of an attempt (`store.report`). A refusal hints `reconcile` to the source, so its next poll
     of the work start places the run again at once."""
@@ -96,7 +100,7 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
     return answer
 
 
-@router.post("/v1/device/run-placements/cancel", auth="device", right="device")
+@router.post("/v1/device/run-placements/cancel", auth="device", right="device", feature=PLACED_TEST_RUNS)
 async def post_cancel(context: Context, principal: ActiveDevice, body: CancelRequest) -> dict[str, Any]:
     """The source ends its attempt (`store.cancel`); the target gets the hint `reconcile` and stops once its orders no
     longer name the attempt."""
