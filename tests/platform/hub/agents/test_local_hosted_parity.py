@@ -126,8 +126,16 @@ ORIGIN_PREDICATE = re.compile(
 column on different lines escapes it, and the review finds that."""
 ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "agents/scope.py": (5, "the definitions of the predicates"),
-    "agents/hosted.py": (1, "the hosted orchestrator's own record (ADR-763), no admission of an action"),
-    "agents/orchestrator.py": (11, "out of scope: pairing and handing over a session's agent (ADR-1750 section 2)"),
+    "agents/hosted.py": (
+        2,
+        "the hosted orchestrator's own record (ADR-763) and whether its session serves its tools (`connected`, the"
+        " delivery of a monitor notice, ADR-940 section 7), no admission of an action",
+    ),
+    "agents/orchestrator.py": (
+        15,
+        "out of scope: pairing, handing over and taking over a session's agent (ADR-1750 section 2; the takeover by the"
+        " next main session of the task, ADR-940 section 7)",
+    ),
     "agents/store.py": (1, "out of scope: the claim of a pairing (ADR-1750 section 2)"),
     "capacity/marks.py": (1, "a session's capacity mark, no admission of an action of the user"),
     "monitorops/notices.py": (1, "the delivery of a monitor notice to the hosted orchestrator's chat, no admission"),

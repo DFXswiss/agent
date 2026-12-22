@@ -90,18 +90,33 @@ KEPT = "SELECT variant, free_percent, measured_at FROM hub.urgency_figure WHERE 
 """The kept figures of an organization computed within `STALE` (the primary key of `hub.urgency_figure`)."""
 
 
+DEVICES = (
+    "SELECT DISTINCT s.device_id FROM hub.session s"
+    " WHERE s.state NOT IN ('stopped', 'failed') AND s.org_id = %(org)s AND s.depth = 0 AND s.device_id IS NOT NULL"
+)
+"""The devices of the organization's live main sessions: each may be held at its next decision (section 2), also a
+session whose first order is not recorded yet, and an open hold belongs to such a session. The literal state list is
+the predicate of the partial index `session_live` (migration `20261215134311_session_live`), so the statement reads
+only the live sessions of the hub, never the ended history of the organization (rule E-87)."""
+
+
 def org_figures(
     connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, *, admin: bool = False
 ) -> tuple[OrgFigure | None, OrgFigure | None]:
     """The figures of an organization in both variants, `(general, fable)`, over its rows read once, as
     `agent_hub.subscriptions.summary` computes them (ADR-1148 section 1: the one place of the figure); the job
-    `urgency.sweep` keeps them (`agent_hub.urgency.store.live_figures`). `admin`: the switch `admin_private_accesses`
-    (`summary.org_rows`, ADR-1907)."""
+    `urgency.sweep` keeps them (`agent_hub.urgency.store.live_figures`). Only the subscriptions its sessions can run
+    on count (ADR-1148 amendment of 2026-12-21): with a live main session on a device, the further subscriptions whose
+    owner's records one of these devices opens (`DEVICES`, `summary.org_rows` with `devices`) - a subscription none of
+    them opens is no quota of theirs (the incident of 2026-12-21: three subscriptions no task could use raised the
+    figure to 100 %); without one, every subscription as before, since no session is decided then. `admin`: the switch
+    `admin_private_accesses` (`summary.org_rows`, ADR-1907)."""
+    devices = [UUID(str(row[0])) for row in connection.execute(DEVICES, {"org": org}).fetchall()]
     # the admin organizations are asked only while the switch is on; off, the call is the former one
     rows = (
-        summary.org_rows(connection, org, now, platform, admin=True)
+        summary.org_rows(connection, org, now, platform, devices or None, admin=True)
         if admin
-        else summary.org_rows(connection, org, now, platform)
+        else summary.org_rows(connection, org, now, platform, devices or None)
     )
     general: OrgFigure | None = summary.org_figure(rows, now, fable=False)
     fable: OrgFigure | None = summary.org_figure(rows, now, fable=True)

@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-21).
 Amends the acceptance procedure of [ADR-021](021-single-agent-software-v1.md) as amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (`docs/platform/atk/PROGRAMS.md`, "The gate record" and steps 5 and 6 of "The acceptance run"); keeps [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) section 2.
+Amended on 2026-12-22 by pull request #1986: the acceptance alone does not make Review 2 into `develop` require the preferred model; [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2 holds as well.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-81](../KONZEPT.md#e-81)
 - Deviates from DESIGN.md: no
@@ -34,5 +35,5 @@ The report stays on the runner device where the person ran the suite, so the gat
 ## Consequences
 
 - The golden built from a release with this record names `codex_app_server` in `atk_passed`, and devices announce `agent.codex-app-server` from it.
-- The hub's artifact names `codex-app-server` accepted, so Review 2 into `develop` requires the preferred model of ADR-1882 from that release on.
+- The hub's artifact names `codex-app-server` accepted, so Review 2 into `develop` requires the preferred model of ADR-1882 once every device the hub gives work also takes the decision (ADR-1932 section 2); until then it requires the base's `review2_model`.
 - A later pin of the program fails the record again until its own acceptance passed and its entry names the new capability, digest and run (ADR-021: a gate for every upgrade).

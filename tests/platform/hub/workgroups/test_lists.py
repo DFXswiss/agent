@@ -14,6 +14,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.events.paging import encode_cursor
+from agent_hub.scheduler import health
 from agent_hub.scheduler.core import LOAD_KEYS as MEASUREMENT_KEYS
 from agent_hub.workgroups import read
 from tests.platform.hub.conftest import CURRENT_RUNNER_VERSION
@@ -303,6 +304,13 @@ def test_org_devices(world: World, fleet: Fleet) -> None:
                     "state": "ok",
                     "running": CURRENT_RUNNER_VERSION,
                     "expected": runner_version.MINIMUM,
+                },
+                # rule E-78 point 6 (task 01a29cae): no start failed there, it is not taken out of the placement
+                "start_failures": {
+                    "count": 0,
+                    "failing": False,
+                    "threshold": health.FAILING_THRESHOLD,
+                    "window_seconds": health.START_WINDOW_SECONDS,
                 },
             }
         ]

@@ -1,10 +1,11 @@
 """U-HUB-webhooks-core-pulls: a signed GitHub delivery of a listed core repository changes the hub's own pull request
-state at once (ADR-1137 section 3, `POST /v1/github/webhooks` → `agent_hub.pulls.handoff`).
+state as soon as the relay hands it on (ADR-1137 section 3, ADR-1937 section 4.5: `POST /v1/github/webhooks` stores it,
+the job `webhooks.relay` → `agent_hub.pulls.handoff`; `send` runs the relay's pass after each answer).
 
-The hub verifies the delivery as ADR-798 says, stores it sealed and hands its payload to the pull reader in memory: the
-pull request's fields and its checks are written in the same transaction and the reads it needs go into the dirty
-queue after the commit. A replay hands nothing over again, and a repository that is no listed core repository changes
-nothing. The repository names are invented."""
+The hub verifies the delivery as ADR-798 says and stores it; the relay writes its feed row sealed and hands its
+payload to the pull reader: the pull request's fields and its checks are written in the relay's transaction and the
+reads it needs go into the dirty queue after that commit. A replay hands nothing over again, and a repository that is
+no listed core repository changes nothing. The repository names are invented."""
 
 from __future__ import annotations
 

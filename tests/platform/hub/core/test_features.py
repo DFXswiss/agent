@@ -68,11 +68,13 @@ ALL = frozenset(
         "hub_pr_merge_handoff",
         "hub_pr_live",
         "merge_criteria_hub",
+        "run_vm_lifetime",
         "warm_vm_pool",
         "org_subscriptions",
         "fleet_device_hardware",
         "head_read_installation",
         "admin_private_accesses",
+        "pulls_one_page",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -117,7 +119,7 @@ def test_the_shipped_file_is_in_form_with_one_line_per_switch() -> None:
             assert features.parse(data).switches[name][environment] is switch[environment]
 
 
-def test_the_features_the_hub_knows() -> None:
+def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and one kind check per known feature
     """ADR-1006 C1, ADR-1027, ADR-1049, ADR-1050 and ADR-1148: the known features in their order; device retirement,
     direct messages and the pause by urgency name no sealed event kind."""
     assert features.DEVICE_RETIREMENT == "device_retirement"
@@ -158,11 +160,13 @@ def test_the_features_the_hub_knows() -> None:
         "hub_pr_merge_handoff",
         "hub_pr_live",
         "merge_criteria_hub",
+        "run_vm_lifetime",
         "warm_vm_pool",
         "org_subscriptions",
         "fleet_device_hardware",
         "head_read_installation",
         "admin_private_accesses",
+        "pulls_one_page",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -195,6 +199,8 @@ def test_the_features_the_hub_knows() -> None:
     assert features.TESTS_IN_RUN_VM not in features.KIND_FEATURES.values()
     assert features.WORK_VM_ONE_CORE == "work_vm_one_core"
     assert features.WORK_VM_ONE_CORE not in features.KIND_FEATURES.values()
+    assert features.RUN_VM_LIFETIME == "run_vm_lifetime"
+    assert features.RUN_VM_LIFETIME not in features.KIND_FEATURES.values()
     assert (features.MERGE_REQUESTS, features.MERGE_EXECUTOR) == ("merge_requests", "merge_executor")
     assert features.MERGE_EXECUTOR not in features.KIND_FEATURES.values()
     assert features.HUB_PR_ORCHESTRATION == "hub_pr_orchestration"
@@ -231,6 +237,12 @@ def test_the_head_read_installation_is_a_feature_without_an_event_kind() -> None
     """ADR-1778 section 9: the head read installation is a known feature and names no sealed event kind."""
     assert features.HEAD_READ_INSTALLATION == "head_read_installation"
     assert features.HEAD_READ_INSTALLATION not in features.KIND_FEATURES.values()
+
+
+def test_the_one_page_feature_names_no_sealed_event_kind() -> None:
+    """ADR-1516 section 9: the one page "Pull Requests" is a feature of its own; it names no sealed event kind."""
+    assert features.PULLS_ONE_PAGE == "pulls_one_page"
+    assert features.PULLS_ONE_PAGE not in features.KIND_FEATURES.values()
 
 
 def test_auto_fix_conflicts_is_a_feature_with_its_sealed_event_kind() -> None:
@@ -298,7 +310,7 @@ def test_switches_of_an_environment() -> None:
             " hub_pr_orchestration, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, pull_supervision,"
-            " pulls_stale_by_person, referral, repo_overview,"
+            " pulls_one_page, pulls_stale_by_person, referral, repo_overview, run_vm_lifetime,"
             " start_device_capacity, start_net_free, task_glance, task_handling, tests_in_run_vm, urgency_quota_pause,"
             " vm_classes, warm_vm_pool, work_management, work_vm_one_core, workspace_usage",
         ),
@@ -467,11 +479,13 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "hub_pr_merge_handoff",
                 "hub_pr_live",
                 "merge_criteria_hub",
+                "run_vm_lifetime",
                 "warm_vm_pool",
                 "org_subscriptions",
                 "fleet_device_hardware",
                 "head_read_installation",
                 "admin_private_accesses",
+                "pulls_one_page",
             }
         ),
     )

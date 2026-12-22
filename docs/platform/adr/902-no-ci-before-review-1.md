@@ -12,6 +12,7 @@ Amended by [ADR-957](957-fewer-ci-runs-per-head.md) (section
 the runs it reads, one canceller run per push).
 Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `platform-pr-check` alone names the event `merge_group` of the merge queue of develop, which checks a pull request on its merge result after both reviews, and the canceller leaves the queue's branches alone.
 Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` names the same `merge_group` trigger, and the gate dispatches it for every pull request.
+By the owner's correction of ADR-1921 the merge queue of develop is not applied, so the `merge_group` trigger stays dormant, and no ruleset of `develop` requires a status check.
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md), which changes none of its rules: the light checks after
 Review 1 cover the light tests a change touches, and every heavy suite, still started by hand, is a condition of the
 merge of the release pull request `staging` -> `main`.
@@ -96,6 +97,7 @@ and the pull request through the API, check out no code of it and build or test 
    Their triggers: `workflow_dispatch` with the inputs `pr` and
    `head` (required) and `push` to exactly develop, staging and main.
    `platform-pr-check.yml` alone also runs on `merge_group` (`types: [checks_requested]`, `branches: [develop]`), the merge queue of develop, which a pull request enters only at its merge, after both reviews ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).
+   That trigger is dormant: by the owner's correction of ADR-1921 no merge queue of develop is applied.
    A release pull request takes the result of the
    push run of its head's commit, the tip of `develop` or `staging` ([ADR-957](957-fewer-ci-runs-per-head.md)).
    The job
@@ -413,6 +415,7 @@ open pull request by head repository, branch and SHA) and change only their two 
 - Settings outside this repository (a person): branch protection or rulesets of `develop` that require `check` or
   `static` keep working (the dispatched run's check runs land on the head commit); a rule that requires a check of
   `a38 pr event` (`event`) must drop it, since an ordinary pull request has none.
+  Since the owner's correction of [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) no ruleset or branch rule of `develop` requires a status check, and none is applied.
 - Not verified on GitHub before the merge: that a completed run dispatched with `GITHUB_TOKEN` starts the guard's
   `workflow_run` (the schedule covers it if not).
 
@@ -448,6 +451,8 @@ A dispatch on develop, staging or main always runs them: on develop the comparis
 Every push run of develop, staging and main runs them, because two pull requests that each fit the budget can exceed it
 together.
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).
+No such run starts while no merge queue of develop is applied (the owner's correction of ADR-1921).
+Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): a push runs them no more; the release head gets the same `npm ci` and `npm run build:check` in the job `web` of `platform-web` of the release suites, which the release gate requires, and every release build runs `build-check.mjs` itself and refuses a failing build.
 The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.json` stay as they are; the job's
 limit grows from 2 to 5 minutes, and `tests/platform/test_ci_start_rule.py` pins the step, its paths, its fail-closed
 branch and its push run.
@@ -465,6 +470,7 @@ Both jobs use the same pinned setup actions and validate the head before setup.
 One after the other they took 120 s on GitHub's runner and pushed the job to 326 s, over the five minutes of a light check.
 So the target runs five independent checks with `make -j4` (lint, format and types of `web/`, the JavaScript and Python checks of `e2e/platform`).
 The heavy suite `platform-web` keeps running the checks of `web/` as part of its whole run; for `e2e/platform` this step is the only CI run.
+Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): a push to develop, staging or main runs none of these checks any more; the release head gets them in `platform-web` of the release suites (jobs `web`, `vitest` and the new `e2e static`), which the release gate requires before main.
 The gate's path lists stay the same and `tests/platform/test_ci_start_rule.py` checks the division of work and the Makefile recipe.
 
 ## Addendum: the release gate starts the heavy suites of the newest staging head

@@ -210,6 +210,12 @@ protected branches and separate duties live in the device-held workgroup setting
 executor's assessor fails every request on `merge_criteria`, so the hub merges nothing; on, it applies the workgroup's
 own constraints as the hub keeps them (`mergepolicy.engine.HubAssessor.criteria`) and still fails on `merge_criteria`
 while it keeps none; the hub's own conditions never stand for them. No route is behind it."""
+RUN_VM_LIFETIME = "run_vm_lifetime"
+"""A test or CI VM lives at most 90 minutes from its allocation (ADR-1849, `agent_hub.sessions.run_lifetime`): the
+device state names `run_vm_lifetime` (the bound of 5400 s and its windows),
+and the runner ends the setup and the job of a `test.run` or a CI
+check by then on the host's clock, bounds the collection of its output and deletes its VM at once. Off, the device state
+names it null and the runner works as before. No route is behind it."""
 WARM_VM_POOL = "warm_vm_pool"
 """The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
 addendum) and its warm work VMs (`WORKVM_POOL_SIZE`) ready before any demand, as before; off, the device state names
@@ -245,6 +251,12 @@ is kept in `hub.subscription_usage`; the private organization's own views (its q
 state names `subscriptions.admin_private` true, so the runner and the central relay admit such an order through their
 own verified logs (`agent_runner.model.hosted.admin_orgs`). Off, nothing of it applies: every statement runs as before,
 the device state does not name the field and the runner and the relay check as before. No route is behind it."""
+PULLS_ONE_PAGE = "pulls_one_page"
+"""The one complete page "Pull Requests" of an organization (ADR-1516 section 9, the owner's order of 2026-12-21): in
+the web client `/o/:org/pulls` shows every view of the open pull requests and the workgroup pages lead there, and the
+hub takes the query `person` of `GET /v1/workgroups/{wg}/pr-links`, which keeps only the links of that responsible
+person in the rows, `counts` and `stale_people` (`agent_hub.contexts.store.list_links`). Off, the query is no parameter
+of the route and the pages are as before; nothing is recorded behind the switch."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -281,11 +293,13 @@ FEATURES = (
     HUB_PR_MERGE_HANDOFF,
     HUB_PR_LIVE,
     MERGE_CRITERIA_HUB,
+    RUN_VM_LIFETIME,
     WARM_VM_POOL,
     ORG_SUBSCRIPTIONS,
     FLEET_DEVICE_HARDWARE,
     HEAD_READ_INSTALLATION,
     ADMIN_PRIVATE_ACCESSES,
+    PULLS_ONE_PAGE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

@@ -216,6 +216,11 @@
       "reason": "Platform web suite, its job of Vitest with the coverage thresholds beside the job web, each within 9 minutes; a heavy suite (ADR-889) that runs only on a manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
+      "workflow": ".github/workflows/platform-web.yml",
+      "job": "e2e-static",
+      "reason": "Platform web suite, its job of the static checks of the E2E harness (ESLint, Prettier, tsc, Ruff, mypy), which no push runs since ADR-1998 and the release gate requires before main; a heavy suite (ADR-889) that runs only on a manual start, never on a pull request, a label, a push or a schedule; on the newest staging head a person starts it through the release suites (ADR-1065 section 11); a GitHub check of this public repository (ADR-552), not part of the author report."
+    },
+    {
       "workflow": ".github/workflows/platform-web-e2e.yml",
       "job": "vitest",
       "reason": "The raw Vitest coverage for the merged browser coverage gate of the Playwright suite (its job merge); part of a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); not a pull-request test."

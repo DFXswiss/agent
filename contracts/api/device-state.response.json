@@ -136,6 +136,43 @@
           ],
           "description": "ADR-1594 (the switch tests_in_run_vm): the commands that run tests, which run in a test VM of test.run and never in the development VM of workvm_exec - programs (each a list of words: the program's base name, then the next words that are no option; a word ending in * is a prefix), valued_options (options whose value is the next word) and exempt (words that make a matched command no test run); the runner refuses a workvm_exec of such a command with params_invalid and has no rule of its own; null while the switch is off and absent from an older hub, and then the runner checks nothing; a value the runner cannot read is refused visibly (decision_missing test_rule), never ignored"
         },
+        "run_vm_lifetime": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "limit_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5400,
+                  "description": "the bound from the VM's allocation; this hub names 5400"
+                },
+                "finalize_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600,
+                  "description": "the most time the output tail and the memory timeline of the ended job take"
+                },
+                "teardown_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600,
+                  "description": "the time kept before the deadline for the deletion of the VM"
+                }
+              },
+              "required": [
+                "limit_seconds",
+                "finalize_seconds",
+                "teardown_seconds"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1849 (the switch run_vm_lifetime): the hard lifetime of the VM of one test.run and of one CI check or central build, from its allocation (its start, transfer and setup included, its wait in the device's queue not), and its two windows before the deadline; the runner ends setup and job by the deadline minus both windows on its own monotonic clock, bounds the collection of the output to finalize_seconds and deletes the VM at once; null while the switch is off and absent from an older hub, and then the runner keeps its behaviour of before; a value the runner cannot read refuses the run or check visibly (decision_missing run_vm_lifetime), never a bound of the device's own"
+        },
         "warm_pool": {
           "type": "boolean",
           "description": "ADR-1824 (the switch warm_vm_pool): true, the device keeps its warm reserve VMs - the warm session VM and the warm work VMs - ready before any demand; false, it creates a VM only for a request, clones, refills and pre-starts no reserve and gives back the ready reserve VMs it holds (goldens, work VM bases and assigned VMs stay); absent from an older hub, which the runner reads as false; a value that is no boolean is kept off and reported visibly (decision_missing), never ignored"
@@ -179,7 +216,7 @@
           "maxProperties": 64,
           "propertyNames": {"pattern": "^[A-Za-z0-9._/-]{1,255}$"},
           "additionalProperties": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
-          "description": "ADR-1882: the hub's decision of the model Review 2 must name now on each base of the approval policy that names a preferred Review 2 model - the preferred model while the release's acceptance artifact names its agent program accepted, else the base's review2_model; the device's gates (the merge's review rule, the auto-merge attempt, the Ready rule, the facts of a merged pull request) take it and decide nothing of their own; absent from an older hub; while no device state names the decision for such a base (none yet, no field, no entry for the base or another model) the device refuses visibly with decision_missing review2_models and takes no model of its own"
+          "description": "ADR-1882: the hub's decision of the model Review 2 must name now on each base of the approval policy that names a preferred Review 2 model - the preferred model while the release's acceptance artifact names its agent program accepted and every device the hub gives work takes the decision (ADR-1932 section 2), else the base's review2_model; the device's gates (the merge's review rule, the auto-merge attempt, the Ready rule, the facts of a merged pull request) take it and decide nothing of their own; absent from an older hub; while no device state names the decision for such a base (none yet, no field, no entry for the base or another model) the device refuses visibly with decision_missing review2_models and takes no model of its own"
         },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"

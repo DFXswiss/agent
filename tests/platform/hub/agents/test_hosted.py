@@ -21,8 +21,9 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.agents import hosted, store
+from agent_hub.agents import hosted, orchestrator, store
 from agent_hub.agents.scope import ORCHESTRATOR_EXCEPTIONS, agent_allowed
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
@@ -36,6 +37,7 @@ from tests.platform.hub.agents.own import confirm_body, submitted
 from tests.platform.hub.agents.support import agent_row, rows
 from tests.platform.hub.agents.test_orchestrator import (
     Scene,
+    audits,
     build,
     execute,
     hand_over,
@@ -421,7 +423,42 @@ def test_the_hosted_session_is_confirmed_by_the_browser_session_without_a_gestur
         assert not hosted.skip_gesture(connection, uuid.UUID(plain.user.id), other.agent_id)
 
 
-def test_a_suspend_keeps_the_hosted_orchestrator_and_stopped_ends_it(world: World, fleet: Fleet) -> None:
+def _person_stopped(scene: Scene) -> None:
+    """The owner stopped the scene's session (the audit row `session.control` `stop`, `failover.held`)."""
+    with scene.hub.pool.connection() as connection, connection.transaction():
+        append_audit(
+            connection,
+            AuditRow(
+                at=scene.hub.clock(),
+                actor_kind="user",
+                actor_id=uuid.UUID(scene.user.id),
+                action="session.control",
+                result="ok",
+                session_id=uuid.UUID(scene.session),
+                task_id=uuid.UUID(scene.task),
+                org_id=uuid.UUID(scene.draft.id),
+                wg_id=uuid.UUID(scene.draft.default_wg),
+                detail={"action": "stop"},
+            ),
+        )
+
+
+def _next_main(scene: Scene, device: Actor | None = None, state: str = "vm_ready") -> Scene:
+    """The next main session of the scene's task (as the monitor sweep places it), on `device` (default the same)."""
+    scene.hub.clock.advance(1)
+    on = device or scene.device
+    _task, session = insert_session(scene.hub, scene.draft, scene.user, on, state=state, task=scene.task)
+    return replace(scene, session=session, device=on)
+
+
+def _takeovers(scene: Scene) -> list[tuple[str, dict[str, Any]]]:
+    return [(str(row[2]), row[5]) for row in audits(scene, "agent.takeover")]
+
+
+def test_a_suspend_keeps_the_hosted_orchestrator_and_its_own_end_parks_it(world: World, fleet: Fleet) -> None:
+    """ADR-320 section 4 and the owner's decision of 2026-12-22 (ADR-940 section 7): a suspend keeps the hosted
+    orchestrator; an end by itself (`stopped`, `failed`) parks it - still `active`, its claim `missing`, so no session
+    serves it - for the next main session of the task."""
     scene = hosted_scene(world, fleet)
     agent = orchestrator_of(scene)
     transition(scene, "idle")
@@ -437,9 +474,127 @@ def test_a_suspend_keeps_the_hosted_orchestrator_and_stopped_ends_it(world: Worl
     transition(scene, "stopped")
     row = agent_row(scene.hub, agent.agent_id)
     assert row is not None
-    assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
-    found = me(scene.user)["orchestrator"]["agent"]
-    assert (found["agent_id"], found["state"]) == (str(agent.agent_id), "closed")
+    assert (row["state"], row["revoked_reason"], row["vm_claim"]) == ("active", None, "missing")
+    assert _takeovers(scene) == [(str(agent.agent_id), {"agent": str(agent.agent_id), "step": "parked"})]
+    status = me(scene.user)["orchestrator"]["status"]
+    assert status["phase"] == "ended"  # the page offers its resume as before
+    # a late `claimed` report of the ended session (still in its device's outbox) changes nothing: the parked agent
+    # stays in the takeover and under its bound
+    late = orchestrator.ClaimReport(
+        uuid.UUID(scene.session), agent.agent_id, "claimed", True, None, world.hub.clock() + timedelta(seconds=5)
+    )
+    with world.hub.pool.connection() as connection, connection.transaction():
+        assert orchestrator.report_claim(connection, uuid.UUID(scene.device.id), late, world.hub.clock()) is None
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["vm_claim"]) == ("active", "missing")
+    world.hub.clock.advance(orchestrator.TAKEOVER_BOUND_SECONDS + 1)
+    with world.hub.pool.connection() as connection, connection.transaction():
+        assert orchestrator.expire_restores(connection, world.hub.clock()) == [
+            (uuid.UUID(scene.user.id), agent.agent_id)
+        ]
+
+
+def test_the_next_main_session_on_the_same_device_takes_over_the_parked_orchestrator(
+    world: World, fleet: Fleet
+) -> None:
+    """Task #1635 on Telegram: the monitor sweep's new main session of the same task runs on the device that keeps the
+    parked state; at its first `working` it takes the orchestrator over without a new browser approval - the agent is
+    bound to it with its claim `missing`, so the device is ordered the restore (`restore`), no new keys are asked, and
+    the status says `connecting` (`claim_missing`) until the device reports the claim."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    ended = scene.session
+    transition(scene, "stopped")
+    nxt = _next_main(scene)
+    with world.hub.pool.connection() as connection:
+        assert orchestrator.pending(connection, uuid.UUID(scene.device.id), world.hub.clock()) == []
+    transition(nxt, "working")
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], str(row["session_id"]), row["vm_claim"]) == ("active", nxt.session, "missing")
+    with world.hub.pool.connection() as connection:
+        work = orchestrator.pending(connection, uuid.UUID(scene.device.id), world.hub.clock())
+        assert hosted.connected(connection, uuid.UUID(nxt.session), uuid.UUID(scene.user.id)) is False
+    assert work == [{"session_id": nxt.session, "step": "restore", "pairing_id": str(agent.agent_id)}]
+    status = me(scene.user)["orchestrator"]
+    assert status["session"]["session_id"] == nxt.session
+    assert (status["status"]["phase"], status["status"]["reason"]) == ("connecting", "claim_missing")
+    taken = {"agent": str(agent.agent_id), "step": "taken", "from_session": ended}
+    assert _takeovers(scene)[-1] == (str(agent.agent_id), taken)
+    assert agent.client(scene.hub).get("/v1/agent/me").status_code == 200
+    # the device restores it and reports the claim: it runs, and the notices that need its tools flow
+    now = world.hub.clock()
+    report = orchestrator.ClaimReport(uuid.UUID(nxt.session), agent.agent_id, "claimed", True, "restored", now)
+    with world.hub.pool.connection() as connection, connection.transaction():
+        assert orchestrator.report_claim(connection, uuid.UUID(scene.device.id), report, world.hub.clock()) is None
+    with world.hub.pool.connection() as connection:
+        assert hosted.connected(connection, uuid.UUID(nxt.session), uuid.UUID(scene.user.id)) is True
+    assert me(scene.user)["orchestrator"]["status"]["phase"] == "running"
+    # a later resume of the session changes nothing: the takeover is done once
+    transition(nxt, "idle")
+    transition(nxt, "suspended")
+    transition(nxt, "resuming")
+    transition(nxt, "working")
+    assert len([t for t in _takeovers(scene) if t[1]["step"] == "taken"]) == 1
+
+
+@pytest.mark.parametrize(
+    "case", ["person_stop", "closed_task", "closed_after_park", "other_device", "re_paired", "revoked", "bound"]
+)
+def test_a_parked_orchestrator_is_never_taken_over_where_the_decision_does_not_allow_it(
+    world: World, fleet: Fleet, case: str
+) -> None:
+    """The limits of the owner's decision of 2026-12-22: a session a person stopped and a closed task end the
+    orchestrator as before; the next session on another device (its state is not there) drops it; a pairing the owner
+    made anew, one the owner revoked, and one nobody took over within the bound are never taken over."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    if case == "person_stop":
+        _person_stopped(scene)
+    if case == "closed_task":
+        closing = "UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s"
+        execute(world.hub, closing, world.hub.clock(), scene.task)
+    transition(scene, "stopped")
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    if case in ("person_stop", "closed_task"):
+        assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
+        assert _takeovers(scene) == []
+        return
+    assert row["state"] == "active"
+    device = world.device("platform") if case == "other_device" else None
+    nxt = _next_main(scene, device, state="working" if case == "re_paired" else "vm_ready")
+    if case == "re_paired":
+        register(nxt)  # the owner opened the page and paired the new session: new keys are registered
+    if case == "revoked":
+        assert scene.user.browser.delete(f"/v1/me/agents/{agent.agent_id}").status_code in (200, 204)
+    if case == "closed_after_park":
+        # the owner closes the task after its session parked the pairing: the next main session (a reopen, ADR-763)
+        # finds nothing to take over
+        closed = scene.user.browser.post(f"/v1/tasks/{scene.task}/close", json={})
+        assert closed.status_code == 200, closed.text
+        row = agent_row(scene.hub, agent.agent_id)
+        assert row is not None
+        assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
+    if case == "bound":
+        world.hub.clock.advance(orchestrator.TAKEOVER_BOUND_SECONDS + 1)
+        with world.hub.pool.connection() as connection, connection.transaction():
+            assert orchestrator.expire_restores(connection, world.hub.clock()) == [
+                (uuid.UUID(scene.user.id), agent.agent_id)
+            ]
+    if case not in ("re_paired", "closed_after_park"):  # a closed task's session takes no transition
+        transition(nxt, "working")
+    if case == "closed_after_park":
+        with world.hub.pool.connection() as connection, connection.transaction():
+            assert orchestrator.take_over(connection, uuid.UUID(nxt.session), world.hub.clock()) == (False, [])
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert row["state"] == "revoked"
+    assert str(row["session_id"]) == scene.session  # never bound to the new session
+    steps = [detail["step"] for _agent, detail in _takeovers(scene)]
+    dropped = ("other_device", "re_paired", "closed_after_park")
+    assert steps == (["parked", "dropped"] if case in dropped else ["parked"])
 
 
 FORMERLY_REFUSED_WRITES = [

@@ -9,18 +9,21 @@ test fails as soon as the two gates diverge again:
   their jobs (`lifecycle.required_checks`), as auto-merge and every merge of the platform read them;
 - the gate `ci-after-review-1.yml` dispatches every one of them for every pull request after Review 1 (`LIGHT`, no
   path prefix), so a required job never waits for a run that nothing starts;
-- the branch rule of develop that a person applies (`docs/platform/runbooks/ci-rules/develop.json`, not strict) and the
-  merge queue rule for later (`develop-merge-queue.json`) require the same jobs, and both light workflows run on the
-  merge queue's `merge_group`, so the merge result is checked there once the queue is on;
+- no rule file of `docs/platform/runbooks/ci-rules/` that targets develop requires a status check or a merge queue:
+  by the owner's order of 2026-12-21 (the correction of ADR-1921) GitHub never blocks a person's merge by hand into
+  develop on a check, so `develop.json` and `develop-merge-queue.json` are gone and must not come back;
+- both light workflows still name the merge queue's `merge_group`, which stays dormant while no queue is applied;
 - the jobs of a feature pull request's dispatch run every command a push to develop, staging or main runs in them.
 
-By the owner's decision of 2026-12-21 (ADR-1921) only the light checks are mandatory before develop: the heavy suites
-run by hand and are judged on staging by the release gate, so no heavy suite is part of the develop requirement.
+By the owner's decision of 2026-12-21 (ADR-1921) only the light checks are mandatory before the platform's merges into
+develop: the heavy suites run by hand and are judged on staging by the release gate, so no heavy suite is part of the
+develop requirement.
 """
 
 from __future__ import annotations
 
 import ast
+import fnmatch
 import json
 import subprocess
 import textwrap
@@ -34,10 +37,13 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE_GATE = "platform-release-gate.yml"
 REVIEW_GATE = "ci-after-review-1.yml"
-DEVELOP_RULE = ROOT / "docs" / "platform" / "runbooks" / "ci-rules" / "develop.json"
-QUEUE_RULE = DEVELOP_RULE.with_name("develop-merge-queue.json")
-GITHUB_ACTIONS = 15368
-"""The app ID of GitHub Actions, the source a required status check of the branch rule accepts."""
+CI_RULES = ROOT / "docs" / "platform" / "runbooks" / "ci-rules"
+"""The rule files a person may apply as rulesets; none of them may hold develop (the correction of ADR-1921)."""
+WITHDRAWN_RULES = ("develop.json", "develop-merge-queue.json")
+"""The develop rule files withdrawn on the owner's order of 2026-12-21."""
+DEVELOP_REF = "refs/heads/develop"
+BLOCKING_RULES = {"required_status_checks", "merge_queue"}
+"""The rule types that would block a person's merge by hand into develop on a check."""
 
 GATE_TABLES = ("LIGHT",)
 """The table of the release gate's script whose workflows the develop merge gate requires and the gate
@@ -118,45 +124,62 @@ def test_the_review_gate_dispatches_every_required_light_workflow_for_every_chan
     assert {name: prefixes for name, prefixes in light.items() if prefixes is not None} == {}
 
 
-def _required_contexts(rule: dict[str, Any]) -> list[str]:
-    """The required status checks of a ruleset file: not strict (the merge result is the queue's, ADR-1471), from
-    GitHub Actions only."""
-    assert rule["conditions"] == {"ref_name": {"include": ["refs/heads/develop"], "exclude": []}}
-    assert not rule.get("bypass_actors")
-    (checks,) = [item for item in rule["rules"] if item["type"] == "required_status_checks"]
-    params = checks["parameters"]
-    assert params["strict_required_status_checks_policy"] is False
-    assert params["do_not_enforce_on_create"] is False
-    contexts = params["required_status_checks"]
-    assert all(check["integration_id"] == GITHUB_ACTIONS for check in contexts)
-    return sorted(check["context"] for check in contexts)
+def _targets_develop(rule: dict[str, Any]) -> bool:
+    """Whether a ruleset file reaches `develop`, the default branch: by its name, `~DEFAULT_BRANCH`, `~ALL` or a
+    pattern of its includes that an exclude does not take back."""
+    ref_name = (rule.get("conditions") or {}).get("ref_name") or {}
+
+    def hits(patterns: list[str]) -> bool:
+        return any(
+            ref in ("~DEFAULT_BRANCH", "~ALL")
+            or fnmatch.fnmatchcase(DEVELOP_REF, ref if "/" in ref else f"refs/heads/{ref}")
+            for ref in patterns
+        )
+
+    return hits(ref_name.get("include", [])) and not hits(ref_name.get("exclude", []))
 
 
-def _expected_contexts() -> list[str]:
-    return sorted(name for names in expected_checks().values() for name in names)
+def blocking_develop_rules(directory: Path = CI_RULES) -> list[str]:
+    """Every rule file under `directory` that reaches `develop` and holds a rule that blocks a merge on a check."""
+    found = []
+    for path in sorted(directory.rglob("*.json")):
+        rule = json.loads(path.read_text(encoding="utf-8"))
+        types = {str(item.get("type")) for item in rule.get("rules", [])}
+        if _targets_develop(rule) and types & BLOCKING_RULES:
+            found.append(f"{path.name}: {sorted(types & BLOCKING_RULES)}")
+    return found
 
 
-def test_the_branch_rule_of_develop_requires_the_same_jobs() -> None:
-    rule = json.loads(DEVELOP_RULE.read_text(encoding="utf-8"))
-    assert [item["type"] for item in rule["rules"]] == ["required_status_checks"]
-    assert _required_contexts(rule) == _expected_contexts()
+def test_no_rule_file_requires_a_check_or_a_queue_on_develop() -> None:
+    """The owner's order of 2026-12-21 (the correction of ADR-1921): no ruleset or branch rule of develop requires a
+    status check or a merge queue, so a person's merge by hand into develop is never blocked on a check."""
+    for name in WITHDRAWN_RULES:
+        assert not (CI_RULES / name).exists(), f"{name} was withdrawn on the owner's order of 2026-12-21"
+    assert blocking_develop_rules() == []
+    assert (CI_RULES / "staging.json").is_file()
+    assert (CI_RULES / "main.json").is_file()
 
 
-def test_the_merge_queue_rule_of_develop_requires_the_same_jobs_on_the_merge_result() -> None:
-    """The ruleset a person applies once the hub enqueues (ADR-1471 section 5, ADR-1921): one entry at a time, and the
-    same required jobs, which run on `merge_group`."""
-    rule = json.loads(QUEUE_RULE.read_text(encoding="utf-8"))
-    assert [item["type"] for item in rule["rules"]] == ["merge_queue", "required_status_checks"]
-    assert rule["rules"][0]["parameters"] == {
-        "merge_method": "SQUASH",
-        "grouping_strategy": "ALLGREEN",
-        "max_entries_to_build": 1,
-        "min_entries_to_merge": 1,
-        "max_entries_to_merge": 1,
-        "min_entries_to_merge_wait_minutes": 0,
-        "check_response_timeout_minutes": 15,
-    }
-    assert _required_contexts(rule) == _expected_contexts()
+def test_the_develop_rule_check_sees_a_rule_that_would_block(tmp_path: Path) -> None:
+    """The check is no tautology: a develop file with a required check, or with a queue, is found; staging is not."""
+
+    def write(name: str, ref: str, types: list[str]) -> None:
+        rule = {
+            "conditions": {"ref_name": {"include": [ref], "exclude": []}},
+            "rules": [{"type": kind} for kind in types],
+        }
+        (tmp_path / name).write_text(json.dumps(rule), encoding="utf-8")
+
+    write("a.json", "refs/heads/develop", ["required_status_checks"])
+    write("b.json", "~DEFAULT_BRANCH", ["merge_queue"])
+    write("c.json", "refs/heads/staging", ["required_status_checks"])
+    write("d.json", "refs/heads/develop", ["deletion", "non_fast_forward", "pull_request"])
+    write("e.json", "refs/heads/dev*", ["required_status_checks", "merge_queue"])
+    assert blocking_develop_rules(tmp_path) == [
+        "a.json: ['required_status_checks']",
+        "b.json: ['merge_queue']",
+        "e.json: ['merge_queue', 'required_status_checks']",
+    ]
 
 
 def test_every_required_light_workflow_runs_on_the_merge_queue_of_develop() -> None:
@@ -234,9 +257,21 @@ def test_a_feature_dispatch_and_a_queue_run_cover_every_check_a_push_runs(
     tmp_path: Path, branch: str, event: str, ref: str
 ) -> None:
     pushed = _checks_of("push", f"refs/heads/{branch}", tmp_path)
-    assert {"platform-lint", "platform-types", "platform-static-web", "platform-web-check"} <= pushed
-    assert {"scripts/light_consistency.py web", "scripts/light_consistency.py ui"} <= pushed
-    assert pushed - _checks_of(event, ref, tmp_path) == set()
+    assert {"platform-lint", "platform-types", "scripts/light_consistency.py platform"} <= pushed
+    # Only light checks run automatically (ADR-1998): the web and E2E static checks, the web consistency and UI tests
+    # and the release build check of the web client left the push run; the release suites run them on the release head
+    # (tests/platform/test_release_gate.py).
+    moved = {
+        "platform-static-web",
+        "scripts/light_consistency.py web",
+        "scripts/light_consistency.py ui",
+        "platform-web-check",
+    }
+    assert pushed & moved == set()
+    dispatched = _checks_of(event, ref, tmp_path)
+    assert pushed - dispatched == set()
+    # a feature pull request keeps them in the job `check`
+    assert moved <= dispatched
 
 
 def test_the_model_sees_a_check_that_only_a_push_runs(tmp_path: Path) -> None:
