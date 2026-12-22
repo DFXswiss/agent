@@ -324,6 +324,40 @@ def test_the_counts_are_printed(capsys: pytest.CaptureFixture[str]) -> None:
     ]
 
 
+def test_the_id_of_a_removed_top_entry_is_never_given_again(tmp_path: Path) -> None:
+    """An entry never outlives its call, so the highest entry of a kind can be removed; its ID stays named in other
+    entries, the index or the frozen counts, and the next free ID counts those names too."""
+    route = ROUTE_FILE.replace("[M8](../M8.md)", "[M7](../M7.md)")
+    files = {"M7.md": "# M7\n\n- Call: `GET /x/{task}`.\n", "routes/GET_x_task.md": route}
+    assert inventory.load(_write(tmp_path / "plain", files)).next_free("M") == "M8"
+    named = {**files, "M7.md": "# M7\n\n- Call: `GET /x/{task}`, until #2 in M9.\n"}
+    assert inventory.load(_write(tmp_path / "entry", named)).next_free("M") == "M10"
+    history = {**files, inventory.HISTORY: "# History\n\n- Since #3: M12 holds.\n"}
+    assert inventory.load(_write(tmp_path / "history", history)).next_free("M") == "M13"
+    index = _write(tmp_path / "index" / "hub-call-inventory", files)
+    index.with_name("hub-call-inventory.md").write_text("# Index\n\nUntil #4 the held entry M15.\n", encoding="utf-8")
+    assert inventory.load(index).next_free("M") == "M16"
+    assert inventory.load(index).next_free("V") == "V1"
+    found = inventory.load()
+    removed = {ident for ident in found.mentioned if ident not in found.entries}
+    assert all(int(found.next_free(ident[0])[1:]) > int(ident[1:]) for ident in removed)
+    assert {"M26", "M71"} <= removed  # held until #1851 (now V60); named by the open #2098, which M72 skipped
+
+
+def test_the_index_holds_no_entry_and_no_route_row() -> None:
+    """Entries and route rows are files; an entry heading or a table row left in the index by a move-over is refused,
+    since `load` never reads the index."""
+    assert inventory.index_problems(inventory.INDEX.read_text(encoding="utf-8")) == []
+    text = (
+        "# Index\n\n## Held\n\nProse with `| GET |` in code.\n\n### M9\n\n- Call: x.\n\n"
+        "| GET | `/x` | anon | plain | y |\n"
+    )
+    assert inventory.index_problems(text) == [
+        "line 7: '### M9' belongs in its file",
+        "line 11: '| GET | `/x` | anon | plain | y |' belongs in its file",
+    ]
+
+
 def _inventory_links(path: Path) -> list[str]:
     """The link targets of `path` that point into the inventory: every link of a file of the inventory, and the links
     of another file whose target names the inventory."""

@@ -85,8 +85,8 @@ BEFORE_JOB = 3
 WARM, AFTER_JOB, BEFORE = known_check.STATES
 """The states of the series (module docstring), as the rows of `KNOWN_OVER` and their evidence name them."""
 CALLS = {"POST /v1/tasks": "V7", "POST /v1/device/operations": "V33"}
-"""The calls this test measures (`METHOD route`, as the inventory's section "Routes" lists them) with the entry the
-inventory gives each (`docs/platform/hub-call-inventory.md`)."""
+"""The calls this test measures (`METHOD route`, as the route file of that method and route lists it) with the violation
+entry `Vn.md` the inventory gives each (`docs/platform/hub-call-inventory/`)."""
 
 
 @dataclass(frozen=True)

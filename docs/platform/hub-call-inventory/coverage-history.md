@@ -1,6 +1,6 @@
 # Coverage of the hub call inventory until #2135
 
-These are the lines the section Coverage of [the inventory](../hub-call-inventory.md#coverage) held until #2135, carried over from `develop` a4ac2b9 with their links pointed at the entry files.
+These are the lines the section Coverage of [the inventory](../hub-call-inventory.md#coverage) held until #2135, carried over from `develop` b228cab (the last `develop` #2135 merged, with the lines of #1914 and #2109) with their links pointed at the entry files.
 They are frozen: since #2135 the counts are computed from the route files (`python3 -m tests.platform.hub_call_inventory`), and no pull request changes this file.
 Its counts were written by hand and are stale where its own lines say so.
 

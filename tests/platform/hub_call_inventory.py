@@ -11,7 +11,9 @@ parses its files.
   one file and a second file of the same ID cannot exist.
 - A route file is the table header, the separator and the route's one row (`ROW`), named by `route_file` of its method
   and path; its state names an entry as a link to the entry's file (`../V22.md`).
-- The next free ID of a kind is one above the highest number of that kind among the files (`Inventory.next_free`).
+- The next free ID of a kind is one above the highest number of that kind among the files and the IDs the entries,
+  the index and `HISTORY` name (`Inventory.next_free`), so a removed entry's ID is never given again.
+- The index holds no entry heading and no table row (`index_problems`): those belong in their files.
 - The coverage counts are computed from the route files (`counts`), never written by hand:
   `python3 -m tests.platform.hub_call_inventory` prints them with the next free ID of every kind.
 """
@@ -63,6 +65,12 @@ SOURCE = re.compile(r"^- (Measured|Volume and measurement)\b", re.MULTILINE)
 measurement: as V1 (...)`)."""
 FIGURE = re.compile(r"\b\d[\d,.]* m?s\b|\b\d+ of \d+\b")
 """A measured figure: a duration (`121.77 ms`, `0.47 s`) or a count of requests (`19 of 20`)."""
+MENTION = re.compile(r"\b[VMPFAC][1-9]\d*\b")
+"""An ID named in a text (`M26`, `V60`): one that is or was an entry's, or that an open pull request named; a word of
+that shape that is no ID only raises the next free number."""
+INDEX_ENTRY = re.compile(r"^### [VMPFAC]\d+$")
+INDEX_ROW = re.compile(r"^\| ")
+"""An entry heading or a table row in the index: what a move-over left behind (entries and routes are files)."""
 
 RouteKey = tuple[str, str, str, str]
 """Method, path, auth class and kind of a route."""
@@ -89,9 +97,14 @@ class Inventory:
         """`METHOD path` -> state."""
         return {f"{method} {path}": state for (method, path, _auth, _kind), state in self.routes.items()}
 
+    mentioned: frozenset[str] = frozenset()
+    """Every ID the texts of the inventory name (`MENTION`): the entries, the index and `HISTORY`."""
+
     def next_free(self, kind: str) -> str:
-        """The next free ID of `kind`: one above the highest number of that kind."""
-        return f"{kind}{max((int(ident[1:]) for ident in self.of_kind(kind)), default=0) + 1}"
+        """The next free ID of `kind`: one above the highest number of that kind among the files and every ID of that
+        kind the texts name, so the ID of a removed entry, or one an earlier name took, is never given again."""
+        numbers = [int(ident[1:]) for ident in (*self.entries, *self.mentioned) if ident[0] == kind]
+        return f"{kind}{max(numbers, default=0) + 1}"
 
 
 def route_file(method: str, path: str) -> str:
@@ -150,7 +163,22 @@ def load(directory: Path = DIRECTORY) -> Inventory:
             raise InventoryError(f"{ROUTES}/{path.name}: listed twice: {key[0]} {key[1]}")
         listed.add(key[:2])
         routes[key] = state
-    return Inventory(entries, routes)
+    texts = [*entries.values()]
+    for path in (directory / HISTORY, directory.with_name(f"{directory.name}.md")):  # the frozen counts, the index
+        if path.is_file():
+            texts.append(path.read_text(encoding="utf-8"))
+    mentioned = frozenset(ident for text in texts for ident in MENTION.findall(text))
+    return Inventory(entries, routes, mentioned)
+
+
+def index_problems(text: str) -> list[str]:
+    """The lines of the index `text` that belong in a file: an entry heading (`### V12`) or a table row (`| GET | ...`),
+    as a move-over of an open pull request could leave them; `load` never reads the index, so they would go unseen."""
+    return [
+        f"line {number}: {line!r} belongs in its file"
+        for number, line in enumerate(text.splitlines(), start=1)
+        if INDEX_ENTRY.match(line) or INDEX_ROW.match(line)
+    ]
 
 
 def entry_problems(ident: str, text: str) -> list[str]:

@@ -1,12 +1,12 @@
 """The known violations of the timing test of the access decision at 1,000 candidates stay honest by rule
 (`tests/platform/hub/models/test_access_candidates_timing.py`, module docstring "The verdict"; ADR-1191 section 7):
 a listed call and state decides no verdict of that test, so every row of its `KNOWN_OVER` must stand for a recorded
-known violation of the inventory (`docs/platform/hub-call-inventory.md`), as `tests/platform/test_volume_known_over.py`
+known violation of the inventory (`docs/platform/hub-call-inventory/`), as `tests/platform/test_volume_known_over.py`
 keeps the rows of the volume test.
 
-- A row is `(call, state): Known(entry, evidence)`. Its entry is the call's entry in the timing test's `CALLS`, a
-  `### Vn` of the inventory's section "Violations", and the section "Routes" marks that method and route
-  `violation Vn` (`test_volume_known_over.row_problems`).
+- A row is `(call, state): Known(entry, evidence)`. Its entry is the call's entry in the timing test's `CALLS` and a
+  violation entry `Vn.md` of the inventory (read by `tests/platform/hub_call_inventory.py`), and the route file of that
+  method and route marks it `violation Vn` (`test_volume_known_over.row_problems`).
 - Its state is one of `STATES`, and its evidence is a run that showed the call over 100 ms in that state:
   `<date>, <head>, <k> of <n> <state> ...`, k at least 1. The text of the entry (its file `Vn.md`, read by
   `tests/platform/hub_call_inventory.py`) holds the evidence word for word, so a row cannot be added without its entry
