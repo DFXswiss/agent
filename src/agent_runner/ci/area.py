@@ -908,12 +908,20 @@ class Area:
             return
         found.placement = ident
         self.log(f"runner.ci placed check_id={found.check_id} placement={ident}")
-        asked = False
+        asked, heard = False, self.clock()
         while True:
             if found.cancel is not None and not asked:
                 asked = await self.placer.cancel(ident, found.cancel)
             current = await self.placer.poll(ident)
             state = None if current is None else current.get("state")
+            if current is not None:
+                heard = self.clock()
+            elif self.clock() - heard >= self.lost_s:
+                # the hub did not answer for as long as a silent VM may be (`LOST_S`): the check ends `vm_lost`
+                self.log(f"runner.ci placement_unheard check_id={found.check_id} placement={ident}")
+                found.end("error", reason="vm_lost")
+                self._closed(found)
+                return
             if state == "running" and found.state == "queued":
                 found.state = "running"
             elif state == "ended":
@@ -932,7 +940,9 @@ class Area:
             await self.workvms.deps.sleep(self.poll_s)
 
     async def _local(self, found: Check) -> None:
-        """A check that runs here after all: as `_start` would (a cancel that came meanwhile ends it, nothing ran)."""
+        """A check that runs here after all: as `_start` would (a cancel that came meanwhile ends it, nothing ran); from
+        now on a cancel reaches it as any check of this device (`cancel`)."""
+        found.url = None
         if found.cancel is not None:
             found.end("cancelled", reason=found.cancel)
             self._closed(found)
