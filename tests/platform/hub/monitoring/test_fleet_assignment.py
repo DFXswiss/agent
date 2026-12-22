@@ -262,7 +262,7 @@ def test_readers_of_one_shared_computation_each_get_their_own_pull_requests(
     grant(watch, watch.admin, "operator")
     stranger = admin(watch, "inviter")
     held = HeldOverview()
-    monkeypatch.setattr(fleet, "overview", held)
+    held.install(monkeypatch)
     one, member = in_thread(lambda: watch.admin.browser.get("/v1/platform/fleet", extensions={"contract": True}))
     assert held.started.wait(30)
     two, other = in_thread(lambda: stranger.browser.get("/v1/platform/fleet", extensions={"contract": True}))

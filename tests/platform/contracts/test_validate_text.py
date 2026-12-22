@@ -16,14 +16,15 @@ VALID = b'{"error": "request_invalid", "detail": {"pointers": ["/a"]}}'
 
 
 def _counted(contracts: Contracts, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Every full check `validate_text` makes (`validate_decoded`, the check of the decoded text)."""
     checked: list[Any] = []
-    original = contracts.validate
+    original = contracts.validate_decoded
 
     def counted(rel: str, instance: Any) -> None:
         checked.append(instance)
         original(rel, instance)
 
-    monkeypatch.setattr(contracts, "validate", counted)
+    monkeypatch.setattr(contracts, "validate_decoded", counted)
     return checked
 
 

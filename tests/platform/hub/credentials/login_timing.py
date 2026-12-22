@@ -15,6 +15,7 @@ from typing import Any
 
 import psycopg
 
+from tests.platform.hub import statement_budget
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN, _request
 from tests.platform.hub.models.test_program_limits import FAMILY
@@ -94,9 +95,14 @@ def placed(desk: Desk, owner: psycopg.Connection[Any]) -> tuple[Json, str]:
     status(desk.put(writer, own, 0), 200)
     status(desk.put(writer, desk.record(writer, further.KIND), 0), 200)
     pinned = place(desk.hub, desk.scene, "subscription")
-    volume(desk.hub, owner, pinned, list(_own(writer.id)))
+    # only the bulk loads run as marked fixture setup (`tests/platform/hub/statement_budget.py`): the stored records,
+    # the placed sessions and the request are hub work and stay unmarked (in a test's call the marker exempts nothing)
+    with statement_budget.fixture_setup("placed_volume"):
+        volume(desk.hub, owner, pinned, list(_own(writer.id)))
     place(desk.hub, desk.scene, None)  # after the volume, whose load pins every task without a combination
-    estate(desk, owner, _request(desk, writer, device))
+    template = _request(desk, writer, device)
+    with statement_budget.fixture_setup("placed_estate"):
+        estate(desk, owner, template)
     assert len(desk.world.rows(LIVE_PLACED, writer.id)) == 2
     return own, pinned
 
