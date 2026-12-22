@@ -372,7 +372,8 @@ def _facts_of(
         hub_writes=own and org is not None and writes.writes_for(org),
         review2_unread=unread,
         # GitHub's count of the files of the diff against the merge base, read for exactly this head (ADR-1417
-        # addendum of 2026-12-22); a count of another head, or none yet, is unknown and orders the jobs as before
+        # addendum of 2026-12-22); a count of another head, or none yet, is not counted yet (`change_read` false): a
+        # newly observed head waits at most `CARRY_WAIT` for it, a head observed earlier decides as before
         unchanged=pull[24] == 0 and pull[25] == head,
         change_read=pull[25] == head,
         wait=wait_of(connection, task_id, kept, triage, pull=(repo_id, number)) if ci == "pending" else machine.NO_WHY,

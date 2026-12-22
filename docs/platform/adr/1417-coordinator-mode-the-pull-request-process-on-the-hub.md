@@ -380,7 +380,8 @@ Such a head has no diff against its base: a review judges nothing, and the first
   A new head with a change starts the steps of section 3 as before; its first `review_1` names the light checks (ADR-1478).
   While the reader has not yet counted the changed files of a newly observed head (`machine.Facts.change_read` false), the head waits at most `CARRY_WAIT` (10 minutes) for the count, without a reason, as for a carry-over judgement (ADR-1468); after it the steps decide as before, so a reader that cannot read never holds a head longer.
   Only `observe` waits so: a head that already got a job keeps it.
-  A row the reader has not read since the migration has no count; its next read writes it, and until then the machine decides as before.
+  A row the reader has not read since the migration has no count; its next read writes it.
+  Until then it reads as not counted yet: a newly observed head waits at most `CARRY_WAIT` for the count, and a head observed earlier decides as before.
 - **The hand-back of the addendum "The chosen default".**
   `no_change_yet` waits for the session's own first push, not for the hub: the hand-back rule, when it comes, must not count a task in this wait as one the machine gives no job.
 - No new rule, refusal or gate: the steps, the jobs and the waits of section 4 are unchanged for every head with a change.

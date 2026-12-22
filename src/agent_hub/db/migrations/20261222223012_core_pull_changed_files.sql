@@ -14,7 +14,9 @@
 -- head without the count, so the count stands only for `changed_files_head`; the coordinator reads a head as one
 -- without change only while `changed_files` is 0 and `changed_files_head` is the row's `head_sha`
 -- (`agent_hub.coordinator.store._facts_of`, `machine.Facts.unchanged`). Null for every existing row until its next
--- read, which the coordinator reads as unknown: it orders the jobs as before. Counts and a SHA, no personal data; the
+-- read. A row without a count, or with the count of another head, reads as not counted yet
+-- (`machine.Facts.change_read` false): a newly observed head waits at most `CARRY_WAIT` for the reader's count, and a
+-- head observed earlier decides as before. Counts and a SHA, no personal data; the
 -- history trigger copies the whole row (`hub.keep_row()`), so it needs no change. The previous hub code names its
 -- columns in its INSERT and UPDATE, so it runs unchanged and leaves them null. Additive.
 
