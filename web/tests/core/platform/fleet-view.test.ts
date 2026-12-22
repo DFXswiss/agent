@@ -87,6 +87,7 @@ describe('what needs attention', () => {
       ['pool', false],
       ['work', false],
       ['ci', false],
+      ['test_run', false],
       ['stopped', false],
       ['broken', true],
     ]);
@@ -131,6 +132,7 @@ describe('what needs attention', () => {
       ['pool', false],
       ['work', false],
       ['ci', false],
+      ['test_run', false],
       ['stopped', false],
       ['broken', true],
     ]);
@@ -218,7 +220,8 @@ describe('the figures of the page', () => {
     });
     expect(vmCount(counted.devices[0]!)).toBe(11);
     expect(counted.devices[0]!.group_counts).toMatchObject({ agent: 1, pool: 5, stopped: 3, broken: 2 });
-    expect(counted.devices[0]!.active).toEqual({ sessions: 2, vms: 1 });
+    // an older hub sends no test VMs per device (ADR-1836): not known, never zero
+    expect(counted.devices[0]!.active).toEqual({ sessions: 2, vms: 1, tests: null });
     expect(fleetCounts(counted)).toMatchObject({ vms: 11, activeVms: 1, activeSessions: 2 });
   });
 });
