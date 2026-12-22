@@ -181,6 +181,8 @@ describe('the query field of the task overview (WM-11)', () => {
     // a text that is no query: the parser's refusal with its character, the resolver's with its field
     apply('title ~');
     await waitFor(() => expect(screen.getByTestId('query.problem')).toHaveTextContent('character 8'));
+    // a text the field refuses is not offered for saving as a filter
+    expect(screen.queryByTestId('query.filters.save-as')).toBeNull();
     apply('nosuch = 1');
     await waitFor(() => expect(screen.getByTestId('query.problem')).toHaveTextContent('No such field (nosuch)'));
     apply('status = maybe');
@@ -217,6 +219,8 @@ describe('the query field of the task overview (WM-11)', () => {
     // a key is resolved by the hub to its task, which the hub part names by its ID; a resolution that comes after
     // the query changed is dropped
     apply('key = SEC-2');
+    // nor is a query whose keys the hub has not resolved yet
+    expect(screen.queryByTestId('query.filters.save-as')).toBeNull();
     apply('key = SEC-1 AND label = backend');
     const byKey = encodeURIComponent(JSON.stringify({ where: { field: 'task', op: '=', value: A } }));
     await waitFor(() => expect(listTargets(t).some((target) => target.includes(`query=${byKey}`))).toBe(true));

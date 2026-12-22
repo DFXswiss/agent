@@ -65,6 +65,7 @@ export function QueryBar({
   text,
   names,
   problem,
+  pending,
   scanning,
   onApply,
 }: {
@@ -75,6 +76,8 @@ export function QueryBar({
   /** The names the completion offers (those the query is resolved with). */
   readonly names: Names;
   readonly problem: QueryProblem | null;
+  /** The keys the applied query writes are still being resolved by the hub. */
+  readonly pending: boolean;
   /** The browser evaluates a part of the applied query over the loaded rows. */
   readonly scanning: boolean;
   readonly onApply: (text: string | null) => void;
@@ -173,7 +176,15 @@ export function QueryBar({
           {t('query.scan')}
         </p>
       )}
-      <SavedFilters org={org} userId={userId} text={text} onApply={onApply} />
+      {/* only a text that is a query now can be saved (the agent tool's `task filter save` refuses any other) */}
+      <SavedFilters
+        org={org}
+        userId={userId}
+        text={text}
+        names={names}
+        savable={text !== '' && problem === null && !pending}
+        onApply={onApply}
+      />
     </section>
   );
 }
@@ -221,11 +232,17 @@ export function SavedFilters({
   org,
   userId,
   text,
+  names,
+  savable,
   onApply,
 }: {
   readonly org: string;
   readonly userId: string;
   readonly text: string;
+  /** The names the applied query is resolved with (`saveFilter` checks it with them). */
+  readonly names: Names;
+  /** The applied text is a query the page applies now (no refusal, no key still resolving). */
+  readonly savable: boolean;
   readonly onApply: (text: string | null) => void;
 }) {
   const { app } = useAppEnv();
@@ -263,7 +280,7 @@ export function SavedFilters({
   const submit = async (form: Naming) => {
     const done = await run(async () => {
       if (form.kind === 'rename') await changeFilter(app.tasks, org, chosen!.id, { name: form.name });
-      else setChosenId(await saveFilter(app.tasks, org, { name: form.name, shared: form.shared, query: text }));
+      else setChosenId(await saveFilter(app.tasks, org, { name: form.name, shared: form.shared, query: text }, names));
     });
     if (done) setNaming(null);
   };
@@ -312,7 +329,7 @@ export function SavedFilters({
         )}
       </div>
       <div className="flex flex-wrap gap-2">
-        {text !== '' && naming === null && (
+        {savable && naming === null && (
           <button
             type="button"
             className={BUTTON}

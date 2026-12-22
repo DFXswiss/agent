@@ -55,6 +55,6 @@
   "error.names_unchecked": "Die gespeicherten Filter sind noch nicht ganz gelesen; versuche es gleich noch einmal.",
   "error.not_found": "Diesen Filter gibt es nicht mehr.",
   "error.forbidden": "Nur die Person, die den Filter gespeichert hat, ändert ihn.",
-  "error.query_invalid": "Die Abfrage ist länger als 4000 Zeichen.",
+  "error.query_invalid": "Speichern lässt sich nur eine Abfrage, die die Namen der Organisation jetzt auflösen.",
   "error.other": "Der Filter konnte nicht gespeichert werden ({code})."
 }

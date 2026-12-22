@@ -55,6 +55,6 @@
   "error.names_unchecked": "The saved filters are not read completely yet; try again in a moment.",
   "error.not_found": "This filter no longer exists.",
   "error.forbidden": "Only the person who saved the filter changes it.",
-  "error.query_invalid": "The query is longer than 4000 characters.",
+  "error.query_invalid": "Only a query the organization's names resolve now can be saved.",
   "error.other": "The filter could not be saved ({code})."
 }

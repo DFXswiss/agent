@@ -10,7 +10,7 @@
 import { isRecord } from '../registry';
 import { HubError } from '../net/signedFetch';
 import type { StoreState } from '../store/store';
-import { browserZone, zoneRefused } from '../work/zone';
+import { browserZone, markRefused, zoneRefused } from '../work/zone';
 import { filterParams, type Overview, OVERVIEWS, parseFilter, rowStatus } from './filters';
 import type { TasksContext } from './pull';
 import { STATUSES, type TaskStatus, URGENCIES, type Urgency } from './tickets';
@@ -110,7 +110,8 @@ export async function loadCounts(
   excluded: readonly string[] = [],
 ): Promise<TaskCounts> {
   // a list key with a query (WM-11) names the reader's zone, read again without it when the hub does not list it
-  // (`core/work/zone.ts`); every other key asks as before
+  // and remembered (`core/work/zone.ts`), so the browser's part of the query takes the same UTC day; every other key
+  // asks as before
   const zone = parseFilter(filter).query != null ? browserZone() : null;
   const read = (tz: string | null) => context.client.request('GET', countsTarget(orgs, filter, wgs, excluded, tz));
   let body: unknown;
@@ -118,6 +119,7 @@ export async function loadCounts(
     body = await read(zone);
   } catch (error) {
     if (zone === null || !zoneRefused(error)) throw error;
+    markRefused(zone);
     body = await read(null);
   }
   if (!isRecord(body) || !isCount(body.total)) throw new HubError('unavailable', 200);

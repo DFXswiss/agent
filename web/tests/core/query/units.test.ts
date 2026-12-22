@@ -2,7 +2,7 @@
 // the parser, the completion of the query field, the saved filters (`filter.profile`: the owner rule, private and
 // shared listing, the name rule, save, rename, share and delete), the search of the page (names from the store, the
 // hub's parameter, the rows the evaluator reads) and the hub part in the list key and the counters.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openEvent } from '../../../src/core/crypto/event';
@@ -72,6 +72,10 @@ import {
   writtenKeys,
 } from '../../../src/core/query/search';
 import { type TaskWorld, taskRow, taskWorld } from '../tasks/world';
+import { setConfig } from '../../../src/core/store/slices/config';
+import { WORK_MANAGEMENT } from '../../../src/core/work/features';
+import { browserZone, markRefused, readWithZone, servedZone } from '../../../src/core/work/zone';
+import { CONFIG } from '../account/hub';
 
 const F1 = '0190f000-0000-7000-8000-0000000000f1';
 const F2 = '0190f000-0000-7000-8000-0000000000f2';
@@ -409,18 +413,32 @@ describe('the saved filters', () => {
       return { events: [], next_before: 100 };
     });
     setPage(t.store, list, { before: 5 });
-    expect(await rejects(() => saveFilter(t.context, t.org, { ...BODY, name: 'New' }))).toBe('names_unchecked');
+    expect(await rejects(() => saveFilter(t.context, t.org, { ...BODY, name: 'New' }, NAMES))).toBe('names_unchecked');
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
     expect(await loadFilters(t.context, t.org)).toBeGreaterThanOrEqual(0);
     markReadToStart(t.store, t.org, FILTER_KIND);
-    expect(await rejects(() => saveFilter(t.context, t.org, { ...BODY, name: ' zeta ' }))).toBe('filter_name_taken');
-    expect(await rejects(() => saveFilter(t.context, t.org, { ...BODY, name: ' ' }))).toBe('filter_name_invalid');
-    expect(await rejects(() => saveFilter(t.context, t.org, { ...BODY, query: 'x'.repeat(4001) }))).toBe(
+    expect(await rejects(() => saveFilter(t.context, t.org, { ...BODY, name: ' zeta ' }, NAMES))).toBe(
+      'filter_name_taken',
+    );
+    expect(await rejects(() => saveFilter(t.context, t.org, { ...BODY, name: ' ' }, NAMES))).toBe(
+      'filter_name_invalid',
+    );
+    expect(await rejects(() => saveFilter(t.context, t.org, { ...BODY, query: 'x'.repeat(4001) }, NAMES))).toBe(
       'query_invalid',
     );
+    // only a text the organization's names resolve now is saved (the agent tool's `task filter save`): not one the
+    // parser refuses, one with a name the organization does not have, or one whose names are not given
+    expect(await rejects(() => saveFilter(t.context, t.org, { ...BODY, query: 'title ~' }, NAMES))).toBe(
+      'query_invalid',
+    );
+    expect(await rejects(() => saveFilter(t.context, t.org, { ...BODY, query: 'assignee = Nobody' }, NAMES))).toBe(
+      'query_invalid',
+    );
+    expect(await rejects(() => changeFilter(t.context, t.org, F1, { query: 'title ~' }, NAMES))).toBe('query_invalid');
+    expect(await rejects(() => changeFilter(t.context, t.org, F1, { query: QUERY }))).toBe('query_invalid');
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
     // the name of another member's shared filter is free
-    const id = await saveFilter(t.context, t.org, { name: ' Shared ', shared: true, query: QUERY });
+    const id = await saveFilter(t.context, t.org, { name: ' Shared ', shared: true, query: QUERY }, NAMES);
     expect(typeof id).toBe('string');
     // a filter the user does not see, and another member's shared one, are not changed
     expect(await rejects(() => changeFilter(t.context, t.org, F3, { shared: true }))).toBe('not_found');
@@ -428,7 +446,7 @@ describe('the saved filters', () => {
     await changeFilter(t.context, t.org, F1, { name: 'Brand new' });
     await changeFilter(t.context, t.org, F1, { name: 'ZETA' });
     await changeFilter(t.context, t.org, F1, { shared: true });
-    await changeFilter(t.context, t.org, F1, { query: 'priority = high' });
+    await changeFilter(t.context, t.org, F1, { query: 'priority = high' }, NAMES);
     await deleteFilter(t.context, t.org, F1);
     expect(await written(t)).toEqual([
       { name: 'Shared', shared: true, query: QUERY },
@@ -517,6 +535,32 @@ describe('the search of the page', () => {
     expect(hubQuery({})).toBeNull();
     expect(hubQuery({ where: null })).toBeNull();
     expect(() => hubQuery({ where: { field: 'task', op: 'in', values: Array(TREE_MAX).fill(F2) } })).toThrow();
+  });
+
+  it('evaluates the browser part for the UTC day once the hub refused the zone and answered for that day', async () => {
+    const reader = queryReader(PERSON, 5, () => 'Asia/Kolkata');
+    expect(reader.zone.name).toBe('Asia/Kolkata');
+    // the list is read again without the zone: the same reader takes the UTC day from then on
+    const t = await taskWorld();
+    setConfig(t.store, { ...CONFIG, features: { [WORK_MANAGEMENT]: true } } as never);
+    const read = async (tz: string | null) => {
+      if (tz === 'Asia/Kolkata') throw new HubError('request_invalid', 400, { pointers: ['/tz'] });
+      return tz;
+    };
+    // the browser reports Asia/Kolkata (its own `Intl` answer), which this hub does not list
+    const reported = vi
+      .spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockReturnValue({ timeZone: 'Asia/Kolkata' } as Intl.ResolvedDateTimeFormatOptions);
+    try {
+      expect(await readWithZone(t.store.getState(), read)).toBeNull();
+    } finally {
+      reported.mockRestore();
+    }
+    expect([servedZone('Asia/Kolkata'), reader.zone.name]).toEqual(['UTC', 'UTC']);
+    // another zone is untouched
+    expect(servedZone('Europe/Zurich')).toBe('Europe/Zurich');
+    markRefused('Europe/Lisbon');
+    expect(queryReader(PERSON, 5, () => 'Europe/Lisbon').zone.name).toBe('UTC');
   });
 
   it('names the reader of the browser part in the zone the page sends, UTC for one the browser does not know', () => {
@@ -663,6 +707,8 @@ describe('the hub part in the list key and the counters', () => {
       return counts;
     });
     expect((await loadCounts(t.context, [t.org], key)).total).toBe(1);
+    // the refused zone is remembered: the browser part of the query takes the UTC day as well
+    expect(servedZone(browserZone())).toBe('UTC');
     const asked = t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).map((call) => call.target.includes('tz='));
     expect(asked).toEqual([true, false]);
     // another refusal is passed on; a key without a query names no zone

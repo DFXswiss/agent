@@ -20,7 +20,7 @@ import type { StoreState } from '../store/store';
 import { isRecord } from '../registry';
 import { TITLE_KIND } from '../tasks/directory';
 import { selectDefsByTopic, selectFieldsLocked, selectTaskFields } from '../tasks/fields';
-import { browserZone } from '../work/zone';
+import { browserZone, servedZone } from '../work/zone';
 import { UTC_ZONE, zoneOf, type Zone } from './days';
 import { parse, type QueryError, type Tree } from './parse';
 import {
@@ -156,10 +156,20 @@ export function planned(tree: Tree, names: Names): Planned | QueryProblem {
   return { hub, client: plan.client, order };
 }
 
-/** The reader of the client part: the user, the time of the search and the zone the page sends to the hub. */
+/**
+ * The reader of the client part: the user, the time of the search and the zone the hub answered for - the zone the
+ * page sends, or UTC once the hub refused it and the page read again without it (`servedZone`). The zone is asked
+ * whenever the part is evaluated, so rows read again for the UTC day are evaluated for that day: one query, one day.
+ */
 export function queryReader(user: string, now: number, reported?: () => unknown): Reader {
   const name = reported === undefined ? browserZone() : browserZone(reported);
-  return { user, now, zone: (zoneOf(name) ?? UTC_ZONE) as Zone };
+  return {
+    user,
+    now,
+    get zone(): Zone {
+      return zoneOf(servedZone(name)) ?? UTC_ZONE;
+    },
+  };
 }
 
 /** The fields of a ticket (`task.meta`) and the keys the evaluator reads them by. */

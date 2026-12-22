@@ -23,7 +23,8 @@ import { changeOrgEvent, loadKindToStart, readToStart, refEntries, writeOrgEvent
 import type { TasksContext } from '../tasks/pull';
 import { SendError } from '../tasks/send';
 import { MAX_TEXT } from './parse';
-import { compareValues, folded, pythonStrip } from './plan';
+import { compareValues, folded, type Names, pythonStrip } from './plan';
+import { isProblem, parsedQuery, planned } from './search';
 
 export const FILTER_KIND = 'filter.profile';
 export const FILTER_NAME_MAX = 100;
@@ -147,9 +148,24 @@ function nameFree(state: StoreState, org: string, name: string, except: string |
   if (taken) throw new SendError('filter_name_taken');
 }
 
-/** Saves a query as a new filter of the user; returns its ID. */
-export async function saveFilter(context: TasksContext, org: string, filter: FilterBody): Promise<string> {
+/**
+ * Refuses a text the organization's names do not resolve now - one the parser, the resolver or the splitter refuses,
+ * or whose hub part outgrows its bound: `query_invalid`, as the agent tool's `task filter save` refuses it.
+ */
+function checkQuery(query: string, names: Names | null): void {
+  const tree = parsedQuery(query);
+  if (names === null || isProblem(tree) || isProblem(planned(tree, names))) throw new SendError('query_invalid');
+}
+
+/** Saves a query as a new filter of the user; returns its ID. The query must resolve with `names` (`checkQuery`). */
+export async function saveFilter(
+  context: TasksContext,
+  org: string,
+  filter: FilterBody,
+  names: Names,
+): Promise<string> {
   const body = checkedBody(filter);
+  checkQuery(body.query, names);
   await loadFilters(context, org);
   nameFree(context.store.getState(), org, body.name, null);
   return writeOrgEvent(context, org, FILTER_KIND, body);
@@ -181,13 +197,18 @@ async function writeOwn(
   );
 }
 
-/** Renames the own filter, shares it or makes it private, or changes its query. */
+/**
+ * Renames the own filter, shares it or makes it private, or changes its query; a new query must resolve with `names`
+ * (`checkQuery`), while a rename or a share keeps the stored query as it is, as the agent tool does.
+ */
 export async function changeFilter(
   context: TasksContext,
   org: string,
   id: string,
   patch: { readonly name?: string; readonly shared?: boolean; readonly query?: string },
+  names: Names | null = null,
 ): Promise<void> {
+  if (patch.query !== undefined) checkQuery(patch.query, names);
   if (patch.name !== undefined) await loadFilters(context, org);
   return writeOwn(context, org, id, (filter, state) => {
     const body = checkedBody({ ...filter, ...patch });
