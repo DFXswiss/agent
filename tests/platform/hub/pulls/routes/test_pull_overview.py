@@ -646,6 +646,58 @@ def test_the_counts_filter_by_the_responsible_person_of_a_readable_workgroup(des
     assert counted(desk.scene.admin, person=writer)[0] == {"example-org/app": 3, "example-org/lib": 2}
 
 
+def test_the_person_read_from_the_person_side_answers_as_the_read_over_every_open_pull_request(
+    desk: Desk, seed: Seed
+) -> None:
+    """ADR-1191 V47: the counts with `person` start from the person's task links (`overview._mine_by_person`) instead of
+    every open pull request of the setting (`overview._mine`, which the list of one repository without the age and the
+    list of every open pull request still read). Both shapes answer the same, row for row, for every person - with
+    links, a title, a task's person, a closed creating task beside an open one, a task of a workgroup only the admin
+    reads, and someone without any task - seen by a reader and by the admin; and so does the list of each repository
+    with the counts' shape in every page."""
+    w = people_world(desk, seed)
+    # the person-side shape replaced by the former one: the same statement around it
+    person_side = overview._mine_by_person(False)
+    every_open = overview.mine_sql()
+    counts_new = overview._counts(True)
+    assert person_side in counts_new
+    counts_old = counts_new.replace(person_side, every_open)
+    # the list keeps the former shape without the age; the person-side one answers its pages the same
+    list_old = overview._open_list(True)
+    assert every_open in list_old
+    list_new = list_old.replace(every_open, person_side)
+    org, stranger = UUID(seed.org), str(desk.scene.stranger.id)
+    people = (w["writer"], w["admin"], str(desk.scene.reader.id), stranger)
+    compared = 0
+    with desk.hub.pool.connection() as connection:
+        for caller in (UUID(str(desk.scene.reader.id)), UUID(str(desk.scene.admin.id))):
+            wgs = overview.readable(connection, org, caller)
+            for person in people:
+                found = overview.candidates(connection, org, UUID(person), wgs)
+                values = {
+                    "org": org,
+                    "stale": overview.STALE_SECONDS,
+                    "now": seed.now,
+                    "user": caller,
+                    "limit": overview.OPEN_LIST_MAX + 1,
+                    **overview._person_params(overview.Person(found)),
+                }
+                new = connection.execute(counts_new, values).fetchall()
+                assert new == connection.execute(counts_old, values).fetchall(), (caller, person)
+                for name in ("example-org/app", "example-org/lib"):
+                    for after in (overview.AFTER_NONE, 3):
+                        paged = {**values, "name": name, "after": after}
+                        listed = connection.execute(list_new, paged).fetchone()
+                        assert listed == connection.execute(list_old, paged).fetchone(), (caller, person, name, after)
+                compared += 1
+                if person == stranger:
+                    assert [count for _name, count in new] == [0, 0]
+    assert compared == 8
+    # the list reads the former shape without the age and the person-side one with it
+    assert overview._mine_of(False) == every_open
+    assert overview._mine_of(True) == overview._mine_by_person(True) != person_side
+
+
 def test_the_list_of_a_repository_filters_by_the_responsible_person(desk: Desk, seed: Seed) -> None:
     """The list of a repository applies the filter of the counts to its count and its rows (ADR-1516 section 6)."""
     w = people_world(desk, seed)
