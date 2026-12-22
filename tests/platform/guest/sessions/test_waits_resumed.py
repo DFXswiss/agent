@@ -55,8 +55,9 @@ def ready(context: ControlContext) -> None:
 
 
 def resumed_start(manager: sessions.SessionManager, context: ControlContext, **changes: Any) -> None:
-    """A resume of the conversation `RESUME`: a wake without input carries no prompt of its own (the runner's request
-    has no `initial_prompt`, as `request` of the conftest has by default), unless `changes` name one."""
+    """A resume of the conversation `RESUME`: a wake without input carries no prompt of its own - the runner's request
+    has no `initial_prompt`, unlike `request` of the conftest, which names one by default -, unless `changes` name
+    one."""
     body = request(resume_claude_session_id=RESUME, **changes)
     if "initial_prompt" not in changes:
         body.pop("initial_prompt")
