@@ -916,13 +916,44 @@ def test_no_label_where_the_gate_would_not_start_or_ci_is_there(hub: Hub, body: 
     assert hub.writes == []
 
 
-def test_a_refused_label_posts_nothing() -> None:
+@pytest.mark.parametrize("status", [409, 422])
+def test_a_refused_label_posts_nothing(status: int) -> None:
     """The order would be wrong again: the operation fails and the comment is not posted."""
     hub = Hub()
-    hub.refuse[f"/repos/{REPO}/issues/1105/labels"] = 403
+    hub.refuse[f"/repos/{REPO}/issues/1105/labels"] = status
     with pytest.raises(GitHubError):
         label_first(hub, review_body())
     assert hub.writes == []
+
+
+def test_a_label_the_account_may_not_set_is_raised_as_label_forbidden() -> None:
+    hub = Hub()
+    hub.refuse[f"/repos/{REPO}/issues/1105/labels"] = 403
+    with pytest.raises(comments.LabelForbidden) as refused:
+        label_first(hub, review_body())
+    assert (refused.value.error.kind, refused.value.error.status) == ("forbidden", 403)
+    assert hub.writes == []
+
+
+def test_a_label_the_account_may_not_set_still_posts_the_review_comment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The production incident of 2026-12-22: an account without the triage role (a contributor through a fork) may
+    comment, but GitHub refuses it the label with a `403`; the Review 1 comment was never posted and the operation
+    ended `upstream_error` "GitHub refused the request.". Now the comment is posted without the label, and the log
+    names the refused label."""
+    hub = Hub()
+    hub.refuse[f"/repos/{REPO}/issues/1105/labels"] = 403
+
+    async def check(*_args: Any) -> a38.Checked:
+        return checked()
+
+    monkeypatch.setattr(a38, "check", check)
+    monkeypatch.setattr(a38, "finish", lambda *_args: {"run": "first"})
+    log: list[str] = []
+    result = post(hub, comment_ctx(log))
+    assert result["comment_id"] == 1
+    assert [write[:2] for write in hub.writes] == [("POST", f"/repos/{REPO}/issues/1105/comments")]
+    assert hub.labels == []
+    assert log == ["runner.github a38_review operation_id=op label=refused status=403\n"]
 
 
 def comment_ctx(log: list[str]) -> Any:

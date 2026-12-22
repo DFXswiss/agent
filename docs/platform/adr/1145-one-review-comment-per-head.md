@@ -49,6 +49,7 @@ Instead the platform starts the gate itself:
 The label is set only after the A38 guard check of that very comment passed (`github.a38.check`: the guard's own parser, the current head, the pull request's author, the pass lanes with the provider, model and model number of the review session's model), so `ci` still comes only with a defect-free Review 1 of the current head, as ADR-983 intends.
 A guard refusal posts neither the label nor the comment.
 A refusal of the label fails the operation and posts nothing, since the order would be wrong again.
+Amended 2026-12-22 (production incident: a contributor without the triage role could not post a Review 1 at all): a `403` of the label - the posting account may not label the repository's issues - posts the comment without the label and logs `label=refused status=403`; such an account's Review 1 never starts the gate (it counts only a poster with write access), and a person can add `ci` afterwards, which the CI controller follows.
 This is the one exception to ADR-983's rule that only a person sets `ci` before the comment exists: the comment the guard counts is posted in the same operation.
 
 ### 3. One review comment of a kind per head
