@@ -439,9 +439,16 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     def requested() -> None:
         _ok(ops.register(next(pending)))
 
-    figures = {"POST /v1/tasks/{task}/prompts": _slowest(followed)}
-    figures["POST /v1/device/operations (subagent.request)"] = _slowest(requested)
-    print("".join(f"\nE-87 {name} (private organization): {found * 1000:.1f} ms" for name, found in figures.items()))
+    each = {"POST /v1/tasks/{task}/prompts": _each(followed)}
+    each["POST /v1/device/operations (subagent.request)"] = _each(requested)
+    figures = {name: max(found) for name, found in each.items()}
+    print(
+        "".join(
+            f"\nE-87 {name} (private organization): {max(found) * 1000:.1f} ms; every request ms"
+            f" {[round(seconds * 1000, 1) for seconds in found]}"
+            for name, found in each.items()
+        )
+    )
     # every new session's decision named a released subscription (`hub.access_decision`, by its trigger)
     placed = dict(
         keys.rows(
