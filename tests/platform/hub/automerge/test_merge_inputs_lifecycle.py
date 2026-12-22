@@ -8,6 +8,7 @@ request only a merge request named."""
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
@@ -150,6 +151,69 @@ def test_a_live_merge_request_and_a_changed_pull_request_are_built_before_facts_
     with scene.desk.hub.pool.connection() as connection:
         assert [pull.number for pull in hubfacts.due(connection, now, limit=1)] == [other]
         assert [pull.number for pull in hubfacts.due(connection, now, limit=2)] == [other, support.NUMBER]
+
+
+MANY = 360
+"""Open pull requests in the incident of 2026-12-22 (360 of 367 kept facts rows were of open pull requests)."""
+
+
+def _many(scene: Scene) -> None:
+    """`MANY` more open pull requests of the scene's link, each a candidate (an involvement row of the link and a task
+    link of its own number) without kept facts - all changed."""
+    ids = [str(uuid7()) for _ in range(MANY)]
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "WITH src AS (SELECT ct.id FROM hub.core_pull_task ct"
+            " WHERE ct.repo_id = %(repo)s AND ct.number = %(number)s LIMIT 1),"
+            " gen AS (SELECT g.id, g.n FROM unnest(%(ids)s::uuid[]) WITH ORDINALITY AS g(id, n)),"
+            " a AS (INSERT INTO hub.pr_involvement SELECT (jsonb_populate_record(NULL::hub.pr_involvement,"
+            " to_jsonb(i) || jsonb_build_object('id', gen.id))).* FROM hub.pr_involvement i JOIN src ON i.id = src.id"
+            " CROSS JOIN gen RETURNING 1),"
+            " b AS (INSERT INTO hub.core_pull_task SELECT (jsonb_populate_record(NULL::hub.core_pull_task,"
+            " to_jsonb(t) || jsonb_build_object('id', gen.id, 'number', t.number + gen.n))).* FROM hub.core_pull_task t"
+            " JOIN src ON t.id = src.id CROSS JOIN gen RETURNING 1),"
+            " c AS (INSERT INTO hub.core_pull SELECT (jsonb_populate_record(NULL::hub.core_pull,"
+            " to_jsonb(p) || jsonb_build_object('id', gen.id, 'number', p.number + gen.n))).* FROM hub.core_pull p"
+            " CROSS JOIN gen WHERE p.repo_id = %(repo)s AND p.number = %(number)s RETURNING 1)"
+            " SELECT (SELECT count(*) FROM a), (SELECT count(*) FROM b), (SELECT count(*) FROM c)",
+            {"repo": str(scene.repo.id), "number": support.NUMBER, "ids": ids},
+        )
+
+
+def test_a_finished_pull_request_among_hundreds_that_changed_is_built_first(scene: Scene) -> None:
+    """Incident of 2026-12-22: 360 open pull requests, nearly all changed, about two builds a minute; agent#1980 was
+    finished and its kept facts were of 13:18, before its reviews. Red on the old state: the least recently built came
+    first, so the finished one - built a minute ago, changed since - was behind all 360. Now it is the first build of
+    the next pass (`urgent`, before the reader's queued reads), and the statement stays within 100 ms."""
+    _many(scene)
+    finished = support.NUMBER + 200
+    now = scene.desk.hub.clock()
+    scene.desk.execute(
+        "UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', review2_on_head = true,"
+        " review2_result = 'no_defect', ci = 'success', changed_at = %s WHERE repo_id = %s AND number = %s",
+        now,
+        str(scene.repo.id),
+        finished,
+    )
+    scene.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, facts, built_at, source_read_at)"
+        " VALUES (%s, %s, %s, %s, '{\"draft\": true}'::jsonb, %s, %s)",
+        str(scene.repo.id),
+        finished,
+        scene.desk.org,
+        HEAD,
+        now - timedelta(minutes=1),
+        now - timedelta(minutes=1),
+    )
+    with scene.desk.hub.pool.connection() as connection:
+        assert len(hubfacts.due(connection, now, limit=MANY + 10)) == MANY + 1  # every one is due
+        assert [pull.number for pull in hubfacts.due(connection, now, limit=1)] == [finished]
+        hubfacts.due(connection, now, hubfacts.URGENT_PER_PASS, urgent=True)  # warm
+        started = time.perf_counter()
+        urgent = hubfacts.due(connection, now, hubfacts.URGENT_PER_PASS, urgent=True)
+        elapsed = time.perf_counter() - started
+    assert [pull.number for pull in urgent] == [finished]  # only the one that may be finished: none of the 360
+    assert elapsed < 0.1, elapsed
 
 
 def test_a_live_merge_request_makes_its_pull_request_due(scene: Scene) -> None:
