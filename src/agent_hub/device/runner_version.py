@@ -19,13 +19,13 @@ release. So the hub raises `MINIMUM` only when a device that ignores a new order
 (ADR-1932). The incident that set the rule: ADR-1882 raised the
 minimum to 7 for `review2_models` (a business rule the runner's GitHub gates read); the hub was released on 2026-12-21
 before the runners, and from then on no new session of the DFX organization started (`device_outdated`). The minimum
-went back to 6: while it is below 7, the hub's decision of every base is the base's `review2_model`, also when the
-release's acceptance artifact accepts the preferred program (`agent_hub.automerge.rules.policy.gates_take_decision`),
-and a runner of version 6 takes that model itself, so its gates decide the same (the same test pins this until the
-gates leave the runner). Since WP-29c (ADR-1932, amendment of 2026-12-21) the pre-check of `github.merge` on a runner
-of this release judges no reviews, no Review 2 model and no light checks (the device's auto-merge attempt still does
-until #1938, WP-29a, and the Ready rule until #1939, WP-29b), and the same test also fails when a runner module reads
-the Review 2 model outside its shrinking allow-list.
+went back to 6 and stays there: the preferred model takes effect once the gates are central, not through `MINIMUM` -
+once `agent_hub.automerge.rules.policy.GATE_WORK_MINIMUM` rises to 7, the hub gives a runner of version 6, which takes
+the base's own `review2_model`, no Ready and no merge to judge (`policy.gates_take_decision`, ADR-1932 amendment of
+2026-12-22). Since WP-29c (ADR-1932, amendment of 2026-12-21) the pre-check of `github.merge` on a runner of this
+release judges no reviews, no Review 2 model and no light checks, and since WP-29a (#1938) the device makes no
+auto-merge attempt; only the Ready rule still judges them, until #1939 (WP-29b). The same test also fails when a runner
+module reads the Review 2 model outside its shrinking allow-list.
 
 **What the device reports.** The runner names its version in the header `Agent-Runner-Version` of the signed upgrade
 request of `GET /v1/device/ws`, next to `Agent-Features` (a header: an older hub ignores it). The hub stores it on
