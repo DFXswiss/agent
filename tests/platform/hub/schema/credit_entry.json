@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["n", "integer"],
+    ["at", "timestamp with time zone"],
+    ["kind", "text"],
+    ["amount_micro_usd", "bigint"],
+    ["balance_micro_usd", "bigint"],
+    ["reason", "text"],
+    ["actor", "text"],
+    ["fx_n", "integer"],
+    ["fx_day", "date"],
+    ["chf_per_usd_e8", "bigint"],
+    ["amount_micro_chf", "bigint"]
+  ],
+  "primary_key": ["org_id", "n"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true
+}

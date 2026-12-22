@@ -1,0 +1,26 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["kind", "text"],
+    ["challenge", "bytea"],
+    ["user_id", "uuid"],
+    ["invite_id", "text"],
+    ["hub_value", "bytea"],
+    ["created_at", "timestamp with time zone"],
+    ["expires_at", "timestamp with time zone"],
+    ["used_at", "timestamp with time zone"],
+    ["pairing_id", "uuid"]
+  ],
+  "closed": [
+    ["kind", ["register", "login", "add_passkey", "recovery", "recovery_rotate", "add_approval_passkey"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "KOR-24, migration 0010"
+    ],
+    "closed": [
+      "migration 20261216011500_approval_passkey (ADR-849 section 5)"
+    ]
+  }
+}

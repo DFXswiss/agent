@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["credential_id", "uuid"],
+    ["set_at", "timestamp with time zone"],
+    ["tier", "text"],
+    ["set_by", "uuid"]
+  ],
+  "primary_key": ["org_id", "credential_id", "set_at"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "primary_key": [
+      "ADR-1164: a subscription's tiers in time"
+    ]
+  }
+}

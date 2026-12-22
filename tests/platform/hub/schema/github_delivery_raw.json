@@ -1,0 +1,35 @@
+{
+  "columns": [
+    ["seq", "bigint"],
+    ["delivery_id", "text"],
+    ["hook_id", "uuid"],
+    ["event", "text"],
+    ["action", "text"],
+    ["owner", "text"],
+    ["repository", "text"],
+    ["headers", "jsonb"],
+    ["body", "bytea"],
+    ["size", "integer"],
+    ["digest", "bytea"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "body"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "columns": [
+      "every accepted delivery of every event completely and in the clear, and the relay's position (ADR-1937 W1,",
+      "migration 20261221213000_github_delivery_raw)"
+    ],
+    "append_only": [
+      "every accepted GitHub delivery, stored once and kept (E-66, ADR-1937 W1, migration",
+      "20261221213000_github_delivery_raw)"
+    ],
+    "plaintext_allowed": [
+      "every GitHub delivery the hub accepted, its body as GitHub sent it, in the clear for every repository by the",
+      "owner's decision of 2026-12-21 (rule E-94, ADR-1937 section 4.4, migration 20261221213000_github_delivery_raw)"
+    ]
+  }
+}

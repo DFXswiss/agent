@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["tier", "text"],
+    ["valid_from", "timestamp with time zone"],
+    ["monthly_price_micro_usd", "bigint"],
+    ["set_by", "uuid"]
+  ],
+  "primary_key": ["org_id", "tier", "valid_from"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "notes": {
+    "columns": [
+      "the AI value overview (ADR-1164, migration 20261214135959_ai_value_settings)"
+    ],
+    "append_only": [
+      "every change of the AI value settings of an organization (ADR-1164, migration 20261214135959_ai_value_settings)"
+    ],
+    "primary_key": [
+      "ADR-1164: a tier's prices in time"
+    ]
+  }
+}

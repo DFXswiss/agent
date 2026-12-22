@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["user_id", "uuid"],
+    ["granted_seq", "integer"],
+    ["first_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["wg_id", "user_id", "granted_seq"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "primary_key": [
+      "KOR-56, migration 0038"
+    ]
+  }
+}

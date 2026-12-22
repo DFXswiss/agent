@@ -72,6 +72,7 @@ from tests.platform.hub.scheduler.test_runner_version_timing import (
     HubTime,
     _copied,
 )
+from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
 
 PATH = "/v1/device/work-start"
@@ -228,7 +229,7 @@ def _estate(desk: Desk, template: str) -> None:
         "session": template,
         "now": desk.hub.clock(),
     }
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with seeding(desk.hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
         connection.execute(_DEVICES, {**values, "count": DEVICES})
         connection.execute(_PRESENCE, values)
         tasks = _copied(connection, _TASKS, "task", _TASK_VALUES)
@@ -245,7 +246,7 @@ def _seeded(desk: Desk, migrated_db: HubDatabase) -> list[str]:
     mains = _mains(desk)
     _estate(desk, mains[-1])  # the newest task: the copies number on from it
     values = {"now": hub.clock(), "caller": desk.scene.device.id}
-    with hub.pool.connection() as connection, connection.transaction():
+    with seeding(hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
         connection.execute(_CLOSED, {**values, "count": CLOSED})
         connection.execute(_WAITING, {**values, "count": WAITING})
         connection.execute(_RECENT_GRANTS, {**values, "count": RECENT_GRANTS})
@@ -326,7 +327,7 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
         unmeasured statement `before`; the previous ticket is closed unmeasured before the next one, as its boot would
         close it."""
         if before is not None:
-            with hub.pool.connection() as connection, connection.transaction():
+            with seeding(hub.pool) as connection:  # the test's own unmeasured step, off the hub's timed pool
                 connection.execute(before, {"now": hub.clock(), "caller": scene.device.id})
         sessions, base = sessions or mains[1 + path * TRIES :], 100 * (path + 1)
         at_hub(

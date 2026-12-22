@@ -1051,12 +1051,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_budget_word": (
             "cursor",
             "each executor's newest word on a GitHub budget, replaced by its next report; github_budget_count keeps"
-            " each minute's lowest remaining (20261212160512_github_budgets)",
+            " each minute's limit and remaining of the word with the most used (20261212160512_github_budgets)",
         ),
         "github_budget_count": (
             "additive",
-            "an update only adds counts and holds and takes the longer hold or the lower remaining"
-            " (20261212160512_github_budgets)",
+            "an update only adds counts and holds and takes the longer hold and the limit and remaining of the word"
+            " with the most used (20261212160512_github_budgets)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
         "github_budget_hour": (

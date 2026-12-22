@@ -41,6 +41,7 @@ from agent_hub.dfx_app import socket_key as dfx_socket_key
 from agent_hub.dfx_app import tokens as dfx_tokens
 from agent_hub.events import store as event_store
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
+from agent_hub.health import restarts as hub_restarts
 from agent_hub.http import handlers, timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.headers import SecurityHeaders
@@ -169,6 +170,15 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
     return run_jobs and merge_engine.install(context)
 
 
+async def _shutdown_begun(context: HubContext, stream: StreamService) -> None:
+    """The first steps of the orderly shutdown: the row `stop` of `agent_hub.health.restarts` (before the jobs are
+    stopped, which may take up to 10 s, so Docker's stop timeout does not turn an orderly deploy into an unclean
+    start; only in a process that recorded its start, and a failure never holds the shutdown up), then the live
+    streams."""
+    await asyncio.to_thread(hub_restarts.stop, context)
+    await stream.stop()
+
+
 def _merging_stopped(*, installed: bool) -> None:
     if installed:
         merge_engine.uninstall()
@@ -250,7 +260,7 @@ def create_app(
         try:
             yield
         finally:
-            await stream.stop()
+            await _shutdown_begun(context, stream)
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
             await runner.stop()
             _merging_stopped(installed=installed)

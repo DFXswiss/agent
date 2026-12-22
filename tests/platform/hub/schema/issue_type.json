@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["level", "text"],
+    ["icon", "text"],
+    ["color", "text"],
+    ["created_by", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["archived_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "own issue types, the types a topic offers and the keys of a topic (ADR-906 section 2, migration",
+      "20261212172315_issue_types): IDs, codes, numbers and times; the name of a type and a key prefix are sealed"
+    ]
+  }
+}

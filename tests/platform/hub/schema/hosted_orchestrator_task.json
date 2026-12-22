@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["user_id", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["number", "integer"]
+  ],
+  "primary_key": ["task_id"],
+  "unique": [
+    "user_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the user's hosted orchestrators, one row per task (ADR-432 section 7, migration 0088_hosted_orchestrator_tasks)"
+    ],
+    "unique": [
+      "ADR-763, migration 0097_hosted_orchestrator_one_per_user"
+    ]
+  }
+}
