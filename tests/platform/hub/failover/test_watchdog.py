@@ -434,8 +434,10 @@ def test_a_stalled_resume_after_a_pause_with_a_reason_keeps_the_task_failed(
         desk.hub.clock.advance(1)
         desk.transition(child, "idle")
     device = placed_on(desk, first)
-    wait = (desk.hub.clock() + timedelta(hours=1), False) if pause == "model_quota_exhausted" else None
-    desk.transition(first, "suspended", pause, device=device, **({"wait": wait} if wait else {}))
+    if pause == "model_quota_exhausted":
+        desk.transition(first, "suspended", pause, device=device, wait=(desk.hub.clock() + timedelta(hours=1), False))
+    else:
+        desk.transition(first, "suspended", pause, device=device)
     desk.transition(first, "resuming", device=device)
     desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"])
     keep_online(desk)
