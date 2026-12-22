@@ -112,7 +112,9 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     ADR-060), `name_hint` text NULL (the hardware name the runner proposed with its newest live-channel connection, header `Agent-Device-Name`, e.g. "Mac Studio M5 Ultra";
     migration 0049), `placement_paused_at` timestamptz NULL, `placement_paused_by` uuid NULL, `placement_pause_reason` text NULL (a platform operator closed the device for new sessions: since when, which user with the platform role `operator`, and the operator's reason of 1-200 characters; all three set together or all three NULL;
     migration `0091_device_placement_pause`, ADR-075 addendum 11), `load_score` smallint NULL CHECK 0-100 and `load_measured_at` timestamptz NULL (the device's current load score and the hub's time of its measurement: a copy of the newest row of `device_load`, written with it in the heartbeat's transaction and never moved back to an older time;
-    both NULL for a device that never reported a measurement, both set otherwise; migration `20261210092700_device_load`, ADR-819 §3), `retired_at` timestamptz NULL, `retired_by` uuid NULL, `retire_reason` text NULL (1-200 characters) (a platform operator retired the device for good: when, which user with the platform role `operator`, why;
+    both NULL for a device that never reported a measurement, both set otherwise; migration `20261210092700_device_load`, ADR-819 §3),
+    `free_milli` smallint NULL CHECK 0-1000 and `free_binding` text NULL (`cpu`, `memory`, `disk`; both NULL or both set) (the free figure of that same newest row, written with the two columns before; NULL for a measurement without disk figures or container size; migration `20261222145000_device_free_figure`, ADR-2020 D-2020-15),
+    `retired_at` timestamptz NULL, `retired_by` uuid NULL, `retire_reason` text NULL (1-200 characters) (a platform operator retired the device for good: when, which user with the platform role `operator`, why;
     all three set together and only with `state = removed`, or all three NULL; the trigger `device_retired_final` refuses every change of a retired row's three columns and of its state, and the projections of `device_certify` and `device_decertify` leave a retired device alone; migration `20261212091414_device_retirement` of the hub series, ADR-1006),
     `vm_class` text NULL (the stored class of the device, a class name of `contracts/vm/packages.json` checked by its form: derived once from the chip of its first hardware name, set by a platform operator, NULL for a device without a class; migrations `20261214092727_device_vm_class` and `20261214163000_device_class_from_chip`, ADR-1085 D15),
     `runner_version` integer NULL CHECK ≥ 1 (the runner version its runner named on its newest live-channel connection, header `Agent-Runner-Version`; NULL for a runner that named none, which counts as below every minimum; migration `20261215141500_device_runner_version`, KONZEPT E-89, ADR-1299),
@@ -1449,9 +1451,14 @@ board).
     `net_tx_last`: the newest egress counter folded, where the next fold's egress continues (ADR-477 §7).
     Kept after the rollups (migration `0070_task_consumption`)
 - Table: `device_load`
-  - Columns: (`device_id`,`measured_at`) PK; `device_id` → `device` (no ON DELETE CASCADE); `measured_at` timestamptz (the hub's clock at the receipt of the heartbeat); `cpu_use_pct`, `memory_use_pct`, `score` smallint, each CHECK 0-100
+  - Columns: (`device_id`,`measured_at`) PK; `device_id` → `device` (no ON DELETE CASCADE); `measured_at` timestamptz (the hub's clock at the receipt of the heartbeat); `cpu_use_pct`, `memory_use_pct`, `score` smallint, each CHECK 0-100;
+    `free_milli` smallint NULL CHECK 0-1000, `free_binding` text NULL (`cpu`, `memory` or `disk`), `free_cpu_milli`, `free_memory_milli`, `free_disk_milli` smallint NULL CHECK 0-1000 (hub migration `20261222145000_device_free_figure`, checks NOT VALID: the rows before it hold NULL)
   - Notes: the load measurements of the devices (rule E-71, ADR-819 §3, hub migration `20261210092700_device_load`): one row per heartbeat that carries a measurement - the regular heartbeat every 15 s per online device (an early heartbeat and the later frames of a split one carry none), 5 760 rows per device and day, about 2.1 million per device and year -,
     with the score the hub computed (`agent_hub.scheduler.core.score`: the larger of the two percentages).
+    With it the free figure of the same heartbeat (ADR-2020 D-2020-15, `agent_hub.scheduler.core.free_share`): the smallest of the free shares of CPU (`1 - cpu_use_pct/100`), memory (`1 - memory_use_pct/100`) and disk, each clamped to 0..1 in thousandths and rounded down.
+    The disk share is the room a new session VM may still be promised in the container (`diskroom.session_room_mib` with the hub's reservations on the device) divided by the reported `disk_container_size_mib`.
+    The binding resource is the one with the smallest share, the first of cpu, memory, disk among equal shares.
+    Without disk figures or the container's size the disk share, the figure and the binding are NULL; the CPU and memory shares are stored either way; the rows before the migration hold NULL in all five.
     **Append-only** (E-66): the writer holds SELECT and INSERT only, triggers refuse UPDATE, DELETE and TRUNCATE, no job prunes, rolls up or replaces a row, and a measurement at a time the history already holds stays as it is.
     Kept without a bound by decision (`agent_hub/storage/bounds.py`); exported by the backup.
     It starts empty: the order it replaces (ADR-626) stored no figure.
@@ -1837,7 +1844,7 @@ The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) colum
 `auth`; w `user_id`, `endpoint`, `service`, `lang`; # `endpoint`, kept as `endpoint_sha256`), `invite`
 (– `package_ct`), `mailbox_use`, `mailbox_write`, `personal_rules_use`, `vault_send`, `github_app`, `github_default`, `github_enablement`,
 `agent_profile`, `dfx_issuer`, `dfx_key` (– `envelope`), `device` (w every column but its key, `updated_at`,
-`enrolled_at`, `load_score` and `load_measured_at`: those two are a copy of the newest row of `device_load` [AO]), `vm` (every column, also a `SET NULL` by a foreign key),
+`enrolled_at`, `load_score`, `load_measured_at`, `free_milli` and `free_binding`: those four are a copy of the newest row of `device_load` [AO]), `vm` (every column, also a `SET NULL` by a foreign key),
 `work_start` (update only, w `target`, `closed_at`, only when one of them changed; `20261218024906_work_start_history`),
 `session` (w the placement: `device_id`,
 `vm_id`, `estimate_ms`, `placed_at`, `wait_until`, `wait_at`, `github_wait_until`, `github_wait_at`, `not_before`,

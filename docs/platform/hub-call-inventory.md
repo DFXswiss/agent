@@ -1440,6 +1440,16 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   At the volume of `test_runner_version_timing.py`: `GET /v1/orgs/{org}/devices` 13.8, 15.4, 14.5 and 16.3, 15.3, 16.1; `GET /v1/platform/fleet` 15.4, 14.0, 13.9 and 17.4, 16.8, 23.4.
   The maxima of whole requests scatter between rounds of the same code by more than base and head differ (the base's fleet cold request: 168.3 to 1243.0 ms, its warm request 76.2 to 126.4 ms); the new statement adds at most 3.3 ms, and the overruns this measurement saw occur on base and head alike.
   So #1992 neither closes V43 nor worsens it beyond the new statement; the route stays this violation.
+- #2059 (2026-12-22, ADR-2020 D-2020-15, package ML-21) adds the free figure to the `load` of every device row, read from stored columns only (`agent_hub.scheduler.load.LOAD_COLUMNS`).
+  The routes: `GET /v1/orgs/{org}/devices`, `GET /v1/platform/fleet`, `GET /v1/workgroups/{wg}`, `…/device-candidates` and `GET /v1/monitoring/overview`.
+  No new statement: `LOAD_COLUMNS` reads two more columns of `hub.device` and the history row of the newest measurement in one probe of its primary key, where the base took two probes of it.
+  The heartbeat of the device socket (`/v1/device/ws`, open, section 5) that carries a measurement adds one statement in its transaction: the hub's reservations of that one device (`agent_hub.scheduler.diskroom.RESERVED_SQL`, bounded by its floor).
+  That statement reads the indexes `work_start_granted_at`, `vm_device_counted`, `session_device_pending` and `vm_device_stopped`, and runs only for a device that reports its disk figures and container size.
+  The heartbeat's insert into `hub.device_load` writes five more columns, its update of `hub.device` two more.
+  `tests/platform/hub/stream/test_free_figure_timing.py` measures each single call at the hub against the bound: the heartbeat, `record_load`, the reservations of one device and three of the lists.
+  Its volume is that of `test_runner_version_timing.py` with 2,000 measurements per device (600,000 rows) and 1,000 granted work starts; `E87_BASE=1` measures the base.
+  Measured: not yet; it is a timing test of the release suites, which run on GitHub's runners on a person's start, and no figure is guessed here.
+  The routes stay where they are: V43 for the first two, not measured for the others.
 - Measured: the CI run above; the earlier figures of work VMs follow (#1455, #1508).
 - Until #1734 this entry was M38 (held); its record follows.
 - Call: `GET /v1/me/devices` of the writer of an organization with 300 devices assigned to its workgroup and online, beside 100,000 tasks, 500,000 ended and 20,000 resting main sessions (`tests/platform/hub/scheduler/test_runner_version_timing.py`).

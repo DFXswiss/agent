@@ -178,8 +178,9 @@ DEVICE_WATCHED = (
     "placement_paused_by",
     "placement_pause_reason",
 )
-"""Every column of `device` but its key, `updated_at`/`enrolled_at` and `load_score`/`load_measured_at` (a copy of the
-newest row of the append-only `device_load`, written with it on every heartbeat: the history is that table)."""
+"""Every column of `device` but its key, `updated_at`/`enrolled_at` and `load_score`/`load_measured_at`/`free_milli`/
+`free_binding` (a copy of the newest row of the append-only `device_load`, written with it on every heartbeat: the
+history is that table)."""
 PLATFORM_LOG_COLUMNS = frozenset({"kem_pub", "sig_pub", "state", "certified_seq"})
 """What the platform log decides of a platform device (`agent_hub.platform.projection`)."""
 SESSION_PLACEMENT = (
