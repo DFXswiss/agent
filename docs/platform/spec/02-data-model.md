@@ -303,6 +303,7 @@ Size limits from `04-crypto.md` E8.
   - Columns `expires_at` (the lease, 30 s after the last poll), `retry_at` (when the ticket is judged again: the time of its first poll, then 3 s after each decision) and `target` FK `device` NULL (set while granted).
   - Column `disk_mib` NULL: the disk of the size, derived like `memory_mib`; NULL on a ticket written before migration `20261218034512_work_start_reason` until its next poll.
   - Column `reason` NULL CHECK in (`turn`,`busy`,`disk`,`moving`,`refused`,`ineligible`): why the ticket has no grant at its latest judgement; NULL while granted or not judged yet.
+    A grant, also the placement of a run, overwrites it without a history row of its own: `work_start_history` watches only `target` and `closed_at`.
     `ineligible` (hub migration `20261219103000_run_placement`): no device of the workgroup may take the placed run now (keys, feature, version, a refusal within the hold).
   - Column `yield_pool` boolean NOT NULL DEFAULT false: the open grant orders the caller's ready agent pool VMs to give their disk (`grant_yield`), and a renewal answers the same order.
   - Column `granted_at` timestamptz NULL (hub migration `20261219213156_work_start_granted_at`, #1855): when the ticket was granted; a ticket judged again loses it, a closed one keeps it.
@@ -326,7 +327,7 @@ Size limits from `04-crypto.md` E8.
   - Indexes `run_placement_target` (`target`,`expires_at`) and `run_placement_source` (`source`) WHERE the state is live, `run_placement_ticket` (`work_start`,`target`) and `run_placement_session` (`session_id`,`created_at`).
   - Only metadata: the order, the workspace and the result pass between the two devices as ciphertext frames on their device sockets and are never stored by the hub ([E-67](../KONZEPT.md#e-67)).
   - Writer gets `SELECT, INSERT, UPDATE`, no DELETE ([E-66](../KONZEPT.md#e-66)): an ended attempt stays as a row.
-  - History trigger `run_placement_history`: a change of `state` or `target` keeps the row before it in `row_history`, selected by the session; a renewed lease calls no trigger function.
+  - History trigger `run_placement_history`: a change of `state` or `target` keeps their old values in `row_history`, selected by the session; a renewed lease calls no trigger function.
   - Notes: written by `agent_hub.capacity.starts._admit_run` (`agent_hub.runplace.store.place`) and the routes `POST /v1/device/run-placements/report` and `/cancel` (03-api.md).
 - Table: `task_attention` [P]
   - Columns: `task_id` PK, `org_id`, `wg_id`, `owner_id`, `category` CHECK in (`needs_decision`,`blocked`,`working`,`done`), `reason` (code), `ref_kind` CHECK in (`operation`,`session`) NULL, `ref_id` NULL, `since`, `seq` ≥ 1, `subagents_total`, `subagents_active` (subagent sessions not `stopped`/`failed`), `updated_at`; CHECK (`ref_kind` NULL) = (`ref_id` NULL);

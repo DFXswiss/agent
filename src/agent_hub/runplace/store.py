@@ -301,8 +301,10 @@ def place(
         ),
     )
     # the ticket's time lives one attempt lease (`source_gone`), its grant until `accepted`; the grant clears the wait
-    # reason as every grant does (`agent_hub.capacity.starts`), and the row before it is kept in row_history, because
-    # the same statement moves the watched `target` from none to the device (`dispatch` voided the grant first)
+    # reason as every grant does (`agent_hub.capacity.starts` binds it the same way). `work_start_history` keeps only
+    # the old `target` of this update (`hub.keep_row` keeps the changed watched columns): the wait reason and the size
+    # it overwrites are not kept, as for every other grant of a work start; bound as a value, like that grant, the
+    # overwrite is not seen by the static check of E-66 either (an open question for every grant, named in ADR-1776)
     connection.execute(
         "UPDATE hub.work_start SET target = %s, memory_mib = %s, reason = %s, expires_at = %s WHERE seq = %s",
         (target, memory_mib, None, expires, work_start),
