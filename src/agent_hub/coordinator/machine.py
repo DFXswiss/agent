@@ -56,15 +56,6 @@ read (`Facts.wait`), else `light_missing`, `checks_held` or `checks_pending`; in
 `conflict_list`; after the job `rerun` it is `rerun_pending`; while the session's turn runs it is `turn_open`, and the
 step names its own reason again once the turn ended. A new job or step clears it; a new reason or code is a new state.
 
-**A pull request the hub does not coordinate** (Review 2 of #2041 at a4736c1: with the chosen default every new task
-gets the mode, also one whose pull request is in a repository the hub does not coordinate, where the machine stayed in
-`start` and the session waited for a job that never came): the hub writes no link of a task to a pull request in such a
-repository, but it keeps the device's involvement row of the task that opened or took over the pull request, under the
-pull request's opaque key. The sweep finds such a row whose pull request has no link (`store.uncoordinated`) and gives
-it exactly one job `hand_back` (`hand_back`), with the reason `not_coordinated`; the step `handed_back` keeps it, so a
-repeat gives no second job. The job tells the session that it runs the process of that pull request itself, as without
-the mode; the task's other pull requests stay with the hub. It holds whoever chose the mode.
-
 A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
 new head comes within `FIX_WAIT` asks the person too. Every number is a constant of version 1 (ADR-1417 section 4).
 
@@ -116,14 +107,10 @@ from . import light
 
 START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT = "start", "observe", "review_1", "review_2", "fixing", "conflict"
 CHECKS, CLOSING, DONE, ASKED, CLOSED, RERUN = "checks", "closing", "done", "asked", "closed", "rerun"
-HANDED = "handed_back"
-STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, RERUN, CLOSING, DONE, ASKED, CLOSED, HANDED)
-FIX_REVIEW, FIX_CHECKS, ASK, WRITE_BACK, HAND_BACK = "fix_review", "fix_checks", "ask", "write_back", "hand_back"
-KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, RERUN, CONFLICT, CLOSING, ASK, WRITE_BACK, HAND_BACK)
+STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, RERUN, CLOSING, DONE, ASKED, CLOSED)
+FIX_REVIEW, FIX_CHECKS, ASK, WRITE_BACK = "fix_review", "fix_checks", "ask", "write_back"
+KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, RERUN, CONFLICT, CLOSING, ASK, WRITE_BACK)
 """The kinds of job (`Order.kind`)."""
-NOT_COORDINATED = "not_coordinated"
-"""Why the hub hands a pull request's process back to the session (`hand_back`, `State.wait_reason` of `handed_back`):
-its repository is one the hub does not coordinate."""
 STEP_OF = {
     REVIEW_1: REVIEW_1,
     REVIEW_2: REVIEW_2,
@@ -133,7 +120,6 @@ STEP_OF = {
     CONFLICT: CONFLICT,
     CLOSING: CLOSING,
     ASK: ASKED,
-    HAND_BACK: HANDED,
 }
 ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON = "rounds", "no_verdict", "no_push", "checks"
 REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON)
@@ -744,17 +730,6 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
     if not facts.turn_ended or state.waiting or state.step == ASKED:
         return state
     return _head(facts, state, now, make_id)
-
-
-def hand_back(state: State, *, now: datetime, make_id: MakeId) -> State:
-    """The state of a pull request the task opened in a repository the hub does not coordinate (module docstring, "A
-    pull request the hub does not coordinate"): one job `hand_back` once, then `handed_back` stays with that job - a
-    repeat gives no second job. The hub knows that pull request only by its opaque link (its key in `others`), so the
-    state names no repository, number or head."""
-    if state.step == HANDED:
-        return state
-    order = Order(id=make_id(), kind=HAND_BACK, head="", at=now, reason=NOT_COORDINATED)
-    return State(step=HANDED, since=now, order=order, wait_reason=NOT_COORDINATED)
 
 
 def _unconfirmed(facts: Facts, state: State, now: datetime) -> State:

@@ -539,28 +539,6 @@ def test_every_job_kind_is_one_the_audit_takes() -> None:
     assert set(schema["enum"]) == set(machine.KINDS) == set(contract["properties"]["job"]["enum"])
 
 
-def test_a_pull_request_the_hub_does_not_coordinate_gets_one_job_hand_back() -> None:
-    """Review 2 of #2041 at a4736c1: one job `hand_back` with the reason `not_coordinated`, kept in `handed_back`; a
-    repeat - before or after its delivery - gives no second job; its text says what the session does now and names no
-    pull request, which the hub knows only by its opaque link (Review 1 of #2041 at 17cf44a)."""
-    handed = machine.hand_back(State(), now=NOW, make_id=make_id)
-    assert handed.order is not None
-    assert (handed.step, handed.order.kind, handed.order.reason) == ("handed_back", "hand_back", "not_coordinated")
-    assert (handed.repo, handed.number, handed.order.head, handed.wait_reason) == (None, None, "", "not_coordinated")
-    assert machine.hand_back(handed, now=NOW + timedelta(hours=1), make_id=make_id) is handed
-    taken = delivered(handed)
-    assert machine.hand_back(taken, now=NOW + timedelta(hours=2), make_id=make_id) is taken
-    assert State.of(taken.json(NOW)) == taken  # kept as written
-    text = texts.text(handed.order, REPO, 7)  # the hub knows no repository or number of it: the text names none
-    assert text.splitlines()[0] == (
-        "Platform job hand_back of the working mode coordinator for a pull request this task opened or took over"
-        f" (job {handed.order.id}):"
-    )
-    assert REPO not in text
-    assert "run the pull-request process yourself" in text
-    assert texts.END not in text
-
-
 def test_a_review_comment_the_hub_could_not_post_goes_back_with_its_record() -> None:
     """Review 2 of #1950: a recorded review comment that ended refused goes back to the session once as `write_back`,
     carrying its write, so the job text rebuilds the record and the run never waits `REVIEW_WAIT` for it; an `unclear`

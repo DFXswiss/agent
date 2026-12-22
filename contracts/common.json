@@ -5445,12 +5445,6 @@
         },
         "changed_at": {
           "$ref": "#/$defs/time"
-        },
-        "handed_back": {
-          "type": "integer",
-          "description": "ADR-1417 addendum The chosen default: only on the mode coordinator, and only while there is one - how many pull requests the task opened or took over in a repository the hub does not coordinate, whose process the hub handed back to the session with the job hand_back (the hub knows them only by their opaque links)",
-          "minimum": 1,
-          "maximum": 1000000
         }
       },
       "required": [

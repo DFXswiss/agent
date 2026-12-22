@@ -350,27 +350,6 @@ describe('the working modes of a task', () => {
     return { t, row };
   }
 
-  const WITH_COORDINATOR = { modes: [entry('coordinator', 'Coordinator', 'Koordinator'), ...CATALOGUE.modes] };
-
-  it('shows how many pull requests the hub handed back, under the mode title of the catalogue (ADR-1417)', async () => {
-    await page([mode('coordinator', { handed_back: 2 }), mode('a38')], { catalogue: WITH_COORDINATOR, locale: 'de' });
-    await waitFor(() => expect(screen.getByTestId('task.modes.handed-back')).toHaveTextContent(/^Koordinator: /));
-    const line = screen.getByTestId('task.modes.handed-back');
-    expect(line.getAttribute('data-count')).toBe('2');
-    expect(line).toHaveTextContent(
-      'Koordinator: Pull Requests dieser Aufgabe in einem Repository, das der Hub nicht koordiniert: 2 – zurückgegeben,' +
-        ' der Agent führt ihren Ablauf selbst.',
-    );
-  });
-
-  it.each([undefined, 0, -1, 'two'])('shows no handed-back line for %s', async (handed) => {
-    await page([mode('coordinator', handed === undefined ? {} : { handed_back: handed })], {
-      catalogue: WITH_COORDINATOR,
-    });
-    await waitFor(() => expect(screen.getAllByTestId('task.modes.title')).toHaveLength(1));
-    expect(screen.queryByTestId('task.modes.handed-back')).toBeNull();
-  });
-
   it('shows the chips with who chose them and how, and the newest choice as a notice line', async () => {
     await page(
       [

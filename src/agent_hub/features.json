@@ -363,10 +363,10 @@
     },
     "coordinator_default": {
       "environments": {
-        "dev": true,
+        "dev": false,
         "stg": false,
         "prd": false,
-        "local": true
+        "local": false
       }
     }
   }

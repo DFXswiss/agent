@@ -13,7 +13,7 @@
       "pattern": "^[a-z][a-z0-9_]{0,31}$"
     },
     "reason": {
-      "description": "ADR-1417: only from the hub's driver of the mode coordinator - while the hub keeps no pull request of the task, or while it waits in checks for facts it may decide on, auto-merge's reason of a link without facts (ADR-1316 P5, agent_hub.automerge.reads); for a job, undelivered (not confirmed within the delivery bound) or session_ended (the hub started a main session for it); for a wait without a job, checks_pending, checks_held, light_missing, auto_fix, conflict_list, rerun_pending or turn_open; not_coordinated after the job hand_back of a pull request the task opened in a repository the hub does not coordinate (step handed_back, ADR-1417 addendum The chosen default; its rows name no number, the hub knows none)",
+      "description": "ADR-1417: only from the hub's driver of the mode coordinator - while the hub keeps no pull request of the task, or while it waits in checks for facts it may decide on, auto-merge's reason of a link without facts (ADR-1316 P5, agent_hub.automerge.reads); for a job, undelivered (not confirmed within the delivery bound) or session_ended (the hub started a main session for it); for a wait without a job, checks_pending, checks_held, light_missing, auto_fix, conflict_list, rerun_pending or turn_open",
       "type": "string",
       "enum": [
         "read_throttled",
@@ -29,8 +29,7 @@
         "auto_fix",
         "conflict_list",
         "rerun_pending",
-        "turn_open",
-        "not_coordinated"
+        "turn_open"
       ]
     },
     "read_code": {
@@ -69,12 +68,11 @@
         "conflict",
         "closing",
         "ask",
-        "write_back",
-        "hand_back"
+        "write_back"
       ]
     },
     "head": {
-      "description": "ADR-1417: with job - the head SHA of the pull request the job is for; absent on a job hand_back, whose pull request the hub knows only by its opaque link",
+      "description": "ADR-1417: with job - the head SHA of the pull request the job is for",
       "type": "string",
       "pattern": "^[0-9a-f]{40}$"
     },

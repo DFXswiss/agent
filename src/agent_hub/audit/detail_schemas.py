@@ -4430,7 +4430,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "conflict_list",
                         "rerun_pending",
                         "turn_open",
-                        "not_coordinated",
                     ],
                 }
             ],
@@ -4468,7 +4467,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "closing",
                         "ask",
                         "write_back",
-                        "hand_back",
                     ],
                 }
             ],

@@ -43,12 +43,6 @@
   state keeps `others` (`with_others`). A kept one that is merged or closed is decided once more - the machine's
   `closed`, audited with its number - and stays kept, so its carried runs count for its merged head (`_closed`,
   `carry.covered`).
-- Every pull request the task opened or took over that the hub does not coordinate (`uncoordinated`: a device's
-  involvement row without a link) gets exactly one job `hand_back` in the same pass, under the one-job rule, its state
-  kept under `others` by its opaque link (`HANDED_KEY`) in the step `handed_back` (machine docstring, "A pull request
-  the hub does not coordinate"): the hub no longer waits silently in `start` for it. Its job goes to the device of the
-  task's newest main session also when the task has no pull request the hub keeps; once its link has an outcome it drops
-  out of `others`.
 - `delivered`: the device's outcome `delivered` of a job (`agent_hub.notices.coordinator`), of any pull request of the
   task.
 - The triage of ADR-1467 (`checks_of`, `triage_of`): while the switch `coordinator_check_triage` is on
@@ -123,29 +117,6 @@ _OPEN = _PULLS.format(open=" AND p.state = 'open'")
 OTHERS = "others"
 """The key of the driver state that keeps the state of every other pull request of the task, open or `closed`, by
 `key_of`."""
-HANDED_KEY = "link:"
-"""The prefix of the key in `others` of a pull request the hub hands back: `link:<epoch>:<tag>`, its opaque link
-(`uncoordinated`); never a key of `key_of`."""
-_UNCOORDINATED = (
-    "SELECT i.epoch, i.tag, min(i.at) FROM hub.pr_involvement i WHERE i.task_id = %s"
-    " AND i.role IN ('created', 'adopted') AND NOT EXISTS (SELECT 1 FROM hub.pr_involvement j"
-    " JOIN hub.core_pull_task ct ON ct.id = j.id WHERE j.wg_id = i.wg_id AND j.epoch = i.epoch AND j.tag = i.tag)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag"
-    " AND l.outcome IS NOT NULL)"
-    " GROUP BY i.epoch, i.tag ORDER BY min(i.at), i.epoch, i.tag"
-)
-"""The pull requests the task opened or took over that the hub does not coordinate (machine docstring, "A pull request
-the hub does not coordinate"): a device's involvement row of the task with the role `created` or `adopted`
-(`agent_hub.contexts.involvement`), whose pull request no involvement row ever tied to a coordinated repository - the
-hub writes the link of `hub.core_pull_task` under the involvement row's ID only for a listed, coordinated repository of
-the core organization (`agent_hub.pulls.tasks.link_operation`) -, and whose link has no outcome (merged or closed). The
-hub knows such a pull request only by its opaque `(epoch, tag)`; the oldest first."""
-
-
-def uncoordinated(connection: Connection, task_id: UUID) -> list[str]:
-    """The keys in `others` of the task's pull requests the hub hands back (`_UNCOORDINATED`, `HANDED_KEY`)."""
-    rows = connection.execute(_UNCOORDINATED, (task_id,)).fetchall()
-    return [f"{HANDED_KEY}{row[0]}:{row[1]}" for row in rows]
 
 
 def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
@@ -484,9 +455,8 @@ hub started a main session for it (`wake`)."""
 
 
 def _job(order: machine.Order) -> dict[str, str]:
-    """What an audit row names of a job: its kind and the head it is for (gap 2 of the second live test); a job
-    `hand_back` of a pull request whose head the hub holds none of names no head."""
-    return {"job": order.kind, "head": order.head} if order.head else {"job": order.kind}
+    """What an audit row names of a job: its kind and the head it is for (gap 2 of the second live test)."""
+    return {"job": order.kind, "head": order.head}
 
 
 def _new(before: machine.Order | None, after: machine.Order | None) -> bool:
@@ -561,14 +531,12 @@ def step(
         kept[key_of(cast(str, before.repo), cast(int, before.number))] = before.json(now)
         earlier = kept.pop(key_of(read[0].repo, read[0].number), None)  # type: ignore[index]
         before = machine.State.of(earlier) if earlier is not None else machine.State()
-    handed = uncoordinated(connection, task_id)
-    wakes = {"online_seconds": online_seconds, "effects": effects} if read is not None or handed else None
+    wakes = {"online_seconds": online_seconds, "effects": effects} if read is not None else None
     why = start_reason_of(connection, task_id) if read is None else machine.NO_WHY
     after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
     # every pull request is read and decided first; then the one wake of the pass, the state's write and the audit
     # rows: a start audits its session (`sessions.lifecycle`), so no read follows it (ADR-1191 section 3)
-    # the newest pull request's decision first, then the one job of each pull request the hub hands back
-    decisions: list[Decision] = [Decision(None, {}, before, after), *_handed_back(handed, kept, now)]
+    decisions: list[Decision] = [Decision(None, {}, before, after)]
     # every other open pull request of the task: decided with its own state, its rows naming its number
     for found in others(connection, task_id, switches, now, read[0]) if read is not None else ():
         key = key_of(found.repo, found.number)
@@ -578,18 +546,11 @@ def step(
             decided = first_seen(cast(machine.State, decided), found)
         if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
             decisions.append(Decision(key, {"number": found.number}, was, decided))
-    # the device of the newest main session, read before the wake and the writes: told of a new job (`Stepped`)
-    device = read[1] if read is not None else _device_of(connection, task_id) if handed else None
     open_keys = {item.key for item in decisions}
     # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept - but
     # while its delivered job's turn may still run it stays as it was and holds the task's next job (`_one_job`'s rule)
     running = partial(_running, connection, now=now)
-    # a handed-back pull request that is merged or closed drops out (`_UNCOORDINATED`); `_closed` never takes it
-    gone = {
-        key: machine.State.of(value)
-        for key, value in kept.items()
-        if key not in open_keys and not key.startswith(HANDED_KEY)
-    }
+    gone = {key: machine.State.of(value) for key, value in kept.items() if key not in open_keys}
     # only a delivered job whose turn may still run holds: an undelivered one of a closed pull request is never handed
     # (its `closed` ends it), and a kept state of the task's newest pull request beside its own holds nothing
     newest = key_of(read[0].repo, read[0].number) if read is not None else None
@@ -621,26 +582,7 @@ def step(
     for detail in rows:
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
-    return Stepped(after.step, device if told else None)
-
-
-def _handed_back(handed: list[str], kept: dict[str, Any], now: datetime) -> list[Decision]:
-    """The decision of every pull request the task opened that the hub does not coordinate (`uncoordinated`): its one
-    job `hand_back`, kept under `others` in the step `handed_back`, so a repeat gives no second job (machine
-    docstring); `step` takes them under the one-job rule like every other decision. Their audit rows name no number:
-    the hub knows none."""
-    found: list[Decision] = []
-    for key in handed:
-        was = machine.State.of(kept.get(key))
-        found.append(Decision(key, {}, was, machine.hand_back(was, now=now, make_id=lambda: UUID(uuid7()))))
-    return found
-
-
-def _device_of(connection: Connection, task_id: UUID) -> UUID | None:
-    """The device of the task's newest main session, None without one (`step`, for a task whose only pull requests
-    the hub hands back)."""
-    newest = newest_main(connection, task_id)
-    return None if newest is None else cast(UUID | None, newest[2])
+    return Stepped(after.step, read[1] if read is not None and told else None)
 
 
 _ENTERED = (
@@ -884,9 +826,7 @@ def delivered(
             return False
         other = replace(other, delivered_at=in_ms(now), session_id=session_id)
         kept = {**stored[OTHERS], key: {**value, "order": other.json()}}
-        detail: dict[str, str | int] = {"step": str(value["step"])}
-        if value.get("number") is not None:  # a pull request the hub hands back has none (`HANDED_KEY`)
-            detail["number"] = int(value["number"])
+        detail: dict[str, str | int] = {"step": str(value["step"]), "number": int(value["number"])}
         modes.keep_hub_driver(connection, task, MODE, {**stored, OTHERS: kept}, now=now, delivered=(device, detail))
         return True
     return False
