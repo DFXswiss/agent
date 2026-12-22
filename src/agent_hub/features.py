@@ -264,7 +264,9 @@ PULLS_AGE_FILTER = "pulls_age_filter"
 """The age filter of the one page "Pull Requests" (ADR-1516 section 11, the owner's order of 2026-12-22,
 contracts/changes/PULLS-AGE-FILTER.md): the query `age` (`24h`, `3d`, `7d`, `agent_hub.pulls.age`) of
 `GET /v1/orgs/{org}/pulls/open-counts`, `.../open-list`, `.../open-history` and `GET /v1/workgroups/{wg}/pr-links`,
-which keeps only the pull requests open for longer than that. Off, the query is no parameter of those routes; the
+which keeps only the pull requests open for longer than that; `GET /v1/orgs/{org}/pulls/open-all` takes `24h`, `3d` or
+`7d` as its `age` instead of `day`, `week` and `month` (`agent_hub.pulls.every.PAGE_AGES`), the other set refused at
+`/age`. Off, the query is no parameter of the first four routes and `open-all` keeps `day`, `week` and `month`; the
 snapshots of the open history count their pull requests per age whatever the switch, as data the hub keeps."""
 FEATURES = (
     WORK_MANAGEMENT,

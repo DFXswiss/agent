@@ -329,7 +329,7 @@
         },
         "pulls_age_filter": {
           "type": "boolean",
-          "description": "ADR-1516 section 11 (contracts/changes/PULLS-AGE-FILTER.md): the one page /o/:org/pulls offers the age filter All, > 24h, > 3d, > 7d at its top, and the reads of the page take the query age (24h, 3d, 7d): open-counts, open-list, open-history and the workgroup's pr-links; off, the query is no parameter of those routes; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-1516 section 11 (contracts/changes/PULLS-AGE-FILTER.md): the one page /o/:org/pulls offers the age filter All, > 24h, > 3d, > 7d at its top, and the reads of the page take the query age (24h, 3d, 7d): open-counts, open-list, open-history and the workgroup's pr-links; GET /v1/orgs/{org}/pulls/open-all takes 24h, 3d or 7d as its age instead of day, week and month, the other set refused at /age; off, the query is no parameter of the first four routes and open-all keeps day, week and month; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
