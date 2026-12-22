@@ -366,7 +366,8 @@
    "MAX_PATH": "size"
   },
   "src/agent_hub/automerge/store.py": {
-   "MAX_REFUSALS": "retry"
+   "MAX_REFUSALS": "retry",
+   "SETTLED_MAX": "rate"
   },
   "src/agent_hub/backup/tables.py": {
    "MAX_BIGINT": "integer"
@@ -1666,7 +1667,6 @@
    "CONTENT_LIMITS": "size"
   },
   "src/agent_runner/github/automerge.py": {
-   "MAX_COMMITS": "external",
    "NAME_MAX": "size"
   },
   "src/agent_runner/github/budgets.py": {

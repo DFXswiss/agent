@@ -172,6 +172,8 @@ The owner, 2026-12-16, about how the kind of a pull request is decided, verbatim
 - The path exclusions live in the protected hub module, not in `.github/auto-merge.json`: the classes of that file are classes of paths alone, and a declared class is no class of paths.
 - Section 8 "Until P5, bug fixes and features behind a switch that is off are merged by a person as well" no longer holds.
 - The device's merge comment names only `markdown` and `tests`: the order carries `change_class` only for those, since a new word in the order would need a new runner version (ADR-1299); the class of a `bugfix` or `feature_off` merge is in the audit (`change_class`).
+- Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device merges any more, so no order to a device names the class and no merge comment is posted (here and in the point on `by_class` above).
+  The class stays in the audit (`change_class` of the rows `pr.auto_merge`), and `by_class` only marks that the link is decided by its class.
 - Waiting pull requests: the hub rebuilds the facts of every candidate at least every 5 minutes (`hubfacts.REBUILD_S`) and after every new review comment, so a finished bug fix or switched feature merges without a new push once its text carries the declaration and Review 1 and Review 2 of its head confirm it.
 - The merge itself stays the hub's work: no session merges (the central merge order of the hub, a task of its own).
   Since [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21) an authorized session asks the hub's executor for the merge of a pull request in no class, under its task owner's grant; the classes decide only the hub's own merges.
