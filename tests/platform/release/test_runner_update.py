@@ -26,6 +26,8 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 | an unexpected fault | exit 3 during a switch, 4 after a green switch of `all`, else 1 |
 | a switch that neither ended green nor went back | recorded; every later switch exit 3 `switch_unfinished` |
 | images before the switch | `not_switched`, nothing built |
+| a plan without a decision | `release.plan.output <cause>`, then `plan_failed`; 1 |
+| the caller's working directory | every command runs in `/` |
 | usage | exit 64 |
 """
 
@@ -43,6 +45,7 @@ import runpy
 import shutil
 import signal
 import stat
+import subprocess
 import sys
 import tarfile
 import time
@@ -174,6 +177,8 @@ class FakeDevice:
         """What `components.py` of the release decides (`plan`)."""
         self.plan_text: str | None = None
         self.plan_rc = 1
+        self.plan_stderr = ""
+        """What `components.py` writes to stderr along with `plan_text`."""
         self.plans: list[list[str]] = []
         """The arguments of every `components.py` run."""
         self.known = {OLD}
@@ -441,7 +446,7 @@ class FakeDevice:
         assert sha in self.known  # fetched before
         self.plans.append(rest)
         if self.plan_text is not None:
-            return ru.Done(self.plan_rc, self.plan_text)
+            return ru.Done(self.plan_rc, self.plan_text, self.plan_stderr)
         bases = dict(rest[i + 1].split("=") for i, arg in enumerate(rest) if arg == "--base")
         bases["runner_migrations"] = bases["runner"]  # it follows the runner's base (`FOLLOWS`)
         change = {
@@ -1790,15 +1795,85 @@ def test_a_plan_that_gives_no_answer_is_red(device: FakeDevice) -> None:
     assert device.lines[-1] == "release.red phase=all reason=plan_failed exit=1"
     assert current(device) == OLD
     assert not any("bootout" in call for call in device.calls)
-    for text in ("not json\n", '{"runner": {"change": true}}\n', '{"runner": 1}\n'):  # an answer that is not one
+    answers = {
+        "not json\n": "JSONDecodeError",
+        '{"runner": {"change": true}}\n': "KeyError",
+        '{"runner": 1}\n': "TypeError",
+    }
+    for text, cause in answers.items():  # an answer that is not one
         device.plan_text, device.plan_rc = text, 0
         assert main(device, "plan", "--commit", NEW) == 1
-        assert device.lines[-1] == "release.red phase=plan reason=plan_failed exit=1"
+        assert device.lines[-2:] == [
+            f"release.plan.output answer_unreadable {cause}",
+            "release.red phase=plan reason=plan_failed exit=1",
+        ]
     device.plan_text = None
     device.known = {OLD}  # the release commit not yet in the device's clone
     device.fail["fetch"] = 1
     assert main(device, "plan", "--commit", NEW) == 1
     assert device.lines[-1] == "release.red phase=plan reason=fetch exit=1"
+
+
+def test_a_failed_plan_names_its_cause_before_the_red_line(device: FakeDevice) -> None:
+    # the plan of 2026-12-21 on dfx256: Python as the runner account in a directory it cannot read
+    device.plan_text = "\n"
+    device.plan_stderr = (
+        "Traceback (most recent call last):\n"
+        '  File "<frozen importlib._bootstrap_external>", line 1, in _path_importer_cache\n'
+        "PermissionError: [Errno 13] Permission denied\n\n"
+    )
+    assert main(device, "plan", "--commit", NEW) == 1
+    assert device.lines[-2:] == [
+        "release.plan.output PermissionError: [Errno 13] Permission denied",
+        "release.red phase=plan reason=plan_failed exit=1",
+    ]
+    # one line of printable ASCII, cut to a fixed width, without the credentials of a URL
+    device.plan_stderr = "fatal: https://user:token@example.com/x.git: café " + "x" * 600 + "\n"
+    assert main(device, "plan", "--commit", NEW) == 1
+    cause = device.lines[-2]
+    assert cause.startswith("release.plan.output fatal: https://***@example.com/x.git: caf? xxx")
+    assert len(cause) == len("release.plan.output ") + ru.OUTPUT_WIDTH
+    assert "token" not in cause
+    # a plan that wrote nothing names its exit code; one without stderr its last line of stdout
+    device.plan_text, device.plan_stderr, device.plan_rc = "", "", 2
+    assert main(device, "plan", "--commit", NEW) == 1
+    assert device.lines[-2] == "release.plan.output exit=2"
+    device.plan_text = "Traceback\nModuleNotFoundError: No module named 'x'\n"
+    assert main(device, "plan", "--commit", NEW) == 1
+    assert device.lines[-2] == "release.plan.output ModuleNotFoundError: No module named 'x'"
+
+
+def test_no_command_runs_in_the_callers_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # the release command starts the script in the administrator's home, which the runner account cannot read
+    caller = tmp_path / "admin-home"
+    caller.mkdir()
+    monkeypatch.chdir(caller)
+    where = [sys.executable, "-c", "import os; print(os.getcwd())"]
+    system = ru.System()
+    assert system.run(where).stdout == "/\n"
+    assert system.probe(where, 5).stdout == "/\n"
+
+
+def test_every_runner_account_step_runs_in_the_root_directory(
+    device: FakeDevice, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    seen: list[tuple[list[str], object]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append((argv, kwargs.get("cwd")))
+        done = device.run(argv)
+        return subprocess.CompletedProcess(argv, done.returncode, done.stdout, done.stderr)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    system = dataclasses.replace(device.system(), run=ru._run)  # the script's own runner of commands
+    given = [part for setting in settings(device) for part in ("--set", setting)]
+    assert ru.main(["all", "--commit", NEW, *given, "--plist", str(device.base / "plist")], system) == 0
+    steps = [cwd for argv, cwd in seen if argv[:3] == ["sudo", "-u", "runner"]]
+    assert any(argv[6:8] == ["-c", ru.PLAN_BOOT] for argv, _ in seen)  # the plan step among them
+    assert steps
+    assert set(steps) == {"/"}
+    assert {cwd for _, cwd in seen} == {"/"}  # the steps as root as well
 
 
 def test_a_step_after_a_green_switch_never_says_nothing_changed(
