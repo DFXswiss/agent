@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints of ADR-849 steps 4 and 5: deploy targets of a workgroup and their sealed mailbox with the device API (03-api.md section 4.21, ADR-849 sections 3.5, 3.6 and 4).",
+  "description": "Endpoints of ADR-849 steps 4, 5 and 8: deploy targets of a workgroup and their sealed mailbox with the device API (03-api.md section 4.21, ADR-849 sections 3.5, 3.6 and 4), and the caller's open deploy requests (section 7).",
   "rights": [
     "anon",
     "org:member",

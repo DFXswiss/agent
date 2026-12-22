@@ -4,17 +4,19 @@ how they are sent.
 `deliver(rows)` is called by `agent_hub.notifications.rules.publish_rows` after the commit, for every notification row
 the hub publishes. Only the kinds of `VARIANTS` are pushed - a task is done, failed, waits for an answer or a decision,
 is blocked, was assigned to a person, got a reply on an assigned task, a session waits for the owner's laptop, a
-direct message arrived (ADR-1050), or no subscription of the organization is usable - and
+direct message arrived (ADR-1050), no subscription of the organization is usable, or a deploy request waits for the
+person's approval (`deploy.attention`, ADR-849 section 7) - and
 only to subscriptions of the row's
 recipient. The work runs on a thread of its own (the push services are on the internet; a slow one never delays the
 notification worker or a request).
 
 The payload holds no content (the hub sees no task titles or texts in plaintext, and the push service sees nothing at
 all: the payload is encrypted for the browser, RFC 8291): `v`, the notification `kind`, a `variant` the service worker
-turns into a fixed sentence in the subscription's language, the in-app path `url` (`/o/<org>/t/<task>`, else
-`/notifications`), a `tag` (`<kind>:<task>`, so a newer notification of the task replaces the older one), the
-`notification_id`, `lang` and the recipient's unread count `unread` (the app badge: the number `publish_rows` read after
-the commit, which the row's stream frame carries as well).
+turns into a fixed sentence in the subscription's language, the in-app path `url` (`/o/<org>/t/<task>`; the approval
+page `/deploy/<target>/<request>` for `deploy.attention`; else `/notifications`), a `tag` (`<kind>:<task>`, so a
+newer notification of the task replaces the older one), the `notification_id`, `lang` and the recipient's unread
+count `unread` (the app badge: the number `publish_rows` read after the commit, which the row's stream frame carries
+as well).
 
 A push service that answers 404 or 410 no longer knows the subscription: it is deleted. Every other failure is logged
 with the subscription ID and the status only (an endpoint is an address anybody could send to and is never logged) and
