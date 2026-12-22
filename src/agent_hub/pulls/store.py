@@ -533,7 +533,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
     taken before the row's (`tasks.lock_claims`)."""
-    tasks.lock_claims(connection, repo.id)
+    tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     before = _before(connection, repo, pull.number)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
     found = [(comment, a38_reviews.read_comment_once(comment.body)) for comment in pull.comments]

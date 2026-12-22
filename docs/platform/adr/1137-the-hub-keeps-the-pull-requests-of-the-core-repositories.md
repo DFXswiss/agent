@@ -260,6 +260,9 @@ Privacy effect: for the core repositories only, the hub sees which task worked o
 - So a read sees the rule's task at its own snapshot, never an older value: there is no staleness bound and no fallback to the rule.
 - The links are append-only, and the hub deletes no task and moves none to another organization, so nothing else changes the inputs.
 - The writes keep the lock order of `20261214231556_core_pull_claimed`, with a link of role `created` now taking its task's lock shared, as a working link does.
+- A new lock of an organization and a task prefix comes between the task and the repositories: the audit lock, the task, the prefix, the repositories, the rows.
+- A task's insert takes the prefix's lock exclusive before it looks for pull requests of its prefix; a writer of a title with a prefix takes it shared before the repository's lock (`tasks.lock_claims` with the title), so a title and a new task of its prefix never miss each other.
+- The sync of the list takes the locks of every repository whose `coordinated` it changes in the order of their keys before its first change (`sync.write_list`), as a close takes them, so the two never wait for each other.
 - The column is derived, so a change of it alone keeps no version (a bump column of `hub.keep_row()`, E-66); the migration fills it for every existing pull request.
 - For the same reason a change of it alone moves no `changed_at` (ADR-1316 P5, `hub.core_pull_changed()`), the back-fill included; a changed title still does.
 - `agent_hub.pulls.tasks.responsible` and the read routes of section 7 still apply the rule itself: they also answer how the task was found (`via`, `role`, `at`), and `test_pull_overview.py` compares the stored task with that answer after every kind of change.

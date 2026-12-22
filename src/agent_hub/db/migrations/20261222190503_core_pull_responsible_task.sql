@@ -33,14 +33,21 @@
 -- inputs, so nothing else changes it.
 --
 -- Locks: the order of `20261214231556_core_pull_claimed` (the audit lock, the task, the repositories' locks
--- `core_pull_claimed:<repo_id>` in the order of their keys, the rows of `hub.core_pull`), with three additions:
+-- `core_pull_claimed:<repo_id>` in the order of their keys, the rows of `hub.core_pull`), with a new lock between the
+-- task and the repositories - the lock of an organization and a task prefix, `core_pull_title:<org_id>:<prefix>` - so
+-- the order is the audit lock, the task, the prefix, the repositories, the rows:
 --   - a link of role `created` takes its task's lock shared, as a working link did: the value of rule `created` depends
 --     on the task's state (the device's involvement row takes the audit lock before any link,
 --     `agent_hub.contexts.involvement.register`, so the order holds);
---   - a created task with such pull requests takes the audit lock and then their repositories' locks, as a close does;
---     a task without one takes no lock (one probe of `core_pull_title_prefix`);
+--   - a created task takes the audit lock, then its prefix's lock exclusive before it looks for pull requests of its
+--     prefix, then their repositories' locks, as a close does; a task without such pull requests takes no other lock;
+--   - a writer of a pull request whose title has a prefix takes the prefix's lock shared before the repository's
+--     (`agent_hub.pulls.tasks.lock_claims` with the title, before it locks the row; the trigger again, reentrant), so
+--     a title and a task of its prefix never write at once: whichever comes second reads what the first committed;
 --   - a change of `coordinated` (the sync of the list, under its own lock `agent_hub.pulls.sync.LOCK_KEY`, which no
---     holder of a repository's lock waits for) takes the repository's lock before its rows.
+--     holder of a repository's lock waits for) takes the locks of every repository whose `coordinated` it changes, in
+--     the order of their keys, before its first change (`agent_hub.pulls.sync.write_list`; the trigger again,
+--     reentrant), so it never holds one while it waits for another that a close holds.
 --
 -- The previous hub code writes the same rows; the column is nullable and the triggers set it, so it runs unchanged.
 
@@ -84,7 +91,13 @@ DECLARE
   repo_key bigint;
 BEGIN
   IF TG_TABLE_NAME = 'core_pull' THEN
-    -- 1: a new pull request (its claim and its task) or a changed title (its task)
+    -- 1: a new pull request (its claim and its task) or a changed title (its task); a title with a task prefix first
+    -- takes the lock of the organization and prefix shared, so a task of that prefix created meanwhile waits for this
+    -- transaction and this one for it (branch 4; the hub's writers took it already, `tasks.lock_claims`)
+    IF NEW.title ~ '^[0-9a-f]{8} - ' THEN
+      PERFORM pg_advisory_xact_lock_shared(
+        hashtextextended('core_pull_title:' || NEW.org_id || ':' || substr(NEW.title, 1, 8), 0));
+    END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('core_pull_claimed:' || NEW.repo_id, 0));
     IF TG_OP = 'INSERT' THEN
       NEW.claimed := hub.core_pull_claimed_now(NEW.repo_id, NEW.number, NEW.org_id);
@@ -110,7 +123,8 @@ BEGIN
     RETURN NULL;
   END IF;
   IF TG_TABLE_NAME = 'core_repo' THEN
-    -- 5: the title match of a repository's not claimed pull requests follows `coordinated`
+    -- 5: the title match of a repository's not claimed pull requests follows `coordinated` (the sync took the locks of
+    -- its repositories in the order of their keys already, `sync.write_list`; reentrant)
     PERFORM pg_advisory_xact_lock(hashtextextended('core_pull_claimed:' || NEW.id, 0));
     UPDATE hub.core_pull p SET responsible_task = n.task
       FROM hub.core_pull q CROSS JOIN LATERAL (SELECT hub.core_pull_title_task(q.repo_id, q.org_id, q.title) AS task) n
@@ -119,14 +133,19 @@ BEGIN
     RETURN NULL;
   END IF;
   IF TG_OP = 'INSERT' THEN
-    -- 4: a new task: the not claimed pull requests of its organization whose title has its prefix (one probe of the
-    -- index `core_pull_title_prefix`; none for almost every task, which then takes no lock), else the audit lock and
-    -- their repositories' locks in the order of their keys (the header), then their values
+    -- 4: a new task: the audit lock (the header's order; the hub creates a task under it already) and the lock of its
+    -- organization and prefix exclusive, so a writer of a title of that prefix not yet committed has committed and
+    -- one that comes later waits for this transaction (branch 1), as does a second task of the prefix; then the not
+    -- claimed pull requests of its organization whose title has its prefix (one probe of the index
+    -- `core_pull_title_prefix`; none for almost every task, which then takes no other lock), their repositories' locks
+    -- in the order of their keys, then their values
+    PERFORM pg_advisory_xact_lock(742180101);
+    PERFORM pg_advisory_xact_lock(
+      hashtextextended('core_pull_title:' || NEW.org_id || ':' || substr(NEW.id::text, 1, 8), 0));
     IF NOT EXISTS (SELECT 1 FROM hub.core_pull p
         WHERE p.org_id = NEW.org_id AND left(p.title, 11) = substr(NEW.id::text, 1, 8) || ' - ' AND NOT p.claimed) THEN
       RETURN NULL;
     END IF;
-    PERFORM pg_advisory_xact_lock(742180101);
     FOR repo_key IN
       SELECT k FROM (SELECT DISTINCT hashtextextended('core_pull_claimed:' || p.repo_id, 0) AS k FROM hub.core_pull p
         WHERE p.org_id = NEW.org_id AND left(p.title, 11) = substr(NEW.id::text, 1, 8) || ' - ' AND NOT p.claimed) keys

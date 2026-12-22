@@ -13,8 +13,10 @@ Measured, every single one through the hub app as a member's signed request on a
 each of `open-counts` (also with the age `24h`), `open-list` and `open-all` with the person. Every request and every
 statement the hub records under these routes (`agent_hub.http.timing`) stays below 100 ms - no percentile, no second
 round (ADR-1191 section 2). Then each kind of write that maintains the stored task, as single statements of the hub's
-writer: a link, a changed title, a new task (also one whose prefix a title names), a task with 4,500 links closed and
-opened again, and a repository of 1,000 pull requests no longer and again coordinated - each statement below 100 ms,
+writer: a link, a changed title (also with the claim locks of `tasks.lock_claims`, the prefix's lock among them), a
+new task (its audit lock and prefix lock; also one whose prefix a title names), a task with 4,500 links closed and
+opened again, a repository of 1,000 pull requests no longer and again coordinated, and the sync's locks of all 50
+repositories before it changes `coordinated` (all its statements together) - each below 100 ms,
 and the answer the same afterwards. The test prints the slowest, p99 and median, the figures of the hub call inventory.
 Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
@@ -24,6 +26,7 @@ import statistics
 import time
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import httpx
 import psycopg
@@ -31,6 +34,8 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits, timing
+from agent_hub.pulls import sync
+from agent_hub.pulls import tasks as pull_tasks
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.test_pull_overview_timing import (
@@ -111,12 +116,33 @@ def maintain(desk: Desk, tasks: dict[str, str]) -> dict[str, list[float]]:
             " WHERE repo_id = %(repo)s AND number = %(n)s",
             {"repo": repo_20, "n": number},
         )
-    # a title that names the prefix of a task created after it
-    timed(
-        "title",
-        "UPDATE hub.core_pull SET title = 'feedbe01 - named' WHERE repo_id = %(repo)s AND number = 1",
-        {"repo": repo_20},
-    )
+    # a title that names the prefix of a task created after it, as the hub's writers write it: the claim locks with the
+    # title (`tasks.lock_claims`: the prefix's lock shared, then the repository's), then the row
+    for title in ("feedbe02 - named", "feedbe01 - named"):
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            started = time.perf_counter()
+            pull_tasks.lock_claims(connection, repo_20, org_id=UUID(org), title=title)
+            took.setdefault("title's locks", []).append((time.perf_counter() - started) * 1000)
+            started = time.perf_counter()
+            connection.execute(
+                "UPDATE hub.core_pull SET title = %(t)s WHERE repo_id = %(repo)s AND number = 1",
+                {"t": title, "repo": repo_20},
+            )
+            took.setdefault("title", []).append((time.perf_counter() - started) * 1000)
+    # the sync's locks before it changes `coordinated` (`sync._lock_claims`): every repository of the organization,
+    # in the order of their keys - all its statements together
+    with desk.hub.pool.connection() as connection:
+        pairs = {
+            (alias, full_name): not coordinated
+            for alias, full_name, coordinated in connection.execute(
+                "SELECT alias, full_name, coordinated FROM hub.core_repo WHERE org_id = %s", (org,)
+            ).fetchall()
+        }
+    for _ in range(FLIPS):
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            started = time.perf_counter()
+            sync._lock_claims(connection, org, pairs)
+            took.setdefault("sync's locks of every repository", []).append((time.perf_counter() - started) * 1000)
     for index in range(WRITES):
         timed(
             "task",
