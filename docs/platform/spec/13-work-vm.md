@@ -603,7 +603,7 @@ state file while it waits and asks systemd once, for its answer.
 
 ## 6. The outside boundary (threat model `docs/platform/security/work-vm-threat-model.md`)
 
-**Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes** ([KONZEPT E-96](../KONZEPT.md#e-96), 2026-12-22): sections 6.1 to 6.3 and 6.6 describe the boundary as it runs on macOS today - slot accounts, their sudo rule and wrapper, the remount of their volume by the runner, the packet filter per account and its root watcher every 2 seconds.
+**Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes** ([KONZEPT E-96](../KONZEPT.md#e-96), 2026-12-22): sections 6.1 to 6.4 and 6.6 describe the boundary as it runs on macOS today - slot accounts, their sudo rule and wrapper, the remount of their volume by the runner, the packet filter per account and its root watcher every 2 seconds, and the runner's fail-closed check of that boundary through `sudo -n` every minute with the tear-down of every work VM when it fails.
 On macOS only the launcher of ADR-2020 runs, as one account without sudo (hard limit L6), and the boundary of the VMs without slot accounts is its open decision O-2020-2 (work package ML-07 of [runner-host-inventory.md](../runner-host-inventory.md)).
 Until then this section holds as written and is not extended.
 

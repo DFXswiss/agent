@@ -64,7 +64,7 @@ added what the first reading missed (the `additions-*` files):
   item named (provider endpoints, login programs, the platform model key) are AM-01.
 
 Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory leaves on the device runs inside a Lima VM, and on macOS only the launcher of [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) runs.
-[runner-host-inventory.md](runner-host-inventory.md) lists what runs on macOS today and the packages ML-01 to ML-13 that move it.
+[runner-host-inventory.md](runner-host-inventory.md) lists what runs on macOS today and the packages ML-01 to ML-19 that move it.
 
 ## Verdicts
 

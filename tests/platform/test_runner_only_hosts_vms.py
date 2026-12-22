@@ -108,7 +108,7 @@ DEVIATIONS = frozenset(
         "E-78 Runner-Geräte sind austauschbare VM-Hoster",
         "E-78, E-88 Koordination auf den Runner-Geräten",
         # The owner's rule E-96 of 2026-12-22 (ADR-2020): what runs on the macOS of a runner device today, on the base
-        # commit 5c5a013 already; removed by the work packages ML-01 to ML-13 of runner-host-inventory.md.
+        # commit 5c5a013 already; removed by the work packages ML-01 to ML-19 of runner-host-inventory.md.
         "E-78, E-96 Software auf dem macOS der Runner-Geräte",
         "E-79, E-84 Mindesthardware und Preis",
     }

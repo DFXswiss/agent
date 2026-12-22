@@ -347,7 +347,7 @@ Each of these is a blocking defect, whoever ordered the change:
 - A change adds to today's runner on macOS a new lookup of a user or a group, a new process started as another account, or a new periodic process.
 - A change records an exception to E-96 or weakens its text; only the owner changes the rule.
 
-Not a defect: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-13 themselves.
+Not a defect: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-19 themselves.
 
 ## A device decides nothing (E-76)
 

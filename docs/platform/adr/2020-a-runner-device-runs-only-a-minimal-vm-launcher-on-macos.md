@@ -10,7 +10,7 @@ Builds on [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only
 - Summary: On the macOS of a runner device runs at most one very small program, the launcher, whose only job is to start, stop and delete Lima VMs for the hub and to report their states, the capacity and its health.
   All other agent logic runs on the hub wherever possible and inside a Lima VM where it must be on the device, never on macOS.
   The launcher is built so that the worst case of any failure is one blocked VM: no directory lookup, bounded process creation, bounded memory, files and threads, a time limit on every call, no local database, no per-slot accounts and a watchdog that needs no login.
-  The inventory of what runs on macOS today and the work packages ML-01 to ML-13 are in [runner-host-inventory.md](../runner-host-inventory.md).
+  The inventory of what runs on macOS today and the work packages ML-01 to ML-19 are in [runner-host-inventory.md](../runner-host-inventory.md).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -127,12 +127,13 @@ Each limit names the mechanism that enforces it and the test that proves it; the
   - Test: `tests/platform/launcher/test_no_directory_lookup.py` checks the dependency list of the build, the source and the symbols the built binary imports.
 - **L2 Bounded process creation.**
   - Mechanism: the launcher starts only `limactl` by its absolute path, at most 4 at a time and at most 60 per minute; Lima keeps one host agent per running VM, and the number of VMs is bounded by the class table of the device.
-    launchd's `HardResourceLimits` `NumberOfProcesses` of the daemon caps the account's processes in the kernel, so even a defect cannot start more.
-    That limit counts every process of the launcher's account, the Lima host agents included, so it is sized for the host agents of every VM the device's class table can run plus the 4 short calls and a fixed margin (decision D-2020-12).
-  - Test: `launcher/internal/spawn/budget_test.go` (the budget refuses and reports the 5th concurrent and the 61st start in a minute) and `tests/platform/launcher/test_plist_limits.py` (the limits in the plist).
+    At its start the launcher lowers its own `RLIMIT_NPROC` with `setrlimit`, soft and hard alike, so the kernel refuses every further process of its account, even after a defect.
+    That limit counts every process of the real user ID, the Lima host agents included, so it is sized for the host agents of every VM the device's class table can run plus the 4 short calls and a fixed margin (decision D-2020-12).
+    No plist names a launchd limit key, because such a key bounds all of macOS instead of the launcher (D-2020-12).
+  - Test: `launcher/internal/spawn/budget_test.go` (the budget refuses and reports the 5th concurrent and the 61st start in a minute), `launcher/internal/limits/rlimit_test.go` (the limits set at start and their figure) and `tests/platform/launcher/test_plist.py` (no `SoftResourceLimits` or `HardResourceLimits` in the plist).
 - **L3 Bounded memory, files and threads.**
-  - Mechanism: a fixed memory limit of the runtime with an exit above it, a fixed cap of threads with an exit above it, and launchd's `HardResourceLimits` `NumberOfFiles`; an exit is a restart by launchd (L7).
-  - Test: `launcher/internal/limits/limits_test.go` and `tests/platform/launcher/test_plist_limits.py`.
+  - Mechanism: a fixed memory limit of the runtime with an exit above it, a fixed cap of threads with an exit above it, and `RLIMIT_NOFILE` and `RLIMIT_CORE` (0) that the launcher lowers itself at its start, never through launchd (D-2020-12); an exit is a restart by launchd (L7).
+  - Test: `launcher/internal/limits/limits_test.go`, `launcher/internal/limits/rlimit_test.go` and `tests/platform/launcher/test_plist.py`.
 - **L4 Every call with a time limit.**
   - Mechanism: every `limactl` call runs in its own process group with a deadline and is killed with its group at the deadline; every request to the hub, every DNS resolution and every image download has a deadline; a call that stalls fails that one order visibly (`deadline`), never the launcher.
   - Test: `launcher/internal/lima/deadline_test.go` (a `limactl` double that never returns is killed with its children at the deadline, and the next order runs) and `tests/platform/launcher/test_every_call_has_deadline.py` (no process start and no network call without a deadline in the source).
@@ -144,7 +145,7 @@ Each limit names the mechanism that enforces it and the test that proves it; the
   - Test: `tests/platform/launcher/test_one_account.py` (the installation creates exactly one account and no file below `/etc/sudoers.d`, and the source never changes its identity).
 - **L7 A watchdog that needs no login.**
   - Mechanism: the main loop beats every second; a separate watchdog ends the process when the beat stops for 30 seconds, and launchd's `KeepAlive` starts it again; the hub sees the missing report and gives the device's new work to another device (E-78 point 6).
-  - Test: `launcher/internal/watchdog/watchdog_test.go` (a stalled loop ends the process within the limit) and `tests/platform/launcher/test_plist_limits.py` (`KeepAlive`, `RunAtLoad`).
+  - Test: `launcher/internal/watchdog/watchdog_test.go` (a stalled loop ends the process within the limit) and `tests/platform/launcher/test_plist.py` (`KeepAlive`, `RunAtLoad`, `AbandonProcessGroup`).
 - **L8 A closed surface.**
   - Mechanism: no listening socket, the three order kinds of section 3, a closed report, and the network of the VMs as open decision O-2020-2 sets it, loaded once at the installation and never changed by a process at run time.
   - Test: `tests/platform/launcher/test_closed_surface.py` and `launcher/internal/orders/orders_test.go` (an unknown kind, an unsigned order and an order outside the schema are refused).
@@ -164,6 +165,8 @@ Whether `limactl` itself looks up its user is measured in ML-04 on the pinned Li
 - Decisions go to the hub by the packages WP-00 to WP-34 of ADR-820 ([runner-logic-inventory.md](../runner-logic-inventory.md)).
 - Credential functions go to the central executor by the packages P1 to P7 of ADR-538.
 - What is left of the runner after these packages is execution: the session of a task, which runs in its own VM with its guest agent speaking to the hub, and the VM life cycle, which the launcher carries out.
+- The placement of a work VM, a test run, a browser VM and a child session on any device with room (E-78 point 6, the gaps V1 to V5 of ADR-1774) is the packages ML-17 to ML-19, with the workspace of D-2020-13; the four defects of the hub's work start admission found on 2026-12-22 are ML-14 to ML-16.
+  The inventory's section "Placement of work on any device" holds the production figures of that day.
 
 ### 8. Decisions taken in the sense of the owner's decision
 
@@ -199,11 +202,26 @@ The owner may reverse each of them.
   The host profiler (py-spy, its wrapper and its sudo rule, ADR-465) goes with the runner; the guest's own profiler stays inside the VM.
 - **D-2020-11 Corrections mark today's state.**
   Where a specification, ADR or runbook describes the runner, its accounts or its database on macOS, it now says that this is today's state that ADR-2020 removes, never the target (section 10).
-- **D-2020-12 Host agents outlive a restart of the launcher; the process limit counts them.**
+- **D-2020-12 Host agents outlive a restart of the launcher; the launcher bounds itself, never through launchd.**
   The launcher's plist sets `AbandonProcessGroup` to true, and every `limactl` call starts in a process group of its own, so launchd does not kill the Lima host agents when the launcher exits or is restarted (L7, section 5).
   The deadline of L4 still kills the group of a stalled short call; a host agent ends only by a stop or delete order.
-  `NumberOfProcesses` counts per account, so it is the number of host agents of every VM the class table of the device allows plus 4 short calls and a fixed margin; `tests/platform/launcher/test_plist_limits.py` checks both keys and the figure.
-  Reason: a restart of the launcher must not end running VMs, and a limit sized for the launcher alone would refuse the start of a VM the device has room for.
+  No plist of the platform names a launchd limit key (`SoftResourceLimits`, `HardResourceLimits`).
+  launchd.plist(5) documents that in a system daemon `NumberOfFiles` and `NumberOfProcesses` also set `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and `kern.maxprocperuid` for the whole machine, so a value too low blocks all of macOS.
+  Pull request #2031 (ML-02) removed every such key from today's plists, the runner's `NumberOfFiles` of HOT-61 included, a candidate contributor to the stall.
+  At its start the launcher lowers its own `RLIMIT_NPROC`, `RLIMIT_NOFILE` and `RLIMIT_CORE` (0) with `setrlimit`, soft and hard alike; that changes only its own process and the processes it starts.
+  `RLIMIT_NPROC` counts every process of the real user ID, so its value is the host agents of every VM the class table of the device allows plus the 4 short calls and a fixed margin.
+  `RLIMIT_NOFILE` holds per process and is inherited, so it is sized for one Lima host agent as well as for the launcher, because Lima's Go programs raise their soft limit to the inherited hard one.
+  `tests/platform/launcher/test_plist.py` checks that the plist sets `AbandonProcessGroup` and names no limit key, and `launcher/internal/limits/rlimit_test.go` checks the three limits and their figures.
+  Reason: a restart of the launcher must not end running VMs, a limit sized for the launcher alone would refuse the start of a VM the device has room for, and a limit through launchd would bound macOS instead of the launcher.
+- **D-2020-13 A session's workspace reaches a VM on another device by git and from guest to guest, never through the launcher and never stored at the hub.**
+  A work VM or a test run may run on another device than its session (E-78 point 6, ADR-1774 gaps V1 and V2, package ML-18 of the inventory), so the workspace of a session must not be local to the session's device.
+  The committed base comes from git: the receiving VM fetches each repository of the workspace at its commit through the platform's own checkout path, as `github.checkout` does today, never from the session's device ([E-67](../KONZEPT.md#e-67): git holds the code).
+  The rest - uncommitted changes and files outside the repositories - goes as one archive from the guest of the session's VM to the guest of the receiving VM, encrypted end to end to the receiving VM's own key (D-2020-9), through a relay of the hub that only brokers it.
+  The relay keeps nothing: no disk, no database row of the content, a bounded buffer in memory of ciphertext only, as section 4 of ADR-1774 allows ("A transfer between devices may pass through the hub only without being stored there").
+  The hub issues a single-use transfer ticket that names both VMs and records the size, the hash of the base commits and of the archive and the state; these are Agent API calls within 100 ms ([E-87](../KONZEPT.md#e-87)), while the byte stream runs outside the request path and runs no database statement per chunk.
+  The receiving guest checks both hashes before a command runs; a reassignment repeats the transfer, never a command (ADR-1774 section 1 point 6, exactly once), and files a VM gives back (`workvm_sync` from the VM) take the same way in the other direction.
+  The launcher carries none of it (D-2020-7, L8), and no VM opens a listener: both guests connect outward to the hub.
+  Reason: this keeps every rule at once - no code at the hub (E-67, ADR-631 addendum of 2026-12-12), the decision of [E-92](../KONZEPT.md#e-92) that the transfer comes without a copy at the hub, the 100 ms bound and nothing new on macOS (E-96) - so it needs no further decision of the owner.
 
 ### 9. Open decisions for the owner
 
@@ -226,23 +244,24 @@ The owner may reverse each of them.
 
 ### 10. What this decision corrects
 
-- KONZEPT: the rule [E-96](../KONZEPT.md#e-96), a line in E-62, E-76, E-78 and E-88 that names it, and the row on E-78 and E-96 in part D.
+- KONZEPT: the rule [E-96](../KONZEPT.md#e-96), a line in E-62, E-76, E-78 and E-88 that names it, the row on E-78 and E-96 in part D, and in the row on E-78 of part D the packages ML-17 to ML-19 for the placement on another device.
 - `CONTRIBUTING.md` and `REVIEW.md`: the rule as their own point; in the point on E-78 the local database is no longer on macOS.
 - [ADR-059](059-work-vm-on-request.md): the slot accounts, the egress watcher and the slot homes on macOS are today's state that this decision removes (open decision O-2020-2 for the boundary).
 - [ADR-538](538-a-runner-is-only-hardware.md) §6: after the strip a runner device keeps the launcher of section 3 and nothing else.
 - [ADR-820](820-a-device-decides-nothing.md) §3: the physical necessities that stay on the device stay in the launcher or inside a VM, never in a further program on macOS.
 - [ADR-1316](1316-hub-work-runs-only-on-the-hub.md): the execution that stays on a runner device runs inside its VMs, and on macOS only the launcher.
-- [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md): decision D-2020-7 closes the host path between the runner and a guest.
+- [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md): decision D-2020-7 closes the host path between the runner and a guest, and D-2020-13 is the workspace transfer its section 3 leaves to the implementation; its gaps V1 to V5 are the packages ML-17 to ML-19, which take up its open pull requests.
 - [ADR-022](022-runner-local-stores.md): the runner's own PostgreSQL cluster on macOS is today's state that this decision removes (D-2020-3, D-2020-4).
 - [ADR-074](074-own-device-without-terminal.md): on a runner device of the platform the maintenance daemon, the payload with its interpreter and the updates by the device itself are today's state that this decision removes; own devices of an organization wait for O-2020-4.
 - [runner-logic-inventory.md](../runner-logic-inventory.md) and [runner-coordination-inventory.md](../runner-coordination-inventory.md): one line each says that what their packages leave on the device runs inside a VM and points to [runner-host-inventory.md](../runner-host-inventory.md).
 - [01-requirements.md](../spec/01-requirements.md): the row E-96 of block R-E.
-- [05-runner.md](../spec/05-runner.md) sections 1.1, 1.4 and 3.7 and [13-work-vm.md](../spec/13-work-vm.md) sections 6.1 to 6.3: they describe today's state that this decision removes.
+- [05-runner.md](../spec/05-runner.md) section 1 (one note at its head for the whole host daemon), section 1.4 and section 3.7: they describe today's state that this decision removes.
+- [13-work-vm.md](../spec/13-work-vm.md) sections 6.1 to 6.4 and 6.6 (one note at the head of section 6): the slot accounts, the packet filter per account with its watcher, and the fail-closed check of that boundary through `sudo -n` with the tear-down of every work VM when it fails are today's state that this decision removes.
 - The runbooks [runner-installation.md](../runbooks/runner-installation.md) and [work-vms.md](../runbooks/work-vms.md): they install today's state, which this decision removes; nothing in them is set up on a further device beyond what they already install.
 
 ## Consequences
 
 - A runner device becomes a launcher and its VMs; replacing it means installing one program on an empty Mac.
-- The work packages ML-01 to ML-13 of [runner-host-inventory.md](../runner-host-inventory.md) move everything else, each as one pull request, in an order in which production keeps working after every package.
+- The work packages ML-01 to ML-19 of [runner-host-inventory.md](../runner-host-inventory.md) move everything else, each as one pull request, in an order in which production keeps working after every package.
 - Until the last package, today's runner still runs on macOS: an open deviation, fixed by pull request #2019 for its first cause and removed by the packages.
 - The guard `tests/platform/test_runner_only_hosts_vms.py` lists the new row of part D and the rule texts; its list of LaunchDaemons shrinks to the launcher with package ML-12.

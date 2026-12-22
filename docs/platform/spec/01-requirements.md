@@ -1862,7 +1862,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): On the macOS of a runner device runs at most one very small program, the launcher, which starts, stops and deletes Lima VMs for the hub and reports their states, the capacity and its health; nothing else of the platform runs there.
     All other agent logic runs on the hub wherever possible and inside a Lima VM where it must be on the device; the worst case of any failure is one blocked VM, never a blockage of macOS.
   - Status: offen
-  - Where: [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (rule, launcher, hard limits with their tests, decisions, open points); inventory and work packages ML-01 to ML-13 in [runner-host-inventory.md](../runner-host-inventory.md); the gap in [KONZEPT part D](../KONZEPT.md#d-offen)
+  - Where: [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (rule, launcher, hard limits with their tests, decisions, open points); inventory and work packages ML-01 to ML-19 in [runner-host-inventory.md](../runner-host-inventory.md); the gap in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 
