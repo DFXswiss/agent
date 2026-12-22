@@ -39,8 +39,9 @@ with their kind. Conflicts only rename detection shows (rename against rename, r
 (ADR-2039 section 6).
 
 **Refused** with `head_conflicts_with_base` (not retryable): nothing is created; the message names the conflicting
-files (`MAX_PATHS_NAMED`, then how many more) after the way out (`PULL_REFUSED`, `BRANCH_REFUSED`), so a message cut to
-its 1024 characters loses files, never the way out.
+files (`MAX_PATHS_NAMED`, then how many more) after the way out (`PULL_REFUSED`, `BRANCH_REFUSED`), and every branch
+name it echoes is capped at `NAME_MAX` characters (`_cap`), so a message cut to its 1024 characters
+(`failures.MESSAGE_MAX`) loses files, never the way out - also with names of the longest length a branch may have.
 
 **Unknown is neither clean nor a conflict**: a read GitHub did not answer (`unreachable`, a server error) - of the
 base tip, the head commit, the working branch or the merge itself (`reading`) - ends the attempt with
@@ -51,12 +52,14 @@ A ref GitHub answers missing (`404`) is no unknown state: a missing head or base
 GitHub's refusal of the `POST` would be, and a missing working branch makes the next of the hub's order the working
 branch; when none of them exists, the operation fails `not_found` (`NO_WORKING_BRANCH`). A
 merge the platform cannot compute - more file contents than `merge_base.MAX_BLOB_READS`, a tree GitHub lists only
-truncated, or an archive of the base larger than the platform reads (`archives.ARCHIVE_LIMIT`, `snapshot.TooLarge`) -
-is `mergeability_unknown` as well, not retryable (a repetition would compute the same), with the way out
-to request it again later, or to start from the current head of the base, which needs no merge check
+truncated, or an archive of the base larger than the platform reads (`archives.ARCHIVE_LIMIT`, `snapshot.TooLarge`;
+or content or entries over `archives.CONTENT_LIMITS`, `checkout.CONTENT_LIMITS` or the header guard, which
+`tarsafe` refuses with `UnsafeArchive("size_exceeded")`) - is `mergeability_unknown` as well, not retryable (a
+repetition would compute the same), with the way out to request it again later, or to start from the current head of
+the base, which needs no merge check
 (`TOO_LARGE_STEP`; for a branch only when its pull request will target the working branch, else a person,
-`TOO_LARGE_BRANCH_STEP`). An archive refused as unsafe (`tarsafe.UnsafeArchive`) ends as `github.merge_base` ends it:
-`upstream_error` (or the refusal's own code) with `ARCHIVE_REFUSED`.
+`TOO_LARGE_BRANCH_STEP`). Any other archive refused as unsafe (`tarsafe.UnsafeArchive`) ends as `github.merge_base`
+ends it: `upstream_error` for `archive_invalid`, the refusal's own code for `path_invalid`, with `ARCHIVE_REFUSED`.
 
 **Not covered** (ADR-2039 section 6): a pull request opened with `gh pr create`, on GitHub's web page or by a local
 agent outside the platform's operations, and a branch pushed by a local agent: none of them passes these executors.
@@ -207,11 +210,21 @@ def _short(sha: str) -> str:
     return sha[:12]
 
 
+NAME_MAX = 32
+"""The longest branch name a message echoes (`_cap`): with every name at this length the way out still ends well
+before `failures.MESSAGE_MAX`, which cuts a longer message (module docstring, "Refused")."""
+
+
+def _cap(name: str) -> str:
+    """`name` as a message echoes it: at most `NAME_MAX` characters, a longer one cut with `...`."""
+    return name if len(name) <= NAME_MAX else name[: NAME_MAX - 3] + "..."
+
+
 def pull_refused(start: Start, paths: list[str]) -> OperationFailed:
     """`head_conflicts_with_base` of `github.create_pull_request`."""
     message = PULL_REFUSED.format(
-        head=start.head_name,
-        base=start.base_ref,
+        head=_cap(start.head_name),
+        base=_cap(start.base_ref),
         tip=_short(start.base_sha),
         count=len(paths),
         paths=_paths(paths),
@@ -222,10 +235,10 @@ def pull_refused(start: Start, paths: list[str]) -> OperationFailed:
 def branch_refused(start: Start, branch: str, paths: list[str]) -> OperationFailed:
     """`head_conflicts_with_base` of `github.create_branch`."""
     message = BRANCH_REFUSED.format(
-        branch=branch,
-        start=start.head_name,
+        branch=_cap(branch),
+        start=_cap(start.head_name),
         sha=_short(start.head_sha),
-        base=start.base_ref,
+        base=_cap(start.base_ref),
         tip=_short(start.base_sha),
         count=len(paths),
         paths=_paths(paths),
@@ -243,6 +256,7 @@ def unknown(
 ) -> OperationFailed:
     """`mergeability_unknown` of the head `head` against the base `base` (module docstring); `branch` for
     `github.create_branch`."""
+    head, base = _cap(head), _cap(base)
     reason, step = (UNANSWERED, UNANSWERED_STEP) if retryable else (TOO_LARGE, _step(base, branch=branch))
     message = UNKNOWN_TEXT.format(head=head, base=base, reason=reason, step=step)
     return OperationFailed(UNKNOWN, retryable=retryable, retry_after=retry_after, message=message)
@@ -351,9 +365,9 @@ def _judged(start: Start, conflicts: Mapping[str, str]) -> list[str]:
     if conflicts and all(kind in UNJUDGED for kind in conflicts.values()):
         paths = sorted(conflicts)
         message = UNJUDGED_TEXT.format(
-            head=start.head_name,
-            base=start.base_ref,
-            step=_step(start.base_ref, branch=start.for_branch),
+            head=_cap(start.head_name),
+            base=_cap(start.base_ref),
+            step=_step(_cap(start.base_ref), branch=start.for_branch),
             count=len(paths),
             paths=_paths(paths),
         )
@@ -374,7 +388,10 @@ async def conflicting_paths(ctx: OperationContext, client: GitHubClient, start: 
             conflicts = await _merged(ctx, client, start, common)
     except (merge_base.TooManyBlobs, snapshot.TooLarge):  # more contents, or a larger archive, than the platform reads
         raise _unknown(start, retryable=False) from None
-    except tarsafe.UnsafeArchive as error:  # as `github.merge_base` maps a refused archive (`merge_base._merge`)
+    except tarsafe.UnsafeArchive as error:
+        if error.code == "size_exceeded":  # content or entries over the limits: larger than the platform reads
+            raise _unknown(start, retryable=False) from None
+        # as `github.merge_base` maps a refused archive (`merge_base._merge`)
         code = "upstream_error" if error.code == "archive_invalid" else error.code
         raise OperationFailed(code, message=ARCHIVE_REFUSED) from None
     except OperationFailed as failed:

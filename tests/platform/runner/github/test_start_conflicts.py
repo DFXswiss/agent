@@ -31,7 +31,8 @@ from agent_runner.github import archives, merge_base, start_conflicts, tarsafe
 from agent_runner.github.client import GitHubError
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.operations.extensions import OperationFailed
-from agent_runner.operations.failures import OPERATION_ERROR_CODES
+from agent_runner.operations.failures import MESSAGE_MAX, OPERATION_ERROR_CODES
+from agent_runner.operations.rules import BRANCH_MAX
 from agent_runner.subagents import guest_features
 
 from ..credentials.kit import ALICE, Env, github_body, kit_env, make_record
@@ -713,23 +714,79 @@ def test_a_base_archive_larger_than_the_platform_reads_is_unknown(
     run(store_dsn, double, body)
 
 
-def test_a_refused_archive_ends_as_github_merge_base_ends_it(
-    store_dsn: str, double: GitHub, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("limits", [{"max_entries": 1}, {"max_bytes": 1}])
+def test_archive_content_over_the_limits_is_unknown(
+    store_dsn: str,
+    start_github: Callable[..., GitHub],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    limits: dict[str, int],
 ) -> None:
-    """An archive refused as unsafe (`tarsafe.UnsafeArchive`) is `upstream_error` with a message, as `github.merge_base`
-    answers it; nothing is created."""
+    """ADR-2039 section 4 (a): content or entries of the base's archive over `archives.CONTENT_LIMITS` -
+    `tarsafe.UnsafeArchive("size_exceeded")` - is a merge larger than the platform reads: `mergeability_unknown`, not
+    retryable, with the way out, for both executors; nothing is created."""
+    double = start_github(public=None, world=world())
+    SCRATCH[0] = tmp_path / "tmp"
+    current = archives.CONTENT_LIMITS
+    monkeypatch.setattr(
+        archives,
+        "CONTENT_LIMITS",
+        tarsafe.Limits(
+            max_bytes=limits.get("max_bytes", current.max_bytes),
+            max_entries=limits.get("max_entries", current.max_entries),
+        ),
+    )
+
+    async def body(env: Env) -> None:
+        large = await fails(env, "github.create_branch", {"repo": MANY, "branch": "w", "from": "wide"})
+        assert (large.code, large.retryable) == ("mergeability_unknown", False)
+        assert "github.create_branch with from develop), which needs no merge check" in str(large.message)
+        large = await fails(env, "github.create_pull_request", {**pull("wide"), "repo": MANY})
+        assert (large.code, large.retryable) == ("mergeability_unknown", False)
+        assert "start a new branch from the current head of develop" in str(large.message)
+        assert "refs/heads/w" not in refs(double, MANY)
+        assert posted(double) == []
+
+    run(store_dsn, double, body)
+
+
+@pytest.mark.parametrize(("refusal", "code"), [("archive_invalid", "upstream_error"), ("path_invalid", "path_invalid")])
+def test_a_refused_archive_ends_as_github_merge_base_ends_it(
+    store_dsn: str, double: GitHub, monkeypatch: pytest.MonkeyPatch, refusal: str, code: str
+) -> None:
+    """An archive refused as unsafe (`tarsafe.UnsafeArchive`) other than for its size ends as `github.merge_base`
+    answers it: `upstream_error` for an invalid archive, the refusal's own code for an invalid path, with a message;
+    nothing is created."""
 
     async def refused(*_args: Any, **_kwargs: Any) -> Path:
-        raise tarsafe.UnsafeArchive("archive_invalid")
+        raise tarsafe.UnsafeArchive(refusal)  # type: ignore[arg-type]
 
     monkeypatch.setattr(merge_base, "_archive", refused)
 
     async def body(env: Env) -> None:
         failed = await fails(env, "github.create_branch", {"repo": MANY, "branch": "w", "from": "wide"})
-        assert (failed.code, failed.message) == ("upstream_error", start_conflicts.ARCHIVE_REFUSED)
+        assert (failed.code, failed.message) == (code, start_conflicts.ARCHIVE_REFUSED)
         assert "refs/heads/w" not in refs(double, MANY)
 
     run(store_dsn, double, body)
+
+
+def test_the_way_out_survives_the_cut_with_the_longest_branch_names() -> None:
+    """Module docstring, "Refused": echoed branch names are capped (`start_conflicts.NAME_MAX`), so with names of the
+    longest length a branch may have every message still names the way out before the cut of `failures.MESSAGE_MAX`."""
+    name = "b" * BRANCH_MAX
+    cut = MESSAGE_MAX - len("...")
+    for branch in (True, False):
+        start = start_conflicts.Start(REPO, name, "a" * 40, "c" * 40, name, REPO, "c" * 40, for_branch=branch)
+        with pytest.raises(OperationFailed) as unjudged:
+            start_conflicts._judged(start, {"a.py": "binary"})
+        assert str(unjudged.value.message).index("Files it cannot judge") < cut
+        unknown = start_conflicts.unknown(name, name, retryable=False, branch=branch)
+        assert len(str(unknown.message)) <= cut
+    start = start_conflicts.Start(REPO, name, "a" * 40, "c" * 40, name, REPO, "c" * 40)
+    assert str(start_conflicts.branch_refused(start, name, [APP]).message).index("Conflicting files") < cut
+    assert str(start_conflicts.pull_refused(start, [APP]).message).index("Conflicting files") < cut
+    assert "b" * (start_conflicts.NAME_MAX + 1) not in str(start_conflicts.pull_refused(start, [APP]).message)
 
 
 def test_a_conflict_the_platform_cannot_judge_like_git_is_unknown(store_dsn: str, double: GitHub) -> None:

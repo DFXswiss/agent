@@ -50,7 +50,8 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
    The bounded retry is the operation pipeline's existing one, three more attempts after 2, 8 and 30 seconds, then the operation fails retryable; the device adds no retry policy of its own (ADR-820).
    Two departures from the order that asked for every unknown result to end retryable as `mergeability_unknown` (decision of the task's main session, 2026-12-22):
    - (a) A merge larger than the platform computes - more file contents than `merge_base.MAX_BLOB_READS`, a tree GitHub lists only truncated, or an archive of the base larger than the platform reads (`archives.ARCHIVE_LIMIT`) - is `mergeability_unknown`, not retryable: repeating the same computation gives the same answer.
-     An archive the platform refuses as unsafe ends as `github.merge_base` ends it: `upstream_error` (or its own code) with a message; nothing is created.
+     Archive content or entries over the platform's limits (`tarsafe.UnsafeArchive("size_exceeded")`) count as an archive larger than the platform reads.
+     Any other archive the platform refuses as unsafe ends as `github.merge_base` ends it: `upstream_error` for an invalid archive, its own code for an invalid path, with a message; nothing is created.
      Its message names the way out: request it again later;
      for a pull request, start a new branch from the current head of the base, which needs no merge check, and carry the change over; for a branch, do so only when its pull request will target the working branch, else ask a person with `human.question` (section 3); or make the change smaller, or resolve the merge with the base locally and push it.
    - (b) A GitHub rate limit is not mapped to `mergeability_unknown`: it stays on the platform's own bounded quota hold, after which the platform retries the operation itself.
