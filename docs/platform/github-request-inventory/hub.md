@@ -11,6 +11,7 @@ Three findings shape the plan:
 - **No request counter for the hub.**
   `hub.github_budget_count` is written only from device reports (`store.record`, called only by the device route of `github_budgets/routes.py`).
   The hub counts none of its own requests anywhere.
+  Amended on 2026-12-22: package S0 (#2065) builds the clients of E1 to E5 on a counted transport (`agent_hub.github_calls`, `agent_hub_github_requests_total{exit,caller,endpoint,outcome}`); E6 counts under the client its call is built on, E7 to E9 stay uncounted outside the hub.
 - **The live-write job is not wired.**
   Nothing in `src/` constructs `prflow.live.GitHubWriter` or registers it on `live.WRITER`, so no code binds the path.
   H-71 to H-82 send nothing at this commit, whatever the switch `hub_pr_live` of `src/agent_hub/features.json` says.
