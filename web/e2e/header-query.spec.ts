@@ -70,11 +70,12 @@ async function setUp(page: Page, baseURL: string): Promise<WorkSeed> {
   return seed;
 }
 
-/** The search field of the header: in the header, or below `sm` in the dialog its icon button opens. */
+/** The search of the header: in the header, or below `sm` in the dialog its icon button opens (the header's own,
+ *  hidden there, is not the one the person uses). */
 async function openSearch(page: Page, info: TestInfo): Promise<Locator> {
-  if (!phone(info)) return page.getByTestId('work.search.field');
+  if (!phone(info)) return page.getByTestId('work.header').getByTestId('work.search');
   await page.getByTestId('work.search.open').click();
-  return page.getByTestId('work.search.dialog').getByTestId('work.search.field');
+  return page.getByTestId('work.search.dialog').getByTestId('work.search');
 }
 
 /** Whether the element at the middle of `part` is `part` or inside it: nothing covers it. */
@@ -104,14 +105,15 @@ test('a query is led to the query field of the task overview, by keyboard, its t
   // every address the page asks for from here on
   const sent: string[] = [];
   page.on('request', (request) => sent.push(decodeURIComponent(request.url())));
-  const search = await openSearch(page, info);
+  const box = await openSearch(page, info);
+  const search = box.getByTestId('work.search.field');
   await search.focus();
   await page.keyboard.type('topic = Payments');
-  const option = page.getByTestId('work.search.option');
+  const option = box.getByTestId('work.search.option');
   await expect(option).toHaveText(['Find the tasks of this query on the task overview']);
   await expect(search).toHaveAttribute('aria-expanded', 'true');
   await expect(search).toHaveAttribute('aria-invalid', 'false');
-  await expect(page.getByTestId('work.search.status')).toHaveText('1 result. Press Enter to open it.');
+  await expect(box.getByTestId('work.search.status')).toHaveText('1 result. Press Enter to open it.');
   await checks(page);
   await picture(page, info, '01-query');
   // the header evaluates no query: no task list or count was asked for it (ADR-1191: no hub call in a new shape; the
@@ -137,17 +139,16 @@ test('a refused query is said, announced and marked, nothing covers it, and it i
   baseURL,
 }, info) => {
   const seed = await setUp(page, baseURL!);
-  const search = await openSearch(page, info);
+  const box = await openSearch(page, info);
+  const search = box.getByTestId('work.search.field');
   await search.focus();
   await page.keyboard.type('status = Doen');
-  const status = page.getByTestId('work.search.status');
+  const status = box.getByTestId('work.search.status');
   await expect(status).toHaveText('This is no query: No such name (status). 1 result. Press Enter to open it.');
   await expect(search).toHaveAttribute('aria-invalid', 'true');
-  await expect(page.getByTestId('work.search.option')).toHaveText([
-    'Search the titles of all tasks for "status = Doen"',
-  ]);
+  await expect(box.getByTestId('work.search.option')).toHaveText(['Search the titles of all tasks for "status = Doen"']);
   // announced once the typing rests
-  await expect(page.getByTestId('work.search.live')).toContainText('This is no query: No such name (status).');
+  await expect(box.getByTestId('work.search.live')).toContainText('This is no query: No such name (status).');
   await status.scrollIntoViewIfNeeded();
   expect(await uncovered(page, status, 'work.search.status')).toBe(true);
   await checks(page);
