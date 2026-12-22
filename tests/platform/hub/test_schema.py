@@ -3201,6 +3201,46 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("on_behalf_of", U),
         ("chained_seq", BI),
     ],
+    # the projections of the audit rows the five reports read, kept by the job reports.project, and their cursor
+    # (ADR-906 section 7, migration 20261219174310_reports)
+    "report_cursor": [("id", SI), ("seq", BI), ("stepped_at", TS), ("reached_at", TS), ("reset_at", TS)],
+    "report_task": [
+        ("task_id", U),
+        ("wg_id", U),
+        ("topic_id", U),
+        ("category", T),
+        ("status_id", U),
+        ("sprint_id", U),
+        ("points", INT),
+        ("estimate_seconds", BI),
+        ("remaining_seconds", BI),
+        ("seq", BI),
+    ],
+    "report_topic": [("topic_id", U), ("wg_id", U), ("bucket", TS), ("created", BI), ("resolved", BI), ("flow", J)],
+    "report_sprint_series": [
+        ("sprint_id", U),
+        ("wg_id", U),
+        ("bucket", TS),
+        ("tasks", BI),
+        ("points", BI),
+        ("seconds", BI),
+        ("done_tasks", BI),
+        ("done_points", BI),
+        ("done_seconds", BI),
+        ("logged_seconds", BI),
+    ],
+    "report_sprint": [
+        ("sprint_id", U),
+        ("wg_id", U),
+        ("committed_tasks", BI),
+        ("committed_points", BI),
+        ("committed_seconds", BI),
+        ("completed_tasks", BI),
+        ("completed_points", BI),
+        ("completed_seconds", BI),
+    ],
+    "report_scope_wg": [("scope_id", U), ("wg_id", U)],
+    "report_worklog": [("worklog_id", U), ("sprint_id", U), ("wg_id", U)],
     # the starts of the prompt routing: a main session whose predecessor ended and hands it nothing (ADR-1191,
     # migration 20261215234412_prompt_route_start)
     "prompt_route_start": [
@@ -3438,6 +3478,11 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "audit_anchor": ("seq",),
     "audit_verify": ("id",),
     "audit_read_wait": ("id",),  # ADR-063 section 3 amendment of 2026-12-18 (20261218173012_audit_read_wait)
+    # the series of the reports per scope, workgroup and quarter hour (ADR-906 section 7, 20261219174310_reports)
+    "report_topic": ("topic_id", "wg_id", "bucket"),
+    "report_sprint_series": ("sprint_id", "wg_id", "bucket"),
+    "report_sprint": ("sprint_id", "wg_id"),
+    "report_scope_wg": ("scope_id", "wg_id"),
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
@@ -4067,6 +4112,9 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # ADR-1191, migration 20261218173012_audit_read_wait: the reads that still wait for their place in the chain,
         # which the sweeper's pass and `reads_waiting` read without the chained rows (`agent_hub.audit.readwait`)
         ("audit_read_wait", "(id) INCLUDE (at) WHERE (chained_seq IS NULL)"),
+        # ADR-906 section 7, migration 20261219174310_reports: the tasks of a sprint, which its snapshot at the start
+        # and the completion reads (`agent_hub.reports.projection._sprint_members`)
+        ("report_task", "(sprint_id) WHERE (sprint_id IS NOT NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -4290,6 +4338,7 @@ def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, def
             ["user", "device", "session", "hub", "operator", "anonymous", "main_agent", "subagent"],  # KOR-52
         ),
         ("audit", "result", ["ok", "denied", "rejected", "duplicate", "failed"]),
+        ("report_task", "category", ["todo", "inProgress", "completed"]),  # ADR-906 section 7, 20261219174310_reports
     ],
 )
 def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: str, values: list[str]) -> None:
@@ -4581,11 +4630,14 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
-        elif table in ("ci_handover", "audit_verify", "audit_read_wait"):
+        elif table in ("ci_handover", "audit_verify", "audit_read_wait", "report_cursor"):
             # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs); the stored
             # verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191, migration
             # 20261215151724_audit_verify); a read's first row that waited for its place in the chain is kept, its
             # chained_seq set once (ADR-063 section 3 amendment of 2026-12-18, migration 20261218173012_audit_read_wait)
+            # and the cursor of the reports' projection is moved by the job and put back by agent-hub reports-reset,
+            # never deleted (ADR-906 section 7, migration 20261219174310_reports; the six projection tables it reads
+            # from the audit are deleted by the reset alone and take the full grant below)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table
