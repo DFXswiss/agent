@@ -537,15 +537,74 @@ def test_a_second_holder_while_confirming_or_signing_is_seen(
     fifth.propose(last)
 
     def moving(*args: Any) -> bool:
-        # the confirmed target's record stops opening and another target holds the text: never sign for that one
-        row = state_of(hub).targets[fifth.id]
-        row["record"] = {**row["record"], "ct": b64u_encode(bytes(32))}
+        # the confirmed target no longer answers the request and another target holds the text: never sign for that one
+        state_of(hub).entries[fifth.id] = []
         sixth.propose(last)
         return confirm(*args)
 
     monkeypatch.setattr(deploy, "_confirm", moving)
     code, refused = sign(tool, mailbox.request_id(last), key)
     assert (code, refused["reason"]) == (1, "request_ambiguous")
+    assert signed == ["signed"]
+    assert stored_signatures(hub) == []
+
+
+def _break_record(hub: HubFake, device: Device) -> None:
+    """The target's sealed record stops opening (its ciphertext replaced), so its mapping and reader key are unknown."""
+    row = state_of(hub).targets[device.id]
+    row["record"] = {**row["record"], "ct": b64u_encode(bytes(32))}
+
+
+@pytest.mark.usefixtures("terminal")
+def test_a_target_whose_record_does_not_open_stops_signing(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A target that is not retired but whose record does not open may hold any request: `deploy sign` refuses with
+    `target_unreadable` before the key is read, and again when such a target appears during the confirmation (no
+    `ssh-keygen -Y sign`) or during signing (nothing stored)."""
+    key = make_key(tmp_path)
+    confirm, signer = deploy._confirm, deploy.sign_text
+    signed: list[str] = []
+    device = Device(tool, hub, account, label="Seen")
+    hidden = Device(tool, hub, account, label="Hidden")
+    rid = device.propose(request_text())
+    _break_record(hub, hidden)
+
+    def no_keygen(key_file: str) -> tuple[str, str]:
+        raise AssertionError("ssh-keygen ran although a target's record does not open")
+
+    keygen = deploy.key_fingerprint
+    monkeypatch.setattr(deploy, "key_fingerprint", no_keygen)
+    code, refused = sign(tool, rid, tmp_path / "no-key")
+    assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "target_unreadable")
+    monkeypatch.setattr(deploy, "key_fingerprint", keygen)
+    tool.run("deploy", "target-retire", f"--wg={hidden.wg}", f"--id={hidden.id}")
+    later = Device(tool, hub, account, label="Later")
+
+    def recording(*args: Any) -> str:
+        signed.append("signed")
+        return signer(*args)
+
+    def breaking(*args: Any) -> bool:
+        _break_record(hub, later)
+        return confirm(*args)
+
+    monkeypatch.setattr(deploy, "_confirm", breaking)
+    monkeypatch.setattr(deploy, "sign_text", recording)
+    code, refused = sign(tool, rid, key)
+    assert (code, refused["reason"]) == (1, "target_unreadable")
+    assert signed == []
+    monkeypatch.setattr(deploy, "_confirm", confirm)
+    tool.run("deploy", "target-retire", f"--wg={later.wg}", f"--id={later.id}")
+    last = Device(tool, hub, account, label="Last")
+
+    def breaking_while_signing(*args: Any) -> str:
+        _break_record(hub, last)
+        return recording(*args)
+
+    monkeypatch.setattr(deploy, "sign_text", breaking_while_signing)
+    code, refused = sign(tool, rid, key)
+    assert (code, refused["reason"]) == (1, "target_unreadable")
     assert signed == ["signed"]
     assert stored_signatures(hub) == []
 

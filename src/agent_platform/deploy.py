@@ -864,21 +864,25 @@ def _readable_wgs(account: Account, wg: str | None) -> list[tuple[str, str]]:
     return found
 
 
-def _places(account: Account, wg: str | None) -> tuple[list[Place], list[str]]:
-    """Every target that is not retired and whose record opened, of every workgroup the user reads (or of `wg`), and
-    the workgroups whose list of targets was cut (more than `MAX_PAGES` pages)."""
+def _places(account: Account, wg: str | None) -> tuple[list[Place], list[str], list[str]]:
+    """Every target that is not retired and whose record opened, of every workgroup the user reads (or of `wg`), the
+    workgroups whose list of targets was cut (more than `MAX_PAGES` pages), and the targets that are not retired but
+    whose record did not open (their mapping is unknown, so they may hold any request)."""
     places: list[Place] = []
     cut: list[str] = []
+    unreadable: list[str] = []
     for org, wg_id in _readable_wgs(account, wg):
         found, was_cut = _target_pages(account, org, wg_id)
         if was_cut:
             cut.append(wg_id)
-        places.extend(
-            Place(org, wg_id, item, item.reader)
-            for item in found
-            if item.reader is not None and item.shown["retired_at"] is None
-        )
-    return places, cut
+        for item in found:
+            if item.shown["retired_at"] is not None:
+                continue
+            if item.reader is None:
+                unreadable.append(str(item.shown["id"]))
+                continue
+            places.append(Place(org, wg_id, item, item.reader))
+    return places, cut, unreadable
 
 
 def _reader_target(place: Place) -> approval.Target:
@@ -932,7 +936,7 @@ def deploy_pending(account: Account, wg: str | None = None, now: datetime | None
     moment = now or _now()
     requests: list[dict[str, Any]] = []
     cut: list[str] = []
-    places, targets_cut = _places(account, wg)
+    places, targets_cut, _unreadable = _places(account, wg)
     for place in places:
         box, was_cut = _mailbox(account, place)
         if was_cut:
@@ -959,12 +963,16 @@ def _find(account: Account, request_id: str, wg: str | None, now: datetime) -> t
     (`mailbox_cut`): a newer proposal, a deployed status or this key's signature may lie past the cut. Nothing is
     signed when a workgroup's list of targets was cut (`targets_cut`), or when more than one target holds the request
     (`request_ambiguous`: the request ID names the text, not the target), or when another target of the same mapping
-    has a cut mailbox (`mailbox_cut`: a second copy of the text may lie past that cut)."""
+    has a cut mailbox (`mailbox_cut`: a second copy of the text may lie past that cut), or when a target that is not
+    retired has a record that does not open (`target_unreadable`: its mailbox cannot be read, so it may hold the
+    request). `_recheck` runs this scan again, so the same rules hold after the confirmation and after signing."""
     refusal: approval.Refused | None = None
     cut: list[Place] = []
-    places, targets_cut = _places(account, wg)
+    places, targets_cut, unreadable = _places(account, wg)
     if targets_cut:
         raise PlatformError("deploy_refused", reason="targets_cut")
+    if unreadable:
+        raise PlatformError("deploy_refused", reason="target_unreadable")
     matches: list[tuple[Place, approval.RequestState, bool]] = []
     for place in places:
         box, was_cut = _mailbox(account, place)
