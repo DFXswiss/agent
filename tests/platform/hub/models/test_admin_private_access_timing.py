@@ -8,6 +8,11 @@ table. The same decision for a session of one of the admin's organizations (the 
 next to it: the figures "before" and "after" of the pull request. The volume is an estimate, not a reading of
 production.
 
+**The measure.** `POST /v1/tasks`, `POST /v1/tasks/{task}/prompts` and `POST /v1/device/operations` with
+`subagent.request` are judged by the hub's own measure of every single request, as ADR-1191 section 2 measures and as
+#1942's timing test does (`_hub_each`: the line `hub.request ... ms=` of `agent_hub.http.timing`); strict, no retry, no
+percentile. The client's measure of each request is printed beside it.
+
 **Warm as production is warm.** The scenes write their subscription records with SQL, not through the credential
 routes, so neither of the two places where production makes the signature checks of a record runs for them: the write
 path (`agent_hub.subscriptions.verdict.prepare`, in a worker outside the request) and the job
@@ -32,6 +37,7 @@ it (`known_rows_hold`). No other call or state is listed."""
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections.abc import Callable, Iterator
 from datetime import timedelta
@@ -42,6 +48,7 @@ import pytest
 
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import ADMIN_PRIVATE
+from agent_hub.http import timing
 from agent_hub.models import access
 from agent_hub.operations import placement
 from agent_hub.scheduler import settings
@@ -53,7 +60,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
-from tests.platform.hub.models.test_access_candidates_timing import Known, _restart
+from tests.platform.hub.models.test_access_candidates_timing import HUB_LINE, Known, _restart
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import usage_body
 from tests.platform.hub.quiet import quiet
@@ -194,6 +201,35 @@ def _slowest(call: Callable[[], object]) -> float:
     return max(_each(call))
 
 
+def _hub_each(
+    call: Callable[[], object],
+    caplog: pytest.LogCaptureFixture,
+    tries: int = TRIES,
+    before: Callable[[], object] = lambda: None,
+) -> list[tuple[float, float]]:
+    """`(hub, client)` seconds of each of `tries` requests, as #1942's timing test measures them: the hub's own measure
+    of the request (ADR-1191 section 2, the line `hub.request ... ms=` of `agent_hub.http.timing`: from the hand-over of
+    the request to the last byte of its answer) and the client's; `before` runs ahead of each, outside the measure. Each
+    call makes exactly one request."""
+    caplog.set_level(logging.INFO, logger=timing.LOGGER)
+    found = []
+    for _ in range(tries):
+        before()
+        caplog.clear()
+        started = time.perf_counter()
+        call()
+        client = time.perf_counter() - started
+        lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
+        assert len(lines) == 1, [record.getMessage() for record in caplog.records]
+        found.append((float(lines[0].group(3)) / 1000, client))
+    return found
+
+
+def _ms(found: list[tuple[float, float]], index: int) -> list[float]:
+    """The hub's (`index` 0) or the client's (`index` 1) milliseconds of each request of `_hub_each`."""
+    return [round(item[index] * 1000, 1) for item in found]
+
+
 def _plan(keys: Keys, statement: str, params: Any) -> str:
     with keys.hub.pool.connection() as connection:
         found = connection.execute(f"EXPLAIN {statement}", params).fetchall()
@@ -317,13 +353,16 @@ def private_estate(keys: Keys, private_cold: str) -> str:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_a_new_task_of_the_private_organization_is_measured(keys: Keys, private_estate: str) -> None:
+def test_a_new_task_of_the_private_organization_is_measured(
+    keys: Keys, private_estate: str, caplog: pytest.LogCaptureFixture
+) -> None:
     """`POST /v1/tasks` in the private organization's workgroup answers within 100 ms for every single request: while
     the switch is on its default access kind (`agents.defaults._pooled` through `shared.serving`) reads the rule and a
     wider `released_in`, and its placement decides the session's access over the admin organizations' subscriptions.
     The route is no open call (ADR-1191 section 5), so it carries the whole bound; at this volume (180 candidates) the
     decision is cheap enough with pull request #1942, merged before this test's; at 1,000 candidates it is not, this
-    feature's own overrun until option C (#1963, `docs/platform/hub-call-inventory.md`, V7; ADR-1907 section 7)."""
+    feature's own overrun until option C (#1963, `docs/platform/hub-call-inventory.md`, V7; ADR-1907 section 7). Each
+    request is judged by the hub's own measure (`_hub_each`); the client's is printed beside it."""
     writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
     kinds: list[str] = []
 
@@ -332,14 +371,14 @@ def test_a_new_task_of_the_private_organization_is_measured(keys: Keys, private_
         _ok(response)
         kinds.append(response.json()["task"]["combination"]["access_kind"])
 
-    found = _each(created)
-    figure = max(found)
+    found = _hub_each(created, caplog)
+    figure = max(hub for hub, _client in found)
     print(
-        f"\nE-87 POST /v1/tasks (private organization): {figure * 1000:.1f} ms; access kinds {sorted(set(kinds))};"
-        f" every request ms {[round(seconds * 1000, 1) for seconds in found]}"
+        f"\nE-87 POST /v1/tasks (private organization): hub {figure * 1000:.1f} ms (slowest); access kinds"
+        f" {sorted(set(kinds))}; every request hub ms {_ms(found, 0)}, client ms {_ms(found, 1)}"
     )
     assert set(kinds) == {"subscription"}
-    assert figure < BOUND, f"POST /v1/tasks of the private organization: slowest {figure * 1000:.1f} ms"
+    assert figure < BOUND, f"POST /v1/tasks of the private organization: slowest {figure * 1000:.1f} ms (hub)"
 
 
 def known_rows_hold() -> None:
@@ -356,7 +395,9 @@ def known_rows_hold() -> None:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_a_new_task_of_the_private_organization_before_the_signature_job(keys: Keys, private_cold: str) -> None:
+def test_a_new_task_of_the_private_organization_before_the_signature_job(
+    keys: Keys, private_cold: str, caplog: pytest.LogCaptureFixture
+) -> None:
     """`POST /v1/tasks` in the private organization's workgroup right after a restart before the job
     `subscriptions.warm_signatures` has run (module docstring, "The state before the job"): each of `BEFORE_JOB`
     requests after `_restart`, so its decision checks every candidate's signature itself. Listed in `KNOWN_OVER` as
@@ -371,13 +412,13 @@ def test_a_new_task_of_the_private_organization_before_the_signature_job(keys: K
         _ok(response)
         kinds.append(response.json()["task"]["combination"]["access_kind"])
 
-    found = _each(created, BEFORE_JOB, lambda: _restart(keys))
+    found = _hub_each(created, caplog, BEFORE_JOB, lambda: _restart(keys))
     call, state = "POST /v1/tasks", known_check.STATES[2]
-    count, slowest = sum(1 for seconds in found if seconds >= BOUND), max(found) * 1000
+    count, slowest = sum(1 for hub, _client in found if hub >= BOUND), max(hub for hub, _client in found) * 1000
     row = KNOWN_OVER.get((call, state))
     print(
-        f"\nE-87 {call} (private organization), {state}: {slowest:.1f} ms (slowest); every request ms"
-        f" {[round(seconds * 1000, 1) for seconds in found]}"
+        f"\nE-87 {call} (private organization), {state}: hub {slowest:.1f} ms (slowest); every request hub ms"
+        f" {_ms(found, 0)}, client ms {_ms(found, 1)}"
     )
     if row is not None:
         print(
@@ -403,13 +444,14 @@ def _ended(keys: Keys) -> str:
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_100_ms(
-    keys: Keys, private_estate: str
+    keys: Keys, private_estate: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The two other calls that run the decision of a new session of the private organization inside the request,
     each within 100 ms on every single request (neither is an open call, ADR-1191 section 5): `POST
     /v1/tasks/{task}/prompts` to a task whose main session stopped (V6 of `docs/platform/hub-call-inventory.md`) and
     `POST /v1/device/operations` with a `subagent.request` of such a session (V33). Each new session is placed on one
-    of the admin organizations' released subscriptions."""
+    of the admin organizations' released subscriptions. Each request is judged by the hub's own measure (`_hub_each`);
+    the client's is printed beside it."""
     writer, desk, ops = keys.bill.scene.writer, keys.bill.meter.desk, keys.bill.meter.ops
     # only the scene's device acts in the admin organizations: the other one is offline, so every new session is
     # placed where its decision runs over their released subscriptions
@@ -439,13 +481,13 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     def requested() -> None:
         _ok(ops.register(next(pending)))
 
-    each = {"POST /v1/tasks/{task}/prompts": _each(followed)}
-    each["POST /v1/device/operations (subagent.request)"] = _each(requested)
-    figures = {name: max(found) for name, found in each.items()}
+    each = {"POST /v1/tasks/{task}/prompts": _hub_each(followed, caplog)}
+    each["POST /v1/device/operations (subagent.request)"] = _hub_each(requested, caplog)
+    figures = {name: max(hub for hub, _client in found) for name, found in each.items()}
     print(
         "".join(
-            f"\nE-87 {name} (private organization): {max(found) * 1000:.1f} ms; every request ms"
-            f" {[round(seconds * 1000, 1) for seconds in found]}"
+            f"\nE-87 {name} (private organization): hub {figures[name] * 1000:.1f} ms (slowest); every request hub ms"
+            f" {_ms(found, 0)}, client ms {_ms(found, 1)}"
             for name, found in each.items()
         )
     )
