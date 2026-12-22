@@ -22,7 +22,7 @@ and no other VM is touched.
   ended before their start the ticket ends (`failed_attempts`): the hub, never a device, decides how often a run is
   tried (rule E-76).
 - `running`: the target asks to start the command once the whole workspace opened (`report` `started` with a fresh
-  `start_token`). The hub answers `go: true` exactly once per attempt: to the first token, and again to the same token
+  `start_nonce`). The hub answers `go: true` exactly once per attempt: to the first token, and again to the same token
   (an answer that was lost); every other token gets `go: false`. The ticket closes then - the VM runs and its device's
   samples count it from here. A lease that runs out while running ends the attempt `lost` and never places the start
   again: the command may have run, and a run never runs twice (the source fails the operation `vm_lost`, like a run
@@ -111,12 +111,12 @@ class Attempt:
     cpus: int
     state: str
     expires_at: datetime
-    start_token: str | None
+    start_nonce: str | None
     accepted_at: datetime | None = None
 
 
 _FIELDS = ("id", "work_start", "operation_id", "session_id", "task_id", "source", "target", "cpus", "state")
-_COLUMNS = ", ".join((*_FIELDS, "expires_at", "start_token", "accepted_at"))
+_COLUMNS = ", ".join((*_FIELDS, "expires_at", "start_nonce", "accepted_at"))
 
 
 def _attempt(row: Iterable[Any]) -> Attempt:
@@ -300,9 +300,12 @@ def place(
             expires,
         ),
     )
-    connection.execute(  # the ticket's time lives one attempt lease (`source_gone`), its grant until `accepted`
-        "UPDATE hub.work_start SET target = %s, memory_mib = %s, reason = NULL, expires_at = %s WHERE seq = %s",
-        (target, memory_mib, expires, work_start),
+    # the ticket's time lives one attempt lease (`source_gone`), its grant until `accepted`; the grant clears the wait
+    # reason as every grant does (`agent_hub.capacity.starts`), and the row before it is kept in row_history, because
+    # the same statement moves the watched `target` from none to the device (`dispatch` voided the grant first)
+    connection.execute(
+        "UPDATE hub.work_start SET target = %s, memory_mib = %s, reason = %s, expires_at = %s WHERE seq = %s",
+        (target, memory_mib, None, expires, work_start),
     )
     return Attempt(
         attempt_id,
@@ -650,7 +653,7 @@ def _started(
         return {"state": "cancelled", "go": False}
     if found.state == "accepted":
         connection.execute(
-            "UPDATE hub.run_placement SET state = 'running', started_at = %s, start_token = %s, expires_at = %s"
+            "UPDATE hub.run_placement SET state = 'running', started_at = %s, start_nonce = %s, expires_at = %s"
             " WHERE id = %s AND state = 'accepted'",
             (now, token, lease, found.id),
         )
@@ -659,7 +662,7 @@ def _started(
             (now, found.work_start),
         )
         return {"state": "running", "go": True}
-    if found.state == "running" and found.start_token == token:
+    if found.state == "running" and found.start_nonce == token:
         _renew(connection, found.id, lease)
         return {"state": "running", "go": True}  # the first answer was lost: the same start, not a second one
     return {"state": found.state, "go": False}

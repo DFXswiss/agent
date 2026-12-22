@@ -2329,9 +2329,34 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("disk_mib", INT),
         ("reason", T),
         ("yield_pool", BOOL),
+        # the test operation of a ticket of kind `run` (ADR-1776, migration 20261219103000_run_placement)
+        ("operation_id", U),
         # when it was granted, so the hub counts its disk until the device measures it (#1855, migration
         # 20261219213156_work_start_granted_at)
         ("granted_at", TS),
+    ],
+    # one row per attempt of a test run the hub placed on a device: IDs, devices, size, states and times only, never
+    # the order, the workspace or the result (ADR-1776, rule E-67, migration 20261219103000_run_placement)
+    "run_placement": [
+        ("id", U),
+        ("work_start", BI),
+        ("operation_id", U),
+        ("session_id", U),
+        ("task_id", U),
+        ("source", U),
+        ("target", U),
+        ("cpus", INT),
+        ("memory_mib", INT),
+        ("disk_mib", INT),
+        ("state", T),
+        ("reason", T),
+        ("start_nonce", T),
+        ("outcome", T),
+        ("created_at", TS),
+        ("expires_at", TS),
+        ("accepted_at", TS),
+        ("started_at", TS),
+        ("ended_at", TS),
     ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
@@ -4451,6 +4476,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "test_vm",  # derived, never deleted (E-66, ADR-1836, migration 20261219183000_test_vm)
             "work_start",  # a closed or lapsed ticket stays (E-66, migration 20261217193407_work_start_queue)
+            "run_placement",  # an ended attempt stays (E-66, ADR-1776, migration 20261219103000_run_placement)
             "task_combination",
             "wg_agent_default",
             "host_bridge",

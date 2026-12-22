@@ -383,6 +383,17 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the attempts of a placed test run (ADR-1776, 20261219103000_run_placement): a change of state or target keeps
+        # the row before it; a renewed lease or a report that changes neither calls no trigger function; never deleted
+        "run_placement": (
+            Kept(
+                (("session", "session_id"),),
+                ("id",),
+                watched=("state", "target"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # an update fires only for a change of what is watched (`changed`): most updates of a session - its state, its
         # transitions, a stop - change none of these columns; a delete keeps the whole row, as before
         "session": (

@@ -321,9 +321,11 @@ def _admit_run(
     interval, so the caller's starts keep their order. When no device can take it now the ticket waits visibly with
     its reason - `ineligible`: no device of the workgroup, the caller included, may take a placed run now (keys,
     feature, version, a refusal within the hold); `disk`: no eligible device holds the disk now; `busy`: one does, but
-    its grant, strain or RAM holds it back - and is judged again after `RETRY`, so a device that comes free, comes
-    online or is updated later takes it; the backstop bounds the wait. `impossible` only when no eligible device can
-    ever hold the disk of the size."""
+    its grant, strain or RAM holds it back; `refused`: only a device held back after its refusal could take it - and is
+    judged again after `RETRY`, so a device that comes free, comes online or is updated later takes it. The backstop
+    bounds the waits `ineligible` and `disk` (`BOUNDED`); `turn`, `busy` and `refused` keep the runner's deadline
+    (`WORKVM_QUEUE_SECONDS`), as every other start. `impossible` only when no eligible device can ever hold the disk of
+    the size."""
     caller = str(device)
     assert req.operation_id is not None
     other = runplace.of_operation(db, req.operation_id, seq)
@@ -342,9 +344,9 @@ def _admit_run(
         item.device_id: cls for item in candidates if (cls := classes.get(item.device_id)) is not None and cls in wanted
     }
     if not sized:
-        # a device held back after it refused or lost this ticket is no ineligibility: the run waits `refused` (not
-        # bounded by the backstop) and is judged again once the hold is over (ADR-1776 section 2)
-        return ("waiting", REFUSED if held else INELIGIBLE), None
+        # a device of a wanted class held back after it refused or lost this ticket is no ineligibility: the run waits
+        # `refused` (not bounded by the backstop) and is judged again once the hold is over (ADR-1776 section 2)
+        return ("waiting", REFUSED if any(cls in wanted for cls in held.values()) else INELIGIBLE), None
     offering = _offering(db, list(sized), req.cpus, now)
     sizes: dict[str, tuple[int, int]] = {}
     fits_somewhere = False

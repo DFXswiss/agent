@@ -540,7 +540,7 @@ def test_an_attempt_of_an_operation_started_under_another_attempt_never_starts(s
     second = new_id()
     scene.desk.execute(
         "INSERT INTO hub.run_placement SELECT (jsonb_populate_record(NULL::hub.run_placement, to_jsonb(p)"
-        " || jsonb_build_object('id', %s::text, 'state', 'accepted', 'started_at', NULL, 'start_token', NULL,"
+        " || jsonb_build_object('id', %s::text, 'state', 'accepted', 'started_at', NULL, 'start_nonce', NULL,"
         " 'ended_at', NULL, 'reason', NULL, 'created_at', %s::text))).* FROM hub.run_placement p WHERE p.id = %s",
         second,
         (scene.now() + timedelta(seconds=1)).isoformat(),

@@ -48,7 +48,7 @@ CREATE TABLE hub.run_placement (
   disk_mib integer NOT NULL CHECK (disk_mib BETWEEN 1 AND 104857600),
   state text NOT NULL CHECK (state IN ('placed','accepted','running','ended','refused','lost','cancelled')),
   reason text CHECK (reason IS NULL OR reason ~ '^[a-z][a-z0-9_]{0,63}$'),
-  start_token text CHECK (start_token IS NULL OR start_token ~ '^[0-9a-f]{32}$'),
+  start_nonce text CHECK (start_nonce IS NULL OR start_nonce ~ '^[0-9a-f]{32}$'),
   outcome text CHECK (outcome IS NULL OR outcome IN ('passed','failed','error','timed_out','cancelled')),
   created_at timestamptz NOT NULL,
   expires_at timestamptz NOT NULL,
@@ -57,7 +57,7 @@ CREATE TABLE hub.run_placement (
   ended_at timestamptz,
   CHECK ((state IN ('placed','accepted','running')) = (ended_at IS NULL)),
   CHECK (state <> 'running' OR started_at IS NOT NULL),
-  CHECK (start_token IS NULL OR started_at IS NOT NULL)
+  CHECK (start_nonce IS NULL OR started_at IS NOT NULL)
 );
 -- one live attempt per start: a second placement of the same ticket waits until the first one ended
 CREATE UNIQUE INDEX run_placement_live ON hub.run_placement(work_start) WHERE state IN ('placed','accepted','running');

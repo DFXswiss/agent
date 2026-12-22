@@ -47,9 +47,8 @@ from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import seal, stream
+from agent_runner.workvm.manager import QUEUE_POLL  # the same interval as every other ticket of the work VM queue
 
-QUEUE_POLL = 2.0
-"""Seconds between two asks of the same ticket (the hub's retry interval is 3 s)."""
 FOLLOW_POLL = 5.0
 """Seconds between two asks while the run is placed elsewhere and runs."""
 STORED_SECONDS = 120.0
@@ -226,9 +225,9 @@ class Source:
                 await self.placed(run_id, placement)
         if state == "accepted":
             # the hub says the attempt waits for its workspace: offered on every such answer, also after a target's
-            # `S` - a target that lost it (a restart, a start report that failed) asks again, and one that is starting
-            # leaves the offer unpaired (`PAIR_SECONDS`); no time of this device decides it, and nothing runs without
-            # the hub's one `go`
+            # `S` - a target that restarted and lost it asks again (its daemon carries an attempt once,
+            # `agent_runner.runplace.target`), and one that is starting leaves the offer unpaired (`PAIR_SECONDS`); no
+            # time of this device decides it, and nothing runs without the hub's one `go`
             keeper = asyncio.ensure_future(self._keep_ticket(body))
             try:
                 await self._transfer(order, exported, placement, target)

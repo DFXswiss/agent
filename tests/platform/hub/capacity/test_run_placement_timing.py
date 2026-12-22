@@ -88,7 +88,7 @@ WITH d AS (SELECT array_agg(id ORDER BY id) AS a FROM hub.device),
         WHERE w.closed_at IS NOT NULL ORDER BY w.seq LIMIT %(count)s),
   m AS (SELECT w.*, md5('placement' || w.i) AS p, md5('operation' || w.i) AS o FROM w)
 INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus, memory_mib,
-  disk_mib, state, start_token, outcome, created_at, expires_at, accepted_at, started_at, ended_at)
+  disk_mib, state, start_nonce, outcome, created_at, expires_at, accepted_at, started_at, ended_at)
 SELECT (substr(p, 1, 8) || '-' || substr(p, 9, 4) || '-7' || substr(p, 14, 3) || '-8' || substr(p, 18, 3) || '-'
     || substr(p, 21, 12))::uuid, w.seq,
   (substr(o, 1, 8) || '-' || substr(o, 9, 4) || '-7' || substr(o, 14, 3) || '-8' || substr(o, 18, 3) || '-'

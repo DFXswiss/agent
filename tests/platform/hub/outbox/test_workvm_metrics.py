@@ -149,7 +149,7 @@ def _placed(outbox: Outbox, session: str, target: str, source: str) -> None:
     )
     outbox.desk.execute(
         "INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus,"
-        " memory_mib, disk_mib, state, outcome, created_at, expires_at, accepted_at, started_at, start_token,"
+        " memory_mib, disk_mib, state, outcome, created_at, expires_at, accepted_at, started_at, start_nonce,"
         " ended_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 2048, 15360, 'ended', 'passed', now(), now(), now(),"
         " now(), %s, now())",
         new_id(),

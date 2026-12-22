@@ -114,7 +114,7 @@ WITH t AS (
   FROM generate_series(1, %(count)s) v RETURNING seq, operation_id
 )
 INSERT INTO hub.run_placement (id, work_start, operation_id, session_id, task_id, source, target, cpus, memory_mib,
-  disk_mib, state, outcome, created_at, expires_at, accepted_at, started_at, start_token, ended_at)
+  disk_mib, state, outcome, created_at, expires_at, accepted_at, started_at, start_nonce, ended_at)
 SELECT gen_random_uuid(), t.seq, t.operation_id, %(session)s, %(task)s, %(device)s, %(device)s, 1, 2048, 15360,
   'ended', 'passed', now(), now(), now(), now(), repeat('a', 32), now()
 FROM t
