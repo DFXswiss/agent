@@ -30,14 +30,15 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Measured per request: 132 rows - 93 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 39 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
+- Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
 - Since #1891: `GET /v1/monitoring/overview` is the violation [V57](#v57), until then held in M17; the counts above hold it.
 - Since #1900: `GET /v1/monitoring/series` is the violation [V58](#v58), until then held in M16; the counts above hold it.
-- Since #1907: `GET /v1/orgs/{org}/models` and `GET /v1/orgs/{org}/quotas` hold as [M68](#m68) (two rows more held and two fewer not measured than the counts above say).
+- Since #1907: `GET /v1/orgs/{org}/models` and `GET /v1/orgs/{org}/quotas` hold as [M69](#m69) (two rows more held and two fewer not measured than the counts above say).
   The figures over 100 ms of the access decision that #1907 measured are added to the violations [V6](#v6), [V7](#v7) and [V33](#v33), the figures of the `usage` item it changes to [V2](#v2) and of the explanation of a session it changes to [V4](#v4), before and after - rows that were violations already.
-- #1907 named its entry M65 until it took `develop` 919f25a7 (#1948 had taken M65 first), then M66 until it took `develop` 6019ed73 (#1811 and #1840 had taken M66 and M67 first); the ID is M68.
+- #1907 named its entry M65 until it took `develop` 919f25a7 (#1948 had taken M65 first), then M66 until it took `develop` 6019ed73 (#1811 and #1840 had taken M66 and M67 first), then M68 until it took `develop` aecc2288 (#2021 had taken M68 first); the ID is M69.
 - Since #1851: `GET /v1/tasks/{task}` is the violation [V60](#v60), until then held in M26 (its figures now in V60), because its newest model switch (statement 283a68a9c3df) went over 100 ms on a work VM and in production; #1851 repairs it; the counts above hold it.
 - Partly measured: 25 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2), [P5](#p5) and [P9](#p9) without a request over 100 ms).
 - Not measured: 311 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
@@ -917,6 +918,14 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With that trigger, three runs in a row, the slowest at the hub: renewal 6.6, 9.1 and 7.9 ms, waiting poll 5.0, 8.4 and 7.4 ms, admission with grant 44.2, 61.4 and 47.6 ms.
 - With that trigger, the slowest admission with move 61.0, 67.2 and 91.6 ms, with every target booked full 50.6, 61.6 and 56.3 ms; medians 4.4 to 51.7 ms; 0 of 300 over 100 ms.
 - Measured with that trigger: 2026-12-18 by #1600 in the same test on a work VM with 4 cores.
+- The statements of the admission were measured with the first trigger against one that watches `granted_at` as well, the trigger of a draft of #2005 that watched `target`, `granted_at` and `closed_at`; `20261222143700_work_start_history_granted_at` watches the same three columns in the order `target`, `closed_at`, `granted_at`, so they differ only in column order.
+- The scene held 1,000,000 closed and 200 open tickets in `hub.work_start`; each statement ran 40 times, twice in turn, as `EXPLAIN (ANALYZE, BUFFERS)` in a transaction rolled back.
+- Grant (`SET target=...,granted_at=...`): median 0.083 to 0.084 ms with the first trigger and 0.084 to 0.087 ms with the one that watches `granted_at`, slowest 0.226 and 0.143 ms.
+- Re-judgement (`SET target=NULL,granted_at=NULL`): median 0.077 to 0.078 ms against 0.075 to 0.081 ms, slowest 0.167 and 0.243 ms.
+- Close of a grant: median 0.078 to 0.080 ms against 0.080 to 0.083 ms, slowest 0.124 and 0.202 ms.
+- The trigger itself took 0.045 to 0.050 ms median with both, and the renewal calls no trigger function with either (0.029 to 0.031 ms).
+- No measurable difference: the medians lie within 0.006 ms of each other and the slowest runs change places; the whole call was not measured again, since the production-volume test does not fit a work VM with 1 core.
+- Measured: 2026-12-22 by #2005 on a work VM with 1 core and 2 GiB, PostgreSQL 16, the migrated schema with both triggers in turn.
 - Before the repairs of #1536 the admission read the bookings of every candidate of the workgroup (`room.booked_mib`, 301 calls, 76 ms of 133 in a profile): 129.1 ms with grant and 165.9 ms with move, and 187.1 ms with every target booked full, at the same volume.
 - Measured: 2026-12-17 by #1559 (the repairs of the Review 2 of #1536; first measured by #1536) at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_central_admission_answers_within_100_ms_at_production_volume` of `tests/platform/hub/capacity/test_work_start_timing.py` on a work VM with 4 cores.
 - WORK-DISK (#1602) adds the disk judgement to every admission and three paths with the disk figures on every device: never on the caller but later elsewhere (waits, `_ever_elsewhere`), never anywhere (`impossible`, the ticket closed), and a grant with the ready agent pool's disk (`grant_yield`); 121 idle main sessions on the caller.
@@ -936,6 +945,15 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - A start whose task or session row another writer holds answers `503` at once (`errors.busy`, `Retry-After: 1`) instead of waiting under the audit lock.
 - State: a violation, because requests over 100 ms were measured on the release runners (above); the figures of #1615, #1624 and #1650 are from work VMs, so the entry stays until a run on the release runners shows that the call holds.
 - Repair: in part #1615 (the workgroup's candidates read once per admission) and #1624 (the partial indexes of the pending and release marks); a run on the release runners decides.
+- Production 2026-12-19, 17:34-17:38 UTC (live commit 0ebd5e0): 6,090 of 6,093 requests over 100 ms, slowest 9,410.9 ms; the wait for the global audit lock (`occupancy.lock`, statement a7d32fa8d7cc) 2,890 times over 100 ms, slowest 2,911.6 ms: every poll took that lock, also one that judges nothing, and queued behind every audit writer.
+- #1850 takes the audit lock only for a judgement that may grant (`starts._unjudged`): a `close`, the renewal of a live grant, a poll before its retry time and a poll of a held task answer without it; a new ticket and one the unlocked read finds due go to the judgement at once.
+- With a writer holding the audit lock 300 ms (`tests/platform/hub/capacity/test_work_start_lock_wait_timing.py`, at the hub, work VM with 1 core, 10 requests each): renewal, waiting poll, held poll and `close` at most 5.8, 9.8, 7.4 and 4.2 ms with #1850; develop's renewal and waiting poll waited out the hold (306.9 and 312.7 ms, at the client).
+- Not repaired: a judged request still waits for the audit lock behind every writer - a due poll (each waiting ticket about every 3 s), a new ticket and every `refuse`; under the same 300 ms hold a due poll took 305.7 to 317.0 ms and a new ticket 305.7 to 314.1 ms at the hub, measured with that file's `_under_the_lock(..., judged=True)` (the statement budget refuses such a test in the suite).
+- Its test adds the path `due poll` (a waiting ticket whose retry time passed, judged in full).
+- The volume test on a work VM with 1 core, develop (549ec89's `dispatch`) and #1850 interleaved, two runs each, the slowest at the hub, develop then #1850: renewal 10.4, 4.6 and 5.0, 4.7 ms; waiting poll 2.7, 3.8 and 3.2, 3.6 ms; due poll 24.2, 24.1 and 22.2, 25.1 ms.
+- The same runs: admission with grant 51.3, 67.9 and 70.0, 53.6 ms; with move 66.3, 67.5 and 66.9, 71.5 ms; booked full 56.9, 59.9 and 55.9, 62.4 ms; the three disk paths 22.9 to 28.3 and 24.4 to 29.7 ms; medians within 4 ms of each other; 0 of 720 over 100 ms.
+- The VM's speed drifted between runs by up to three times (earlier runs of both sides had admissions over 100 ms); only runs back to back are compared.
+- Measured: 2026-12-22 by #1850; the call stays a violation until a run of CI measures it within the bound.
 
 ### V24
 
@@ -2409,6 +2427,18 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M68
 
+- Call: `GET /v1/orgs/{org}/pulls/open-all` (ADR-1516 section 10, behind the switch `pulls_one_page`), every open pull request of the repositories of the overview setting, one page of 50 with its total, filters and order (`agent_hub.pulls.every`).
+- Statements of a request: the right's check, the workgroups the caller reads, with `person` the person's tasks, with `after` whether that row is the organization's, and the one statement of the page and its total.
+- Volume: 7 repositories of the setting with 50 open pull requests each (350, 14 of them release pull requests) and 2,000 ended ones each (14,000), 3,000 closed tasks of three persons, two in three open pull requests linked to a task and one in five named by its title.
+- Measured lists, three rounds each, every page: the feature list in each of the four orders, the release list, each of the six states, each of the three ages, each of three persons and `none`, and each of the 7 repositories; 207 requests per run, every one measured.
+- Two runs, slowest request at the client / at the hub / longest statement in ms: 14.4 / 13.7 / 8.5 and 20.9 / 20.2 / 15.3 (the statement of the page and its total); 0 of 414 over 100 ms, which the test asserts for every request and every statement.
+- A third run on the head that took develop 91667169 (1,809 statements): 11.1 / 10.6 / 6.4 ms; 0 of 207 over 100 ms.
+- After the statement reads the one-review waiver of each row's repository (`hub.core_repo.one_review_authors`), two runs: 14.5 / 13.9 / 9.2 and 14.0 / 13.3 / 8.5 ms; a third run with a waiver list of three logins on every repository: 14.5 / 13.9 / 8.4 ms; 0 of 621 over 100 ms.
+- Measured: 2026-12-22 by #2021 at the hub (`agent_hub.http.timing`) and at the client, in `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py` on a work VM with 1 core and PostgreSQL 16.
+- #2021 named it M66, which #1811 took on develop first, then M67, which #1840 took on develop first; the ID is M68.
+
+### M69
+
 - Calls of an admin's private organization (ADR-1907, behind `admin_private_accesses`), slowest of 20 each: `GET /v1/orgs/{org}/models` and `GET /v1/orgs/{org}/quotas` of the private organization.
 - Volume: the owner an active admin of 3 organizations with 60 released subscriptions each, among 40,000 other organizations: 20,000 of three members and 20,000 private ones.
 - The test: `tests/platform/hub/models/test_admin_private_access_timing.py`.
@@ -3015,7 +3045,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/milestones/{milestone}/prs/{link}/end` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/milestones/{milestone}/tasks` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/models` | browser | plain | holds [M68](#m68) |
+| GET | `/v1/orgs/{org}/models` | browser | plain | holds [M69](#m69) |
 | GET | `/v1/orgs/{org}/people/agents` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pr-intents` | browser | plain | holds [M57](#m57) |
 | GET | `/v1/orgs/{org}/pull-overview` | browser | plain | holds [M42](#m42) |
@@ -3028,11 +3058,12 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/pulls/ignores/{id}/remove` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pulls/open-counts` | browser | plain | violation [V47](#v47) |
 | GET | `/v1/orgs/{org}/pulls/open-list` | browser | plain | holds [M63](#m63) |
+| GET | `/v1/orgs/{org}/pulls/open-all` | browser | plain | holds [M68](#m68) |
 | GET | `/v1/orgs/{org}/pulls/open-history` | browser | plain | holds [M64](#m64) |
 | GET | `/v1/orgs/{org}/pulls/summary` | browser | plain | partly measured [P2](#p2) |
 | GET | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` | browser | plain | violation [V17](#v17) |
-| GET | `/v1/orgs/{org}/quotas` | browser | plain | holds [M68](#m68) |
+| GET | `/v1/orgs/{org}/quotas` | browser | plain | holds [M69](#m69) |
 | GET | `/v1/orgs/{org}/repo-overview` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/repo-watches` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/repo-watches` | browser | plain | not measured |

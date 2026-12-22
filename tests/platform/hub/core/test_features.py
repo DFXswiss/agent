@@ -76,6 +76,7 @@ ALL = frozenset(
         "head_read_installation",
         "admin_private_accesses",
         "pulls_one_page",
+        "e93_agent_db_authority",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -169,6 +170,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "head_read_installation",
         "admin_private_accesses",
         "pulls_one_page",
+        "e93_agent_db_authority",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -213,6 +215,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.HUB_PR_LIVE not in features.KIND_FEATURES.values()
     assert features.MERGE_CRITERIA_HUB == "merge_criteria_hub"
     assert features.MERGE_CRITERIA_HUB not in features.KIND_FEATURES.values()
+    assert features.E93_AGENT_DB_AUTHORITY == "e93_agent_db_authority"
+    assert features.E93_AGENT_DB_AUTHORITY not in features.KIND_FEATURES.values()
     assert (features.STEP_CONFIRMATION, features.STEP_CONFIRMATION in features.KIND_FEATURES.values()) == (
         "step_confirmation",
         False,
@@ -311,8 +315,8 @@ def test_switches_of_an_environment() -> None:
             "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, coordinator_base_merge,"
             " coordinator_check_triage, coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry,"
             " cost_monitoring,"
-            " device_capacity_charts, device_retirement, direct_messages, fleet_device_hardware,"
-            " head_read_installation, hub_pr_live, hub_pr_merge_handoff,"
+            " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
+            " fleet_device_hardware, head_read_installation, hub_pr_live, hub_pr_merge_handoff,"
             " hub_pr_orchestration, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, pull_supervision,"
@@ -493,6 +497,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "head_read_installation",
                 "admin_private_accesses",
                 "pulls_one_page",
+                "e93_agent_db_authority",
             }
         ),
     )

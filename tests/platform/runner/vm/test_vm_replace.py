@@ -1,6 +1,7 @@
-"""U-RUN-vm HOT-38: a workgroup VM whose instance is missing is deleted and rebuilt from the newest golden instead of
-being probed, flushed and "stopped" in a loop (`VmManager._lost`, `rebuild_pass`), and an operator replaces a VM on
-purpose (`agent-runner vm replace`, `replace_pass`): checkpoints, stop, a fresh VM - never while a session works.
+"""U-RUN-vm HOT-38: a workgroup VM whose instance is missing is deleted and, when a session of it waits, rebuilt from
+the newest golden instead of being probed, flushed and "stopped" in a loop (`VmManager._lost`, `rebuild_pass`), and an
+operator replaces a VM on purpose (`agent-runner vm replace`, `replace_pass`): checkpoints, stop, a stopped fresh VM
+only for paused sessions (ADR-093 addendum of 2026-12-22) - never while a session works.
 
 Lima is the fake of `guests.py` with real guest control processes, the store a real PostgreSQL database; the command
 runs end to end through `run_cli` like `test_pool_cli.py`."""
@@ -75,6 +76,7 @@ def test_a_missing_instance_is_deleted_once_and_rebuilt_from_the_newest_golden(h
 
 def test_a_rebuild_waits_for_a_golden_and_a_free_slot(harness: Harness) -> None:
     old = running_vm(harness)
+    harness.session(old.id, WG_A, "suspended")  # it waits to continue
     harness.physical_mib = 32768 + 2 * 8400  # two slots (each VM with its host share)
     harness.run(lambda manager: manager.ensure_vm(ORG, WG_B))  # takes the other one
     lose(harness, old)
@@ -96,6 +98,28 @@ def test_a_rebuild_waits_for_a_golden_and_a_free_slot(harness: Harness) -> None:
     assert (no_golden, no_slot) == ([], [])
     assert ("vm.rebuild_waiting", {"vm_id": old.id, "code": "capacity_exhausted"}) in harness.logs
     assert len(made) == 1
+
+
+def test_a_lost_vm_without_a_session_that_waits_is_not_rebuilt(harness: Harness) -> None:
+    """ADR-093 addendum of 2026-12-22: no running VM for nobody - the workgroup's next session start makes its VM."""
+    old = running_vm(harness)
+    harness.session(old.id, WG_A, "stopped")  # ended: it waits for nothing
+    lose(harness, old)
+
+    async def body(manager: VmManager) -> tuple[list[str], VmRow]:
+        manager._reconciled.set()  # a daemon that runs (see above)
+        for _ in range(UNHEALTHY_LIMIT):
+            await manager.health_pass()
+        made = await manager.rebuild_pass()
+        again = await manager.rebuild_pass()  # forgotten: nothing is made later either
+        assert again == []
+        return made, await manager.ensure_vm(ORG, WG_A)
+
+    made, fresh = harness.run(body, reconcile=False)
+    assert made == []
+    assert ("vm.rebuild_unneeded", {"vm_id": old.id}) in harness.logs
+    assert harness.sql("SELECT * FROM runner.golden_switch") == []
+    assert [(row["id"], row["state"]) for row in harness.live()] == [(fresh.id, "running")]
 
 
 def test_a_vm_of_a_test_task_is_not_rebuilt_and_a_stop_without_instance_never_loops(harness: Harness) -> None:
@@ -172,11 +196,26 @@ def test_an_operator_replaces_a_vm_with_checkpoints_never_while_a_session_works(
     harness.sql("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (working,))
     assert replace(harness, hook) == [old.id]
     assert hook.paused == [[idle]]
-    assert hook.flushed == [(old.id, "running")]  # the final checkpoints, then the stop
     [new] = harness.live()
-    assert (new["golden_version"], new["state"]) == ("g1", "running")
+    # the final checkpoints, then the stop; the new VM is left stopped until a paused session resumes there
+    assert hook.flushed == [(old.id, "running"), (new["id"], "running")]
+    assert (new["golden_version"], new["state"]) == ("g1", "stopped")
     assert harness.sql("SELECT * FROM runner.vm_replace_request") == []
     assert upgrades(harness, old.id) == []  # no "new version waits" for a VM on the newest golden
+    assert ("vm.replaced", {"vm_id": old.id}) in harness.logs
+
+
+def test_an_operator_replace_of_a_vm_without_sessions_deletes_it_without_a_new_vm(harness: Harness) -> None:
+    old = running_vm(harness)
+    hook = Checkpoints(harness)
+    request(harness, old.id)
+
+    assert replace(harness, hook) == [old.id]
+    assert hook.flushed == [(old.id, "running")]  # stopped with its final checkpoints first, as before
+    assert harness.live() == []  # no VM made for nobody
+    assert harness.sql("SELECT * FROM runner.golden_switch") == []
+    assert harness.sql("SELECT * FROM runner.vm_replace_request") == []
+    assert ("vm.golden_retired", {"vm_id": old.id, "golden_version": "g1"}) in harness.logs
     assert ("vm.replaced", {"vm_id": old.id}) in harness.logs
 
 
@@ -217,9 +256,9 @@ def test_a_requested_replacement_of_a_stopped_vm_ends_resting_children_and_waits
     ops = harness.fake.ops()[calls:]
     assert ops.count("start") == 1  # only the new VM starts
     assert ops.index("start") > ops.index("clone")
-    assert hook.flushed == []  # the stopped VM never ran again for it
     [new] = harness.live()
-    assert (new["golden_version"], new["state"]) == ("g1", "running")
+    assert hook.flushed == [(new["id"], "running")]  # the stopped VM never ran again for it; the new one stopped
+    assert (new["golden_version"], new["state"]) == ("g1", "stopped")
     assert harness.sql("SELECT * FROM runner.vm_replace_request") == []
     assert ("vm.replaced", {"vm_id": stopped.id}) in harness.logs
 
