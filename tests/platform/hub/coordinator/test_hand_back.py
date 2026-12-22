@@ -10,7 +10,10 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+import pytest
+
 from agent_hub.coordinator import machine, store
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, TAG, done, involve
@@ -129,6 +132,60 @@ def _coordinated(ops: Ops) -> None:
         NUMBER,
         HEAD,
     )
+
+
+def _handed_one_of_each(ops: Ops, session: str, now: Any) -> None:
+    """The task's two pull requests of `test_a_task_with_a_coordinated_and_an_uncoordinated_pull_request` through the
+    hub's real paths: the coordinated one (`TAG`, linked by the involvement route) and one in a repository the hub does
+    not coordinate (`OTHER`); both registered as the task's links (`POST /v1/device/pr-links`); the coordinated one's
+    job `review_1` and the other one's job `hand_back` each delivered and its turn ended."""
+    first = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, first, "created", pull={"repo": REPO, "number": NUMBER})[0] == 200
+    second = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, second, "created", tag=OTHER)[0] == 200
+    device = ops.fleet.client(ops.device)
+    for tag in (TAG, OTHER):
+        linked = device.post("/v1/device/pr-links", json={"session_id": session, "epoch": 1, "tag": tag})
+        assert linked.status_code == 200, linked.text
+    _session(ops, session, "idle")
+    for minutes in (0, 1):
+        _sweep(ops, now + timedelta(minutes=minutes))
+        [job] = _jobs(ops)
+        _post(ops, job["id"], session)
+        _turn(ops, session)
+
+
+@pytest.mark.parametrize("outcome", ["merged", "closed"])
+def test_a_handed_back_pull_request_that_is_merged_or_closed_drops_out(
+    ops: Ops, core_org: CoreOrg, outcome: str
+) -> None:
+    """Review 1 of #2041 at 98ae9ec: once the link of a handed-back pull request has an outcome - the device's report
+    `POST /v1/device/pr-outcomes`, the hub's real path - its key leaves the driver state's `others` (`_UNCOORDINATED`
+    no longer finds it, and `step` never decides it `closed`), the task page no longer counts it, no job follows, and
+    the task's coordinated pull request keeps its state."""
+    core_org(ops.scene.org)
+    _coordinated(ops)
+    now = _now(ops)
+    task, session = _on(ops)
+    _handed_one_of_each(ops, session, now)
+    key = f"{store.HANDED_KEY}1:{OTHER}"
+    assert list(_others(ops, task)) == [key]
+    assert _task_modes(ops, task)[0]["handed_back"] == 1
+    own = _state(ops, task)
+    item = {"session_id": session, "epoch": 1, "tag": OTHER, "outcome": outcome, "at": format_time(now)}
+    reported = ops.fleet.client(ops.device).post("/v1/device/pr-outcomes", json={"items": [item]})
+    assert reported.status_code == 200, reported.text
+    rows_before = len(audit_rows(ops.desk, "task.mode_driver"))
+    assert _sweep(ops, now + timedelta(minutes=3)) == 0  # nobody is told: no job
+    assert _others(ops, task) == {}
+    assert "handed_back" not in _task_modes(ops, task)[0]
+    assert _jobs(ops) == []
+    assert _state(ops, task) == own  # the coordinated pull request's own state is untouched
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver")[rows_before:] if row[0] == "hub"]
+    assert hub == []  # no `closed` decision and no other row for the dropped one
+    # a later pass changes nothing more
+    assert _sweep(ops, now + timedelta(minutes=4)) == 0
+    assert _others(ops, task) == {}
 
 
 def test_a_task_with_a_coordinated_and_an_uncoordinated_pull_request(ops: Ops, core_org: CoreOrg) -> None:

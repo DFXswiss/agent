@@ -32,6 +32,12 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
+- Since #2041: the task-row columns of every route that answers task rows carry the coordinator's handed-back count (`agent_hub.sessions.rows.HANDED_BACK_SQL`), measured as statements in `tests/platform/hub/coordinator/test_task_rows_timing.py` (marker `timing`); no route's state changes, and the counts above stay.
+  - Volume: 40,000 tasks in one workgroup, each with the mode `coordinator` on and 20 pull requests kept in its driver state, 5 of them handed back; 200 calls each on a 1-core work VM, 2026-12-22.
+  - The page of 200 by rank, without and with the count: medians 3.4 and 4.1 ms, slowest 6.5 and 8.6 ms.
+  - The page of 200 newest first: medians 15.6 and 16.6 ms, slowest 19.4 and 38.8 ms.
+  - One task: medians 0.5 and 0.6 ms, slowest 1.0 and 1.2 ms.
+  - The plan reads each page row's mode by `task_mode_pkey` and its kept pull requests by one `jsonb_each` (0.004 ms per row); the page by rank ran in 3.9 ms.
 - Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
