@@ -55,8 +55,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1729: the cancel of a merge request and the revoke of a merge grant are the violation [V22](#v22) (requests over 100 ms on GitHub's runners on develop 82805c81), so six of the eight hold.
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
-- Since #1845: `PUT /v1/tasks/{task}/placement` is partly measured as [P10](#p10) (one row more partly measured and one fewer not measured than the counts above say).
 - Since #1844: `POST /v1/github/webhooks`, until then not measured, is the violation [V50](#v50) (counted above): requests over 100 ms in bursts on a work VM.
+- Since #1811: the new route `GET /v1/orgs/{org}/access` (ADR-1811) holds as [M66](#m66); the counts above leave it out.
 - Since #1754: the new route `GET /v1/orgs/{org}/pr-intents` (ADR-1661, behind `hub_pr_orchestration`) holds as [M57](#m57); the counts above leave it out.
 - Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M60](#m60).
 - Since #1741: the repetition of `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (the end of an ended order), which took up to 274.1 ms on a work VM with a delayed disk before, is answered from a read; the end of an open order keeps a durable commit whose flush is over the bound there, so the route stays in [V22](#v22).
@@ -228,10 +228,6 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - After, `device_600`: cold 45.5 ms, slowest warm 37.8 ms, 0 over; slowest statement 20563e9eb639 3.5 ms; every request 45.5, 37.8, 34.4, 33.8, 33.8, 33.3, 36.5, 32.8, 32.6, 36.0, 32.5, 32.2, 28.1, 30.0, 27.8, 27.3, 27.9, 27.9, 27.8, 27.6, 30.1 ms.
   - In the profiling runs of the after code the full collection of the test process still fell into about one request in five: the slowest such request 60.3 ms, 21.9 to 23.1 ms of it the collection.
 - The route row stays `violation [V1](#v1)`: by this file's rule a run of CI decides.
-- P1, recorded by #1845 (rule E-92, ADR-1774 V5): the parent's device of a task that holds 200,000 ended main sessions of its own (a first scene of `tests/platform/hub/operations/test_child_placement_timing.py`, 300 devices, 1-core work VM, PostgreSQL 16) answered every one of 20 requests over 100 ms.
-  762.6 to 816.2 ms (median 774.3) on `develop` 6be6841, 762.9 to 809.5 ms on the head of #1845, with 20 hub statements over 100 ms on each side; the statements were not traced.
-  It follows the task's own session count, not #1845; no production task is known to hold that many sessions, which is not proven.
-- With the same 200,000 ended sessions spread over 20,000 other tasks (the scene the test keeps, held to the bound there), three alternating rounds at the final code of #1845: slowest 23.9, 24.2 and 25.6 ms on `develop` 6be6841 against 20.4, 19.6 and 19.2 ms with #1845, no statement over 100 ms.
 
 ### V2
 
@@ -787,6 +783,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - 20 requests per path, three runs in a row, the slowest at the hub: renewal 5.7, 4.6 and 4.9 ms, waiting poll 3.7, 3.4 and 3.4 ms, admission with grant 41.0, 42.7 and 41.1 ms, with move 53.5, 53.8 and 55.2 ms, with every target booked full 48.7, 48.7 and 48.0 ms; medians 3.1 to 41.6 ms; 0 of 300 over 100 ms.
 - Two earlier runs of the same code each had one request of the booked-full path over the bound (154.9 and 161.5 ms, medians 46.7 and 48.8 ms); both ran while the platform copied the 158 MB workspace into the work VM, and no run without that copy (four) had a request over 60 ms.
 - History trigger `work_start_history` (#1600, migration `20261218024906_work_start_history`): it fires only when `target` or `closed_at` changes, so the renewal and the waiting poll call no trigger function.
+  Since `20261222143700_work_start_history_granted_at` it also watches `granted_at`, which changes only together with `target`: the same updates fire, the renewal and the waiting poll still call none.
 - With that trigger, three runs in a row, the slowest at the hub: renewal 6.6, 9.1 and 7.9 ms, waiting poll 5.0, 8.4 and 7.4 ms, admission with grant 44.2, 61.4 and 47.6 ms.
 - With that trigger, the slowest admission with move 61.0, 67.2 and 91.6 ms, with every target booked full 50.6, 61.6 and 56.3 ms; medians 4.4 to 51.7 ms; 0 of 300 over 100 ms.
 - Measured with that trigger: 2026-12-18 by #1600 in the same test on a work VM with 4 cores.
@@ -1183,9 +1180,6 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The claim's statements on the head: the lock 0.04 ms (slowest 0.43 ms), the read 0.05 ms (slowest 12.32 ms in a disk stall), the insert 0.07 ms (slowest 0.27 ms), against the insert's 0.06 ms before; about 0.1 ms more per registration of a review comment.
 - 0 of 1,000 requests on the head and 0 of 700 on the base over 100 ms, and no statement; the slowest requests were single disk stalls in statements #1842 does not change (`COMMIT`, `INSERT INTO hub.audit`).
 - Measured: 2026-12-19 by #1842 on a work VM with 2 cores and PostgreSQL 16; #1842 repairs nothing of this entry, so its state stays.
-- #1845 (rule E-92) changes the child placement of a `subagent.request` registration (`placement.device_for`, a waiting child without a device); measured with `tests/platform/hub/operations/test_child_placement_timing.py`.
-  Scene: 300 devices, 200,000 ended sessions over 20,000 tasks, 1-core work VM and PostgreSQL 16, 20 requests per case, three alternating rounds on `develop` 6be6841 and #1845, at the hub as `HubTime` takes them.
-- Slowest per round, `develop` 6be6841 / #1845: a child placed 26.0, 25.8, 30.6 / 26.9, 25.0, 31.4 ms; with no device with room (on `develop` placed on the parent's device, with #1845 waiting) 37.4, 38.7, 46.2 / 39.5, 39.2, 41.2 ms; no statement over 100 ms.
 
 ### V34
 
@@ -1439,7 +1433,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   The admitted admin's call (302 rows): 11.9 and 10.3 ms on the head (base: no row, 4.3 ms); a member's call over its own `CK`: 7.5 and 7.7 ms (base 30.1 ms, its first call); the admitted admin's plain list: 2.6 and 2.8 ms (base 2.7 ms).
   0 of 120 head requests over 100 ms; the route stays this violation until a run of CI measures it within the bound.
 - #1979 (2026-12-22, ADR-1882 amendment of 2026-12-21) makes `program_login` a subscription purpose (`purposes.ORG_KEY_PURPOSES`): with `org` of an active admin its rows are the organization's key holders, the same statement as above.
-  Measured in [M66](#m66): 14.2 ms with 302 key holders (base: the admin's own `CK`, 13.0 ms); the route stays this violation.
+  Measured in [M67](#m67): 14.2 ms with 302 key holders (base: the admin's own `CK`, 13.0 ms); the route stays this violation.
 - #1992 (2026-12-22, task 01a29cae) adds `start_failures` to every device row of `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet`: one new statement per answer, the start failures of the listed devices (`agent_hub.scheduler.health.failures`, read through `session_start_failed`, `operation_workvm_start_failed` and the unique index `(session_id, seq)` of `hub.access_decision`).
   Measured at the hub with `test_fleet_timing.py` and `test_runner_version_timing.py` at their volumes, on a work VM with 1 core and PostgreSQL 16, three rounds of base (develop d4e343b) and head alternating from two checkouts.
   The new statement in the fleet answer: at most 3.3, 2.4 and 2.4 ms (27 runs each).
@@ -2015,7 +2009,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Base 250e7d1: 17.5 ms; #1496 at 567982f: 17.0 ms.
 - Since 7e3a246 the route's only added work is the lock of the owner's principal in `occasions.new_version`, 0.9 ms with a mark to end, a lock the write takes next anyway (`records.put_record`).
 - Measured: 2026-12-17 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_program_login_store_timing.py`.
-- Since #1979 the route also stores an organization's record of the second program for a device that holds the organization's key (`is_org`, the primary filter of `records._PRIMARY`); measured in [M66](#m66): 7.1 ms.
+- Since #1979 the route also stores an organization's record of the second program for a device that holds the organization's key (`is_org`, the primary filter of `records._PRIMARY`); measured in [M67](#m67): 7.1 ms.
 
 ### M55
 
@@ -2210,6 +2204,19 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M66
 
+- Call: `GET /v1/orgs/{org}/access` (ADR-1811, #1811, `agent_hub.orgs.access`), the first page of 200 members (which asks the job for the totals and reads them) and the next page, 100 requests each after 10 warm ones, slowest / p99 / median in ms; 0 of 200 over 100 ms.
+- Volume: 1,000 members (and 3,000 accounts of other organizations), each with 3 passkeys and 1 removed, 4 valid and 150 ended or expired browser sessions, 2 active and 40 revoked agent pairings.
+- Calls: first page 28.7 / 28.7 / 18.4, next page 37.4 / 37.3 / 17.6.
+- Statements, the hub's own figures under the route: at most 8.0 ms.
+- The members of the page are read by `org_member`'s key with their joining entry by the key of `membership_entry`, their passkeys by `passkey_user`, their valid sessions by `browser_session_live` (`user_id`, `expires_at`) `WHERE ended_at IS NULL` (hub migration `20261219151152_browser_session_live`), their agents by `agent_user`, the stored totals by the key of `org_access_totals`.
+- The totals of the organization are no work of the request: the job `orgs.access_totals` counts them in steps of at most 200 members (hub migration `20261219165512_org_access_totals`); one step at most 13.3 ms, median 12.0, measured on its own in the same test, so neither the call nor a step grows with the organization.
+- Before (head 4edeea83, the totals counted in the request): 57.4 ms at the same volume, its totals statement 43.5 ms and growing with the members.
+- Measured: 2026-12-22 by #1811 on the route's code of head 68666061 with the test's corrected seed (an inner join of the members' joining entries; the seeded members join at the genesis entry), at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `tests/platform/hub/orgs/test_access_timing.py` on a work VM with 1 core and PostgreSQL 16.
+- Earlier figures of 2026-12-19 on a work VM with 4 cores (calls 18.0 and 17.2 ms, statements 3.3 ms, a step 10.6 ms) were taken with a join that did not require the joining entry.
+- #1811 named it M60, which #1751 took on develop first, then M61, which #1830 took on develop first (M62 to M64 by #1828 and #1831), then M65, which #1948 took on develop first; the ID is M66.
+
+### M67
+
 - Calls: the hub calls to which #1979 (ADR-1882 amendment of 2026-12-21, the organization's subscription of the second program) adds statements.
   `GET /v1/orgs/{org}/subscriptions` (`records.org_program_records`, one statement) and `GET /v1/orgs/{org}/models` (`ORG_RECORD`, one probe).
   `GET /v1/device/credentials/{owner}/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` for the organization's record (`is_org`, the primary filter of `records._PRIMARY`).
@@ -2221,6 +2228,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The statements on their own, the slowest of 20 runs: `ORG_RECORD` 0.1 ms, `eligible_owners` of the organization 2.0 ms, the whole decision of check H4b (`review_child.decide`) 0.1 ms; no statement of the test over the budget (`tests/platform/hub/statement_budget.py`).
 - Base (develop 9166716, the same volume, the same work VM): `GET .../subscriptions` 45.9, `GET .../models` 17.8 and 5.1, `GET /v1/me/devices?purpose=program_login&org=` 13.0 (the admin's own `CK`, no row of the organization) and `?purpose=subscription_login&org=` (the key holders) 42.3.
 - Measured: 2026-12-22 by #1979 at the hub in `tests/platform/hub/subscriptions/test_org_program_subscription_timing.py` on a work VM with 1 core and PostgreSQL 16.
+- #1979 named it M66, which #1811 took on develop first; the ID is M67.
 
 ## Partly measured
 
@@ -2304,16 +2312,6 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - 0 of the 2,000 requests over 100 ms.
 - Each statement reads by a key: the target by its primary key, an entry's repeat by `(target_id, id)`, the hour's entries of a kind by `deploy_entry_kind`, the next `seq` and a page by the primary key `(target_id, seq)`; the device's nonce is one autocommit insert into `hub.request_nonce`.
 - Partly measured until a run of the test on GitHub's runners measures it.
-
-### P10
-
-- Call: `PUT /v1/tasks/{task}/placement`, which re-runs the scheduler for the task's workgroup inside the request (`agent_hub.placement.routes._put_task`).
-- Since #1845 (rule E-92, ADR-1774 V5) it re-runs it for main sessions only (`reschedule(..., children=False)`, `agent_hub.scheduler.reschedule.MAINS`): the waiting children of the workgroup - attempts after a refusal and first children that wait without a device - are the 15 s job's and the scheduler's signal thread's, so the request does not grow with them (Review 2 of #1845).
-- Volume: 300 devices of the workgroup, 200,000 ended sessions over 20,000 tasks; on the head 20 first children of the task wait without a device, on `develop` 6be6841 none can (it placed them on the parent's device).
-- 20 requests (the writer releases the task's chosen device), slowest per round in three alternating rounds: `develop` 4.5, 4.2 and 5.3 ms, head 4.2, 4.2 and 5.0 ms; no statement over 100 ms.
-- Measured: 2026-12-19 by #1845 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/operations/test_child_placement_timing.py` on a work VM with 1 core and PostgreSQL 16.
-- Partly measured, because the scene has no waiting main session: the request still re-runs the scheduler for every waiting main session of the workgroup, each reading every candidate, so its time grows with them, on `develop` and with #1845 alike (Review 2 of #1845); that case is not measured, and the route is not held until it is.
-- #1845 named it P9, which #1827 took on `develop` first; the ID is P10.
 
 ## Findings
 
@@ -2600,7 +2598,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/device/contexts/{object}/commit` | device | plain | not measured |
 | GET | `/v1/device/core-pulls/{owner}/{name}/{number}` | device | plain | holds [M65](#m65) |
 | GET | `/v1/device/core-repos` | device | plain | not measured |
-| GET | `/v1/device/credentials/{owner}/{kind}` | device | plain | holds [M66](#m66) |
+| GET | `/v1/device/credentials/{owner}/{kind}` | device | plain | holds [M67](#m67) |
 | PUT | `/v1/device/credentials/{owner}/{kind}` | device | plain | holds [M54](#m54) |
 | POST | `/v1/device/enroll` | device_enroll | plain | not measured |
 | GET | `/v1/device/fix-orders` | device | plain | violation [V17](#v17) |
@@ -2759,6 +2757,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/operations/{id}` | browser | plain | not measured |
 | POST | `/v1/orgs` | browser | plain | open, section 5 |
 | GET | `/v1/orgs/{org}` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/access` | browser | plain | holds [M66](#m66) |
 | DELETE | `/v1/orgs/{org}/agent-profiles/{name}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/agent-profiles/{name}` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/attention` | browser | plain | not measured |
@@ -2812,7 +2811,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/milestones/{milestone}/prs/{link}/end` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/milestones/{milestone}/tasks` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/models` | browser | plain | holds [M66](#m66) |
+| GET | `/v1/orgs/{org}/models` | browser | plain | holds [M67](#m67) |
 | GET | `/v1/orgs/{org}/people/agents` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pr-intents` | browser | plain | holds [M57](#m57) |
 | GET | `/v1/orgs/{org}/pull-overview` | browser | plain | holds [M42](#m42) |
@@ -2850,7 +2849,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/subscription-transfers` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/subscription-transfers/{id}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/subscriptions` | browser | plain | holds [M66](#m66) |
+| GET | `/v1/orgs/{org}/subscriptions` | browser | plain | holds [M67](#m67) |
 | GET | `/v1/orgs/{org}/support` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/task-handling` | browser | plain | not measured |
@@ -2950,7 +2949,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/tasks/{task}/operations` | browser | plain | not measured |
 | DELETE | `/v1/tasks/{task}/pin` | browser | plain | not measured |
 | PUT | `/v1/tasks/{task}/pin` | browser | plain | not measured |
-| PUT | `/v1/tasks/{task}/placement` | browser | plain | partly measured [P10](#p10) |
+| PUT | `/v1/tasks/{task}/placement` | browser | plain | not measured |
 | POST | `/v1/tasks/{task}/prompts` | browser | plain | violation [V6](#v6) |
 | POST | `/v1/tasks/{task}/prompts/{event}/withdraw` | browser | plain | violation [V8](#v8) |
 | GET | `/v1/tasks/{task}/queue` | browser | plain | violation [V3](#v3) |

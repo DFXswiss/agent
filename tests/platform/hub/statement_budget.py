@@ -45,6 +45,12 @@ stack of the thread that ran it (`origin`): the innermost code of the hub outsid
 none` when there is none, and the innermost frames of the tests (`test ...`). A failure and a report of fixture setup
 carry it, so each slow statement is told apart as a test's own SQL or as hub work by evidence, not by its text.
 
+**Machine.** The same line names the pressure of the machine when the record was made (`pressure`): the share of the
+last 10 s in which a task waited for a CPU or for I/O (Linux's pressure stall information) and the load of the last
+minute. It decides nothing and exempts nothing; it shows whether a slow statement met a machine whose CPUs or disk
+were saturated (the shards run four workers beside the PostgreSQL service on one runner), so its cause is told apart by
+evidence.
+
 Only a test of the timing machinery itself makes a statement slow on purpose (`pg_sleep` on the server) to prove that
 the line is written. It takes exactly the records it caused with `SlowStatements.take`, which fails when they are
 missing; every other record still fails the test. Only the files of `TAKERS` may take a record: the fixture
@@ -67,7 +73,7 @@ import warnings
 from collections.abc import Callable, Generator, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -116,13 +122,48 @@ def _real(filename: str) -> str:
 @dataclass(frozen=True)
 class Origin:
     """Where a slow statement was run (module docstring, "Origin"): the innermost frame of the hub's own code outside
-    its plumbing (`hub`, None when there is none) and the innermost frames of the tests (`tests`)."""
+    its plumbing (`hub`, None when there is none) and the innermost frames of the tests (`tests`); with `machine` also
+    the pressure of the machine when its record was made (`pressure`, module docstring, "Machine")."""
 
     hub: str | None
     tests: tuple[str, ...]
+    machine: str | None = None
 
     def text(self) -> str:
-        return f"[hub {self.hub or 'none'}; test {' < '.join(self.tests) or 'none'}]"
+        where = f"hub {self.hub or 'none'}; test {' < '.join(self.tests) or 'none'}"
+        return f"[{where}; machine {self.machine}]" if self.machine else f"[{where}]"
+
+
+PRESSURE = Path("/proc/pressure")
+"""Linux's pressure stall information: the share of the last 10 s in which at least one task waited for a CPU or for
+I/O (`some`), and in which every non-idle task waited for I/O at once (`full`)."""
+
+
+def _stall(path: Path, kind: str) -> str:
+    """`avg10` of the line `kind` (`some` or `full`) of the pressure file `path`, as `<value>%`; `n/a` when it cannot
+    be read."""
+    try:
+        for line in path.read_text(encoding="ascii").splitlines():
+            fields = line.split()
+            if fields and fields[0] == kind:
+                found = dict(field.split("=", 1) for field in fields[1:] if "=" in field)
+                return f"{float(found['avg10']):.1f}%"
+    except (OSError, ValueError, KeyError):
+        pass
+    return "n/a"
+
+
+def pressure(root: Path = PRESSURE) -> str:
+    """The pressure of the machine now (module docstring, "Machine"): the CPU stall share, the I/O stall shares (some
+    and full) of the last 10 s and the load average of the last minute; each `n/a` when it cannot be read."""
+    try:
+        load = f"{os.getloadavg()[0]:.2f}"
+    except OSError:
+        load = "n/a"
+    return (
+        f"cpu_some_avg10={_stall(root / 'cpu', 'some')} io_some_avg10={_stall(root / 'io', 'some')}"
+        f" io_full_avg10={_stall(root / 'io', 'full')} load1={load}"
+    )
 
 
 def _where(frame: FrameType, path: str, root: str) -> str:
@@ -149,7 +190,7 @@ def stamp(record: logging.LogRecord) -> None:
     """Give a record that `statement_done` wrote its `Origin`, read in the thread that writes it; once."""
     if hasattr(record, ORIGIN) or record.funcName != "statement_done" or _real(record.pathname) != _TIMING:
         return
-    setattr(record, ORIGIN, origin(sys._getframe(1)))
+    setattr(record, ORIGIN, replace(origin(sys._getframe(1)), machine=pressure()))
 
 
 def describe(record: logging.LogRecord) -> str:
