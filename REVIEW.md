@@ -449,6 +449,10 @@ Each of these is a defect of a change:
 - The change cites an older text (ADR-695 section 3, ADR-1660, ADR-1316 D-7) as a permission for a read, or adds an exception the owner did not decide.
 
 Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.
+Exception by the owner's decision of 2026-12-22 (option C, [KONZEPT E-93](docs/platform/KONZEPT.md#e-93), "Ausnahme des Auftraggebers (2026-12-22)"): the conflict check of [ADR-2039](docs/platform/adr/2039-no-pull-request-starts-with-merge-conflicts.md) section 7 (`agent_runner.github.start_conflicts`) may read GitHub.
+It does so only in the runner's executors of `github.create_branch` and `github.create_pull_request` while the switch `conflict_free_start` is on, and only the head of the working branch, the heads of the branches involved, the compare, and the trees and file contents of the two sides; that is no defect.
+The exception is temporary: the central synchronization replaces these reads with the implementation of E-93 ([ADR-2032](docs/platform/adr/2032-webhook-deliveries-replace-github-reads.md)).
+Any other read, any other operation, or a read of the check after the switch is gone without that replacement is still a defect.
 
 ## No work below the minimum runner version (E-89)
 

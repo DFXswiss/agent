@@ -72,9 +72,13 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
 7. **Where it runs.**
    The check runs in the operation's execution, in the runner's executors of the two types, with its outcome in the operation's result or error.
    It is no hub request path: every Agent API endpoint and every statement stays within 100 ms ([E-87](../KONZEPT.md#e-87)), and a merge of three trees with GitHub reads takes seconds.
-   It is no coordination in the sense of [E-88](../KONZEPT.md#e-88): it watches no pull request and tells nobody, it is a precondition of the one write the session asked for, made with the same identity and the same reads the executor already makes.
+   It watches no pull request and tells nobody: it is a precondition of the one write the session asked for, made with the same identity.
    It decides nothing of its own ([E-76](../KONZEPT.md#e-76)): the hub orders it through the device state, the rule is fixed, and the retries are the pipeline's.
-   The reads of GitHub at execution time are those of every GitHub executor today; [E-93](../KONZEPT.md#e-93), which moves every read to the central synchronizer, has no database fact for a branch a session pushed seconds ago, and the check moves with the executors when E-93 is built.
+   **Its reads of GitHub are allowed only by the owner's exception to [E-93](../KONZEPT.md#e-93)** ("Ausnahme des Auftraggebers (2026-12-22)" there; the owner chose option C on 2026-12-22 after being asked with the options and their consequences: the exception now, the redesign later).
+   E-93 lets only the central synchronization read GitHub, and E-93 point 9 lets only the owner decide an exception; this record claims no permission of its own.
+   The exception is limited: only the reads this check needs - the head of the working branch, the heads of the branches involved, the compare, and the trees and file contents of the two sides -, only in `github.create_branch` and `github.create_pull_request` while the switch `conflict_free_start` is on, and no other read.
+   It is temporary: the central synchronization replaces these reads together with the implementation of E-93 ([ADR-2032](2032-webhook-deliveries-replace-github-reads.md)).
+   Until then it stands as a known, owner-approved deviation under [Offene Abweichungen](../KONZEPT.md#d-offen) (row "E-93 Nur die zentrale Synchronisierung liest GitHub").
 8. **The switch.**
    The behaviour is behind the feature switch `conflict_free_start`: while it is on, the hub names the order `conflict_free_start` in the device state (`agent_hub.sessions.conflict_start`), and the runner takes it with every device state (`start_conflicts.take`).
    The order carries the working branches a new branch is checked against, `{"working_branches": ["develop", ":default"]}` from the hub's one constant `WORKING_BRANCHES`, `:default` the repository's default branch as the named last resort ([E-76](../KONZEPT.md#e-76)).
@@ -86,7 +90,7 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
 ## Consequences
 
 - A session that branches from a conflicting branch learns it before any work, with the files named.
-- Each refused or checked creation costs a few GitHub reads more: the working branch's head, one compare and, only when the two sides diverged, three tree listings and the contents of the files both sides changed.
+- Each refused or checked creation costs a few GitHub reads more: the working branch's head, one compare and, only when the two sides diverged, three tree listings and the contents of the files both sides changed; they are the reads the owner's temporary exception to E-93 covers (section 7), and the central synchronization of ADR-2032 replaces them.
 - The tests replay the incident against the GitHub double and cover every point of section 5 and the unknown state, also of an unanswered tip read (`tests/platform/runner/github/test_start_conflicts.py`).
   Section 5a there: a branch stacked on a conflict-free pull request's branch whose pull request into the base branch passes, and one stacked on a conflicting pull request's branch that is refused (the incident).
   Section 5 there: the technical check against a given base that is another branch, the adoption of an open pull request, a clean release pull request.
