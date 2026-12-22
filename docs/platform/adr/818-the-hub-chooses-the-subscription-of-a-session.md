@@ -129,7 +129,8 @@ The relay is no condition of it.*
 *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of
 2026-12-21: the organization's subscription"): for the subscription kind a session of `openai` first takes the
 organization's `openai_subscription` record (`agent_hub.models.access.org_program_step`, `source` `shared` with the
-record's ID); the own step above is its fallback and the only step of the API key kind.*
+record's ID, released only through the relay of a central executor that holds the organization's key, KONZEPT E-95);
+the own step above is its fallback and the only step of the API key kind.*
 
 These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
 `model.policy`, `model.hosted`) into the hub **unchanged**.

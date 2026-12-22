@@ -1013,7 +1013,7 @@
   "hub/subscriptions/test_measure_only.py": 2.2,
   "hub/subscriptions/test_org_owned.py": 3.2,
   "hub/subscriptions/test_org_owned_timing.py": 0.0,
-  "hub/subscriptions/test_org_program_subscription.py": 2.0,
+  "hub/subscriptions/test_org_program_subscription.py": 3.5,
   "hub/subscriptions/test_org_program_subscription_timing.py": 0.0,
   "hub/subscriptions/test_records.py": 18.4,
   "hub/subscriptions/test_use.py": 4.8,

@@ -3492,24 +3492,21 @@ Where the session's VM takes the
 relay form (§10.2a) the central executor opens the same records (`relay.resolver.ExecutorResolver`): the owner's own
 record for an order `own`, and for an order `shared` the organization's `openai_subscription` record with exactly the
 ordered ID, only while the executor holds the organization's credential key (else `unreadable`, never another record
-and never the owner's own); its cache of that record follows the organization's change notice like every device of the
-organization (`credentials.identities.refresh`), and the session keeps the label `subscription` (`model.ordered.label_of`).
+and never the owner's own); only the central executor's cache of that record follows the organization's change notice
+(`credentials.identities.refresh` with `cache.ORG_KINDS`, KONZEPT E-95: no other device reads an organization's key),
+and the session keeps the label `subscription` (`model.ordered.label_of`).
 Otherwise the runner provisions the direct form:
 
 - **Records.**
   The owner's `openai_api_key` (`{key}`) and `openai_subscription` (`{token, refresh_token, account_id,
   expires_at, kind: "oauth_login"}`) are owner records under `CK`, opened like `anthropic_api_key` and
   `claude_subscription` (`model.provision.CREDENTIAL_KINDS` per family, `model.ordered._program_own`).
-  Besides the own record the family has the organization's subscription (ADR-1882 as amended on 2026-12-21): an
-  order `shared` of the kind `subscription` names the organization's `openai_subscription` record by its ID
-  (`subscription_id`), which the runner opens as the organization's record under the organization's credential key
-  (`model.access.org_opened`) only with exactly the ordered ID, never through the pool of the first program's
-  subscriptions.
-  A renewal of a session under such an order takes the organization's cached version, fetches a record not cached
-  here on demand and keeps the gateway's credential when none can be fetched (`model.gateways._organization_target`);
-  it never falls through to the owner's own record, and the stamp names the organization, so the own record of the
-  same version is another access.
-  An order of `platform`, of a shared API key or of a token file is `order_invalid`.
+  The organization's subscription of the family (ADR-1882 as amended on 2026-12-21, an order `shared` with the
+  record's ID) has no direct form: only a central executor's relay opens it (above; KONZEPT E-95, ADR-1892 §6 as
+  amended), so on the direct path a start, resume or renewal under such an order is `order_invalid`
+  (`model.ordered._program_own`, `model.gateways._ordered_entry`), the gateway keeps no token of it and never takes the
+  owner's own record in its place, and the session takes the hub's next order.
+  An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
   A start makes the check of production logs (`outside`, ADR-775 §3): the models are not Anthropic's.
 - **Program of the session.**
   Every provisioning keeps the program the session runs, a start or resume as well as a renewal that follows an order
@@ -3570,8 +3567,9 @@ Otherwise the runner provisions the direct form:
   of the ADR-1027 amendment: the login takes the first program's paths only): the program's device-code login
   (the pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, `config.PROGRAM_LOGIN_ARGV`, no device setting) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
   (`PUT /v1/device/credentials/{owner}/openai_subscription`) - for a request that names an organization (an admin's
-  `program login --org`, ADR-1882 as amended on 2026-12-21) as the organization's record under its credential key
-  (`PUT /v1/device/credentials/{org}/openai_subscription`, a device that holds that key) -, never in the central
+  `program login --org`, ADR-1882 as amended on 2026-12-21), which the hub sends only to a central executor that holds
+  the organization's credential key (KONZEPT E-95), as the organization's record under that key
+  (`PUT /v1/device/credentials/{org}/openai_subscription`) -, never in the central
   store; any other body fails
   `upstream_error`.
   `model.login` stays only the central executor's (`central_models.handlers.model_login`).
@@ -3592,7 +3590,8 @@ Otherwise the runner provisions the direct form:
   it checks this at every connection and after every heartbeat, a central executor included, and the hub sends `program.login` only to a device that announced it.
 - **Renewal of the login.**
   One renewing party: the device the hub names in `quota_poll_owners` renews the login (for the organization's
-  record the device the hub names for the organization, one that holds its credential key, ADR-1892 section 6)
+  record a central executor that holds its credential key; the hub takes that renewal from no other device, ADR-1892
+  section 6 as amended, KONZEPT E-95)
   `renewal.RENEW_BEFORE_S` before it expires at the program's token endpoint (`config.PROGRAM_TOKEN_URL`, fixed in the
   code) with the program's grant, and only towards a hub
   with `subscriptions.api >= 7`, which accepts the write (no rotation without the write path).
@@ -3689,7 +3688,7 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   pool's entry `sub-<id>` (identity of the coming version) and the sessions of this device bound to it are provisioned
   at once (`model.gateways.hand_over`; a failure only logs `runner.renewal hand_over_failed`).
 - The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): the same polling device reads the quota of the owner's login like the first program's subscription, after the login's renewal in the same tick, only towards a hub with `subscriptions.api >= 8`;
-  an organization that holds the record (ADR-1882 as amended on 2026-12-21) is such an owner, measured by the device the hub names for it.
+  an organization that holds the record (ADR-1882 as amended on 2026-12-21) is such an owner, measured by the central executor the hub elects for it (ADR-1892 section 6 as amended, KONZEPT E-95).
   It reads `GET config.PROGRAM_USAGE_URL` (`https://chatgpt.com/backend-api/wham/usage`, fixed in the code), the request the pinned program reads its windows with (tag `rust-v0.166.0`, `codex-rs/backend-client/src/client/rate_limit_resets.rs` lines 69-80 and 124-129).
   It sends the header set of that client (`client.rs` lines 257 and 294-313): its `User-Agent` for the pinned version `config.PROGRAM_VERSION` (`program_quota.user_agent`), `Authorization: Bearer <access token>` and `ChatGPT-Account-Id: <account>`, and no `Accept` of its own.
   The system part of that `User-Agent` is the host's as the client's `os_info` names it (`program_quota.os_part`): on Linux the distribution by `ID` and `VERSION_ID` of `/etc/os-release` (`Ubuntu 24.4.0`, `Debian 12.0.0`), `Linux Unknown` for another distribution or without the file (the fallback of `os_info` 3.14.0, the version the client pins), on macOS `Mac OS <version>`.

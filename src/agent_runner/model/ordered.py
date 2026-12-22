@@ -17,7 +17,8 @@ This is the only way a session of this device gets a model access:
 - `provide(env, desired, order)` - the runner's own check of the ordered access (ADR-090 section 3):
   * `own`: the owner's record of that kind opens on this device (`access.owner_status`); for a session of the second
     agent program the record of its family, `openai_api_key` or `openai_subscription` (`_program_own`, owner decision
-    of 2026-12-14: the same direct path as the first program where the VM does not take the relay form);
+    of 2026-12-14: the same direct path as the first program where the VM does not take the relay form; its
+    organization's subscription, `shared`, only in the relay form, KONZEPT E-95);
   * `shared`: only the ordered record is opened for it (`operator.refresh_shared`: besides the ordered records only
     those a live session is bound to, whose sealed use is checked while it runs); the row of `subscriptions.shared`
     names an organization the session may be served for (`hosted.served_for`: its own, for the hosted orchestrator
@@ -139,38 +140,25 @@ async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choic
 
 
 async def _program_own(env: Any, desired: Desired, order: Order, choice: selection.Choice, *, start: bool) -> Resolved:
-    """A record of a further program's family on the direct path: the organization's subscription of the family first,
-    the owner's own record as its fallback, both provisioned with the family's upstream, wire and the hub's allow-list
-    (`access.own_body`).
-
-    - An order `shared` of the kind `subscription` (ADR-1882 as amended on 2026-12-21) names the organization's record
-      of the family (`subscription_id`), held like its Claude subscriptions under the organization's credential key
-      (ADR-1892): opened as the organization's record (`access.org_opened`: the record of the session's organization
-      with exactly that ID), never through the pool of the first program's subscriptions; the stamp names the
-      organization.
-    - An order `own` (owner decision of 2026-12-14) is the owner's own record, opened under the owner's `CK` like the
-      first program's (`access.owner_opened`).
-
-    No token file, shared API key or DFX access exists for such a family, so any other order is `order_invalid`. Its
-    models are not Anthropic's: a start makes the check of production logs as a start on DFX access does (`outside`,
-    ADR-775 section 3). Its access key is none: the first program's limits (`limits.own_key`) do not measure it."""
+    """The owner's own record of a further program's family on the direct path (owner decision of 2026-12-14): opened
+    under the owner's `CK` like the first program's (`access.owner_opened`), provisioned with the family's upstream,
+    wire and the hub's allow-list (`access.own_body`). Only an own record exists for such a family on this path - no
+    token file and no DFX access, and the organization's subscription of the family (an order `shared`, ADR-1882 as
+    amended on 2026-12-21) only in the relay form, which a central executor opens (`_relay`; KONZEPT E-95: no runner
+    device reads an organization's key) -, so any other order is `order_invalid`. Its models are not
+    Anthropic's: a start makes the check of production logs as a start on DFX access does (`outside`, ADR-775
+    section 3). Its access key is none: the first program's own limits (`limits.own_key`) do not measure it."""
     family = provision.family_of(desired.agent_program)
-    shared = order.source == orders.SHARED and order.kind == "subscription" and order.subscription_id is not None
-    if family is None or order.kind not in provision.ACCESS_KINDS or (order.source != orders.OWN and not shared):
+    if family is None or order.kind not in provision.ACCESS_KINDS or order.source != orders.OWN:
         raise Refused(orders.ORDER_INVALID)
     kind = str(order.kind)
     if start and not access.anthropic(kind, family):
         await outside(env, desired)
-    credential_kind = provision.credential_kind(family, kind)
-    if shared:
-        found = await access.org_opened(env, desired.org_id, credential_kind, str(order.subscription_id))
-    else:
-        found = await access.owner_opened(env, desired.owner_id, credential_kind)
+    found = await access.owner_opened(env, desired.owner_id, provision.credential_kind(family, kind))
     if isinstance(found, str):
         raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
     body = access.own_body(env, desired, kind, found)
-    # the stamp names the record's owner, so a renewal tells the organization's record from the owner's own one
-    stamp = Stamp(access=kind, owner_id=desired.org_id if shared else desired.owner_id, version=found.version)
+    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version)
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=None)
 
 

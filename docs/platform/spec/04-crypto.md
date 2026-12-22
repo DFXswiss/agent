@@ -501,7 +501,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 `openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?}` are the second agent program's API key and subscription login, handled
 exactly like `anthropic_api_key` and `claude_subscription` (the owner decision of 2026-12-14, ADR-1027 and ADR-538:
 the same readers, every device the owner's `CK` reaches).
-An organization holds at most one primary `openai_subscription` record, its subscription of the second agent program, sealed under its credential key (the `cred` scope of the organization, KM-35, ADR-1892) and read by that scope's readers (ADR-1882 as amended on 2026-12-21).
+An organization holds at most one primary `openai_subscription` record, its subscription of the second agent program, sealed under its credential key (the `cred` scope of the organization, KM-35, ADR-1892) and read by that scope's readers, among devices only the central executors (ADR-1892 §6 as amended, KONZEPT E-95; ADR-1882 as amended on 2026-12-21).
 `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
 token for Pages deployments with its account, the owner's list of projects and the release (ADR-524; only the device
 opens it, for `cloudflare.pages_deploy` and `cloudflare.pages_rollback`).

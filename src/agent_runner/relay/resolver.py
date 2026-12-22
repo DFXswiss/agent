@@ -12,8 +12,8 @@
   first-program subscriptions): the organization's `openai_subscription` record `subscription_id`, opened through the
   executor's credential cache with the organization's credential key - only while this executor holds that key and
   only when the cached record is exactly the ordered one -, else `unreadable`; never another record and never the
-  owner's own. The executor's cache of it follows the organization's change notice like every device of the
-  organization (`credentials.identities.refresh`, `cache.ORG_KINDS`).
+  owner's own. Only the executor's cache of it follows the organization's change notice
+  (`credentials.identities.refresh`, `cache.ORG_KINDS`; KONZEPT E-95: no other device reads an organization's key).
 - `shared` (`subscription`) of the first program: the further subscription `subscription_id`, fetched and verified
   (`credentials.subscriptions`), its token current (`expires_at`), and its **sealed** use allowing the session's
   organization by the one rule of the runner (`model.operator.sealed_use_allows`: `orgs` names it, or `pool` while

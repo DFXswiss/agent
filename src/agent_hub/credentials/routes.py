@@ -96,6 +96,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.agents.identity import actor, audience_of
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.store import agent_author_key
+from agent_hub.central import store as central
 from agent_hub.credentials import notices, personal_rules, records, renewal
 from agent_hub.credentials.eligibility import holds, is_eligible, is_org, writes_for
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -368,9 +369,12 @@ async def get_device_credential(context: Context, principal: ActiveDevice, owner
         if not holds(connection, device, owner_id, context.config.platform_root_key):
             raise HubError("not_found")
         notices.clear(connection, device, owner_id, kind, now)
-        # an organization's primary record of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended); a company record of an
+        # an organization's primary record of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended), read only by a valid
+        # central executor (KONZEPT E-95, ADR-1892 section 6 as amended: its relay opens it); a company record of an
         # organization is no primary record, so it stays `404` here as before
         owner_kind = records.ORG if is_org(connection, owner_id) else records.USER
+        if owner_kind == records.ORG and not central.is_executor(connection, device, context.config.platform_root_key):
+            return None
         return records.get_record(connection, owner_id, kind, owner_kind) if served else None
 
     record = await _in_transaction(context, work)
@@ -405,12 +409,15 @@ async def put_device_credential(
 
     def writer(connection: Any, owner_kind: str) -> bool:
         """The device writes the owner's record: eligible for a user's `CK`, or - for an organization's primary record
-        of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended) - a device that holds the organization's credential key
-        (`writes_for`, ADR-1892)."""
+        of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended) - a valid central executor that holds the organization's
+        credential key (`writes_for`, ADR-1892; KONZEPT E-95: its login and renewal are a central executor's only)."""
         if owner_kind == records.USER:
             return is_eligible(connection, device, owner_id)
-        return records.primary_kind(owner_kind, kind) and writes_for(
-            connection, device, owner_id, context.config.platform_root_key
+        root = context.config.platform_root_key
+        return (
+            records.primary_kind(owner_kind, kind)
+            and central.is_executor(connection, device, root)
+            and writes_for(connection, device, owner_id, root)
         )
 
     def work(connection: Any) -> tuple[records.Change, Effects]:

@@ -4,8 +4,9 @@ The owner decided that the second program's subscription is held by the organiza
 subscriptions (ADR-1892), not as a person's own login. The Review 2 reviewer of every task of the organization - and
 every other session pinned to the second program's family - then runs on it before its owner's own record. Only the
 facts this change does not own are simulated, as in `test_review_child`: the release's acceptance, the records (rows of
-`hub.credential`), the organization's credential key held by the scene's device (a wrap of its current epoch) and a
-device that announces the program's runtime. The registration, the child's combination, its access order and the
+`hub.credential`), the central executor that serves the relay (the scene's device, `_relay`; KONZEPT E-95: only its
+relay opens the organization's record) and its wrap of the organization's credential key, and a device that announces
+the program's runtime. The registration, the child's combination, its access order and the
 device state are the hub's own code against PostgreSQL.
 """
 
@@ -18,6 +19,8 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.agents import relay
+from agent_hub.central import relay as central_relay
 from agent_hub.models import access
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0
@@ -46,11 +49,19 @@ def _org_record(keys: Keys) -> str:
     return record
 
 
-def _holds_key(keys: Keys) -> None:
-    """Both devices of the scene hold the organization's credential key: a wrap of its current epoch each
-    (`eligibility.ORG_KEY_HOLDER`) - the parent's device and the other one (`keys.issuer`), where a review child of the
-    second program runs, since it never stays on its parent's device (ADR-1882, amendment "the reviewer never starts
-    on its parent's device" of 2026-12-21, `test_review_child._main`)."""
+@pytest.fixture(autouse=True)
+def _relay(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The relay of ADR-1892 section 6 as amended on 2026-12-21 (KONZEPT E-95), simulated as `test_relay` does: the
+    sessions' devices take the relay form (`relay.runs_relay`), and the scene's device `keys.device` is the central
+    executor that serves the relay online (`central_relay.executors_to_tell`). Whether it holds the organization's key
+    is the hub's own statement (`eligible_owners_of`, `ORG_KEY_HOLDER`) over the wraps a test stores."""
+    monkeypatch.setattr(relay, "runs_relay", lambda _connection, _device: True)
+    monkeypatch.setattr(central_relay, "executors_to_tell", lambda _connection, _root, _online: [UUID(keys.device.id)])
+
+
+def _wrap(keys: Keys, *devices: Any) -> None:
+    """The devices hold the organization's credential key: a wrap of its current epoch each
+    (`eligibility.ORG_KEY_HOLDER`)."""
     org = _desk(keys).org
     keys.execute(
         "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
@@ -58,7 +69,7 @@ def _holds_key(keys: Keys) -> None:
         org,
         T0,
     )
-    for device in (keys.device, keys.issuer):
+    for device in devices:
         keys.execute(
             "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
             " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
@@ -69,6 +80,14 @@ def _holds_key(keys: Keys) -> None:
             b"\x00" * 64,
             T0,
         )
+
+
+def _holds_key(keys: Keys) -> None:
+    """The central executor of the scene (`_relay`: `keys.device`) holds the organization's credential key - and only
+    it: the other device (`keys.issuer`), where a review child of the second program runs (ADR-1882, amendment "the
+    reviewer never starts on its parent's device", `test_review_child._main`), holds none, as every runner device
+    under KONZEPT E-95; the record still serves the child through the executor's relay."""
+    _wrap(keys, keys.device)
 
 
 def _child(keys: Keys, ops: Any, session: str) -> str:
@@ -114,17 +133,52 @@ def test_the_organizations_subscription_comes_before_the_owners_own_record(
     assert _order(keys, child)[:3] == ("subscription", "shared", record)
 
 
-def test_a_device_without_the_organizations_key_runs_the_owners_own_record(
+def test_a_session_no_relay_with_the_organizations_key_serves_runs_the_owners_own_record(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The owner's own record of the same family and model is the fallback: on a device that does not hold the
-    organization's key (no wrap of its current epoch) the organization's record is not usable now, the own one is."""
+    """KONZEPT E-95 (ADR-1892 section 6 as amended): the organization's record is released only through the relay of a
+    central executor that holds its key. The sessions' own devices holding the key release nothing: while no serving
+    executor holds it, the organization's record is not usable now, and the owner's own record of the same family and
+    model is the fallback."""
     _accepted(monkeypatch, accepted=True)
+    monkeypatch.setattr(central_relay, "executors_to_tell", lambda _connection, _root, _online: [])
     _task, session, ops = _main(keys)
     _record(keys, keys.bill.scene.writer.id, KIND)
     _org_record(keys)
+    _wrap(keys, keys.device, keys.issuer)
     child = _child(keys, ops, session)
     assert _order(keys, child)[:2] == ("subscription", "own")
+
+
+def test_the_release_asks_the_relay_once_per_organization_and_device(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`access.org_relayed`: a device that does not take the relay form releases nothing and asks no executor; the
+    answer is kept for the organization and device in a pass (`kept`), and an executor without a wrap of the current
+    epoch releases nothing."""
+    session = _pinned_main(keys)[0]
+    facts = _facts(keys, session)
+    asked: list[str] = []
+
+    def executors(_connection: Any, _root: bytes, _online: Any) -> list[UUID]:
+        asked.append("executors")
+        return [UUID(keys.device.id)]
+
+    monkeypatch.setattr(central_relay, "executors_to_tell", executors)
+    with keys.hub.pool.connection() as connection:
+        kept: dict[Any, Any] = {}
+        assert access.org_relayed(connection, facts, kept)
+        assert access.org_relayed(connection, facts, kept)
+        assert asked == ["executors"]
+        assert access.org_relayed(connection, facts)
+        monkeypatch.setattr(relay, "runs_relay", lambda _connection, _device: False)
+        assert not access.org_relayed(connection, facts)
+        assert asked == ["executors", "executors"]
+        monkeypatch.setattr(relay, "runs_relay", lambda _connection, _device: True)
+        monkeypatch.setattr(
+            central_relay, "executors_to_tell", lambda _connection, _root, _online: [UUID(keys.issuer.id)]
+        )
+        assert not access.org_relayed(connection, facts)
 
 
 def test_a_used_up_organization_subscription_leaves_the_owners_own_record(

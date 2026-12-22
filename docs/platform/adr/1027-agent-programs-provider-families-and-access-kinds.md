@@ -660,7 +660,7 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    runs it, the renewal of the subscription token), never a path of their own.
    The quota of the subscription login is read like the first program's subscription, by the device that measures the owner (`quota.program_quota`, 05-runner.md §10.6).
    *Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of 2026-12-21: the organization's subscription"):
-   an organization also holds at most one primary `openai_subscription` record under its credential key, logged in by an admin and renewed and measured by the organization's measuring device; a session of the subscription kind takes it before the owner's own record.*
+   an organization also holds at most one primary `openai_subscription` record under its credential key, logged in by an admin on a central executor and renewed and measured by the central executor the hub elects (KONZEPT E-95); a session of the subscription kind takes it through that executor's relay before the owner's own record.*
    The hub decides from those readings under the family's own key `own:openai:<owner>` as it decides from the first program's readings (`agent_hub.models.access.program_step`).
    The access takes the first program's
    dual path:

@@ -118,7 +118,8 @@ themselves. Where such a walk finds nothing and nothing to wait for, the session
 pinned to the family of the second agent program (`openai`) takes, on the kind `subscription`, the organization's
 `openai_subscription` record first (`org_program_step`, ADR-1882 as amended on 2026-12-21: held under the
 organization's credential key like its first-program subscriptions, ADR-1892; the order `SHARED` with the record's ID,
-its limits kept under that ID; not usable now while the session's device does not hold the organization's key), and
+its limits kept under that ID; released only to a session whose model requests go through the relay of a central
+executor that holds the organization's key, ADR-1892 section 6 as amended and KONZEPT E-95, `org_relayed`), and
 as its fallback - and on the kind `api_key` - the one step `own` of its pinned kind exactly like the first program's
 own step (`_program_order`, `program_step`; the owner decision of 2026-12-14 recorded in ADR-1027 and ADR-538): the
 owner's own record of `openai_api_key` or `openai_subscription` under `CK`. Neither record: no access with
@@ -219,7 +220,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.billing import credit
 from agent_hub.central import relay as central_relay
 from agent_hub.config import ModelCatalog
-from agent_hub.credentials.eligibility import eligible_owners, is_eligible
+from agent_hub.credentials.eligibility import eligible_owners, eligible_owners_of, is_eligible
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.arrays import uuid_array
@@ -1118,6 +1119,8 @@ class Facts:
     urgency: str = "normal"
     """The urgency of the session's task (`hub.task.urgency`): the threshold of the hold by urgency (ADR-1148,
     `urgency.rule.THRESHOLDS`)."""
+    root_key: bytes = field(default=b"", repr=False, compare=False)
+    """The platform root key that judges the central executors (`org_relayed`); empty: no executor is valid."""
     verified: Pass | None = field(default=None, repr=False, compare=False)
     """The pass of the decision (`Pass`): how the verified platform state is read (once per pass, for a platform device
     and for the notice of an outage) and the kept figures of the urgency rule it read (`urgency.rule.Kept`, once per
@@ -1319,6 +1322,7 @@ def facts_of(
         relay_record=relayed is not None and relay.has_record(connection, row[1], relayed, root_key),
         relay_served=relayed is not None and relay.deployed(connection, relayed, row[2], root_key, relay_online(now)),
         urgency=row[23],
+        root_key=root_key,
         verified=read,
     )
 
@@ -1361,6 +1365,26 @@ def org_record(connection: Connection, org: UUID, kind: str, kept: dict[Any, Any
     return found
 
 
+def org_relayed(connection: Connection, facts: Facts, kept: dict[Any, Any] | None = None) -> bool:
+    """The organization's subscription of a further program may be released to the session (ADR-1892 section 6 as
+    amended on 2026-12-21, KONZEPT E-95): its device is a platform device whose runner takes the relay form
+    (`relay.runs_relay`), and a central executor that serves the relay online (`central_relay.executors_to_tell`) holds
+    the current epoch of the organization's credential key (`eligibility.ORG_KEY_HOLDER` over those executors,
+    `eligible_owners_of`, one statement). The session's own device holding the key releases nothing. `kept`: the reads
+    of a pass of `decide_again`, read once per organization and device."""
+    key = ("org_relayed", facts.org, facts.device)
+    if kept is not None and key in kept:
+        known: bool = kept[key]
+        return known
+    found = False
+    if relay.runs_relay(connection, facts.device):
+        executors = central_relay.executors_to_tell(connection, facts.root_key, relay_online(facts.now))
+        found = facts.org in eligible_owners_of(connection, executors, [facts.org])
+    if kept is not None:
+        kept[key] = found
+    return found
+
+
 def org_program_step(connection: Connection, facts: Facts) -> Step | None:
     """The step of the organization's subscription of the pinned family (ADR-1882 as amended on 2026-12-21: the second
     program's `openai_subscription` held by the organization like its Claude subscriptions, ADR-1892), which a session
@@ -1368,9 +1392,12 @@ def org_program_step(connection: Connection, facts: Facts) -> Step | None:
     and while the session's organization holds no such record. Its order is the subscription of the organization
     (`SHARED` with the record's ID), so the observations of its sessions and the hub's limits are kept under the
     record's ID (`limits.ACCESS_KEY`), and the reading the measuring device takes of it under the family's key of the
-    organization (`limits.own_key` with the organization). Not usable on the device until `RECHECK` while the device
-    does not hold the organization's credential key (`eligible_owners`, `ORG_KEY_HOLDER`); else judged by the rule of
-    the owner's own subscription (`_subscription_step`)."""
+    organization (`limits.own_key` with the organization). Released only by the rule of ADR-1892 section 6 as amended
+    on 2026-12-21 (KONZEPT E-95: among devices only central executors read an organization's key): the session's model
+    requests go through the relay of a central executor that holds the organization's credential key (`org_relayed`),
+    which opens the record (`agent_runner.relay.resolver.ExecutorResolver._organization`); never on the session's own
+    device. Otherwise not usable until `RECHECK`, and the owner's own record is the fallback (`_program_order`); else
+    judged by the rule of the owner's own subscription (`_subscription_step`)."""
     pinned = facts.pinned
     assert pinned is not None
     if pinned.kind != "subscription":
@@ -1379,7 +1406,7 @@ def org_program_step(connection: Connection, facts: Facts) -> Step | None:
     record = org_record(connection, facts.org, pinned.credential_kind, kept)
     if record is None:
         return None
-    if facts.org not in eligible_owners(connection, facts.device, [facts.org]):
+    if not org_relayed(connection, facts, kept):
         return Step(UNUSABLE, source=SHARED, key=str(record), until=recheck(facts.now, RECHECK, facts.waiting))
     keys = [str(record), limits.own_key(facts.org, pinned.family)]
     found = _subscription_step(connection, facts, facts.org, keys)

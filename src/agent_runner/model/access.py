@@ -316,24 +316,6 @@ async def owner_opened(env: Any, owner: str, credential_kind: str) -> Opened | s
     return await _opened(env, owner, credential_kind)
 
 
-async def org_opened(env: Any, org: str, credential_kind: str, record_id: str) -> Opened | str:
-    """The organization's record of a further program's family as an order names it (ADR-1882 as amended on
-    2026-12-21: `shared` with its `subscription_id`), opened like an owner's own record (`owner_opened`) under the
-    organization's credential key - the cache keys the `cred` scope by the owner's ID, the organization's for its
-    records (ADR-1892) -; `MISSING` while the organization's record is another one than the ordered."""
-    if env.context is None:
-        return MISSING
-    found = await _opened(env, org, credential_kind)
-    if isinstance(found, str):
-        return found
-    async with store_session(env.context.pool) as conn:
-        row = await cache.cached(conn, org, credential_kind)
-    header = row[1].get("header") if row is not None else None
-    if not isinstance(header, dict) or header.get("id") != record_id:
-        return MISSING  # the organization holds another record than the ordered one: no access of it
-    return found
-
-
 async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
     context = env.context
     try:

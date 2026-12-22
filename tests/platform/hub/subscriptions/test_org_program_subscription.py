@@ -1,11 +1,13 @@
 """The organization's subscription of the second agent program (ADR-1882 as amended on 2026-12-21, ADR-1892).
 
-An admin logs it in on a device that holds the organization's credential key (`program.login` naming the
-organization); the device stores it as the organization's primary `openai_subscription` record under that key
-(`PUT /v1/device/credentials/{org}/openai_subscription` answering the request), reads it back, and the elected measuring
-device renews it without a request. Every admin's list carries it, and the rotation of the organization's key seals
-it again with the organization's other records. A member that is no admin, a device without the key and a request
-without an admin get nothing.
+An admin logs it in on a central executor that holds the organization's credential key (`program.login` naming the
+organization; KONZEPT E-95: among devices only central executors read the key of an organization's subscriptions); the
+executor stores it as the organization's primary `openai_subscription` record under that key
+(`PUT /v1/device/credentials/{org}/openai_subscription` answering the request), reads it back, and renews it without a
+request as the elected device. Every admin's list carries it, and the rotation of the organization's key seals it again
+with the organization's other records. A member that is no admin, a device without the key, a key holder that is no
+central executor and a request without an admin get nothing. The central certificate of the scene's device is
+simulated (`_executor`, as `test_relay` does); everything else is the hub's code.
 """
 
 from __future__ import annotations
@@ -13,6 +15,9 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+import pytest
+
+from agent_hub.central import store as central
 from agent_hub.credentials import eligibility
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
 from tests.platform.hub.github.support import Studio
@@ -26,6 +31,14 @@ from tests.platform.hub.subscriptions.test_org_owned import (
 
 KIND = "openai_subscription"
 Json = dict[str, Any]
+
+
+def _executor(studio: Studio, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scene's device is the one valid central executor (`central.is_executor`, `central.executors`); the other
+    device of the scene holds the organization's key as well, but is no central executor."""
+    executor = UUID(studio.scene.device.id)
+    monkeypatch.setattr(central, "is_executor", lambda _connection, device, _root: UUID(str(device)) == executor)
+    monkeypatch.setattr(central, "executors", lambda _connection, _root: [executor])
 
 
 def _record(studio: Studio, author: Any, *, version: int = 1, record_id: str | None = None, epoch: int = 1) -> Json:
@@ -56,9 +69,12 @@ def _store(studio: Studio, record: Json, expected: int, **extra: Any) -> Any:
     return client.put(f"/v1/device/credentials/{studio.org}/{KIND}", json=body)
 
 
-def test_an_admin_logs_the_organizations_subscription_in_and_its_device_stores_it(desk: Any) -> None:
+def test_an_admin_logs_the_organizations_subscription_in_and_its_device_stores_it(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     studio = Studio(desk)
     scene = studio.scene
+    _executor(studio, monkeypatch)
     _first_key(studio)
     program_device(desk, scene.device)
     request_id = _login(studio, scene.admin)
@@ -73,6 +89,27 @@ def test_an_admin_logs_the_organizations_subscription_in_and_its_device_stores_i
     assert (read.status_code, read.json()) == (200, {"record": record})
     stranger = desk.client(desk.stranger_device()).get(f"/v1/device/credentials/{studio.org}/{KIND}")
     assert stranger.status_code == 404
+    # E-95: a device that holds the organization's key but is no central executor neither reads nor writes it, and
+    # gets no login of it
+    holder = desk.client(scene.other_device)
+    assert holder.get(f"/v1/device/credentials/{studio.org}/{KIND}").status_code == 404
+    again = holder.put(
+        f"/v1/device/credentials/{studio.org}/{KIND}",
+        json={
+            "record": _record(studio, scene.other_device, version=2, record_id=record["header"]["id"]),
+            "expected_version": 1,
+            "request_id": request_id,
+        },
+    )
+    assert again.status_code == 403
+    envelope = desk.request(scene.admin, scene.other_device, "program.login", body={**LOGIN_BODY, "owner": studio.org})
+    refused = scene.admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+    assert (refused.status_code, refused.json()["error"]) == (403, "device_not_assigned")
+    # and a device without the organization's key gets none either
+    outsider = desk.stranger_device()
+    envelope = desk.request(scene.admin, outsider, "program.login", body={**LOGIN_BODY, "owner": studio.org})
+    refused = scene.admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+    assert (refused.status_code, refused.json()["error"]) == (403, "device_not_assigned")
     # every admin's list carries it, the sealed record itself
     listed = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
     assert listed["program_records"] == [{"kind": KIND, "record": record}]
@@ -87,14 +124,18 @@ def test_an_admin_logs_the_organizations_subscription_in_and_its_device_stores_i
     assert other.status_code == 403
 
 
-def test_the_login_of_the_organizations_subscription_gets_the_devices_of_its_key(desk: Any) -> None:
+def test_the_login_of_the_organizations_subscription_gets_the_devices_of_its_key(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`agent-platform program login --org` asks `GET /v1/me/devices?purpose=program_login&org=` (`devicereq.
     org_serving_device`): an active admin - one admitted without consent and one without own access to the
-    organization's workgroups - gets the devices that hold the organization's key (`purposes.ORG_KEY_PURPOSES`,
-    `eligibility.org_key_holders`) with the device that runs the program's login preferred, and its `program.login`
-    to that device is admitted; the admitted admin's own `CK` names no device of the organization."""
+    organization's workgroups - gets the central executors among the devices that hold the organization's key
+    (`purposes.ORG_KEY_PURPOSES`, `eligibility.org_key_holders`, KONZEPT E-95: never another key holder) with the device
+    that runs the program's login preferred, and its `program.login` to that device is admitted; the admitted admin's
+    own `CK` names no device of the organization."""
     studio = Studio(desk)
     scene, device = studio.scene, studio.scene.device
+    _executor(studio, monkeypatch)
     admitted = studio.promote(scene.writer)
     _first_key(studio, admitted)
     studio.execute(  # admitted, never accepted (ADR-060): the projection of an `admit` entry
@@ -108,7 +149,7 @@ def test_the_login_of_the_organizations_subscription_gets_the_devices_of_its_key
     for admin in (admitted, scene.admin):
         found = _login_devices(admin, studio.org, "program_login")
         assert found["preferred"] == device.id
-        assert {row["device_id"] for row in found["devices"]} == {device.id, scene.other_device.id}
+        assert {row["device_id"] for row in found["devices"]} == {device.id}  # not the other key holder
         assert {row["org_id"] for row in found["devices"]} == {studio.org}
         [row] = [row for row in found["devices"] if row["device_id"] == device.id]
         assert "program_login" in row["can"]
@@ -133,9 +174,12 @@ def test_a_member_that_is_no_admin_cannot_log_the_organizations_subscription_in(
     assert studio.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s", studio.org) == [(0,)]
 
 
-def test_the_elected_device_renews_the_organizations_subscription_without_a_request(desk: Any) -> None:
+def test_the_elected_device_renews_the_organizations_subscription_without_a_request(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     studio = Studio(desk)
     scene = studio.scene
+    _executor(studio, monkeypatch)
     _first_key(studio)
     program_device(desk, scene.device)
     first = _record(studio, scene.device)
@@ -147,11 +191,14 @@ def test_the_elected_device_renews_the_organizations_subscription_without_a_requ
     assert (answer.status_code, answer.json()) == (200, {"version": 2})
 
 
-def test_the_rotation_of_the_organizations_key_takes_its_subscription_of_the_second_program(desk: Any) -> None:
+def test_the_rotation_of_the_organizations_key_takes_its_subscription_of_the_second_program(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`rotate_org` is all or nothing over every record of the organization: the record must come with the next
     version under the new epoch, and a rotation without it is `409 version_conflict`."""
     studio = Studio(desk)
     scene = studio.scene
+    _executor(studio, monkeypatch)
     _first_key(studio)
     program_device(desk, scene.device)
     first = _record(studio, scene.device)

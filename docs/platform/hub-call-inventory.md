@@ -1517,8 +1517,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   Measured with `test_org_owned_timing.py::test_the_device_choice_of_an_admins_login_answers_within_100_ms`: 302 devices of the organization assigned, online and holding its key, 200,000 key wraps of other owners; 20 warm requests per figure, the slowest at the client (the harness's contract check included), on a work VM with 1 core and PostgreSQL 16.
   The admitted admin's call (302 rows): 11.9 and 10.3 ms on the head (base: no row, 4.3 ms); a member's call over its own `CK`: 7.5 and 7.7 ms (base 30.1 ms, its first call); the admitted admin's plain list: 2.6 and 2.8 ms (base 2.7 ms).
   0 of 120 head requests over 100 ms; the route stays this violation until a run of CI measures it within the bound.
-- #1979 (2026-12-22, ADR-1882 amendment of 2026-12-21) makes `program_login` a subscription purpose (`purposes.ORG_KEY_PURPOSES`): with `org` of an active admin its rows are the organization's key holders, the same statement as above.
-  Measured in [M69](#m69): 14.2 ms with 302 key holders (base: the admin's own `CK`, 13.0 ms); the route stays this violation.
+- #1979 (2026-12-22, ADR-1882 amendment of 2026-12-21) makes `program_login` a subscription purpose (`purposes.ORG_KEY_PURPOSES`): with `org` of an active admin its rows are the central executors among the organization's key holders (KONZEPT E-95), the same statement as above and the valid central executors (`central.executors`).
+  Measured in [M69](#m69): 8.5 and 10.7 ms with 302 key holders, one of them the executor (base: the admin's own `CK`, 13.0 ms); the route stays this violation.
 - #1992 (2026-12-22, task 01a29cae) adds `start_failures` to every device row of `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet`: one new statement per answer, the start failures of the listed devices (`agent_hub.scheduler.health.failures`, read through `session_start_failed`, `operation_workvm_start_failed` and the unique index `(session_id, seq)` of `hub.access_decision`).
   Measured at the hub with `test_fleet_timing.py` and `test_runner_version_timing.py` at their volumes, on a work VM with 1 core and PostgreSQL 16, three rounds of base (develop d4e343b) and head alternating from two checkouts.
   The new statement in the fleet answer: at most 3.3, 2.4 and 2.4 ms (27 runs each).
@@ -2107,7 +2107,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Base 250e7d1: 17.5 ms; #1496 at 567982f: 17.0 ms.
 - Since 7e3a246 the route's only added work is the lock of the owner's principal in `occasions.new_version`, 0.9 ms with a mark to end, a lock the write takes next anyway (`records.put_record`).
 - Measured: 2026-12-17 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_program_login_store_timing.py`.
-- Since #1979 the route also stores an organization's record of the second program for a device that holds the organization's key (`is_org`, the primary filter of `records._PRIMARY`); measured in [M69](#m69): 7.1 ms.
+- Since #1979 the route also stores an organization's record of the second program for a central executor that holds the organization's key (`is_org`, `central.is_executor`, the primary filter of `records._PRIMARY`; KONZEPT E-95); measured in [M69](#m69): 6.1 and 15.1 ms.
 
 ### M55
 
@@ -2339,17 +2339,19 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M69
 
-- Calls: the hub calls to which #1979 (ADR-1882 amendment of 2026-12-21, the organization's subscription of the second program) adds statements.
+- Calls: the hub calls to which #1979 (ADR-1882 amendment of 2026-12-21, the organization's subscription of the second program, served by central executors only under KONZEPT E-95) adds statements.
   `GET /v1/orgs/{org}/subscriptions` (`records.org_program_records`, one statement) and `GET /v1/orgs/{org}/models` (`ORG_RECORD`, one probe).
-  `GET /v1/device/credentials/{owner}/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` for the organization's record (`is_org`, the primary filter of `records._PRIMARY`).
-  `GET /v1/me/devices?purpose=program_login&org=` of an admin (the organization's key holders, [V43](#v43)).
-  Behind the decision of a session pinned to the second program and the registration of a `subagent.request` (check H4b): `access.org_record` (`ORG_RECORD`) and `eligible_owners` of the organization.
-- Volume: the organization's 200 subscriptions of the first program and its record of the second; 100,000 records of other owners (half other organizations' records of the same kind); 302 devices of the organization assigned, online and holding its key; 200,000 key wraps of other owners; 100,000 limits of other accesses.
-- 20 warm requests per route, each measured through the hub's application to the last byte, the slowest in ms: `GET .../subscriptions` 46.2, `GET .../models` 17.2 (admin) and 5.2 (member), `GET /v1/device/credentials/{org}/openai_subscription` 10.6.
-  `PUT` of the next version answering an admin's login 7.1, `GET /v1/me/devices?purpose=program_login&org=` (302 key holders) 14.2; 0 of 120 over 100 ms, which the test asserts for every call.
-- The statements on their own, the slowest of 20 runs: `ORG_RECORD` 0.1 ms, `eligible_owners` of the organization 2.0 ms, the whole decision of check H4b (`review_child.decide`) 0.1 ms; no statement of the test over the budget (`tests/platform/hub/statement_budget.py`).
+  `GET /v1/device/credentials/{owner}/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` for the organization's record (`is_org`, `central.is_executor`, the primary filter of `records._PRIMARY`).
+  `GET /v1/me/devices?purpose=program_login&org=` of an admin (the central executors among the organization's key holders, [V43](#v43)).
+  Behind the decision of a session pinned to the second program and the registration of a `subagent.request` (check H4b): `access.org_record` (`ORG_RECORD`) and the release `access.org_relayed` (`relay.runs_relay`, `central_relay.executors_to_tell`, `eligible_owners_of` of the serving executors and the organization).
+- Volume: the organization's 200 subscriptions of the first program and its record of the second; 100,000 records of other owners (half other organizations' records of the same kind); 302 devices of the organization assigned, online and holding its key, the scene's device its central executor (its certificate simulated); 200,000 key wraps of other owners; 100,000 limits of other accesses.
+- 20 warm requests per route, each measured through the hub's application to the last byte, the slowest in ms, two runs: `GET .../subscriptions` 71.2 and 77.7, `GET .../models` 15.5 and 15.9 (admin), 3.8 and 5.9 (member), `GET /v1/device/credentials/{org}/openai_subscription` 9.6 and 12.0.
+  `PUT` of the next version answering an admin's login 6.1 and 15.1, `GET /v1/me/devices?purpose=program_login&org=` (302 key holders, the executor listed) 8.5 and 10.7; 0 of 240 over 100 ms, which the test asserts for every call.
+- The statements on their own, the slowest of 20 runs, two runs: `records.org_program_records` 0.6 and 0.2 ms, `ORG_RECORD` 0.0 and 0.1, `relay.runs_relay` 0.1 and 0.2, `central_relay.executors_to_tell` 0.1 and 0.1 (no certificate in the scene), `eligible_owners_of` of the executor and the organization 5.5 and 4.7,
+  `access.org_relayed` with its parts simulated 0.4 and 0.3, the whole decision of check H4b (`review_child.decide`) 0.1 and 0.2; no statement of the test over the budget (`tests/platform/hub/statement_budget.py`).
+- `GET .../subscriptions` was 46.2 ms at this pull request's head before the merge of develop 24887cfa, which added `owner_requests` (#2040, `summary.org_owner_keys`) to the route; this pull request's own statement there (`records.org_program_records`) stays below 1 ms.
 - Base (develop 9166716, the same volume, the same work VM): `GET .../subscriptions` 45.9, `GET .../models` 17.8 and 5.1, `GET /v1/me/devices?purpose=program_login&org=` 13.0 (the admin's own `CK`, no row of the organization) and `?purpose=subscription_login&org=` (the key holders) 42.3.
-- Measured: 2026-12-22 by #1979 at the hub in `tests/platform/hub/subscriptions/test_org_program_subscription_timing.py` on a work VM with 1 core and PostgreSQL 16.
+- Measured: 2026-12-22 by #1979 at the hub in `tests/platform/hub/subscriptions/test_org_program_subscription_timing.py` on a work VM with 1 core and PostgreSQL 16, at the head after the merge of develop 24887cfa.
 - #1979 named it M66, which #1811 took on develop first, then M67, which #1840 took on develop first, then M68, which #2021 took on develop first; the ID is M69.
 
 ## Partly measured

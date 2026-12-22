@@ -83,6 +83,8 @@ What stood in the way:
 "gpt abo muss in der dfx orga sein, analog den 77 claude abps"
 
 The subscription of the second program is held by the organization exactly like its first-program subscriptions ([ADR-1892](1892-subscriptions-owned-by-an-organization.md)), not as a person's own login.
+Those are served under [KONZEPT E-95](../KONZEPT.md#e-95) of 2026-12-21 (ADR-1892 section 6 "Amended 2026-12-21", KM-35 as amended): among devices only central executors read an organization's credential key `OCK`, measure and renew its subscriptions, and a session gets one of them through the relay of a central executor that holds `OCK`, never on its own device.
+This amendment follows that rule for the organization's record of the second program; it widens no deviation of E-95.
 
 ### Decision
 
@@ -91,24 +93,26 @@ The subscription of the second program is held by the organization exactly like 
    One record per organization, not a list: the body is the program's device-code login, and the organization needs one login of the family; a further subscription of the family would need the use mirror and the pool of ADR-788, which the family does not have.
 2. **Login.**
    An admin of the organization runs `agent-platform program login --org <org_id>`.
-   The request `program.login` names the organization (`owner` in the sealed body, `org_id` in plaintext, `ORG_SUBSCRIPTION_KINDS` behind the switch `org_subscriptions`) and goes to a device that reads `OCK`.
-   That device stores the login with `PUT /v1/device/credentials/{org}/openai_subscription` answering the request (`writes_for`), sealed under the current epoch of `OCK`.
-   Renewal and quota reading are those of ADR-1892 section 6 and of the owner's own login: the elected measuring device of the organization renews it without a request (`renewal: true`) and reports its windows under the record.
+   The request `program.login` names the organization (`owner` in the sealed body, `org_id` in plaintext, `ORG_SUBSCRIPTION_KINDS` behind the switch `org_subscriptions`) and goes only to a valid central executor that holds `OCK` (E-95; `agent_hub.requests.store.ORG_CENTRAL_KINDS`, `org_device`; `GET /v1/me/devices?purpose=program_login&org=` lists only those).
+   That executor stores the login with `PUT /v1/device/credentials/{org}/openai_subscription` answering the request (`writes_for`), sealed under the current epoch of `OCK`; the hub takes that write, and the read of the record (`GET /v1/device/credentials/{org}/openai_subscription`), from a valid central executor only.
+   Renewal and quota reading are those of ADR-1892 section 6 as amended: the elected central executor renews it without a request (`renewal: true`; the hub refuses the renewal write of any other device) and reports its windows under the record.
 3. **Use by every session of the organization.**
    A session pinned to the second program's family - the Review 2 reviewer of decision 4 and every session of a task pinned to the program - takes the record of the task's organization first (`access.org_program_step`).
-   It takes the task owner's own record of the same family and model only when the organization holds none, the session's device does not hold `OCK`, or the organization's record is used up or refused.
+   The record is released to the session by the rule of ADR-1892 section 6 as amended (E-95, `access.org_relayed`): the session's device takes the relay form (`relay.runs_relay`) and a central executor that serves the relay online holds the current epoch of `OCK`; the session's own device holding `OCK` releases nothing.
+   The release of the organization's first-program subscriptions still reads the session's device until gate 3 of central-executor.md section 13.1 is built; this record, new with this amendment, takes the amended rule at once.
+   It takes the task owner's own record of the same family and model only when the organization holds none, no such relay serves the session, or the organization's record is used up or refused.
    The fallback is no downgrade in the sense of decision 9: the model and the family stay, only the record changes, as a first-program session moves between its owner's own subscription and the organization's (ADR-818).
    The order is the organization's subscription (`source` `shared` with the record's ID), so the limits a session observes on it are kept under the record's ID (`limits.ACCESS_KEY`) and the marks of its reading under the organization's family key (`limits.own_key` with the organization).
    A reading of the organization's family key is applied to the record's key as well (`models.outbox.quota_read`): it ends a block of the record's current version and decides again for the record's sessions, as for every record of the organization.
    Such a session is no session of the first program's subscriptions of the organization: the hold by urgency never holds it by their figure (`access._subject` names no source for a session pinned to a further family).
    Its row of the decision log names no source (`access._logged_source`), so it is no moment they served again (`notifications.rules._SERVED`, the partial index `access_decision_served`) and ends no outage of them.
    The log row keeps the record's ID in `chosen`; the current order keeps `shared`, which the runner reads; no schema or index changes.
-4. **The runner.**
-   The runner opens such an order as the organization's record (`model.access.org_opened`: the cache keys the `cred` scope by the owner's ID, the organization's for its records), only with exactly the ordered ID, never through the pool of the first program's subscriptions.
-   It renews a running session from the organization's cached version (`model.gateways._organization_target`); the stamp names the organization, so the owner's own record of the same version is another access.
-   In the relay form (05-runner.md section 10.2a) the central executor opens the same record like the organization's first-program subscriptions (`relay.resolver.ExecutorResolver`): only while it holds the organization's credential key and only with exactly the ordered ID, else `unreadable`, never another record and never the owner's own.
-   Every device of the organization, the executor included, re-reads the record on the organization's change notice (`credentials.identities.refresh`), and the session keeps the label `subscription` (`model.ordered.label_of`).
-   A runner of version 8 refuses the order `shared` of such a session and a `program.login` naming `owner`, so this amendment raises `RUNNER_VERSION` to 9 (E-89, `agent_hub.device.runner_version.RAISES`, kind `rule`).
+4. **The runner and the central executor.**
+   Only the relay form (05-runner.md section 10.2a) carries such an order out: the session's runner opens nothing and provisions the relay form with the label `subscription` (`model.ordered._relay`, `label_of`),
+   and the central executor opens the record like the organization's first-program subscriptions (`relay.resolver.ExecutorResolver._organization`): only while it holds `OCK` and only with exactly the ordered ID, else `unreadable`, never another record and never the owner's own.
+   No runner device opens it: the direct path refuses an order `shared` of a further family with `order_invalid` (`model.ordered._program_own`, `model.gateways._ordered_entry`), and the session takes the hub's next order.
+   Only a central executor re-reads the record on the organization's change notice (`credentials.identities.refresh` with `cache.ORG_KINDS`; a `404` purges it); every other device of the organization asks nothing for it.
+   A central executor of runner version 9 answers the order `shared` of such a session `order_invalid` and ends a `program.login` naming `owner`, so this amendment raises `RUNNER_VERSION` to 10 (E-89, `agent_hub.device.runner_version.RAISES`, kind `rule`; 9 is the raise of ADR-1892 section 6a).
    The hub's `MINIMUM` stays 6 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)), so an older runner keeps its work and refuses only those two forms (`contracts/changes/org-program-subscription.md`).
 5. **The same list and the rotation.**
    `GET /v1/orgs/{org}/subscriptions` carries the organization's record as `program_records` (one statement, at most one row), which `agent-platform subscriptions org` shows and `agent-platform subscriptions org-rotate` seals again with the organization's other records.
@@ -117,10 +121,10 @@ The subscription of the second program is held by the organization exactly like 
    A `subagent.request` of the rights profile `review` whose model the packaged catalog does not list passes with its syntax checked only, and the hub decides it in check H4b ([ADR-820](820-a-device-decides-nothing.md)); the device reads no Review 2 model for it.
    The first program's catalog gets no model of the second program.
 7. **What stays.**
-   No credential is copied to a session; the device opens the sealed record and provisions its gateway as for the owner's own record.
+   No credential is copied to a session; the central executor opens the sealed record and injects it at the relay.
    ADR-775 section 3 holds unchanged: a task that has read production logs gets no reviewer and no session of the family, whichever record exists.
-   The placement of the reviewer is unchanged: its candidates are the devices of the task's workgroup, which read `OCK` (KM-35, ADR-1892 section 2).
-   On a device without a wrap of the current epoch the organization's record is not usable until the next look (`RECHECK`): the session takes the owner's own record, else it gets the wait of an access that is not usable now (a reviewer that has not started fails with `model_quota_exhausted`, and its parent asks again).
+   The placement of the reviewer is unchanged: its candidates are the devices of the task's workgroup; none of them needs `OCK` (E-95), because the record reaches the reviewer only through the relay.
+   While no relay of a central executor with `OCK` serves the session the organization's record is not usable until the next look (`RECHECK`): the session takes the owner's own record, else it gets the wait of an access that is not usable now (a reviewer that has not started fails with `model_quota_exhausted`, and its parent asks again).
 
 ### The existing own login
 

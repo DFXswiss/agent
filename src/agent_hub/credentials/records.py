@@ -32,8 +32,9 @@ kind outside `MULTI_KINDS` is primary). `put_record`, `get_record`, `delete_reco
 from before) address user-owned primary records: a create (`expected_version` 0) without a primary record stores a
 new primary record, and after the primary record is deleted they answer as if there were no record (no other record is
 promoted). `put_record`, `get_record` and `stored_epoch` with `owner_kind` `org` address the organization's primary
-record of a kind of `ORG_PRIMARY_KINDS` the same way, for a device that holds the organization's key (the device routes
-check `writes_for` and `holds`; any other kind of an organization is `403 forbidden` for the write).
+record of a kind of `ORG_PRIMARY_KINDS` the same way, for a central executor that holds the organization's key (the
+device routes check `writes_for`, `holds` and the central certificate, KONZEPT E-95; any other kind of an organization
+is `403 forbidden` for the write).
 `put_identity` / `delete_identity` address one record of a kind in `MULTI_KINDS` by its ID (`make_primary` a `github`
 record) (`agent_hub.github`, `agent_hub.subscriptions`): a new user `github` record becomes primary only when
 the user has no primary record, a new `claude_subscription` record never (ADR-090 section 1: measure only until its

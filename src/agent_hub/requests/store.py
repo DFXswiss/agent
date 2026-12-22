@@ -368,15 +368,30 @@ def expire_due(connection: Connection, now: datetime, *, user_id: UUID | None = 
 
 def serves(connection: Connection, device_id: UUID, row: RequestRow, root_key: bytes) -> bool:
     """The device still serves the request: for an admin's request about an organization's subscription (ADR-1892) a
-    device that holds the organization's credential key while the sender is still an active admin of it - the rule
+    device that holds the organization's credential key (for `ORG_CENTRAL_KINDS` a valid central executor, `org_device`)
+    while the sender is still an active admin of it - the rule
     `create_request` admitted the device by (`_require_device`) -, for every other request a device eligible for the
     user's `CK`. The device end of a VNC tunnel asks the same (`agent_hub.vnc.routes.addressed`)."""
     org = request_org(connection, row.id) if row.kind in ORG_KINDS else None
     if org is not None:
-        return rights.can(connection, row.user_id, rights.ORG_ADMIN, org_id=org) and holds(
-            connection, device_id, org, root_key
+        return rights.can(connection, row.user_id, rights.ORG_ADMIN, org_id=org) and org_device(
+            connection, device_id, org, row.kind, root_key
         )
     return is_eligible(connection, device_id, row.user_id)
+
+
+ORG_CENTRAL_KINDS = frozenset({PROGRAM_LOGIN})
+"""The kinds of an admin's request about an organization's subscription that only a valid central executor takes
+(KONZEPT E-95, ADR-1892 section 6 as amended on 2026-12-21, ADR-1882 as amended on 2026-12-21): the login of the
+organization's subscription of the second agent program, which only a central executor's relay opens."""
+
+
+def org_device(connection: Connection, device_id: UUID, org: UUID, kind: str, root_key: bytes) -> bool:
+    """The device serves an admin's request of `kind` about the organization's subscription (ADR-1892): it holds the
+    organization's credential key (`holds`), and for a kind of `ORG_CENTRAL_KINDS` it is a valid central executor."""
+    if not holds(connection, device_id, org, root_key):
+        return False
+    return kind not in ORG_CENTRAL_KINDS or central.is_executor(connection, device_id, root_key)
 
 
 def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b"") -> int:
@@ -552,13 +567,15 @@ def _require_device(
     follows: bool,
     org_holder: UUID | None = None,
     root_key: bytes = b"",
+    kind: str = "",
 ) -> None:
     """The device may take the request: one the user may reach (`403 device_not_assigned` otherwise) - for a request
-    about an organization's subscription (`org_holder`, ADR-1892) one that holds the organization's credential key -
-    and, for a new request (not a step that `follows` a chain running there already, which is running work), one whose
-    runner meets the minimum runner version (KONZEPT E-89, `409 peer_outdated` with the device)."""
+    about an organization's subscription (`org_holder`, ADR-1892) one that holds the organization's credential key,
+    a valid central executor for a kind of `ORG_CENTRAL_KINDS` (`org_device`) -, and, for a new request (not a step
+    that `follows` a chain running there already, which is running work), one whose runner meets the minimum
+    runner version (KONZEPT E-89, `409 peer_outdated` with the device)."""
     if org_holder is not None:
-        if not holds(connection, device_id, org_holder, root_key):
+        if not org_device(connection, device_id, org_holder, kind, root_key):
             raise HubError("device_not_assigned")
     elif device_id not in eligible_device_ids(connection, user_id):
         raise HubError("device_not_assigned")
@@ -583,8 +600,9 @@ def create_request(
     the user's own-identity agent that signs the envelope (default: the user); `slot` the root's subject (only kept for
     a root; a `telegram.link` always takes the user); `root_key` the platform root key that judges the central
     certificates of a kind of `CENTRAL_ONLY`; `kinds` the kinds the hub takes now (`request_kinds`);
-    `org_subscriptions` the switch of ADR-1892: an admin's `claude.login` or `mailbox.check` of an organization's
-    subscription names the organization (`org_id`) and goes to a device that holds its credential key."""
+    `org_subscriptions` the switch of ADR-1892: an admin's request of `ORG_KINDS` about an organization's subscription
+    names the organization (`org_id`) and goes to a device that holds its credential key, for `ORG_CENTRAL_KINDS` a
+    valid central executor (`org_device`)."""
     header = _checked_header(
         connection, user_id, envelope, org_id, sender or user_id, kinds=kinds, org_subscriptions=org_subscriptions
     )
@@ -602,7 +620,13 @@ def create_request(
     device_id = UUID(cast(str, header["device"]))
     org_holder = org_id if org_id is not None and header["kind"] in ORG_KINDS else None
     _require_device(
-        connection, user_id, device_id, follows=bool(header["follows"]), org_holder=org_holder, root_key=root_key
+        connection,
+        user_id,
+        device_id,
+        follows=bool(header["follows"]),
+        org_holder=org_holder,
+        root_key=root_key,
+        kind=str(header["kind"]),
     )
     slot = _device_rule(connection, str(header["kind"]), user_id, device_id, slot)
     expire_due(connection, now, user_id=user_id)
