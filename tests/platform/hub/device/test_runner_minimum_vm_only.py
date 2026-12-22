@@ -35,7 +35,6 @@ only the Ready rule still does, until #1939 (WP-29b).
 from __future__ import annotations
 
 import ast
-import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
@@ -77,30 +76,14 @@ removes the entry, since a stale entry fails like one of `ALLOWED`."""
 
 def test_every_runner_version_names_its_reason_and_kind() -> None:
     """Every runner version above 1 up to the one this release ships has an entry, with a decision record, a kind of
-    `KINDS` and a sentence: no version rises without saying why, and whether it is VM operation. A version an open
-    pull request holds (`RESERVED`, the orchestrator's order of the open raises) has no entry until that one merges, and
-    never one beside its reservation."""
-    assert set(runner_version.RAISES) | set(runner_version.RESERVED) == set(range(2, runner_ws.RUNNER_VERSION + 1))
-    assert not set(runner_version.RAISES) & set(runner_version.RESERVED)
-    assert runner_version.MINIMUM not in runner_version.RESERVED
-    assert all(holder.strip() for holder in runner_version.RESERVED.values())
+    `KINDS` and a sentence: no version rises without saying why, and whether it is VM operation."""
+    # the frozen raises up to `FROZEN_VERSION`, every later one a raise file (ADR-1299, amendment of 2026-12-22)
+    assert set(runner_version.RAISES) == set(range(2, runner_version.FROZEN_VERSION + 1))
+    assert runner_version.version_of(runner_version.raise_files()) == runner_ws.RUNNER_VERSION
     for version, found in runner_version.RAISES.items():
         assert found.kind in KINDS, version
-        assert found.adr.startswith("ADR-"), version
+        assert runner_version.RAISE_NAME.fullmatch(f"{found.adr}.json"), version  # ADR-<n> or a frozen PR-<n>
         assert found.reason.strip(), version
-
-
-def test_a_reserved_version_is_never_a_released_one() -> None:
-    """`RESERVED` (ADR-1939 section 5) holds versions of open pull requests: each one below `RUNNER_VERSION` and named
-    by its pull request, the newest version a raise, and a reserved version never one with a raise, so never one
-    released on develop - the pull request that holds it brings its `RAISES` entry when it merges, and the merge of
-    develop that takes it must drop the reservation. So `RESERVED` is empty once each of its versions has merged; a
-    reservation may stay while a later version merges first."""
-    reserved, raised = set(runner_version.RESERVED), set(runner_version.RAISES)
-    assert all(version < runner_ws.RUNNER_VERSION for version in reserved), sorted(reserved)
-    assert runner_ws.RUNNER_VERSION in raised
-    assert all(re.fullmatch(r"#[1-9][0-9]*( \(.+\))?", holder) for holder in runner_version.RESERVED.values())
-    assert not reserved & raised, sorted(reserved & raised)  # a merged raise ends its reservation
 
 
 def test_the_minimum_rises_for_vm_operation_only() -> None:

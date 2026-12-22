@@ -7,10 +7,9 @@ Moves the Ready rule of [ADR-1298](1298-no-ready-before-review-1-and-review-2.md
 - Deviates from DESIGN.md: no
 - Summary: When a pull request may leave draft is decided by the hub from its own facts, and the hub's own writer marks it ready; a runner only names the target in plaintext and writes no Ready.
   The check is gated on the runner feature `ready.hub`, so the hub and the runners may be released in any order: an older runner, which still decides Ready with its own rule, registers as before and is never refused; the hub's minimum runner version does not change (`MINIMUM` 6).
-  The runner's own version rises to 12 (`RUNNER_VERSION`, `runner_version.RAISES[12]`, ADR-1932 section 1: it
-  carries out something an older runner does not); develop released 9 (ADR-1892), 10 (ADR-1316 P3) and 11
-  (ADR-2054), so 12 is the next free number and `runner_version.RESERVED` is empty (section 5); the open #1970 takes the
-  next free number when it merges.
+  The runner's own version rises by one (ADR-1932 section 1: it carries out something an older runner does not) with
+  the raise file `runner_raises/ADR-1939.json` of the ADR-1299 amendment of 2026-12-22: 12 on develop at ff2d6cb, after
+  the frozen raises 2 to 11 (section 5).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -295,15 +294,12 @@ The same holds for a head the hub had no writer for (section 3) once the writer 
 `agent_hub.device.features.MAX_FEATURES` rises from 48 to 64: a fully configured runner now announces 48 tokens, which
 a hub of the old bound still keeps whole.
 There is no feature switch for the removal.
-Its runner names version 12 (`RAISES[12]`), the next free number above develop's highest: develop released 9
-(ADR-1892), 10 (ADR-1316 P3) and 11 (ADR-2054), so the reservation of 11 for the open #1970 fell away, and #1970 takes
-the next free number above the highest released one when it merges.
-`runner_version.RESERVED` holds only a version not released on develop and claimed by an open pull request, never the
-minimum and never beside a `RAISES` entry; with this change it is empty.
-The merge order is free as well (the orchestrator's decision of 2026-12-22): `MINIMUM` never rises for a reserved
-version and the hub decides nothing by a runner version above it (H3e is gated on the feature `ready.hub`)
-(`test_runner_minimum_vm_only.py`, `test_a_reserved_version_is_never_a_released_one`, fails while a reserved version
-has a raise).
+Its runner raises the version by one raise file, `runner_raises/ADR-1939.json` (kind `rule`, the same bytes in
+`agent_hub` and `agent_runner`), as the amendment of 2026-12-22 to ADR-1299 asks: the frozen raises 2 to 11 stay in
+`RAISES`, and the version is 11 plus the number of raise files - 12 on develop at ff2d6cb with this change, whatever
+order it merges in with other raises such as #1970's, since each adds a file of its own and none takes a number.
+The merge order is free as well (the orchestrator's decision of 2026-12-22): `MINIMUM` never rises for a raise of the
+kind `rule`, and the hub decides nothing by the runner version (H3e is gated on the feature `ready.hub`).
 
 ## Consequences
 
