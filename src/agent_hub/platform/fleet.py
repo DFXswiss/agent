@@ -85,7 +85,8 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   the sums of the volume size (`disk_limit_bytes` of the newest sample) and of `disk_free_bytes` over the
   `disk_devices`, the online devices whose newest sample is not stale and whose `disk_free_bytes` is not null
   (contracts/changes/FLEET-HARDWARE.md); a sum is null while no listed device reported its figure; and `pool_ready`,
-  the ready warm pool VMs they report (`capacity.pool_ready`). Never a share or a percentage.
+  the ready warm pool VMs the online devices with a fresh newest sample report (`capacity.pool_ready`; an offline or
+  stale device adds nothing). Never a share or a percentage.
 
 Every device also carries `disk_free_bytes` (`disk_free`): the free space of the volume its VMs write to, from its
 newest sample, null exactly when the sample's `disk_share` is null. The web shows it, the physical RAM of the sample
@@ -693,7 +694,9 @@ def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | None]:
     """`hardware_total` (module docstring) over the listed `devices`, each with its `capacity` object: a figure counts
     only when the device reported it above zero (`Capacity.of` makes a malformed one 0); the disk only of a device
     with `disk_free_bytes` (then its `latest` carries the positive `disk_limit_bytes`) that is `online` and whose newest
-    sample is not `stale`, so an old report is never summed as current and the count shows what is left out."""
+    sample is not `stale`, so an old report is never summed as current and the count shows what is left out; the ready
+    warm pool VMs (`capacity.pool_ready`) by the same rule, since a device's capacity is the one of its last heartbeat
+    and an offline device or a stale one keeps none ready now."""
     listed = list(devices)
 
     def reported(key: str) -> list[int]:
@@ -715,9 +718,15 @@ def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | None]:
         "cpus_devices": len(cpus),
         "memory_total_mib": sum(memory) if memory else None,
         "memory_devices": len(memory),
-        # the warm reserve: the ready pool VMs the listed devices report (`capacity.pool_ready`, a count, never 0 for
-        # a device that did not report it: such a device adds nothing)
-        "pool_ready": sum(int(device["capacity"].get("pool_ready") or 0) for device in listed),
+        # the warm reserve: the ready pool VMs the online devices with a fresh newest sample report
+        # (`capacity.pool_ready`; a device without the figure, an offline one and a stale one add nothing)
+        "pool_ready": sum(
+            ready
+            for device in listed
+            if (ready := int(device["capacity"].get("pool_ready") or 0)) > 0
+            and device["online"]
+            and not device["stale"]
+        ),
         "disk_total_bytes": disk_total if disk_devices else None,
         "disk_free_bytes": disk_free_sum if disk_devices else None,
         "disk_devices": disk_devices,

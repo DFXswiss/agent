@@ -405,8 +405,13 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "pool_ready": 0,
         **no_disk,
     }
-    # the warm reserve: the ready pool VMs the devices report, a device without the figure adding nothing
-    assert fleet.hardware_total([{"capacity": {"pool_ready": 2}}, {"capacity": {}}])["pool_ready"] == 2
+    # the warm reserve: the ready pool VMs the online devices with a fresh newest sample report; a device without the
+    # figure, an offline one and one whose newest sample is stale add nothing (their capacity is an old heartbeat's)
+    fresh = {"capacity": {"pool_ready": 2}, "online": True, "stale": False}
+    offline = {"capacity": {"pool_ready": 3}, "online": False, "stale": False}
+    stale = {"capacity": {"pool_ready": 5}, "online": True, "stale": True}
+    assert fleet.hardware_total([fresh, {"capacity": {}}, offline, stale])["pool_ready"] == 2
+    assert fleet.hardware_total([offline, stale])["pool_ready"] == 0
 
 
 def disk_sample(used: int | None, total: int | None) -> dict[str, Any]:

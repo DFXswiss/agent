@@ -411,8 +411,12 @@ def test_the_assignments_are_read_in_one_keyed_statement_over_the_listed_vms(
 
 
 def test_the_warm_pool_total_and_the_new_fields_stay_with_platform_admins(watch: Watch) -> None:
+    """The warm pool total sums only the online devices with a fresh newest sample: `own` (sampled now) counts its 2,
+    `shared` (sampled 10 minutes ago, stale) adds nothing although its last heartbeat said 1."""
     watch.desk.set_capacity(watch.own, {"pool_ready": 2})
     watch.desk.set_capacity(watch.shared, {"pool_ready": 1})
+    watch.sample("device", watch.own.id, watch.own)
+    watch.sample("device", watch.shared.id, watch.shared, age=600)
     refused(watch.admin)  # an org admin sees no assignment of the platform
     refused(watch.member)
     found = read(admin(watch))
@@ -421,9 +425,16 @@ def test_the_warm_pool_total_and_the_new_fields_stay_with_platform_admins(watch:
         2,
         1,
     )
-    # the sum over every listed device, the others of the scene included
-    assert found["hardware_total"]["pool_ready"] == sum(
-        int(item["capacity"].get("pool_ready") or 0) for item in found["devices"]
+    assert (devices[watch.own.id]["stale"], devices[watch.shared.id]["stale"]) == (False, True)
+    # the sum over the listed devices that are online with a fresh newest sample: `own`'s 2, never `shared`'s 1
+    assert (
+        found["hardware_total"]["pool_ready"]
+        == 2
+        == sum(
+            int(item["capacity"].get("pool_ready") or 0)
+            for item in found["devices"]
+            if item["online"] and not item["stale"]
+        )
     )
     assert found["work_state"]["queued"] == sum(
         (item["work_starts"] or {}).get("waiting", 0) for item in found["devices"]

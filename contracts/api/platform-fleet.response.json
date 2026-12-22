@@ -720,7 +720,7 @@
         },
         "pool_ready": {
           "$ref": "../common.json#/$defs/count",
-          "description": "FLEET-ASSIGNMENT: the ready warm pool VMs the listed devices report (capacity.pool_ready); absent from an older hub"
+          "description": "FLEET-ASSIGNMENT: the ready warm pool VMs the listed devices that are online and whose newest sample is not stale report (capacity.pool_ready); an offline device or an old report adds nothing; absent from an older hub"
         },
         "disk_total_bytes": {
           "anyOf": [

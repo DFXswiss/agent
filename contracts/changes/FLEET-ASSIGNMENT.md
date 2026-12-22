@@ -23,6 +23,6 @@ Follow-up of FLEET and ADR-1836; 03-api.md section 4.11, 08-monitoring.md sectio
 - `ci_pulls`: per listed CI VM with a fresh check of an organization the reader is an active member of, its head commit and the open pull request with that head (`repo`, `number`).
   They come only from the hub's own record (`hub.core_pull` of the organization of the VM's session, E-93), null while it keeps none, and never reach a platform admin outside that organization.
 - Every device: `vm_queue`, its fresh VM start queue (per kind `session`, `work`, `ci`, the reasons `cpu`, `memory`, `disk`, `macos`, `turn`, `none`, the oldest `since`); null when not known.
-- `hardware_total.pool_ready`: the ready warm pool VMs of the listed devices.
+- `hardware_total.pool_ready`: the ready warm pool VMs of the listed devices that are online and whose newest sample is not stale; an offline device or an old report adds nothing.
 - `work_state`: over the listed devices and VMs, the starts `queued` at the hub, those `waiting_for_vm` on a device per kind, `queues_unknown`, and per kind of VM (`work`, `ci`, `test_run`) how many are `starting`, `executing`, `idle`, `unknown`; a test VM never counts as work.
 - An older hub sends none of them; the web reads a missing one as not known, never as zero.
