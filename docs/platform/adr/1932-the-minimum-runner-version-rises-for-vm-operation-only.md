@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-21), the owner's rule of 2026-12-21 after a business rule raised the minimum runner version.
 Amends [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md) section 1 and [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (the raise of the minimum to 7); builds on [ADR-538](538-a-runner-is-only-hardware.md) and [ADR-820](820-a-device-decides-nothing.md).
 Amended on 2026-12-22 by pull request #1986: the hub's decision itself holds section 2, so an accepted program no longer fails the test; the preferred model applies only while the program is accepted and every device the hub gives work takes the decision (`agent_hub.automerge.rules.policy.gates_take_decision`).
+Amended again on 2026-12-22 by pull request #2081 ("the gates are central" below): that condition holds once the hub gives gate work only to runners that take the decision (`policy.GATE_WORK_MINIMUM` at 7, raised together with the refusals of that gate work), with `MINIMUM` still 6.
 
 - [KONZEPT](../KONZEPT.md): [E-89](../KONZEPT.md#e-89), [E-78](../KONZEPT.md#e-78), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -28,6 +29,7 @@ That restates rule E-78 and ADR-538 ("a runner device is only hardware") and ADR
 `MINIMUM` rises only for VM operation: a new order of running, stopping, sizing or connecting a Lima VM that an older runner would carry out wrong (example: `work_max_cpus`, ADR-1836).
 `MINIMUM` is never above `RUNNER_VERSION` (test), so the two may differ.
 `runner_version.RAISES` names the decision record, the kind and the reason of every runner version above 1; `tests/platform/hub/device/test_runner_minimum_vm_only.py` fails when a runner version has no entry and when the entry of `MINIMUM` is not of the kind `vm`.
+Since the amendment of 2026-12-22 to [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md), `RAISES` holds the raises 2 to 11 and the frozen ones, every later raise is a raise file with its kind and reason, and the test fails when a frozen number has no entry.
 Versions 2 to 5 were raised for rules before this decision; they are history that the minimum of 6 covers.
 
 ### 2. The raise to 7 is withdrawn
@@ -62,3 +64,30 @@ The gates leave the runner (section 3) step by step, and a guard keeps them from
    The pre-check of `github.merge` on a runner of this release - also of version 7 - refuses no merge for reviews, a Review 2 model or light checks; the hub's executor refuses with its reason.
    Only the device's auto-merge attempt and the Ready rule still check them until #1938 (WP-29a, RG-04) and #1939 (WP-29b, RG-01) remove them.
    `RUNNER_VERSION` stays 7 and no runner version is raised for this, and none needs to be.
+
+## Amendment of 2026-12-22: the gates are central (pull request #2081)
+
+The owner decided on 2026-12-21 that Review 2 of pull requests into `develop` names `gpt-6.3-astra` (ADR-1882) instead of `claude-fable-5-2`.
+This amendment replaces the condition of section 2 that kept it from taking effect, and `MINIMUM` stays 6 (section 1).
+
+1. `policy.gates_take_decision` is true when `MINIMUM` is at least `REVIEW2_MODELS_RUNNER` (7), or when the hub gives gate work only to runners from that version: `policy.GATE_WORK_MINIMUM` is at least 7.
+   `GATE_WORK_MINIMUM` is a constant of the release and the lowest runner version the hub gives gate work, a Ready or a merge whose reviews a device would judge.
+   It is a fact of the release, never of the database, so the decision changes only with a release, and the paths that follow it act once on the change (point 4).
+   It is 6 in the first change of #2081, the true fact while a runner of version 6 still gets gate work, so `gates_take_decision` stays false and the hub still decides `claude-fable-5-2`.
+   It rises to 7 in the same change that adds the two refusals of point 3, after #1939 is merged.
+2. Once it is 7, every device the hub gives gate work takes the hub's decision.
+   A runner from version 7 until WP-29b takes `review2_models` from the device state, and a runner since WP-29b (#1939) decides no Ready and no merge at all.
+   A runner below `GATE_WORK_MINIMUM` gets no gate work: `github.merge` needs `merge_target` (check H3d), which a runner below 7 never names, and the hub orders no device an auto-merge attempt (WP-29a).
+3. Two paths still hand a device gate work, and both refuse a runner below `GATE_WORK_MINIMUM`, reading that constant as their single source.
+   Check H3e (`agent_hub.operations.readying`) refuses a `github.update_pull_request` without `ready_target` from such a runner with `runner_outdated`.
+   Its parameter `draft` is sealed, so every `github.update_pull_request` of such a runner is refused, also a change of a title or a text; the device must be updated to a runner of version 7 or later.
+   Auto-merge (`agent_hub.automerge.store`) orders no `ready` to such a runner; where the hub cannot write the Ready itself, the task is told that a person marks the pull request ready.
+4. When a release flips the decision, the decision of the device state is decided anew, because its key holds `gates_take_decision` (`agent_hub.sessions.review2`).
+   The reader counts the runs of each open pull request with a Review 2 under the new model once (`agent_hub.pulls.reader`), and the guard of open pull requests orders a new Review 2 of `gpt-6.3-astra` once per pull request and head whose counted Review 2 names `claude-fable-5-2` (`agent_hub.openpulls.store.review2_due`, ADR-1882 decision 8).
+5. `tests/platform/hub/automerge/rules/test_review2_gates_central.py` holds both halves and the shipped decision, and it is a test of the light check `platform-pr-check` (`tests/platform/light-consistency.json`), which every pull request must pass.
+   It fails while a runner gate is pending (`PENDING` of `test_runner_minimum_vm_only.py` is not empty, or the runner's Ready rule still reads a Review 2 model), while `GATE_WORK_MINIMUM` is below 7, while the hub does not decide `gpt-6.3-astra` for `develop`, and while either refusal of point 3 is not wired into its real path.
+   The wiring is read from the code: check H3e (`readying.decide`) calls `refuses_below_gate_work`, the function of `agent_hub.automerge.store` that hands the `ready` order to a device calls `orders_ready`, and both read `policy.GATE_WORK_MINIMUM`.
+   So no head of #2081 merges before #1939 is merged and the refusals are added.
+6. The evidence of the refusals comes with the change that adds them: tests of the real paths, in which check H3e answers `runner_outdated` to a runner of version 6 and to one of an unknown version, and auto-merge sends such a runner no `ready` order.
+7. The pin of section 2 in `test_runner_minimum_vm_only.py` now holds while `gates_take_decision` is false, instead of while `MINIMUM` is below 7.
+   A runner of version 6 keeps its own code (amendment of 2026-12-21, point 3); once `GATE_WORK_MINIMUM` is 7 it no longer judges a Ready, so its own model decides nothing.
