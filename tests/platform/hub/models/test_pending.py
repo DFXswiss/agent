@@ -87,7 +87,7 @@ def test_the_worker_decides_after_the_answer_and_me_shows_it_open_until_then(key
     assert _me(keys) == ME_NONE
     assert _current(keys, session)[1:5] == ("subscription", SHARED, pooled, None)
     assert _log(keys, session)[-1][1] == access.SETTING
-    assert {pending.SIGNAL: [pending.on_pending]} == model_signals.SUBSCRIBERS
+    assert model_signals.SUBSCRIBERS[pending.SIGNAL] == [pending.on_pending]
 
 
 def test_a_row_opened_again_while_it_is_decided_stays_open(keys: Keys) -> None:

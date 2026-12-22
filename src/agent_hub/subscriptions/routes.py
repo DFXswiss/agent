@@ -380,6 +380,8 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         return change, account, owner.id
 
     change, account, owner_id = await _in_transaction(context, work)
+    # committed: a new epoch of an organization's key moves the lists with its other records (ADR-1963)
+    candidate_rows.moved(owner=owner_id)
     await _after(context, change, owner_id, account)
     effects.flush()
     return {"version": change.version}
@@ -403,6 +405,8 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         return change, account, identity.owner.id
 
     change, account, owner_id = await _in_transaction(context, work)
+    # committed: a new epoch of an organization's key moves the lists with its other records (ADR-1963)
+    candidate_rows.moved(owner=owner_id)
     await _after(context, change, owner_id, account)
     effects.flush()
     return {}
@@ -699,5 +703,7 @@ async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: st
         )
 
     rotation = await _in_transaction(context, work)
+    # committed: the prepared candidate lists with a record of the organization are built right after the answer
+    candidate_rows.moved(owner=found)
     notices.hint_devices(rotation.devices, found)
     return {"epoch": body.epoch, "records": len(body.records)}

@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import hmac
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -47,9 +47,12 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import signals
 from agent_hub.credentials.records import IDENTITY_COLUMNS, ORG, SUBSCRIPTION, identity_of
+from agent_hub.db.pool import transaction
 from agent_hub.log.platform import PlatformState
 from agent_hub.models.verdict_key import VerdictKey
+from agent_hub.notifications import signals as worker
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Release, released_in
@@ -483,6 +486,50 @@ def rebuild_platform(connection: Connection, state: PlatformState, now: datetime
     """The lists a platform log entry moves (`OF_PLATFORM`), built again in the transaction of the append with its new
     verified state."""
     return _rebuild(connection, OF_PLATFORM, {}, now, state)
+
+
+SIGNAL = "access.candidate_rows"
+"""The internal signal of a committed write that moved prepared lists (ADR-1963 section 2, decided by the coordinator
+on 2026-12-22): `org` an entry of that organization's membership log, `owner` a new epoch of that owner's `CK` or a
+rotation of its records, `platform` a platform log entry."""
+
+
+def moved(**ids: UUID | int) -> None:
+    """Announce, after the commit of the write, which prepared lists it moved (`SIGNAL`): the notification worker
+    builds them right after the answer (`on_moved`), and the job `access.candidate_rows` stays the backstop. Called
+    only after the write's transaction committed - a write that rolled back announces nothing."""
+    signals.emit(SIGNAL, **ids)
+
+
+def on_moved(_name: str, ids: Mapping[str, Any]) -> None:
+    """`SIGNAL` (`agent_hub.models.signals`): the rebuild of the lists the write moved, queued on the notification
+    worker (`after_answer`)."""
+    moved_ids = dict(ids)
+
+    def work(context: Any) -> None:
+        after_answer(moved_ids, context)
+
+    worker.queue(work)
+
+
+def after_answer(ids: Mapping[str, Any], context: Any) -> int:
+    """The worker's rebuild of the lists `ids` name (`SIGNAL`), in a transaction of its own after the write's answer;
+    the number of lists read. A failure is logged by its kind and left to the job, never raised."""
+    from agent_hub.scheduler import settings  # noqa: PLC0415 - the settings import the key module of this package
+
+    settings.bind(context.config)
+    now = context.clock()
+    try:
+        with transaction(context.pool) as connection:
+            if "org" in ids:
+                return rebuild_org_log(connection, UUID(str(ids["org"])), now)
+            if "owner" in ids:
+                return rebuild_owners(connection, [UUID(str(ids["owner"]))], now)
+            state = platform_state(connection, context.config.platform_root_key)
+            return 0 if state is None else rebuild_platform(connection, state, now)
+    except Exception as error:  # the job rebuilds what the worker could not
+        LOG.warning("access.candidate_rows signal_failed ids=%s error=%s", sorted(ids), type(error).__name__)
+        return 0
 
 
 def rebuild(
