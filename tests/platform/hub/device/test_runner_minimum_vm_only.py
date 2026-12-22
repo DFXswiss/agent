@@ -28,8 +28,8 @@ Not in this scan's scope: the approval gate's review judgement (`agent_runner.gi
 The pin of the Review 2 decision holds while `policy.gates_take_decision` is false; it ends once WP-29a (#1938) and
 WP-29b (#1939) have removed the last gate from the runner and the hub gives no runner below `policy.GATE_WORK_MINIMUM`
 gate work (`tests/platform/hub/automerge/rules/test_review2_gates_central.py`). The pre-check of `github.merge` on a
-runner of this release judges no reviews any more (WP-29c) and the device makes no auto-merge attempt (WP-29a, #1938);
-only the Ready rule still does, until #1939 (WP-29b).
+runner of this release judges no reviews any more (WP-29c) and the device makes no auto-merge attempt (WP-29a, #1938,
+so `automerge` and `checks_rule` left `PENDING` and `ALLOWED`); only the Ready rule still does, until #1939 (WP-29b).
 """
 
 from __future__ import annotations

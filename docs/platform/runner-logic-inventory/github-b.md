@@ -544,7 +544,7 @@
 - risk: high
 
 ### GB-40  The conflict watch's tick (the branch keeper's until ADR-1316 P9a)
-- where: `src/agent_runner/github/tasks.py` `run_watch`, `_watch` (20-43)
+- where: `src/agent_runner/github/tasks.py` `run_watch`, `_watch` (25-44)
 - names: `agent_runner.github.tasks:run_watch`, `agent_runner.github.tasks:_watch`, `agent_runner.github.tasks:TASKS`, `agent_runner.github.events:TICK_S`
 - kind: schedule
 - decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch, then the moved-target check, for its own sessions (the branch keeper's round between them was removed by ADR-1316 P9a); a failing part is logged and the loop goes on.
