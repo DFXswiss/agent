@@ -200,19 +200,21 @@ def test_a_re_placement_that_restores_a_checkpoint_is_refused_with_restore(
 
 
 def _task_row(keys: Keys, task: str) -> Any:
-    """The fields of the task row check H4b reads (`register._combination_refusal`, ADR-1882 `review_child.decide`)."""
-    return SimpleNamespace(id=task, owner_id=keys.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)[0][0])
+    """The fields of the task row `_combination_refusal` reads, with the ADR-1882 review decision: its id and owner."""
+    ((owner,),) = keys.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)
+    return SimpleNamespace(id=task, owner_id=owner)
 
 
-def _subagent(model: str | None) -> Any:
-    """The fields of a `subagent.request` registration check H4b reads: no profile, so no review child of ADR-1882."""
-    return SimpleNamespace(type="subagent.request", child_model=model, child_profile=None, operation_id="op")
+def _subagent_request(model: str | None) -> Any:
+    """A `subagent.request` registration without a rights profile (no review subagent of ADR-1882)."""
+    return SimpleNamespace(type="subagent.request", child_model=model, child_profile=None, operation_id=None)
 
 
 def test_a_subagent_request_is_rejected_before_any_child(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     task, _session = _limited(keys, monkeypatch)
+    request = _subagent_request(None)
     with keys.hub.pool.connection() as connection:
-        refused = register._combination_refusal(connection, _subagent(None), _task_row(keys, task))
+        refused = register._combination_refusal(connection, request, _task_row(keys, task))
     assert refused == ("rejected", "combination_unavailable")
     assert combinations.limit("antigravity-cli", depth=1, profile=True, continues=True) == "subagents"
 
@@ -240,7 +242,7 @@ def test_a_subagent_request_of_the_second_program_reaches_its_model_check(
     row = _task_row(keys, task)
     with keys.hub.pool.connection() as connection:
         for model, refused in ((None, None), ("gpt-5.2-codex", None), (FIRST_MODEL, ("rejected", "params_invalid"))):
-            assert register._combination_refusal(connection, _subagent(model), row) == refused
+            assert register._combination_refusal(connection, _subagent_request(model), row) == refused
 
 
 @pytest.mark.parametrize(

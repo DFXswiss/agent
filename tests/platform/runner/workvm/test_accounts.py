@@ -194,38 +194,43 @@ def test_wrapper_script_runs_limactl_with_a_fixed_environment(tmp_path: Path) ->
     me = subprocess.run(["/usr/bin/id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
     if not accounts._ACCOUNT_RE.fullmatch(me):
         pytest.fail("the test account name is not a valid slot account name")
+    if os.geteuid() < accounts._MIN_UID:  # root and system accounts: no slot account has such a UID
+        pytest.skip("the account running the tests has no UID a slot account can have")
     (tmp_path / me / "lima").mkdir(parents=True)
     fake = tmp_path / "bin" / "limactl"
     fake.parent.mkdir()
     fake.write_text('#!/bin/sh\necho "HOME=$HOME LIMA_HOME=$LIMA_HOME PATH=$PATH SECRET=${SECRET-} args=$*"\n')
     fake.chmod(0o755)
-    script = accounts.wrapper_script(["other", me], str(tmp_path), str(fake))
+    uid = os.geteuid()
+    script = accounts.wrapper_script({"other": uid + 1, me: uid}, str(tmp_path), str(fake))
     result = run_wrapper(tmp_path, script, "list", "--json")
     home = tmp_path / me
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == (
         f"HOME={home} LIMA_HOME={home}/lima PATH={fake.parent}:/usr/bin:/bin SECRET= args=list --json"
     )
-    refused = run_wrapper(tmp_path, accounts.wrapper_script(["other"], str(tmp_path), str(fake)), "list")
+    refused = run_wrapper(tmp_path, accounts.wrapper_script({"other": uid + 1}, str(tmp_path), str(fake)), "list")
     assert refused.returncode == 126
     assert "refused" in refused.stderr
 
 
 def test_wrapper_script_defaults_and_refusals() -> None:
-    text = accounts.wrapper_script(["agent-wvm00", "agent-wvm01"])
+    text = accounts.wrapper_script({"agent-wvm00": 601, "agent-wvm01": 602})
     assert text.startswith("#!/bin/sh\n")
-    assert "  agent-wvm00|agent-wvm01) ;;" in text
+    assert 'uid=$(/usr/bin/id -u)\ncase "$uid" in\n  601) user=agent-wvm00 ;;\n  602) user=agent-wvm01 ;;\n' in text
     assert "home='/var/agent-workvm'/\"$user\"" in text
     assert "PATH='/opt/homebrew/bin:/usr/bin:/bin' '/opt/homebrew/bin/limactl' \"$@\"" in text
-    assert "PATH='/:/usr/bin:/bin'" in accounts.wrapper_script(["a"], limactl="/limactl")
+    assert "PATH='/:/usr/bin:/bin'" in accounts.wrapper_script({"a": 601}, limactl="/limactl")
     with pytest.raises(RunnerError, match="accounts"):
-        accounts.wrapper_script([])
+        accounts.wrapper_script({})
     with pytest.raises(RunnerError, match="account"):
-        accounts.wrapper_script(["a;rm"])
+        accounts.wrapper_script({"a;rm": 601})
+    with pytest.raises(RunnerError, match="uid"):
+        accounts.wrapper_script({"a": 500})
     with pytest.raises(RunnerError, match="home_root"):
-        accounts.wrapper_script(["a"], home_root="/var/$(x)")
+        accounts.wrapper_script({"a": 601}, home_root="/var/$(x)")
     with pytest.raises(RunnerError, match="limactl"):
-        accounts.wrapper_script(["a"], limactl="limactl")
+        accounts.wrapper_script({"a": 601}, limactl="limactl")
 
 
 def test_sudoers() -> None:
@@ -366,6 +371,8 @@ def test_wrapper_reports_the_allocated_kib_of_named_instance_directories_only(tm
     me = subprocess.run(["/usr/bin/id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
     if not accounts._ACCOUNT_RE.fullmatch(me):
         pytest.fail("the test account name is not a valid slot account name")
+    if os.geteuid() < accounts._MIN_UID:  # root and system accounts: no slot account has such a UID
+        pytest.skip("the account running the tests has no UID a slot account can have")
     lima = tmp_path / me / "lima"
     (lima / "vm-a").mkdir(parents=True)
     (lima / "vm-a" / "diffdisk").write_bytes(b"x" * 262144)
@@ -375,7 +382,7 @@ def test_wrapper_reports_the_allocated_kib_of_named_instance_directories_only(tm
     fake.parent.mkdir()
     fake.write_text('#!/bin/sh\necho "limactl $*"\n')
     fake.chmod(0o755)
-    script = accounts.wrapper_script(["other", me], str(tmp_path), str(fake))
+    script = accounts.wrapper_script({"other": os.geteuid() + 1, me: os.geteuid()}, str(tmp_path), str(fake))
     names = ("vm-a", "missing", "plain", "link", "Bad", "x..y", "-n")
     result = run_wrapper(tmp_path, script, accounts.ALLOCATED_VERB, *names)
     assert result.returncode == 0, result.stderr
