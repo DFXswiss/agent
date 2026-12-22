@@ -52,21 +52,36 @@ async function invite(page: Page, org: string): Promise<string> {
   return code;
 }
 
-/** Ada's org with Bob as a member who reads (not writes) "Research"; both pages end on the org's home. */
-export async function team(page: Page, newContext: () => Promise<BrowserContext>, origin: string): Promise<Team> {
-  const ada = await person(page, origin, 'Ada Admin');
-  const org = ada.onboarded.org;
-  const research = await ada.user.createWorkgroup(org, 'Research');
+/**
+ * `name` joins Ada's org (`page` is Ada's) with an invitation code in a browser context of its own, and Ada grants
+ * read access to Research through the member screen. `name` must not be part of another member's name (the member row
+ * is found by it).
+ */
+export async function addReader(
+  page: Page,
+  newContext: () => Promise<BrowserContext>,
+  origin: string,
+  org: string,
+  name: string,
+): Promise<Member> {
   const code = await invite(page, org);
-  const bob = await person(await (await newContext()).newPage(), origin, 'Bob Member');
-  await joinWithCode(bob.user, origin, code, 'Bob Member');
-  // Ada grants Bob read access to Research through the member screen
-  const row = page.getByTestId('members.item').filter({ hasText: 'Bob Member' });
+  const member = await person(await (await newContext()).newPage(), origin, name);
+  await joinWithCode(member.user, origin, code, name);
+  const row = page.getByTestId('members.item').filter({ hasText: name });
   await row.getByTestId('members.item.menu.more').click();
   await row.getByTestId('members.item.grant').click();
   await page.getByTestId('members.grant.access').selectOption('read');
   await page.getByTestId('members.grant.confirm').click();
   await expect(row.getByTestId('members.item.access')).toContainText('Research');
+  return member;
+}
+
+/** Ada's org with Bob as a member who reads (not writes) "Research"; both pages end on the org's home. */
+export async function team(page: Page, newContext: () => Promise<BrowserContext>, origin: string): Promise<Team> {
+  const ada = await person(page, origin, 'Ada Admin');
+  const org = ada.onboarded.org;
+  const research = await ada.user.createWorkgroup(org, 'Research');
+  const bob = await addReader(page, newContext, origin, org, 'Bob Member');
   await visit(bob.page, `/o/${org}`);
   return { org, research, ada, bob };
 }

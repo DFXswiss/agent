@@ -25,6 +25,8 @@ WEBAUTHN = {
     ("POST", "/v1/passkeys/register/begin"),
     ("POST", "/v1/passkeys/register/finish"),
     ("POST", "/v1/me/recovery/begin"),
+    # the person's confirmation of an agent's step with a fresh passkey assertion (ADR-1750 gap G1)
+    ("POST", "/v1/me/step-confirmations/{confirmation_id}/confirm"),
 }
 EXCEPTED = WEBAUTHN | {("POST", "/v1/workgroups/{wg}/release-approvals")}
 """The WebAuthn ceremonies and the release approval of ADR-1821, which is the person's get() ceremony."""

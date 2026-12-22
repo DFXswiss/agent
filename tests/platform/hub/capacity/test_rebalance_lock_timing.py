@@ -18,7 +18,7 @@ the hub's own statement figures, `agent_hub.http.timing`), until the kind's work
 The job waits for none of the holds - no statement over 100 ms - and its steps, tried again while the lock is held
 (`agent_hub.capacity.steps`), do every kind's work within `ROUNDS` rounds while the holder keeps going; no round takes
 longer than the round's retry time (`steps.ROUND_RETRY_SECONDS`) and `ROUND_SLACK_SECONDS`. Before the fix the job's
-lock statement waits for each hold (figures in `docs/platform/hub-call-inventory.md`, V60). Synthetic data.
+lock statement waits for each hold (figures in `docs/platform/hub-call-inventory.md`, V61). Synthetic data.
 """
 
 from __future__ import annotations
