@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -22,7 +24,7 @@ import pytest
 
 from agent_cli.a38_review import CommentCheck
 from agent_runner.crypto import context as crypto_context
-from agent_runner.github import a38, app, comments, pull_update, review_once, text_gate
+from agent_runner.github import a38, app, comments, labeller, ops, pull_update, review_once, text_gate
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import register
@@ -814,11 +816,22 @@ class Hub:
     """A mocked GitHub for the executors: one pull request, its labels and the writes."""
 
     def __init__(
-        self, *, draft: bool = True, labels: tuple[str, ...] = (), state: str = "open", head: object = HEAD
+        self,
+        *,
+        draft: bool = True,
+        labels: tuple[str, ...] = (),
+        state: str = "open",
+        head: object = HEAD,
+        role: str = "push",
     ) -> None:
         self.draft, self.labels, self.state, self.head = draft, list(labels), state, head
+        self.role = role
+        """The author's role in the repository (`GET /repos/{r}` `permissions`): `push`, or `pull` (the role read)."""
         self.writes: list[tuple[str, str, Any]] = []
+        self.by: list[tuple[str, str, str]] = []
+        """Every write with the token that sent it: `t` the author's, `app` the company App's."""
         self.refuse: dict[str, int] = {}
+        self.refuse_app: dict[str, int] = {}
 
     def pull(self) -> dict[str, Any]:
         return {
@@ -835,12 +848,17 @@ class Hub:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path, request.method
-        if path in self.refuse:
-            return httpx.Response(self.refuse[path], json={"message": "refused"})
+        token = request.headers.get("authorization", "").removeprefix("Bearer ")
+        refuse = self.refuse_app if token == "app" else self.refuse
+        if path in refuse:
+            return httpx.Response(refuse[path], json={"message": "refused"})
         if method == "GET" and path == f"/repos/{REPO}/pulls/1105":
             return httpx.Response(200, json=self.pull())
+        if method == "GET" and path == f"/repos/{REPO}":
+            return httpx.Response(200, json={"permissions": {"pull": True, self.role: True}})
         body = json.loads(request.content) if request.content else None
         self.writes.append((method, path, body))
+        self.by.append((method, path, token))
         return self.write(path, body)
 
     def write(self, path: str, body: Any) -> httpx.Response:
@@ -859,19 +877,52 @@ class Hub:
         return httpx.Response(201, json={"id": 1, "html_url": url})
 
 
-def client_of(handle: Hub) -> GitHubClient:
+def client_of(handle: Hub, token: str = "t") -> GitHubClient:
     async def sleep(_seconds: float) -> None:
         return None
 
     return GitHubClient(
         api_url="https://api.mock",
         web_url="https://web.mock",
-        token="t",
+        token=token,
         wall=lambda: 0.0,
         sleep=sleep,
         gate=RateGate(),
         transport=httpx.MockTransport(handle),
     )
+
+
+COMPANY_APP = app.App(
+    app_id=1, slug="dfx-agent", private_key="k", installations=((9, "octo-org"),), login="b", user_id=2
+)
+
+
+@pytest.fixture(autouse=True)
+def no_company_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No company App on the device unless a test names one (`with_company_app`): the author's account labels."""
+
+    async def none(*_args: Any) -> None:
+        return None
+
+    monkeypatch.setattr(labeller, "company_app", none)
+
+
+def with_company_app(monkeypatch: pytest.MonkeyPatch, hub: Hub, opened: list[app.Scope]) -> None:
+    """The company App `dfx-agent` is on the device: its client is an installation token (`app`) on the same `hub`."""
+
+    async def found(*_args: Any) -> app.App:
+        return COMPANY_APP
+
+    @asynccontextmanager
+    async def app_client(_context: Any, chosen: app.App, scope: app.Scope) -> AsyncIterator[GitHubClient]:
+        assert chosen is COMPANY_APP
+        opened.append(scope)
+        async with client_of(hub, "app") as made:
+            made.company_app = chosen.slug
+            yield made
+
+    monkeypatch.setattr(labeller, "company_app", found)
+    monkeypatch.setattr(ops, "app_client", app_client)
 
 
 def checked(run: str = "first") -> a38.Checked:
@@ -916,44 +967,101 @@ def test_no_label_where_the_gate_would_not_start_or_ci_is_there(hub: Hub, body: 
     assert hub.writes == []
 
 
-@pytest.mark.parametrize("status", [409, 422])
-def test_a_refused_label_posts_nothing(status: int) -> None:
-    """The order would be wrong again: the operation fails and the comment is not posted."""
+@pytest.mark.parametrize("status", [403, 409, 422])
+def test_a_refused_label_posts_nothing_and_names_the_step_and_the_status(status: int) -> None:
+    """The order would be wrong again: the operation fails and the comment is not posted; the failure names the
+    step, the writer and GitHub's status (the incident of 2026-12-22 answered only "GitHub refused the request.")."""
     hub = Hub()
     hub.refuse[f"/repos/{REPO}/issues/1105/labels"] = status
-    with pytest.raises(GitHubError):
+    with pytest.raises(OperationFailed) as failed:
         label_first(hub, review_body())
+    assert failed.value.code == "upstream_error"
+    assert failed.value.message is not None
+    assert failed.value.message.startswith(
+        f"Label ci refused by author: POST /repos/{{r}}/issues/*/labels answered HTTP {status} ("
+    )
+    assert failed.value.message.endswith("): refused.")
     assert hub.writes == []
 
 
-def test_a_label_the_account_may_not_set_is_raised_as_label_forbidden() -> None:
-    hub = Hub()
-    hub.refuse[f"/repos/{REPO}/issues/1105/labels"] = 403
-    with pytest.raises(comments.LabelForbidden) as refused:
-        label_first(hub, review_body())
-    assert (refused.value.error.kind, refused.value.error.status) == ("forbidden", 403)
-    assert hub.writes == []
-
-
-def test_a_label_the_account_may_not_set_still_posts_the_review_comment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The production incident of 2026-12-22: an account without the triage role (a contributor through a fork) may
-    comment, but GitHub refuses it the label with a `403`; the Review 1 comment was never posted and the operation
-    ended `upstream_error` "GitHub refused the request.". Now the comment is posted without the label, and the log
-    names the refused label."""
-    hub = Hub()
-    hub.refuse[f"/repos/{REPO}/issues/1105/labels"] = 403
-
+def review_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     async def check(*_args: Any) -> a38.Checked:
         return checked()
 
     monkeypatch.setattr(a38, "check", check)
     monkeypatch.setattr(a38, "finish", lambda *_args: {"run": "first"})
+
+
+COMMENT = ("POST", f"/repos/{REPO}/issues/1105/comments")
+
+
+def test_an_author_with_the_role_read_gets_the_label_from_the_company_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The production incident of 2026-12-22 (#1920, #1924, #1925, #1952, #2010): authors with the role read in the
+    repository may comment, but GitHub refused their account the label, so no Review 1 of theirs was posted. Now the
+    company App `dfx-agent` sets the label, then the author's account posts the comment - in that order."""
+    hub = Hub(role="pull")
+    hub.refuse[f"/repos/{REPO}/issues/1105/labels"] = 403  # the author's account may not label
+    opened: list[app.Scope] = []
+    with_company_app(monkeypatch, hub, opened)
+    review_ok(monkeypatch)
     log: list[str] = []
     result = post(hub, comment_ctx(log))
     assert result["comment_id"] == 1
-    assert [write[:2] for write in hub.writes] == [("POST", f"/repos/{REPO}/issues/1105/comments")]
+    assert hub.by == [(*LABEL[:2], "app"), (*COMMENT, "t")]
+    assert hub.labels == ["ci"]
+    assert opened == [app.Scope(labeller.LABEL_TYPE, REPO)]
+    assert app.wanted(labeller.LABEL_TYPE)["issues"] == "write"
+    assert app.wanted(labeller.LABEL_TYPE)["pull_requests"] == "write"
+    assert log == ["runner.github a38_review operation_id=op label=ci by=dfx-agent\n"]
+
+
+def test_the_company_app_takes_its_label_back_when_the_comment_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(role="pull")
+    hub.refuse[f"{COMMENT[1]}"] = 422
+    with_company_app(monkeypatch, hub, [])
+    review_ok(monkeypatch)
+    log: list[str] = []
+    with pytest.raises(OperationFailed) as failed:
+        asyncio.run(_executed(hub, comment_ctx(log)))
+    assert hub.by == [(*LABEL[:2], "app"), (*UNLABEL[:2], "app")]
     assert hub.labels == []
-    assert log == ["runner.github a38_review operation_id=op label=refused status=403\n"]
+    assert failed.value.message is not None
+    assert failed.value.message.startswith(
+        "GitHub refused the request: POST /repos/{r}/issues/*/comments answered HTTP"
+    )
+    assert log[:2] == [
+        "runner.github a38_review operation_id=op label=ci by=dfx-agent\n",
+        "runner.github a38_review operation_id=op label_back=removed by=dfx-agent\n",
+    ]
+
+
+def test_a_label_the_company_app_is_refused_names_the_app_and_posts_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(role="pull")
+    hub.refuse_app[f"/repos/{REPO}/issues/1105/labels"] = 403
+    with_company_app(monkeypatch, hub, [])
+    review_ok(monkeypatch)
+    with pytest.raises(OperationFailed) as failed:
+        post(hub, comment_ctx([]))
+    assert failed.value.message == (
+        "Label ci refused by dfx-agent: POST /repos/{r}/issues/*/labels answered HTTP 403 (forbidden): refused."
+    )
+    assert hub.by == []
+
+
+async def _executed(hub: Hub, ctx: Any) -> dict[str, Any]:
+    """The comment through `ops.executor` with the author's client, as the pipeline runs it."""
+
+    @asynccontextmanager
+    async def data_client(*_args: Any) -> AsyncIterator[GitHubClient]:
+        async with client_of(hub) as client:
+            yield client
+
+    original = ops.data_client
+    ops.data_client = data_client  # type: ignore[assignment]
+    try:
+        return await comments.execute(ctx)
+    finally:
+        ops.data_client = original
 
 
 def comment_ctx(log: list[str]) -> Any:
@@ -990,7 +1098,10 @@ def test_the_executor_sets_the_label_after_the_guard_check_and_before_it_posts(m
     assert result["comment_id"] == 1
     assert order == ["check writes=0"]  # nothing was written before the guard check passed
     assert [write[:2] for write in hub.writes] == [LABEL[:2], ("POST", f"/repos/{REPO}/issues/1105/comments")]
-    assert log == ["runner.github a38_review operation_id=op label=ci\n"]
+    assert log == [
+        "runner.github labeller operation_id=op app=none\n",  # no company App on the device: the author labels
+        "runner.github a38_review operation_id=op label=ci by=author\n",
+    ]
 
 
 def test_a_comment_the_guard_would_not_count_gets_no_label(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1033,8 +1144,9 @@ def test_a_comment_that_fails_after_the_label_takes_the_label_back(
     assert hub.writes == expected
     assert hub.labels == ([] if removal is None else ["ci"])
     assert log == [
-        "runner.github a38_review operation_id=op label=ci\n",
-        f"runner.github a38_review operation_id=op label_back={outcome}\n",
+        "runner.github labeller operation_id=op app=none\n",  # no company App on the device: the author labels
+        "runner.github a38_review operation_id=op label=ci by=author\n",
+        f"runner.github a38_review operation_id=op label_back={outcome} by=author\n",
     ]
 
 
@@ -1121,6 +1233,44 @@ def test_a_pull_request_without_its_default_branch_dispatches_nothing() -> None:
     hub.pull = lambda: {**original(), "base": {"ref": "develop"}}  # type: ignore[method-assign]
     _result, log = update(hub, {"labels": ["ci"]})
     assert log == []
+
+
+def test_labels_of_an_author_with_the_role_read_are_written_by_the_company_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub drops the labels of an account with the role read silently and refuses it the gate's dispatch: the
+    company App writes both; the author's account keeps every other step."""
+    hub = Hub(role="pull")
+    opened: list[app.Scope] = []
+    with_company_app(monkeypatch, hub, opened)
+    result, log = update(hub, {"labels": ["ci"], "title": "New"})
+    assert result["labels"] == ["ci"]
+    assert hub.by == [
+        ("PATCH", f"/repos/{REPO}/pulls/1105", "t"),
+        ("PATCH", f"/repos/{REPO}/issues/1105", "app"),
+        (*DISPATCH[:2], "app"),
+    ]
+    assert opened == [app.Scope(labeller.LABEL_TYPE, REPO)]
+    assert app.wanted(labeller.LABEL_TYPE)["actions"] == "write"
+    assert log == ["runner.github gate operation_id=op pr=1105 gate=dispatched\n"]
+
+
+def test_labels_of_an_author_who_may_label_stay_with_the_author(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(role="triage")
+    opened: list[app.Scope] = []
+    with_company_app(monkeypatch, hub, opened)
+    update(hub, {"labels": ["ci"]})
+    assert hub.by == [("PATCH", f"/repos/{REPO}/issues/1105", "t"), (*DISPATCH[:2], "t")]
+    assert opened == []
+
+
+def test_refused_labels_name_the_step_the_writer_and_the_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(role="pull")
+    hub.refuse_app[f"/repos/{REPO}/issues/1105"] = 403
+    with_company_app(monkeypatch, hub, [])
+    with pytest.raises(OperationFailed) as failed:
+        update(hub, {"labels": ["ci"]})
+    assert failed.value.message == (
+        "Labels refused by dfx-agent: PATCH /repos/{r}/issues/* answered HTTP 403 (forbidden): refused."
+    )
 
 
 def test_labels_with_ci_ask_the_app_for_actions_write() -> None:

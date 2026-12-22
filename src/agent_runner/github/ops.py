@@ -338,7 +338,12 @@ def refused_text(error: GitHubError) -> str:
     status = f"HTTP {error.status}" if error.status is not None else "no HTTP status"
     said = " ".join(_printable(masked(error.message)).split())
     text = f"{REFUSED}: {call} answered {status} ({error.kind})" + (f": {said}" if said else "")
-    text = text if text.endswith(".") else text + "."
+    return printable_cut(text if text.endswith(".") else text + ".")
+
+
+def printable_cut(text: str) -> str:
+    """`text` as the contract allows a message: printable ASCII, at most `REFUSED_MAX` characters (cut with `...`)."""
+    text = _printable(text)
     return text if len(text) <= REFUSED_MAX else text[: REFUSED_MAX - 3] + "..."
 
 

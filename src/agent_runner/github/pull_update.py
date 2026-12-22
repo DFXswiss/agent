@@ -8,7 +8,10 @@ rights profile, approving is no operation at all.
    id and its draft state.
 2. `title` or `body` given: `PATCH /repos/{r}/pulls/{n}` with exactly those fields.
 3. `labels` given: `PATCH /repos/{r}/issues/{n} {labels}` (GitHub keeps a pull request's labels on its issue; the list
-   replaces every label, `[]` removes them all).
+   replaces every label, `[]` removes them all). An account that may not label the repository (the role read: GitHub
+   drops its labels silently) has them written by the company App `dfx-agent` (`labeller.labeller`, the production
+   incident of 2026-12-22), which also sends the gate's dispatch of step 6; a refusal names the step, the writer and
+   GitHub's status (`labeller.refused`).
 4. `draft` given and different from the current state: GraphQL `convertPullRequestToDraft` (`true`) or
    `markPullRequestReadyForReview` (`false`) with the node id (`client.graphql`; the REST API cannot change it). The
    same state sends nothing. A GraphQL refusal is `upstream_error`, one of type `NOT_FOUND` `not_found`.
@@ -33,7 +36,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from agent_runner.github import ops, ready_rule
+from agent_runner.github import labeller, ops, ready_rule
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.issues import label_names
 from agent_runner.github.label_names import has_ci
@@ -75,8 +78,27 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     texts = {name: params[name] for name in TEXT_FIELDS if name in params}
     if texts:
         await client.request("PATCH", path, body=texts)
-    if "labels" in params:
-        await client.request("PATCH", f"/repos/{repo}/issues/{number}", body={"labels": list(params["labels"])})
+    if "labels" not in params:
+        return await _rest(ctx, client, repo, number, current, labels=None)
+    async with labeller.labeller(ctx, client, repo) as (writer, who):
+        try:
+            await writer.request("PATCH", f"/repos/{repo}/issues/{number}", body={"labels": list(params["labels"])})
+        except GitHubError as error:
+            raise labeller.refused("Labels", who, error) from None
+        return await _rest(ctx, client, repo, number, current, labels=(writer, who))
+
+
+async def _rest(
+    ctx: OperationContext,
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    current: dict[str, Any],
+    *,
+    labels: tuple[GitHubClient, str] | None,
+) -> dict[str, Any]:
+    """Steps 4 to 6 (module docstring); `labels`: the writer of the labels and who it is, which also starts the gate."""
+    params, path = ctx.params, f"/repos/{repo}/pulls/{number}"
     if "draft" in params and bool(params["draft"]) != ops.flag(current.get("draft")):
         node = ops.text(current.get("node_id"), NODE_ID_RE)
         if params["draft"]:
@@ -84,8 +106,8 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
         else:
             await ready(ctx, client, repo, number, current)
     after = ops.obj((await client.request("GET", path)).data)
-    if "labels" in params and has_ci(params["labels"]) and not has_ci(current.get("labels")):
-        await start_gate(ctx, client, repo, number, after)
+    if labels is not None and has_ci(params["labels"]) and not has_ci(current.get("labels")):
+        await start_gate(ctx, labels[0], repo, number, after)
     return result_of(after)
 
 
