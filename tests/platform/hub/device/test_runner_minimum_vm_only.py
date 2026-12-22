@@ -25,9 +25,10 @@ What fails here:
 Not in this scan's scope: the approval gate's review judgement (`agent_runner.github.approval_gate`, which
 `agent_cli.a38_review` serves; inventory item EB-01) - a separate item of the runner-logic inventory with its own move.
 
-The pin of the Review 2 decision stays until WP-29a (#1938) and WP-29b (#1939) have removed the last gate from the
-runner: the pre-check of `github.merge` on a runner of this release judges no reviews any more (WP-29c), but the
-device's auto-merge attempt and the Ready rule still do (ADR-1932, amendment of 2026-12-21).
+The pin of the Review 2 decision stays until WP-29b (#1939) has removed the last gate from the runner: the pre-check
+of `github.merge` judges no reviews any more (WP-29c) and the device's auto-merge attempt no longer reads the
+light-check rule (WP-29a, so `automerge` and `checks_rule` left `PENDING` and `ALLOWED`), but the Ready rule still
+does (ADR-1932, amendment of 2026-12-21).
 """
 
 from __future__ import annotations
@@ -60,7 +61,6 @@ ALLOWED = {
     " answer of `review_rule`; never a merge or Ready",
     "agent_runner.github.approval_policy": "the parser of the shipped approval policy, which the hub copies"
     " (`SHIPPED`)",
-    "agent_runner.github.checks_rule": "RG-03: the light-check rule itself; its last caller is `automerge` (WP-29a)",
     "agent_runner.contexts.obligations": "RG-02 remainder: the review facts the hub asks for of a merged pull request"
     " (`read_reviews`, `agent_hub.tasks.obligations`) - a fact the hub asks for, no merge or Ready",
     "agent_runner.github.pulls": "RG-02 remainder: `review2_model` of the answer of `github.get_pull_request`, a hint"
@@ -69,7 +69,6 @@ ALLOWED = {
 }
 """The modules that may still read them, with why (module docstring)."""
 PENDING = {
-    "agent_runner.github.automerge": "#1938 (WP-29a, RG-04) removes the device's auto-merge attempt and its re-check",
     "agent_runner.github.ready_rule": "#1939 (WP-29b, RG-01) removes the runner's Ready rule",
 }
 """Modules an open package of WP-29 removes the reads from: allowed until then; the package that removes the last read

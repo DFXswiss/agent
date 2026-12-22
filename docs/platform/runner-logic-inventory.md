@@ -83,10 +83,11 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 23 | 87 | 202 |
 | total | 432 | 57 | 104 | 593 |
 
-593 items in 959 modules; 461 modules decide nothing (their line in the module table names why).
+593 items in 960 modules; 462 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 They were counted again on 2026-12-22, when VM-58 (the device-wide bound of the runner's running processes in `spawner.py`, a line that had said "none - process start mechanics") was added: 958 module lines, one for each module of the device, of which 460 name no item.
 They were counted again on 2026-12-22 after the module line of `src/agent_runner/github/attribution.py` (#1767, it names no item) came in: 959 module lines, of which 461 name no item.
+They were counted again on 2026-12-22 after the module line of `src/agent_runner/github/labeller.py` (#2050, it names no item) came in: 960 module lines, of which 462 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -5453,6 +5454,8 @@ covers that.
   - Items: none - reads the facts of the label `ci` at GitHub for the hub, which decides (ADR-983); refuses nothing
 - Module: `src/agent_runner/github/label_names.py`
   - Items: none - tells whether a label list or a request names the label `ci` (facts for the hub)
+- Module: `src/agent_runner/github/labeller.py`
+  - Items: none - opens the client that GitHub lets write a label or the gate's dispatch (the company App where the author's account may not, by the identity rules of `identity.py`, GA-30 to GA-36) and words a refused step; a side effect of coordination that moves with P11a of runner-coordination-inventory.md
 - Module: `src/agent_runner/github/keeper.py`
   - Items: DW-04, GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44
 - Module: `src/agent_runner/github/keeper_migrations.py`
