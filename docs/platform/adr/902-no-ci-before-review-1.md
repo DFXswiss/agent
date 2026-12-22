@@ -20,6 +20,7 @@ Amended by [ADR-1065](1065-a38-test-and-review-protocol.md) section 8 for the ne
 Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite: a person starts `release suites` by hand on the staging head, and the release gate stays pending until every heavy suite passed on exactly that head.
 Amended narrowly by [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) (the owner's decision it records with its date): the platform CI controller starts every heavy check by itself, once per head, on the release pull request `staging` -> `main`.
 Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
+Amended by [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the gate posts a commit status `pending` right before each dispatch, and each light job posts one after its first step and its result in a last step pinned whole, the one later step that runs after a failure.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -121,6 +122,8 @@ and the pull request through the API, check out no code of it and build or test 
    No action may run before it either: an action's `pre` hook (`runs.pre` of a JavaScript action, `pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it uses today, pinned by exact name and commit (`actions/checkout` in both,
    `actions/setup-python` in both and `actions/setup-node` in both for web checks; none has a `pre` hook), and every other `uses:` - another action or ref, a local `./` action, a `docker://` image or a called workflow - is refused.
    The first step is compared whole, its `run` text included, so no line may be added, removed or changed (an early `exit 0` on GitHub or a replaced `exit 1` would make it green), and each light job runs on exactly `runs-on: ubuntu-latest` (no self-hosted runner, label list, group or expression).
+   The one exception to the rule on later steps is the last step of each light job ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)): it posts the result of a dispatched run as a commit status with `if: always() && github.event_name == 'workflow_dispatch'`, runs no code of the head, and is allowed only compared whole and as the last step.
+   The second step, before the checkout, posts that status `pending` for a dispatched run; it names no status function, so it runs only after the first step passed.
 
    GitHub compares expressions and concurrency group names without case.
    So the light jobs' first step runs for every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for `develop`, `staging` or `main`, a dispatch only for the head the gate checked,
@@ -155,6 +158,7 @@ and the pull request through the API, check out no code of it and build or test 
    Both the requested commit in the run title and the actual commit must match.
    It runs `gh workflow run <file> --ref <head branch> -f pr=<n> -f head=<sha>` only for a missing workflow (`platform-static.yml` only for the paths the script lists).
    An incomplete dispatch history fails the gate and a failed check requires a manual retry.
+   Right before each dispatch the gate posts the commit status `<workflow> / <job> (workflow_dispatch)` `pending` on the head with `statuses: write`, and `error` when GitHub refuses the dispatch ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)); a failed post fails the gate.
    A light
    job of a dispatch whose head moved fails in its first step (point 1).
    Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its run is in the group a newer commit's canceller joins.

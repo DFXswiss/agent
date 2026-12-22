@@ -262,6 +262,7 @@ So, superseding only the automatic starts of sections 8 and 9:
   A person starts it on `staging` once the release head stands (`gh workflow run platform-release-suites.yml --ref
   staging`, or Actions -> release suites -> Run workflow); it calls each heavy suite on exactly that head, as in
   section 9, and its jobs show in the release pull request's Checks.
+  Corrected by [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): GitHub lists no check run of a dispatched run in a pull request's checks, so each suite shows there as its commit status `<suite> (workflow_dispatch)`, linking its run.
   A person may also start a suite's own workflow there; the newest counted run decides, as before.
 - The gate starts no suite: not on any event, not as the fallback of section 9, not on its schedule.
   It holds `actions: read` and no right to dispatch.

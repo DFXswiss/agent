@@ -1045,7 +1045,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Jobs: `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*`
 - Workflow: `platform-release-suites.yml` (`release suites`)
   - Trigger: manual only, by a person on `staging` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9 as amended 2026-12-19; on any other branch its suites are skipped)
-  - Jobs: one call per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`), so their jobs show in the Checks of the release pull request `staging` -> `main`,
+  - Jobs: one call per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`), each granting `statuses: write`, so each suite posts its commit status `<suite> (workflow_dispatch)` on the head, which the release pull request `staging` -> `main` shows ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md)),
     and one `report <suite>` job per suite that dispatches the release gate on `main` once the suite ended, only when the gate file of `main` names this workflow ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9)
 - Workflow: `platform-release-source.yml`
   - Trigger: every PR to `staging` or `main` (opened, reopened, new head, edited, ready)
