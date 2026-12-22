@@ -23,7 +23,9 @@ decides; `start(...)` creates the attempt after the failure is stored:
   session left `working` for `resuming` or `suspended` without an `idle` - on 2026-12-11 its device resumed a working
   session again, the resume never ended, the watchdog ended it `stalled` and, with nothing taken, no attempt followed
   until a person wrote again; the failure then comes from its resume, the guest's report of its ended agent or the
-  watchdog), unless a prompt reached the hub after the break, which replaces it - stored once as
+  watchdog; or a turn that ended to wait for a subagent or an operation at work below it, after which the session's
+  resume stalled and the watchdog ended it - on 2026-12-22 (task 01a29cae) the subagent's end woke nobody and the task
+  stood `failed`, `_repeats_open`), unless a prompt reached the hub after the break, which replaces it - stored once as
   `redeliver_event_id` of the failed session, and the attempt is marked `failover_of` that session with the newest
   checkpoint of the task pinned (`restore_object`), so the runner hands that prompt over once more and does not wait
   for a final checkpoint of a session whose VM may be gone. Nothing to take (no instruction is unanswered): no
@@ -215,6 +217,64 @@ def _repeats_cut(connection: Connection, session_id: UUID, routed: prompts.Route
     return not any(prompt.received_at > cut_at for prompt in (*routed.delivered, *routed.pending))
 
 
+RESUMING = "resuming"
+TURN_ENDED_SQL = (
+    "SELECT n.received_at FROM hub.session_transition w JOIN hub.session_transition n"
+    " ON n.session_id = w.session_id AND n.seq = w.seq + 1"
+    " WHERE w.session_id = %s AND w.state = 'working' AND n.state = 'idle' AND NOT COALESCE(n.reason, '') = ANY(%s)"
+    " AND w.seq = (SELECT max(x.seq) FROM hub.session_transition x WHERE x.session_id = w.session_id"
+    " AND x.state = 'working')"
+)
+"""SQL: the hub time of the `idle` that ended the session's newest turn - the transition right after its newest
+`working` is an `idle` that is no cut (`CUT_REASONS`); no row when the newest turn did not end that way (primary key
+of `hub.session_transition`, `session_transition_working`)."""
+
+
+def turn_ended(connection: Connection, session_id: UUID) -> datetime | None:
+    """When the session's newest turn ended with an `idle` that is no cut (`TURN_ENDED_SQL`), None otherwise: its rest
+    began then. A session the platform cut, or one that left `working` for `resuming` or `suspended`, did not end its
+    turn (`cut_by_platform`)."""
+    row = connection.execute(TURN_ENDED_SQL, (session_id, sorted(CUT_REASONS))).fetchone()
+    return None if row is None else cast(datetime, row[0])
+
+
+def _repeats_open(
+    connection: Connection, session_id: UUID, cause: str | None, was: str, routed: prompts.Routed
+) -> bool:
+    """Whether the hub's watchdog ended a resume of a resting session (`stalled` in `resuming`) whose turn ended to
+    wait for work below it (`open_below`: a subagent or an operation at work when the rest began) and no prompt reached
+    the hub after the rest began (task 01a29cae, 2026-12-22: the main session went idle for its subagent on another
+    device, its device resumed it 2 minutes later and that resume never ended; the subagent's end woke nobody). Its
+    instruction is unanswered like that of a cut turn: the attempt takes it again. A later prompt replaces it, as for a
+    cut (`_repeats_cut`)."""
+    if cause != STALLED or was != RESUMING:
+        return False
+    rested_at = turn_ended(connection, session_id)
+    if rested_at is None or not open_below(connection, session_id):
+        return False
+    return not any(prompt.received_at > rested_at for prompt in (*routed.delivered, *routed.pending))
+
+
+_RESUME_STALLED = (
+    "SELECT s.depth = 0 AND s.state = 'failed' AND s.state_reason = %s AND s.retry_wait_until IS NULL,"
+    " (SELECT p.state = %s FROM hub.session_transition p WHERE p.session_id = s.id ORDER BY p.seq DESC"
+    " OFFSET 1 LIMIT 1)"
+    " FROM hub.session s WHERE s.id = %s"
+)
+"""SQL: whether the session is a main session the hub's watchdog ended `stalled` with no continuation of a model error
+due, and whether the transition before its failure was `resuming`."""
+
+
+def resume_stalled(connection: Connection, session_id: UUID) -> bool:
+    """Whether the main session failed `stalled` in a resume that began after its newest turn had ended (`turn_ended`):
+    the watchdog ended a resume of a resting session (task 01a29cae, 2026-12-22). Such a session rests like one whose
+    agent exited after its turn (`rests`), unless something of it is open."""
+    row = connection.execute(_RESUME_STALLED, (STALLED, RESUMING, session_id)).fetchone()
+    if row is None or not (row[0] and row[1]):
+        return False
+    return turn_ended(connection, session_id) is not None
+
+
 _BEFORE_FAILED = (
     "SELECT s.depth = 0 AND s.state = 'failed' AND s.state_reason = %s AND s.retry_wait_until IS NULL,"
     " (SELECT p.state = 'idle' OR (p.state = 'suspended' AND p.reason = ANY(%s)) FROM hub.session_transition p"
@@ -282,11 +342,15 @@ def rests(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
     (`agent_hub.contexts.watch`) or a due run of its monitor (`agent_hub.monitorops.placement`, only while the mode
     `monitor` is on, never after a person's stop and never again after a session the monitor started has failed)
     starts a new main session restored from the newest checkpoint; the session row keeps `failed` and its reason.
-    Every other failure keeps the task `failed`."""
+    The same holds for a main session the hub's watchdog ended `stalled` in a resume that began after its turn had
+    ended (`resume_stalled`, task 01a29cae of 2026-12-22): the resume did not come back, but nothing of the session was
+    lost with it. Every other failure keeps the task `failed`."""
     failed, ended = cast(
         tuple[bool, bool | None],
         connection.execute(_BEFORE_FAILED, (RESTS, sorted(CUT_REASONS), session_id)).fetchone(),
     )
+    if not (failed and ended) and resume_stalled(connection, session_id):
+        failed, ended = True, True
     # A session a person stopped needs no check of its own here: a stop moves a session that has a device to
     # `stopping` at once (`agent_hub.tasks.service.control`), so the transition before its failure is `stopping`,
     # never `idle` or `suspended`, and one without a device ends `stopped`. A stop sent to a session that had
@@ -342,8 +406,13 @@ def planned(
         return None
     routed = prompts.routing(connection, [task.id])[str(session_id)]
     # a turn that runs, or whose failure the caller names as the turn's (`was`: the overflow job, whose session's
-    # failed turn ended idle): always; a turn that was broken off: unless a later prompt replaced it
-    cut = was == WORKING or _repeats_cut(connection, session_id, routed)
+    # failed turn ended idle): always; a turn that was broken off, or that ended to wait for work below it and whose
+    # resume then stalled: unless a later prompt replaced it
+    cut = (
+        was == WORKING
+        or _repeats_cut(connection, session_id, routed)
+        or _repeats_open(connection, session_id, cause, was, routed)
+    )
     again = routed.delivered[-1:] if cut and not interrupted else ()
     if not again and not routed.pending:
         return None

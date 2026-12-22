@@ -118,13 +118,24 @@ def failures(connection: Connection, now: datetime, devices: Collection[str] | N
     return {str(row[0]): int(row[1]) for row in connection.execute(query, found).fetchall()}
 
 
+STALLED_RESUME = (
+    "(s.recovery_cause = 'stalled' AND (SELECT p.state FROM hub.session_transition p WHERE p.session_id = f.id"
+    " ORDER BY p.seq DESC OFFSET 1 LIMIT 1) = 'resuming')"
+)
+"""SQL over the attempt `s` and the session `f` it recovers: the hub's watchdog ended `f` in a resume that did not
+come back (`stalled`, the transition before its failure `resuming`; the primary key of `hub.session_transition`)."""
+
+
 def avoided(connection: Connection, session_id: UUID | str) -> str | None:
     """The device a waiting attempt avoids: the device of the session it recovers when that one failed to start - a
-    start cause before it ever worked (module docstring, point 1); None for every other session, also for the attempt
-    after a session that worked and then lost its guest."""
+    start cause before it ever worked (module docstring, point 1) - or when its resume on that device never came back
+    (`STALLED_RESUME`, task 01a29cae of 2026-12-22: the device was online and the hub's attempt went to it again);
+    None for every other session, also for the attempt after a session that worked and then lost its guest. A stalled
+    resume avoids the device but is no start failure: the device's count (`failures`) is unchanged."""
     row = connection.execute(
         "SELECT f.device_id FROM hub.session s JOIN hub.session f ON f.id = s.recovery_of"
-        " WHERE s.id = %s AND s.recovery_cause = ANY(%s) AND f.device_id IS NOT NULL AND f.first_working_at IS NULL",
+        " WHERE s.id = %s AND f.device_id IS NOT NULL"
+        f" AND ((s.recovery_cause = ANY(%s) AND f.first_working_at IS NULL) OR {STALLED_RESUME})",
         (session_id, list(START_CAUSES)),
     ).fetchone()
     return None if row is None else str(row[0])
