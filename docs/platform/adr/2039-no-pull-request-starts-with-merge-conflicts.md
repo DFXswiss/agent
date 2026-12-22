@@ -27,7 +27,13 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
 2. **The merge is the platform's existing one.**
    It is the merge `github.merge_base` and the conflict watch compute (`watch._paths`): the merge base from GitHub's compare, the trees of merge base, base tip and head, `merge3.merge_entries` and the line merge of every file both sides changed (`merge_base.resolve`), reading only the contents of those files.
    A head contained in the base tip, or a base tip contained in the head, merges without conflicts and needs no further read; a branch created at the working branch's head needs no compare at all.
-   Every conflict the merge lists counts, as it does for `github.merge_base`; GitHub's `mergeable` cannot serve, as it exists only for a pull request that is already open.
+   GitHub's `mergeable` cannot serve, as it exists only for a pull request that is already open.
+   A task that knows its base names it to `fill`, so a base archive the merge takes is recorded for the task's wipe ([ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md) section 3).
+   **Which listed conflicts count** (decision of the task's main session, 2026-12-22): the platform's merge detects no renames and merges only UTF-8 text up to `merge3.TEXT_LIMIT` line by line, so two kinds it lists are no verdict git would give.
+   - A conflict of a kind the merge judges like git counts: `content` (lines changed on both sides), `mode`, `type` and `protected`.
+   - A conflict of a kind it cannot judge like git counts neither as a conflict nor as clean: `modify_delete` (a deletion against a change may be a rename git merges cleanly) and `binary` (also a text over `merge3.TEXT_LIMIT` or one that is not UTF-8, which git may merge line by line).
+   - When every listed conflict is of the second kind, the operation ends in `mergeability_unknown`, not retryable, naming those files after the way out of section 4 (a); nothing is created.
+   - When at least one listed conflict is of the first kind, the operation is refused with `head_conflicts_with_base`, and the files of the second kind are named with their kind.
 3. **The way out** is in the message.
    For a pull request: create a new branch from the current base and carry the own change over.
    Stack only as section 5a says: when the work is impossible without another pull request's unmerged code and that pull request is free of conflicts (`mergeable` freshly read true), branch from it, name it under `Depends on` and still open the pull request against the base branch.
@@ -72,6 +78,8 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
 6. **Not covered.**
    A pull request opened with `gh pr create`, on GitHub's web page or by a local agent outside the platform's operations, and a branch a local agent pushes with git, pass none of these executors.
    The conflict watch still tells a conflict of such a pull request once it is linked to a task.
+   Conflicts that only rename detection shows - a rename against a rename of the same file, a rename against an added file - are not seen by the platform's merge, as in the conflict watch (`watch._paths`); a declared gap (decision of the task's main session, 2026-12-22).
+   GitHub's own `mergeable` of the opened pull request and the conflict watch remain the later net for them.
 7. **Where it runs.**
    The check runs in the operation's execution, in the runner's executors of the two types, with its outcome in the operation's result or error.
    It is no hub request path: every Agent API endpoint and every statement stays within 100 ms ([E-87](../KONZEPT.md#e-87)), and a merge of three trees with GitHub reads takes seconds.
@@ -100,3 +108,4 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
   Section 5a there: a branch stacked on a conflict-free pull request's branch whose pull request into the base branch passes, and one stacked on a conflicting pull request's branch that is refused (the incident).
   Section 5 there: the technical check against a given base that is another branch, the adoption of an open pull request, a clean release pull request.
   Also a clean and a conflicting back-merge (which needs a person), the conflict-resolution branch a person made, a clean starting point other than the working branch and a commit behind it, an orphan branch, a fork's head and a repository without `develop`.
+  Section 2 there: a rename against a change is `mergeability_unknown`, a line conflict next to a binary one is refused, and a base archive the check takes is recorded for the task.

@@ -252,7 +252,7 @@
   "head_conflicts_with_base": {
     "title": "Would start with merge conflicts",
     "body": "The platform created neither the branch nor the pull request: its head does not merge into the current head of its base without conflicts, and no work may start with merge conflicts.",
-    "action": "The AI starts again from the current base branch."
+    "action": "The AI starts again from the current base branch; for a back-merge or a branch for another base it asks you."
   },
   "header_invalid": {
     "title": "Invalid header",
@@ -482,7 +482,7 @@
   "mergeability_unknown": {
     "title": "Conflicts could not be checked",
     "body": "The platform could not tell whether the new branch or pull request merges into its base without conflicts, so it created nothing.",
-    "action": "No action needed. The platform tries again; the AI may start from the current base branch."
+    "action": "No action needed. The platform tries again where that can help; otherwise the AI starts again from the current base branch, and for a branch for another base it asks you."
   },
   "mode_needs": {
     "title": "This working mode needs another one",

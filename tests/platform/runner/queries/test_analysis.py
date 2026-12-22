@@ -380,6 +380,44 @@ def test_a_guest_without_params_lost_sees_it_as_upstream_error(rig: Rig) -> None
     analysis(rig, body)
 
 
+def test_a_guest_without_adr_2039_sees_the_start_codes_as_older_ones(rig: Rig) -> None:
+    """`subagents.guest_features.STARTS`: a guest without the change ADR-2039 knows neither `head_conflicts_with_base`
+    nor `mergeability_unknown`; it reads `conflicts_unresolved` and `upstream_error` in the counts and in the list of
+    `list_workgroup_operations`, a guest with the change the codes themselves."""
+
+    async def body(k: RKit, hub: AnalysisHub) -> None:
+        sid = await k.session(1)
+        await k.instruct(sid, ALICE)
+        others = [
+            "ADR-631",
+            "HOST-BRIDGE",
+            "ADR-983",
+            "ADR-1145",
+            "MERGE-RELEASE-BASE",
+            "RUNNER-OUTDATED",
+            "PARAMS-LOST",
+        ]
+        found: list[object] = []
+        for changes in (others, [*others, "ADR-2039"]):
+            async with k.env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.golden SET guest_version = %s, guest_changes = %s", ("0.33.0", changes)
+                )
+            for code in ("head_conflicts_with_base", "mergeability_unknown"):
+                group = {"type": "github.create_branch", "state": "failed", "error_code": code, "count": 1}
+                hub.raw["operations"] = (200, {"groups": [group], "truncated": False})
+                groups = (await k.ok(sid, "list_workgroup_operations", {"group_by": "type"}))["groups"]
+                found.append(groups[0]["error_code"])
+                row = {**operation_row(), "type": "github.create_branch", "state": "failed", "error_code": code}
+                hub.raw["operations"] = (200, {"operations": [row], "next_before": None})
+                listed = (await k.ok(sid, "list_workgroup_operations"))["operations"]
+                found.append(listed[0]["error_code"])
+        older = ["conflicts_unresolved"] * 2 + ["upstream_error"] * 2
+        assert found == [*older, *(["head_conflicts_with_base"] * 2 + ["mergeability_unknown"] * 2)]
+
+    analysis(rig, body)
+
+
 def test_get_metrics_reads_a_series_of_an_entity_of_the_workgroup(rig: Rig) -> None:
     async def body(k: RKit, hub: AnalysisHub) -> None:
         sid = await k.session(1)

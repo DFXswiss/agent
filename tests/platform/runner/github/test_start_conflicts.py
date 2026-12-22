@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -25,20 +26,31 @@ import httpx
 import pytest
 
 from agent_doubles.github.repos import SeedError
+from agent_runner.crypto.ids import uuid7
 from agent_runner.github import merge_base, start_conflicts
 from agent_runner.github.client import GitHubError
+from agent_runner.github.executors import EXECUTORS
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.operations.failures import OPERATION_ERROR_CODES
 from agent_runner.subagents import guest_features
 
 from ..credentials.kit import ALICE, Env, github_body, kit_env, make_record
 from .conftest import REPO, TOKEN, GitHub
-from .test_executors import execute, fails
+from .test_executors import context_for, execute, fails
 
 SECOND = "octo-org/second"
 BACK = "octo-org/backmerge"
 FORK = "octo-user/hello"
 APP = "src/app.py"
+MANY = "octo-org/many"
+MANY_FILES = merge_base.BLOB_READS_CHEAP + 1
+"""More files changed on both sides than `merge_base.BLOB_READS_CHEAP`: the base's contents come from its archive."""
+RENAMES = "octo-org/renames"
+TASK = "01a29df2-b9a0-741e-bc53-d9cc8e202c29"
+
+
+def _many(n: int) -> str:
+    return f"m/{n:02d}.txt"
 
 
 def world() -> dict[str, Any]:
@@ -133,9 +145,55 @@ def world() -> dict[str, Any]:
                     {"name": "forkclean", "from": "develop", "commits": [{"files": {"docs/g.md": "g\n"}}]},
                 ],
             },
+            {
+                "full_name": MANY,
+                "branches": [
+                    {"name": "main", "commits": [{"files": {_many(n): f"{n}a\nb\n{n}c\n" for n in range(MANY_FILES)}}]},
+                    {
+                        "name": "develop",
+                        "from": "main",
+                        "commits": [{"files": {_many(n): f"{n}A\nb\n{n}c\n" for n in range(MANY_FILES)}}],
+                    },
+                    {
+                        "name": "wide",
+                        "from": "main",
+                        "commits": [{"files": {_many(n): f"{n}a\nb\n{n}C\n" for n in range(MANY_FILES)}}],
+                    },
+                ],
+            },
+            {
+                "full_name": RENAMES,
+                "branches": [
+                    {
+                        "name": "main",
+                        "commits": [{"files": {"a.py": "1\n2\n3\n", "data.bin": "x\u0000y\n", "app.txt": "p\n"}}],
+                    },
+                    # develop renamed a.py to b.py and changed the binary file and a line of app.txt
+                    {
+                        "name": "develop",
+                        "from": "main",
+                        "commits": [
+                            {"files": {"a.py": None, "b.py": "1\n2\n3\n", "data.bin": "x\u0000z\n", "app.txt": "q\n"}}
+                        ],
+                    },
+                    # changed the file develop renamed: git merges it cleanly through rename detection
+                    {"name": "edit-renamed", "from": "main", "commits": [{"files": {"a.py": "1\n2\n3\n4\n"}}]},
+                    # the binary file and the same line of app.txt
+                    {
+                        "name": "binary-and-line",
+                        "from": "main",
+                        "commits": [{"files": {"data.bin": "x\u0000w\n", "app.txt": "r\n"}}],
+                    },
+                ],
+            },
         ],
         "installations": [
-            {"id": 31, "account": "octo-org", "repositories": [REPO, SECOND, BACK], "users": ["octo-user"]},
+            {
+                "id": 31,
+                "account": "octo-org",
+                "repositories": [REPO, SECOND, BACK, MANY, RENAMES],
+                "users": ["octo-user"],
+            },
             {"id": 32, "account": "octo-user", "repositories": [FORK], "users": ["octo-user"]},
         ],
     }
@@ -600,6 +658,63 @@ def test_a_merge_larger_than_the_platform_computes_is_not_retried(
         large = await fails(env, "github.create_pull_request", pull("pulls-age-filter"))
         assert (large.code, large.retryable) == ("mergeability_unknown", False)
         assert "refs/heads/w" not in refs(double)
+        assert posted(double) == []
+
+    run(store_dsn, double, body)
+
+
+def test_a_base_archive_the_check_takes_is_recorded_for_the_task(
+    store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path
+) -> None:
+    """ADR-776 section 3: more contents changed on both sides than `merge_base.BLOB_READS_CHEAP` come from the base's
+    archive, and the check names the task, so the archive's use is recorded for the task's wipe. The double answers
+    under its bound address, so the tarball's redirect stays on it."""
+    double = start_github(public=None, world=world())
+    SCRATCH[0] = tmp_path / "tmp"
+
+    async def body(env: Env) -> None:
+        params = {"repo": MANY, "branch": "w", "from": "wide"}
+        session = SimpleNamespace(owner_id=ALICE, id=uuid7(), task_id=TASK)
+        ctx = replace(context_for(env, params), session=session)  # type: ignore[arg-type]
+        created = await EXECUTORS["github.create_branch"](ctx)
+        assert created["branch"] == "w"
+        assert any("/tarball/" in path for path in double.paths())
+        used = await env.rows("SELECT task_id::text FROM runner.github_archive_use")
+        assert used == [(TASK,)]
+
+    run(store_dsn, double, body)
+
+
+def test_a_conflict_the_platform_cannot_judge_like_git_is_unknown(store_dsn: str, double: GitHub) -> None:
+    """ADR-2039 section 2: develop renamed `a.py`, the head changed it - git merges that through rename detection, the
+    platform's merge sees a deletion against a change (`modify_delete`). With only such conflicts the answer is a
+    `mergeability_unknown` that names the files after the way out, never `head_conflicts_with_base`."""
+
+    async def body(env: Env) -> None:
+        unknown = await fails(env, "github.create_pull_request", {**pull("edit-renamed"), "repo": RENAMES})
+        assert (unknown.code, unknown.retryable) == ("mergeability_unknown", False)
+        message = str(unknown.message)
+        assert "a deletion against a change may be a rename" in message
+        assert "github.create_branch with from develop" in message
+        assert message.index("human.question") < message.index("Files it cannot judge (1): a.py.")
+        assert len(message) <= 1024
+        params = {"repo": RENAMES, "branch": "w", "from": "edit-renamed"}
+        unknown = await fails(env, "github.create_branch", params)
+        assert unknown.code == "mergeability_unknown"
+        assert "refs/heads/w" not in refs(double, RENAMES)
+        assert posted(double) == []
+
+    run(store_dsn, double, body)
+
+
+def test_a_line_conflict_next_to_a_binary_one_is_refused(store_dsn: str, double: GitHub) -> None:
+    """ADR-2039 section 2: one conflict the platform judges like git (`content`) refuses the start; the binary file
+    that conflicts as well is named with its kind."""
+
+    async def body(env: Env) -> None:
+        refused = await fails(env, "github.create_pull_request", {**pull("binary-and-line"), "repo": RENAMES})
+        assert refused.code == "head_conflicts_with_base"
+        assert str(refused.message).endswith("Conflicting files (2): app.txt, data.bin (binary).")
         assert posted(double) == []
 
     run(store_dsn, double, body)

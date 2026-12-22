@@ -252,7 +252,7 @@
   "head_conflicts_with_base": {
     "title": "Würde mit Merge-Konflikten starten",
     "body": "Die Plattform hat weder den Branch noch den Pull Request angelegt: sein Kopf lässt sich nicht ohne Konflikte in den aktuellen Stand seiner Basis mergen, und keine Arbeit darf mit Merge-Konflikten starten.",
-    "action": "Die KI beginnt neu vom aktuellen Basis-Branch."
+    "action": "Die KI beginnt neu vom aktuellen Basis-Branch; bei einem Back-Merge oder einem Branch für eine andere Basis fragt sie dich."
   },
   "header_invalid": {
     "title": "Ungültiger Header",
@@ -482,7 +482,7 @@
   "mergeability_unknown": {
     "title": "Konflikte konnten nicht geprüft werden",
     "body": "Die Plattform konnte nicht feststellen, ob sich der neue Branch oder Pull Request ohne Konflikte in seine Basis mergen lässt, und hat deshalb nichts angelegt.",
-    "action": "Keine Aktion nötig. Die Plattform versucht es erneut; die KI kann vom aktuellen Basis-Branch beginnen."
+    "action": "Keine Aktion nötig. Die Plattform versucht es erneut, wo das hilft; sonst beginnt die KI neu vom aktuellen Basis-Branch, und bei einem Branch für eine andere Basis fragt sie dich."
   },
   "mode_needs": {
     "title": "Diese Arbeitsweise braucht eine andere",

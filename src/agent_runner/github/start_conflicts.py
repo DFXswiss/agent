@@ -27,7 +27,16 @@ head, merges without conflicts and costs nothing more), the three trees (`merge_
 `merge3.merge_entries` and the line merge of every file both sides changed (`merge_base.resolve`), reading only the
 contents of those files
 (`merge_base.fill`: the base's archive when many are missing, else `GET /git/blobs`; a fork head's own contents from the
-fork). Every conflict the merge lists counts, as it does for `github.merge_base`.
+fork); the task is named to `fill`, so a base archive it takes is recorded for the task's wipe (ADR-776 section 3).
+
+**What counts** (ADR-2039 section 2, a decision of the task's main session): a conflict of a kind the platform's merge
+judges like git - `content` (lines), `mode`, `type`, `protected` - is a conflict. A conflict of a kind it cannot judge
+like git (`UNJUDGED`) is none: `modify_delete` may be a rename git merges cleanly, as `merge3` detects no renames, and
+`binary` is also a text over `merge3.TEXT_LIMIT` or one that is not UTF-8, which git may merge line by line. When every
+listed conflict is of such a kind the answer is `mergeability_unknown` (not retryable, `UNJUDGED_TEXT`, the files after
+the way out); when at least one judged conflict is listed, the start is refused and the unjudgeable files are named
+with their kind. Conflicts only rename detection shows (rename against rename, rename against add) are not seen
+(ADR-2039 section 6).
 
 **Refused** with `head_conflicts_with_base` (not retryable): nothing is created; the message names the conflicting
 files (`MAX_PATHS_NAMED`, then how many more) after the way out (`PULL_REFUSED`, `BRANCH_REFUSED`), so a message cut to
@@ -112,6 +121,17 @@ TOO_LARGE_STEP = (
     " (github.create_branch with from {base}) and carry your change over, which always passes; or make the change"
     " smaller, or resolve the merge with {base} locally and push it, so less of the two sides differs. A new branch"
     " whose pull request will target another base than {base}: ask a person with human.question."
+)
+UNJUDGED = frozenset({"modify_delete", "binary"})
+"""The conflict kinds the platform's merge cannot judge like git (module docstring, "What counts"): `modify_delete` may
+be a rename git merges cleanly (`merge3` detects no renames), and `binary` is also a text over `merge3.TEXT_LIMIT` or
+one that is not UTF-8, which git may merge line by line."""
+UNJUDGED_TEXT = (
+    "Nothing was created: the platform could not tell whether {head} merges into the current head of {base} without"
+    " conflicts - every conflict its merge lists is of a kind it cannot judge like git (a deletion against a change may"
+    " be a rename; a binary file, a text over 1 MiB or a text that is not UTF-8 is not merged line by line), and an"
+    " unknown answer counts neither as clean nor as a conflict (ADR-2039). {step} Files it cannot judge ({count}):"
+    " {paths}."
 )
 
 
@@ -267,15 +287,15 @@ async def _common(client: GitHubClient, start: Start) -> str | None:
     return ops.text(ops.obj(ops.obj(answer.data).get("merge_base_commit")).get("sha"), ops.SHA_RE)
 
 
-async def _merged(ctx: OperationContext, client: GitHubClient, start: Start, common: str) -> list[str]:
-    """The conflicting paths of the merge of the base tip into the head (module docstring, "The merge")."""
+async def _merged(ctx: OperationContext, client: GitHubClient, start: Start, common: str) -> dict[str, str]:
+    """The conflicts of the merge of the base tip into the head with their kinds (module docstring, "The merge")."""
     fmt = gitobj.object_format(start.head_sha)
     o = await merge_base.tree_files(client, start.repo, common, fmt)
     b = await merge_base.tree_files(client, start.repo, start.base_sha, fmt)
     a = await merge_base.tree_files(client, start.head_repo, start.head_sha, fmt)
     plan = await bulkio.run(merge3.merge_entries, o, a, b)
     if not plan.content:
-        return sorted(plan.conflicts)
+        return plan.conflicts
     base_side = {b[path][1] for path in plan.content} | {o[path][1] for path in plan.content if path in o}
     head_side = {a[path][1] for path in plan.content} - base_side
     task_id = getattr(ctx.session, "task_id", None)
@@ -284,13 +304,33 @@ async def _merged(ctx: OperationContext, client: GitHubClient, start: Start, com
     scratch = await bulkio.run(snapshot.fresh, ctx.context, name, task_id)
     try:
         store = await bulkio.run(merge_base.Store, scratch / "blobs", set(), fmt)
-        await merge_base.fill(ctx.context, client, start.repo, (start.base_sha,), wanted=base_side, store=store)
-        await merge_base.fill(ctx.context, client, start.head_repo, (), wanted=head_side, store=store)
+        # the task is named, so a base archive it takes is recorded for its wipe (ADR-776 section 3)
+        await merge_base.fill(
+            ctx.context, client, start.repo, (start.base_sha,), wanted=base_side, store=store, task_id=task_id
+        )
+        await merge_base.fill(ctx.context, client, start.head_repo, (), wanted=head_side, store=store, task_id=task_id)
         labels = merge3.Labels(start.head_name, start.base_ref)
         outcome = await bulkio.run(lambda: merge_base.resolve(plan, o, a, b, store=store, labels=labels))
     finally:
         await bulkio.run(snapshot.remove, ctx.context, name)
-    return sorted(outcome.conflicts)
+    return outcome.conflicts
+
+
+def _judged(start: Start, conflicts: Mapping[str, str]) -> list[str]:
+    """The conflicts that refuse the start (module docstring, "What counts"): none when the merge lists none;
+    `mergeability_unknown` (not retryable) when every one is of a kind the platform's merge cannot judge like git
+    (`UNJUDGED`); else every one, the unjudgeable ones marked with their kind."""
+    if conflicts and all(kind in UNJUDGED for kind in conflicts.values()):
+        paths = sorted(conflicts)
+        message = UNJUDGED_TEXT.format(
+            head=start.head_name,
+            base=start.base_ref,
+            step=TOO_LARGE_STEP.format(base=start.base_ref),
+            count=len(paths),
+            paths=_paths(paths),
+        )
+        raise OperationFailed(UNKNOWN, retryable=False, message=message)
+    return [path if conflicts[path] not in UNJUDGED else f"{path} ({conflicts[path]})" for path in sorted(conflicts)]
 
 
 async def conflicting_paths(ctx: OperationContext, client: GitHubClient, start: Start) -> list[str]:
@@ -303,10 +343,11 @@ async def conflicting_paths(ctx: OperationContext, client: GitHubClient, start: 
             common = await _common(client, start)
             if common is None or common in (start.base_sha, start.head_sha):
                 return []
-            return await _merged(ctx, client, start, common)
+            conflicts = await _merged(ctx, client, start, common)
     except merge_base.TooManyBlobs:
         raise _unknown(start, retryable=False) from None
     except OperationFailed as failed:
         if failed.code != "size_exceeded":
             raise
         raise _unknown(start, retryable=False) from None
+    return _judged(start, conflicts)

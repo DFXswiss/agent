@@ -2127,24 +2127,24 @@
     "en": {
       "title": "Would start with merge conflicts",
       "body": "The platform created neither the branch nor the pull request: its head does not merge into the current head of its base without conflicts, and no work may start with merge conflicts.",
-      "action": "The AI starts again from the current base branch."
+      "action": "The AI starts again from the current base branch; for a back-merge or a branch for another base it asks you."
     },
     "de": {
       "title": "Würde mit Merge-Konflikten starten",
       "body": "Die Plattform hat weder den Branch noch den Pull Request angelegt: sein Kopf lässt sich nicht ohne Konflikte in den aktuellen Stand seiner Basis mergen, und keine Arbeit darf mit Merge-Konflikten starten.",
-      "action": "Die KI beginnt neu vom aktuellen Basis-Branch."
+      "action": "Die KI beginnt neu vom aktuellen Basis-Branch; bei einem Back-Merge oder einem Branch für eine andere Basis fragt sie dich."
     }
   },
   "mergeability_unknown": {
     "en": {
       "title": "Conflicts could not be checked",
       "body": "The platform could not tell whether the new branch or pull request merges into its base without conflicts, so it created nothing.",
-      "action": "No action needed. The platform tries again; the AI may start from the current base branch."
+      "action": "No action needed. The platform tries again where that can help; otherwise the AI starts again from the current base branch, and for a branch for another base it asks you."
     },
     "de": {
       "title": "Konflikte konnten nicht geprüft werden",
       "body": "Die Plattform konnte nicht feststellen, ob sich der neue Branch oder Pull Request ohne Konflikte in seine Basis mergen lässt, und hat deshalb nichts angelegt.",
-      "action": "Keine Aktion nötig. Die Plattform versucht es erneut; die KI kann vom aktuellen Basis-Branch beginnen."
+      "action": "Keine Aktion nötig. Die Plattform versucht es erneut, wo das hilft; sonst beginnt die KI neu vom aktuellen Basis-Branch, und bei einem Branch für eine andere Basis fragt sie dich."
     }
   }
 }

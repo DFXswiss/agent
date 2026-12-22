@@ -6031,6 +6031,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - No start with merge conflicts (ADR-2039, while the device state names the order `conflict_free_start`): before anything is written, a resolved commit that is not the current head of the repository's working branch is merged with that head.
     The working branch is the first of the order's `working_branches` that exists, in the hub's order (today `develop`, then `:default`, the default branch); none existing is `not_found`.
     Conflicting files refuse it with `head_conflicts_with_base` (not retryable, the message names up to 20 files and the next step), a merge that cannot be told with `mergeability_unknown`.
+    Conflicts of the kinds `modify_delete` and `binary` count as neither (the merge detects no renames and merges only UTF-8 text up to 1 MiB): only such conflicts are `mergeability_unknown`, not retryable; next to another conflict they are named with their kind (ADR-2039 section 2).
     A commit that merges cleanly, one behind the working branch and one without a common history with it stay allowed.
     The operation does not know the base the branch's pull request will target, so the refusal's next step is: for a pull request into the working branch, create the branch from its current head instead; for one into another base, ask a person with `human.question`; after `mergeability_unknown`, request it again later (ADR-2039 section 3).
 - Type: `github.commit`
@@ -6080,7 +6081,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - No start with merge conflicts (ADR-2039, while the device state names the order `conflict_free_start`): after the look for an open pull request of the same head and base, which is answered as above, the executor merges the head with the current head of the given base.
     The given base counts, also a release branch; the head commit of a fork's head is read in the fork.
     A base that is another pull request's branch is technically checked against that branch, but no text recommends it: stacked work still targets the base branch (ADR-2039 section 5a).
-    Conflicting files refuse it with `head_conflicts_with_base` (not retryable, the message names up to 20 files and the next step), a merge it cannot tell with `mergeability_unknown` (retryable while GitHub did not answer a read); nothing is opened then.
+    Conflicting files refuse it with `head_conflicts_with_base` (not retryable, the message names up to 20 files and the next step), a merge it cannot tell with `mergeability_unknown` (retryable while GitHub did not answer a read; not retryable when every conflict is `modify_delete` or `binary`, ADR-2039 section 2); nothing is opened then.
   - Result: `{number,url,id,draft}`
 - Type: `github.comment`
   - Params: `{repo,number,body,a38_review?}`
@@ -6749,7 +6750,7 @@ With the hub's default such a request without a size gets 1 core; the runner ref
 Every other device reads for it the code of the same refusal before, by the operation's type (`params_invalid`, for a `github.merge` `rights_denied`), also in its lists of operations.
 `params_lost` (the hub cannot route a registration that names `handover` to the central executor of the operation's route, which kept the parameters of its pre-check: nothing ran, and a new attempt starts with a new route; §8.3, ADR-538 §4b point 1).
 `head_conflicts_with_base` (while the switch `conflict_free_start` is on, `github.create_pull_request` or `github.create_branch` refused a head that does not merge into the current head of its base without conflicts; nothing was created, and the message names the conflicting files and the next step; ADR-2039).
-`mergeability_unknown` (the same executors could not tell whether the head merges without conflicts; nothing was created; retryable while GitHub did not answer a read of the merge; ADR-2039).
+`mergeability_unknown` (the same executors could not tell whether the head merges without conflicts, also when every conflict is of a kind the merge cannot judge like git, `modify_delete` or `binary`; nothing was created; retryable while GitHub did not answer a read of the merge; ADR-2039).
 A guest without the change `ADR-2039` reads them as `conflicts_unresolved` and `upstream_error`, with the same message.
 Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart

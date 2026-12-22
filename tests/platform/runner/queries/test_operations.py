@@ -429,6 +429,41 @@ def test_a_guest_without_params_lost_reads_it_as_upstream_error(rig: Rig) -> Non
     run(rig, body)
 
 
+def test_a_guest_without_adr_2039_reads_the_start_codes_as_older_ones(rig: Rig) -> None:
+    """`subagents.guest_features.STARTS`: a guest without the change ADR-2039 knows neither `head_conflicts_with_base`
+    nor `mergeability_unknown`; it reads `conflicts_unresolved` and `upstream_error` in `list_operations`, a guest
+    with the change the codes themselves."""
+
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        await _received(k, sid, "github.create_branch", error_code="head_conflicts_with_base")
+        await _received(k, sid, "github.create_pull_request", error_code="mergeability_unknown")
+        found: list[object] = []
+        others = [
+            "ADR-631",
+            "HOST-BRIDGE",
+            "ADR-983",
+            "ADR-1145",
+            "MERGE-RELEASE-BASE",
+            "RUNNER-OUTDATED",
+            "PARAMS-LOST",
+        ]
+        for changes in (others, [*others, "ADR-2039"]):
+            async with k.env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.golden SET guest_version = '0.70.0', guest_changes = %s", (changes,))
+            listed = (await k.ok(sid, "list_operations"))["operations"]
+            found.append(sorted((row["type"], row["error_code"]) for row in listed))
+        assert found == [
+            [("github.create_branch", "conflicts_unresolved"), ("github.create_pull_request", "upstream_error")],
+            [
+                ("github.create_branch", "head_conflicts_with_base"),
+                ("github.create_pull_request", "mergeability_unknown"),
+            ],
+        ]
+
+    run(rig, body)
+
+
 def test_the_older_forms_of_params_lost() -> None:
     """`without_lost_codes`, `lost_code` and `code_for` name `params_lost` `upstream_error` for a guest without `LOST`
     and leave everything else."""
