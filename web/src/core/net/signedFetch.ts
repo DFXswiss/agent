@@ -121,10 +121,37 @@ export function hostOf(origin: string): string {
 export class SignedClient {
   readonly #options: ClientOptions;
   readonly #now: () => number;
+  /**
+   * The plain reads (`GET` without body, signal or headers) whose request is not sent yet, by session key and address
+   * (ADR-1191, the hidden tabs of 2026-12-19: up to 20 identical reads at once, from components that read again on the
+   * same live frame). A caller that asks the same read before its request is sent - while it is being signed - shares
+   * it: the request leaves after every sharer's call, so each gets an answer read after its reason to read. A caller
+   * that asks once the request has left sends one of its own at once: requests run side by side and none waits for
+   * another one's answer (06-web.md section 12.2a). Nothing is kept once a request has left (no answer across loads,
+   * rule E-58), and the session key in the key keeps sessions apart (the request is signed by the session of its key).
+   */
+  readonly #unsent = new Map<string, Promise<unknown>>();
 
   constructor(options: ClientOptions) {
     this.#options = options;
     this.#now = options.now ?? Date.now;
+  }
+
+  /** The answer of a plain read of `target`, shared as `#unsent` says; each sharer gets a copy of its own. */
+  #read(target: string): Promise<unknown> {
+    // the key only: the request itself checks the session (`checkSession`), so a notice is reported once per request
+    const session = this.#options.session();
+    if (session === null) return this.#exchange('GET', target, {});
+    const key = `${session.keyId} ${target}`;
+    const unsent = this.#unsent.get(key);
+    if (unsent !== undefined) return unsent.then((body) => structuredClone(body));
+    const forget = () => {
+      if (this.#unsent.get(key) === request) this.#unsent.delete(key);
+    };
+    const request: Promise<unknown> = this.#exchange('GET', target, {}, forget);
+    this.#unsent.set(key, request);
+    request.then(forget, forget); // a request that failed before it was sent leaves no entry either
+    return request;
   }
 
   /** Reports `expiring` if the session ends within `RENEW_BEFORE_MS`; returns the session. */
@@ -139,7 +166,7 @@ export class SignedClient {
     this.#options.onSession?.(notice);
   }
 
-  async #send(method: string, target: string, options: RequestOptions, accept: string) {
+  async #send(method: string, target: string, options: RequestOptions, accept: string, leaving?: () => void) {
     const session = this.checkSession();
     const body = options.body === undefined ? new Uint8Array(0) : utf8(JSON.stringify(options.body));
     const sent: SentRequest = {
@@ -172,6 +199,7 @@ export class SignedClient {
     }
     if (options.signal !== undefined) init.signal = options.signal;
     let response: Response;
+    leaving?.(); // signed: the request leaves now, and later callers of the same read send their own (`#unsent`)
     try {
       response = await this.#options.fetch(target, init);
     } catch (error) {
@@ -192,7 +220,12 @@ export class SignedClient {
    * `time_skew` for an answer whose signature does not verify (also an unsigned 2xx answer).
    */
   async request(method: string, target: string, options: RequestOptions = {}): Promise<unknown> {
-    const { response, sent } = await this.#send(method, target, options, 'application/json');
+    const plain = options.body === undefined && options.signal === undefined && options.headers === undefined;
+    return method === 'GET' && plain ? this.#read(target) : this.#exchange(method, target, options);
+  }
+
+  async #exchange(method: string, target: string, options: RequestOptions, leaving?: () => void): Promise<unknown> {
+    const { response, sent } = await this.#send(method, target, options, 'application/json', leaving);
     let raw: Uint8Array;
     try {
       raw = new Uint8Array(await response.arrayBuffer());

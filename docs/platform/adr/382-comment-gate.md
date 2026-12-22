@@ -60,6 +60,9 @@ guest (a session's sandbox, not the platform); rewriting the text (the session m
    request (`params.base` of a new one, `base.ref` of an existing one, the default branch when GitHub names none):
    the first of `.github/CONTRIBUTING.md`, `CONTRIBUTING.md`, `docs/CONTRIBUTING.md` (GitHub's own order) that
    exists.
+   2026-12-22 (ahead of package S6 of ADR-2032, which later replaces this read by the mirror): the hub's facts build (`agent_hub.automerge.rules.text_read.contributing`) asks
+   `.github/CONTRIBUTING.md` only when the listing of `.github` at the same ref names it; the order and the file that
+   binds stay as above (inventory row H-45 of docs/platform/github-request-inventory/hub.md, note 19).
    The rule it states is the line `Visible summary: at most <n> sentences of English, then at most <m>
    sentences of German, labeled `EN:` / `DE:` on their own lines.` (one to ten, in words or digits; the German part
    may be left out).

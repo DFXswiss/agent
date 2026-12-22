@@ -1512,6 +1512,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("uncounted", INT),
         ("complete", BOOL),
         ("unattributed", INT),
+        # the open pull requests older than each bound of the age filter (ADR-1516 section 11, migration
+        # 20261222132551_core_pull_open_history_age), null in a snapshot written before it
+        ("older_24h", INT),
+        ("older_3d", INT),
+        ("older_7d", INT),
     ],
     "core_pull_open_person": [
         ("snapshot_id", U),
@@ -1520,6 +1525,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("person_id", U),
         ("wg_id", U),
         ("open", INT),
+        ("older_24h", INT),
+        ("older_3d", INT),
+        ("older_7d", INT),
     ],
     # the shadow of the hub's pull request orchestration (ADR-1661, migration 20261218175158_pr_flow_intent)
     "core_pull_intent": [
