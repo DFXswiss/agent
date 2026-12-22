@@ -197,6 +197,9 @@ PREVIOUS = (
 )
 """The sample before the newest one of an entity (`net_rates`), joined as `prev`."""
 _FLOATS = RATIOS | {"mem_psi_some_avg10", "mem_psi_some_avg60", "mem_psi_full_avg10", "mem_psi_full_avg60"}
+FLOAT_COLUMNS = _FLOATS
+"""The sample columns `sample_json` answers as JSON numbers with a fraction (`agent_hub.platform.fleet` writes the same
+numbers in SQL)."""
 _AT = {name: index for index, name in enumerate(LATEST_COLUMNS)}
 """The position of each of `LATEST_COLUMNS` in a stored sample (`sample_json`)."""
 _PLAIN, _REAL, _LIST = 0, 1, 2

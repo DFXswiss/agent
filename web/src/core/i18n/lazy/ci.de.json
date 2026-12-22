@@ -43,6 +43,7 @@
   "reason.archive_missing": "das Archiv des Heads fehlte",
   "reason.checks_unavailable": "Prüfungen sind auf dem Gerät ausgeschaltet",
   "reason.other": "ein anderer Grund",
+  "reason.lifetime": "die Lebensdauer der VM von 90 Minuten war um",
   "reason": "Grund: {reason}",
   "exit": "Exit-Code {code}",
   "none": "–",

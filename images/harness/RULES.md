@@ -417,7 +417,10 @@ Operation types and parameter examples:
   vault, as for `workvm_exec` below - optional).
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
   part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
-  be `pending` first:
+  be `pending` first.
+  While the platform's lifetime rule for test VMs is on, the result also names `lifetime`: the run's VM lives at most
+  90 minutes from its start, so a longer `timeout_seconds` is cut and such a run ends `timed_out` with the reason
+  `lifetime`; split a longer suite into several runs:
   `{"type": "test.run", "params": {"kind": "unit", "cpus": 4, "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
   `idle_seconds` 60-3600 optional); it returns the open one when there is one:
@@ -556,9 +559,10 @@ Operation types and parameter examples:
   never one whose name holds deploy, release, prd, prod,
   production or publish, and never a dispatch on develop, staging, main or master, a `refs/`, `heads/`, `tags/` or
   `remotes/` name or a SHA: such a request is refused at once (`params_invalid`, the pointer names the field).
-  It runs only while the workflow file on your branch is the same as on the repository's default branch (a changed or
-  new workflow, also one of a branch your pull request is stacked on, is dispatched by a person); that and every other
-  refusal is `rights_denied` with the reason.
+  It runs only while the workflow file on your branch is one the repository's default branch held: your branch did not
+  change it since it left the default branch (a workflow your branch changed or added, also through a branch your pull
+  request is stacked on, is dispatched by a person, and a branch cut from a commit of a merged branch first merges the
+  default branch); that and every other refusal is `rights_denied` with the reason.
   Whether the branch belongs to a pull request of this task the platform decides from the pull requests registered
   for this task (opened with `github.create_pull_request` on any device, or linked by a person), not from your session.
   The run is held to the checked head: a push to the branch after the check refuses the dispatch, and a run GitHub
@@ -1277,6 +1281,9 @@ The tools of the MCP server
    one line per blocker, `pending`, `unclear` (a request may exist: check `merge list`), or `cancelled` or `failed`
    with the hub's reason; a refusal for lack of
    rights (`no_grant`) is for your user's merge manager to settle.
+   On your user's word and with your user's rights you carry the answer's steps out yourself when the base is no
+   release base (`merge manager-set` as an admin, `merge grant-set` as a merge manager; ADR-1905, amendment of
+   2026-12-22); a grant into `staging` or `main` stays your user's own act.
    A finished draft is blocked `draft` with its step out of draft: run `pr ready <owner>/<name>#<n>`, which hands it
    to the pull request's task as a Ready order only (its session checks the head, takes it out of draft under the
    Ready rule and reports, ADR-1905); a Ready order asks for no merge, so run `pr merge` again only on your user's
