@@ -74,20 +74,14 @@ hub maps each session to its task (`TASKS_OF`, by the primary key); a session th
 task."""
 
 
-_TAKES = (
-    "(EXCLUDED.reset_at > w.reset_at OR (EXCLUDED.reset_at = w.reset_at"
-    " AND EXCLUDED.rate_limit - EXCLUDED.remaining >= w.rate_limit - w.remaining))"
-)
-"""The incoming word replaces the device's limit and remaining: a later window, or in the same window a consumption
-(limit minus remaining) at least as high as the stored one's (`WORD_UPSERT`)."""
-
 WORD_UPSERT = (
     "INSERT INTO hub.github_budget_word AS w"
     " (device_id, identity, resource, rate_limit, remaining, reset_at, seen_at, received_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (identity, resource, device_id) DO UPDATE SET"
-    " rate_limit = CASE WHEN " + _TAKES + " THEN EXCLUDED.rate_limit ELSE w.rate_limit END,"
-    " remaining = CASE WHEN " + _TAKES + " THEN EXCLUDED.remaining ELSE w.remaining END,"
+    " rate_limit = CASE WHEN EXCLUDED.reset_at >= w.reset_at THEN EXCLUDED.rate_limit ELSE w.rate_limit END,"
+    " remaining = CASE WHEN EXCLUDED.reset_at > w.reset_at THEN EXCLUDED.remaining"
+    " WHEN EXCLUDED.reset_at = w.reset_at THEN LEAST(w.remaining, EXCLUDED.remaining) ELSE w.remaining END,"
     " seen_at = CASE WHEN EXCLUDED.reset_at > w.reset_at THEN EXCLUDED.seen_at"
     " WHEN EXCLUDED.reset_at = w.reset_at THEN GREATEST(w.seen_at, EXCLUDED.seen_at) ELSE w.seen_at END,"
     " reset_at = GREATEST(w.reset_at, EXCLUDED.reset_at),"
@@ -96,12 +90,9 @@ WORD_UPSERT = (
 """A device's word on a budget (`hub.github_budget_word`). One device can carry two reporters of the same budget - the
 CI controller and its runner's daemon both report the App installation under the runner's device - so a word replaces
 the row only as GitHub's own word moves: a word of a later window (a later `reset`) replaces it, within the same window
-the limit and remaining of the word with the higher consumption (limit minus remaining) stay (`_TAKES`; an older, lower
-consumption of the other reporter never replaces a newer, higher one), and a word of an earlier window changes no
-figure. The consumption, not the remaining, decides within a window: when GitHub raises the limit within the window its
-remaining rises, and the lower remaining with the new limit would hold reads below a floor for the rest of the window
-(ADR-1914 section 2c, owner order of 2026-12-22); at one limit it is the lower remaining, as before. `received_at`
-always moves: the device is alive."""
+the lower remaining stays (GitHub's remaining only falls in a window; an older, higher word of the other reporter never
+replaces a newer, lower one), and a word of an earlier window changes no figure. `received_at` always moves: the
+device is alive."""
 
 
 _PEAK = (
@@ -481,8 +472,7 @@ def _needed(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> bool:
 
 def _merged_word(item: Item, prior: tuple[Any, ...] | None) -> Item:
     """A kept budget with the device's merged word, as `WORD_UPSERT` keeps it, and the item's own counts, holds and
-    breakdown: within the window of the device's word the limit and remaining of the one with the higher consumption
-    (limit minus remaining; the item's at equal consumption, `_TAKES`); for an
+    breakdown: within the window of the device's word the lower remaining of the two with the item's limit; for an
     item of an older window the device's word itself (its limit, remaining and reset), which `WORD_UPSERT` keeps
     against that item; for a newer window the item's own word, which replaces the device's. One device can carry two
     reporters of one budget (the CI controller and its runner's daemon): the device's first report in an hour, kept for
@@ -495,9 +485,9 @@ def _merged_word(item: Item, prior: tuple[Any, ...] | None) -> Item:
     reset = int(reset_at.timestamp())
     if item.reset < reset:
         return replace(item, limit=int(limit), remaining=int(remaining), reset=reset)
-    if item.reset != reset or item.limit - item.remaining >= int(limit) - int(remaining):
+    if item.reset != reset or item.remaining <= remaining:
         return item
-    return replace(item, limit=int(limit), remaining=int(remaining))
+    return replace(item, remaining=int(remaining))
 
 
 def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) -> None:

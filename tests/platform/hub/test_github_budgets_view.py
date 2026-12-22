@@ -80,24 +80,7 @@ def test_a_word_of_an_ended_window_a_stale_or_a_future_word_counts_for_nothing()
     assert view.merge("i", "core", [word("a", 10, at=NOW - 120)], [], sessions=0, now=NOW) is not None
     two = view.merge("i", "core", [word("a", 10), word("a", 20, limit=7000)], [], sessions=0, now=NOW)
     assert two is not None
-    assert (two.limit, two.remaining, two.devices) == (7000, 20, 1)  # one word: 6 980 used, never 7000 with 10
-
-
-def test_a_limit_raised_within_the_window_is_never_set_against_the_remaining_before_it() -> None:
-    """Owner order of 2026-12-22 (ADR-1914 section 2c): GitHub raised the installation's limit from 6 750 to 12 500
-    within the window. Daemon a still names its word from before (500 left, 6 250 used), daemon b GitHub's word after
-    the raise (6 000 left, 6 500 used). The view takes the one word with the highest consumption - b's - so reads go
-    on; the earlier view paired a's 500 with b's 12 500 and held every read below its floor until the reset. Red
-    before."""
-    words = [word("a", 500), word("b", 6000, limit=12500)]
-    found = view.merge("installation:1", "core", words, [], sessions=0, now=NOW)
-    assert found is not None
-    assert (found.limit, found.remaining) == (12500, 6000)
-    assert found.remaining >= found.floors["read"]
-    # lowered within the window (12 500 to 6 750): the word after it names the higher consumption and wins as well
-    lowered = view.merge("i", "core", [word("a", 6200, limit=12500), word("b", 400)], [], sessions=0, now=NOW)
-    assert lowered is not None
-    assert (lowered.limit, lowered.remaining) == (LIMIT, 400)
+    assert (two.limit, two.remaining, two.devices) == (7000, 10, 1)
 
 
 def test_holds_of_a_read_or_a_write_in_the_last_15_minutes_are_the_hard_alarm() -> None:

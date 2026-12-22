@@ -97,14 +97,12 @@ device: the view is the platform identities', and an organization's device sched
 The hub (`agent_hub.github_budgets`) keeps each executor's newest word (`hub.github_budget_word`), adds the counts up per
 minute (`hub.github_budget_count`) and the sessions per window (`hub.github_budget_window`) - no row is deleted (E-66) -
 and answers the merged view of each reported budget: of the words younger than `view.FRESH_S` (2 minutes) of a window
-that has not ended, the earliest reset and the limit and remaining of the word of that window with the highest
-consumption (limit minus remaining; at one limit the lowest remaining, ADR-1914 addendum of 2026-12-22); the sessions of
+that has not ended, the earliest reset, the lowest remaining of that window and the highest limit; the sessions of
 every executor; the floors of the lanes (section 3), the floors of the next window (`following`: the operations held
 to a reset go on all at once, before the next report brings the new window's view), and the low alarm.
 
-The executor goes by the view for `view.VALID_FOR_S` (60 s): the scheduler takes the earlier reset and the limit and
-remaining of whichever of GitHub's word to it and the view (less what it counted since) names the higher consumption
-(`quota.Budget.current`; at one limit the lower remaining), the hub's floors
+The executor goes by the view for `view.VALID_FOR_S` (60 s): the scheduler takes the lower remaining and the earlier
+reset of GitHub's word to it and the view (less what it counted since, `quota.Budget.current`), the hub's floors
 (`quota.Budget.floors`) and the sessions of all executors for the fair share (`quota.Budget.fair`).
 A hub out of reach
 never blocks a request: once the view has run out the executor goes by its own word and its own floors (40 % and 15 %,

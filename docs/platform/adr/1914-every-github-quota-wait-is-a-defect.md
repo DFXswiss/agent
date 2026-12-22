@@ -73,8 +73,8 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 - The request of a report (`POST /v1/device/github-budgets`, `store.record`) writes only what ADR-1051 wrote - each budget's word, the minutes and the windows' sessions, the latter two in one statement each for all budgets - and, when the fold needs any of its budgets, those budgets in one row of `hub.github_budget_report` (their words, figures and breakdown in a compact list).
 - The fold needs a budget that counted or held requests or carries a breakdown, or whose word the hours do not have yet: the device's first word on it, another limit in the device's window, a new window, a lower remaining or the device's first report in the hour (`store._needed`, read against the device's previous words in one statement).
   A report of idle budgets whose words did not move keeps no row.
-  A kept budget carries the device's merged word as `WORD_UPSERT` keeps it, with its own counts (`store._merged_word`): in the same window the limit and remaining of whichever of the device's word and its own names the higher consumption (at one limit the lower remaining; section 2c), for a budget of an older window the device's word itself.
-  One device can carry two reporters of a budget, and the one that is kept first in an hour then names the newest window and the highest consumption GitHub named to the device, also when the other reports them only later and is not kept, and also when the first is an idle reporter with the word of an ended window.
+  A kept budget carries the device's merged word as `WORD_UPSERT` keeps it, with its own counts (`store._merged_word`): in the same window the lower remaining of the device's word and its own, for a budget of an older window the device's word itself.
+  One device can carry two reporters of a budget, and the one that is kept first in an hour then names the newest window and the lowest remaining GitHub named to the device, also when the other reports them only later and is not kept, and also when the first is an idle reporter with the word of an ended window.
 - The job `github_budgets.fold` runs every second (`jobs.FOLD_SECONDS`) and folds the oldest reports not folded yet, each as of its receipt, then deletes their rows in the same transaction (`store.fold`, `store.FOLDED`).
   It writes the hours, the changes of the limit, the breakdown (`hub.github_call_hour`, `hub.github_task_hour`) and the defect signal of section 4 (the counter and an audit row per budget and lane, actor the reporting device).
 - A pass gathers all its reports first and writes them in one statement per kind, its keys sorted, in a fixed order - the hours, the changes of the limit, the breakdown, the wait counters, the audit rows last (`store._Pass`); the hub's meter (section 2a) writes through the same order.
@@ -92,17 +92,6 @@ A defect is repaired by giving the credential enough margin (spreading the load,
   The table therefore holds only the reports of the last seconds, read through its primary key.
 - The capacity view, the breakdown and the counter lag a report by the seconds until its fold.
 - Measured as one report at the contract's maximum that wrote everything itself, single requests took up to 151 ms on a work VM of one core, so the request keeps only the work it did before (hub-call-inventory.md V60).
-
-### 2c. A limit that changes within a window (owner order of 2026-12-22)
-
-- GitHub's limit of an installation follows its repositories and users (ADR-798), so it can rise or fall within a window, and the remaining then moves with it: remaining is the limit minus what the window used.
-- What a window used never falls, its remaining can rise; so of two words of one window the one with the higher consumption (limit minus remaining) is GitHub's newer word, and its limit and remaining belong together.
-- Before, three places took the lowest remaining of a window's words with another word's limit: the hub's view (`view.merge`, the highest limit), a device's word (`store.WORD_UPSERT`, the newest limit) and the daemon's scheduler (`quota.Budget.current`, its own limit with the view's remaining).
-  After a raise each paired the remaining from before it with the new limit, so the read floor of the higher limit held every read until the reset although GitHub had the budget.
-- Now each takes the limit and remaining of the word with the highest consumption (`view.merge`, `store._TAKES` in `WORD_UPSERT` and `store._merged_word`, `quota.Budget.current`); at one limit that is the lowest remaining, as before.
-  No statement is added, and `WORD_UPSERT` stays one statement per report.
-- Found while checking why tasks waited for the GitHub quota at 15:47 UTC on 2026-12-22, while the task owner's personal account had 4 885 of 5 000 left: those operations acted as the organization's App installation (`installation:<id>`), whose budget the personal account does not share.
-  Whether a limit change within a window caused that hold is not proven; the capacity view (`limits`, the changes of the limit per budget) shows it once deployed.
 
 ### 3. The target
 
