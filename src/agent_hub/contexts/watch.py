@@ -68,8 +68,9 @@ itself. It decides centrally **who** watches what and keeps the result:
   link stayed open for ever on the "Pull requests" page and in every figure): no device is asked and nothing is read
   at GitHub (KONZEPT E-88, E-93) - only a pull request the link's watch row names (`repo_id`, `number`, kept by a
   report while the task was open) and the hub's records tie to the task, of a repository the reader keeps current
-  (`_PULL_STATE`'s rule). Any other link of a closed task keeps its last state and stays open: its state is not read,
-  so it is never dropped as finished.
+  (`_PULL_STATE`'s rule). A stored `closed` becomes open again (`checking`) once the reader keeps the pull request
+  open again (reopened); a stored `merged` is final. Any other link of a closed task keeps its last state and stays
+  open: its state is not read, so it is never dropped as finished.
 - **Once per conflict**: a notice is kept only for a `conflict_key` that was not told for the link (`told_key`); a
   report of a told session ends the link's waiting notice; a report that settles the state otherwise (`clean`, or the
   pull request `merged` or `closed`) drops it, while `checking` (pending data, or a link the device could not read
@@ -1417,15 +1418,18 @@ def link_frame(
 
 READER_ENDED_MAX = 200
 """The links one pass of `reader_ended` settles at most (the rest in the next pass)."""
+_READER_TARGET = "CASE WHEN cp.state = 'open' THEN 'checking' ELSE cp.state END"
+"""The watch state `reader_ended` stores: the reader's `merged` or `closed`, and `checking` for a pull request the
+reader keeps open again - reopened after a pass stored `closed` - so the link is open again (`OPEN_FILTER`)."""
 _READER_ENDED = (
-    "WITH ended AS (SELECT w.wg_id, w.epoch, w.tag, cp.state, t.org_id FROM hub.pr_link_watch w"
+    f"WITH ended AS (SELECT w.wg_id, w.epoch, w.tag, {_READER_TARGET} AS state, t.org_id FROM hub.pr_link_watch w"
     " JOIN hub.pr_link l ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag"
     " JOIN hub.task t ON t.id = l.task_id"
     " JOIN hub.core_repo cr ON cr.id = w.repo_id AND cr.unlisted_at IS NULL AND cr.coordinated"
     " AND cr.read_error IS NULL AND cr.read_failure IS NULL AND cr.reader = 'ok'"
     " JOIN hub.core_pull cp ON cp.repo_id = cr.id AND cp.number = w.number"
-    " WHERE w.repo_id IS NOT NULL AND t.state = 'closed' AND l.outcome IS NULL"
-    " AND w.state NOT IN ('merged', 'closed') AND cp.state IN ('merged', 'closed')"
+    " WHERE w.repo_id IS NOT NULL AND t.state = 'closed' AND l.outcome IS NULL AND w.state <> 'merged'"
+    " AND ((cp.state IN ('merged', 'closed') AND w.state <> cp.state) OR (cp.state = 'open' AND w.state = 'closed'))"
     " AND EXISTS (SELECT 1 FROM hub.core_pull_task x WHERE x.repo_id = w.repo_id AND x.number = w.number"
     " AND x.task_id = l.task_id)"
     ' ORDER BY w.wg_id, w.epoch, w.tag COLLATE "C" LIMIT %s FOR UPDATE OF w SKIP LOCKED)'
@@ -1434,20 +1438,28 @@ _READER_ENDED = (
     " WHERE w.wg_id = e.wg_id AND w.epoch = e.epoch AND w.tag = e.tag RETURNING w.wg_id, w.epoch, w.tag, e.org_id"
 )
 """The links `reader_ended` settles (module docstring, "Closed tasks"): of a closed task, without an outcome, whose
-watch row names a pull request (`repo_id`, `number`) the hub's own records tie to the task (`hub.core_pull_task`) and
-the hub's reader keeps ended in a repository it keeps current - the rule of `_PULL_STATE`, the hub's state, never a
-device's word. A row another writer holds is left to the next pass (`SKIP LOCKED`)."""
+watch row names a pull request (`repo_id`, `number`) the hub's own records tie to the task (`hub.core_pull_task`) in a
+repository the reader keeps current - the rule of `_PULL_STATE`, the hub's state, never a device's word - and whose
+kept state differs from the reader's: ended (`merged`, `closed`), or open again after a stored `closed` (reopened;
+review 1 of #2047). A stored `merged` is final. A row another writer holds is left to the next pass (`SKIP LOCKED`)."""
+Settled = list[tuple[UUID, str, int, str]]
+"""`(org, wg, epoch, tag)` of each link `reader_ended` settled."""
 
 
-def reader_ended(connection: Connection, *, now: datetime, effects: Effects) -> int:
-    """Store the end the hub's reader keeps of every link of `_READER_ENDED` (`merged` or `closed`, read now), so it
-    leaves the open list and every figure (`contexts.store.OPEN_FILTER`), with its `pr_watch` frame; at most
-    `READER_ENDED_MAX` per pass. No device is asked and nothing is read at GitHub (KONZEPT E-88, E-93); the link's task
-    stays closed and nothing is audited, as for a report that confirms a state. The number of links settled."""
+def reader_ended(connection: Connection, *, now: datetime) -> Settled:
+    """Store the state the hub's reader keeps of every link of `_READER_ENDED` (read now): `merged` or `closed`, so it
+    leaves the open list and every figure (`contexts.store.OPEN_FILTER`), or `checking` for one reopened, so it is open
+    again; at most `READER_ENDED_MAX` per pass, in one statement, which is all the caller's transaction holds locks for
+    (its frames follow after the commit, `reader_frames`). No device is asked and nothing is read at GitHub (KONZEPT
+    E-88, E-93); the link's task stays closed and nothing is audited, as for a report that confirms a state."""
     rows = connection.execute(_READER_ENDED, (READER_ENDED_MAX, now, now)).fetchall()
-    for wg_id, epoch, tag, org_id in rows:
-        link_frame(connection, effects, cast(UUID, org_id), (str(wg_id), int(epoch), str(tag)), now=now, shown=None)
-    return len(rows)
+    return [(cast(UUID, row[3]), str(row[0]), int(row[1]), str(row[2])) for row in rows]
+
+
+def reader_frames(connection: Connection, settled: Settled, *, now: datetime, effects: Effects) -> None:
+    """The `pr_watch` frame of every link `reader_ended` settled, read after its commit (a read, no lock)."""
+    for org_id, wg_id, epoch, tag in settled:
+        link_frame(connection, effects, org_id, (wg_id, epoch, tag), now=now, shown=None)
 
 
 def _send(effects: Effects, org_id: UUID, link: tuple[str, int, str], kept: Any, shown: Any) -> None:

@@ -251,8 +251,9 @@ A person who writes into the task reopens it as always; its next session
 is told by the watch.
 A closed task's link without an outcome whose pull request the hub's reader keeps ended gets that end from the hub
 (amendment of 2026-12-22, `watch.reader_ended`): only for a pull request its watch row names, the hub's records tie to
-the task and the reader keeps current; any other such link keeps its last state and stays open, never dropped as
-finished.
+the task and the reader keeps current; a stored `closed` becomes open again (`checking`) once the reader keeps the
+pull request open again (reopened), a stored `merged` is final; any other such link keeps its last state and stays
+open, never dropped as finished.
 
 ### 5. Visibility
 

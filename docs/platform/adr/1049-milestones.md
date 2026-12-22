@@ -336,7 +336,8 @@ The watch reads the links of open tasks only (ADR-608).
 A pull request a person linked to a task
 (`linked_by`) that was closed before the pull request ended has no reported outcome and keeps its last watch state;
 the milestone shows it `open` until the task is reopened or the pull request is linked to an open task - unless the
-hub's reader keeps that pull request ended and the link's watch row names it, then the hub stores its end itself
+link's watch row names the pull request, the hub's own records tie it to the task (`hub.core_pull_task`), its
+repository is one the hub's reader keeps current and the reader keeps it ended: then the hub stores its end itself
 (ADR-608 amendment of 2026-12-22).
 A pull
 request a device registered keeps getting its outcome from that device (`POST /v1/device/pr-outcomes`).
@@ -705,7 +706,8 @@ commands.
 
 - A dated goal across repositories and workgroups has one place, one state and one person who is told.
 - The state follows what the platform keeps for linked pull requests; a pull request no task holds must first be
-  linked to a task, and a person's link of a closed task keeps its last state (section 3, known limit).
+  linked to a task, and a person's link of a closed task keeps its last state unless the hub's reader settles it
+  (section 3, known limit).
 - Three notification kinds, two sealed kinds, four operation types, twelve audit actions with two read actions and
   one job are added;
   no existing route, command or page changes its behaviour.

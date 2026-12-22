@@ -464,3 +464,18 @@ def test_a_closed_tasks_link_takes_the_end_the_hubs_reader_keeps(
     assert found["counts"] == {"open": 0, "conflict": 0, "untold": 0, "waiting": 0, "stale": 0}
     assert desk.rows("SELECT state, conflict_key FROM hub.pr_link_watch") == [(ended, None)]
     assert desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("closed",)]
+    # reopened at GitHub after the pass (review 1 of #2047): a stored `closed` becomes open again, then takes a later
+    # merge; a stored `merged` is final
+    desk.execute(
+        "UPDATE hub.core_pull SET state = 'open', merged_at = NULL, closed_at = NULL WHERE repo_id = %s", repo_id
+    )
+    jobs.pr_watch_outcomes(context)
+    if ended == "merged":
+        assert open_list(checkpoints)["counts"]["open"] == 0
+        return
+    assert desk.rows("SELECT state FROM hub.pr_link_watch") == [("checking",)]
+    assert open_list(checkpoints)["counts"]["open"] == 1
+    desk.execute("UPDATE hub.core_pull SET state = 'merged', merged_at = read_at WHERE repo_id = %s", repo_id)
+    jobs.pr_watch_outcomes(context)
+    assert desk.rows("SELECT state FROM hub.pr_link_watch") == [("merged",)]
+    assert open_list(checkpoints)["counts"]["open"] == 0
