@@ -2514,12 +2514,15 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M69
 
-- Call: `GET /v1/platform/github-mirror` (ADR-2032 S1, behind the switch `github_delivery_ledger`), the ledger of GitHub's deliveries for platform admins (`agent_hub.deliveryledger.routes`): the right's check and three keyed statements, the hooks' rows (at most 50), the newest 50 open gaps through the partial index `gh_delivery_gap_open`, and the newest stored delivery by the primary key.
-- Volume: 200,000 stored deliveries, 50 compared hooks, on one hook 250,000 open `signature` gaps (a wrong secret for GitHub's three days at about one delivery a second) and 2,000 open `failed` gaps, and 500,000 closed gaps of every hook.
-- Figures: 200 requests, slowest 6.6 ms, p99 5.1 ms, median 1.9 ms; 0 over 100 ms, which the test asserts for every request.
-- The statements of the job `deliveryledger.compare` (no route) at the same volume, each in its own transaction, 200 calls each, closing at most 50 gaps per statement: slowest `close_stored` 21.5 ms (p99 19.6), `close_exhausted` 18.7 ms, `close_for_import` 15.1 ms, every other at most 7.3 ms; 0 over 100 ms, which the test asserts for every call.
+- Call: `GET /v1/platform/github-mirror` (ADR-2032 S1, behind the switch `github_delivery_ledger`), the ledger of GitHub's deliveries for platform admins (`agent_hub.deliveryledger.routes`).
+  It runs the right's check and three statements: the hooks' rows by key (at most 50), the newest 50 open gaps of those hooks (per hook and open reason the newest 51 through the partial index of the reason, `store.NEWEST_GAPS`), and the newest stored delivery by the primary key.
+- Volume: 200,000 stored deliveries, 50 compared hooks, on one hook 250,000 open `signature` gaps (a wrong secret for GitHub's three days at about one delivery a second) and 2,000 open `failed` gaps, on each of the 49 others 2,000 open `failed` gaps (98,000), and 500,000 closed gaps of every hook.
+- Figures: 200 requests, slowest 4.4 ms, p99 4.1 ms, median 2.8 ms; 0 over 100 ms, which the test asserts for every request.
+- The statements of the job `deliveryledger.compare` (no route) at the same volume, each in its own transaction, 200 calls each, closing at most 50 gaps per statement.
+  Slowest `open_gaps` (a page of 100) 10.9 ms (p99 7.8), `claim`/`hold`/`release` 6.5 ms, `close_signature_for_import` 2.6 ms, `close_for_import` and `close_expired` 2.1 ms, every other at most 1 ms; 0 over 100 ms, which the test asserts for every call.
+- Plans, asserted by the test before the measurement: every scan of `hub.gh_delivery_gap` by a statement of the job or the route is an index scan of the named partial index with a condition on `hook` (`gh_delivery_gap_failed`, `_signature`, `_asked`, `_listed`, the unique `(hook, delivery_id)`), or of the primary key for a row found so; none reads another hook's gaps.
 - With 100 gaps per statement `close_for_import` took up to 124 ms in the scenario test of 2 001 missing deliveries beside three more test workers under coverage on the same core, so a statement closes at most 50 (`store.BATCH`).
-- Measured: 2026-12-22 by #2090 at the hub (`Timer` around the app's whole stack) in `tests/platform/hub/monitoring/test_delivery_ledger_timing.py` on a work VM with 1 core and PostgreSQL 16.
+- Measured: 2026-12-22 by #2090 on the code of its head 4183be67 (the later commits change no code) at the hub (`Timer` around the app's whole stack) in `tests/platform/hub/monitoring/test_delivery_ledger_timing.py` on a work VM with 1 core and PostgreSQL 16; the run of ea4a7d66 before Review 1, with the statements that read every hook's open gaps, measured `close_stored` at 21.5 ms.
 
 ## Partly measured
 

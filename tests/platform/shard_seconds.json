@@ -756,7 +756,7 @@
   "hub/monitoring/test_capacity_formula.py": 0.4,
   "hub/monitoring/test_capacity_timing.py": 0.0,
   "hub/monitoring/test_cpu_health.py": 16.8,
-  "hub/monitoring/test_delivery_ledger.py": 99.8,
+  "hub/monitoring/test_delivery_ledger.py": 142.9,
   "hub/monitoring/test_delivery_ledger_timing.py": 0.0,
   "hub/monitoring/test_device_pause.py": 27.2,
   "hub/monitoring/test_device_retire.py": 40.1,
