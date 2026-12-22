@@ -334,6 +334,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume test run 9 on 65aabb8: 0 of 20, 60.0 ms, 4.3 ms / 0 of 5, 51.0 ms, 3.2 ms.
 - Volume test run 10 on 539a5dc: 0 of 20, 58.2 ms, 5.5 ms / 0 of 5, 54.7 ms, 3.3 ms.
 - Volume test run 11 on 539a5dc: 0 of 20, 61.2 ms, 5.8 ms / 0 of 5, 54.2 ms, 3.0 ms.
+- #1992 (2026-12-22, task 01a29cae) asks in the placement of a new main session whether the chosen device opens a subscription the session may run on (`agent_hub.scheduler.load.choose_reaching`: the chosen device alone; all candidates only when it opens none).
+  Measured with `tests/platform/hub/scheduler/test_placement_routes_timing.py` (the estate of `test_runner_version_timing.py` with the writer's own subscription and API key, 5,000 refused orders of them and 14,400 refusals of their fetches), at the hub, 20 calls each, on a work VM with 1 core and PostgreSQL 16, three rounds of base (develop d4e343b, the same test file) and head alternating.
+  A follow-up that creates a main session, base then head, the slowest of each round in ms: 37.2, 35.4, 36.6 and 48.6, 39.8, 45.6; the warm calls lie at about 26 to 33 ms on the base and 28 to 38 ms on the head.
+  `POST /v1/tasks` (a new task and its main session): 58.4, 57.3, 96.8 and 86.8, 70.3, 72.0; warm about 31 to 42 ms on the base and 35 to 48 ms on the head.
+  The check adds about 4 to 5 ms to a warm placement (the reads of the chosen device: its owners, its refusals, its token files, the session's preference and subscriptions); the slowest calls scatter on base and head alike, and every call of both stayed within 100 ms after the first.
+  A first form that judged every candidate in every placement added about 10 to 30 ms and was replaced before the merge.
 - Volume test run 12 on d4e66e7 (the branch point of #1452, 8 CPUs, 15.6 GiB): 0 of 20, 27.2 ms, 2.6 ms / 0 of 5, 39.5 ms, 2.8 ms.
 - Volume test run 13 on 0baeddf (#1452, the occupancy count of ADR-1452 in every placement; same machine): 0 of 20, 31.2 ms, 2.7 ms / 0 of 5, 30.6 ms, 2.3 ms; no statement of the placement in the worst request's profile.
 - Volume test run 14 on bae95da (#1452 with the count in one read per table; a slower machine, see V7): 0 of 20, 49.3 ms, 4.7 ms / 0 of 5, 50.6 ms, 3.8 ms.

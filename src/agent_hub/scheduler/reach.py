@@ -105,19 +105,25 @@ _OWN_REFUSED = (
     " JOIN hub.access_limit l ON l.access_key = o.key AND l.kind = 'runner_refused'"
     " AND l.device_id = ANY(%(devices)s::uuid[]) AND l.at >= c.updated_at"
     " JOIN hub.device_presence p ON p.device_id = l.device_id AND l.at >= p.connected_at"
-    " UNION SELECT DISTINCT a.actor_id::text, o.key FROM unnest(%(keys)s::text[], %(kinds)s::text[]) o(key, kind)"
+    " UNION SELECT p.device_id::text, o.key FROM hub.device_presence p"
+    " CROSS JOIN unnest(%(keys)s::text[], %(kinds)s::text[]) o(key, kind)"
     " JOIN hub.credential c ON c.owner_id = %(owner)s::uuid AND c.kind = o.kind AND c.is_primary"
-    " JOIN hub.audit a ON a.actor_id = ANY(%(devices)s::uuid[]) AND a.org_id IS NULL AND a.at >= %(since)s"
+    " CROSS JOIN LATERAL (SELECT 1 FROM hub.audit a"
+    " WHERE a.actor_id = p.device_id AND a.org_id IS NULL AND a.at >= greatest(%(since)s, p.connected_at, c.updated_at)"
     " AND a.action = 'runner.inbound_rejected' AND a.detail->>'source' = 'credential'"
-    " AND a.target_id = %(owner)s || ':' || o.kind AND a.at >= c.updated_at"
-    " JOIN hub.device_presence p ON p.device_id = a.actor_id AND a.at >= p.connected_at"
+    " AND a.target_id = %(owner)s || ':' || o.kind LIMIT 1) x"
+    " WHERE p.device_id = ANY(%(devices)s::uuid[])"
 )
 """`(device, key)` for every own access of the session's owner (`key` its limit key, `kinds` its credential kind) whose
 current primary record the device's runner refused since the record was stored and since the device's current
 connection: an order of it (`runner_refused`, kept under the own key without a version, so compared with the record's
 `updated_at`; no time ends it, Review 1 of #1992 at b07cbe5d) or a fetch of it within `REJECTED_SECONDS`
 (`runner.inbound_rejected` with the source `credential` and the target `<owner>:<kind>`, written by
-`agent_runner.credentials.cache.fetch`). Read through `access_limit_key` and `audit_actor_at`."""
+`agent_runner.credentials.cache.fetch`). Read through `access_limit_key`, and through `audit_actor_at` per device and
+key from the latest of `since`, its connection and the record's version: a `LATERAL` read with `LIMIT 1`, which stops
+at the first refusal and which the planner cannot turn into a join over every refusal (a join of the refusals with the
+devices took 36 ms at the volume of `test_placement_routes_timing.py`, an `EXISTS` 115 ms at the volume of
+`test_reach_timing.py` as a merge semi-join over a scan of the audit rows)."""
 _FILES = (
     "SELECT q.device_id::text FROM hub.operator_quota q"
     " WHERE q.device_id = ANY(%s::uuid[]) AND jsonb_array_length(q.snapshot) > 0"
@@ -190,6 +196,15 @@ def subscriptions(connection: Connection, org: UUID | str, owner: UUID | str, *,
     )
 
 
+def refusals(connection: Connection, statement: str, params: dict[str, Any]) -> set[tuple[str, str]]:
+    """`(device, key)` of one of the refusal reads (`_ORDERED`, `_REJECTED`, `_OWN_REFUSED`). Never prepared
+    (`prepare=False`, as `agent_hub.prflow.view.read`): psycopg sends the statement unnamed, which PostgreSQL always
+    plans with the values of the call. A prepared `_REJECTED` took a generic plan from its sixth call: 2 ms with the
+    values, 34 ms generic, at the volume of `tests/platform/hub/scheduler/test_reach_timing.py` (Review 1 of #1992 at
+    7b2fefb2)."""
+    return {(str(row[0]), str(row[1])) for row in connection.execute(statement, params, prepare=False).fetchall()}
+
+
 def lacking(connection: Connection, devices: Collection[str], found: Subscriptions, now: datetime) -> set[str]:
     """The devices among `devices` that open none of `found` (module docstring); empty when there is nothing to
     open."""
@@ -207,7 +222,7 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
     if records:
         params = {"devices": wanted, "records": records, "since": since}
         for statement in (_ORDERED, _REJECTED):
-            refused |= {(str(row[0]), str(row[1])) for row in connection.execute(statement, params).fetchall()}
+            refused |= refusals(connection, statement, params)
     if own:
         mine = {
             "devices": wanted,
@@ -216,7 +231,7 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
             "keys": [key for key, _owner, _kind in own],
             "kinds": [kind for _key, _owner, kind in own],
         }
-        refused |= {(str(row[0]), str(row[1])) for row in connection.execute(_OWN_REFUSED, mine).fetchall()}
+        refused |= refusals(connection, _OWN_REFUSED, mine)
 
     def opened(device: str, owner: str) -> bool:
         return owner in opens.get(device, set())

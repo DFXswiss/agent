@@ -240,9 +240,16 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
             "keys": [key for key, _owner, _kind in own],
             "kinds": [kind for _key, _owner, kind in own],
         }
-        refusing = {str(row[0]) for row in connection.execute(reach._OWN_REFUSED, mine).fetchall()}
+        refusing = {device for device, _key in reach.refusals(connection, reach._OWN_REFUSED, mine)}
         assert len(refusing) > REFUSING  # the refused orders and the burst both count
-        figures["reach._OWN_REFUSED"] = _slowest(lambda: connection.execute(reach._OWN_REFUSED, mine).fetchall())
+        figures["reach._OWN_REFUSED"] = _slowest(lambda: reach.refusals(connection, reach._OWN_REFUSED, mine))
+        released = {
+            "devices": devices,
+            "records": [record for record, _owner in records.released],
+            "since": mine["since"],
+        }
+        figures["reach._ORDERED"] = _slowest(lambda: reach.refusals(connection, reach._ORDERED, released))
+        figures["reach._REJECTED"] = _slowest(lambda: reach.refusals(connection, reach._REJECTED, released))
         figures["eligibility.owners_by_device"] = _slowest(
             lambda: owners_by_device(connection, devices, records.owners())
         )

@@ -12,6 +12,7 @@ import json
 import logging
 from dataclasses import replace
 from datetime import timedelta
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -360,6 +361,47 @@ def test_a_new_session_is_not_placed_on_the_device_whose_runner_refused_every_su
     two.offline(two.scene.other_device)
     _task, session = two.started()
     assert str(two.session(session)["device_id"]) == refused
+
+
+def test_the_placement_asks_only_the_chosen_device_while_it_opens_one(
+    two: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`load.choose_reaching` (Review 1 of #1992 at 7b2fefb2): the device `choose` picks is asked alone; only when it
+    opens none are all candidates judged and the choice made again. Nothing is asked for a decision without a device,
+    without an owner, or for a session that needs no subscription."""
+    writer = two.scene.writer.id
+    device, other_device = two.scene.device.id, two.scene.other_device.id
+    monkeypatch.setattr(reach, "subscriptions", lambda *_args, **_options: reach.Subscriptions((), writer))
+    own_record(two, writer, reach.OWN_SUBSCRIPTION)
+    asked: list[list[str]] = []
+    original = reach.lacking
+
+    def counted(connection: Any, devices: Any, found: Any, now: Any) -> set[str]:
+        asked.append(sorted(devices))
+        return original(connection, devices, found, now)
+
+    monkeypatch.setattr(reach, "lacking", counted)
+    # the lower score picks `device` first
+    found = [replace(dev(A, load=10), device_id=device), replace(dev(B, load=60), device_id=other_device)]
+    task, _session = two.started()  # its own placement asks as well
+    asked.clear()
+    with two.hub.pool.connection() as connection:
+        decision = load.choose_reaching(connection, found, two.wg, writer, task=task, now=NOW)
+        assert isinstance(decision, Placement)
+        assert decision.device_id == device
+        assert asked == [[device]]
+        refuse(two, limits.own_key(writer), device)
+        asked.clear()
+        decision = load.choose_reaching(connection, found, two.wg, writer, task=task, now=NOW)
+        assert isinstance(decision, Placement)
+        assert decision.device_id == other_device
+        assert f"{device}:{NO_SUBSCRIPTION}" in decision.detail
+        assert asked == [[device], sorted([device, other_device])]
+        asked.clear()
+        full = [replace(item, capacity=replace(item.capacity, vm_slots_free=0)) for item in found]
+        assert isinstance(load.choose_reaching(connection, full, two.wg, writer, task=task, now=NOW), NoPlacement)
+        assert isinstance(load.choose_reaching(connection, found, two.wg, None, task=None, now=NOW), Placement)
+        assert asked == []
 
 
 def test_the_reach_is_not_judged_for_a_single_candidate_or_without_an_owner(two: Desk) -> None:

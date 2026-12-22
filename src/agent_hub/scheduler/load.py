@@ -125,6 +125,7 @@ from agent_hub.scheduler.core import (
     Decision,
     Load,
     NoPlacement,
+    Placement,
     Vm,
     choose,
 )
@@ -442,17 +443,65 @@ def with_reach(
     scheduler can choose (`usable`) opens one; else the candidates stay as they are, so the session never waits for a
     device that may never come (it may wait for room on the devices that open one, which `usable` does not judge).
     Unchanged without an owner and for a single candidate (there is nothing to choose)."""
+    subscriptions = _reached(connection, found, wg_id, owner, task)
+    return found if subscriptions is None else _marked(connection, found, subscriptions, now)
+
+
+def _reached(
+    connection: Connection,
+    found: list[Candidate],
+    wg_id: UUID | str,
+    owner: UUID | str | None,
+    task: UUID | str | None,
+) -> reach.Subscriptions | None:
+    """What a new session of `owner` may run on (`reach.subscriptions`), None when the reach is not judged: without an
+    owner, for a single candidate, or for a session whose access needs no subscription (`reach.preference`)."""
     if owner is None or len(found) < 2:
-        return found
+        return None
     walked = reach.preference(connection, task, owner)
     if walked is None:
-        return found
+        return None
     [(org,)] = connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg_id,)).fetchall()
-    subscriptions = reach.subscriptions(connection, org, owner, auto=walked == reach.AUTO)
+    return reach.subscriptions(connection, org, owner, auto=walked == reach.AUTO)
+
+
+def _marked(
+    connection: Connection, found: list[Candidate], subscriptions: reach.Subscriptions, now: datetime
+) -> list[Candidate]:
+    """`found` with `reaches` False for every usable candidate that opens none of `subscriptions`, while a usable
+    candidate opens one (`with_reach`)."""
     lacking = reach.lacking(connection, [item.device_id for item in found if usable(item)], subscriptions, now)
     if not lacking or not any(usable(item) and item.device_id not in lacking for item in found):
         return found
     return [replace(item, reaches=False) if item.device_id in lacking else item for item in found]
+
+
+def choose_reaching(
+    connection: Connection,
+    found: list[Candidate],
+    wg_id: UUID | str,
+    owner: UUID | str | None,
+    *,
+    task: UUID | str | None,
+    now: datetime,
+    preferred: str | None = None,
+    avoid: str | None = None,
+) -> Decision:
+    """The placement of a new session (`agent_hub.scheduler.core.choose`) with point 2a judged as `with_reach` judges
+    it, but only where it can change the choice: the device chosen without it is asked alone whether it opens a
+    subscription the session may run on; only when it opens none are all usable candidates judged at once
+    (`_marked`) and the choice made again. So a placement among devices that open one reads the rows of one device
+    (review 1 of #1992 at 7b2fefb2: the judgment of every candidate in every placement made `POST /v1/tasks` about 10 ms
+    slower at the volume of `tests/platform/hub/scheduler/test_placement_routes_timing.py`). The chosen device opens a
+    subscription whenever a usable candidate does, as over `with_reach`'s candidates; only the turn among equal devices
+    (`occupancy.turn`, ranked over the eligible devices) may fall on another of them."""
+    decision = choose(found, now=now, preferred=preferred, avoid=avoid)
+    if not isinstance(decision, Placement):
+        return decision
+    subscriptions = _reached(connection, found, wg_id, owner, task)
+    if subscriptions is None or not reach.lacking(connection, [decision.device_id], subscriptions, now):
+        return decision
+    return choose(_marked(connection, found, subscriptions, now), now=now, preferred=preferred, avoid=avoid)
 
 
 def _monitor_missing(connection: Connection, found: list[Candidate], wg_id: UUID | str, task: UUID | str) -> set[str]:
@@ -728,6 +777,7 @@ def decide(
         return without_device(connection, wg_id)
     # ADR-940 section 5: a monitor's session only where its check's key epochs are held (`with_monitor_keys`)
     keyed = with_monitor_keys(connection, found.candidates, wg_id, task)
-    # task 01a29cae: only where the session can open a subscription it may run on, while a device can (`with_reach`)
-    keyed = with_reach(connection, keyed, wg_id, owner, task=task, now=now)
-    return choose(refreshed(connection, keyed), now=now, preferred=found.preferred)
+    # task 01a29cae: only where the session can open a subscription it may run on, while a device can
+    return choose_reaching(
+        connection, refreshed(connection, keyed), wg_id, owner, task=task, now=now, preferred=found.preferred
+    )
