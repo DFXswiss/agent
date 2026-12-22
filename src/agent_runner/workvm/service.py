@@ -366,12 +366,13 @@ def boundary_status(
     known = {} if uids is None else uids
     found: list[firewall.Slot] = []
     for index, account, port in slots:
-        if account not in known:
-            uid = run(["/usr/bin/id", "-u", account], 10.0)
-            if uid.returncode != 0 or not uid.stdout.strip().isdigit():
+        uid = known.get(account)  # read once: another check may empty the shared cache at any moment
+        if uid is None:
+            read = run(["/usr/bin/id", "-u", account], 10.0)
+            if read.returncode != 0 or not read.stdout.strip().isdigit():
                 return None
-            known[account] = int(uid.stdout.strip())
-        found.append(firewall.Slot(index=index, account=account, uid=known[account], ssh_port=port))
+            uid = known[account] = int(read.stdout.strip())
+        found.append(firewall.Slot(index=index, account=account, uid=uid, ssh_port=port))
     try:
         status = firewall.check(firewall.sudo_run(run), found, BANDWIDTH_MBIT)
     except RunnerError:  # a slot UID or port the anchor refuses: fail closed, never raise

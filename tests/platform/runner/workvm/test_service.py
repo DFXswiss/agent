@@ -179,6 +179,34 @@ def test_boundary_reads_the_slot_uids_once_while_the_filter_holds() -> None:
     assert asyncio.run(rounds()) == [True, True, False, False]
 
 
+class Racing(dict[str, int]):
+    """The shared UID cache of a `Boundary` that another check empties right after each read of it (two checks run
+    in threads of their own past the TTL)."""
+
+    def __contains__(self, key: object) -> bool:
+        found = super().__contains__(key)
+        self.clear()
+        return found
+
+    def get(self, key: str, default: int | None = None) -> int | None:  # type: ignore[override]
+        found = super().get(key, default)
+        self.clear()
+        return found
+
+
+def test_a_uid_cache_emptied_during_a_check_never_raises() -> None:
+    """A check that empties the cache between another check's look into it and its use of the UID: the other check
+    still answers from what it read (red before: `KeyError` out of a fail-closed function)."""
+    run = FakeRun(healthy())
+    cache = Racing({"agentwvm00": 601, "agentwvm01": 602})
+    status = service.boundary_status(SLOTS, run, watching(), cache)
+    expected = service.boundary_status(SLOTS, FakeRun(healthy()), watching())
+    assert status == expected
+    assert [argv for argv, _ in run.calls if argv[:2] == ("/usr/bin/id", "-u")] == [("/usr/bin/id", "-u", "agentwvm01")]
+    assert "agentwvm01" in cache  # the read UID was stored; the look empties it (the race the old `in` test lost)
+    assert cache == {}
+
+
 @pytest.mark.parametrize(("test_mode", "expected"), [(True, True), (False, False), (None, False)])
 def test_boundary_in_self_mode_needs_no_filter(test_mode: bool | None, expected: bool) -> None:
     ok, run, boundary = check({}, workvm_slots_self=True, test_mode=test_mode)
