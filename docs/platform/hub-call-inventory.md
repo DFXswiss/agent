@@ -2317,6 +2317,23 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - `POST /v1/device/outbox` (open in ADR-1191 sections 5 and 6) with one `session_wait` of `cause: github_quota` that names a new end: #1914 adds the counter upsert `defects.COUNT` and one append of the audit row `github.quota_wait` (`defects.session_wait`).
 - Measured in `tests/platform/hub/outbox/test_session_wait_timing.py` with 300,000 audit rows, 100 pushes each after a warm one, median / p99 / slowest in ms on 2ea9666, two runs: with the defect 8.17 / 15.26 / 18.40 and 7.83 / 13.16 / 18.87; before (develop's handler, the defect left out) 6.80 / 8.47 / 8.62 and 6.47 / 10.50 / 13.60; none over 100 ms.
 
+### M73
+
+- Calls of #2139 (ADR-2020 D-2020-15, package ML-22, the switch `placement_free_figure`): every placement reads the stored free figure of each candidate and, for a new session, counts the work VMs its placed sessions let expect.
+- The changed statement: the candidates of the workgroup (`agent_hub.scheduler.load._rows`) read one more column of `hub.device` (`free_milli`), in the row they read already; no new statement, and `diskroom.RESERVED_SQL` is unchanged (its `wg:cores:sessions` now also gives `Reserved.sessions`).
+- The rest is in memory: `core.order` takes the figure in the place of the score, and `Candidate.fit` adds the expected work VMs' disk and RAM; no lock is added, and the decision takes the placement lock after these reads as before (`load.refreshed`).
+- Volume: the estate of `test_runner_version_timing.py` - 302 devices of one organization, all assigned to its workgroup and online, 100,001 tasks and 520,001 sessions (20,001 resting) - with every device of class M6, its disk figures, its container size, a fresh load and a stored free figure.
+- The estate's 20,001 resting sessions have no session VM, so each counts one expected work VM on its device (about 66 per device): with 400 GiB of measured room every device was `full` and the decision placed nothing, so the measured devices report 2,000 GiB and 200 GiB of free RAM, and every decision below placed the session.
+- Measured 2026-12-22 by a plain script (no pytest) on a freshly migrated hub database, on a work VM with 1 core, 2 GiB and PostgreSQL 16, 50 calls each (the three routes 20), the switch off (the code of before, the one more column aside) then on; median / p90 / slowest in ms:
+  - `load.candidates`: off 15.4 / 17.3 / 18.5, on 16.5 / 17.8 / 37.2; `diskroom.reservations` of the 302 devices: off 6.9 / 8.0 / 10.5, on 7.0 / 7.2 / 31.1; `core.choose` over the 302 candidates: off 1.3 / 1.3 / 1.3, on 1.9 / 1.9 / 2.1;
+  - `load.decide` (the whole session placement): off 32.5 / 32.9 / 57.7, on 34.7 / 35.3 / 37.0;
+  - at the hub: `POST /v1/tasks` off 47.0 / 49.3 / 59.9, on 46.3 / 48.8 / 48.9; `POST /v1/tasks/{task}/prompts` (a new main session) off 42.8 / 47.0 / 68.7, on 44.0 / 48.0 / 73.1; `GET /v1/device/state` off 12.8 / 14.2 / 21.9, on 10.8 / 12.0 / 12.2;
+  - while another writer holds the global audit lock (on): `load.candidates` 16.5 / 17.8 / 41.8, `diskroom.reservations` 6.9 / 7.0 / 7.3, `GET /v1/device/state` 7.5 / 7.9 / 11.8.
+- None over 100 ms in that run.
+- An earlier run of the same script, while a lint job of the same pull request ran on the same core, had one `load.decide` call (switch on) at 105.4 ms beside its candidates' read at 30.9 ms; the clean run above repeats it without the concurrent job.
+- `POST /v1/device/work-start` is not measured here: its admission (`agent_hub.capacity.starts`) reads the same candidates and orders them with `core.judge` without the expected work VM, so it changes only by the one column and the order key measured above.
+- `tests/platform/hub/scheduler/test_free_order_timing.py` keeps the measurement with the switch on and asserts every single call within 100 ms.
+
 ### M46
 
 - Call: `GET /v1/health/subscriptions` (HEALTH-SUBSCRIPTIONS), the count of one organization's subscriptions that wait for their owner, for the internal monitor with its bearer token.

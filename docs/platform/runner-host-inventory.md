@@ -428,6 +428,8 @@ No package introduces or keeps a start that is possible only on the caller's own
   - Release first: yes, a runner release for the size figure; the hub serves null for a device that does not report it yet, and no minimum rises
   - Owner: no
 - Package: ML-22
+  - Covered by: pull request #2139 (open, draft), behind the switch `placement_free_figure` (off on staging and production); every placement path takes its order from `core.order` and its candidates from `load.candidates`, so the run placement of #1776 (`_run_ranked` over `core.order`) is ordered by the figure once both are merged, without an edit of its files
+  - Left in #2139: the expected work VM is counted for the sessions placed without their session VM (`Reserved.sessions`); a session that has its VM but no work VM yet is not counted, and a move or a child keeps its own room test
   - Title: The placement of sessions, work VMs, test runs and child sessions goes by the free figure: the yes-or-no question "room for the VM" also counts the work VM a new session lets expect, and among devices of equal occupancy the freest comes first (D-2020-15)
   - Code, hub: `agent_hub/scheduler/core.py` (`Candidate.fit` with the expected work VM, `choose` and `room_key` with the free figure in the place of the score, `STRAIN_DISK` on the same room), `agent_hub/scheduler/diskroom.py` (`Reserved` with the expected work VMs of placed sessions without a work VM, inside `RESERVED_SQL`'s bound)
   - Code, hub, the other placements: `agent_hub/operations/placement.py` (`device_for` on develop; `order`, which #2046 adds), the run placement of #1776 (`_admit_run`), `agent_hub/capacity/starts.py` (the order of ML-18) and `agent_hub/scheduler/reschedule.py`, all through the same order
