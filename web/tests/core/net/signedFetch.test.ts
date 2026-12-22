@@ -384,7 +384,8 @@ describe('shared reads (ADR-1191, the hidden tabs of 2026-12-19)', () => {
     });
     const flight = client.request('GET', '/v1/me').catch((error: unknown) => error);
     const shared = client.request('GET', '/v1/me').catch((error: unknown) => error);
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    // the first read reaches `fetch` only once it is signed (async crypto): wait for it, never for a fixed time
+    while (keys.length === 0) await new Promise((resolve) => setTimeout(resolve, 0));
     current = second; // a sign-out and another sign-in while the first read is in flight
     release();
     await flight;
