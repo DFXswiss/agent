@@ -3,9 +3,10 @@
 ADR-1027 section 6 pins every session of a task to the task's combination: a subagent runs the task's program, family
 and access kind. ADR-1882 makes one narrow exception, for Review 2 only: once a base's preferred Review 2 model is in
 effect (`agent_hub.automerge.rules.policy.in_effect`: the release accepts its program, `agent_hub.agents.acceptance`,
-and every device takes the decision, ADR-1932 section 2), a `subagent.request` of a session of a first-program
-task that asks for exactly that model with the rights profile `review` gets a child that runs the second program with
-its own combination (`hub.session_combination`), while the task and every other session of it keep the task's pin.
+and every device the hub gives gate work takes the decision, ADR-1932 section 2), a `subagent.request` of a session
+of a first-program task that asks for exactly that model with the rights profile `review` gets a child that runs the
+second program with its own combination (`hub.session_combination`), while the task and every other session of it
+keep the task's pin.
 
 `decide` (check H4b of `agent_hub.operations.register`, before any child or device) answers, for such a request:
 
