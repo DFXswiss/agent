@@ -2090,6 +2090,7 @@
   "hub/outbox/test_metrics_push_timing.py": 12.0,
   "hub/sessions/test_work_cap.py": 1.2,
   "runner/metrics/test_workvm_purpose.py": 2.3,
+  "runner/metrics/test_workvm_cap.py": 0.1,
   "runner/workvm/test_work_cap.py": 5.9
  }
 }
