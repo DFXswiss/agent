@@ -558,9 +558,13 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - The `db_*` fields count the hub database's sessions from `pg_stat_activity`, never a query text; `db=pool_exhausted` says that no connection was free to read them.
   - `hub.load reason=heartbeat ...` (INFO) without the `db_*` fields: at the start and every 5 minutes while the load is not high, so a gap in the log means the process wrote nothing.
 - **The release of freed memory** (`agent_hub.health.memory`, the job `health.memory_release` every 30 s): one INFO line per pass on the logger `agent_hub.memory`, not passed on to the root logger.
-  - `hub.memory resident_mib= released_mib= malloc_in_use_mib= malloc_free_mib= ms=`
-  - `resident_mib` is the process's resident memory after the pass (`/proc/self/statm`), `released_mib` what the pass gave back to the system with glibc's `malloc_trim(0)`, `malloc_in_use_mib` and `malloc_free_mib` what glibc then holds in use and free (`mallinfo2`), and `ms` the time of the pass; a figure the process cannot read is `-`.
-  - The line carries only these figures; where the C library is no glibc the job writes none.
+  - `hub.memory resident_mib= released_mib= malloc_in_use_mib= malloc_free_mib= ms= anon_mib= file_mib= threads= etag_answers= etag_mib=`
+  - `resident_mib` is the process's resident memory after the pass (`/proc/self/statm`), `released_mib` what the pass gave back to the system with glibc's `malloc_trim(0)`, `malloc_in_use_mib` and `malloc_free_mib` what glibc then holds in use and free (`mallinfo2`), and `ms` the time of the trim; a figure the process cannot read is `-`.
+  - `anon_mib` and `file_mib` split the resident memory (`/proc/self/smaps_rollup`: `Anonymous` and the rest of `Rss`): the anonymous part holds glibc's arenas, Python's own small-object arenas, the large allocations glibc maps by itself and the threads' stacks, the rest the mapped files (interpreter, libraries).
+  - `threads` counts the threads of the process (`/proc/self/status`), also those Python did not start.
+  - `etag_answers` and `etag_mib` are the addresses and the bytes (the JSON as GitHub sent it) the ETag caches of the hub's GitHub clients keep (`agent_hub.pulls.github_app.KeptAnswers`); each client keeps at most `ETAGS_MAX` (4096) addresses and `ETAGS_MAX_BYTES` (64 MiB), and no answer over `ETAGS_MAX_ANSWER_BYTES` (1 MiB).
+    Kept as parsed JSON, they take about two to three times `etag_mib` of the resident memory.
+  - The line carries only these figures, read from the process's own files and counters; where the C library is no glibc the job writes none.
 - **Statements in pipeline mode.**
   psycopg gives no duration per statement in a pipeline: a statement queued there counts its send under its own shape, and the server's time counts under the fixed shape `PIPELINE WAIT` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
 

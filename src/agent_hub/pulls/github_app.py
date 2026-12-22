@@ -38,9 +38,11 @@ import asyncio
 import base64
 import json
 import re
+import threading
 import time
+import weakref
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import MappingProxyType
@@ -78,6 +80,18 @@ HOLD_SECONDS = 60
 """How long every query waits after a rate limit answer that names no time (GitHub: at least one minute)."""
 ETAGS_MAX = 4096
 """The REST addresses whose ETag and answer `GitHubApp.rest` keeps (ADR-1316 P5), the least recently used dropped."""
+ETAGS_MAX_BYTES = 64 * 1024 * 1024
+"""The bytes of GitHub's answers (the JSON as it arrived) the ETag cache of one client keeps at most, the least
+recently used dropped first (`KeptAnswers`). The count `ETAGS_MAX` alone bounds no memory: every new head and every
+move of a base names new addresses (a comparison, a commit with its files, the checks of a new merge commit), and such
+an answer of a busy repository runs to megabytes, kept as parsed JSON at two to three times its bytes. The production
+hub's reader filled its cache with them until the container's memory limit ended the process, every 30 minutes at the
+end (2026-12-19 to 2026-12-22). The working set of the open pull requests' current heads fits (measured with 120 open
+pull requests: as many answers came from a 304 as without the bound); the addresses of old heads and bases, which no
+build reads again, are the ones dropped."""
+ETAGS_MAX_ANSWER_BYTES = 1024 * 1024
+"""An answer longer than this is not kept at all, so one large answer (a merge commit with hundreds of files) never
+pushes the working set out; its next read is a full one."""
 MAX_WAIT_SECONDS = 24 * 3600
 """The latest a hold or a reset GitHub names may lie ahead: a later (or absurd) time is taken as this one, so every
 time the guard keeps can be written as a date (`iso`). GitHub's hourly window never names more than an hour."""
@@ -392,6 +406,71 @@ async def _body(response: httpx.Response) -> bytes:
     return bytes(found)
 
 
+EtagKey = tuple[str, tuple[tuple[str, str], ...]]
+"""A REST address of the ETag cache: the path and its sorted query."""
+_KEPT: weakref.WeakValueDictionary[int, KeptAnswers] = weakref.WeakValueDictionary()
+"""Every ETag cache of the process by its `id`, gone with its client (`kept_totals`)."""
+_KEPT_LOCK = threading.Lock()
+
+
+class KeptAnswers(Mapping[EtagKey, tuple[str, Any, str]]):
+    """The ETag cache of one client (`GitHubApp.rest`, `agent_hub.dfx_app.reader_app.ReaderApp.rest`): the ETag, JSON
+    and `Link` header of each REST address kept, the least recently used first, bounded by the number of addresses and
+    by the bytes of their answers (`keep`, its only way in); `bytes` is the sum the bound counts. Every cache of the
+    process is listed for the line `hub.memory` (`kept_totals`)."""
+
+    def __init__(self) -> None:
+        self._entries: OrderedDict[EtagKey, tuple[str, Any, str]] = OrderedDict()
+        self._sizes: dict[EtagKey, int] = {}
+        self.bytes = 0
+        with _KEPT_LOCK:
+            _KEPT[id(self)] = self
+
+    def __getitem__(self, key: EtagKey) -> tuple[str, Any, str]:
+        return self._entries[key]
+
+    def __iter__(self) -> Iterator[EtagKey]:
+        return iter(self._entries)
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def move_to_end(self, key: EtagKey) -> None:
+        """Mark `key` as the most recently used (an answer of GitHub's `304`)."""
+        self._entries.move_to_end(key)
+
+    def keep(self, key: EtagKey, value: tuple[str, Any, str], size: int, max_count: int, max_bytes: int) -> None:
+        """Keep `value` (ETag, JSON, `Link`) of an answer of `size` bytes under `key` as the newest entry, then drop the
+        oldest until at most `max_count` addresses and `max_bytes` bytes are kept; an answer longer than
+        `ETAGS_MAX_ANSWER_BYTES` is not kept, and replaces nothing but the older answer of its own address."""
+        self._forget(key)
+        if size > ETAGS_MAX_ANSWER_BYTES:
+            return
+        self._entries[key] = value
+        self._sizes[key] = size
+        self.bytes += size
+        while self._entries and (len(self._entries) > max_count or self.bytes > max_bytes):
+            self._forget(next(iter(self._entries)))
+
+    def _forget(self, key: EtagKey) -> None:
+        if self._entries.pop(key, None) is not None:
+            self.bytes -= self._sizes.pop(key)
+
+    def clear(self) -> None:
+        """Forget every kept answer."""
+        self._entries.clear()
+        self._sizes.clear()
+        self.bytes = 0
+
+
+def kept_totals() -> tuple[int, int]:
+    """The addresses and bytes every ETag cache of the process keeps now (`KeptAnswers`), for the line `hub.memory`;
+    read without the caches' owners, so a figure may be one answer behind."""
+    with _KEPT_LOCK:
+        caches = list(_KEPT.values())
+    return sum(len(cache) for cache in caches), sum(cache.bytes for cache in caches)
+
+
 class GitHubApp:
     """The client of one App installation (module docstring). One per hub process: it holds the token and the rate
     guard of the installation in memory."""
@@ -422,8 +501,8 @@ class GitHubApp:
         self._token: _Token | None = None
         self._lock = asyncio.Lock()
         self.guard = RateGuard()
-        self.etags: OrderedDict[tuple[str, tuple[tuple[str, str], ...]], tuple[str, Any, str]] = OrderedDict()
-        """The ETag, JSON and `Link` header of every REST address read (`rest`), the least recently used first."""
+        self.etags = KeptAnswers()
+        """The ETag, JSON and `Link` header of the REST addresses read (`rest`), the least recently used first."""
 
     def __repr__(self) -> str:
         return f"GitHubApp(app_id={self._app.app_id}, installation_id={self._app.installation_id})"
@@ -586,9 +665,10 @@ class GitHubApp:
         """One `GET` of GitHub's REST API with the installation token (ADR-1316 P5: the facts of auto-merge), as a
         conditional request: the answer of the same address and query read before is sent back with its ETag
         (`If-None-Match`), and GitHub's `304` - which counts against no budget - answers from the kept body (`etags`,
-        at most `ETAGS_MAX` addresses, the oldest dropped first). The guard refuses it `throttled` before any request
-        while the budget is paused or held, like `graphql`; every other status than `200` and `304` is the
-        `GitHubAppError` of `_refusal` (a rate limit holds the reader), a body that is no JSON `invalid_answer`.
+        at most `ETAGS_MAX` addresses and `ETAGS_MAX_BYTES` bytes, the oldest dropped first, `KeptAnswers`). The
+        guard refuses it `throttled` before any request while the budget is paused or held, like `graphql`; every other
+        status than `200` and `304` is the `GitHubAppError` of `_refusal` (a rate limit holds the reader), a body that
+        is no JSON `invalid_answer`.
         `keep` false reads without the ETag and keeps nothing of the answer: an answer that carries code (a comparison's
         patches, ADR-1468) never stays in the process beyond its caller (E-67)."""
         if not path.startswith("/") or "?" in path:
@@ -616,10 +696,7 @@ class GitHubApp:
         link = headers.get("link") or ""
         etag = headers.get("etag")
         if etag is not None and keep:
-            self.etags[key] = (etag, data, link)
-            self.etags.move_to_end(key)
-            while len(self.etags) > ETAGS_MAX:
-                self.etags.popitem(last=False)
+            self.etags.keep(key, (etag, data, link), len(body), ETAGS_MAX, ETAGS_MAX_BYTES)
         return RestAnswer(data, link)
 
 

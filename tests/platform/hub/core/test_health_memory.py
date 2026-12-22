@@ -107,6 +107,60 @@ def test_pass_writes_one_line_of_figures(allocator: FakeAllocator, caplog: pytes
         assert field in line
 
 
+def test_the_line_names_where_the_memory_lies(
+    allocator: FakeAllocator, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Task 01a29f27: the line also names the anonymous and the file-backed part of the resident memory, the threads
+    and what the ETag caches of the GitHub clients keep, so production tells their growth from glibc's figures."""
+    monkeypatch.setattr(memory, "anon_file_bytes", lambda: (700 * MIB, 60 * MIB))
+    monkeypatch.setattr(memory, "thread_count", lambda: 41)
+    monkeypatch.setattr(memory, "kept_answers", lambda: (4096, 512 * MIB))
+    caplog.set_level(logging.INFO, logger="agent_hub.memory")
+    assert memory.release_pass(None) is True
+    [line] = [record.getMessage() for record in caplog.records]
+    assert line.endswith(" anon_mib=700.0 file_mib=60.0 threads=41 etag_answers=4096 etag_mib=512.0")
+    monkeypatch.setattr(memory, "anon_file_bytes", lambda: None)
+    monkeypatch.setattr(memory, "thread_count", lambda: None)
+    caplog.clear()
+    assert memory.release_pass(None) is True
+    [line] = [record.getMessage() for record in caplog.records]
+    assert " anon_mib=- file_mib=- threads=- etag_answers=4096 " in line
+
+
+def test_the_split_and_the_threads_read_from_proc(tmp_path: Path) -> None:
+    """`smaps_rollup` gives the anonymous part and the rest of `Rss`; `status` its line `Threads`; a missing file, a
+    missing line or a field that is no number gives no figure."""
+    rollup = tmp_path / "smaps_rollup"
+    rollup.write_text(
+        "55d0-7ffd ---p 00000000 00:00 0 [rollup]\nRss:  800000 kB\nPss:  790000 kB\nAnonymous:  700000 kB\n",
+        encoding="ascii",
+    )
+    assert memory.anon_file_bytes(str(rollup)) == (700000 * 1024, 100000 * 1024)
+    rollup.write_text("Rss:  800000 kB\n", encoding="ascii")
+    assert memory.anon_file_bytes(str(rollup)) is None
+    rollup.write_text("Rss:  many kB\nAnonymous: 1 kB\n", encoding="ascii")
+    assert memory.anon_file_bytes(str(rollup)) is None
+    assert memory.anon_file_bytes(str(tmp_path / "missing")) is None
+    status = tmp_path / "status"
+    status.write_text("Name:\tpython\nThreads:\t23\nVmRSS:\t1 kB\n", encoding="ascii")
+    assert memory.thread_count(str(status)) == 23
+    status.write_text("Name:\tpython\n", encoding="ascii")
+    assert memory.thread_count(str(status)) is None
+    status.write_text("Threads:\tmany\n", encoding="ascii")
+    assert memory.thread_count(str(status)) is None
+    assert memory.thread_count(str(tmp_path / "missing")) is None
+
+
+def test_the_kept_answers_are_those_of_every_client() -> None:
+    """`kept_answers` is the sum of the ETag caches of the process (`github_app.kept_totals`)."""
+    from agent_hub.pulls import github_app  # noqa: PLC0415
+
+    cache = github_app.KeptAnswers()
+    before = memory.kept_answers()
+    cache.keep(("/repos/o/r", ()), ('"e"', {"a": 1}, ""), 1000, 10, 10_000)
+    assert memory.kept_answers() == (before[0] + 1, before[1] + 1000)
+
+
 def test_a_pass_without_a_resident_figure_writes_dashes(
     allocator: FakeAllocator, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -187,6 +241,13 @@ def test_glibc_binding_reads_the_allocator() -> None:
     assert found.resident_after is not None
     assert found.resident_after > 0
     assert found.in_use > 0
+    split = memory.anon_file_bytes()
+    assert split is not None
+    assert split[0] > 0
+    assert split[1] > 0
+    threads = memory.thread_count()
+    assert threads is not None
+    assert threads >= 1
 
 
 RETAINED = textwrap.dedent(

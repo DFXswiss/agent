@@ -9,6 +9,7 @@ the provider's refusals to the reader's codes, and that the adapter holds and ha
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -374,3 +375,19 @@ def test_the_kept_answers_drop_the_oldest_beyond_their_bound(
         )
         _run(app.rest(f"/repos/DFXswiss/agent/pulls/{number}"))
     assert [key[0] for key in app.etags] == ["/repos/DFXswiss/agent/pulls/2"]
+
+
+def test_the_kept_answers_of_new_heads_stay_within_their_bytes(app: ReaderApp, github: GitHub) -> None:
+    """Regression of the production hub's memory (task 01a29f27): the production reader reads through this client,
+    and the answers of new heads (a comparison, a commit with its files) were kept up to `ETAGS_MAX` addresses whatever
+    their size, until the container's limit ended the hub. 160 answers of 512 KiB (80 MiB) leave at most 64 MiB kept
+    (`ETAGS_MAX_BYTES`), the newest among them; the bytes counted are those of the bodies as they arrived."""
+    paths = [f"/repos/DFXswiss/agent/compare/develop...{number:040x}" for number in range(160)]
+    for number, path in enumerate(paths):
+        github.answers[("GET", path)] = (200, {"files": [{"patch": "x" * (512 * 1024)}]}, {"etag": f'"{number}"'})
+        _run(app.rest(path))
+    kept = sum(len(json.dumps(entry[1], separators=(",", ":")).encode()) for entry in app.etags.values())
+    assert kept <= 64 * 1024 * 1024
+    assert paths[-1] in [key[0] for key in app.etags]
+    assert paths[0] not in [key[0] for key in app.etags]
+    assert app.etags.bytes >= kept

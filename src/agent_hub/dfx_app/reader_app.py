@@ -21,9 +21,10 @@ public repository's issues are readable without it, so only private repositories
   compares): exactly `%2F` after `/repos/{owner}/{name}` becomes `/` again, which GitHub takes; every other escape, an
   empty segment and an encoded slash in the repository's name stay refused (`path_refused`).
 - The rate guard is the provider's one guard of the installation, shared with every other operation of the App.
-- A REST read is conditional as before (`If-None-Match`, at most `ETAGS_MAX` kept answers; `keep` false keeps
-  nothing, E-67); GraphQL keeps the reader's rules (`rateLimit` asked, never `markPullRequestReadyForReview`) and the
-  provider adds its own (no mutation at all for the role `reader`).
+- A REST read is conditional as before (`If-None-Match`, at most `ETAGS_MAX` kept answers of at most `ETAGS_MAX_BYTES`
+  bytes together, `github_app.KeptAnswers`; `keep` false keeps nothing, E-67); GraphQL keeps the reader's rules
+  (`rateLimit` asked, never `markPullRequestReadyForReview`) and the provider adds its own (no mutation at all for the
+  role `reader`).
 - Every refusal of the provider becomes the `GitHubAppError` the reader knows: its code where the reader has it
   (`throttled`, `rate_limited`, `unauthorized`, `timeout`, `unreachable`, `unavailable`, `invalid_answer`, `forbidden`,
   `not_found`), else `forbidden` with `dfx_app <code>` as the message; never a key or a token.
@@ -40,18 +41,19 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from typing import Any, TypeVar
 
 from agent_hub.dfx_app.provider import Answer, DfxAppError, DfxAppProvider, RoleView
 from agent_hub.pulls.github_app import (
     ETAGS_MAX,
+    ETAGS_MAX_BYTES,
     HOLD_SECONDS,
     READY,
     GitHubApp,
     GitHubAppError,
     GraphQLAnswer,
+    KeptAnswers,
     RestAnswer,
     _bounded,
     _code,
@@ -98,7 +100,7 @@ class ReaderApp(GitHubApp):
         self._view: RoleView = provider.role(ROLE)
         self._clock = clock
         self.guard = provider.guard
-        self.etags: OrderedDict[tuple[str, tuple[tuple[str, str], ...]], tuple[str, Any, str]] = OrderedDict()
+        self.etags = KeptAnswers()
 
     def __repr__(self) -> str:
         return f"ReaderApp(app_id={self._provider.identity.app_id}, operation={OPERATION!r})"
@@ -192,10 +194,7 @@ class ReaderApp(GitHubApp):
         if not answer.json:
             raise GitHubAppError("invalid_answer", answer.status)
         if answer.etag and keep:
-            self.etags[key] = (answer.etag, answer.data, answer.link)
-            self.etags.move_to_end(key)
-            while len(self.etags) > ETAGS_MAX:
-                self.etags.popitem(last=False)
+            self.etags.keep(key, (answer.etag, answer.data, answer.link), answer.size, ETAGS_MAX, ETAGS_MAX_BYTES)
         return RestAnswer(answer.data, answer.link)
 
 
