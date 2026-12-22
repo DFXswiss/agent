@@ -319,6 +319,7 @@ from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
 from agent_runner.install.release import COMMIT_RE
 from agent_runner.metrics.textfile import Metric, render
+from agent_runner.workvm.diskfull import REASON as DISK_FULL
 
 TICK_S = 10.0
 ARCHIVE_KEEP_S = 6 * 3600.0
@@ -1029,6 +1030,8 @@ def describe(state: str, reason: str | None, duration_ms: int, summary: object) 
         "cancelled": f"cancelled ({reason or 'stopped'})",
         "error": f"error ({reason or 'unknown'})",
     }[state]
+    if reason == DISK_FULL and state in ("failed", "timed_out"):
+        text += f" ({DISK_FULL})"  # the VM's disk was full (ADR-1085 addendum of 2026-12-22): named, never silent
     if isinstance(summary, dict):
         counts = [
             f"{value} {word}"

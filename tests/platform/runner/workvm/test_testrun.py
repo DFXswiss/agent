@@ -5,6 +5,7 @@ duplicates, the host time limit, credit, cancellation and the restart."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import json
 import math
@@ -24,6 +25,7 @@ from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
+from agent_runner.subagents.guest_features import RUN_DISK
 from agent_runner.workvm import jobs, records, shell, testrun
 from agent_runner.workvm import testrun as testrun_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
@@ -149,6 +151,69 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_tail_and_the_vm_goes(world: Wor
     assert "3 failed, 12 passed" not in json.dumps([running, final])
     assert not [kind for _i, kind, _b in world.events if kind == "workvm.state"]  # a run VM is no work VM
     assert any(line.startswith("runner.testrun ready run_id=") for line in world.logs)
+
+
+def test_a_run_on_a_full_disk_names_it_and_its_vm_has_the_capped_disk_whatever_its_cores(world: World) -> None:
+    """ADR-1085 addendum of 2026-12-22: the VM of a test run of 8 cores is cloned at the class's `run_disk_gib`
+    (15 GiB), not at the 120 GiB of its cores, and a run that failed with no block left on its VM ends with the reason
+    `disk_full` - in the result, the row and the event."""
+    world.scripts["pytest -q"] = (b"OSError: [Errno 28] No space left on device\n", "exited", 1)
+    world.df_answer = ShellResult(0, b"Avail\n1024\n0\n", False)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        # a session without a workgroup VM: its guest counts as the current one (`guest_features.current_guest`)
+        local = dataclasses.replace(session(), vm_id=None)
+        return await runs_for(vms).execute(ctx({"cpus": 8, "kind": "unit", "command": "pytest -q"}, local=local))
+
+    result = world.run(body)
+    assert (result["state"], result["exit_code"], result["reason"]) == ("failed", 1, "disk_full")
+    assert world.df_calls == 1
+    with psycopg.connect(world.dsn, autocommit=True, row_factory=dict_row) as conn:
+        (vm,) = conn.execute("SELECT cpus, disk_gib FROM runner.workvm").fetchall()
+    assert (vm["cpus"], vm["disk_gib"]) == (8, vm_size.run_disk_gib(vm_size.DEFAULT_CLASS)) == (8, 15)
+    (row,) = run_rows(world)
+    assert row["result"]["reason"] == "disk_full"
+    _running, final = events(world)
+    assert final["reason"] == "disk_full"
+
+
+@pytest.mark.parametrize(("changes", "reason"), [([], None), ([RUN_DISK.name], "disk_full")])
+def test_a_guest_without_the_change_gets_the_reason_null_for_a_full_disk(
+    world: World, changes: list[str], reason: str | None
+) -> None:
+    """An older guest's contracts do not know `disk_full` (`guest_features.without_disk_full`); the row keeps it."""
+    world.scripts["pytest -q"] = (b"No space left on device\n", "exited", 1)
+    world.df_answer = ShellResult(0, b"Avail\n0\n0\n", False)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        async with vms.deps.db.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, state,"
+                " guest_changes) VALUES ('g-test', 'golden-test', '2.1.330', '0.100.0', 'sha256:x', 'ready', %s)",
+                (changes,),
+            )
+            await conn.execute(
+                "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+                " VALUES ('vm-0000aaaa', 'wp-t-vm', 'g-test', 'running', 'x', 2, 4096)"
+            )
+        local = dataclasses.replace(session(), vm_id="vm-0000aaaa")
+        return await runs_for(vms).execute(ctx({"cpus": 1, "kind": "unit", "command": "pytest -q"}, local=local))
+
+    result = world.run(body)
+    assert (result["state"], result["reason"]) == ("failed", reason)
+    (row,) = run_rows(world)
+    assert row["result"]["reason"] == "disk_full"
+
+
+def test_a_run_that_failed_with_room_left_keeps_its_own_end(world: World) -> None:
+    world.scripts["pytest -q"] = (PYTEST_FAIL, "exited", 1)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        return await runs_for(vms).execute(ctx({"cpus": 1, "kind": "unit", "command": "pytest -q"}))
+
+    result = world.run(body)
+    assert (result["state"], result["reason"]) == ("failed", None)
+    assert world.df_calls == 1
 
 
 def test_a_run_event_keeps_only_the_program_name_of_its_command(world: World) -> None:

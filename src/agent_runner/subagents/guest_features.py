@@ -188,6 +188,23 @@ def without_lifetime(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+DISK_FULL_REASON = "disk_full"
+"""The reason of a `test.run` that ended on its VM's full disk (`workvm.diskfull.REASON`, ADR-1085 addendum of
+2026-12-22)."""
+
+
+def without_disk_full(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `RUN_DISK` accepts: a `test.run` result (its `run_id` names a run,
+    `tr-...`) with the reason null for `disk_full`; every other answer stays as it is (`answer_for`)."""
+    out = dict(answer)
+    result = out.get("result")
+    if not isinstance(result, dict) or not str(result.get("run_id", "")).startswith("tr-"):
+        return out
+    if result.get("reason") == DISK_FULL_REASON:
+        out["result"] = {**result, "reason": None}
+    return out
+
+
 def task_scope(answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form a guest before `MAC_BOOKING` accepts: a `mac.request` result of a Mac of the
     workgroup's booking (scope `workgroup`, ADR-1106) names scope `task`, the scope such a guest knows; the Mac is the
@@ -220,7 +237,7 @@ async def answer_for(
     `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
     `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_lifetime` before
-    `RUN_LIFETIME`, `without_move_codes` without
+    `RUN_LIFETIME`, `without_disk_full` before `RUN_DISK`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
     without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_release_codes` without `RELEASES`,
     `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_app_logins` before
@@ -257,6 +274,7 @@ def older_forms(
         (RESOURCES, without_resources),
         (RELEASE_IN_USE, without_in_use),
         (RUN_LIFETIME, without_lifetime),
+        (RUN_DISK, without_disk_full),
         (WAITING, without_waiting),
         (VERIFICATION, without_verification),
         (SHA256, without_sha256),
@@ -526,6 +544,9 @@ RELEASE_IN_USE = Change("WORKVM-RELEASE-IN-USE")
 
 RUN_LIFETIME = Change("ADR-1849")
 """The guest change that knows `lifetime` in the result of `test.run` and its reason `lifetime` (ADR-1849)."""
+
+RUN_DISK = Change("ADR-1085-RUN-DISK")
+"""The guest change that knows the reason `disk_full` of `test.run` (ADR-1085 addendum of 2026-12-22)."""
 
 MAC_BOOKING = Change("ADR-1106")
 """The guest change that knows the scope `workgroup` of a dedicated Mac of a workgroup's booking (ADR-1106) in the

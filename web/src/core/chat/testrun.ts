@@ -53,6 +53,7 @@ export const TEST_REASONS = [
   'vault_helper',
   'vault_refused',
   'lifetime',
+  'disk_full',
 ] as const;
 export type TestReason = (typeof TEST_REASONS)[number];
 

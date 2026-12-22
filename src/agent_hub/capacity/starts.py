@@ -105,6 +105,14 @@ class Request(BaseModel):
     cpus: int = Field(strict=True, ge=1, le=64)
     kind: Literal["work", "ci"]
     action: Literal["poll", "refuse", "close"]
+    purpose: Literal["work", "test_run", "ci"] | None = None
+    """What the VM is for (ADR-1836's purposes): a `test_run` or `ci` VM needs the class's `run_disk_gib` whatever its
+    cores (`disk.need_mib`, ADR-1085 addendum of 2026-12-22); absent: `ci` for the kind `ci`, else `work`."""
+
+    @property
+    def disk_purpose(self) -> str:
+        """The purpose that sizes the disk: the kind `ci` is always a CI VM, else the named purpose or `work`."""
+        return "ci" if self.kind == "ci" else (self.purpose or "work")
 
 
 def _admit(
@@ -363,7 +371,7 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         raise HubError("request_invalid")
     need = memory_mib(req.cpus, vm_class)
-    disk_need = disk.need_mib(req.cpus, vm_class)
+    disk_need = disk.need_mib(req.cpus, vm_class, req.disk_purpose)
     row = db.execute(
         "SELECT seq,cpus,memory_mib,kind,target,closed_at,expires_at,retry_at,created_at,yield_pool FROM hub.work_start"
         " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE",

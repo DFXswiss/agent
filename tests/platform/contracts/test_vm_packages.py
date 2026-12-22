@@ -14,7 +14,7 @@ from tests.platform.contracts.harness import CONTRACTS, Contracts, load_json
 
 CATALOGUE = CONTRACTS / "vm" / "packages.json"
 KEYS = {"description", "classes", "error_code", "message"}
-CLASS_KEYS = {"sold", "overcommit", "chips", "sizes", "legacy_names"}
+CLASS_KEYS = {"sold", "overcommit", "chips", "sizes", "run_disk_gib", "legacy_names"}
 
 
 def test_the_catalogue_names_the_size_table_of_each_class() -> None:
@@ -34,6 +34,8 @@ def test_the_catalogue_names_the_size_table_of_each_class() -> None:
             {"cpus": 8, "memory_mib": 16384, "disk_gib": 120},
             {"cpus": 12, "memory_mib": "device_budget", "disk_gib": 180},
         ],
+        # ADR-1085 addendum of 2026-12-22: every test and CI VM has this disk, whatever its cores
+        "run_disk_gib": 15,
         "legacy_names": {"standard": 4, "large": 8, "xlarge": 12},
     }
     # the operator's own devices: never charged, handed out several times over as before the packages
@@ -49,6 +51,7 @@ def test_the_catalogue_names_the_size_table_of_each_class() -> None:
             {"cpus": 8, "memory_mib": 16384, "disk_gib": 120},
             {"cpus": 16, "memory_mib": 49152, "disk_gib": 240},
         ],
+        "run_disk_gib": 15,
         "legacy_names": {"standard": 4, "large": 8, "xlarge": 16},
     }
     # only M6 is sold; the fixed sentence names the five sizes of M6 with the RAM a VM gets today (24 GiB at 12: all
@@ -77,6 +80,7 @@ def test_the_hub_keeps_the_same_catalogue_and_sentence() -> None:
             tuple(item["chips"]),
             tuple(row(size) for size in item["sizes"]),
             item["legacy_names"],
+            item["run_disk_gib"],
         )
         for name, item in document["classes"].items()
     }
@@ -87,6 +91,7 @@ def test_the_hub_keeps_the_same_catalogue_and_sentence() -> None:
             item.chips,
             tuple((size.cpus, size.memory_mib, size.disk_gib) for size in item.sizes),
             dict(item.legacy_names),
+            item.run_disk_gib,
         )
         for name, item in vm_size.CLASSES.items()
     }

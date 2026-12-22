@@ -64,6 +64,9 @@ class VmClass:
     chips: tuple[str, ...]
     sizes: tuple[Size, ...]
     legacy_names: Mapping[str, int]
+    run_disk_gib: int
+    """The disk of every test and CI work VM of the class in GiB, whatever its cores (`run_disk_gib` of the catalogue,
+    ADR-1085 addendum of 2026-12-22): a real cap of the VM disk (`run_disk_gib`)."""
 
     @property
     def cpus(self) -> tuple[int, ...]:
@@ -94,6 +97,7 @@ CLASSES: Mapping[str, VmClass] = MappingProxyType(
             chips=tuple(str(chip) for chip in entry["chips"]),
             sizes=tuple(_size(size) for size in entry["sizes"]),
             legacy_names=MappingProxyType({str(key): int(value) for key, value in entry["legacy_names"].items()}),
+            run_disk_gib=int(entry["run_disk_gib"]),
         )
         for name, entry in _CATALOGUE["classes"].items()
     }
@@ -135,6 +139,12 @@ HISTORY_CPUS: Mapping[str, int] = MappingProxyType({"standard": 4, "large": 8, "
 def sold(vm_class: str) -> bool:
     """Whether the class is sold (`sold` of the catalogue)."""
     return CLASSES[vm_class].sold
+
+
+def run_disk_gib(vm_class: str) -> int:
+    """The disk of a test or CI work VM of the class in GiB, whatever its cores (`VmClass.run_disk_gib`): the hub's need
+    of such a start (`agent_hub.vm_size.work_disk_gib`) and its clone's disk agree on it."""
+    return CLASSES[vm_class].run_disk_gib
 
 
 def overcommit(vm_class: str) -> bool:

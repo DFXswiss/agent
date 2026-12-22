@@ -159,7 +159,7 @@ from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm import full_suite, jobmemory, jobs, lifetime, records
+from agent_runner.workvm import diskfull, full_suite, jobmemory, jobs, lifetime, records
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import CI_SCOPE, SYNC_TIMEOUT, WORKSPACE, CallFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -237,6 +237,7 @@ REPORT_REASONS = frozenset(
         "archive_missing",
         "checks_unavailable",
         "lifetime",
+        "disk_full",
     }
 )
 """The closed reasons of a `ci.check` event; any other code is reported as `other`."""
@@ -951,6 +952,9 @@ class Area:
         finally:
             if by_life and found.state == "timed_out" and found.reason is None:
                 found.reason = lifetime.REASON  # the lifetime, not the check's own limit, ended it
+        # a check that failed on its VM's full disk says so (`diskfull`, ADR-1085 addendum of 2026-12-22)
+        if found.state in diskfull.ENDS and found.reason is None and await diskfull.disk_full(shell):
+            found.reason = diskfull.REASON
 
     async def _follow(self, vm: WorkVm, found: Check, shell: jobs.Shell, job_id: str, deadline: float) -> None:
         """Poll the check's job until it ends, is cancelled or `deadline` passes on the host clock."""

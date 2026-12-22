@@ -405,6 +405,22 @@ OWNED_SCOPES = frozenset({RUN_SCOPE, BROWSER_SCOPE, LOGIN_SCOPE, CI_SCOPE})
 17): no `workvm.state` events, no per-task limit, not torn down by the idle pass or stopped by the credit stop of this
 manager (their owner ends them). CI VMs are admitted as kind `ci` (`agent_runner.admission.CI`), the others as
 `work`."""
+RUN_PURPOSES: Mapping[str, str] = {RUN_SCOPE: "test_run", CI_SCOPE: "ci"}
+"""The scopes whose VM disk is the class's cap (`vm_size.run_disk_gib`, ADR-1085 addendum of 2026-12-22) with the
+purpose the hub's work start names for them (`purpose` of WORK-START, ADR-1836): the test VM of one `test.run` and the
+VM of one CI check."""
+
+
+def run_cap_gib(scope: str, vm_class: str) -> int | None:
+    """The disk cap of a VM of `scope` on a device of `vm_class` in GiB (`RUN_PURPOSES`); None for a scope without
+    one."""
+    return vm_size.run_disk_gib(vm_class) if scope in RUN_PURPOSES else None
+
+
+def clone_gib(cores_gib: int, base_gib: int, cap_gib: int | None) -> int:
+    """The disk of a clone of a base of `base_gib`: the cap `cap_gib` of a test or CI VM, else the disk of its cores
+    `cores_gib` - never less than the base, since Lima never shrinks the disk of a clone (`WorkVms._clone_disk`)."""
+    return max(cores_gib if cap_gib is None else cap_gib, base_gib)
 
 
 def lima_reason(detail: str) -> str:
@@ -499,6 +515,9 @@ class Waiter:
     """Its place in the device's admission while it waits (fewest active first, then the older)."""
     kind: str = WORK
     """Its kind in the device's admission (`work`, or `ci` for a CI VM)."""
+    purpose: str | None = None
+    """What its VM is for when its disk is the cap of a test or CI VM (`RUN_PURPOSES`): named in the hub's work start
+    (`purpose`), so the hub's need is the disk its clone gets; None for every other VM."""
     task_id: str | None = None
     """The task the VM is for (the VM start queue of the device sample, VM-QUEUE); None for a login VM."""
     session_id: str | None = None
@@ -1065,6 +1084,9 @@ class WorkVms:
         self.pool_gib = deps.settings.sizes[POOL_CPUS][2]
         self.base_gib = 0
         """The disk of the clone base of the current work image as last asked (`_clone_disks`); 0 before that."""
+        self.over_cap: set[tuple[int, int]] = set()
+        """`(base GiB, cap GiB)` already alarmed: a base larger than the disk cap of test and CI VMs
+        (`_clone_gib`, log line `runner.alert workvm_disk_over_cap`, once per base and cap)."""
         """The disk a pool entry holds: a pool clone of the current image's base (`_clone_disks`, set before every
         pool fill and every disk check), until then that of the pool's cores; the disk sums count each entry with it
         (`_disk_fits`, `Deps.disk_measured`, `slot_state`, `capacity.usage`)."""
@@ -1769,10 +1791,11 @@ class WorkVms:
 
         memory_mib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)][1]
         # the disk the clone gets: the disk checks reserve it, its row books it; a pool entry holds its own clone's
-        disk_gib, pool_gib = await self._clone_disks(cpus, image)
+        disk_gib, pool_gib = await self._clone_disks(cpus, image, scope)
         waiter = Waiter(
             secrets.token_hex(8),
             kind=kind,
+            purpose=RUN_PURPOSES.get(scope),
             hub_placed=hub_placed,
             task_id=_task_of(session.task_id),
             session_id=session.id,
@@ -1911,6 +1934,8 @@ class WorkVms:
             "ticket": waiter.ticket,
             "cpus": waiter.cpus,
             "kind": waiter.kind,
+            # the disk of a test or CI VM is the class's cap, whatever its cores: the hub's need follows it
+            **({"purpose": waiter.purpose} if waiter.purpose is not None else {}),
         }
         self.hub_calls[waiter.ticket] = waiter
         _mark_queued(waiter.ticket)
@@ -2320,7 +2345,7 @@ class WorkVms:
         image = await self.available()
         if image is None:
             return False
-        disk_gib, pool_gib = await self._clone_disks(cpus, image)
+        disk_gib, pool_gib = await self._clone_disks(cpus, image, CI_SCOPE if kind == CI else "task")
         async with self.slot_lock:
             if await self._free_slot() is None:
                 return False
@@ -2438,19 +2463,28 @@ class WorkVms:
             triggered_by=triggered_by,
         )
 
-    def _clone_gib(self, cpus: int, base_gib: int) -> int:
-        """The disk a new VM of `cpus` cores gets as a clone of a base of `base_gib` (`Deps.base_disk_gib`, asked
-        before `slot_lock`): the disk of its cores, or the base's disk when that is larger (Lima never shrinks the disk
-        of a clone, `_clone_disk`). The disk checks reserve it and the row records it."""
-        return max(self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)][2], base_gib)
+    def _clone_gib(self, cpus: int, base_gib: int, scope: str = "task") -> int:
+        """The disk a new VM of `cpus` cores of `scope` gets as a clone of a base of `base_gib` (`Deps.base_disk_gib`,
+        asked before `slot_lock`; `clone_gib`): a test or CI VM the class's cap (`run_cap_gib`), every other VM the disk
+        of its cores - or the base's disk when that is larger (Lima never shrinks the disk of a clone, `_clone_disk`).
+        A base larger than the cap is reported once per base (`runner.alert workvm_disk_over_cap`), never silently: such
+        a clone holds the base's disk, which its row books and the measured growth counts. The disk checks reserve it
+        and the row records it."""
+        settings = self.deps.settings
+        cap = run_cap_gib(scope, settings.vm_class)
+        gib = clone_gib(settings.sizes[_cores(cpus, settings.vm_class)][2], base_gib, cap)
+        if cap is not None and gib > cap and (base_gib, cap) not in self.over_cap:
+            self.over_cap.add((base_gib, cap))
+            self.deps.log(f"runner.alert workvm_disk_over_cap scope={scope} cap_gib={cap} base_gib={base_gib}")
+        return gib
 
-    async def _clone_disks(self, cpus: int, image: str) -> tuple[int, int]:
-        """The disk of a new clone of `cpus` cores and the disk of a pool entry, both clones of the base of `image`
-        (`_clone_gib`, kept as `pool_gib`); asked before `slot_lock`."""
+    async def _clone_disks(self, cpus: int, image: str, scope: str = "task") -> tuple[int, int]:
+        """The disk of a new clone of `cpus` cores of `scope` and the disk of a pool entry, both clones of the base of
+        `image` (`_clone_gib`, kept as `pool_gib`); asked before `slot_lock`."""
         base_gib = await self.deps.base_disk_gib(image)
         self.base_gib = base_gib  # reported (`disk_figures`): no clone of this base gets less disk
         self.pool_gib = self._clone_gib(POOL_CPUS, base_gib)
-        return self._clone_gib(cpus, base_gib), self.pool_gib
+        return self._clone_gib(cpus, base_gib, scope), self.pool_gib
 
     async def _insert(self, row: WorkVm) -> WorkVm:
         try:
@@ -2541,8 +2575,9 @@ class WorkVms:
         """Assign a ready pool entry (a row update) when the cores are the pool's (`POOL_CPUS`); None: none fits or it
         is unhealthy (then the request continues on the cold path). `requested`: when the request came
         (`self.requested`). None as well while the pool keeps no entry (`pool_target` 0: the hub names no warm reserve
-        VMs, ADR-1824): the VM is cloned on demand, and an entry left from before goes with the next `pool_pass`."""
-        if self.pool_target() == 0 or cpus != POOL_CPUS:
+        VMs, ADR-1824): the VM is cloned on demand, and an entry left from before goes with the next `pool_pass`. None
+        for a test or CI VM (`RUN_PURPOSES`): a pool entry holds the disk of the pool's cores, more than their cap."""
+        if self.pool_target() == 0 or cpus != POOL_CPUS or scope in RUN_PURPOSES:
             return None
         disk_gib = self._clone_gib(cpus, await self.deps.base_disk_gib(image))
 

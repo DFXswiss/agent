@@ -1,7 +1,9 @@
 """The disk of a work start as the hub judges it (WORK-START, contracts/changes/WORK-DISK.md; ADR-1085 D3).
 
-A work VM of `N` cores gets the disk of its row of the device's class (`agent_hub.vm_size.disk_gib`), and a device of
-the class sold never promises more disk than its VM volume holds less the host reserve. The runner measures and
+A work VM of `N` cores gets the disk of its row of the device's class (`agent_hub.vm_size.disk_gib`); a test or CI VM
+gets the class's `run_disk_gib` whatever its cores, a real cap of its disk (`need_mib`, ADR-1085 addendum of
+2026-12-22), and a device of every class never promises more disk than it measured free (ADR-1085 addendum of
+2026-12-19: no class exception of M5). The runner measures and
 reports five figures in its heartbeat's capacity; the hub alone decides with them (rule E-76):
 
 - `workvm_disk_room_mib`: the disk a new work VM may still be promised now - the VM volume less the host reserve less
@@ -18,9 +20,8 @@ reports five figures in its heartbeat's capacity; the hub alone decides with the
   the quota.
 
 `judge` answers for one device and one need: `FITS` (room plus reclaim cover it, or the device reports no figure - a
-runner before these figures, or a device of a class that is not held to the sum: its own physical check decides, as
-before), `YIELD` (only with the ready agent pool's disk),
-`LATER` (committed disks hold the room now; it may come free when VMs end) or `NEVER` (larger than the most
+runner before these figures: its own physical check decides, as before), `YIELD` (only with the ready agent pool's
+disk), `LATER` (committed disks hold the room now; it may come free when VMs end) or `NEVER` (larger than the most
 the device can give one VM: no wait helps). Nothing here reads the database.
 """
 
@@ -45,7 +46,10 @@ from agent_hub.scheduler.diskroom import (
     reservations,
     volume_rooms,
 )
-from agent_hub.vm_size import disk_gib
+from agent_hub.vm_size import work_disk_gib
+
+WORK = "work"
+"""The purpose of an ordinary work VM (ADR-1836): the disk of its cores."""
 
 __all__ = [
     "BASE",
@@ -133,9 +137,11 @@ def judge_measured(
     return LATER
 
 
-def need_mib(cpus: int, vm_class: str) -> int:
-    """The disk of a work VM of `cpus` cores of the class in MiB."""
-    return disk_gib(cpus, vm_class) * 1024
+def need_mib(cpus: int, vm_class: str, purpose: str = WORK) -> int:
+    """The disk of a work VM of `cpus` cores of the class for `purpose` in MiB (`agent_hub.vm_size.work_disk_gib`): a
+    test or CI VM gets the class's `run_disk_gib` whatever its cores, the cap its clone gets on the device (ADR-1085
+    addendum of 2026-12-22), so the hub's need and the runner's clone agree."""
+    return work_disk_gib(cpus, vm_class, purpose) * 1024
 
 
 def clone_mib(capacity: Capacity, need: int) -> int:

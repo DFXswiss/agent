@@ -514,3 +514,42 @@ the booking of D3 (the volume less `HOST_DISK_RESERVE_GIB` less the nominal disk
    clone, by the same figures.
 4. A work volume made with a quota keeps it until `workvm unquota` moves its content to a volume without one; nothing
    deletes the old volume (runbook work-vms.md).
+
+## Addendum 2026-12-22: a test or CI VM has a capped disk
+
+This addendum amends an owner decision: point 1 of the addendum "15 GiB of disk per vCPU on every class" of 2026-12-19,
+for test and CI work VMs only.
+It was decided by the person who instructed task 01a29da8 on 2026-12-22, not by the owner; the owner confirms it at the
+merge of its pull request, and until then it is no decision.
+The instruction: "CI and test work VMs get a real disk cap sized by kind from measured use, no M5 exemption, never
+overbook, room for session VMs and work VMs both covered, named error when a disk is full."
+
+Production showed why on 2026-12-22.
+Since the measured disk (#1855) counts every VM disk with its nominal size less what it wrote, the CI device
+01a20903 had 1362174 MiB free and a growth of 1314720 MiB at 13:51 UTC - about 11 CI VMs of 8 cores at 120 GiB each -,
+so less than the 15 GiB of a one-core work VM was left once the hub's reservations were subtracted: work VMs and CI checks
+waited 300 s and ended `workvm_unavailable` although the disk was nearly empty.
+A 120 GiB disk follows only from the cores of a check, not from what a check writes.
+
+1. A test VM (`test.run`) and a CI VM get the disk `run_disk_gib` of their device's class, whatever their cores
+   (`contracts/vm/packages.json`, the one place of that size): 15 GiB on M6 and M5.
+   15 GiB is the physical floor, no estimate: the work image's clone base is built at 15 GiB (point 2 of the addendum of
+   2026-12-19) and Lima never shrinks a clone, so no clone has less; and point 4 of that addendum measured that a one-core
+   work VM of 15 GiB holds the measured workloads, with a reserve of 1.5 GiB beside the task volume (`workvm-job crypt`).
+2. It is a real cap: the clone is made at exactly that disk (`limactl clone --set .disk`), so the VM can never write more
+   and the measured growth counts no more; the real disk is never overbooked, on any class (no exception of M5).
+   A clone of an older, larger base keeps the base's disk (Lima never shrinks it); its row books that disk, the growth
+   counts it, and the runner reports it once per base (`runner.alert workvm_disk_over_cap`), never silently.
+3. The hub's need of such a start is the same disk: the work start names its purpose (`test_run` or `ci`, ADR-1836), and
+   the hub judges `run_disk_gib` instead of the disk of the cores (`agent_hub.capacity.disk.need_mib`).
+   Both rooms get the disk back: the work starts (`judge`) and the session placement (`Candidate.fit`), since both
+   subtract the same measured growth.
+4. A job that ends `failed` or `timed_out` while its VM's root file system or task volume has no block available ends
+   with the reason `disk_full` on the check's status, its `ci.check` event, the `ci.job` audit row and the `test.run`
+   result (`agent_runner.workvm.diskfull`): never silently.
+5. The measured maximum of the disk the test and CI VMs wrote must confirm the size: the read of the hub's
+   `hub.metric_sample.disk_used_bytes` of the VMs `hub.test_vm` names, per purpose and cores.
+   A larger measured value raises `run_disk_gib` in the catalogue, in that one place, with the measured figure and its
+   reserve named in the change.
+6. Ordinary work VMs, session VMs, browser and login VMs keep the disk of their cores (point 1 of the addendum of
+   2026-12-19 stays for them).

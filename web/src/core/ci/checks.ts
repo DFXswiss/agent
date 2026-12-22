@@ -70,6 +70,7 @@ export const CI_REASONS = [
   'archive_missing',
   'checks_unavailable',
   'lifetime',
+  'disk_full',
   'other',
 ] as const;
 export type CiReason = (typeof CI_REASONS)[number];

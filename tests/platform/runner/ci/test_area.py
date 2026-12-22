@@ -600,9 +600,12 @@ def test_a_ci_vm_is_admitted_as_kind_ci_and_metered_for_the_owner(world: World, 
         assert (await area.workvms.deps.admission.active())[CI] == 1
         async with area.db.connection() as conn:
             metered = await work_vms(None, conn)
-        # metered by the cores the check named and the catalogue's RAM and disk, no size name
+        # metered by the cores the check named and the catalogue's RAM, no size name; its disk is the class's cap of a
+        # CI VM whatever its cores (`run_disk_gib`, ADR-1085 addendum of 2026-12-22), not the 60 GiB of 4 cores
+        cpus, memory, _cores_disk = vm_size.catalogue()[4]
+        assert vm.disk_gib == vm_size.run_disk_gib(vm_size.DEFAULT_CLASS) == 15
         assert [(m.vm_kind, m.size, m.capacity, m.sessions) for m in metered] == [
-            ("ci", None, vm_size.catalogue()[4], (PR_SESSION,))
+            ("ci", None, (cpus, memory, vm.disk_gib), (PR_SESSION,))
         ]
         assert (await area.handle("vms", {}))["vms"] == [{"workvm_id": vm.id, "state": "running"}]
         assert await area.handle("cancel", {"check_id": check_id, "reason": "superseded"}) == {}
@@ -752,6 +755,46 @@ def test_the_state_follows_the_job(  # noqa: PLR0917 - the fixtures and the para
     assert (answer["state"], answer["exit_code"], answer["reason"]) == (state, exit_code, reason)
     # a log reference only for a job with output, kept nowhere (ADR-080, addendum of 2026-12-12)
     assert answer["log"] == ({"bytes": len(script[0]), "kept": "nowhere"} if script[0] else None)
+
+
+@pytest.mark.parametrize(
+    ("script", "avail", "state", "reason", "looked"),
+    [
+        # the check failed and its VM's task volume has no block left: the end names the full disk
+        (
+            (b"OSError: [Errno 28] No space left on device\n", "exited", 1),
+            b"Avail\n4096\n0\n",
+            "failed",
+            "disk_full",
+            1,
+        ),
+        # a check that hung on a write until its limit, with the root file system full
+        ((b"", "timed_out", None), b"Avail\n0\n4096\n", "timed_out", "disk_full", 1),
+        # a failed check with room left keeps its own end
+        ((b"1 failed\n", "exited", 1), b"Avail\n4096\n4096\n", "failed", None, 1),
+        # a passed check is never asked, however full its disk
+        ((b"3 passed\n", "exited", 0), b"Avail\n0\n0\n", "passed", None, 0),
+    ],
+)
+def test_a_check_that_ended_on_a_full_disk_names_it(  # noqa: PLR0917 - the fixtures and the parameters of one case
+    world: World,
+    spool: Path,
+    script: tuple[bytes, str, int | None],
+    avail: bytes,
+    state: str,
+    reason: str | None,
+    looked: int,
+) -> None:
+    """ADR-1085 addendum of 2026-12-22: the disk of a CI VM is a real cap, and a check that filled it says so."""
+    world.scripts[PASSING] = script
+    world.df_answer = ShellResult(0, avail, False)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    answer = _run(world, body, spool=spool)
+    assert (answer["state"], answer["reason"]) == (state, reason)
+    assert world.df_calls == looked
 
 
 def test_a_check_over_its_time_is_killed_on_the_host_clock(world: World, spool: Path) -> None:

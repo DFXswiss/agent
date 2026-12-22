@@ -103,9 +103,15 @@ from agent_runner import bulkio, sealfile, vm_size
 from agent_runner.operations import contentfree
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
-from agent_runner.subagents.guest_features import RUN_LIFETIME, current_guest, without_lifetime
+from agent_runner.subagents.guest_features import (
+    RUN_DISK,
+    RUN_LIFETIME,
+    current_guest,
+    without_disk_full,
+    without_lifetime,
+)
 from agent_runner.vaultuse import vm as vault_vm
-from agent_runner.workvm import jobmemory, jobs, lifetime, records, resources, sync
+from agent_runner.workvm import diskfull, jobmemory, jobs, lifetime, records, resources, sync
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     OLD_HELPER,
@@ -490,10 +496,15 @@ class TestRuns:
     async def _for_guest(self, session: LocalSession, result: dict[str, Any]) -> dict[str, Any]:
         """The result as the session's guest knows it: a guest before `RUN_LIFETIME` gets no `lifetime` and the reason
         null for `lifetime` (its contracts know neither, ADR-1849); the row and the event keep both. The same older form
-        (`guest_features.without_lifetime`) reaches the stored result through `answer_for` for every other reader."""
+        (`guest_features.without_lifetime`) reaches the stored result through `answer_for` for every other reader. A
+        guest before `RUN_DISK` gets the reason null for `disk_full` the same way (`without_disk_full`, ADR-1085
+        addendum of 2026-12-22)."""
+        db = self.workvms.deps.db
+        if result.get("reason") == diskfull.REASON and not await current_guest(db, session.vm_id, RUN_DISK):
+            result = without_disk_full({"result": result})["result"]
         if "lifetime" not in result and result.get("reason") != lifetime.REASON:
             return result
-        if await current_guest(self.workvms.deps.db, session.vm_id, RUN_LIFETIME):
+        if await current_guest(db, session.vm_id, RUN_LIFETIME):
             return result
         older: dict[str, Any] = without_lifetime({"result": result})["result"]
         return older
@@ -571,6 +582,9 @@ class TestRuns:
         await self._follow(vm, shell, job_id, run=run, active=active, outcome=outcome, timeout=timeout)
         if timeout < run.timeout and outcome.state == "timed_out" and outcome.reason is None:
             outcome.reason = lifetime.REASON  # the lifetime, not the requested limit, ended it
+        # a run that failed on its VM's full disk says so (`diskfull`, ADR-1085 addendum of 2026-12-22)
+        if outcome.state in diskfull.ENDS and outcome.reason is None and await diskfull.disk_full(shell):
+            outcome.reason = diskfull.REASON
 
     async def _follow(
         self,

@@ -1586,7 +1586,8 @@
             "cancelled",
             "vault_helper",
             "vault_refused",
-            "lifetime"
+            "lifetime",
+            "disk_full"
           ]
         },
         {

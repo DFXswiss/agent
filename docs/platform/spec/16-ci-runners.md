@@ -2196,6 +2196,9 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    `cwd` a relative path without `..`.
    While the switch `run_vm_lifetime` is on, `timeout_seconds` is cut to what is left of the lifetime of the check's VM
    (13-work-vm.md §12.2b, ADR-1849), and a check that limit ended is `timed_out` with the reason `lifetime`.
+   The check's VM has the class's `run_disk_gib` whatever its cores (ADR-1085 addendum of 2026-12-22); a check that
+   ended `failed` or `timed_out` on its full disk has the reason `disk_full`, which its status names
+   (`failed in 3m02s (disk_full)`).
    A check without `cpus`, with a size the catalogue does not have or with the former key `size` makes the file invalid with the
    code `vm_size_invalid`: the status `error` on `agent/ci` names the pointer, the code and the short reason (a status
    keeps 140 characters), the controller's log the pointer and the code.

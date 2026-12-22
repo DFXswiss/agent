@@ -21,6 +21,7 @@
   "reason.vault_refused": "ein Tresor-Eintrag wurde abgelehnt",
   "reason.device_failed": "Gerät ausgefallen oder Runner unter der Mindestversion",
   "reason.lifetime": "die Lebensdauer der VM von 90 Minuten war um",
+  "reason.disk_full": "die Platte der VM war voll",
   "reason": "Grund: {reason}",
   "exit": "Exit-Code {code}",
   "duration": "{seconds} s",

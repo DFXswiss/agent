@@ -4760,6 +4760,7 @@
                 "archive_missing",
                 "checks_unavailable",
                 "lifetime",
+                "disk_full",
                 "other"
               ]
             },
