@@ -609,7 +609,7 @@ The verdict codes are those of ADR-2032 section 3.3, split as the plan splits th
 - `c-key`: no delivery carries the fact, and it is immutable per key; it is read once per key and kept, and this call site reads the kept answer.
 - `c-content`: a transfer of content; it stays.
 - `c-token`: a token or identity exchange; it stays.
-- `c-guard`: a read whose answer guards a forced write of the same operation against a concurrent change; it stays a direct read.
+- `c-direct`: a read that stays with its operation because no delivery can carry the fact in time or at all; an exception to E-93 point 3 that only the owner decides (O-8).
 - `a (conditional)`: `a` once the named open point of `webhook-facts.md` or of the plan is confirmed by the comparison; until then the read stays.
 - `write`: a write at GitHub; it stays, and its own delivery confirms its effect.
 - `none`: the row sends nothing at this commit.
@@ -625,19 +625,19 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-005 | `b` | `installation`. | The hub's hourly reconciliation of the App's installations. | S5 |
 | R-006 | `b` | `installation`. | The hub's hourly reconciliation of the App's installations. | S5 |
 | R-007 | `c-token` | A token is issued, not announced. | One exchange per token key and lifetime. | - |
-| R-008 | `a + b` | `repository` and the repository object of every payload. | The identity's permission, kept until a membership event, at most hourly. | S9 |
+| R-008 | `a + b` | `repository` and the repository object of every payload. | The identity's permission, kept until a membership event, at most 300 seconds. | S9 |
 | R-009 | `c-token` | No delivery tells whether a token is still valid. | `GET /user` once per pre-check. | - |
-| R-010 | `a + b` | `repository` and the repository object of every payload. | The identity's permission, kept until a membership event, at most hourly. | S9 |
-| R-011 | `a + b` | `repository`, `push`, `create`, `delete` (default branch, visibility, fork, parent). | The identity's permission, kept until a membership event, at most hourly. | S9 |
+| R-010 | `a + b` | `repository` and the repository object of every payload. | The identity's permission, kept until a membership event, at most 300 seconds. | S9 |
+| R-011 | `a + b` | `repository` and the repository object of every payload. | The identity's permission, kept until a membership event, at most 300 seconds. | S9 |
 | R-012 | `c-token` | No delivery names the login of a token. | `GET /user` once per pre-check of a write through a fork. | - |
-| R-013 | `c-event` | `fork` of the parent names the fork; the fork itself sends no delivery. | One read of the fork after a `fork` event or a write through it. | S6 |
+| R-013 | `c-direct` | No delivery: the fork belongs to an owner without a hook. | This read, open decision O-8. | - |
 | R-014 | `a` | `fork` of the parent (the forkee and its owner), after the first import. | None. | S9 |
-| R-015 | `c-event` | A fork outside the hooked owner sends no delivery. | One read of the fork after a `fork` event or a write through it. | S6 |
-| R-016 | `c-event` | A fork outside the hooked owner sends no `push`. | One read of the fork's ref per pre-check. | S6 |
+| R-015 | `c-direct` | No delivery: the fork belongs to an owner without a hook. | This read, open decision O-8. | - |
+| R-016 | `c-direct` | No delivery: the fork belongs to an owner without a hook. | This read, open decision O-8. | - |
 | R-017 | `c-token` | No delivery tells what a person's token may see. | The installation list of the token, as today. | - |
 | R-018 | `c-token` | No delivery tells what a person's token may see. | The repository list of the token's installations, as today. | - |
 | R-019 | `write` | `fork` confirms it. | The write. | - |
-| R-020 | `c-event` | A fork outside the hooked owner sends no `create`. | The reads of the new fork's default branch after the write. | - |
+| R-020 | `c-direct` | No delivery: the fork belongs to an owner without a hook. | This read, open decision O-8. | - |
 | R-021 | `write` | A fork outside the hooked owner confirms nothing. | The write. | - |
 | R-022 | `c-token` | No delivery tells what a person's account may see. | The installation list of the token, as today. | - |
 | R-023 | `c-token` | No delivery tells what a person's account may see. | The repository list per installation, as today. | - |
@@ -673,7 +673,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-053 | `write` | `issue_comment` `created` confirms it. | The write. | - |
 | R-054 | `a` | `pull_request`, `issues` (labels, head). | None. | S9 |
 | R-055 | `a` | `issue_comment`, with the review record parsed at projection. | None. | S9 |
-| R-056 | `b` | `member`, `team`, `membership`, `organization`. | One read per person and repository, kept until such an event, at most hourly. | S6 |
+| R-056 | `b` | `member`, `team`, `membership`, `organization`. | One read per person and repository, kept until such an event, at most 300 seconds. | S6 |
 | R-057 | `a` | `pull_request` `converted_to_draft` and `ready_for_review` with their sender. | None. | S9 |
 | R-058 | `a` | The repository object of the `pull_request` payload. | None. | S9 |
 | R-059 | `a` | `repository` and the repository object of every payload. | None. | S9 |
@@ -692,21 +692,21 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-072 | `a` | `issues`, `pull_request` (whether the number is a pull request). | None. | S9 |
 | R-073 | `write` | `issues` or `pull_request` (`closed`, `reopened`, `edited`, `labeled`) confirms it. | The write. | - |
 | R-074 | `a` | `pull_request`. | None beyond note N3. | S9 |
-| R-075 | `a + c-key` | `push`, `create` (the tip of a branch). | A short commit ID is resolved once per ID, kept. | S9 |
+| R-075 | `a + c-key` | `push` (the tip of a branch). | A short commit ID is resolved once per ID, kept. | S9 |
 | R-076 | `write` | `create` confirms it. | The write. | - |
 | R-077 | `a` | The repository object of every payload (default branch). | None. | S9 |
 | R-078 | `c-key` | `push` gives the tips; no payload lists the files between two commits. | One comparison per pair of commits, kept. | S6 |
-| R-079 | `a + c-event` | `push`, `create` (a branch or tag to its commit). | A tag without a held delivery is read directly; a short commit ID is resolved once, kept. | S9 |
+| R-079 | `a + c-direct` | `push` (a branch or tag to its commit). | The direct read of a tag without a held delivery, open decision O-8. | S9 |
 | R-080 | `c-content` | Content. | The tarball once per commit, kept on the device. | - |
-| R-081 | `a + c-event` | `push`, `create` (a branch or tag to its commit). | A tag without a held delivery is read directly; a short commit ID is resolved once, kept. | S9 |
+| R-081 | `a + c-direct` | `push` (a branch or tag to its commit). | The direct read of a tag without a held delivery, open decision O-8. | S9 |
 | R-082 | `c-content` | Content. | The pack fetch. | - |
-| R-083 | `a` | `push`, `create` (the branch's tip). | None in the hooked owner; a fork outside it keeps its read. | S9 |
+| R-083 | `a` | `push` (the branch's tip). | None in the hooked owner; a fork outside it keeps its read. | S9 |
 | R-084 | `c-content` | Content: the tree the commit is built on. | One read per commit, kept. | - |
 | R-085 | `c-content` | Content: the file list the commit is built on. | One read per tree, kept. | - |
 | R-086 | `write` | No delivery; the commit that names it does. | The write. | - |
 | R-087 | `write` | No delivery; the commit that names it does. | The write. | - |
 | R-088 | `write` | `push` confirms it once the branch moves. | The write. | - |
-| R-089 | `a + c-guard` | `push`, `create`, `delete`; a direct read immediately before the forced write of a rebase. | This read before the forced move of `github.rebase`; note N4. | S9 |
+| R-089 | `a + c-direct` | `push` (the branch's tip); no delivery for the read before a forced update. | The tip read immediately before a forced update, open decision O-8. | S9 |
 | R-090 | `a + c-key` | `push` (its chain of `before` and `after` names an ancestor). | One comparison per pair of commits where the chain does not tell, kept. | S9 |
 | R-091 | `write` | `push` or `create` confirms it. | The write. | - |
 | R-092 | `c-key` | `push` omits the parents and the verification of a commit. | One read per commit, kept. | S6 |
@@ -736,14 +736,14 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-116 | `c-event` | `push` to the default branch that names the path. | One read of the hub per such push; the parsed configuration is kept. | S6 |
 | R-117 | `a (conditional)` | `workflow_run`. | Stays until the comparison of S4 shows a re-run sends new events (V4). | S9 |
 | R-118 | `a (conditional)` | `workflow_run`. | Stays until the comparison of S4 shows a re-run sends new events (V4). | S9 |
-| R-119 | `a + c-event` | `pull_request` (the head), `push`, `create` (a ref to its commit). | A tag without a held delivery is read directly; a short commit ID is resolved once, kept. | S9 |
+| R-119 | `a + c-direct` | `pull_request` (the head), `push` (a ref to its commit). | The direct read of a tag without a held delivery, open decision O-8. | S9 |
 | R-120 | `a (conditional)` | `workflow_run`. | Stays until the comparison of S4 shows a re-run sends new events (V4). | S9 |
 | R-121 | `a (conditional)` | `workflow_job` (with its steps). | Stays until `workflow_job` deliveries arrive and the comparison of S4 holds (V4, V5). | S9 |
 | R-122 | `c-content` | Payloads carry a link to a log, not the log. | One log per failed job on request. | - |
 | R-123 | `a` | `pull_request` (head repository, branch, commit). | None. | S9 |
 | R-124 | `write` | `workflow_run` `requested` confirms it. | The write. | - |
 | R-125 | `a` | `pull_request` (the open pull requests of a head branch). | None. | S9 |
-| R-126 | `a` | `push`, `create`, `delete` (the branch's tip). | None. | S9 |
+| R-126 | `a` | `push` (the branch's tip). | None. | S9 |
 | R-127 | `c-key` | No payload carries a file at a commit. | One read per commit and path; the parsed trigger is kept. | S6 |
 | R-128 | `c-key` | `push` gives both tips; no payload carries a comparison. | One comparison per pair of commits, kept. | S6 |
 | R-129 | `write` | `workflow_run` `requested` confirms it and names its head. | The write. | - |
@@ -765,14 +765,16 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
   GitHub's own `blocked` and `behind` (`mergeable_state`, GraphQL `mergeStateStatus`) depend on checks, reviews, the draft state and the rules, and are not reproduced.
 - N2: a text no stored delivery holds (an object from before the hook, or one settled by a read) is read directly until open decision O-7 is taken.
 - N3: a list or an object from before the hook is served from the mirror only once the import marked the table complete for the repository; until then the direct read stays.
+- N5: `create` and `delete` carry no commit ID (cap 28 of `webhook-facts.md`), so the head of a branch and the commit of a tag come from `push` only.
+  A short commit ID is still resolved once per ID and kept (R-079, R-081, R-119).
 - N4: a tip read before a write that is not forced stays `a`, because GitHub itself refuses an update that is no fast-forward.
-  Only the tip read of `github.rebase` right before its `PATCH` with `force: true` (`rebase.rebase`, then `rebase._move`) is `c-guard`: a mirror that is one delivery lag old would let the rebase overwrite a foreign push.
+  Only the tip read of `github.rebase` right before its `PATCH` with `force: true` (`rebase.rebase`, then `rebase._move`) is `c-direct`: a mirror that is one delivery lag old would let the rebase overwrite a foreign push.
 
 ### Rows that needed judgement
 
-- R-007, R-135, R-136: each is a `POST`, which rule 18 calls a write, but each is a token or identity exchange, so `c-token` by rule 16.
-- R-008, R-010, R-011: the repository facts are `a` by rule 8, but `permissions` is the reading identity's own permission, which no payload carries; that part is `b` as rule 14 treats a permission.
-- R-013, R-015, R-016, R-020: a fork of a person lies outside the hooked owner, so its facts stay reads (`c-event`); only the `fork` event of the parent tells that it exists.
+- R-007, R-135, R-136: each is a `POST`, which the rule for writes calls a write, but each is a token or identity exchange, so `c-token` by the rule for token exchanges.
+- R-008, R-010, R-011: the repository facts are `a` by the rule for repository facts, but `permissions` is the reading identity's own permission, which no payload carries; that part is `b`, as the rule for collaborator permissions treats a permission.
+- R-013, R-015, R-016, R-020: `c-direct`; they are reads of the operation in a person's fork, whose owner has no hook, so no delivery and no read of the hub after a delivery can carry them.
 - R-014: the fork list is `a` from `fork` events only after the import of the repository's existing forks, which the ADR's rule for an empty model covers.
 - R-021: a write whose effect lies in a fork outside the hooked owner; no delivery confirms it.
 - R-032: it sends nothing in a session operation; its verdict is the one of the pull request facts, and its package is the device rounds (S11), not S9.
@@ -788,8 +790,8 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 - R-109: `a (conditional)` on F9, because the `status` payload carries a `sender` and no `creator`, and agent CI's gate counts statuses by their creator.
 - R-117, R-118, R-120: `a (conditional)` on V4, because they must see the newest run and attempt after a re-run.
 - R-121: `a (conditional)` on V4 and V5, because the jobs and steps come only from `workflow_job`, of which no delivery has been received yet.
-- R-079, R-081, R-119: `a + c-event`, because GitHub sends no `push` or `create` when more than three tags are pushed at once, so a tag without a held delivery keeps its direct read.
-- R-089: one row for every tip read of `push.head`; it is `a` for `github.push` and the settle reads and `c-guard` for the read that guards the forced move of `github.rebase` (note N4).
+- R-079, R-081, R-119: `a + c-direct`, because GitHub sends no `push` when more than three tags are pushed at once, so a tag without a held delivery keeps its direct read.
+- R-089: one row for every tip read of `push.head`; it is `a` for `github.push` and the settle reads and `c-direct` for the read that guards the forced move of `github.rebase` (note N4).
 - R-083, R-126: they stay `a`; R-083 names the parent of a commit that moves no ref, and R-126 guards a dispatch that is no forced write and whose run is checked against the head afterwards (R-118, R-130).
 - R-093, R-108: `c-key` and not `a`, because the commit list of a pull request cannot be built from `push` payloads: a push that merges the base lists the base's commits, a branch made from existing commits lists none, a fork's head sends no `push`, and `push` names no parents.
 - R-137, R-138: downloads of pinned content outside the client and outside every budget; they were missing before the adversarial check.
@@ -804,17 +806,43 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | `a (conditional)` | 7 |
 | `a (conditional) + c-event` | 1 |
 | `a + b` | 3 |
-| `a + c-event` | 5 |
-| `a + c-guard` | 1 |
+| `a + c-direct` | 4 |
+| `a + c-event` | 2 |
 | `a + c-key` | 4 |
 | `b` | 6 |
-| `c-event` | 10 |
+| `c-direct` | 4 |
+| `c-event` | 6 |
 | `c-key` | 17 |
 | `c-content` | 12 |
 | `c-token` | 17 |
 | `write` | 24 |
 | `none` | 0 |
 | all | 139 |
+
+### Rows by kind for the saving
+
+Every row is in exactly one group.
+
+- (i) identity, tokens and repository access (unchanged), 25 rows: R-001 to R-012, R-017 to R-018, R-022 to R-025, R-042, R-131 to R-136.
+- (ii) fact reads of reading operations, 19 rows: R-026 to R-027, R-029 to R-032, R-068 to R-070, R-074, R-079, R-081, R-093, R-106 to R-107, R-118 to R-121.
+- (iii) fact reads inside writing operations, 55 rows: R-014, R-033, R-035 to R-041, R-043 to R-050, R-054 to R-062, R-072, R-075, R-077 to R-078, R-083, R-089 to R-090, R-092, R-094, R-096, R-099 to R-102, R-108 to R-117, R-123, R-125 to R-128.
+- (iv) content reads, 12 rows: R-028, R-080, R-082, R-084 to R-085, R-095, R-103 to R-104, R-122, R-137 to R-139.
+- (v) writes, 24 rows: R-019, R-021, R-034, R-051 to R-053, R-063 to R-067, R-071, R-073, R-076, R-086 to R-088, R-091, R-097 to R-098, R-105, R-124, R-129 to R-130.
+- (vi) reads that stay direct (`c-direct`), 4 rows: R-013, R-015 to R-016, R-020.
+
+- Group (i) is unchanged except for R-003 to R-006 and R-025 (an App's installations, package S5) and R-008, R-010 and R-011 (the repository read, package S9).
+- A row that serves both kinds of operation is counted with its first trigger: R-030, R-031, R-106, R-107 and R-118 are in group (ii), although the merge pre-check, `github.rerun` and `github.workflow_dispatch` read them too.
+- R-032 is in group (ii) as a read of the background rounds.
+- The rows with the verdict `a + c-direct` stay in their fact group: R-079, R-081 and R-119 in (ii), R-089 in (iii).
+
+Rows by package:
+
+- S5, 5 rows: R-003 to R-006, R-025.
+- S6, 24 rows: R-035 to R-036, R-038, R-044 to R-047, R-049, R-056, R-060, R-078, R-092 to R-094, R-096, R-101, R-108, R-111 to R-114, R-116, R-127 to R-128.
+- S9, 50 rows: R-008, R-010 to R-011, R-014, R-026 to R-027, R-029, R-033, R-037, R-039 to R-041, R-043, R-048, R-050, R-054 to R-055, R-057 to R-059, R-061 to R-062, R-068 to R-070, R-072, R-074 to R-075, R-077, R-079, R-081, R-083, R-089 to R-090, R-099 to R-100, R-102, R-106 to R-107, R-109 to R-110, R-115, R-117 to R-121, R-123, R-125 to R-126.
+- S10, 2 rows: R-030 to R-031.
+- S11, 1 row: R-032.
+- no package, 57 rows: R-001 to R-002, R-007, R-009, R-012 to R-013, R-015 to R-024, R-028, R-034, R-042, R-051 to R-053, R-063 to R-067, R-071, R-073, R-076, R-080, R-082, R-084 to R-088, R-091, R-095, R-097 to R-098, R-103 to R-105, R-122, R-124, R-129 to R-139.
 
 ### Per operation after the plan
 
