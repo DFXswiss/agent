@@ -716,7 +716,7 @@
 - decides: which side wins without asking (modes, modify/delete, links, protected names, file against directory: the head), when a text merge is trusted (unique anchors, same result reversed), the 1 MiB text limit, what counts as a leftover marker.
 - inputs: three trees and blobs.
 - hub knows today: nothing.
-- two devices differ: an algorithm change between runner versions makes the same merge clean on one device and conflicting on another; the keeper (GA-40) acted on it until ADR-1316 P9a; since then the watch reports it.
+- two devices differ: an algorithm change between runner versions makes the same merge clean on one device and conflicting on another; the keeper (GA-40) acted on it until ADR-1316 P9a; since then only the session's own operations use it (`github.merge_base`, `github.rebase` and the marker check of `github.commit`), and the watch reports GitHub's `mergeable`, never this merge.
 - verdict: moves
 - why: a computation, but one that decides the content of a commit; ADR-538 §4 already has the central executor merge.
   Unsure whether it is "a decision" in the owner's sense; listed because its outcome differs by device version.

@@ -834,7 +834,7 @@ Each is a read-only query; none was guessed.
 
 - **F1, the background requests of type `keeper` by endpoint.**
   `sum by (endpoint, outcome) (increase(agent_runner_github_requests_total{type="keeper"}[1h]))` over all platform devices.
-  The type `keeper` counts the conflict watch's and the moved-target check's reads (the branch keeper, which it named, left with ADR-1316 P9a, #1965); it splits the background lane into batches and compares - no merge preparation is left in it.
+  The type `keeper` counts the conflict watch's and the moved-target check's reads (the branch keeper, which it named, left with ADR-1316 P9a, #1965); it splits the background lane into the GraphQL batches and the REST reads of pull requests, branch tips, `CONTRIBUTING.md` and file lists - no compare and no merge preparation is left in it.
 - **F2, the CI controller's requests.**
   The installation's read lane of `hub.github_budget_count` minus `sum(increase(agent_runner_github_requests_total{outcome="counted"}[1h]))` of the operation types; the controller has no counter per call until S0.
 - **F3, requests per operation type.**
