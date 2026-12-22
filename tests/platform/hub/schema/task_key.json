@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["topic_id", "uuid"],
+    ["number", "bigint"],
+    ["task_id", "uuid"],
+    ["org_id", "uuid"],
+    ["assigned_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["topic_id", "number"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "primary_key": [
+      "every key a task was given in a topic: a number is the topic's, never reused (ADR-906 section 2)"
+    ]
+  }
+}

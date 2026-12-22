@@ -8,7 +8,7 @@ carries a "Generated with" footer or a co-author trailer of AI. `findings(text)`
   refusal is `params_invalid` with the pointer of the field, before anything reaches GitHub;
 - the GitHub client (`client.GitHubClient.request`), for every write request whose body carries a text (`outgoing`):
   the backstop of every write path, also those without a pre-check (a rebase that replays commit messages, a merge
-  commit of the keeper, a tag, a release, a commit status, a check run). It raises `client.TextRefused`.
+  commit, a tag, a release, a commit status, a check run). It raises `client.TextRefused`.
 
 **What counts** (`TERMS`): the names of vendors and model families of AI. Distinctive names (`PREFIX_TERMS`) count
 at the start of a word, whatever follows (a product name glued to it, a model name joined with a hyphen); names that

@@ -1,0 +1,12 @@
+{
+  "columns": [
+    ["hub_key_id", "text"],
+    ["seq", "bigint"],
+    ["hash", "text"],
+    ["published_at", "timestamp with time zone"],
+    ["signature", "bytea"]
+  ],
+  "primary_key": ["hub_key_id", "seq"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true
+}

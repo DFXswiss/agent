@@ -1,0 +1,51 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["full_name", "text"],
+    ["alias", "text"],
+    ["github_id", "bigint"],
+    ["private", "boolean"],
+    ["default_branch", "text"],
+    ["listed_at", "timestamp with time zone"],
+    ["unlisted_at", "timestamp with time zone"],
+    ["read_at", "timestamp with time zone"],
+    ["read_error", "text"],
+    ["open_issues", "integer"],
+    ["reader", "text"],
+    ["reader_reset_at", "timestamp with time zone"],
+    ["reconcile_seconds", "integer"],
+    ["one_review_authors", "ARRAY"],
+    ["read_failure", "text"],
+    ["read_failure_status", "integer"],
+    ["read_failure_words", "text"],
+    ["read_failure_at", "timestamp with time zone"],
+    ["read_failure_remaining", "integer"],
+    ["read_failure_reset_at", "timestamp with time zone"],
+    ["coordinated", "boolean"],
+    ["reconciled_at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "default_branch",
+    "one_review_authors"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the one-review waiver list of the repository's `.github/pr-guard.json` (ADR-1137 sections 4 and 5, migration",
+      "20261214152049_core_repo_one_review)",
+      "the reader's newest failed read with GitHub's code, status and words and its budget then (ADR-1316 P5,",
+      "migration 20261215194512_auto_merge_read_reasons)",
+      "a repository read only for the open pull request overview takes no part in coordination (ADR-1516 section 2,",
+      "migration 20261217195912_pull_overview)",
+      "the start of the newest completed reconciliation (ADR-1490, migration 20261217214854_core_repo_reconciled)"
+    ],
+    "plaintext_allowed": [
+      "the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8, migration",
+      "20261214110324_core_pulls): a repository's row ID, its default branch, a pull request's title (300 characters at",
+      "most) and the newest comment's ID, author and time - never a comment's text",
+      "the GitHub logins of `one_review_authors` of the repository's `.github/pr-guard.json` (ADR-1137 sections 4, 5",
+      "and 8, migration 20261214152049_core_repo_one_review)"
+    ]
+  }
+}

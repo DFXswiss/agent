@@ -104,6 +104,14 @@ def audited(desk: Desk, action: str) -> list[tuple[str, str, str, Json]]:
     return [(kind, str(actor), target, detail) for kind, actor, target, detail in audit_rows(desk, action)]
 
 
+def followed(desk: Desk) -> int:
+    """One pass of the job `workitems.follow`: the sub-tasks of a moved task follow it to its topic after the request
+    (`agent_hub.workitems.follow`, inventory V39); the number it moved."""
+    from agent_hub.workitems import follow  # noqa: PLC0415 - only where a test moves a parent
+
+    return follow.run(desk.hub.app.state.hub)
+
+
 def second_wg(desk: Desk, *writers: Actor) -> str:
     """A second workgroup of the organization that only the admin and `writers` (write access) read."""
     draft, admin = desk.scene.draft, desk.scene.admin

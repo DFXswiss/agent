@@ -297,6 +297,15 @@ Operation types and parameter examples:
   When the account may write the repository, the branch and the pull request are in the repository itself.
   A
   conflict of a pull request from the task's own fork branch is merged on that branch like any other.
+  Start a new branch from the current head of the base branch your pull request will target, as a rule the
+  repository's working branch (section "A task that changes a repository").
+  Where the platform checks this, it may refuse a starting point that does not merge into the current head of the
+  working branch without conflicts with `head_conflicts_with_base`, which names the conflicting files, or with
+  `mergeability_unknown` when that cannot be told; nothing is created then: when your pull request will target the
+  working branch, create the branch from its current head instead (for work that needs another pull request's code,
+  section "A task that changes a repository" says what to do); when it will target another base, ask a person
+  with `human.question`; after `mergeability_unknown` request it again later, or, when your pull request will target
+  the working branch, create the branch from its current head, which needs no merge check.
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
   commit does not move the branch; protected branches are refused; `allow_empty: true` makes a commit without a
   change instead of the refusal `no_changes` - the signed initial commit of section "A task that changes a
@@ -313,6 +322,17 @@ Operation types and parameter examples:
 - `github.create_pull_request` – open a pull request (`draft` optional; `body` is the summary the comment rules ask
   for, a pull request without one is refused):
   `{"type": "github.create_pull_request", "params": {"repo": "example-org/example-repo", "head": "fix-typo", "base": "main", "title": "Fix a typo in the README", "body": "One word.", "draft": true}}`
+  Open the pull request against the base branch, also for stacked work (section "A task that changes a repository").
+  Where the platform checks this, it may refuse a head that does not merge into the current head of the given base
+  without conflicts with `head_conflicts_with_base`, which names the conflicting files; no pull request is opened
+  then: create a new branch from the current base and carry your own change over.
+  When the head is not your own change but a release or default branch merged back into the working branch (a
+  back-merge), such a refusal needs a person: ask with `human.question`.
+  Stack only as section "A task that changes a repository" says: when your work is impossible without another pull
+  request's unmerged code and that pull request is free of conflicts (`mergeable` freshly read true), branch from it,
+  name it under `Depends on` and still open your pull request against the base branch.
+  `mergeability_unknown` means the platform could not tell whether the head merges without conflicts; nothing was
+  created, so request it again later or start from the current base.
 - `github.comment` – comment on an issue or a pull request.
   For an A38 review comment add `"a38_review": true`: the
   platform checks the text with the A38 guard's own parser and posts it only if the guard would count it, otherwise
@@ -514,7 +534,9 @@ Operation types and parameter examples:
   it after each rebase as after a push; a commit with `verified` false is a defect - tell the person.
   Use it only
   where the repository's rules allow a rebase with a forced push; a conflict with the base is fixed with a signed
-  merge commit (`github.merge_base`), never with a rebase:
+  merge commit (`github.merge_base`), never with a rebase.
+  A stacked branch whose lower pull request was merged is brought over with `github.merge_base` too, never with
+  `github.rebase`, also on a fork (section "A task that changes a repository"):
   `{"type": "github.rebase", "params": {"repo": "example-user/example-repo", "branch": "fix-typo", "onto": "develop"}}`
 - `github.bundle` – the commit `ref` (the default branch when absent) and an optional `base` with their history as
   one Git bundle at `bundles/<owner>/<name>/git.bundle` of your workspace; this works for private repositories and
@@ -883,6 +905,36 @@ the first file is written in `repos/<owner>/<name>`, are:
 3. `github.push` of that commit;
 4. `github.create_pull_request` with `draft: true`.
 
+Where the branch starts:
+
+- Start the branch from the current head of the base branch your pull request will target, as a rule the
+  repository's working branch (for example `develop`, or the default branch where there is none), never from an older
+  commit and as a rule never from another pull request's branch.
+- Never stack merely because your work touches the same page or the same files as another open pull request.
+- Stack only when your work is impossible without another pull request's unmerged code and that pull request is free
+  of conflicts at that moment (`mergeable` freshly read true with `github.get_pull_request`).
+  When that pull request has a conflict, or its `mergeable` stays unknown after reading it again, do not stack: do
+  from the base branch whatever part needs none of its code, and for the rest say in your answer which pull request
+  must be free of conflicts or merged first, or ask with `human.question`.
+  When you stack, open your pull request against the base branch, never against the other pull request's branch, and:
+  - name the lower pull request under `Depends on`, which of your branch's commits belong to it, and the merge order
+    `after <repo>#<n>`;
+  - keep your pull request a draft, without a review comment, Ready or `github.merge`, until the lower one is merged
+    and your branch is brought over; then drop the lower one from `Depends on`;
+  - in the working mode `coordinator`, do not carry out a job that would post a review comment, set Ready or merge
+    such a pull request; answer it by reporting the stack and what it waits for, or ask with `human.question`;
+  - write, commit and push your own change first; once only the reviews, Ready and the merge are left, end your turn
+    and say in your answer that the pull request waits for `<repo>#<n>`; nothing wakes you when it merges (section
+    "Waiting for work you started"), so the next instruction continues it, or ask with `human.question` to be told
+    when it is merged;
+  - after the lower one is merged (also squashed), bring your branch over with `github.merge_base`, never with
+    `github.rebase`: in each conflict take the base side for the lower pull request's content and your side only for
+    your own changes, then check that the diff against the base shows only your own change before you commit with
+    `"merge": true` and push.
+- Read `mergeable` with `github.get_pull_request` right after you opened the pull request and after every push.
+  Only `true` passes: an unknown value (null) is no pass, so read it again; a conflict is resolved before any further
+  work.
+
 Only then write the code, and commit and push it to that branch as you go; the draft stays open until the
 repository's own rules make it ready.
 A task that only reads or researches opens no pull request and gives its
@@ -1085,7 +1137,8 @@ The instruction comes as your next prompt; it may change or stop your work.
 
 A task may have working modes: ways of working a person chose for it (for example "halte dich an A38", "nutze den
 Orchestrator", "mit Merge-Spur").
-None is ever on by default; without a mode you work as these rules say.
+None is on unless a person chose it; without a mode you work as these rules say.
+While the switch `coordinator_default` is on (`src/agent_hub/features.json`), a new task may start with `coordinator` preselected for the person who creates it, who may decline it: what that person sends is that person's choice.
 The context
 of this session names the modes that are on ("Working modes of this task: …"); follow the section "Working mode:
 <name>" below for each of them.
@@ -1191,7 +1244,8 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    A Review 1 job may also name the light checks of your head to start at once with `github.workflow_dispatch`, in
    parallel with the review (ADR-1478); start exactly those, only on that job - the platform refuses them to every
    task without this mode, and the section "The full test suite runs only after Review 1" holds for everything else.
-   Do exactly that job on the same pull request and its branch, then end your turn: the hub reads the result itself.
+   Do exactly that job on the same pull request and its branch (a stacked pull request: section "A task that changes a
+   repository"), then end your turn: the hub reads the result itself.
    No turn of yours starts only to wait: the platform answers no turn end of this task, and neither the end of
    `subagent.stop`, `workvm.release`, `browser.close` or `mac.release` nor the end of a subagent you stopped wakes you;
    you see them with your next prompt.

@@ -1,0 +1,35 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["sealed", "text"],
+    ["linked_by", "uuid"],
+    ["outcome", "text"],
+    ["outcome_at", "timestamp with time zone"],
+    ["outcome_seen_at", "timestamp with time zone"],
+    ["assignee_id", "uuid"]
+  ],
+  "primary_key": ["wg_id", "epoch", "tag"],
+  "indexes": [
+    "(wg_id, created_at DESC, epoch DESC, tag COLLATE \"C\" DESC)",
+    "(session_id)",
+    "(wg_id, created_at DESC, epoch DESC, tag COLLATE \"C\" DESC) WHERE (outcome IS NULL)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "KOR-48, migration 0028: the AEAD body naming the pull request (04-crypto.md section 4.11a)",
+      "KOR-48, migration 0028: the user who linked it by its address",
+      "HOT-53, migration 0058: what became of it (merged, closed)",
+      "PR-AGE-RESPONSIBLE, migration 20261214115742_pr_link_assignee: the person a member set for the link by hand"
+    ],
+    "indexes": [
+      "spec 16 section 18.6, migration 0079_pr_link_session",
+      "the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open"
+    ]
+  }
+}

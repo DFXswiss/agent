@@ -10,7 +10,7 @@ What fails here:
 - a runner version without its reason in `RAISES`, or a reason of an unknown kind;
 - a `MINIMUM` whose reason is not of the kind `VM` - a hub change that needs a runner change for anything but running,
   stopping, sizing or connecting Lima VMs;
-- while the minimum is below 7: a Review 2 decision of the hub that a runner of version 6, whose GitHub gates take the
+- while `policy.gates_take_decision` is false: a Review 2 model that a runner of version 6, whose GitHub gates take the
   base's `review2_model` themselves, would not take - the preferred model of a base can only take effect once those
   gates no longer run on a runner (the hub's own condition since #1986, `policy.gates_take_decision`);
 - a module of the runner or the guest (`agent_runner`, `agent_guest`) outside `ALLOWED` that decides which reviews,
@@ -25,9 +25,11 @@ What fails here:
 Not in this scan's scope: the approval gate's review judgement (`agent_runner.github.approval_gate`, which
 `agent_cli.a38_review` serves; inventory item EB-01) - a separate item of the runner-logic inventory with its own move.
 
-The pin of the Review 2 decision stays until WP-29a (#1938) and WP-29b (#1939) have removed the last gate from the
-runner: the pre-check of `github.merge` on a runner of this release judges no reviews any more (WP-29c), but the
-device's auto-merge attempt and the Ready rule still do (ADR-1932, amendment of 2026-12-21).
+The pin of the Review 2 decision holds while `policy.gates_take_decision` is false; it ends once WP-29a (#1938) and
+WP-29b (#1939) have removed the last gate from the runner and the hub gives no runner below `policy.GATE_WORK_MINIMUM`
+gate work (`tests/platform/hub/automerge/rules/test_review2_gates_central.py`). The pre-check of `github.merge` on a
+runner of this release judges no reviews any more (WP-29c) and the device makes no auto-merge attempt (WP-29a, #1938,
+so `automerge` and `checks_rule` left `PENDING` and `ALLOWED`); only the Ready rule still does, until #1939 (WP-29b).
 """
 
 from __future__ import annotations
@@ -60,7 +62,6 @@ ALLOWED = {
     " answer of `review_rule`; never a merge or Ready",
     "agent_runner.github.approval_policy": "the parser of the shipped approval policy, which the hub copies"
     " (`SHIPPED`)",
-    "agent_runner.github.checks_rule": "RG-03: the light-check rule itself; its last caller is `automerge` (WP-29a)",
     "agent_runner.contexts.obligations": "RG-02 remainder: the review facts the hub asks for of a merged pull request"
     " (`read_reviews`, `agent_hub.tasks.obligations`) - a fact the hub asks for, no merge or Ready",
     "agent_runner.github.pulls": "RG-02 remainder: `review2_model` of the answer of `github.get_pull_request`, a hint"
@@ -69,7 +70,6 @@ ALLOWED = {
 }
 """The modules that may still read them, with why (module docstring)."""
 PENDING = {
-    "agent_runner.github.automerge": "#1938 (WP-29a, RG-04) removes the device's auto-merge attempt and its re-check",
     "agent_runner.github.ready_rule": "#1939 (WP-29b, RG-01) removes the runner's Ready rule",
 }
 """Modules an open package of WP-29 removes the reads from: allowed until then; the package that removes the last read
@@ -79,10 +79,12 @@ removes the entry, since a stale entry fails like one of `ALLOWED`."""
 def test_every_runner_version_names_its_reason_and_kind() -> None:
     """Every runner version above 1 up to the one this release ships has an entry, with a decision record, a kind of
     `KINDS` and a sentence: no version rises without saying why, and whether it is VM operation."""
-    assert set(runner_version.RAISES) == set(range(2, runner_ws.RUNNER_VERSION + 1))
+    # the frozen raises up to `FROZEN_VERSION`, every later one a raise file (ADR-1299, amendment of 2026-12-22)
+    assert set(runner_version.RAISES) == set(range(2, runner_version.FROZEN_VERSION + 1))
+    assert runner_version.version_of(runner_version.raise_files()) == runner_ws.RUNNER_VERSION
     for version, found in runner_version.RAISES.items():
         assert found.kind in KINDS, version
-        assert found.adr.startswith("ADR-"), version
+        assert runner_version.RAISE_NAME.fullmatch(f"{found.adr}.json"), version  # ADR-<n> or a frozen PR-<n>
         assert found.reason.strip(), version
 
 
@@ -99,10 +101,11 @@ def test_the_review2_model_rule_is_recorded_as_a_rule() -> None:
 
 
 def test_a_runner_below_the_review2_version_decides_what_the_hub_decides() -> None:
-    """While the hub accepts runners that ignore `review2_models`, the hub's decision of every base is the base's own
-    `review2_model`, which such a runner takes itself: the hub and every accepted runner require the same Review 2
-    model. A preferred model takes effect only once the GitHub gates no longer run on a runner."""
-    if runner_version.MINIMUM >= REVIEW2_DEVICE_VERSION:
+    """While the hub gives gate work to runners that ignore `review2_models`, the hub's decision of every base is the
+    base's own `review2_model`, which such a runner takes itself: the hub and every runner it gives gate work require
+    the same Review 2 model. A preferred model takes effect only once the GitHub gates no longer run on a runner and no
+    runner below `policy.GATE_WORK_MINIMUM` gets gate work (`policy.gates_take_decision`)."""
+    if policy.gates_take_decision():
         return
     shipped = policy.load()
     decided = review2.models()
@@ -197,10 +200,14 @@ def test_no_runner_module_decides_reviews_light_checks_or_a_review2_model() -> N
     rule or the Review 2 decision, or reads a Review 2 model key (module docstring): which reviews and light checks a
     merge or Ready needs, and with which model, is the hub's decision alone, so no business rule needs a runner
     release (ADR-1932). The approval gate's review judgement (`agent_runner.github.approval_gate` through
-    `agent_cli.a38_review`, inventory item EB-01) is a separate item and not in this scan's scope."""
-    found = {name: why for name, package, tree in _modules() if (why := reads(name, tree, package))}
+    `agent_cli.a38_review`, inventory item EB-01) is a separate item and not in this scan's scope. A module of `GATES`
+    counts only while another scanned module uses it (`reading`, as in `test_the_allowed_readers_only_shrink`): a gate
+    no module calls any more decides nothing, so its entry leaves `ALLOWED` instead of staying there unused."""
+    modules = list(_modules())
+    found = {name: why for name, package, tree in modules if (why := reads(name, tree, package))}
     assert found, "the scan finds nothing at all: check SRC"
-    outside = {name: why for name, why in found.items() if name not in ALLOWED and name not in PENDING}
+    used = reading(modules)
+    outside = {name: why for name, why in found.items() if name in used and name not in ALLOWED and name not in PENDING}
     assert not outside, outside
 
 

@@ -1,6 +1,6 @@
 """Repository archives of a commit, downloaded once and kept on the runner's disk (HOT-52).
 
-`github.checkout`, `github.merge_base` and the branch keeper each read whole commits as GitHub's tarball. A commit
+`github.checkout` and `github.merge_base` each read whole commits as GitHub's tarball. A commit
 never changes, and on 2026-12-01 most of the 535 checkouts of one hour and every merge of develop read the same few
 commits (the tip of develop) again - each one a request against the account's quota and a download of the whole
 repository.

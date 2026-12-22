@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["seq", "integer"],
+    ["entry_text", "text"],
+    ["entry_hash", "text"],
+    ["type", "text"],
+    ["by_id", "uuid"],
+    ["subject_id", "uuid"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["org_id", "seq"],
+  "unique": [
+    "entry_hash"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true
+}

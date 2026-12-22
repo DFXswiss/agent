@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.storage.history import ARCHIVED, HISTORY
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.test_schema import APPEND_ONLY, KEEP_TABLES, OWNER_WRITTEN
+from tests.platform.hub.schema_tables import APPEND_ONLY, KEEP_TABLES, OWNER_WRITTEN
 
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 HASH = "a" * 64
@@ -380,6 +380,16 @@ def _row(table: str) -> dict[str, Any]:
             "digest": b"\x00" * 32,
             "received_at": NOW,
         },
+        # a start of the hub process (agent_hub.health.restarts, migration 20261222203500_hub_start)
+        "hub_start": {
+            "id": new(),
+            "kind": "start",
+            "at": NOW,
+            "version": "0.1.0",
+            "commit_sha": "unknown",
+            "clean": True,
+            "oom_kill": 0,
+        },
         # the hub's supervision of a task (ADR-1490, migration 20261217164326_task_supervision)
         "task_supervision": {
             "id": new(),
@@ -648,6 +658,23 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("core_pull", "core_pull_changed", "O", 1 | 2 | 4 | 16, "core_pull_changed"))
     expected.append(("core_check", "core_check_changed", "O", 1 | 4 | 16, "core_pull_changed_by"))
     expected.append(("core_review", "core_review_changed", "O", 1 | 4 | 16, "core_pull_changed_by"))
+    # a kept GitHub budget report is inserted, locked and deleted by the fold, never updated: the owner's explicit
+    # exception to E-66 of 2026-12-22 covers only that delete (ADR-1914 gap G6), so every UPDATE is refused, also the
+    # writer's `SET id = DEFAULT` (migration 20261221151506_github_capacity; 16 = update)
+    expected.append(("github_budget_report", "github_budget_report_no_update", "A", 1 | 2 | 16, "refuse_change"))
+    # and the order key of a session and the numbers of the open sessions, enabled always (V57, migration
+    # 20261222182519_session_active_order): the key before an insert of a session and, deferred to the commit, after
+    # each added transition; the delta rows of the numbers after each statement (0 = statement) that inserts, updates
+    # or deletes sessions
+    expected.append(("session", "session_active_at", "A", 1 | 2 | 4, "session_active_at"))
+    expected.append(("session_transition", "session_transition_active_at", "A", 1 | 4, "session_transition_active_at"))
+    expected.append(("session", "session_open_delta", "A", 4, "session_open_delta"))
+    expected.append(("session", "session_open_delta_change", "A", 16, "session_open_delta"))
+    expected.append(("session", "session_open_delta_delete", "A", 8, "session_open_delta"))
+    # and the core pull request of a link's auto-merge setting: before the insert of the setting and after the insert of
+    # a task link (ADR-695 section 1 amendment of 2026-12-22, migration 20261222193551_pr_link_auto_merge_pull)
+    expected.append(("pr_link_auto_merge", "pr_link_auto_merge_pull", "O", 1 | 2 | 4, "pr_link_auto_merge_pull"))
+    expected.append(("core_pull_task", "core_pull_task_link_pull", "O", 1 | 4, "pr_link_auto_merge_pull"))
     assert sorted(rows) == sorted(expected)
 
 

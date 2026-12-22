@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["id", "integer"],
+    ["prepared_at", "timestamp with time zone"],
+    ["seen_at", "timestamp with time zone"],
+    ["discovered", "boolean"],
+    ["filled_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "ADR-1191 section 4 (migration 20261222130258_subscription_course): the last pass of the job subscriptions.prepare_courses"
+    ],
+    "writer": [
+      "one row, overwritten, never deleted (20261222130258_subscription_course)"
+    ]
+  }
+}

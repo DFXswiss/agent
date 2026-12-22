@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["started_by", "uuid"],
+    ["direction", "text"],
+    ["filter", "text"],
+    ["items", "integer"],
+    ["done", "integer"],
+    ["failed", "integer"],
+    ["created_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(org_id, created_at DESC, id DESC)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "transfer jobs of subscriptions between a user and an organization (ADR-1892, migration",
+      "20261221110000_subscription_transfer)"
+    ],
+    "indexes": [
+      "ADR-1892, migration 20261221110000_subscription_transfer"
+    ],
+    "writer": [
+      "never deleted (E-66, ADR-1892, migration 20261221110000_subscription_transfer)"
+    ]
+  }
+}

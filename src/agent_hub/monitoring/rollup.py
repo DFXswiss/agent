@@ -114,6 +114,45 @@ GAUGES = (
     *MEMORY_GAUGES,
 )
 LAST_VALUES = ("net_rx_bytes", "net_tx_bytes", "uptime_seconds", "cpu_psi_some_total_usec", "oom_kills")
+DISK_PEAKS = ("guest_root_used_bytes", "guest_task_used_bytes")
+"""The guest's file systems kept as their peak in a bucket (DISK-SERIES, #1865, migration `20261219200000_disk_series`):
+the most a job wrote never disappears in an average."""
+DISK_LOWS = (
+    "guest_root_avail_bytes",
+    "guest_task_avail_bytes",
+    "guest_root_inodes_free",
+    "guest_task_inodes_free",
+    "disk_avail_bytes",
+    "host_work_avail_bytes",
+)
+"""Kept as their lowest value in a bucket: the least room a job had (its low watermark)."""
+
+
+def disk_measured(sample: str) -> str:
+    """The samples (alias `sample`, or empty for the bare columns) of an entity whose disk is measured."""
+    prefix = f"{sample}." if sample else ""
+    return f"{prefix}entity_kind IN ('device', 'vm', 'workvm')"
+
+
+def disk_probed(sample: str) -> str:
+    """The samples (alias `sample`, or empty) that carried the disk (`DISK_PROBED`)."""
+    p = f"{sample}." if sample else ""
+    return (
+        f"coalesce({p}disk_guest_probe = 'ok' OR ({p}entity_kind = 'device' AND {p}disk_host_probe = 'ok')"
+        f" OR ({p}entity_kind IN ('vm', 'workvm') AND {p}disk_guest_probe = 'not_running'"
+        f" AND {p}disk_host_probe = 'ok'), false)"
+    )
+
+
+DISK_MEASURED_KIND = disk_measured("s")
+"""The entities whose disk is measured: a device (its volume) and every VM (its guest); a session is none."""
+DISK_PROBED = disk_probed("s")
+"""A sample with the disk (the bucket's `disk_probed`): a VM whose guest was read, a stopped VM whose guest cannot
+answer but whose disk the host read (no gap then), a device whose volume was read; a work VM whose task volume could
+not be read (`task_unreadable`) is missing. Every
+other sample of a measured entity - also one of a runner before DISK-SERIES, which sends no status - counts as missing
+(`disk_missing`): a gap is counted, never left out - `coalesce`, so a sample without any status (NULL) is missing
+rather than neither."""
 # Integer gauges are stored rounded; the averages of `cpu_ratio`, `free_vm_slots`, the CPU health (CPU-HEALTH: busy
 # shares, CPU pressure, load) and the memory pressure inside a VM are `real` columns.
 _REAL_AVERAGES = frozenset(
@@ -171,6 +210,17 @@ def _aggregates() -> tuple[list[str], list[str]]:
     for name in LAST_VALUES:
         columns.append(name)
         values.append(f"(array_agg(s.{name} ORDER BY s.ts DESC) FILTER (WHERE s.{name} IS NOT NULL))[1]")
+    for name in DISK_PEAKS:
+        columns.append(f"{name}_max")
+        values.append(f"max(s.{name})")
+    for name in DISK_LOWS:
+        columns.append(f"{name}_min")
+        values.append(f"min(s.{name})")
+    columns += ["disk_probed", "disk_missing"]
+    values += [
+        f"count(*) FILTER (WHERE {DISK_PROBED})",
+        f"count(*) FILTER (WHERE {DISK_MEASURED_KIND} AND NOT {DISK_PROBED})",
+    ]
     return columns, values
 
 
@@ -181,10 +231,11 @@ reach a rollup, so they add no measured seconds to a task (ADR-477 section 2), a
 
 
 def ran(sample: str) -> str:
-    """The raw samples (alias `sample`) that count: every sample but that of a work VM that did not run
-    (`WORKVM_RAN`)."""
+    """The raw samples (alias `sample`, or empty for the bare columns) that count: every sample but that of a work VM
+    that did not run (`WORKVM_RAN`)."""
+    p = f"{sample}." if sample else ""
     states = ", ".join(f"'{state}'" for state in WORKVM_RAN)
-    return f"({sample}.entity_kind <> 'workvm' OR {sample}.state IS NULL OR {sample}.state IN ({states}))"
+    return f"({p}entity_kind <> 'workvm' OR {p}state IS NULL OR {p}state IN ({states}))"
 
 
 RAN = ran("s")
@@ -210,8 +261,9 @@ _UPDATED = ("device_id", "samples", *_COLUMNS, "reachable", "state", "received_t
 bound (`TAKEN_IN_THROUGH`; migration `20261214164822_narrow_archives`): the archive trigger of `metric_sample` copies a
 deleted sample unless it counts (`RAN`) and was received no later than that - a sample that arrived after its bucket's
 rollup became final reached no rollup and is kept."""
-LOCK = "SELECT 1 FROM hub.metric_rollup_cursor WHERE id = 1 FOR UPDATE"
-"""The cursor's lock: one pass at a time across hub processes."""
+LOCK = "SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1 FOR UPDATE"
+"""The cursor's lock: one pass at a time across hub processes. It returns the cursor, which `TOUCHED` takes as its
+parameter `since` (the pass moves the cursor only after `ROLLUP`)."""
 STARTED = "SELECT statement_timestamp()"
 """The start of a pass, read in a statement after `LOCK` returned: PostgreSQL does not hand the cursor row to waiting
 passes in the order their locking statements began, but a statement that begins once the lock is held begins after the
@@ -224,25 +276,56 @@ sample whose transaction started before the newest one the pass read but committ
 rollup, and only below this bound does the pass assume, as its cursor does, that every transaction has committed. A
 sample received later counts as not taken in until a later pass raises the bound; if its bucket is final by then, it is
 copied."""
+TOUCHED = (
+    "SELECT DISTINCT n.entity_kind, n.entity_id, date_bin('300 seconds', n.ts, timestamptz 'epoch') AS bucket"
+    f" FROM hub.metric_sample n WHERE n.received_at > %(low)s AND n.received_at <= %(high)s AND {ran('n')}"
+)
+"""The buckets of the samples that count (`RAN`) received in `(low, high]`, read through `received_at`'s index: one
+slice of what a pass rolls up (`touched_buckets`). The bucket start is `date_bin` from the epoch, the same moment as
+`to_timestamp(floor(extract(epoch FROM ts) / 300) * 300)` without that expression's `numeric` arithmetic for every
+sample read (#2074)."""
+SLICE_END = (
+    "SELECT received_at FROM hub.metric_sample WHERE received_at > %(low)s ORDER BY received_at OFFSET %(rows)s LIMIT 1"
+)
+"""The end of the next slice of `touched_buckets`: the `received_at` of the sample `SLICE_ROWS` places after `low`
+(`received_at`'s index), none when fewer samples follow."""
+SLICE_ROWS = 10_000
+"""The samples `TOUCHED` reads in one statement (#2074), bounded by rows, not by time: a runner that reconnects after an
+outage sends hours of samples within a minute (`agent_runner.metrics.outbox`), and a slice of one minute of
+`received_at` then held 436,080 samples (178.5 and 215.7 ms). A slice ends at the `received_at` of its last sample and
+takes every sample received at that moment too, so it holds at most `SLICE_ROWS` and the rest of one push transaction;
+10,000 samples take some 3 ms on a work VM with 1 core."""
+INFINITY = datetime.max.replace(tzinfo=UTC)
+"""The open end of the last slice of `touched_buckets`."""
+CHUNK = 250
+"""The touched buckets `ROLLUP` takes in one statement (#2074): its time follows the buckets it rolls up, about 40 µs
+each on a work VM with 1 core (chunks of 500 took 13-30 ms in a pass, but up to 81 ms in a catch-up pass over hours of
+history), so a chunk stays far within ADR-1191's 100 ms however many buckets a pass touches."""
 ROLLUP = (
-    "WITH touched AS (SELECT DISTINCT n.entity_kind, n.entity_id,"
-    " to_timestamp(floor(extract(epoch FROM n.ts) / 300) * 300) AS bucket"
-    " FROM hub.metric_sample n WHERE n.received_at > (SELECT received_through FROM hub.metric_rollup_cursor"
-    f" WHERE id = 1) - make_interval(secs => %(late)s) AND {ran('n')})"
+    "WITH touched AS (SELECT * FROM unnest(%(kinds)s::text[], %(ids)s::text[], %(buckets)s::timestamptz[])"
+    " AS t(entity_kind, entity_id, bucket))"
     f" INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, {', '.join(_UPDATED)})"
     " SELECT s.entity_kind, s.entity_id, t.bucket, (array_agg(s.device_id ORDER BY s.ts DESC))[1], count(*),"
     f" {', '.join(_VALUES)},"
     " (array_agg(s.reachable ORDER BY s.ts DESC))[1], (array_agg(s.state ORDER BY s.ts DESC))[1],"
     f" {TAKEN_IN_THROUGH}"
-    " FROM touched t JOIN hub.metric_sample s ON s.entity_kind = t.entity_kind AND s.entity_id = t.entity_id"
-    " AND s.ts >= t.bucket AND s.ts < t.bucket + interval '300 seconds'"
-    f" AND {RAN}"
+    " FROM touched t CROSS JOIN LATERAL (SELECT * FROM hub.metric_sample s WHERE s.entity_kind = t.entity_kind"
+    " AND s.entity_id = t.entity_id AND s.ts >= t.bucket AND s.ts < t.bucket + interval '300 seconds'"
+    f" AND {RAN} OFFSET 0) s"
     " GROUP BY s.entity_kind, s.entity_id, t.bucket"
     f" ON CONFLICT (entity_kind, entity_id, ts) DO UPDATE SET"
     f" {', '.join(f'{name} = EXCLUDED.{name}' for name in _UPDATED)}"
     " WHERE hub.metric_rollup.ts >= %(complete)s"
 )
-"""Only a sample that counts (`RAN`) touches its bucket: the rollup takes in only such samples, so a sample that
+"""The rollups of one chunk of touched buckets (`TOUCHED`, at most `CHUNK`, as the arrays `kinds`, `ids` and
+`buckets`). ADR-1191 (#2074): each touched bucket reads its own five minutes of samples through the primary key
+(`LATERAL`; `OFFSET 0` keeps the planner from pulling it up into a plain join), run without JIT (`roll_up_buckets`).
+Before #2074 one statement found the touched buckets with the cursor read in a subquery - the planner guessed a third
+of the table (190,753 samples for some thousand, 55,815 buckets for 800) - and joined them to every raw sample: at 400
+work VMs over 568,000 raw samples, with the 1,200 buckets a pass touches, 311-365 ms (a merge join, JIT compiled);
+read through the key in one statement it still took 208-307 ms for the 5,451 buckets of 1,817 work VMs over 2,580,140
+raw samples (production's raw table). The figures are in #2074.
+Only a sample that counts (`RAN`) touches its bucket: the rollup takes in only such samples, so a sample that
 does not count changes no rollup. A rollup the pass builds after a sample of its bucket was pruned therefore took in a
 counted sample received after the cursor less `LATE_COMMIT_SECONDS`, and the pass's start (`STARTED`) is not before
 that cursor, which is the start of the pruning pass or later; so its `received_through` is later than that pruned
@@ -897,6 +980,41 @@ def prune_samples(connection: Connection, before: datetime, batch: int) -> int:
     )
 
 
+def touched_buckets(connection: Connection, bounds: dict[str, Any]) -> list[tuple[str, str, datetime]]:
+    """The buckets the pass rolls up, in key order: those of every sample that counts received since the cursor
+    (`since`, which `LOCK` returns) less `LATE_COMMIT_SECONDS` - read `SLICE_ROWS` samples at a time in the order of
+    `received_at` (`SLICE_END`, `TOUCHED`), the last slice open once fewer follow, so no statement reads more than one
+    slice however long the hub stood still or however many samples a runner sent at once (#2074)."""
+    low = bounds["since"] - timedelta(seconds=bounds["late"])
+    found: set[tuple[str, str, datetime]] = set()
+    while True:
+        end = connection.execute(SLICE_END, {"low": low, "rows": SLICE_ROWS - 1}).fetchone()
+        high = INFINITY if end is None else end[0]
+        rows = connection.execute(TOUCHED, {"low": low, "high": high}).fetchall()
+        found.update(cast(list[tuple[str, str, datetime]], rows))
+        if end is None:
+            break
+        low = high
+    return sorted(found)
+
+
+def roll_up_buckets(connection: Connection, bounds: dict[str, Any]) -> int:
+    """The rollups of the buckets the pass touched (`TOUCHED`) inside the pass's transaction, `CHUNK` buckets per
+    `ROLLUP` (#2074): each `ROLLUP` stays within ADR-1191's 100 ms however many buckets the pass touched. Without JIT
+    compilation (`NO_JIT`, as `agent_hub.monitoring.capacity._no_jit` does for its reads): the plan's cost is above the
+    server's JIT threshold, and compiling took 30-40 ms of each run at 400 work VMs, more than the read itself. The
+    setting is restored at once, so the pass's other statements plan as before. The number of buckets written."""
+    touched = touched_buckets(connection, bounds)
+    rolled = 0
+    connection.execute(NO_JIT)
+    for first in range(0, len(touched), CHUNK):
+        chunk = touched[first : first + CHUNK]
+        kinds, ids, buckets = (list(column) for column in zip(*chunk, strict=True))
+        rolled += connection.execute(ROLLUP, {**bounds, "kinds": kinds, "ids": ids, "buckets": buckets}).rowcount
+    connection.execute("SET LOCAL jit TO DEFAULT")
+    return rolled
+
+
 def roll_up(connection: Connection, now: datetime) -> RollupPass:
     """One pass of the rollup and the retention (module docstring); `now` is the hub clock."""
     with connection.transaction():
@@ -909,8 +1027,8 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         started = connection.execute(STARTED).fetchone()
         assert started is not None  # a SELECT without FROM returns one row
         complete = now - RAW_RETENTION
-        bounds = {"late": LATE_COMMIT_SECONDS, "complete": complete, "started": started[0]}
-        rolled = connection.execute(ROLLUP, bounds).rowcount
+        bounds = {"late": LATE_COMMIT_SECONDS, "complete": complete, "started": started[0], "since": locked[0]}
+        rolled = roll_up_buckets(connection, bounds)
         coarse = connection.execute(
             COARSE_FILL,
             {"late": LATE_COMMIT_SECONDS, "kinds": list(COARSE_KINDS), "kept": now - ROLLUP_RETENTION},

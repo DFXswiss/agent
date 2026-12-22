@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["label", "text"],
+    ["bucket", "timestamp with time zone"],
+    ["at", "timestamp with time zone"],
+    ["entry", "jsonb"],
+    ["stored_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["device_id", "label", "bucket"],
+  "indexes": [
+    "(bucket)",
+    "(stored_at, device_id, label, bucket)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "stored_at: migration 20261222130258_subscription_course"
+    ],
+    "indexes": [
+      "(stored_at, device_id, label, bucket): what a pass of the job subscriptions.prepare_courses has not seen",
+      "(20261222130258_subscription_course)"
+    ]
+  }
+}

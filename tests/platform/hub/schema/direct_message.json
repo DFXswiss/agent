@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["sender_id", "uuid"],
+    ["author_id", "uuid"],
+    ["recipient_id", "uuid"],
+    ["reply_to", "uuid"],
+    ["thread_id", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["ct_bytes", "integer"],
+    ["header", "jsonb"],
+    ["ct", "bytea"],
+    ["sig", "bytea"],
+    ["read_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "direct messages between members (ADR-1050, migration 20261212154500_direct_messages)"
+    ]
+  }
+}
