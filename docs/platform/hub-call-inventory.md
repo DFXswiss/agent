@@ -931,6 +931,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The backstop path is altered (54 statements per request on base, 78 on head); its slowest warm request is 106.0 ms on base and 94.8 ms on head.
 - Slowest statement 11.5 ms base and 53.0 ms head (a `COMMIT` of the impossible path), no statement over 100 ms.
 - The cost of the record: on a pinned or cooling start about 27 ms more median (the workgroup's candidates read once more, 35 more statements); on a main session's wait 24 more statements (four bookings read in vain, the worst case) and no change of the median; no path over 100 ms because of it on these runs.
+- #2142 (ML-18, second part, behind the switch `work_vm_anywhere`, off in staging and production) adds the admission that places a work VM on any eligible device (`agent_hub.workplace.store.dispatch`): a judgement, so it takes the global placement lock (`occupancy.lock`) like every judged work start.
+- Open, priority 1: while another writer holds that lock, the placing admission waits for it, like a due poll, a new ticket and every `refuse` above; the owner's rule admits no such wait over 100 ms, and #2142 does not repair it.
+- Not measured under a held lock for the placing admission; the paths of #2142 that judge nothing, the report and the cancel never take the lock, with their lock-held figures in [M74](#m74).
 
 ### V24
 
@@ -2646,10 +2649,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured: 2026-12-22 by #2109 at the hub, from the request handed to the application to the last byte, with a plain script running `tests/platform/hub/launcher/timing.py` on a work VM with 1 core and PostgreSQL 16.
 - #2109 named it M69 until it took `develop` 791c104 (#1957 had taken M69 first), then M70 until it took `develop` 5dce3f9 (#1914 had taken M70 first); the ID is M72, because open #2098 names M71.
 
-### M73
+### M74
 
 - Calls (#2142, ML-18 second part, `agent_hub.workplace.store`):
-  - `POST /v1/device/work-start` of the kind `work` while the switch `work_vm_anywhere` is on: the admission that places a work VM on any eligible device, the poll of a placed and of a closed ticket, the close;
+  - `POST /v1/device/work-start` of the kind `work` while the switch `work_vm_anywhere` is on, the paths that judge nothing: the poll of a placed and of a closed ticket, the poll before its retry time, the close;
+  - the admission that places a work VM (a judgement under the global placement lock) is not held here: it is part of the open violation [V23](#v23), priority 1;
   - the new `POST /v1/device/work-placements/report` and `POST /v1/device/work-placements/cancel`;
   - the section `work_placements` of `GET /v1/device/state`, and the stuck rule's `PLACE_ANEW_SQL`.
 - Volume of the plain measurement: 300 devices of one workgroup (each announcing `work.placed`), 20,000 tasks, 50,000 sessions, 1,000,300 tickets in `hub.work_start` and 200,300 rows in `hub.run_placement` (200,000 ended of both kinds, 300 live work placements).
@@ -2663,10 +2667,12 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   - the report's locked read 0.23, 0.16; `source_gone` 1.16, 0.38; `ACCEPTED` 0.99, 0.29;
   - the whole report committed: `accepted` 1.70, 1.06; `started` 1.18, 0.80; `alive` 1.10, 0.81.
 - With another connection holding the global audit lock (`occupancy.lock`): the report `alive` committed 1.49, 0.65; the unlocked peek 0.52, 0.17; the cancel committed 3.29, 0.90.
-- None of these takes that lock, so none waits for it; 0 of 420 runs over 100 ms.
-- Not measured here: the whole requests at the hub with the admission's reads of #1776 (`load.candidates`, `starts._run_ranked`, `room.booked_many`).
-  - `tests/platform/hub/capacity/test_work_start_placed_timing.py` measures them each single call at the volume of `test_work_start_timing.py`, also with the audit lock held, for CI.
-  - The judged admission takes the placement lock as every judged work start does (`starts`, "Lock order"), so it waits for another writer of it as develop's does.
+- `POST /v1/device/work-placements/report`, `POST /v1/device/work-placements/cancel`, the unjudged polls, the close and `orders` never take that lock, so none waits for it; 0 of 420 runs over 100 ms.
+- The stuck rule's `place_anew` takes no lock of its own; its step keeps the lock handling of `capacity.steps.Steps` (retried while the audit lock is held, else skipped), unchanged.
+- Not measured here: the whole requests at the hub, which `tests/platform/hub/capacity/test_work_start_placed_timing.py` measures each single call at the volume of `test_work_start_timing.py`, also with the audit lock held, for CI.
+- The admission that places a work VM waits for the global placement lock while another writer holds it: recorded in [V23](#v23), never held here.
+- History: #2142 first named this entry M73, which #2139 (ML-22) had named for its own entry until its Review 1 fixes; the ID is M74, after M70 and M72 (develop 933ccab), M71 (#2098) and M73 (#2139's earlier heads), so no ID is read twice.
+- The rows of `POST /v1/device/work-placements/report` and `cancel` in the section "Routes" name this entry; `POST /v1/device/work-start` stays the violation [V23](#v23).
 
 ## Partly measured
 
@@ -3149,6 +3155,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | WEBSOCKET | `/v1/device/terminal/{request}` | device | websocket | open, section 5 |
 | POST | `/v1/device/vault/items/{id}/use` | device | plain | not measured |
 | WEBSOCKET | `/v1/device/vnc/{request}` | device | websocket | open, section 5 |
+| POST | `/v1/device/work-placements/cancel` | device | plain | holds [M74](#m74) |
+| POST | `/v1/device/work-placements/report` | device | plain | holds [M74](#m74) |
 | POST | `/v1/device/work-start` | device | plain | violation [V23](#v23) |
 | GET | `/v1/device/workgroups/{wg}/audit` | device | plain | violation [V54](#v54) |
 | GET | `/v1/device/workgroups/{wg}/metrics` | device | plain | violation [V55](#v55) |
