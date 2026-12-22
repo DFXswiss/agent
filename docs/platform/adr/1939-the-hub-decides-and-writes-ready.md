@@ -205,7 +205,8 @@ client is gone ends, and its lock with it, within `readying.CLAIM_WINDOW`; an er
 replaces the write's result), and each pass first reads the hub Readies recorded within `store.LIVE_WINDOW` plus
 `readying.CLAIM_WINDOW` (the pending page claims up to the end of `store.LIVE_WINDOW`) whose claim is older than
 `readying.CLAIM_WINDOW` and has no outcome (`prflow.ready.STUCK`, on the partial index `core_pull_intent_hub` as the
-pending page).
+pending page; the index includes `kind`, `org_id` and `key`, so the window is read from the index alone and only the
+stuck rows are fetched).
 For each whose lock it takes without waiting - no process is still writing - it closes the claim `failed` and records
 the same unclear compensation (`prflow.ready._unsettled`), so a hub stopped after the write is covered for every pull
 request as well; a claim whose lock is held is left alone.

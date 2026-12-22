@@ -86,14 +86,18 @@ PAGES = 10
 """The most pages of `LIMIT` pending intents one pass reads (`live.PAGES`), so intents deferred for want of fresh facts
 never starve newer ones and a pass still ends."""
 _PENDING = (
-    "SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail, i.recorded_at, i.id"
-    " FROM hub.core_pull_intent i"
+    "WITH p AS MATERIALIZED (SELECT i.org_id, i.key, i.recorded_at, i.id FROM hub.core_pull_intent i"
     " WHERE i.recorded_at > %s AND (i.recorded_at, i.id) > (%s, %s) AND i.mode = 'hub'"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
-    " ORDER BY i.recorded_at, i.id LIMIT %s"
+    " ORDER BY i.recorded_at, i.id LIMIT %s)"
+    " SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail, i.recorded_at, i.id FROM p"
+    " JOIN hub.core_pull_intent i ON i.org_id = p.org_id AND i.key = p.key ORDER BY p.recorded_at, p.id"
 )
 """The next page of pending intents after a position (`recorded_at`, `id`) of the pass (as `live._PENDING`), on the
-partial index `core_pull_intent_hub` (every intent of the mode `hub` is a `ready` or a `draft_hold`)."""
+partial index `core_pull_intent_hub` (every intent of the mode `hub` is a `ready` or a `draft_hold`). The page is
+found on the index alone (`p`: `org_id` and `key` are included), so an intent that already ran is never fetched from
+the table; only the at most `LIMIT` rows of the page are read whole (`core_pull_intent_key`): fetching every scanned
+intent took 101 ms once with a cold cache at 200 000 rows (ADR-1191)."""
 NODE = "SELECT node_id FROM hub.core_pull WHERE repo_id = %s AND number = %s"
 """GitHub's node ID of the pull request as the central reader keeps it (`agent_hub.pulls.graphql.Pull.node_id`, E-93;
 the primary key of the reader's row)."""
@@ -552,15 +556,16 @@ def _held_write(pool: Any, row: Sequence[Any], writers: live.OrgWriters, write: 
 
 
 STUCK = (
-    "WITH w AS MATERIALIZED (SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail,"
-    " i.recorded_at, i.id FROM hub.core_pull_intent i WHERE i.recorded_at > %s AND i.mode = 'hub'"
-    " AND i.kind = 'ready')"
-    " SELECT w.org_id, w.repo_id, w.number, w.head_sha, w.kind, w.key, w.detail, w.recorded_at, w.id FROM w"
+    "WITH w AS MATERIALIZED (SELECT i.org_id, i.key, i.recorded_at, i.id FROM hub.core_pull_intent i"
+    " WHERE i.recorded_at > %s AND i.mode = 'hub' AND i.kind = 'ready'),"
+    " s AS MATERIALIZED (SELECT w.org_id, w.key, w.recorded_at, w.id FROM w"
     " JOIN LATERAL (SELECT c.ran_at FROM hub.core_pull_intent_run c WHERE c.org_id = w.org_id AND c.key = w.key"
     " AND c.outcome = 'claimed' LIMIT 1) c ON true"
     " LEFT JOIN LATERAL (SELECT 1 AS ended FROM hub.core_pull_intent_run o WHERE o.org_id = w.org_id"
     " AND o.key = w.key AND o.outcome <> 'claimed' LIMIT 1) o ON true"
-    " WHERE c.ran_at < %s AND o.ended IS NULL ORDER BY w.recorded_at, w.id LIMIT %s"
+    " WHERE c.ran_at < %s AND o.ended IS NULL ORDER BY w.recorded_at, w.id LIMIT %s)"
+    " SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail, i.recorded_at, i.id FROM s"
+    " JOIN hub.core_pull_intent i ON i.org_id = s.org_id AND i.key = s.key ORDER BY s.recorded_at, s.id"
 )
 """The hub Readies recorded within `store.LIVE_WINDOW` plus `readying.CLAIM_WINDOW` (the pending page claims up to
 the end of `store.LIVE_WINDOW`, and such a claim is stuck only `readying.CLAIM_WINDOW` later, Review 1 of 3879e59; the
@@ -568,7 +573,10 @@ partial index `core_pull_intent_hub` as `_PENDING`, read first) whose claim is o
 has no outcome (one probe each of the run's keys,
 `core_pull_intent_run_key` and `core_pull_intent_run_outcome`): the hub stopped between the claim and the outcome,
 perhaps after the write (Review of 5be361f: the job owns its claims). It reads the window's hub Readies, as the pending
-page does, never the run table by itself."""
+page does, never the run table by itself. The window is read from the partial index alone (`w`: its columns `kind`,
+`org_id` and `key` are included, so no row of the table is fetched for a Ready that is not stuck), and only the at
+most `LIMIT` stuck ones are read whole (`core_pull_intent_key`): reading every Ready of the window from the table took
+103 ms once with a cold cache at 200 000 rows (the merge of develop at e46d4e3, ADR-1191)."""
 _OUTCOME = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s AND outcome <> 'claimed'"
 
 

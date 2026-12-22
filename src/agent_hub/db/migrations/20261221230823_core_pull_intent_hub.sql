@@ -15,5 +15,7 @@ ALTER TABLE hub.core_pull_intent ADD CONSTRAINT core_pull_intent_mode_check CHEC
 
 -- The job `prflow.ready` reads the pending `hub` intents (its Ready and its compensation back to draft) in pages with
 -- a cursor of `recorded_at` and `id` (ADR-1191 section 6: one index-backed statement, at most `LIMIT` rows past the
--- cursor).
-CREATE INDEX core_pull_intent_hub ON hub.core_pull_intent (recorded_at, id) WHERE mode = 'hub';
+-- cursor). It includes `kind`, `org_id` and `key`, so its read of stuck claims (`prflow.ready.STUCK`) reads the window
+-- from the index alone and fetches only the stuck rows.
+CREATE INDEX core_pull_intent_hub ON hub.core_pull_intent (recorded_at, id) INCLUDE (kind, org_id, key)
+  WHERE mode = 'hub';

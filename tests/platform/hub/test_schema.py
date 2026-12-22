@@ -4060,7 +4060,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # the read-only view of the intents (ADR-1661), migration 20261219082502_core_pull_intent_org_recorded
         ("core_pull_intent", "(org_id, recorded_at DESC, id DESC)"),
         # the pending hub intents (Ready and its compensation), migration 20261221230823_core_pull_intent_hub
-        ("core_pull_intent", "(recorded_at, id) WHERE (mode = 'hub'::text)"),
+        ("core_pull_intent", "(recorded_at, id) INCLUDE (kind, org_id, key) WHERE (mode = 'hub'::text)"),
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
