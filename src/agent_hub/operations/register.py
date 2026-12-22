@@ -96,7 +96,9 @@ registration runs in one transaction:
    (`agent_hub.tasks.requests`, ADR-351; refused `params_invalid` before by H4a when its `person_request` is missing or
    names nobody it may reach) and answers its ID (`request_task_id`). A `subagent.request` of a task pinned to a
    combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
-   (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task pinned to a
+   (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task without a pin
+   whose `child_model` no access kind of the catalog offers (`ModelCatalog.offered`) is `rejected` `params_invalid`
+   too, since the device no longer checks the model (rule E-76); one of a task pinned to a
    further program is `rejected` `combination_unavailable` (detail `subagents`, ADR-1027 section 13: these programs run
    no subagent yet), before any child or device. H4c (ADR-1259 section 3, rule E-76,
    `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` (or without a known fact
