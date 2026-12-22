@@ -474,6 +474,10 @@ the contract changes `contracts/changes/WM-03.md`).
   sub-tasks starts the count again), then the follow ends `failed` (`attempts_exhausted`); key numbers another task took meanwhile end it `failed` (`keys_exhausted`); the sub-tasks
   left stay in their topic, and the next move of the parent starts a new follow (`done` in that request when every
   sub-task has the new topic already).
+  Each follow has a `generation`, one above the follow it replaces; the job ends a follow and counts its failures
+  only while the row still has the generation it read, so a move that commits while the job ends the frames of the
+  previous follow is never marked `done` with its sub-tasks off the new topic; the task page and the agent tool never
+  hide sub-tasks without the parent's topic behind a state.
   A second move of the parent replaces the follow (the job takes the parent's topic as it is at each step, under
   `TREE_LOCK`), and while a follow runs a write that would change a sub-task's topic - its type or its parent - is
   `409 conflict`, `follow_running`; every other write of a sub-task lands and leaves its topic to the job, so no

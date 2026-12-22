@@ -140,14 +140,16 @@ def record(
     """The follow of the request's move of `task` (module docstring), whose topic is `topic` now: a new `running`
     follow in place of the parent's earlier one, which a running job step cannot hold now (the request holds
     `TREE_LOCK`); `frames`: the move put the task under another epic, so the job sends the sub-tasks' frames (frames
-    an earlier follow still owes stay owed). The setting is cleared, so no later update of the transaction leaves
-    sub-tasks behind."""
+    an earlier follow still owes stay owed). Each follow has a `generation` one above the follow it replaces: the
+    exact identity the job's ends and failures are guarded by (`ended`, `failed`). The setting is cleared, so no later
+    update of the transaction leaves sub-tasks behind."""
     connection.execute(
         "INSERT INTO hub.task_follow (task_id, org_id, wg_id, topic_id, requested_by, requested_at, state, attempts,"
-        " next_at, finished_at, reason, frames) VALUES (%s, %s, %s, %s, %s, %s, 'running', 0, %s, NULL, NULL, %s)"
+        " next_at, finished_at, reason, frames, generation)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'running', 0, %s, NULL, NULL, %s, 1)"
         " ON CONFLICT (task_id) DO UPDATE SET topic_id = EXCLUDED.topic_id, requested_by = EXCLUDED.requested_by,"
         " requested_at = EXCLUDED.requested_at, state = 'running', attempts = 0, next_at = EXCLUDED.next_at,"
-        " finished_at = NULL, reason = NULL,"
+        " finished_at = NULL, reason = NULL, generation = hub.task_follow.generation + 1,"
         " frames = EXCLUDED.frames OR (hub.task_follow.state = 'running' AND hub.task_follow.frames)",
         (task.id, task.org_id, task.wg_id, topic, actor.id, now, now, frames),
     )
@@ -193,20 +195,20 @@ def settled(connection: Connection, task: UUID, now: datetime) -> None:
 @dataclass(frozen=True)
 class Follow:
     """A follow the job takes, as `due` read it before any lock: the parent and its place, which never change for a
-    task, and `requested_at`, the identity of that follow (a new move of the parent replaces the row with a later
-    one). Who moved the parent and the failed steps in a row are read under the row's lock (`step`, `failed`), never
-    from here: a move that commits between `due` and the lock replaces both."""
+    task, and `generation`, the exact identity of that follow (a new move of the parent replaces the row with the next
+    generation, `record`). Who moved the parent and the failed steps in a row are read under the row's lock (`step`,
+    `failed`), never from here: a move that commits between `due` and the lock replaces both."""
 
     task_id: UUID
     org_id: UUID
     wg_id: UUID
-    requested_at: datetime
+    generation: int
 
 
 def due(connection: Connection, now: datetime) -> Follow | None:
     """The running follow whose turn it is (the oldest `next_at`), None when none is."""
     found = connection.execute(
-        "SELECT task_id, org_id, wg_id, requested_at FROM hub.task_follow"
+        "SELECT task_id, org_id, wg_id, generation FROM hub.task_follow"
         " WHERE state = 'running' AND next_at <= %s ORDER BY next_at, task_id LIMIT 1",
         (now,),
     ).fetchone()
@@ -296,13 +298,17 @@ def frame(context: Any, follow: Follow) -> None:
 
 
 def ended(connection: Connection, follow: Follow, now: datetime) -> None:
-    """The end of `follow` once its frames are sent: only while it owes them and nothing is left to move."""
+    """The end of `follow` once its frames are sent: only while it owes them, nothing is left to move, and it is still
+    the follow whose frames were sent (`generation`). The statement takes no lock of the trees: when a new move of
+    the parent holds the row, the statement waits for it and then checks the new row again - but its look at the
+    sub-tasks stays the one from before that move, so only the generation, which the move raised, keeps it from
+    ending the new follow while its sub-tasks are off the new topic; the next pass takes the new follow."""
     connection.execute(
         "UPDATE hub.task_follow f SET state = 'done', frames = false, attempts = 0, finished_at = %s"
-        " WHERE f.task_id = %s AND f.state = 'running' AND f.frames AND NOT EXISTS ("
+        " WHERE f.task_id = %s AND f.generation = %s AND f.state = 'running' AND f.frames AND NOT EXISTS ("
         f" SELECT 1 FROM hub.task t JOIN hub.task p ON p.id = f.task_id WHERE {_SUBTASK.replace('%s', 'f.task_id')}"
         " AND t.topic_id IS DISTINCT FROM p.topic_id)",
-        (now, follow.task_id),
+        (now, follow.task_id, follow.generation),
     )
 
 
@@ -328,13 +334,13 @@ def backoff(attempts: int) -> timedelta:
 
 def failed(connection: Connection, follow: Follow, now: datetime, reason: str | None) -> None:
     """A step of `follow` failed (`reason`: a final reason, None for a transient failure): the follow is taken again
-    after its pause, or ends `failed` with its reason. Only the follow `due` read counts the failure (`requested_at`):
+    after its pause, or ends `failed` with its reason. Only the follow `due` read counts the failure (`generation`):
     a move of the parent that replaced it meanwhile started a new follow, which this failure does not touch. The
     failed steps in a row are read under the row's lock and raised in the statement itself."""
     found = connection.execute(
-        "SELECT attempts FROM hub.task_follow WHERE task_id = %s AND state = 'running' AND requested_at = %s"
+        "SELECT attempts FROM hub.task_follow WHERE task_id = %s AND state = 'running' AND generation = %s"
         " FOR UPDATE",
-        (follow.task_id, follow.requested_at),
+        (follow.task_id, follow.generation),
     ).fetchone()
     if found is None:
         return

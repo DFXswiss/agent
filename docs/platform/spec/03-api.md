@@ -2341,6 +2341,10 @@ ended, the failed steps in a row, and the task's sub-tasks now and those without
 workgroup, so every sub-task counted is one the reader reads (invariant 2).
 A failed follow is final; the next move of the task starts a new one (`done` in the move's own request when every
 sub-task has the new topic already), and a new move while one runs replaces it.
+The job ends a follow only while it is still the follow it worked on (its `generation`), so a new move never inherits
+an end meant for the follow it replaced; should a follow still say `done` while `pending` is above 0, a reader sees
+those sub-tasks all the same - the task page names how many lack the task's topic and `task subtasks-follow` answers
+the `outcome` `pending` - and the next move of the task moves them.
 A move of a task with sub-tasks under another epic follows the same way: the epic each sub-task derives changed, and
 their frames come from the job after the request (the follow runs, with `pending` 0, until they are sent).
 A task that

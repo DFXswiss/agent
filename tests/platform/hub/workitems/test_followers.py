@@ -33,6 +33,7 @@ from agent_hub.audit.chain import append_audits
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.workitems import follow, task_fields
 from agent_hub.workitems.jobs import JOBS
@@ -656,6 +657,45 @@ def test_a_move_after_a_failed_follow_starts_a_new_one(desk: Desk, monkeypatch: 
     assert _state(desk, story) == ("running", 0, None, UUID(a))
     assert _run(desk) == 2
     assert _topics(desk, subs) == {a}
+
+
+def test_the_end_of_the_frames_never_ends_the_follow_of_a_newer_move(desk: Desk) -> None:
+    """Review of #1957: the job read a follow that owes only frames; a topic move of the parent records a new follow
+    and holds its row while the end of the frames waits for it. The end then sees the new row, but the sub-tasks as
+    they were before the move: only the follow's generation keeps it from ending the new follow with every sub-task
+    off the new topic. The clock stands still: the two follows share their `requested_at`."""
+    a, b = topic(desk), topic(desk)
+    first, second = task_of(desk, "epic", topic_id=a), task_of(desk, "epic", topic_id=a)
+    story = task_of(desk, "story", first, topic_id=a)
+    subs = [task_of(desk, "subtask", story) for _ in range(2)]
+    assert fields(desk, story, {"parent_id": second}).status_code == 200
+    assert _state(desk, story) == ("running", 0, None, UUID(a))
+    with transaction(_context(desk).pool) as connection:
+        due = follow.due(connection, desk.hub.clock())
+    assert due is not None
+
+    def move(connection: Any) -> None:
+        # what the fields route does for a topic move: the setting, the update, the follow
+        follow.defer(connection, UUID(story))
+        connection.execute("UPDATE hub.task SET topic_id = %s WHERE id = %s", (b, story))
+        task = cast(TaskRow, lock_task(connection, story))
+        follow.record(
+            connection, task, UUID(b), Actor("user", UUID(desk.scene.writer.id)), desk.hub.clock(), frames=False
+        )
+
+    def end() -> None:
+        with transaction(_context(desk).pool) as connection:
+            follow.ended(connection, due, desk.hub.clock())
+
+    _race(desk, move, end)
+    assert _state(desk, story) == ("running", 0, None, UUID(b))
+    assert desk.rows("SELECT generation FROM hub.task_follow WHERE task_id = %s", story) == [(2,)]
+    assert _topics(desk, subs) == {a}
+    assert _read(desk, story).json()["follow"]["pending"] == 2
+    # the next pass takes the new follow
+    assert _run(desk) == 2
+    assert _state(desk, story) == ("done", 0, None, UUID(b))
+    assert _topics(desk, subs) == {b}
 
 
 def test_a_sub_task_s_topic_is_the_job_s_while_its_parent_follows(desk: Desk) -> None:
