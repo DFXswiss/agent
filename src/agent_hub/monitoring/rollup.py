@@ -233,15 +233,19 @@ TOUCHED = (
 slice of what a pass rolls up (`touched_buckets`). The bucket start is `date_bin` from the epoch, the same moment as
 `to_timestamp(floor(extract(epoch FROM ts) / 300) * 300)` without that expression's `numeric` arithmetic for every
 sample read (#2074)."""
-NEXT_RECEIVED = "SELECT min(received_at) FROM hub.metric_sample WHERE received_at > %(low)s"
-"""The first sample received after `low` (`received_at`'s index): where the next slice of `touched_buckets` starts when
-there is nothing before it (a pass after a long stop, or the first pass)."""
+SLICE_END = (
+    "SELECT received_at FROM hub.metric_sample WHERE received_at > %(low)s ORDER BY received_at OFFSET %(rows)s LIMIT 1"
+)
+"""The end of the next slice of `touched_buckets`: the `received_at` of the sample `SLICE_ROWS` places after `low`
+(`received_at`'s index), none when fewer samples follow."""
+SLICE_ROWS = 10_000
+"""The samples `TOUCHED` reads in one statement (#2074), bounded by rows, not by time: a runner that reconnects after an
+outage sends hours of samples within a minute (`agent_runner.metrics.outbox`), and a slice of one minute of
+`received_at` then held 436,080 samples (178.5 and 215.7 ms). A slice ends at the `received_at` of its last sample and
+takes every sample received at that moment too, so it holds at most `SLICE_ROWS` and the rest of one push transaction;
+10,000 samples take some 3 ms on a work VM with 1 core."""
 INFINITY = datetime.max.replace(tzinfo=UTC)
 """The open end of the last slice of `touched_buckets`."""
-SLICE = timedelta(seconds=60)
-"""The received span `TOUCHED` reads in one statement (#2074): one minute of every runner's samples (about 7,300 at
-1,817 entities sampled every 15 s, some 10 ms on a work VM with 1 core); a pass reads the ten minutes since its cursor
-less `LATE_COMMIT_SECONDS` in ten such statements, a pass after a long stop in as many as it needs."""
 CHUNK = 500
 """The touched buckets `ROLLUP` takes in one statement (#2074): its time follows the buckets it rolls up, about 40 µs
 each on a work VM with 1 core, so a chunk stays far within ADR-1191's 100 ms however many buckets a pass touches."""
@@ -926,23 +930,17 @@ def prune_samples(connection: Connection, before: datetime, batch: int) -> int:
 
 def touched_buckets(connection: Connection, bounds: dict[str, Any]) -> list[tuple[str, str, datetime]]:
     """The buckets the pass rolls up, in key order: those of every sample that counts received since the cursor
-    (`since`, which `LOCK` returns) less `LATE_COMMIT_SECONDS` - read `SLICE` by `SLICE` of `received_at` (`TOUCHED`),
-    the last slice open up to the newest sample, so no statement reads more than one slice however long the hub
-    stood still (#2074). An empty span is skipped to the next received sample (`NEXT_RECEIVED`)."""
+    (`since`, which `LOCK` returns) less `LATE_COMMIT_SECONDS` - read `SLICE_ROWS` samples at a time in the order of
+    `received_at` (`SLICE_END`, `TOUCHED`), the last slice open once fewer follow, so no statement reads more than one
+    slice however long the hub stood still or however many samples a runner sent at once (#2074)."""
     low = bounds["since"] - timedelta(seconds=bounds["late"])
     found: set[tuple[str, str, datetime]] = set()
     while True:
-        after = connection.execute(NEXT_RECEIVED, {"low": low}).fetchone()
-        first = None if after is None else after[0]
-        if first is None:
-            break
-        # the span up to the first sample after `low` holds nothing: start the slice just before that sample
-        low = max(low, first - timedelta(microseconds=1))
-        high = low + SLICE
-        last = high >= bounds["started"]
-        rows = connection.execute(TOUCHED, {"low": low, "high": INFINITY if last else high}).fetchall()
+        end = connection.execute(SLICE_END, {"low": low, "rows": SLICE_ROWS - 1}).fetchone()
+        high = INFINITY if end is None else end[0]
+        rows = connection.execute(TOUCHED, {"low": low, "high": high}).fetchall()
         found.update(cast(list[tuple[str, str, datetime]], rows))
-        if last:
+        if end is None:
             break
         low = high
     return sorted(found)
