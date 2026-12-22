@@ -30,10 +30,12 @@ import pytest
 from psycopg import Cursor
 
 from agent_hub.outbox import handlers_metrics, process
+from agent_hub.outbox.bodies import RawItem
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.outbox.support import NOT_CONTRACT, Outbox, item, sample
 
 ORIGINAL = handlers_metrics.store
+WORKVM_IDS = process.workvm_ids
 VMS = [f"wvm-0000ab{index:02x}" for index in range(40)]
 WAITING = (
     "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
@@ -408,6 +410,55 @@ def test_a_push_ends_before_the_item_that_takes_it_over_the_cap(outbox: Outbox, 
         item(3, "metrics", {"samples": first_samples(outbox, session, 0, many)}), extensions=NOT_CONTRACT
     )
     assert response.json()["results"] == [{"origin_seq": 3, "status": "rejected", "error": "request_invalid"}]
+
+
+def test_a_metrics_item_without_a_list_of_samples_locks_nothing_and_is_refused(
+    outbox: Outbox, gates: Gates, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new `metrics` item without `samples`, or whose `samples` is no list, names no work VM: it locks nothing, is
+    refused by its body's model, and the push goes on with the next item."""
+    _task, session = outbox.session()
+    named: list[set[str]] = []
+
+    def spy(raw: RawItem) -> set[str]:
+        found = WORKVM_IDS(raw)
+        named.append(found)
+        return found
+
+    monkeypatch.setattr(process, "workvm_ids", spy)
+    response = outbox.push(
+        item(1, "metrics", {}),
+        item(2, "metrics", {"samples": "wvm-00050000"}),
+        item(3, "metrics", {"samples": first_samples(outbox, session, 0, ["wvm-00050001"])}),
+        extensions=NOT_CONTRACT,
+    )
+    assert response.json() == {
+        "acked_through": 3,
+        "results": [
+            {"origin_seq": 1, "status": "rejected", "error": "request_invalid"},
+            {"origin_seq": 2, "status": "rejected", "error": "request_invalid"},
+            {"origin_seq": 3, "status": "ok"},
+        ],
+    }
+    assert named == [set(), set(), {"wvm-00050001"}]  # only the third item's work VM is locked
+    assert gates.lost == {outbox.device.id: [set()]}
+    assert outbox.desk.rows("SELECT DISTINCT entity_id FROM hub.metric_sample") == [("wvm-00050001",)]
+
+
+def test_workvm_ids_reads_only_work_vm_ids_of_the_contracts_form() -> None:
+    """`workvm_ids` leaves out samples that are no object, other entity kinds, IDs that are no text or not of the form
+    `wvm-` and 8 characters, and every item that is no `metrics` item."""
+    samples: list[Any] = [
+        "wvm-00060000",
+        {"entity_kind": "vm", "entity_id": "wvm-00060001"},
+        {"entity_kind": "workvm", "entity_id": 60002},
+        {"entity_kind": "workvm", "entity_id": "vm-000060003"},
+        {"entity_kind": "workvm", "entity_id": "wvm-0006000"},
+        {"entity_kind": "workvm", "entity_id": "wvm-00060004"},
+    ]
+    raw = RawItem(origin_seq=1, item_kind="metrics", body={"samples": samples})
+    assert process.workvm_ids(raw) == {"wvm-00060004"}
+    assert process.workvm_ids(RawItem(origin_seq=1, item_kind="job_memory", body={"samples": samples})) == set()
 
 
 def test_pushes_of_other_work_vms_never_wait(outbox: Outbox, gates: Gates) -> None:
