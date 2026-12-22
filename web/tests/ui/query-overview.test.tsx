@@ -100,9 +100,10 @@ async function world(on = true) {
       scopeSeq: 999,
       receivedAt: null,
       event: { header: { id: 'bad' } },
-      status: 'unverifiable',
-      code: 'signature_invalid',
-      header: null,
+      // the third task's ticket is sealed under a key this browser does not hold
+      status: 'locked',
+      code: 'key_missing',
+      header: { id: 'bad', author: t.me.id, kind: 'task.meta', task: C },
       body: null,
     } as unknown as EventEntry,
   ]);

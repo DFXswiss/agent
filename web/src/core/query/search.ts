@@ -9,16 +9,17 @@
 //    (`core/work/zone.ts`), for the functions of the reader's day.
 // 3. The client part is evaluated over the rows the page loaded (`itemOf`: each row with what the browser opened of
 //    its sealed values), in the bounded scan of the page (`ui/screens/tasks/scan.ts`), with the same zone. What the
-//    browser cannot open is locked, never empty: a title that does not verify locks the four fields of the ticket, a
-//    `task.fields` the browser cannot open locks the labels and the custom field values (`plan.ts`, `sealedValue`).
+//    browser cannot open is locked, never empty: a `task.meta` it holds no key for locks the fields of the ticket until
+//    a newer readable one carries them, a newest `task.fields` it cannot open locks the labels and the custom field
+//    values (`plan.ts`, `sealedValue`).
 //
 // The overview merges the lists of several workgroups in one order (`core/tasks/overview.ts`), so an `ORDER BY` of a
 // query orders the loaded rows in the browser, by the hub's rule (`sortRows`); the hub part is sent without it.
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
-import { selectTitle } from '../tasks/directory';
+import { isRecord } from '../registry';
+import { TITLE_KIND } from '../tasks/directory';
 import { selectDefsByTopic, selectFieldsLocked, selectTaskFields } from '../tasks/fields';
-import { selectMeta } from '../tasks/tickets';
 import { browserZone } from '../work/zone';
 import { UTC_ZONE, zoneOf, type Zone } from './days';
 import { parse, type QueryError, type Tree } from './parse';
@@ -161,30 +162,68 @@ export function queryReader(user: string, now: number, reported?: () => unknown)
   return { user, now, zone: (zoneOf(name) ?? UTC_ZONE) as Zone };
 }
 
-const TICKET = ['title', 'description', 'repository', 'github_org'] as const;
+/** The fields of a ticket (`task.meta`) and the keys the evaluator reads them by. */
+const TICKET: Readonly<Record<string, string>> = {
+  title: 'title',
+  description: 'description',
+  github_repo: 'repository',
+  github_org: 'github_org',
+};
+const LOCKED_FIELD = Symbol('locked');
 
 /**
- * A row as the evaluator reads it: the hub's row and what the browser opened of its sealed values. A title the browser
- * cannot verify locks the fields of the ticket (whatever its event held is unknown); a ticket not read yet holds no
- * value; a `task.fields` that cannot be opened locks the labels and the custom field values together.
+ * Per field of the task's ticket its text or `LOCKED_FIELD`, from its `task.meta` events the store holds, oldest
+ * first (`agent_platform.tasksearch.ticket_fields`): a ticket is built field by field, each from the newest event that
+ * carries a text for it; an event this browser holds no key for (`locked`) could carry any field, so from it on every
+ * field is locked until a newer readable event carries a text for it; an event that does not verify is no event of the
+ * task, and a field no event carries is absent (no value).
+ */
+function ticketOf(state: StoreState, row: TaskRow): ReadonlyMap<string, string | typeof LOCKED_FIELD> {
+  const held = new Map<string, string | typeof LOCKED_FIELD>();
+  const scope = state.events[row.wg_id];
+  if (scope === undefined) return held;
+  const entries = [...scope.entries.values()]
+    .filter(
+      (entry) =>
+        (entry.status === 'verified' || entry.status === 'locked') &&
+        entry.header!.kind === TITLE_KIND &&
+        entry.header!.task === row.task_id,
+    )
+    .sort((a, b) => a.scopeSeq - b.scopeSeq);
+  for (const entry of entries) {
+    for (const [field, key] of Object.entries(TICKET)) {
+      const value = isRecord(entry.body) ? entry.body[field] : undefined;
+      if (entry.status === 'locked') held.set(key, LOCKED_FIELD);
+      else if (typeof value === 'string') held.set(key, value);
+    }
+  }
+  return held;
+}
+
+/**
+ * A row as the evaluator reads it: the hub's row and what the browser opened of its sealed values, with what it could
+ * not open named as locked, never left empty (ADR-906 section 6): `meta_locked` lists the fields of the ticket that are
+ * locked (`ticketOf`), `locked` says it of the labels and the custom field values together (the newest `task.fields`
+ * this browser cannot open, `selectFieldsLocked`).
  */
 export function itemOf(state: StoreState, row: TaskRow): Item {
-  const title = selectTitle(row.wg_id, row.task_id, row.title_event_id)(state);
-  const meta = selectMeta(row.wg_id, row.task_id)(state);
-  const locked = selectFieldsLocked(row.wg_id, row.task_id)(state);
+  const ticket = ticketOf(state, row);
   const set = selectTaskFields(row.wg_id, row.task_id)(state);
-  const metaLocked = title.status === 'unverifiable' ? [...TICKET] : [];
+  const text = (key: string) => {
+    const value = ticket.get(key);
+    return typeof value === 'string' && value !== '' ? value : null;
+  };
   return {
     row: row as unknown as Readonly<Record<string, unknown>>,
     sealed: {
-      title: title.status === 'verified' ? title.text : null,
-      description: meta?.description ?? null,
-      repository: meta?.github_repo ?? null,
-      github_org: meta?.github_org ?? null,
+      title: text('title'),
+      description: text('description'),
+      repository: text('repository'),
+      github_org: text('github_org'),
       labels: set?.labels ?? [],
       values: set?.values ?? {},
-      locked,
-      meta_locked: metaLocked,
+      locked: selectFieldsLocked(row.wg_id, row.task_id)(state),
+      meta_locked: Object.values(TICKET).filter((key) => ticket.get(key) === LOCKED_FIELD),
     },
   };
 }

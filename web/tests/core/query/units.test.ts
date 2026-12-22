@@ -566,21 +566,42 @@ describe('the search of the page', () => {
       locked: false,
       meta_locked: [],
     });
-    putEvents(t.store, t.wg, [
-      {
+    // an event that does not verify is no event of the task
+    const bare = (seq: number, status: string, header: Record<string, unknown> | null): EventEntry =>
+      ({
         org: t.org,
         scopeId: t.wg,
-        scopeSeq: 3,
+        scopeSeq: seq,
         receivedAt: null,
-        event: { header: { id: 'e3' } },
-        status: 'unverifiable',
-        code: 'signature_invalid',
-        header: null,
+        event: { header: { id: `e${seq}` } },
+        status,
+        code: status === 'verified' ? null : 'x',
+        header,
         body: null,
-      } as unknown as EventEntry,
+      }) as unknown as EventEntry;
+    putEvents(t.store, t.wg, [bare(3, 'unverifiable', null)]);
+    expect(itemOf(t.store.getState(), row).sealed.meta_locked).toEqual([]);
+    // a newer event this browser holds no key for locks every field of the ticket
+    putEvents(t.store, t.wg, [bare(4, 'locked', { id: 'e4', author: t.me.id, kind: 'task.meta', task: F1 })]);
+    expect(itemOf(t.store.getState(), row).sealed).toMatchObject({
+      title: null,
+      description: null,
+      meta_locked: ['title', 'description', 'repository', 'github_org'],
+    });
+    // a newer readable one that carries the title alone: the title is a value again, the others stay locked
+    putEvents(t.store, t.wg, [
+      {
+        ...entry(t, 5, F1, t.me.id, { title: 'Rotated' }),
+        scopeId: t.wg,
+        header: { id: 'e5', author: t.me.id, kind: 'task.meta', task: F1 },
+      },
     ]);
-    const locked = itemOf(t.store.getState(), { ...row, title_event_id: 'e3' } as TaskRow);
-    expect(locked.sealed.meta_locked).toEqual(['title', 'description', 'repository', 'github_org']);
+    expect(itemOf(t.store.getState(), row).sealed).toMatchObject({
+      title: 'Rotated',
+      meta_locked: ['description', 'repository', 'github_org'],
+    });
+    // a scope the store holds nothing of: no value
+    expect(itemOf(t.store.getState(), { ...row, wg_id: 'elsewhere' } as TaskRow).sealed.title).toBeNull();
   });
 });
 
