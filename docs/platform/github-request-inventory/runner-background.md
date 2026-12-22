@@ -690,7 +690,8 @@ Notes on the verdicts:
 Every row is in exactly one group.
 
 - (i) The watch's GraphQL batches (the keeper's too until ADR-1316 P9a): B-001, B-002 (2 rows).
-- (ii) The other reads of the background rounds (watch, moved target, outcomes, obligations, auto-merge orders; the keeper until ADR-1316 P9a, whose rows B-005, B-010 to B-012, B-014 and B-018 name no call site since): B-003 to B-005, B-010 to B-012, B-014, B-018 to B-022, B-028, B-030, B-032 to B-035 (18 rows).
+- (ii) The other reads of the background rounds (watch, moved target, outcomes, obligations, auto-merge orders; the keeper until ADR-1316 P9a, whose rows B-005, B-010 to B-012, B-014 and B-018 name no call site of the background work since): B-003 to B-005, B-010 to B-012, B-014, B-018 to B-022, B-028, B-030, B-032 to B-035 (18 rows).
+  `migration_numbers.read_changes` and `push.workflows_between` of those keeper rows still serve session operations.
 - (iii) No call site at this commit, so no saving: B-023 to B-027 (5 rows).
 - (iv) The approval gate: B-036 to B-045, B-047 (11 rows).
 - (v) The CI controller's poll reads, B-054 to B-077 except content (B-059) and writes (B-066, B-071): B-054 to B-058, B-060 to B-065, B-067 to B-070, B-072 to B-077 (21 rows).

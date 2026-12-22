@@ -3906,6 +3906,7 @@
    "/$defs/error/properties/detail/properties/pointers/maxItems": "answer",
    "/$defs/error/properties/detail/properties/readers/maxItems": "answer",
    "/$defs/error/properties/detail/properties/reasons/maxItems": "answer",
+   "/$defs/free_share/maximum": "integer",
    "/$defs/load_pct/maximum": "integer",
    "/$defs/log_manifest/properties/bytes/maximum": "integer",
    "/$defs/log_manifest/properties/chunks/maximum": "integer",
