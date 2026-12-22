@@ -1070,12 +1070,12 @@ REVIEW_PROFILE = "review"
 
 
 def _review2_preferred(out: Mapping[str, Any]) -> bool:
-    """A `subagent.request` of the rights profile `review` for the preferred Review 2 model of a base whose program the
-    hub's decision names accepted (ADR-1882 decision 4; `review2_decision.preferred_decided` over the packaged approval
-    policy's bases): the model is no model of the first program's catalog, so this check leaves the decision to the
-    hub, which places the reviewer of the accepted program or refuses with `combination_unavailable` (ADR-820: the
-    device decides nothing of its own). Any other profile or model keeps the catalog check; a policy that does not
-    load names no preferred model."""
+    """A `subagent.request` of the rights profile `review` for the preferred Review 2 model of a base that the hub's
+    decision in the device state names (the model in effect, ADR-1932 section 2; ADR-1882 decision 4;
+    `review2_decision.preferred_decided` over the packaged approval policy's bases): the model is no model of the first
+    program's catalog, so this check leaves the decision to the hub, which places the reviewer of the accepted program
+    or refuses with `combination_unavailable` (ADR-820: the device decides nothing of its own). Any other profile or
+    model keeps the catalog check; a policy that does not load names no preferred model."""
     if out.get("profile") != REVIEW_PROFILE:
         return False
     from agent_runner.github import approval_policy, review2_decision  # noqa: PLC0415 - the gates' own modules

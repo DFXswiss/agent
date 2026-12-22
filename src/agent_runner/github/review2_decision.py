@@ -58,9 +58,10 @@ def forget() -> None:
 
 def preferred_decided(model_id: str, bases: Mapping[str, Any]) -> bool:
     """`model_id` is the preferred Review 2 model of a base of `bases` (`BaseRule.review2_preferred`) and the newest
-    device state names it the hub's decision for that base - the hub names the preferred model only once the release
-    accepts its program (ADR-1882 decisions 2 and 3). False without a device state or a decision for it: the device
-    takes the hub's decision and decides nothing of its own (ADR-820)."""
+    device state names it the hub's decision for that base - the hub names the preferred model only while it is in
+    effect: the release accepts its program and every device the hub gives work takes the decision (ADR-1882 decisions
+    2 and 3, ADR-1932 section 2, `agent_hub.automerge.rules.policy.in_effect`). False without a device state or a
+    decision for it: the device takes the hub's decision and decides nothing of its own (ADR-820)."""
     held = _HELD[0]
     if held is _UNSET or not held:
         return False

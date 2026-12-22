@@ -134,6 +134,7 @@ The subscription of the second program is held by the organization exactly like 
 
 - The acceptance run of the pinned second program passes and records it in `images/atk-gate.json`, and the same change regenerates `src/agent_hub/agents/acceptance.json`.
 - The release with that record reaches the hub and the devices, whose goldens then announce the program.
+- Every device the hub gives work takes the hub's decision ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2, `agent_hub.automerge.rules.policy.in_effect`); until then the hub names the base's `review2_model`.
 - The organization holds its subscription of the family that serves `gpt-6.3-astra` (an admin runs `agent-platform program login --org <org_id>` once), or the task owner an own record of it.
 
 ## Consequences
