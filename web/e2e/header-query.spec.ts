@@ -146,7 +146,9 @@ test('a refused query is said, announced and marked, nothing covers it, and it i
   const status = box.getByTestId('work.search.status');
   await expect(status).toHaveText('This is no query: No such name (status). 1 result. Press Enter to open it.');
   await expect(search).toHaveAttribute('aria-invalid', 'true');
-  await expect(box.getByTestId('work.search.option')).toHaveText(['Search the titles of all tasks for "status = Doen"']);
+  await expect(box.getByTestId('work.search.option')).toHaveText([
+    'Search the titles of all tasks for "status = Doen"',
+  ]);
   // announced once the typing rests
   await expect(box.getByTestId('work.search.live')).toContainText('This is no query: No such name (status).');
   await status.scrollIntoViewIfNeeded();
