@@ -3167,7 +3167,7 @@ reused element of the web client a file of the package imports it and uses it be
 
 - Reused (as they are):
   - the hub routes of WM-16a and WM-16b, called over HTTP: `src/agent_hub/watchers/routes.py:104` (`put_watch`), `:139` (`post_mentions`), `src/agent_hub/worklogs/routes.py:128` (`post_worklog`), `src/agent_hub/me/routes.py:499` (`put_user_settings`, which takes `work_notifications`);
-  - the reads and writes of the task client: `web/src/core/tasks/tickets.ts:276` (`putFields`), `web/src/core/tasks/send.ts:549` (`loadTask`), `web/src/core/tasks/org-events.ts:58` (`readEvents`), `:76` (`postEvent`);
+  - the reads and writes of the task client: `web/src/core/tasks/tickets.ts:276` (`putFields`), `web/src/core/tasks/send.ts:571` (`loadTask`), `web/src/core/tasks/org-events.ts:58` (`readEvents`), `:76` (`postEvent`);
   - the store: `web/src/core/store/slices/me.ts:38` (`setProfile`), `web/src/core/store/slices/readers.ts:119` (`staleReaders`), `web/src/core/store/slices/notifications.ts:187` (`detailText`), `web/src/core/store/slices/pulls.ts:122` (`AUTO_FIX_REASONS`);
   - work management: `web/src/core/work/transitions.ts:169` (`pageRefusal`), `web/src/core/work/features.ts:19` (`featureOn`), `:33` (`workManagementOn`);
   - the per-reader object and its read: `web/src/ui/work/hooks.ts:127` (`useReader`);
@@ -3180,7 +3180,7 @@ reused element of the web client a file of the package imports it and uses it be
   - names: `web/src/ui/names/names.tsx:16` (`personName`), `web/src/ui/screens/tasks/hooks.ts:36` (`useDirectory`), `:28` (`useOrgView`);
   - the renderer of a prompt's text: `web/src/ui/task-tabs/chat/LinkedText.tsx:14` (`LinkedText`, inside `MentionText`).
 - Changed (existing elements this package extends):
-  - `web/src/core/tasks/tickets.ts:170` (`WorkFields`: `estimate_seconds`, `remaining_seconds`), `web/src/core/tasks/send.ts:161` (`sealWg`: the kind `task.worklog` and a `ref`);
+  - `web/src/core/tasks/tickets.ts:170` (`WorkFields`: `estimate_seconds`, `remaining_seconds`), `web/src/core/tasks/send.ts:181` (`sealWg`: the kind `task.worklog` and a `ref`);
   - `web/src/core/chat/actions.ts:119` (`sendPromptEvent`: the stored event's ID for the mention), `web/src/core/notifications/text.ts:405` (`notificationNames`: the acting person and the sprint, and whether the switch is off), `:212` (`notificationMessage`: the kinds of the registry, a kind new with work management only while the switch is on);
   - `web/src/ui/task-tabs/chat/ChatComposer.tsx:76` (`useComposer`: the mentions of a sent prompt, the failures of earlier prompts, the fold's "Try again" and the bound of 20 people), `:181` (`ChatComposer`: the picker and the notice), `web/src/ui/task-tabs/terminal/TerminalTab.tsx:145` (`ClaudeCodeView`: the notice of the mentions below the terminal's prompt);
   - `web/src/ui/chat-items/prompt.tsx:55` (`Prompt`: a mention as `@<name>`, never cut by the clip, while the switch is on), `web/src/ui/screens/notifications/text.tsx:51` (`NotificationMessage`: the changed fields in words);
