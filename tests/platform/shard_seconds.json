@@ -2009,6 +2009,7 @@
   "tool/test_cloudflare_pages.py": 9.8,
   "tool/test_community.py": 29.5,
   "tool/test_consumption.py": 10.5,
+  "tool/test_coordinator_default.py": 8.7,
   "tool/test_costs.py": 49.3,
   "tool/test_credkey.py": 20.1,
   "tool/test_customfields.py": 0.1,
