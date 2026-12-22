@@ -61,7 +61,8 @@ def _session_agent(ops: Ops, session: str) -> Any:
 
 
 def test_no_default_rows(ops: Ops) -> None:
-    """A migrated database, a built organization and new tasks have no mode (E-32: never on by default)."""
+    """A migrated database, a built organization and new tasks have no mode (E-32: the hub switches none on by
+    itself; the coordinator's preselection is a person's choice sent with the task, ADR-1417)."""
     writer, task = ops.scene.writer, new_id()
     ops.session()
     body = {"task_id": task, "wg_id": ops.desk.wg, "events": ops.desk.task_events(writer, task)}

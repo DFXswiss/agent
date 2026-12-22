@@ -31,6 +31,7 @@ working of the platform, never forced and never active by default; a session sta
 "baue Feature xy, nutze den Orchestrator" carries it out completely), with the interpretation
 [A19](../KONZEPT.md#a-19) (what only stores, shows or wakes up goes into the platform's basic functions and is not a
 mode).
+Since the owner's order of 2026-12-21 the one exception to "never active by default" is the preselected `coordinator` behind the switch `coordinator_default`, the creating person's choice ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default").
 Under the rules [E-04](../KONZEPT.md#e-04) and [E-27](../KONZEPT.md#e-27) (an agent can do everything a person
 can), [E-05](../KONZEPT.md#e-05) (a missing prerequisite is initiated), [E-11](../KONZEPT.md#e-11) (no restriction
 nobody asked for), [E-25](../KONZEPT.md#e-25) (no protection layers beyond what is needed),
@@ -459,8 +460,10 @@ Each package removes the local parts named with it once accepted.
 ## Alternatives considered
 - **Modes as rights profiles** (ADR-094): profiles restrict and are never on by default either, but a mode adds
   behaviour and drivers; mixing them would make a restriction switch on work.
+  A mode is never on by itself; its one preselection, `coordinator` behind the switch `coordinator_default`, is the creating person's choice ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default").
   Kept separate.
 - **Default modes per organization or workgroup**: forbidden by E-32 ("auch nicht per default aktiv").
+  The one preselection of the owner's order of 2026-12-21 is no such default: `coordinator` behind the switch `coordinator_default`, the same for every organization, which the creating person sees and may decline ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default").
 - **Recognising the sentence at the hub**: the hub cannot read prompts (zero knowledge).
 - **Switching on by the model without a quote**: a sentence in a repository file or a comment could switch on
   `release_ops`; the quote check is the minimal formal proof that a person asked (E-25: nothing more).
