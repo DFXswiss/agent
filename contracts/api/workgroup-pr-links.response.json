@@ -95,6 +95,28 @@
         ],
         "additionalProperties": false
       }
+    },
+    "open_people": {
+      "type": "array",
+      "description": "contracts/changes/PULLS-ONE-PAGE.md: only with stale_people and only while the feature pulls_one_page is on - per responsible person (person_id of the rows) the number of open links, the most first, then by person_id; the numbers add up to counts.open; absent from an older hub",
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "person_id",
+          "count"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
@@ -102,6 +124,23 @@
     "next_cursor"
   ],
   "anyOf": [
+    {
+      "description": "the first page with open_people (contracts/changes/PULLS-ONE-PAGE.md): counts and stale_people as well",
+      "properties": {
+        "items": {},
+        "next_cursor": {},
+        "titles": {},
+        "counts": {},
+        "stale_people": {},
+        "open_people": {}
+      },
+      "required": [
+        "counts",
+        "stale_people",
+        "open_people"
+      ],
+      "additionalProperties": false
+    },
     {
       "description": "the first page of a workgroup's open list: counts, with stale_people while the feature pulls_stale_by_person is on (every property of the answer, so counts is defined where it is required)",
       "properties": {

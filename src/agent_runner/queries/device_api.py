@@ -262,22 +262,34 @@ async def task(context: Any, scope: ReadScope, task_id: str) -> TaskDetail | Non
 async def succeeded_operations(context: Any, task_id: str, types: Collection[str]) -> list[Attested]:
     """The task's succeeded operations of `types` with their result event, as the hub registered them (the same
     `GET /v1/device/tasks/{task}`; `results.task_commits` uses them to attribute the commits a session made on another
-    device). Not a read of a session: no read scope applies, and nothing of it reaches a session. Fail closed - an
-    unreachable hub, a refusal, a task with another ID or a row without the contract's form yield nothing, so the
-    attribution falls back to this device's own operations."""
+    device, `results.task_pulls` the pull requests). Not a read of a session: no read scope applies, and nothing of
+    it reaches a session. Fail closed - an unreachable hub, a refusal, a task with another ID or a row without the
+    contract's form yield nothing (`task_operations` None), so the attribution falls back to this device's own
+    operations."""
+    found = await task_operations(context, task_id, types) or []
+    # filtered first, then cut: oldest first, so the cut keeps the newest, which name the current head
+    return found[-MAX_OPERATIONS:]
+
+
+async def task_operations(context: Any, task_id: str, types: Collection[str]) -> list[Attested] | None:
+    """The task's succeeded operations of `types` with their result event, every one the hub lists, oldest first, with
+    None where the hub could not be read - unreachable, a refusal, a task with another ID or an answer without the
+    operations - so a caller that lists what it read tells a gap from none and cuts the list itself
+    (`results.task_verdicts`: `github.list_reviews` answers `truncated` then). The caller names only the task of the
+    requesting session, so no read scope applies: what reaches a session is at most the verdicts of its own task for
+    the pull request it asked for, which every reach of `github.list_reviews` covers."""
     try:
         answer = await _get(context, f"/v1/device/tasks/{quote(task_id)}")
     except ReadRefused:
-        return []
+        return None
     raw = None if answer is None else answer.get("task")
     operations = None if answer is None else answer.get("operations")
     if not isinstance(raw, Mapping) or raw.get("task_id") != task_id or not isinstance(operations, list):
-        return []
+        return None
     found = []
     for value in operations:
         row = _operation(value)
         event = value.get("result_event_id") if row is not None and isinstance(value, Mapping) else None
         if row is not None and row["state"] == "succeeded" and row["type"] in types and _uuid(event):
             found.append(Attested(row["id"], row["type"], str(event)))
-    # filtered first, then cut: oldest first, so the cut keeps the newest, which name the current head
-    return found[-MAX_OPERATIONS:]
+    return found

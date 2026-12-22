@@ -102,7 +102,9 @@ an answer that cuts a list counts in the database, that of an uncut answer count
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import json
+import secrets
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -118,13 +120,19 @@ from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.monitoring.read import (
     ENDED,
+    FLOAT_COLUMNS,
+    LATEST_COLUMNS,
+    MEMORY_COLUMNS,
+    PREVIOUS,
+    SAMPLE_COLUMNS,
     SESSION_GRACE,
     STALE_SECONDS,
     is_stale,
-    latest_samples,
     memory_alarmed,
+    sample_json,
     share,
 )
+from agent_hub.monitoring.rollup import cores
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import LOAD_COLUMNS, OCCUPYING, load_json, online_after, stored_load
@@ -166,14 +174,16 @@ RECENT_WORKVMS = (
 `hub.metric_latest` (index `metric_latest_recent`) instead of every raw sample of the window (migration
 `20261219175412_metric_latest`, rule E-87)."""
 CI_SQL = (
-    "(EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = {vm} AND c.session_id = {session})"
+    "(EXISTS (SELECT 1 FROM hub.ci_vm c WHERE c.vm_id = {vm} AND c.session_id = {session} OFFSET 0)"
     " OR EXISTS (SELECT 1 FROM hub.reservation_counter r WHERE r.session_id = {session} AND r.vm_id = {vm}"
-    " AND r.vm_kind = 'ci'))"
+    " AND r.vm_kind = 'ci' OFFSET 0))"
 )
 """The work VM `{vm}` of the session `{session}` is a CI VM (module docstring): `hub.ci_vm` records it (by its primary
 key), or a `runtime` item named it `ci` (`hub.reservation_counter`, by the prefix of its primary key) before the next
 rollup pass records it. By the VM ID and its session, as `agent_hub.monitoring.rollup` decides it: a later work VM
-that drew the random ID of a former CI VM of another session stays a work VM."""
+that drew the random ID of a former CI VM of another session stays a work VM. `OFFSET 0` keeps each a probe of the
+listed VM's key: without it the planner may turn the `EXISTS` into a hash of the whole table (every past CI VM of
+`hub.ci_vm`, 50,150 rows and 2.1 ms in the fleet's timing estate, growing with the history; rule E-87)."""
 KIND_SQL = (
     "(CASE WHEN {ci} THEN 'ci' ELSE coalesce((SELECT t.purpose FROM hub.test_vm t WHERE t.vm_id = {vm}"
     " AND t.session_id = {session}), 'work') END)"
@@ -206,6 +216,205 @@ def kind_sql(vm: str, session: str) -> str:
     return KIND_SQL.format(ci=CI_SQL.format(vm=vm, session=session), vm=vm, session=session)
 
 
+RULE_COLUMNS = frozenset(
+    {"state", "cpu_ratio", "mem_used_bytes", "mem_alarms", "mem_state", "disk_used_bytes", "disk_limit_bytes"}
+)
+"""The sample columns the fleet's own rules read (`Latest.values`: the share and the free disk, `disk_free` and
+`hardware_total`, #1909): always sent."""
+
+
+def sample_select(sample: str) -> str:
+    """The columns of the newest sample `sample` (an alias) and of the sample before it (`prev`, joined by `PREVIOUS`),
+    in the order `sample_of` reads them: the same values `agent_hub.monitoring.read.latest_samples` reads, so the
+    device and VM reads carry their samples in their own statement instead of reading them again (rule E-87), and
+    last the sample's JSON text written by the database (`f.text`, joined by `written`). Where the database wrote that
+    text, the columns only the hub's own writing of the sample needs (`sample_json`) are NULL: about 30 values a sample
+    the database would send and the hub decode for nothing (`RULE_COLUMNS` are always sent)."""
+
+    def column(name: str) -> str:
+        expression = cores(sample) if name == "cpu_ratio" else f"{sample}.{name}"
+        return expression if name in RULE_COLUMNS else f"CASE WHEN f.text IS NULL THEN {expression} END"
+
+    previous = ", ".join(
+        f"CASE WHEN f.text IS NULL THEN prev.{name} END" for name in ("ts", "net_rx_bytes", "net_tx_bytes")
+    )
+    return f"{sample}.ts, {', '.join(column(name) for name in LATEST_COLUMNS)}, {previous}, f.text"
+
+
+def written(sample: str) -> str:
+    """`LEFT JOIN LATERAL` of the JSON text of the newest sample `sample` (`fragment_sql`), as `f`, after the sample and
+    the one before it (`prev`) are joined: computed once a row, read by `sample_select`. `OFFSET 0` keeps it a
+    subquery: pulled up, the planner would put the whole text's expression in place of each of the about 30 references
+    to `f.text` and write it that often (measured: the agent VM read from 15 to 174 ms)."""
+    return f" LEFT JOIN LATERAL (SELECT {fragment_sql(sample)} AS text OFFSET 0) f ON true"
+
+
+# --- the samples' JSON, written by the database ---
+
+FLOAT_SQL = (
+    "(CASE WHEN {y} IS NULL THEN 'null' WHEN {y} = 0 THEN CASE WHEN {y}::text = '0' THEN '0.0' END"
+    " WHEN NOT (abs({y}) >= 1e-4 AND abs({y}) < 1e15) THEN NULL"
+    " WHEN {y} = trunc({y}) THEN trunc({y})::numeric::text || '.0' ELSE {y}::text END)"
+)
+"""The float8 `{y}` as `json.dumps` writes the Python float of it (`repr`): `0.0`, an integral value with `.0`, else
+the database's shortest text of the double, which is `repr`'s digits wherever both write the plain decimal form
+(1e-4 <= |y| < 1e15; `extra_float_digits` above 0, the server's default 1, which `fragment_sql` requires). Anything
+else - NaN, an infinity, -0.0, |y| below 1e-4 or from 1e15 on - is NULL, which makes the whole sample's text NULL, so
+the hub writes that sample itself (`sample_of`). A `real` column is read as psycopg reads it, through its text
+(`({column})::text::float8`)."""
+TIME_SQL = "to_char(({t}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
+"""The moment `{t}` as `agent_hub.crypto.encoding.format_time` writes it (UTC, milliseconds cut, not rounded)."""
+
+
+def _json_value(sample: str, name: str) -> str:
+    """SQL of the JSON text of the sample column `name` as `sample_json` gives it and `json.dumps` writes it."""
+    expression = cores(sample) if name == "cpu_ratio" else f"{sample}.{name}"
+    if name in FLOAT_COLUMNS:
+        return FLOAT_SQL.format(y=f"(({expression})::text)::float8")
+    if name == "mem_alarms":
+        return f"coalesce(array_to_json({expression})::text, '[]')"
+    return f"coalesce(to_json({expression})::text, 'null')"
+
+
+def _json_pairs(sample: str, names: Iterable[str]) -> str:
+    return " || ".join(f"',\"{name}\":' || {_json_value(sample, name)}" for name in names)
+
+
+def _json_rate(sample: str, counter: str) -> str:
+    """`agent_hub.monitoring.read.rate` of `counter` since the sample before (`prev`), as JSON text."""
+    now, before = f"{sample}.{counter}", f"prev.{counter}"
+    seconds = f"extract(epoch FROM {sample}.ts - prev.ts)::float8"
+    return (
+        f"(CASE WHEN prev.ts IS NULL OR {now} IS NULL OR {before} IS NULL OR {now} < {before} THEN 'null'"
+        f" ELSE {FLOAT_SQL.format(y=f'(({now} - {before})::float8 / {seconds})')} END)"
+    )
+
+
+def _json_share(sample: str, used: str, present: str) -> str:
+    """`agent_hub.monitoring.read.share` of two sample columns, as JSON text."""
+    used, present = f"{sample}.{used}", f"{sample}.{present}"
+    return (
+        f"(CASE WHEN {used} IS NULL OR {present} IS NULL OR {present} <= 0 OR {used} > {present} THEN 'null'"
+        f" ELSE {FLOAT_SQL.format(y=f'({used}::float8 / {present}::float8)')} END)"
+    )
+
+
+def fragment_sql(sample: str) -> str:
+    """SQL of the JSON text of the newest sample `sample` (an alias, the sample before it joined as `prev`), byte for
+    byte what `json.dumps` of `agent_hub.monitoring.read.sample_json` writes for it in the fleet's answer: the same
+    keys in the same order (`cpus` only when set, the memory columns only with `mem_state`), the same numbers and
+    times. NULL without a sample and wherever `FLOAT_SQL` gives no text; `sample_of` then writes it in the hub.
+
+    The database writes it in its own process, beside the hub's work and without the hub's interpreter lock (rule
+    E-87: 2,552 samples took the hub about 25 ms of a 60 ms answer); test_fleet holds it equal to `sample_json` for
+    every column of `LATEST_COLUMNS`, so a new column of the sample fails there instead of being left out."""
+    stale = f"{sample}.ts + interval '{STALE_SECONDS} seconds'"
+    return (
+        f"(CASE WHEN current_setting('extra_float_digits')::int > 0 THEN"
+        f" '{{\"ts\":\"' || {TIME_SQL.format(t=f'{sample}.ts')} || '\"'"
+        f" || CASE WHEN {sample}.cpus IS NULL THEN '' ELSE ',\"cpus\":' || {sample}.cpus::text END"
+        f" || {_json_pairs(sample, SAMPLE_COLUMNS)}"
+        f" || CASE WHEN {sample}.mem_state IS NULL THEN '' ELSE {_json_pairs(sample, MEMORY_COLUMNS)} END"
+        f" || ',\"net_rx_rate\":' || {_json_rate(sample, 'net_rx_bytes')}"
+        f" || ',\"net_tx_rate\":' || {_json_rate(sample, 'net_tx_bytes')}"
+        f" || ',\"mem_share\":' || {_json_share(sample, 'mem_used_bytes', 'mem_limit_bytes')}"
+        f" || ',\"disk_share\":' || {_json_share(sample, 'disk_used_bytes', 'disk_limit_bytes')}"
+        f" || ',\"guest_mem_available_share\":'"
+        f" || {_json_share(sample, 'guest_mem_available_bytes', 'guest_mem_total_bytes')}"
+        f" || ',\"stale_at\":\"' || {TIME_SQL.format(t=stale)} || '\"}}' END)"
+    )
+
+
+_MARK = "\x00" + secrets.token_hex(16)
+"""What a `Latest` holds as text until `encode` puts the sample's JSON in its place: a NUL and 128 random bits of this
+process, which no text of the answer can name (the encoder writes every NUL of a text as `\\u0000`)."""
+_MARK_JSON = json.dumps(_MARK)
+
+
+class Latest(str):
+    """The newest sample of a device or VM whose JSON text the database wrote (`fragment_sql`): `encode` writes `text`
+    in its place. `values` holds what the fleet's own rules read of the sample (`ts` as `format_time` writes it,
+    `state`, `cpu_ratio`, `mem_used_bytes` and, with the memory inside the VM, `mem_alarms`), as `sample_json` gives
+    them (`view`); `get` reads them as `agent_hub.monitoring.read.memory_alarmed` reads a sample."""
+
+    text: str
+    values: dict[str, Any]
+
+    def __new__(cls, text: str, values: dict[str, Any]) -> Latest:
+        made = super().__new__(cls, _MARK)
+        made.text = text
+        made.values = values
+        return made
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.values.get(key, default)
+
+
+def view(sample: Latest | dict[str, Any] | None) -> dict[str, Any] | None:
+    """The values of a sample the fleet's rules read: a `Latest`'s `values`, else the sample itself."""
+    return sample.values if isinstance(sample, Latest) else sample
+
+
+_READ = {
+    name: 1 + LATEST_COLUMNS.index(name)
+    for name in ("state", "cpu_ratio", "mem_used_bytes", "mem_alarms", "disk_used_bytes", "disk_limit_bytes")
+}
+"""The columns of `sample_select` (after `ts`) whose values a `Latest` gives to the fleet's rules."""
+_MEM_STATE = 1 + LATEST_COLUMNS.index("mem_state")
+
+
+def newest_sample(kind: str, entity: str) -> str:
+    """`LEFT JOIN LATERAL` of the newest raw sample `s` of the entity `entity` (an SQL expression) of the kind `kind`
+    (a literal of `agent_hub.monitoring.read.ENTITY_KINDS`) and of the sample before it (`prev`): one row each through
+    the primary key of `hub.metric_sample`, none for an entity without a sample."""
+    return (
+        " LEFT JOIN LATERAL (SELECT * FROM hub.metric_sample m"
+        f" WHERE m.entity_kind = '{kind}' AND m.entity_id = {entity} ORDER BY m.ts DESC LIMIT 1) s ON true"
+        + PREVIOUS.format(kind="s.entity_kind", id="s.entity_id", ts="s.ts")
+        + written("s")
+    )
+
+
+def sample_of(columns: tuple[Any, ...] | list[Any]) -> Latest | dict[str, Any] | None:
+    """The sample of the columns of `sample_select`, None without one (as `latest_samples` lists no entity without a
+    sample): a `Latest` with the JSON text the database wrote, or, where it wrote none (`FLOAT_SQL`), the sample
+    `agent_hub.monitoring.read.sample_json` gives - the same JSON either way (`encode`)."""
+    ts = columns[0]
+    if ts is None:
+        return None
+    width = len(LATEST_COLUMNS)
+    text = columns[4 + width]
+    if text is None:
+        return sample_json(ts, columns[1 : 1 + width], columns[1 + width : 4 + width])
+    values = {name: columns[index] for name, index in _READ.items()}
+    if values["cpu_ratio"] is not None:
+        values["cpu_ratio"] = float(values["cpu_ratio"])
+    # as `sample_json`: the alarms only with the memory inside the VM (`mem_state` set)
+    if columns[_MEM_STATE] is None:
+        del values["mem_alarms"]
+    else:
+        values["mem_alarms"] = list(values["mem_alarms"] or ())
+    values["ts"] = format_time(ts)
+    return Latest(text, values)
+
+
+def encode(body: dict[str, Any]) -> bytes:
+    """The answer as JSON (as FastAPI writes it: compact, UTF-8, no NaN), each `Latest` replaced by the sample's JSON
+    text, in the order the encoder meets them: the devices' samples, then the VMs' samples."""
+    found = [
+        item["latest"].text for key in ("devices", "vms") for item in body[key] if isinstance(item["latest"], Latest)
+    ]
+    written = json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    parts = written.split(_MARK_JSON)
+    if len(parts) != len(found) + 1:  # only a text holding this process's random mark could do it
+        raise RuntimeError("fleet: the samples of the answer do not match their places")
+    out = [parts[0]]
+    for text, part in zip(found, parts[1:], strict=True):
+        out.append(text)
+        out.append(part)
+    return "".join(out).encode()
+
+
 def is_admin(connection: Connection, user: UUID, roles: tuple[str, ...] = ADMIN_ROLES) -> bool:
     """The user holds a platform role of `roles` (granted and not revoked in the platform log; by default
     `ADMIN_ROLES`, `platform:admin`)."""
@@ -222,42 +431,49 @@ def require_admin(connection: Connection, user: UUID) -> None:
         raise HubError("forbidden")
 
 
+_DEVICE_SAMPLE = 19
+"""The first column of the sample in the device read (`_devices`): 15 device columns, the 4 of `LOAD_COLUMNS`."""
+
+
 def _devices(
     connection: Connection, now: datetime, online_seconds: int, hidden: list[str] | None = None
 ) -> tuple[list[dict[str, Any]], bool]:
     """The listed devices; `hidden` the central executors' hosts (`central_hosts`, read here when the caller has not),
     which the list leaves out."""
     hidden = central_hosts(connection) if hidden is None else hidden
+    # the IDs as text from the database (no UUID object per value); each device with its newest sample and the one
+    # before it (`newest_sample`) in the same statement
     rows, more = paging.cut(
         connection.execute(
-            "SELECT d.id, d.kind, d.state, d.owner_org, p.last_heartbeat_at, d.agent_version, d.capacity, d.name_hint,"
-            " ARRAY(SELECT m.org_id FROM hub.org_member m WHERE m.principal_id = d.id AND m.kind = 'device'"
-            " AND m.removed_seq IS NULL ORDER BY m.org_id LIMIT %s),"
+            "SELECT d.id::text, d.kind, d.state, d.owner_org::text, p.last_heartbeat_at, d.agent_version, d.capacity,"
+            " d.name_hint, ARRAY(SELECT o.org_id::text FROM hub.org_member o WHERE o.principal_id = d.id"
+            " AND o.kind = 'device' AND o.removed_seq IS NULL ORDER BY o.org_id LIMIT %s),"
             " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
-            f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, {LOAD_COLUMNS}"
-            " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'"
-            " AND NOT (d.id = ANY(%s::uuid[]))"
+            f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, {LOAD_COLUMNS},"
+            f" {sample_select('s')}"
+            " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+            f"{newest_sample('device', 'd.id::text')}"
+            " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))"
             " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
             (ORG_IDS_MAX + 1, hidden, DEVICES_MAX + 1),
         ).fetchall(),
         DEVICES_MAX,
     )
-    latest = latest_samples(connection, "device", (str(row[0]) for row in rows))
     # rule E-78 point 6, task 01a29cae: the start failures of the listed devices in one statement (`health.failures`)
-    failed = health.failures(connection, now, [str(row[0]) for row in rows])
+    failed = health.failures(connection, now, [row[0] for row in rows])
     online = online_after(now, online_seconds)
     devices = []
     for row in rows:
         capacity = Capacity.of(row[6])
         seen = row[4]
-        sample = latest.get(str(row[0]))
+        sample = sample_of(row[_DEVICE_SAMPLE:])
         devices.append(
             {
-                "device_id": str(row[0]),
+                "device_id": row[0],
                 "kind": row[1],
                 "state": row[2],
-                "owner_org": None if row[3] is None else str(row[3]),
-                "org_ids": [str(org) for org in row[8][:ORG_IDS_MAX]],
+                "owner_org": row[3],
+                "org_ids": list(row[8][:ORG_IDS_MAX]),
                 **({"org_ids_truncated": True} if len(row[8]) > ORG_IDS_MAX else {}),
                 # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
                 "online": seen is not None and bool(row[12]) and seen > online,
@@ -269,13 +485,13 @@ def _devices(
                 # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work
                 "runner_version": runner_version.state_json(row[14]),
                 # the starts that failed there in the window and whether they take it out of the placement
-                "start_failures": health.state_json(failed.get(str(row[0]), 0)),
-                **capacity.fields(load_json(stored_load(*row[-4:]), now)),
+                "start_failures": health.state_json(failed.get(row[0], 0)),
+                **capacity.fields(load_json(stored_load(*row[_DEVICE_SAMPLE - 4 : _DEVICE_SAMPLE]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 "latest": sample,
-                "stale": is_stale(sample, now),
-                "cpu_share": cpu_share(sample, capacity),
-                "disk_free_bytes": disk_free(sample),
+                "stale": is_stale(view(sample), now),
+                "cpu_share": cpu_share(view(sample), capacity),
+                "disk_free_bytes": disk_free(view(sample)),
             }
         )
     return devices, more
@@ -469,7 +685,9 @@ def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | None]:
     disk_total = disk_free_sum = disk_devices = 0
     for device in listed:
         if (free := device.get("disk_free_bytes")) is not None and device["online"] and not device["stale"]:
-            disk_total += int(device["latest"]["disk_limit_bytes"])
+            latest = view(device["latest"])
+            assert latest is not None  # `disk_free_bytes` is set only from a sample
+            disk_total += int(latest["disk_limit_bytes"])
             disk_free_sum += free
             disk_devices += 1
     return {
@@ -496,108 +714,223 @@ def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[lis
     (newest enrolment first, then agent VMs before pool VMs, then the VM ID; the work and CI VMs by device and VM ID),
     so what is cut is always the end of the read's own order; the answer orders the work VMs before the CI VMs of a
     device (`KIND_ORDER`)."""
+    agent, agent_cut = agent_vms(connection, devices)
+    work, work_cut = work_vms(connection, devices, now)
+    return [*agent, *work], agent_cut or work_cut
+
+
+def of_devices(column: str, devices: list[str] | None, hidden: list[str] | None = None) -> tuple[str, list[Any]]:
+    """SQL and parameters: the device `column` is one of `devices`, or, for None, one of the devices `_devices` lists
+    (not removed, not a central executor's host of `hidden`, newest enrolment first, at most `DEVICES_MAX`), so a VM
+    read need not wait for the device read (`agent_hub.platform.routes`); `assemble` keeps only the VMs of the devices
+    the answer lists."""
+    if devices is not None:
+        return f"{column} = ANY(%s::uuid[])", [devices]
+    return (
+        f"{column} IN (SELECT x.id FROM hub.device x WHERE x.state <> 'removed' AND NOT (x.id = ANY(%s::uuid[]))"
+        f" ORDER BY x.enrolled_at DESC, x.id DESC LIMIT {int(DEVICES_MAX)})",
+        [hidden or []],
+    )
+
+
+def agent_vms(
+    connection: Connection, devices: list[str] | None, hidden: list[str] | None = None
+) -> tuple[list[dict[str, Any]], bool]:
+    """The workgroup and pool VMs of `devices` (`of_devices`, with the hosts `hidden` left out) with their newest
+    samples (`_vms`), and whether the read was cut. One statement of its own, so the route can run it beside
+    `devices_of` and `work_vms`."""
     found: list[dict[str, Any]] = []
+    listed, params = of_devices("v.device_id", devices, hidden)
     rows = connection.execute(
-        "SELECT v.id, v.device_id, v.wg_id, w.org_id, v.state, v.cpus, v.memory_mib, v.disk_gib,"
-        f" {SESSIONS_SQL.format(vm='v.id')}"
+        "SELECT v.id, v.device_id::text, v.wg_id::text, w.org_id::text, v.state, v.cpus, v.memory_mib, v.disk_gib,"
+        f" {SESSIONS_SQL.format(vm='v.id')}, {sample_select('s')}"
         " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id LEFT JOIN hub.wg w ON w.id = v.wg_id"
-        " WHERE v.state <> 'deleted' AND v.device_id = ANY(%s::uuid[])"
+        f"{newest_sample('vm', 'v.id')}"
+        f" WHERE v.state <> 'deleted' AND {listed}"
         " ORDER BY d.enrolled_at DESC, d.id DESC, (v.wg_id IS NULL), v.id LIMIT %s",
-        (devices, VMS_MAX + 1),
+        (*params, VMS_MAX + 1),
     ).fetchall()
     cut = len(rows) > VMS_MAX
-    for vm_id, device, wg, org, state, cpus, memory_mib, disk_gib, sessions in rows[:VMS_MAX]:
+    for row in rows[:VMS_MAX]:
+        vm_id, device, wg, org, state, cpus, memory_mib, disk_gib, sessions = row[:9]
         pool = wg is None
         found.append(
             {
                 "vm_id": vm_id,
-                "device_id": str(device),
+                "device_id": device,
                 "kind": "pool" if pool else "agent",
                 "state": state,
                 "size": _size(cpus, memory_mib * MIB, disk_gib * GIB),
-                "org_id": None if pool else str(org),
-                "wg_id": None if pool else str(wg),
+                "org_id": None if pool else org,
+                "wg_id": None if pool else wg,
                 "sessions": int(sessions),
                 "session_id": None,
-            }
-        )
-    # the kind of a work VM (`kind_sql`): `ci` for a CI VM, `ci` or `test_run` when `hub.test_vm` names it with its
-    # session (ADR-1836, by its key: a later work VM of another session that drew the same random ID stays `work`),
-    # else `work`; a VM whose newest sample says it ended is listed no more
-    work = connection.execute(
-        "SELECT w.entity_id, w.device_id, w.session_id, s.org_id, s.wg_id, w.state, m.cpus, m.mem_limit_bytes,"
-        f" m.disk_limit_bytes, {kind_sql('w.entity_id', 'w.session_id')}"
-        f" FROM {RECENT_WORKVMS} w"
-        " JOIN hub.metric_sample m ON m.entity_kind = w.entity_kind AND m.entity_id = w.entity_id AND m.ts = w.ts"
-        " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id"
-        " WHERE w.device_id = ANY(%s::uuid[]) AND w.state <> %s"
-        " ORDER BY d.enrolled_at DESC, d.id DESC, w.entity_id LIMIT %s",
-        (now - SESSION_GRACE, devices, ENDED, VMS_MAX + 1),
-    ).fetchall()
-    cut = cut or len(work) > VMS_MAX
-    for vm_id, device, session, org, wg, state, cpus, memory, disk, kind in work[:VMS_MAX]:
-        found.append(
-            {
-                "vm_id": vm_id,
-                "device_id": str(device),
-                "kind": kind,
-                "state": state,
-                "size": _size(cpus, memory, disk),
-                "org_id": str(org),
-                "wg_id": str(wg),
-                "sessions": None,
-                "session_id": str(session),
+                "latest": sample_of(row[9:]),
             }
         )
     return found, cut
 
 
-def _with_samples(connection: Connection, vms: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
-    """Each VM with its newest sample, `stale` and `broken`."""
-    latest = {
-        **latest_samples(connection, "vm", (vm["vm_id"] for vm in vms if vm["kind"] not in WORKVM_KINDS)),
-        **latest_samples(connection, "workvm", (vm["vm_id"] for vm in vms if vm["kind"] in WORKVM_KINDS)),
-    }
+def work_vms(
+    connection: Connection, devices: list[str] | None, now: datetime, hidden: list[str] | None = None
+) -> tuple[list[dict[str, Any]], bool]:
+    """The work, CI and test VMs of `devices` (`of_devices`, with the hosts `hidden` left out) with their newest
+    samples (`_vms`), and whether the read was cut. One statement of its own, so the route can run it beside
+    `devices_of` and `agent_vms`."""
+    found: list[dict[str, Any]] = []
+    listed, params = of_devices("w.device_id", devices, hidden)
+    # the kind of a work VM (`kind_sql`): `ci` for a CI VM, `ci` or `test_run` when `hub.test_vm` names it with its
+    # session (ADR-1836, by its key: a later work VM of another session that drew the same random ID stays `work`),
+    # else `work`; a VM whose newest sample says it ended is listed no more
+    # `m` is the newest sample of the work VM (the key `hub.metric_latest` holds): its size, and with the sample
+    # before it (`prev`) the VM's `latest`, read once in this statement
+    work = connection.execute(
+        "SELECT w.entity_id, w.device_id::text, w.session_id::text, s.org_id::text, s.wg_id::text, w.state, m.cpus,"
+        f" m.mem_limit_bytes, m.disk_limit_bytes, {kind_sql('w.entity_id', 'w.session_id')}, {sample_select('m')}"
+        f" FROM {RECENT_WORKVMS} w"
+        " JOIN hub.metric_sample m ON m.entity_kind = w.entity_kind AND m.entity_id = w.entity_id AND m.ts = w.ts"
+        + PREVIOUS.format(kind="m.entity_kind", id="m.entity_id", ts="m.ts")
+        + written("m")
+        # the session of each listed work VM by its key (`OFFSET 0`: a probe per VM, never a scan of the whole session
+        # history the planner may otherwise merge with them)
+        + " CROSS JOIN LATERAL (SELECT s.org_id, s.wg_id FROM hub.session s WHERE s.id = w.session_id OFFSET 0) s"
+        " JOIN hub.device d ON d.id = w.device_id"
+        f" WHERE {listed} AND w.state <> %s"
+        " ORDER BY d.enrolled_at DESC, d.id DESC, w.entity_id LIMIT %s",
+        (now - SESSION_GRACE, *params, ENDED, VMS_MAX + 1),
+    ).fetchall()
+    cut = len(work) > VMS_MAX
+    for row in work[:VMS_MAX]:
+        vm_id, device, session, org, wg, state, cpus, memory, disk, kind = row[:10]
+        found.append(
+            {
+                "vm_id": vm_id,
+                "device_id": device,
+                "kind": kind,
+                "state": state,
+                "size": _size(cpus, memory, disk),
+                "org_id": org,
+                "wg_id": wg,
+                "sessions": None,
+                "session_id": session,
+                "latest": sample_of(row[10:]),
+            }
+        )
+    return found, cut
+
+
+def _with_samples(vms: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
+    """Each VM with its newest sample (`latest`, read with the VM by `_vms`), `stale` and `broken`, the fields in the
+    order of the answer."""
     out = []
-    for vm in vms:
-        sample = latest.get(vm["vm_id"])
-        broken = vm["kind"] not in WORKVM_KINDS and sample is not None and sample["state"] == BROKEN
+    for listed in vms:
+        vm = dict(listed)
+        sample = vm.pop("latest")
+        values = view(sample)
+        broken = vm["kind"] not in WORKVM_KINDS and values is not None and values["state"] == BROKEN
         out.append(
             {
                 **vm,
                 "broken": broken,
                 "latest": sample,
-                "stale": is_stale(sample, now),
-                "memory_share": memory_share(vm, sample),
+                "stale": is_stale(values, now),
+                "memory_share": memory_share(vm, values),
             }
         )
     return out
+
+
+def named_orgs(ids: Iterable[str | None]) -> list[str]:
+    """The distinct orgs of `ids` in their first order (`ids` in the answer's order)."""
+    return list(dict.fromkeys(org for org in ids if org is not None))
+
+
+def org_rows(connection: Connection, ids: Iterable[str | None]) -> dict[str, dict[str, Any] | None]:
+    """The org of each of the first `ORGS_MAX` distinct orgs `ids` name (`named_orgs`), by ID; None for an ID the
+    database holds no org of. One bounded statement, read beside the devices or VMs that name them."""
+    asked = named_orgs(ids)[:ORGS_MAX]
+    found: dict[str, dict[str, Any] | None] = dict.fromkeys(asked)
+    if asked:
+        for org, private, owner in connection.execute(
+            "SELECT id::text, private, created_by::text FROM hub.org WHERE id = ANY(%s::uuid[])", (asked,)
+        ):
+            found[org] = {"org_id": org, "private": bool(private), "owner_id": owner if private else None}
+    return found
 
 
 def _orgs(connection: Connection, ids: Iterable[str | None]) -> tuple[list[dict[str, Any]], bool]:
     """The orgs named by `ids` (at most `ORGS_MAX`, ascending), and whether they were cut.
 
     `ids` come in the answer's order: a cut keeps the orgs of the devices and VMs listed first."""
-    named = list(dict.fromkeys(org for org in ids if org is not None))
-    found = [
-        {"org_id": str(org), "private": bool(private), "owner_id": str(owner) if private else None}
-        for org, private, owner in connection.execute(
-            "SELECT id, private, created_by FROM hub.org WHERE id = ANY(%s::uuid[]) ORDER BY id", (named[:ORGS_MAX],)
-        )
-    ]
+    named = named_orgs(ids)
+    return orgs_of(named, org_rows(connection, named))
+
+
+def orgs_of(named: list[str], rows: dict[str, dict[str, Any] | None]) -> tuple[list[dict[str, Any]], bool]:
+    """The answer's `orgs` from the orgs `rows` holds for the first `ORGS_MAX` of `named`, ascending by ID (the
+    order of the database's `uuid`, which is the order of their text), and whether `named` was cut."""
+    found = [row for org in sorted(named[:ORGS_MAX]) if (row := rows[org]) is not None]
     return found, len(named) > ORGS_MAX
+
+
+def device_refs(devices: list[dict[str, Any]]) -> list[str | None]:
+    """The orgs the listed devices name themselves, in the answer's order (owner, then memberships)."""
+    return [org for device in devices for org in (device["owner_org"], *device["org_ids"])]
 
 
 def overview(connection: Connection, now: datetime, online_seconds: int) -> dict[str, Any]:
     """The answer of `GET /v1/platform/fleet` (module docstring), the same for every platform admin; the caller has
     checked the right (`require_admin`). The route shares one computation between the requests that arrive while it
-    runs (`agent_hub.platform.routes.get_fleet`)."""
+    runs (`agent_hub.platform.routes.get_fleet`), which reads the same parts side by side (`devices_of`, `agent_vms`
+    and `work_vms` at once, with the work starts and the orgs they name) and joins them with `assemble`."""
     hidden = central_hosts(connection)  # never in the list or a total (module docstring, "Runner devices only")
     devices, devices_cut = _devices(connection, now, online_seconds, hidden)
+    found, vms_cut = _vms(connection, [device["device_id"] for device in devices], now)
+    return assemble(
+        lambda work: work(connection),
+        now,
+        online_seconds,
+        listed_devices=(devices, devices_cut),
+        listed_vms=(found, vms_cut),
+        waits=starts.waiting(connection, [device["device_id"] for device in devices], now),
+        orgs=org_rows(connection, [*device_refs(devices), *(vm["org_id"] for vm in found)]),
+        hidden=hidden,
+    )
+
+
+def devices_of(
+    connection: Connection, now: datetime, online_seconds: int, hidden: list[str]
+) -> tuple[list[dict[str, Any]], bool]:
+    """The listed devices with their newest samples and whether the list was cut (`overview`), without the central
+    executors' hosts `hidden` (`central_hosts`)."""
+    return _devices(connection, now, online_seconds, hidden)
+
+
+def assemble(
+    read: Callable[[Callable[[Connection], Any]], Any],
+    now: datetime,
+    online_seconds: int,
+    *,
+    listed_devices: tuple[list[dict[str, Any]], bool],
+    listed_vms: tuple[list[dict[str, Any]], bool],
+    waits: dict[str, dict[str, Any]],
+    orgs: dict[str, dict[str, Any] | None],
+    hidden: list[str],
+) -> dict[str, Any]:
+    """The answer (`overview`) from the listed devices and their VMs with samples (`_vms`, or `agent_vms` and
+    `work_vms` together), the devices' waiting work starts (`starts.waiting`) and the orgs the reads named
+    (`org_rows`), read beside them. `read` runs a read on a connection, only where the answer needs one more: the
+    summary of a cut list (`_summary`, without the central executors' hosts `hidden`), and an org of the answer's
+    first `ORGS_MAX` the reads did not ask for (a read names its orgs in its own order, which may put one beyond its
+    cap). A VM of a device the answer does not list is left out: a VM read that did not wait for the device read
+    (`of_devices`) may name a device enrolled or removed between the two statements, and a central executor's host is
+    never listed."""
+    devices, devices_cut = listed_devices
     order = {device["device_id"]: index for index, device in enumerate(devices)}
-    found, vms_cut = _vms(connection, list(order), now)
+    found = [vm for vm in listed_vms[0] if vm["device_id"] in order]
+    vms_cut = listed_vms[1]
     listed = sorted(found, key=lambda vm: (order[vm["device_id"]], KIND_ORDER[vm["kind"]], vm["vm_id"]))
-    vms = [{**vm, "group": group_of(vm)} for vm in _with_samples(connection, listed[:VMS_MAX], now)]
+    vms = [{**vm, "group": group_of(vm)} for vm in _with_samples(listed[:VMS_MAX], now)]
     named_by: dict[str, list[str | None]] = {device["device_id"]: [] for device in devices}
     counts = {device["device_id"]: dict.fromkeys(GROUPS, 0) for device in devices}
     mine: dict[str, list[dict[str, Any]]] = {device["device_id"]: [] for device in devices}
@@ -605,7 +938,6 @@ def overview(connection: Connection, now: datetime, online_seconds: int) -> dict
         named_by[vm["device_id"]].append(vm["org_id"])
         counts[vm["device_id"]][vm["group"]] += 1
         mine[vm["device_id"]].append(vm)
-    waits = starts.waiting(connection, list(order), now)
     devices = [
         {
             **device,
@@ -615,18 +947,22 @@ def overview(connection: Connection, now: datetime, online_seconds: int) -> dict
         }
         for device in devices
     ]
-    referenced = [
+    named = named_orgs(
         org for device in devices for org in (device["owner_org"], *device["org_ids"], *named_by[device["device_id"]])
-    ]
-    orgs, orgs_cut = _orgs(connection, referenced)
+    )
+    missing = [org for org in named[:ORGS_MAX] if org not in orgs]
+    rows = {**orgs, **read(lambda connection: org_rows(connection, missing))} if missing else orgs
+    answer_orgs, orgs_cut = orgs_of(named, rows)
     vms_cut = vms_cut or len(listed) > VMS_MAX
     # the lists hold the whole platform unless one was cut: then the database counts what they leave out
-    cut = devices_cut or vms_cut
-    summary = _summary(connection, now, online_seconds, hidden) if cut else summary_of(devices, vms)
+    if devices_cut or vms_cut:
+        summary = read(lambda connection: _summary(connection, now, online_seconds, hidden))
+    else:
+        summary = summary_of(devices, vms)
     return {
         "devices": devices,
         "vms": vms,
-        "orgs": orgs,
+        "orgs": answer_orgs,
         "summary": summary,
         "hardware_total": hardware_total(devices),
         **({"devices_truncated": True} if devices_cut else {}),
