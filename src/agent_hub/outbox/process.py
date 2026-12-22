@@ -233,16 +233,16 @@ def _content_refusal(error: HubError) -> str:
 
 WORKVM_CAP = METRICS_WORKVMS
 """The most distinct work VM IDs the `metrics` items of one push may name (task 01a298c9, owner decision of
-2026-12-22): the push takes at most one lock per ID (`claim_workvms`), and the owner read of a `metrics` item probes each one
-(`handlers_metrics.NEWEST_WORKVM`). At most 256 locks a push, and with the hub's 10 device connections at most 2,560
-of the database's shared lock table (64 per connection by default, 6,400 at 100 connections): the largest value
-measured within 100 ms with that room left (#1912, figures in docs/platform/hub-call-inventory.md, V2)."""
+2026-12-22): the push takes at most one lock per ID (`claim_workvms`), and the owner read of a `metrics` item probes
+each one (`handlers_metrics.NEWEST_WORKVM`). At most 256 locks a push, and with the hub's 10 device connections at
+most 2,560 of the database's shared lock table (64 per connection by default, 6,400 at 100 connections): the largest
+value measured within 100 ms with that room left (#1912, figures in docs/platform/hub-call-inventory.md, V2)."""
 CLAIM = (
     "SELECT id FROM unnest(%s::text[]) AS id"
     " WHERE NOT pg_try_advisory_xact_lock(hashtextextended('hub.workvm:' || id, 0))"
 )
-"""Try to lock each work VM ID a push may claim (none in `KNOWN`) without waiting (`claim_workvms`); returns the IDs another push holds now. A
-key two IDs share only makes one of their pushes end early."""
+"""Try to lock each work VM ID a push may claim (none in `KNOWN`) without waiting (`claim_workvms`); returns the IDs
+another push holds now. A key two IDs share only makes one of their pushes end early."""
 
 
 def workvm_ids(item: RawItem) -> set[str]:
@@ -265,8 +265,7 @@ def workvm_ids(item: RawItem) -> set[str]:
 
 
 KNOWN = (
-    "SELECT entity_id FROM hub.metric_latest WHERE entity_kind = 'workvm' AND entity_id = ANY(%s::text[])"
-    " AND ts >= %s"
+    "SELECT entity_id FROM hub.metric_latest WHERE entity_kind = 'workvm' AND entity_id = ANY(%s::text[]) AND ts >= %s"
 )
 """The work VMs of a push with a newest row within the raw retention (`claim_workvms`), whose stored samples decide
 their owner: one read by the primary key for at most 256 IDs."""
@@ -274,16 +273,16 @@ their owner: one read by the primary key for at most 256 IDs."""
 
 def claim_workvms(connection: Connection, now: datetime, planned: list[Planned]) -> list[Planned]:
     """Before any other step of the push: lock the work VM IDs its new `metrics` items name that it may claim (below),
-    without waiting, in one statement. The push ends before the first new item that names an ID another push holds now, so no push ever
-    waits for another at a work VM (no deadlock, no lock wait), and a push that goes on sees in its owner reads what an
-    earlier push of another device committed (`handlers_metrics`). It also ends before the first new item whose IDs
-    would take it over `WORKVM_CAP`; the first new item is always taken, and one that alone names more is refused by
-    its body's model and locks nothing. A push that ends early is answered like one after a reseal: `acked_through`
-    names the item before, and the runner pushes the rest from there. Only the work VMs a push may claim are locked:
-    one with a newest row within the raw retention (`KNOWN`) has stored samples that decide its owner - another
-    device's push drops its samples in the checks without a write, the owner's own pushes run one after the other
-    (`device_stream`) - so it needs no lock, and a device that names another device's work VMs can never hold that
-    device's pushes back. Returns the items to process."""
+    without waiting, in one statement. The push ends before the first new item that names an ID another push holds
+    now, so no push ever waits for another at a work VM (no deadlock, no lock wait), and a push that goes on sees in
+    its owner reads what an earlier push of another device committed (`handlers_metrics`). It also ends before the
+    first new item whose IDs would take it over `WORKVM_CAP`; the first new item is always taken, and one that alone
+    names more is refused by its body's model and locks nothing. A push that ends early is answered like one after a
+    reseal: `acked_through` names the item before, and the runner pushes the rest from there. Only the work VMs a push
+    may claim are locked: one with a newest row within the raw retention (`KNOWN`) has stored samples that decide its
+    owner - another device's push drops its samples in the checks without a write, the owner's own pushes run one
+    after the other (`device_stream`) - so it needs no lock, and a device that names another device's work VMs can
+    never hold that device's pushes back. Returns the items to process."""
     ids: set[str] = set()
     taken: list[tuple[Planned, set[str]]] = []
     first = True
