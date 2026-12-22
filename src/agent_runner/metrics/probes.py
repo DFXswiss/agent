@@ -23,7 +23,6 @@ PROBE_TIMEOUT_S = 5.0
 SYSCTL = "/usr/sbin/sysctl"
 TOP = "/usr/bin/top"
 VM_STAT = "/usr/bin/vm_stat"
-DF = "/bin/df"
 NETSTAT = "/usr/sbin/netstat"
 LSOF = "/usr/sbin/lsof"
 PS = "/bin/ps"
@@ -59,6 +58,9 @@ class Tools:
     read_text: Callable[[str], str | None] = read_text
     stat: Callable[[str], os.stat_result] = os.stat
     blocking: Callable[..., Awaitable[Any]] = asyncio.to_thread
+    statvfs: Callable[[str], os.statvfs_result] = os.statvfs
+    """The counters of the file system holding a path (#1865: the device's volumes, on macOS and Linux alike)."""
+    is_mount: Callable[[str], bool] = os.path.ismount
 
 
 async def probe[T](

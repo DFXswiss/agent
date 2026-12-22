@@ -114,6 +114,45 @@ GAUGES = (
     *MEMORY_GAUGES,
 )
 LAST_VALUES = ("net_rx_bytes", "net_tx_bytes", "uptime_seconds", "cpu_psi_some_total_usec", "oom_kills")
+DISK_PEAKS = ("guest_root_used_bytes", "guest_task_used_bytes")
+"""The guest's file systems kept as their peak in a bucket (DISK-SERIES, #1865, migration `20261219200000_disk_series`):
+the most a job wrote never disappears in an average."""
+DISK_LOWS = (
+    "guest_root_avail_bytes",
+    "guest_task_avail_bytes",
+    "guest_root_inodes_free",
+    "guest_task_inodes_free",
+    "disk_avail_bytes",
+    "host_work_avail_bytes",
+)
+"""Kept as their lowest value in a bucket: the least room a job had (its low watermark)."""
+
+
+def disk_measured(sample: str) -> str:
+    """The samples (alias `sample`, or empty for the bare columns) of an entity whose disk is measured."""
+    prefix = f"{sample}." if sample else ""
+    return f"{prefix}entity_kind IN ('device', 'vm', 'workvm')"
+
+
+def disk_probed(sample: str) -> str:
+    """The samples (alias `sample`, or empty) that carried the disk (`DISK_PROBED`)."""
+    p = f"{sample}." if sample else ""
+    return (
+        f"coalesce({p}disk_guest_probe = 'ok' OR ({p}entity_kind = 'device' AND {p}disk_host_probe = 'ok')"
+        f" OR ({p}entity_kind IN ('vm', 'workvm') AND {p}disk_guest_probe = 'not_running'"
+        f" AND {p}disk_host_probe = 'ok'), false)"
+    )
+
+
+DISK_MEASURED_KIND = disk_measured("s")
+"""The entities whose disk is measured: a device (its volume) and every VM (its guest); a session is none."""
+DISK_PROBED = disk_probed("s")
+"""A sample with the disk (the bucket's `disk_probed`): a VM whose guest was read, a stopped VM whose guest cannot
+answer but whose disk the host read (no gap then), a device whose volume was read; a work VM whose task volume could
+not be read (`task_unreadable`) is missing. Every
+other sample of a measured entity - also one of a runner before DISK-SERIES, which sends no status - counts as missing
+(`disk_missing`): a gap is counted, never left out - `coalesce`, so a sample without any status (NULL) is missing
+rather than neither."""
 # Integer gauges are stored rounded; the averages of `cpu_ratio`, `free_vm_slots`, the CPU health (CPU-HEALTH: busy
 # shares, CPU pressure, load) and the memory pressure inside a VM are `real` columns.
 _REAL_AVERAGES = frozenset(
@@ -171,6 +210,17 @@ def _aggregates() -> tuple[list[str], list[str]]:
     for name in LAST_VALUES:
         columns.append(name)
         values.append(f"(array_agg(s.{name} ORDER BY s.ts DESC) FILTER (WHERE s.{name} IS NOT NULL))[1]")
+    for name in DISK_PEAKS:
+        columns.append(f"{name}_max")
+        values.append(f"max(s.{name})")
+    for name in DISK_LOWS:
+        columns.append(f"{name}_min")
+        values.append(f"min(s.{name})")
+    columns += ["disk_probed", "disk_missing"]
+    values += [
+        f"count(*) FILTER (WHERE {DISK_PROBED})",
+        f"count(*) FILTER (WHERE {DISK_MEASURED_KIND} AND NOT {DISK_PROBED})",
+    ]
     return columns, values
 
 
@@ -181,10 +231,11 @@ reach a rollup, so they add no measured seconds to a task (ADR-477 section 2), a
 
 
 def ran(sample: str) -> str:
-    """The raw samples (alias `sample`) that count: every sample but that of a work VM that did not run
-    (`WORKVM_RAN`)."""
+    """The raw samples (alias `sample`, or empty for the bare columns) that count: every sample but that of a work VM
+    that did not run (`WORKVM_RAN`)."""
+    p = f"{sample}." if sample else ""
     states = ", ".join(f"'{state}'" for state in WORKVM_RAN)
-    return f"({sample}.entity_kind <> 'workvm' OR {sample}.state IS NULL OR {sample}.state IN ({states}))"
+    return f"({p}entity_kind <> 'workvm' OR {p}state IS NULL OR {p}state IN ({states}))"
 
 
 RAN = ran("s")

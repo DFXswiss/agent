@@ -281,6 +281,12 @@ PLACEMENT_FREE_FIGURE = "placement_free_figure"
 stored free figure comes first instead of the one with the lower score, while every eligible device has a figure; and
 the room of a new session on a device with a figure also holds the work VM of 1 core each session placed there lets
 expect, its disk and its RAM. Off, every placement orders and judges the room as before. No route is behind it."""
+COORDINATOR_DEFAULT = "coordinator_default"
+"""The working mode `coordinator` as the chosen default of a new task (ADR-1417, addendum "The chosen default", the
+owner's order of 2026-12-21): the web client's field "Working modes" of a new task starts with `coordinator` ticked, and
+the agent tool's `task create` names it unless `--no-coordinator` is given; the person sees it, may untick it, and the
+mode is switched on as that person's choice (ADR-098 sections 2 and 3, ways `web` and `tool`). Off, the field starts
+empty and the tool names only the modes given. The hub only publishes it: no route, no default of the hub."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -328,6 +334,7 @@ FEATURES = (
     E93_AGENT_DB_AUTHORITY,
     PULLS_AGE_FILTER,
     PLACEMENT_FREE_FIGURE,
+    COORDINATOR_DEFAULT,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
