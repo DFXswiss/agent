@@ -171,6 +171,24 @@ def test_a_general_pool_that_does_not_open_closes_the_device_pool(
     assert opened[0].closed
 
 
+def test_a_served_general_lane_that_does_not_open_closes_the_device_lane(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[HubPool] = []
+    real = pool_module._open
+
+    def first_only(*args: Any, **kwargs: Any) -> HubPool:
+        if opened:
+            raise PoolTimeout("no connection")
+        opened.append(real(*args, **kwargs))
+        return opened[0]
+
+    monkeypatch.setattr(pool_module, "_open", first_only)
+    with pytest.raises(PoolTimeout):
+        pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url))
+    assert opened[0].closed
+
+
 def test_the_general_pool_of_the_served_hub_is_bounded() -> None:
     """At most 10 connections beyond the device pool per hub deployment (owner decision of 2026-12-18): one hub
     process, its pool of 10 and its general pool of `GENERAL_POOL_MAX`."""
