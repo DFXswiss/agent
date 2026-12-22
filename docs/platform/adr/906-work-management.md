@@ -1822,7 +1822,8 @@ What it settled:
   region of the search says it once the typing rests, and the one option is the title search of the same text, which
   may have been a title; Escape closes the listbox and nothing else.
   While the names are read or the keys a query writes are resolved, no query is offered: a query resolved before its
-  names are read would be refused for a name not read yet; the title search of an unmarked text is offered at once.
+  names are read would be refused for a name not read yet; the title search of an unmarked text is offered at once,
+  and its status counts it meanwhile.
   Names that could not be read - a failed read, or a log of the organization the browser refused, which is never
   verified - end the wait: a marked query says so and offers the title search, an unmarked text stays a title.
 - **No completion in the header.**

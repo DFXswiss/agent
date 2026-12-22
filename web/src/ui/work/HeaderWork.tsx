@@ -235,10 +235,12 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
     navigate(to);
     onDone?.();
   };
+  // an unmarked text offers its title search at once: its status counts that option while the query is resolved beside
+  // it, so the status and the live region match the options shown
   const searching =
     (kind.kind === 'key' && lookup.status === 'resolving') ||
     (kind.kind === 'number' && numbered === null) ||
-    queryWaits;
+    (queryWaits && !unmarked);
   const missed =
     (kind.kind === 'key' && lookup.status === 'missed') ||
     (kind.kind === 'number' && numbered?.status === 'found' && numbered.task === null) ||

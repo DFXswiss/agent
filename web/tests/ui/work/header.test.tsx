@@ -355,11 +355,11 @@ describe('the header search', () => {
     const { t } = await world();
     const router = mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />, true);
     type('urgency is empty');
-    // the title search is there at once, as before WM-11b; the query waits for the names
+    // the title search is there at once, as before WM-11b, and the status counts it; the query waits for the names
     expect(options().map((item) => item.textContent)).toEqual([
       'Search the titles of all tasks for "urgency is empty"',
     ]);
-    expect(screen.getByTestId('work.search.status')).toHaveTextContent('Searching …');
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^1 result\. Press Enter to open it\.$/);
     await waitFor(() =>
       expect(options().map((item) => item.textContent)).toEqual([
         'Search the titles of all tasks for "urgency is empty"',
@@ -438,6 +438,14 @@ describe('the header search', () => {
     await act(async () => undefined);
     expect(screen.getByTestId('work.search.status')).toHaveTextContent('Searching …');
     expect(options()).toHaveLength(0);
+    // an unmarked text meanwhile offers its title search and counts it, never searching for good
+    type('urgency is empty');
+    expect(options().map((item) => item.textContent)).toEqual([
+      'Search the titles of all tasks for "urgency is empty"',
+    ]);
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^1 result\. Press Enter to open it\.$/);
+    await waitFor(() => expect(screen.getByTestId('work.search.live')).toHaveTextContent('1 result'));
+    type('urgency = high');
     act(() => setLog(t.store, t.org, log));
     await waitFor(() => expect(options()).toHaveLength(1));
   });

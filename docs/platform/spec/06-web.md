@@ -5314,8 +5314,9 @@ there.
   A refused marked query is said in the status with the character or the field it concerns ("This is no query: …"), the
   field is marked invalid, the polite live region says it, and the one option is the title search of the same text: a
   refused query is never led to the query field.
-  While the names are read or the keys a query writes are resolved, the status says the search is running and no query
-  is offered (the title search of an unmarked text is offered at once); names that could not be read - a failed read,
+  While the names are read or the keys a query writes are resolved, the status of a marked query says the search is
+  running and no query is offered; the title search of an unmarked text is offered at once and the status counts it, so
+  the status never says "Searching" beside an option; names that could not be read - a failed read,
   or a log of the organization the browser refused - end the wait: they are said for a marked query, with the title
   search.
   The names are read only while the text is a query the parser takes, also an unmarked one; the field at rest, a title,
