@@ -117,8 +117,8 @@ START_DEVICE_CAPACITY = "start_device_capacity"
 `GET /v1/monitoring/runner-hours` of `agent_hub.monitoring.runner_hours`, and in the web client the chart "Net free over
 time" of the devices below the one of the subscriptions on the start page and the two hourly charts there and on the
 monitoring page. The recording of `hub.runner_usage_hour`, `hub.runner_usage_hour_kind`,
-`hub.runner_usage_person_day` and `hub.ci_vm` is not behind it: it only adds rows, and a period switched on later must
-already have its history."""
+`hub.runner_usage_person_hour`, `hub.runner_usage_person_day` and `hub.ci_vm` is not behind it: it only adds rows, and
+a period switched on later must already have its history."""
 AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
 """The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
 `agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of

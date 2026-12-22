@@ -98,9 +98,15 @@ RAISES: dict[int, Raise] = {
         "a runner of version 8 drops an organization admin's click, consents and screen of the organization's login",
     ),
     10: Raise(
+        "ADR-1316",
+        RULE,
+        "a runner of version 9 ignores pull, unbound and core_repos of GET /v1/device/pr-watch and reads a core pull"
+        " request's state from GitHub",
+    ),
+    11: Raise(
         "ADR-2039",
         RULE,
-        "a runner of version 9 ignores conflict_free_start and opens branches and pull requests with merge conflicts",
+        "a runner of version 10 ignores conflict_free_start and opens branches and pull requests with merge conflicts",
     ),
 }
 """The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are
