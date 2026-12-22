@@ -581,3 +581,231 @@ Every write of this part, with the reads it does before and after itself:
 
 Any write to a repository ends every fresh answer of that repository on the daemon and puts the rest of its step into the write lane.
 `github.merge` itself is no write of the device (note 13).
+
+## 7. Verdict per row
+
+The verdict codes are those of ADR-2032 section 3.3, split as the plan splits them.
+
+- `a`: replaced completely; the fact comes from stored deliveries and this call site's request is removed.
+- `b`: replaced except for a reconciliation read of the hub's synchronizer on a stated interval.
+- `c-event`: no delivery carries the fact; the hub reads it once after a delivery says its inputs changed, and this call site reads the mirror.
+- `c-key`: no delivery carries the fact, and it is immutable per key; it is read once per key and kept, and this call site reads the kept answer.
+- `c-content`: a transfer of content; it stays.
+- `c-token`: a token or identity exchange; it stays.
+- `write`: a write at GitHub; it stays, and its own delivery confirms its effect.
+- `none`: the row sends nothing at this commit.
+
+The column Package names the work package of ADR-2032 section 9; `-` marks a row that stays unchanged.
+
+| ID | Verdict | Fact comes from | Read that remains | Package |
+|---|---|---|---|---|
+| R-001 | `c-token` | No delivery names the account of a token. | `GET /user` once per record version and daemon. | - |
+| R-002 | `c-token` | No delivery proves an App's key. | `GET /app` once per record version and daemon. | - |
+| R-003 | `b` | `installation`, `installation_repositories`. | The hub's hourly reconciliation of the installation. | S5 |
+| R-004 | `b` | `installation` (its `permissions`). | The hub's hourly reconciliation of the installation. | S5 |
+| R-005 | `b` | `installation`. | The hub's hourly reconciliation of the App's installations. | S5 |
+| R-006 | `b` | `installation`. | The hub's hourly reconciliation of the App's installations. | S5 |
+| R-007 | `c-token` | A token is issued, not announced. | One exchange per token key and lifetime. | - |
+| R-008 | `a + b` | `repository` and the repository object of every payload. | The identity's permission, kept until a membership event, at most hourly. | S9 |
+| R-009 | `c-token` | No delivery tells whether a token is still valid. | `GET /user` once per pre-check. | - |
+| R-010 | `a + b` | `repository` and the repository object of every payload. | The identity's permission, kept until a membership event, at most hourly. | S9 |
+| R-011 | `a + b` | `repository`, `push`, `create`, `delete` (default branch, visibility, fork, parent). | The identity's permission, kept until a membership event, at most hourly. | S9 |
+| R-012 | `c-token` | No delivery names the login of a token. | `GET /user` once per pre-check of a write through a fork. | - |
+| R-013 | `c-event` | `fork` of the parent names the fork; the fork itself sends no delivery. | One read of the fork after a `fork` event or a write through it. | S6 |
+| R-014 | `a` | `fork` of the parent (the forkee and its owner), after the first import. | None. | S9 |
+| R-015 | `c-event` | A fork outside the hooked owner sends no delivery. | One read of the fork after a `fork` event or a write through it. | S6 |
+| R-016 | `c-event` | A fork outside the hooked owner sends no `push`. | One read of the fork's ref per pre-check. | S6 |
+| R-017 | `c-token` | No delivery tells what a person's token may see. | The installation list of the token, as today. | - |
+| R-018 | `c-token` | No delivery tells what a person's token may see. | The repository list of the token's installations, as today. | - |
+| R-019 | `write` | `fork` confirms it. | The write. | - |
+| R-020 | `c-event` | A fork outside the hooked owner sends no `create`. | The reads of the new fork's default branch after the write. | - |
+| R-021 | `write` | A fork outside the hooked owner confirms nothing. | The write. | - |
+| R-022 | `c-token` | No delivery tells what a person's account may see. | The installation list of the token, as today. | - |
+| R-023 | `c-token` | No delivery tells what a person's account may see. | The repository list per installation, as today. | - |
+| R-024 | `c-token` | No delivery tells what a person's account may see. | The repository list of the account, as today. | - |
+| R-025 | `b` | `installation_repositories`, `repository`. | The hub's hourly reconciliation of the installation's repositories. | S5 |
+| R-026 | `a + c-event` | `pull_request`, `check_run`, `check_suite`, `status`. | The hub's batched merge state per pair of head and base commit. | S9 |
+| R-027 | `a + c-event` | `pull_request` (every action). | The hub's batched merge state per pair of head and base commit. | S9 |
+| R-028 | `c-content` | No payload carries the patches. | The files with their patches, per page. | - |
+| R-029 | `a` | `issue_comment`. | None. | S9 |
+| R-030 | `a` | `check_run`, `check_suite`. | None. | S10 |
+| R-031 | `a` | `status`. | None. | S10 |
+| R-032 | `a + c-event` | `pull_request`, `push`. | The hub's batched merge state per pair of head and base commit. | S11 |
+| R-033 | `a` | `pull_request` (head, base, state, author, creation time). | None. | S9 |
+| R-034 | `write` | `pull_request` `opened` confirms it. | The write. | - |
+| R-035 | `c-event` | `push` to the base branch that names the path. | One read of the hub per such push; the parsed rule is kept. | S6 |
+| R-036 | `c-key` | `push` gives both tips; no payload lists the files between them. | One comparison per pair of commits, kept. | S6 |
+| R-037 | `a` | `pull_request` (base, draft, `changed_files`, author type). | None. | S9 |
+| R-038 | `c-key` | No payload lists the files of a pull request. | One read of the file names per head and base, kept. | S6 |
+| R-039 | `a` | `pull_request` `edited` (title and text). | None. | S9 |
+| R-040 | `a` | `pull_request` (head, author). | None. | S9 |
+| R-041 | `a` | `issue_comment`, with the review record parsed at projection. | None. | S9 |
+| R-042 | `c-token` | No delivery names the account of a token. | `GET /user` once per review or report comment of a person's token. | - |
+| R-043 | `a` | `pull_request` (head, base commit, author). | None. | S9 |
+| R-044 | `c-key` | No payload carries whether a file exists at a commit. | One read per base commit, kept. | S6 |
+| R-045 | `c-key` | `push` omits a commit's committer time for commits it does not list. | One read per commit, kept. | S6 |
+| R-046 | `c-key` | No payload lists the files of a pull request. | One read of the file names per head and base, kept. | S6 |
+| R-047 | `c-key` | No payload carries a comparison. | One comparison per pair of commits, kept. | S6 |
+| R-048 | `a` | `issue_comment`, with the review record parsed at projection. | None. | S9 |
+| R-049 | `c-key` | No payload carries a file at a commit or a merge base. | One read per commit and one comparison per pair, kept. | S6 |
+| R-050 | `a` | `pull_request` (draft, labels, head). | None. | S9 |
+| R-051 | `write` | `pull_request` `labeled` confirms it. | The write. | - |
+| R-052 | `write` | `pull_request` `unlabeled` confirms it. | The write. | - |
+| R-053 | `write` | `issue_comment` `created` confirms it. | The write. | - |
+| R-054 | `a` | `pull_request`, `issues` (labels, head). | None. | S9 |
+| R-055 | `a` | `issue_comment`, with the review record parsed at projection. | None. | S9 |
+| R-056 | `b` | `member`, `team`, `membership`, `organization`. | One read per person and repository, kept until such an event, at most hourly. | S6 |
+| R-057 | `a` | `pull_request` `converted_to_draft` and `ready_for_review` with their sender. | None. | S9 |
+| R-058 | `a` | The repository object of the `pull_request` payload. | None. | S9 |
+| R-059 | `a` | `repository` and the repository object of every payload. | None. | S9 |
+| R-060 | `c-event` | `push` to the default branch that names the path. | One read of the hub per such push; the parsed override is kept. | S6 |
+| R-061 | `a + c-key` | `pull_request`, `issue_comment`. | File names per head and base, commit times and comparisons, each kept by key. | S9 |
+| R-062 | `a` | `pull_request`; the read after the writes is confirmed by their own deliveries. | None. | S9 |
+| R-063 | `write` | `pull_request` `edited` confirms it. | The write. | - |
+| R-064 | `write` | `pull_request` `labeled` and `unlabeled` confirm it. | The write. | - |
+| R-065 | `write` | `pull_request` `converted_to_draft` confirms it. | The write. | - |
+| R-066 | `write` | `pull_request` `ready_for_review` confirms it. | The write. | - |
+| R-067 | `write` | `workflow_run` `requested` confirms it. | The write. | - |
+| R-068 | `a` | `issues`. | None. | S9 |
+| R-069 | `a` | `issues`, `issue_comment` (the count). | None. | S9 |
+| R-070 | `a` | `issue_comment`. | None. | S9 |
+| R-071 | `write` | `issues` `opened` confirms it. | The write. | - |
+| R-072 | `a` | `issues`, `pull_request` (whether the number is a pull request). | None. | S9 |
+| R-073 | `write` | `issues` or `pull_request` (`closed`, `reopened`, `edited`, `labeled`) confirms it. | The write. | - |
+| R-074 | `a` | `pull_request`. | None. | S9 |
+| R-075 | `a + c-key` | `push`, `create` (the tip of a branch). | A short commit ID is resolved once per ID, kept. | S9 |
+| R-076 | `write` | `create` confirms it. | The write. | - |
+| R-077 | `a` | The repository object of every payload (default branch). | None. | S9 |
+| R-078 | `c-key` | `push` gives the tips; no payload lists the files between two commits. | One comparison per pair of commits, kept. | S6 |
+| R-079 | `a + c-key` | `push`, `create` (a branch or tag to its commit). | A short commit ID is resolved once per ID, kept. | S9 |
+| R-080 | `c-content` | Content. | The tarball once per commit, kept on the device. | - |
+| R-081 | `a + c-key` | `push`, `create` (a branch or tag to its commit). | A short commit ID is resolved once per ID, kept. | S9 |
+| R-082 | `c-content` | Content. | The pack fetch. | - |
+| R-083 | `a` | `push`, `create` (the branch's tip). | None in the hooked owner; a fork outside it keeps its read. | S9 |
+| R-084 | `c-content` | Content: the tree the commit is built on. | One read per commit, kept. | - |
+| R-085 | `c-content` | Content: the file list the commit is built on. | One read per tree, kept. | - |
+| R-086 | `write` | No delivery; the commit that names it does. | The write. | - |
+| R-087 | `write` | No delivery; the commit that names it does. | The write. | - |
+| R-088 | `write` | `push` confirms it once the branch moves. | The write. | - |
+| R-089 | `a` | `push`, `create`, `delete` (the branch's tip). | None in the hooked owner; a fork outside it keeps its read. | S9 |
+| R-090 | `a + c-key` | `push` (its chain of `before` and `after` names an ancestor). | One comparison per pair of commits where the chain does not tell, kept. | S9 |
+| R-091 | `write` | `push` or `create` confirms it. | The write. | - |
+| R-092 | `c-key` | `push` omits the parents and the verification of a commit. | One read per commit, kept. | S6 |
+| R-093 | `a + c-key` | `push` (the commit IDs of the head branch). | The verification once per commit, kept. | S9 |
+| R-094 | `c-key` | No payload carries a comparison. | One comparison per pair of commits, kept. | S6 |
+| R-095 | `c-content` | Content: the tree the rebase builds on. | One read per commit, kept. | - |
+| R-096 | `c-key` | `push` omits the parents and the tree of a commit. | One read per commit, kept. | S6 |
+| R-097 | `write` | `push` confirms it once the branch moves. | The write. | - |
+| R-098 | `write` | `push` (forced) confirms it. | The write. | - |
+| R-099 | `a` | `pull_request` (state, head, base, head repository). | None. | S9 |
+| R-100 | `a` | `push` (the base branch's tip). | None. | S9 |
+| R-101 | `c-key` | No payload carries a merge base. | One comparison per pair of commits, kept. | S6 |
+| R-102 | `a + c-key` | `push` (its chain of `before` and `after`). | One comparison per pair of commits where the chain does not tell, kept. | S9 |
+| R-103 | `c-content` | Content: the trees of a merge or a rebase. | Two reads per commit, kept. | - |
+| R-104 | `c-content` | Content: the file versions of a merge. | One read per blob, kept. | - |
+| R-105 | `write` | No delivery; the commit that names it does. | The write. | - |
+| R-106 | `a` | `pull_request` (state, draft, head, base, branches). | None. | S9 |
+| R-107 | `a` | `pull_request_review`. | None. | S9 |
+| R-108 | `a` | `push` (the commit IDs of the head branch). | None. | S9 |
+| R-109 | `a` | `status` (with its creator). | None. | S9 |
+| R-110 | `a` | `check_run` (with its app and `external_id`). | None. | S9 |
+| R-111 | `c-event` | `push` to the base branch that names the path. | One read of the hub per such push; the parsed definition is kept. | S6 |
+| R-112 | `c-event` | `push` to the base branch that names the path. | One read of the hub per such push; the parsed declaration is kept. | S6 |
+| R-113 | `c-event` | `push` to the base branch that names a path in the directory. | One listing of the hub per such push; the names are kept. | S6 |
+| R-114 | `c-key` | No payload lists the files of a pull request. | One read of the file names per head and base, kept. | S6 |
+| R-115 | `a` | `pull_request` (base, default branch, labels). | None. | S9 |
+| R-116 | `c-event` | `push` to the default branch that names the path. | One read of the hub per such push; the parsed configuration is kept. | S6 |
+| R-117 | `a` | `workflow_run`. | None. | S9 |
+| R-118 | `a` | `workflow_run`. | None. | S9 |
+| R-119 | `a + c-key` | `pull_request` (the head), `push`, `create` (a ref to its commit). | A short commit ID is resolved once per ID, kept. | S9 |
+| R-120 | `a` | `workflow_run`. | None. | S9 |
+| R-121 | `a` | `workflow_job` (with its steps). | None. | S9 |
+| R-122 | `c-content` | Payloads carry a link to a log, not the log. | One log per failed job on request. | - |
+| R-123 | `a` | `pull_request` (head repository, branch, commit). | None. | S9 |
+| R-124 | `write` | `workflow_run` `requested` confirms it. | The write. | - |
+| R-125 | `a` | `pull_request` (the open pull requests of a head branch). | None. | S9 |
+| R-126 | `a` | `push`, `create`, `delete` (the branch's tip). | None. | S9 |
+| R-127 | `c-key` | No payload carries a file at a commit. | One read per commit and path; the parsed trigger is kept. | S6 |
+| R-128 | `c-key` | `push` gives both tips; no payload carries a comparison. | One comparison per pair of commits, kept. | S6 |
+| R-129 | `write` | `workflow_run` `requested` confirms it and names its head. | The write. | - |
+| R-130 | `write` | `workflow_run` `completed` confirms it. | The write. | - |
+| R-131 | `c-token` | No delivery names the account of a token. | `GET /user` once per daemon. | - |
+| R-132 | `c-token` | A device code is issued, not announced. | The exchange. | - |
+| R-133 | `c-token` | No delivery tells the device that the person approved. | The poll of the device flow at its interval. | - |
+| R-134 | `c-token` | No delivery names the account of a token. | `GET /user` once per connect. | - |
+| R-135 | `c-token` | A signing key belongs to the connect of an account. | The registration once per connect. | - |
+| R-136 | `c-token` | A revocation belongs to the end of a token. | The revocation once per disconnect. | - |
+
+### Rows that needed judgement
+
+- R-007, R-135, R-136: each is a `POST`, which rule 18 calls a write, but each is a token or identity exchange, so `c-token` by rule 16.
+- R-008, R-010, R-011: the repository facts are `a` by rule 8, but `permissions` is the reading identity's own permission, which no payload carries; that part is `b` as rule 14 treats a permission.
+- R-013, R-015, R-016, R-020: a fork of a person lies outside the hooked owner, so its facts stay reads (`c-event`); only the `fork` event of the parent tells that it exists.
+- R-014: the fork list is `a` from `fork` events only after the import of the repository's existing forks, which the ADR's rule for an empty model covers.
+- R-021: a write whose effect lies in a fork outside the hooked owner; no delivery confirms it.
+- R-032: it sends nothing in a session operation; its verdict is the one of the pull request facts, and its package is the device rounds (S11), not S9.
+- R-045: a commit's time is in a `push` payload only for the commits that push lists, so it is `c-key` and not `a`.
+- R-061: one adapter function carries several reads of the guard; the pull request and the comments are `a`, the rest is kept by key.
+- R-062: one row for the read before and the read after the writes; both are `a`, the second because the writes' own deliveries confirm it.
+- R-083, R-089: `a` inside the hooked owner; for a branch of a fork outside it the read stays, as for R-016.
+- R-086, R-087, R-105: writes of git objects that no delivery announces; only the later `push` of the commit that names them does.
+- R-090, R-102: the question is only ahead, behind or contained, which a ref's chain of `before` and `after` answers; the comparison stays for a pair the chain does not hold.
+- R-096: the reads serve an App's repeated attempt and take the parent, tree and message of a commit; that is a fact by key, not content for the merge.
+- R-108: only the commit IDs are used, so the verification part of rule 13 does not apply.
+- R-127: the file's text is read, but only the fact whether it declares the trigger is used, so `c-key` and the parsed fact is kept.
+- No row is `none`: every row sends its request on some path at this commit.
+
+### Counts
+
+| Verdict | Rows |
+|---|---|
+| `a` | 41 |
+| `a + b` | 3 |
+| `a + c-event` | 3 |
+| `a + c-key` | 8 |
+| `b` | 6 |
+| `c-event` | 10 |
+| `c-key` | 15 |
+| `c-content` | 9 |
+| `c-token` | 17 |
+| `write` | 24 |
+| `none` | 0 |
+| all | 136 |
+
+### Per operation after the plan
+
+The prelude of every operation changes the same way: the account check (R-001 or R-002) and an App's token exchanges (R-007) remain, and the repository read (R-010, R-011) ends.
+The reads the hub keeps by key or by event are the hub's, once per key or event for every session together, and are not counted per execution below.
+
+- `github.list_repositories`: an App's lists end (R-006, R-025); a person's token keeps its 1 read and 1 per installation.
+- `github.get_pull_request`, brief: no request remains; the query and its repeats while `mergeable` is unknown end (R-026, R-027, R-030, R-031).
+- `github.get_pull_request`, full: the pages of files with patches remain (R-028); R-027 with its repeats and R-029 end.
+- `github.list_pull_requests`: no request remains; R-074 ends.
+- `github.list_issues`: no request remains; R-068 ends.
+- `github.get_issue`: no request remains; R-069 and R-070 end.
+- `github.create_issue`: 1 write remains (R-071).
+- `github.update_issue`: 1 write remains (R-073); R-054 and R-072 end.
+- `github.comment`, a plain comment: 1 write remains (R-053).
+- `github.comment`, a review record: 1 or 2 writes (R-051, R-053) and for a person's token `GET /user` (R-042) remain; R-040, R-041, R-043 to R-047 and R-050 end.
+- `github.comment`, a local CI report: 1 write and for a person's token `GET /user` remain; R-043, R-044, R-045, R-046, R-048 and R-049 end.
+- `github.create_pull_request`: 1 write remains (R-034); R-033, R-035 and R-036 end, and a head in a fork keeps R-012 to R-016.
+- `github.update_pull_request`, text or labels: 1 to 3 writes remain (R-063, R-064, R-067); R-035, R-037, R-038, R-054, R-055, R-056 and both R-062 end.
+- `github.update_pull_request`, `draft: false`: 1 write remains (R-066); both runs of the Ready rule (R-057, R-059, R-060, R-061) and R-037 and R-062 end.
+- `github.create_branch`: 1 write remains (R-076), with R-019 to R-021 for a new fork; R-075, R-077 and R-078 end.
+- `github.checkout`: the tarball remains, none for a kept commit (R-080); R-079 ends.
+- `github.bundle`: 1 pack fetch remains (R-082); R-081 ends.
+- `github.commit`: 2 kept content reads (R-084, R-085) and 2 writes plus 1 per binary file remain (R-086 to R-088); R-083 ends.
+- `github.push`: 1 write remains (R-091); R-089, R-090, R-078 and the verification reads R-092 end.
+- `github.list_commits`: no request remains; R-093 ends.
+- `github.rebase`: the trees and blobs (R-095, R-103, R-104) and 2 or 3 writes per commit plus the move remain; R-089, R-094, R-096, R-078 and R-092 end.
+- `github.merge_base`: the trees, tarballs and blobs (R-103, R-080, R-104) and the blob writes (R-105) remain; R-099 to R-102 end.
+- `github.list_reviews`: no request remains; R-106 and R-107 end.
+- `github.get_checks`: no request remains; R-030 and R-031 end.
+- `github.get_checks` with `wait_seconds`: no request remains; the mirror's change wakes the wait, and the fallback read of 60 s or 600 s ends.
+- `github.merge`: no request remains; all of R-106 to R-117, R-030, R-031, R-035, R-038, R-039 and R-059 to R-061 end.
+- `github.get_job_logs`: 1 log per failed job remains (R-122); R-118 to R-121 end.
+- `github.rerun`: 1 write remains (R-124); R-118 and R-123 end.
+- `github.workflow_dispatch`: 1 write remains (R-129), and R-130 for a run of another head; R-125 to R-128 and R-118 end.
+- `github.list_identities`: unchanged; `GET /user` once per record version (R-001, R-131).
+- `github.request_connection`: unchanged; 1 `GET /user` (R-009).
+- `github.connect`: unchanged (R-132 to R-135).
