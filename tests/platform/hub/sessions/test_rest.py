@@ -201,6 +201,19 @@ def test_an_idle_main_session_whose_agent_exited_with_a_subagent_at_work_is_star
     assert_started_again(desk, task, first)
 
 
+def test_a_pause_for_a_reason_after_the_turn_keeps_the_task_failed(desk: Desk) -> None:
+    """A credit pause after the turn (`paused_since`): its device keeps a continuation the hub cannot see, so nothing
+    is taken, also with a subagent at work below it, and the task stays `failed` (ADR-076, ADR-371 addendum)."""
+    task, first = idle(desk)
+    child_of(desk, first, "prompt_delivering", "working")
+    desk.hub.clock.advance(1)
+    desk.transition(first, "suspended", "credit_exhausted")
+    desk.transition(first, "failed", "agent_exited")
+    assert mains(desk, task) == [first]
+    assert audit_rows(desk, "session.recovered") == []
+    assert rests(desk, task, first) is False
+
+
 def test_a_prompt_after_the_rest_replaces_the_instruction(desk: Desk) -> None:
     """A prompt that reached the hub after the rest began replaces the instruction, as for a cut (`_repeats_cut`): the
     attempt takes that prompt, not the old one again."""
