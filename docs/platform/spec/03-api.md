@@ -2196,7 +2196,7 @@ names its own in `combination_detail` (below).
   combination.
   The one exception is the Review 2 subagent of ADR-1882: a `subagent.request` of a first-program task with the profile
   `review` that names the preferred Review 2 model of an accepted program runs that program with its own combination
-  (`hub.session_combination`) while that model is in effect (every device the hub gives gate work takes the decision,
+  (`hub.session_combination`) while that model is in effect (every device the hub gives work takes the decision,
   ADR-1932 section 2, `policy.in_effect`); it is refused `combination_unavailable` when the task read production logs or the owner
   holds no own record of the family, and its child registers only its review scope (else `rights_denied`).
   No fallback: the settings `fallback_own_to_dfx`, `fallback_operator_to_platform` and `model_consent` do

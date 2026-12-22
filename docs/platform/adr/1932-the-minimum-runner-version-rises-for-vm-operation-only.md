@@ -74,7 +74,7 @@ This amendment replaces the condition of section 2 that kept it from taking effe
    It is a fact of the release, never of the database, so the decision changes only with a release, and the paths that follow it act once on the change (point 4).
    It was 6 in the first change of #2081, the true fact while a runner of version 6 still got gate work, so `gates_take_decision` stayed false and the hub still decided `claude-fable-5-2`.
    The second change (#2104) raises it to 7, and the two refusals of point 3 are part of that same change; they follow once #1939, still pending, is merged.
-   Until #1939 and the refusals are in, the strict half of the guard of point 5 keeps that change from merging.
+   Until #1939 and the refusals are in, the strict half of the guard of point 5 turns the light check `check` red on that change.
 2. Once the refusals are in, every device the hub gives gate work takes the hub's decision.
    A runner from version 7 until WP-29b takes `review2_models` from the device state, and a runner since WP-29b (#1939) decides no Ready and no merge at all.
    A runner below `GATE_WORK_MINIMUM` gets no gate work: `github.merge` needs `merge_target` (check H3d), which a runner below 7 never names, and the hub orders no device an auto-merge attempt (WP-29a).
