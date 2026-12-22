@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-24)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the signed manifest of the own-device package no longer carries Claude Code for the host, with the decision of D-538-1 (§6, §9; an own device is a device of an organization and the recorded exception until then).
+Corrected by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): on a runner device of the platform the maintenance daemon, the payload with its interpreter and the updates by the device itself are today's state that ADR-2020 removes; for own devices of an organization its open decision O-2020-4 decides.
 
 - [KONZEPT](../KONZEPT.md): [§1](../KONZEPT.md#k-1), [§3](../KONZEPT.md#k-3), [Idee 35](../KONZEPT.md#k-idee-35)
 - Deviates from DESIGN.md: no

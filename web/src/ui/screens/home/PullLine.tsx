@@ -29,6 +29,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { usePull } from '../../pulls/hooks';
 import { MergeObligation } from '../../pulls/Obligation';
+import { ReadDetailText } from '../../pulls/ReadDetail';
 import { useAppEnv } from '../../shell/context';
 
 /** The most links one entry names. */
@@ -67,6 +68,13 @@ function Untold({ untold }: { readonly untold: PullUntold }) {
       {' · '}
       {t(`pulls.untold.since.${untold.basis}`)}{' '}
       <TimeLabel at={Date.parse(untold.since)} testId="attention.pull.untold.since" />
+      {/* the cause of the hub's reason `reader` (ADR-1316 section 4): GitHub's error, the hold and the quota */}
+      {untold.read !== undefined && (
+        <>
+          {' · '}
+          <ReadDetailText detail={untold.read} testId="attention.pull.untold.read" />
+        </>
+      )}
     </span>
   );
 }

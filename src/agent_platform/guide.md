@@ -1396,6 +1396,7 @@ the link's current conflict, or nobody read the link, for longer than 15 minutes
 session's device is not online), `session_ended` (the session ended and the notice waits for the next one), `identity`
 or `owner_gone` (the device cannot read the pull request for the task) - as the platform decides it (ADR-608, amendment
 of 2026-12-12); it is null within the 15 minutes, once a session was told, and for a settled pull request.
+For a pull request of a core repository the platform's own reader keeps, `reader` says that this reader does not keep the repository current, and `read` names why: GitHub's `code`, `status` and `message`, the points `remaining` and `reset_at`, when the reader reads again.
 Its `basis`
 says what `since` is: `conflict` (since the conflict became untold - its first report; a newer conflict key after the
 base moved keeps that time unless a session was told of the one before), `read` (the last read) or `linked` (the link

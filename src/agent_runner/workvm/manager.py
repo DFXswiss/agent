@@ -165,7 +165,19 @@ from pathlib import Path
 from typing import Any, cast
 
 from agent_runner import bulkio, sealfile, vm_size
-from agent_runner.admission import CI, DISK, MEMORY, TURN, WORK, Admission, Demand, Device, Ticket
+from agent_runner.admission import (
+    CI,
+    DISK,
+    MEMORY,
+    TURN,
+    WORK,
+    Admission,
+    Demand,
+    Device,
+    Ticket,
+    Verdict,
+    known_reason,
+)
 from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import format_time
 from agent_runner.errors import RunnerError
@@ -208,6 +220,11 @@ SIZES: Mapping[int, tuple[int, int, int]] = vm_size.CATALOGUE
 """The sizes of a work VM in the class sold: cores -> `(cores, memory_mib, disk_gib)` (`agent_runner.vm_size`; a
 device sizes by its own class, `Settings.sizes`)."""
 READY_TIMEOUT = 60.0
+READY_POLL_S = (0.5, 1.0, 2.0)
+"""The waits between the readiness probes of a starting work VM (`WorkVms._wait_ready`), the last one repeated: each
+probe is a `limactl shell` through `sudo` with its processes and user lookups, so a VM that does not answer at once is
+asked at most every 2 s instead of every 0.5 s (2026-12-22, a production runner device whose directory service hung).
+`limactl start` waits for the guest's SSH itself, so the first probe usually answers and no wait is taken."""
 POOL_CPUS = 4
 """The cores of a work VM pool entry (spec 11 section 7); a request of other cores is cloned on demand."""
 LOGIN_CPUS = 4
@@ -221,6 +238,10 @@ sentence and the reason of `vm_size` (the guest refuses an out-of-range `cpus` i
 POOL_HEALTH_TIMEOUT = 5.0
 POOL_PROBE_ID = "wvm-00000000"
 NO_ID = "00000000-0000-0000-0000-000000000000"
+NO_IMAGE = "image"
+"""`start_refusal`: the device has no ready image and boundary for a new VM."""
+NO_SLOT = "slot"
+"""`start_refusal`: every slot of the device is taken."""
 QUEUE_POLL = 2.0
 GRANT_YIELD = "grant_yield"
 """The hub's grant that orders the ready agent pool VMs to give their disk to the start (WORK-DISK.md)."""
@@ -2314,21 +2335,36 @@ class WorkVms:
         return not await self._still_usable(stopped[0].id)
 
     async def can_start(self, cpus: int, *, kind: str = WORK) -> bool:
-        """Whether a new VM of `cpus` cores would start now as `kind` (a ready image and boundary, a free slot, the
-        device's admission, the disk room) - a look, no reservation; the CI controller acquires a job only then."""
+        """Whether a new VM of `cpus` cores would start now as `kind` (`start_refusal` names nothing against it)."""
+        return await self.start_refusal(cpus, kind=kind) is None
+
+    async def start_refusal(self, cpus: int, *, kind: str = WORK) -> str | None:
+        """What keeps a new VM of `cpus` cores from starting now as `kind` - a look, no reservation; the CI controller
+        acquires a job only when nothing does (`ci.area`, `capacity`), and its queued checks name the answer: `image`
+        (no ready image and boundary), `slot` (every slot taken), the reason of the device's admission (`cpu`,
+        `memory`, `disk`, `macos`, `turn`; `admission.REASONS`, `memory` for a refusal that names none) or `disk` (the
+        disk room). None: it would start."""
         memory_mib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)][1]
         image = await self.available()
         if image is None:
-            return False
+            return NO_IMAGE
         disk_gib, pool_gib = await self._clone_disks(cpus, image)
         async with self.slot_lock:
             if await self._free_slot() is None:
-                return False
-            fits, _free = await self._fits(memory_mib, kind=kind)
-            return fits and await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib)
+                return NO_SLOT
+            verdict, _free = await self._judged(memory_mib, kind=kind)
+            if not verdict.admitted:
+                return known_reason(verdict.reason) or MEMORY
+            return None if await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib) else DISK
 
     async def _fits(self, memory_mib: int, own: Ticket | None = None, *, kind: str = WORK) -> tuple[bool, int]:
-        """Whether the device's one admission admits a work, browser or test VM of `memory_mib` now (CPU; the RAM
+        """Whether the device's one admission admits a work, browser or test VM of `memory_mib` now (`_judged`), and
+        the free RAM. Call it under `slot_lock` (the admission's transaction)."""
+        verdict, room = await self._judged(memory_mib, own, kind=kind)
+        return verdict.admitted, room
+
+    async def _judged(self, memory_mib: int, own: Ticket | None = None, *, kind: str = WORK) -> tuple[Verdict, int]:
+        """The verdict of the device's one admission for a work, browser or test VM of `memory_mib` now (CPU; the RAM
         above `MEMORY_RESERVE_MIB` that every VM and every admitted workgroup VM in flight leave, less what waiting
         requests of other kinds that go first need - `own` is the request's place), and that free RAM. The disk room
         is `_disk_fits`; the slot accounts only isolate. Call it under `slot_lock` (the admission's transaction)."""
@@ -2340,7 +2376,7 @@ class WorkVms:
         verdict = await self.deps.admission.judge(
             Demand(kind, vm_footprint_mib(memory_mib), booting=booting), Device(free_mib=room), own
         )
-        return verdict.admitted, room
+        return verdict, room
 
     async def _free_slot(self) -> int | None:
         """The free slot with the fewest stopped VMs (their own slot stays free for their start when it can), among the
@@ -2821,13 +2857,15 @@ class WorkVms:
     async def _wait_ready(self, vm: WorkVm) -> None:
         shell = self.deps.shell_for(vm)
         deadline = self.deps.now() + timedelta(seconds=READY_TIMEOUT)
+        probes = 0
         while True:
             result = await shell(jobs.list_argv(), stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT)
             if result.returncode == 0:
                 return
             if self.deps.now() >= deadline:
                 raise WorkVmError("workvm_not_ready")
-            await self.deps.sleep(0.5)
+            await self.deps.sleep(READY_POLL_S[min(probes, len(READY_POLL_S) - 1)])
+            probes += 1
 
     async def image_check(self) -> str | None:
         """Compare the `ready` work image with the runner's own sources (`image.freshness`, HOT-60): an image built

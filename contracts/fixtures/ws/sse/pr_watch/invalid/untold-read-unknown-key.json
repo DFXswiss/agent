@@ -1,0 +1,21 @@
+{
+  "wg_id": "01930033-0000-7000-8000-000000000002",
+  "epoch": 1,
+  "tag": "AbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbA",
+  "watch": {
+    "state": "clean",
+    "checked_at": "2026-12-12T10:00:00.000Z",
+    "conflict_since": null,
+    "told_at": null,
+    "current": false
+  },
+  "untold": {
+    "since": "2026-12-12T10:00:00.000Z",
+    "basis": "read",
+    "reason": "reader",
+    "read": {
+      "source": "hub",
+      "repository": "octo-org/hello"
+    }
+  }
+}
