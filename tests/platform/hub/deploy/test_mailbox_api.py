@@ -143,8 +143,13 @@ def test_the_audit_items_of_a_target_carry_no_text_signature_label_or_repository
     _, proposal_body = mailbox.open_entry(proposal, "reader", device.reader)
     _, signature_body = mailbox.open_entry(signature, "device", device.kem)
     _, status_body = mailbox.open_entry(status, "reader", device.reader)
-    canaries = [BODY_LABEL, "example-org/service", "host-a/api/service", text, str(status_body["text"])]
+    # the stored rows are searched as their repr, where a line break is `\n`: whole texts are no canaries, their
+    # distinctive lines are
+    canaries = [BODY_LABEL, "example-org/service", "host-a/api/service"]
     canaries += [line for line in text.splitlines() if line.split(" ")[0] in ("commit", "base", "nonce", "issued")]
+    status_lines = str(status_body["text"]).splitlines()
+    canaries += [line for line in status_lines if line.split(" ")[0] in ("dfx-deploy-status-v1", "time", "deployed")]
+    assert len(canaries) == 3 + 4 + 3
     for body in (proposal_body, signature_body, status_body):
         canaries += _armor_lines(body["sig"])
     stored = str(bench.rows("SELECT * FROM hub.audit"))
