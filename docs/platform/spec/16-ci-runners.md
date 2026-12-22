@@ -2005,6 +2005,7 @@ A job that is not taken is not acquired and stays at GitHub.
 ### 17.4 VM, capacity and runner process
 - `capacity`: `WorkVms.can_start(cpus, kind=ci)` (the cores the check names, §7.2) - ready image and boundary, a free slot, the device's one admission (`agent_runner.admission`, kind `ci`, fewest active first) and the measured disk room (no quota since #1855).
   The controller acquires a job only while this holds (§6.6: no job without capacity); otherwise the check stays queued at the controller and starts here once `can_start` holds.
+  When it does not hold, `capacity` also answers what keeps the VM (`reason`, `area.ROOM_REASONS`: `WorkVms.start_refusal` names `image`, `slot`, the admission's reason `cpu`, `memory`, `disk`, `macos` or `turn`, or `disk` for the disk room); a runner before this answers only `fits`.
   A check is never handed to another device (ADR-631, addendum of 2026-12-12: the hub stores no copy of code, the head archive is one).
 - `vm`: `WorkVms.obtain(scope=ci, kind=ci)`; the row names the job's task, workgroup, organization and the session
   that bears its runtime.
@@ -2266,6 +2267,12 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    its machine block is well-formed, names exactly the head and reports 0 defects, and the A38 guard's own check counts it as the first run on that head (§18.6); until then the status is `pending` "waiting for the defect-free Review 1 comment of this head" and `agent_ci_checks_held_total` counts the ticks.
    The head of a release rule's pull request (§18.2) is not held: its commits were each reviewed in their own pull request.
    It then starts only while a CI VM of its size would start now (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller.
+   It starts on the first tick on which `capacity` answers `fits`.
+   A check that may start but does not is never a silent "queued": its status and the aggregate `agent/ci` name why and since when (`Controller._wait`), for example `queued: no room for a 4-core CI VM on this device (memory) since 11:50 UTC`.
+   The reasons are a closed list (`controller.WAITS`): `room` (what `capacity` named against the VM, §17.4), `runner` (`runner did not answer capacity in time`, `runner not reachable`, `runner refused capacity (<code>)`), `github` (no archive of the head, `waiting for GitHub (quota)` for GitHub's rate limit), `owner` and `behind`.
+   `behind` means that a check of an earlier pull request waits for room first.
+   Another reason replaces the shown one only after `poll_seconds`, and an unchanged text is not posted again, so a waiting check costs GitHub one status per change; `agent_ci_checks_waiting_by_reason{reason}` counts the waiting checks by reason.
+   Every call of the runner over the link is answered within 5 s (`RUNNER_ANSWER_S`), `capacity`, `check` and `pull` within 30 s (`RUNNER_SLOW_ANSWER_S`); a call without an answer counts as a runner that does not answer (`LinkTimeout`, `ci.link_timeout`, `agent_ci_link_failures_total{op}`) and is made again on a later tick, so one runner operation that hangs never holds the other heads.
    A check is never handed to another device: the hub stores no copy of code, and the head archive is one (ADR-631, addendum of 2026-12-12, section 8 withdrawn).
    The area then obtains a fresh work VM of scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`),
    runs the command as a job of the VM's job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that stops answering (`error`, `vm_lost`).
@@ -2390,6 +2397,8 @@ A restart of the controller draws a new key:
 the rows it writes for a head after the restart carry other targets than its rows before it, and nothing at the hub
 ties the two (the rows share the task; only the `ci.audit` and `ci.audit_failed` lines of the device's log tie both
 targets to the pull request number).
+A row the runner does not take because it is away or does not answer in time is kept by the controller and sent again on every tick until the runner takes it (`Controller.unsent`, the log line `ci.audit ... again=1`; at most 1,000 rows, in memory only); a row the runner refuses is refused for good.
+A call that timed out may have been taken, so the hub may get such a row twice.
 Rows the hub stored before this form keep their former targets: the audit chain
 is append-only and nothing rewrites them.
 Roll-out of this form: first `agent-ci` on every device that runs it,
@@ -2404,7 +2413,8 @@ Stages `accepted` (a head whose checks run),
 `refused`, `ended` (one per check, result the check's state); metrics `agent_ci_heads_accepted_total`,
 `agent_ci_heads_refused_total{reason}`, `agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`,
 `agent_ci_checks_held_total`, `agent_ci_checks_ended_total{state}`, `agent_ci_check_failures_total{stage}`,
-`agent_ci_github_errors_total{call}`, `agent_ci_release_pulls_total{outcome}` (§18.2), `agent_ci_checks_running`,
+`agent_ci_github_errors_total{call}`, `agent_ci_link_failures_total{op}` (runner calls without an answer),
+`agent_ci_checks_waiting_by_reason{reason}` (step 5), `agent_ci_release_pulls_total{outcome}` (§18.2), `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (ADR-817: only checks whose
 Review 1 comment was found; a check the hub's retry schedule queued again only from the end of its backoff),
 `agent_ci_poll_age_seconds`, pickup and check duration

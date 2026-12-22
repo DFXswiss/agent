@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.ci.link import LinkDown, LinkRefused, RunnerLink, serve
+from agent_runner.ci.link import LinkDown, LinkRefused, LinkTimeout, RunnerLink, serve
 
 
 @pytest.fixture
@@ -92,7 +92,7 @@ def test_a_missing_socket_or_a_broken_answer_is_link_down(short_dir: Path) -> No
                 await RunnerLink(path).call("echo")
             with pytest.raises(LinkDown, match="answer_invalid"):
                 await RunnerLink(path).call("wrong")
-            with pytest.raises(LinkDown, match="TimeoutError"):
+            with pytest.raises(LinkTimeout, match="TimeoutError"):  # a LinkDown the controller can tell apart
                 await RunnerLink(path, timeout=0.05).call("silent")
         finally:
             server.close()
