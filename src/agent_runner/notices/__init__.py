@@ -17,8 +17,10 @@ notices for the sessions it runs, hands each one's text unchanged to its session
   (`404`); after any other refusal or a hub that cannot be reached it is reported with a later fetch, after a refusal
   with `Retry-After` (`429`, `5xx`) not before the hub's time, and a delivered notice is never handed twice. The
   `delivered` of a moved-target answer (`delivery.REPORT_UNLISTED`) is reported until the hub took it, also once the
-  hub no longer lists it - its session took the prompt and works -, because the hub's bound of answers in a row counts
-  delivered answers only; every other kind is forgotten with its listing.
+  hub no longer lists it - its session took the prompt and works -, so the session's audit names the delivery and the
+  hub's bound of answers in a row need not wait for it longer than its hold (`DELIVERY_HOLD_MAX` of
+  `agent_hub.movedtarget.store`, after which the hub counts the answer as delivered anyway); every other kind is
+  forgotten with its listing.
 
 Nothing is logged with a text.
 """

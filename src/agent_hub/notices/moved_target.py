@@ -15,7 +15,9 @@
   `LOCK_WAIT_MS` (a held lock answers `503` with `Retry-After`). The device reports a `delivered` the hub did not take
   again until the hub takes it, also once the answer is no longer listed - the session took the prompt and works -
   (`agent_runner.notices.delivery.REPORT_UNLISTED`), and the hub takes it whatever the session does now (`_ONE`), so
-  the bound of answers in a row counts every delivered answer (`agent_hub.movedtarget.store.answers_in_row`). `held`
+  the session's audit names the delivery. The bound of answers in a row does not hang on that report: a next case
+  waits for it up to `agent_hub.movedtarget.store.DELIVERY_HOLD_MAX` after the answer was ordered and then counts the
+  answer as delivered (`agent_hub.movedtarget.store.answers_in_row`). `held`
   and `refused` change nothing - the answer stays listed while it holds. An answer that is not one of the session's on
   the device is `404 not_found`.
 """

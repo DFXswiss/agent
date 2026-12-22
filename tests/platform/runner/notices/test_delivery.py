@@ -369,8 +369,9 @@ def test_a_lost_delivery_of_a_moved_target_answer_reaches_the_hub_after_its_list
 ) -> None:
     """The session took the answer, so the hub no longer lists it (it lists a moved-target answer only while the session
     has ended its turn); the `delivered` the hub could not take (its audit lock held: `503`, or the hub unreachable)
-    is still reported with every later fetch until the hub takes it or answers `404`, so the hub's bound of answers in a
-    row counts it (`agent_hub.movedtarget.store.answers_in_row`). It is never handed again."""
+    is still reported with every later fetch until the hub takes it or answers `404`, so the session's audit names it
+    and the hub's bound of answers in a row has it before its hold runs out (`answers_in_row` of
+    `agent_hub.movedtarget.store`). It is never handed again."""
     ctx = context()
     hub.listed += [{"notices": [MOVED]}, {"notices": []}, {"notices": []}]
     hub.posted += [lost, taken]

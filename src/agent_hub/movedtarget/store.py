@@ -29,7 +29,9 @@ request state cannot say yet (`UNKNOWN`), up to `DECIDE_WINDOW`:
    the guest's clock, since the device reports a delivery only after the session took the prompt; past the bound
    `final` `exhausted` with the count - the case stays in the audit (the device's `session.target_moved`) for the
    people of the workgroup. A case past the bound carries the count on to the next case of the same kind (without a
-   delivery, as none was made): the session stays past the bound until another turn comes between.
+   delivery, as none was made): the session stays past the bound until another turn comes between. A previous answer
+   that would count but has no delivery yet holds the case undecided (`PENDING_DELIVERY`) for up to
+   `DELIVERY_HOLD_MAX` after it was ordered, for the device's repeated report; after that it counts as delivered.
 5. **The answer**: where a mode on for the task answers no turn end (the hub's turn rule `answer_turn_end` false of
    `agent_hub.coordinator.turns`, the coordinator mode; ADR-1417 addendum of 2026-12-21, which the runner's check
    carried out before P9b), `final` `unanswered`: the case is counted and audited, and the mode's next job continues
@@ -99,6 +101,16 @@ UNKNOWN = "unknown"
 UNANSWERED = "unanswered"
 """The reason of the `final` of a case to answer whose task has a mode on with the turn rule `answer_turn_end` false
 (step 5, `UNANSWERED_MODES`): counted and audited, never answered."""
+PENDING_DELIVERY = "delivery_pending"
+"""Step 4 cannot count yet: the previous answer is ordered without a delivery, but this case's turn is the platform
+prompt's first turn after it, so the device's `delivered` may still come (`DELIVERY_HOLD_MAX`); the case stays
+undecided."""
+DELIVERY_HOLD_MAX = timedelta(minutes=5)
+"""How long after the previous answer was ordered step 4 waits for its `delivered` before it counts the answer as
+delivered anyway (errs toward fewer answers). The device reports a lost `delivered` again with its next fetch
+(`agent_runner.notices.delivery.REPORT_UNLISTED`), at the latest after the branch keeper's tick of 120 s
+(`agent_runner.github.keeper.TICK_S`): twice that and a minute's margin. Past it - also after a daemon restart lost
+the report - the answer counts."""
 
 
 @dataclass(frozen=True)
@@ -202,13 +214,14 @@ _PULLS = (
 """The task's own pull requests in the hub's state (step 3; the index `core_pull_task_task`)."""
 _PREVIOUS = (
     "SELECT o.event, o.answers, f.turn_at, EXISTS (SELECT 1 FROM hub.moved_target_event d WHERE d.case_id = o.case_id"
-    " AND d.event = 'delivered') FROM hub.moved_target_event o JOIN hub.moved_target_event f ON f.id = o.case_id"
+    " AND d.event = 'delivered'), o.at FROM hub.moved_target_event o JOIN hub.moved_target_event f ON f.id = o.case_id"
     " WHERE o.session_id = %s AND (o.event = 'ordered' OR (o.event = 'final' AND o.reason = 'exhausted'))"
     " AND o.case_id <> %s ORDER BY o.at DESC LIMIT 1"
 )
 """The session's previous counted decision - an answer, or a case past the bound (`exhausted`) - with its count, the
-end of the turn its case reported (the guest's clock) and whether an answer was delivered (step 4; the partial index
-`moved_target_event_session`, whose predicate is the same)."""
+end of the turn its case reported (the guest's clock), whether an answer was delivered and when it was decided (the
+hub's clock, for `DELIVERY_HOLD_MAX`) (step 4; the partial index `moved_target_event_session`, whose predicate is the
+same)."""
 
 
 def _row(case: Case, event: str, now: datetime, **values: Any) -> dict[str, Any]:
@@ -393,29 +406,37 @@ def pulls_of(connection: Connection, task_id: UUID) -> tuple[str, list[dict[str,
     return "answer", [{"id": row[0]} for row in open_]
 
 
-def answers_in_row(connection: Connection, case: Case, turn: tuple[datetime, str | None] | None) -> int:
-    """Step 4: how many answers in a row this one would be. The previous answer counts when it was delivered (whenever
-    the device reported it: it reports after the session took the prompt, and a report the hub did not take repeats
+def answers_in_row(
+    connection: Connection, case: Case, turn: tuple[datetime, str | None] | None, now: datetime
+) -> int | None:
+    """Step 4: how many answers in a row this one would be; None while that cannot be said yet (`PENDING_DELIVERY`).
+    The previous answer counts when this turn is a platform prompt's that began after the previous case's turn ended,
+    and this turn is the first one after that turn end: the session's `working` transition right before this turn's
+    start is not later than the previous case's turn end. Any other turn between the two cases - a person's prompt,
+    text typed into the pane, a turn that ended without a case - starts the row anew, as the runner's rule before P9b
+    did (reset by a turn end that is not such a case). Such a previous answer counts when it was delivered (whenever
+    the device reported it: it reports after the session took the prompt, and repeats a report the hub did not take
     until the hub takes it, also once the answer is no longer listed - `agent_runner.notices.delivery.REPORT_UNLISTED`,
-    `agent_hub.notices.moved_target._ONE`), this turn is a platform prompt's that began
-    after the previous case's turn ended, and this turn is the first one after that turn end: the session's `working`
-    transition right before this turn's start is not later than the previous case's turn end. Any other turn between
-    the two cases - a person's prompt, text typed into the pane, a turn that ended without a case - starts the row anew,
-    as the runner's rule before P9b did (reset by a turn end that is not such a case). A previous case past the bound
-    (`exhausted`) carries the count on as well - nothing was delivered for it, so the delivery is not asked - so a
-    session that goes on ending its platform prompts' turns for the same reason stays past the bound until another
-    turn comes between. Every time compared is the guest's (the session's transitions and the cases' `turn_at`), never
-    the hub's."""
+    `agent_hub.notices.moved_target._ONE`). While it has no delivery yet, the case waits up to `DELIVERY_HOLD_MAX`
+    after the answer was ordered for the device's repeated report (None), since the device fetches only every 120 s
+    and this job decides every 30 s; after that the answer counts as delivered (errs toward fewer answers; it also
+    covers a report a daemon restart lost). A previous case past the bound (`exhausted`) carries the count on as well -
+    nothing was delivered for it, so the delivery is not asked - so a session that goes on ending its platform prompts'
+    turns for the same reason stays past the bound until another turn comes between. Every turn compared is on the
+    guest's clock (the session's transitions and the cases' `turn_at`); only the hold compares the hub's own times (the
+    answer's `at` and `now`)."""
     previous = connection.execute(_PREVIOUS, (case.session_id, case.id)).fetchone()
     if previous is None or turn is None:
         return 1
-    event, answers, previous_end, delivered = previous
+    event, answers, previous_end, delivered, ordered_at = previous
     started, reason = turn
-    if (event == ORDERED and not delivered) or reason != PLATFORM_TURN or started <= previous_end:
+    if reason != PLATFORM_TURN or started <= previous_end:
         return 1
     before = connection.execute(_TURN_BEFORE, (case.session_id, started)).fetchone()
     if before is None or before[0] > previous_end:
         return 1  # another turn came between the two cases: the row starts anew
+    if event == ORDERED and not delivered and now - ordered_at < DELIVERY_HOLD_MAX:
+        return None  # the device's repeated `delivered` may still come
     return int(answers) + 1
 
 
@@ -453,7 +474,9 @@ def _answer(
         # session (step 5, `UNANSWERED_MODES`)
         written = _write(connection, case, FINAL, now, reason=UNANSWERED)
         return Decided(FINAL if written else None, UNANSWERED)
-    answers = answers_in_row(connection, case, turn)
+    answers = answers_in_row(connection, case, turn, now)
+    if answers is None:
+        return Decided(None, PENDING_DELIVERY)
     if answers > MAX_ANSWERS:
         written = _write(connection, case, FINAL, now, reason="exhausted", answers=answers)
         return Decided(FINAL if written else None, "exhausted")

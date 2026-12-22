@@ -23,6 +23,7 @@
    "DECIDE_LIMIT": "page"
   },
   "src/agent_hub/movedtarget/store.py": {
+   "DELIVERY_HOLD_MAX": "time",
    "MAX_ANSWERS": "retry",
    "SCAN_PAGE_LIMIT": "page"
   },

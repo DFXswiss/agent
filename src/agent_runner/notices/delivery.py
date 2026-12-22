@@ -31,9 +31,10 @@ ADR-1490; so is the hub's answer of the moved-target check, ADR-1316 P9b, as the
 REPORT_UNLISTED = frozenset({"moved_target"})
 """The kinds whose `delivered` is reported until the hub took it, also once the hub no longer lists the notice: the
 hub lists a moved-target answer only while its session has ended its turn, so after the session took the prompt a
-lost report (a `503` of the hub's audit lock, a transport error) would never reach the hub, and the hub's bound of two
-answers in a row counts only delivered answers (ADR-497, `agent_hub.movedtarget.store.answers_in_row`). Every other
-kind is forgotten with its listing, as before."""
+lost report (a `503` of the hub's audit lock, a transport error) would never reach the hub: the session's audit would
+lack the delivery, and the hub's bound of two answers in a row would hold a next case for `DELIVERY_HOLD_MAX` before it
+counts the answer anyway (ADR-497, `agent_hub.movedtarget.store.answers_in_row`). Every other kind is forgotten with
+its listing, as before."""
 DELIVERED, HELD = "delivered", "held"
 TEXT_MAX = 16_384
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")

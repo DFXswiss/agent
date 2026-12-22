@@ -613,7 +613,16 @@ def test_a_turn_end_without_a_case_resets_the_count(ops: Ops, between: str | Non
     assert [row[2] for row in _events(ops, session) if row[0] == "ordered"] == [1, 1]
 
 
-def test_an_undelivered_answer_does_not_count(ops: Ops) -> None:
+@pytest.mark.parametrize("ending", ["report", "window"])
+def test_a_next_case_before_the_repeated_delivery_waits_and_gives_no_third_answer(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """Review 1 of #1970 at 3f2e2d7: the first `delivered` is lost (`503`), the session takes the prompt and its turn
+    ends with the next case, which the job (every 30 s) decides before the device's repeated report (with its next
+    fetch, every 120 s). The case is not ordered as a first answer; it waits (`PENDING_DELIVERY`) until the report
+    arrives (`report`) or `DELIVERY_HOLD_MAX` after the answer's order runs out (`window`, the answer then counts as
+    delivered - also what a lost report of a restarted daemon gives). Either way it is the second answer in a row and
+    the case after it is past the bound: no third answer in a row."""
     _runner(ops)
     now = _now(ops)
     task, session = ops.session()
@@ -621,9 +630,49 @@ def test_an_undelivered_answer_does_not_count(ops: Ops) -> None:
     _turn(ops, session, now - timedelta(minutes=10))
     _report(ops, session, now - timedelta(minutes=9))
     assert _decide(ops, now) == {"ordered": 1}
-    _turn(ops, session, now + timedelta(minutes=1), "platform_prompt")  # another prompt of the platform came first
+    [notice] = _notices(ops)
+    real_audit = store.audit
+
+    def held(*_args: Any, **_kwargs: Any) -> None:
+        raise psycopg.errors.LockNotAvailable("held")
+
+    monkeypatch.setattr(store, "audit", held)
+    assert _post(ops, notice["id"], session).status_code == 503
+    monkeypatch.setattr(store, "audit", real_audit)
+    _turn(ops, session, now + timedelta(minutes=1), "platform_prompt")  # the session took the answer, its turn ended
     _report(ops, session, now + timedelta(minutes=2))
-    assert _decide(ops, now + timedelta(minutes=5)) == {"ordered": 1}
+    assert _decide(ops, now + timedelta(minutes=2)) == {store.PENDING_DELIVERY: 1}
+    assert _decide(ops, now + timedelta(minutes=3)) == {store.PENDING_DELIVERY: 1}  # still within the hold
+    assert [row[2] for row in _events(ops, session) if row[0] == "ordered"] == [1]
+    if ending == "report":
+        ops.hub.clock.advance(200)
+        assert _post(ops, notice["id"], session).json() == {"state": "delivered"}  # the device's repeated report
+        decided_at = now + timedelta(minutes=4)
+    else:
+        decided_at = now + store.DELIVERY_HOLD_MAX + timedelta(seconds=1)
+    assert _decide(ops, decided_at) == {"ordered": 1}
+    assert [row[2] for row in _events(ops, session) if row[0] == "ordered"] == [1, 2]
+    ended = _answered(ops, session, decided_at + timedelta(minutes=1))
+    _report(ops, session, ended)
+    assert _decide(ops, decided_at + timedelta(minutes=5)) == {"exhausted": 1}
+    assert _events(ops, session)[-1] == ("final", "exhausted", 3)
+    delivered = [row[0] for row in _events(ops, session)].count("delivered")
+    assert delivered == (2 if ending == "report" else 1)
+
+
+def test_a_previous_answer_another_turn_follows_counts_for_nothing_without_the_hold(ops: Ops) -> None:
+    """An undelivered answer followed by a turn of a person (not the platform's prompt) starts the row anew at once:
+    the hold is only for the platform prompt's turn that may be the answer's."""
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    _pull(ops, task)
+    _turn(ops, session, now - timedelta(minutes=10))
+    _report(ops, session, now - timedelta(minutes=9))
+    assert _decide(ops, now) == {"ordered": 1}
+    _turn(ops, session, now + timedelta(minutes=1))  # a person's prompt came first
+    _report(ops, session, now + timedelta(minutes=2))
+    assert _decide(ops, now + timedelta(minutes=2)) == {"ordered": 1}
     assert [row[2] for row in _events(ops, session) if row[0] == "ordered"] == [1, 1]
 
 
