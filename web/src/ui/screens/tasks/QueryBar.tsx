@@ -103,12 +103,19 @@ export function QueryBar({
     setCaret(before.length + option.length);
     input.current?.focus();
   };
-  const apply = () => onApply(draft.trim() === '' ? null : draft);
   // the options are offered while the field or one of them has the focus: at rest the page shows no list of them
   // (ADR-796, C3 and C8 of a landing page). They float below the form, over what follows it, so opening and closing
   // them moves nothing on the page (a press on a control below the form lands where it was aimed); Tab goes from the
-  // field through the options to "Apply query"
+  // field through the options to "Apply query". Applying the query closes them, so its refusal, the note of the
+  // browser's part and the saved filters below are seen; Escape closes them as well; the next input or move of the
+  // caret opens them again
   const [focused, setFocused] = useState(false);
+  const [closed, setClosed] = useState(false);
+  const open = focused && !closed && completion.options.length > 0;
+  const apply = () => {
+    setClosed(true);
+    onApply(draft.trim() === '' ? null : draft);
+  };
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-labelledby={`${id}-label`} data-testid="query">
       <label id={`${id}-label`} htmlFor={`${id}-input`} className="text-sm font-medium">
@@ -132,6 +139,14 @@ export function QueryBar({
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
           }}
+          onKeyDown={(event) => {
+            // Escape closes the open options and does nothing else; the focus stays in the field
+            if (event.key !== 'Escape' || !open) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setClosed(true);
+            input.current?.focus();
+          }}
         >
           <input
             ref={input}
@@ -146,11 +161,16 @@ export function QueryBar({
             onChange={(event) => {
               setDraft(event.target.value);
               setCaret(Number(event.target.selectionStart));
+              setClosed(false);
             }}
-            onSelect={(event) => setCaret(Number(event.currentTarget.selectionStart))}
+            onSelect={(event) => {
+              const moved = Number(event.currentTarget.selectionStart);
+              if (moved !== caret) setClosed(false);
+              setCaret(moved);
+            }}
             data-testid="query.input"
           />
-          {focused && completion.options.length > 0 && (
+          {open && (
             <div
               role="group"
               aria-label={t('query.suggestions')}

@@ -214,6 +214,52 @@ describe('the query field of the task overview (WM-11)', () => {
     expect(screen.queryByTestId('query.suggestions')).toBeNull();
   });
 
+  it('closes the options when the query is applied or on Escape, and opens them on the next input or caret move', async () => {
+    const t = await world();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    const options = () => screen.queryAllByTestId('query.suggestion').map((node) => node.textContent);
+    act(() => input().focus());
+    type('status = tod');
+    expect(options()).toEqual(['todo']);
+    // applied by Enter: the refusal is shown and no option floats over it, the focus stays in the field
+    fireEvent.submit(input().form!);
+    await waitFor(() => expect(screen.getByTestId('query.problem')).toHaveTextContent('No such name (status)'));
+    expect(screen.queryByTestId('query.suggestions')).toBeNull();
+    expect(document.activeElement).toBe(input());
+    // the next input opens them again
+    type('status = to');
+    expect(options()).toEqual(['todo']);
+    // applied by the button: closed as well
+    fireEvent.click(screen.getByTestId('query.apply'));
+    expect(screen.queryByTestId('query.suggestions')).toBeNull();
+    // a move of the caret opens them again; staying at the same place does not
+    act(() => input().focus());
+    fireEvent.keyUp(input(), { key: 'Enter' });
+    expect(screen.queryByTestId('query.suggestions')).toBeNull();
+    input().setSelectionRange(0, 0);
+    fireEvent.keyUp(input(), { key: 'Home' });
+    expect(options()).toContain('status');
+    // Escape closes them and does nothing else: no handler further up hears it, the text stays
+    let heard = 0;
+    const listen = () => (heard += 1);
+    document.addEventListener('keydown', listen);
+    expect(fireEvent.keyDown(input(), { key: 'Escape' })).toBe(false);
+    expect(screen.queryByTestId('query.suggestions')).toBeNull();
+    expect(input().value).toBe('status = to');
+    // with the options closed, Escape is the page's again
+    expect(fireEvent.keyDown(input(), { key: 'Escape' })).toBe(true);
+    expect(heard).toBe(1);
+    // Escape on an option closes them and puts the focus back into the field
+    type('status = t');
+    const option = screen.getAllByTestId('query.suggestion')[0]!;
+    act(() => option.focus());
+    fireEvent.keyDown(option, { key: 'Escape' });
+    expect(screen.queryByTestId('query.suggestions')).toBeNull();
+    expect(document.activeElement).toBe(input());
+    document.removeEventListener('keydown', listen);
+  });
+
   it('completes, refuses with the place, sends the hub part with the zone and evaluates the rest', async () => {
     const t = await world();
     const router = mount(t);

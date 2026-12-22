@@ -28,9 +28,9 @@ scroll.
   and is shown only while the field has the focus ("Layout and flow are those a Jira user knows"; "every icon control
   has a name"; ADR-796 C3 and C8 of the page at rest); on the phone the field has a row of its own above its buttons ("Every page works down to a
   phone ... no page scrolls sideways"; section 6, "Query language").
-- `02-refusal` - the applied text `assignee = Nobody` refused in words with the field it concerns, announced as an alert,
-  the field marked invalid, and no "Save query as filter" ("moves and refusals are announced"; section 6, saved
-  filters).
+- `02-refusal` - the text `status = tod` applied by Enter, the focus still in the field: refused in words with the field
+  it concerns, announced as an alert, the field marked invalid, the options closed so nothing covers the refusal, and no
+  "Save query as filter" ("moves and refusals are announced"; section 6, saved filters).
 - `03-save-form` - the form "Save query as filter" for the applied query `topic = Payments AND urgency = high`: the
   name and "Share with the organization" ("Spacing, typography and density are those of the existing design system";
   section 6, saved filters).

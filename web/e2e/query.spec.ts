@@ -123,14 +123,35 @@ test('the completion offers the names of the organization, and an option replace
 
 test('a text that is no query is refused in words, announced, and cannot be saved', async ({ page, baseURL }, info) => {
   await setUp(page, baseURL!);
-  await apply(page, 'assignee = Nobody');
+  // a mistyped query applied by Enter, the focus staying in the field: its options close, so nothing covers the refusal
+  const input = page.getByTestId('query.input');
+  await input.fill('status = tod');
+  await expect(page.getByTestId('query.suggestion')).toHaveText(['todo']);
+  await input.press('Enter');
   const problem = page.getByTestId('query.problem');
-  await expect(problem).toHaveText('No such name (assignee)');
+  await expect(problem).toHaveText('No such name (status)');
   await expect(problem).toHaveAttribute('role', 'alert');
-  await expect(page.getByTestId('query.input')).toHaveAttribute('aria-invalid', 'true');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByTestId('query.suggestions')).toHaveCount(0);
+  await problem.scrollIntoViewIfNeeded();
+  const box = (await problem.boundingBox())!;
+  const seen = await page.evaluate(
+    ([x, y]) => document.elementFromPoint(x!, y!)?.closest('[data-testid="query.problem"]') != null,
+    [box.x + box.width / 2, box.y + box.height / 2],
+  );
+  expect(seen).toBe(true);
   await expect(page.getByTestId('query.filters.save-as')).toHaveCount(0);
   await checks(page);
   await picture(page, info, '02-refusal', page.getByTestId('query'));
+  // the next input opens the options again, and Escape closes them without touching the text
+  await input.press('End');
+  await input.press('o');
+  await expect(page.getByTestId('query.suggestion')).toHaveText(['todo']);
+  await input.press('Escape');
+  await expect(page.getByTestId('query.suggestions')).toHaveCount(0);
+  await expect(input).toHaveValue('status = todo');
+  await expect(input).toBeFocused();
   await apply(page, 'title ~');
   await expect(problem).toContainText('character');
   await expect(page.getByTestId('query.filters.save-as')).toHaveCount(0);

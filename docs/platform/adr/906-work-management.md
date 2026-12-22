@@ -1777,6 +1777,7 @@ What it settled:
   The text names sealed names and title words, and a browser sends no fragment to the hub on a reload, a bookmark or a shared link; a saved view does not keep it.
   Its completion (`core/query/complete.ts`) offers what may stand at the caret - fields, operators, codes, names of the organization's sealed profiles, functions of the field's kind -, at most 20 at once.
   It offers them only while the field or one of its controls has the focus, so the landing page shows no list of them at rest (ADR-796, C3 and C8); after `IN` it offers the list's `(` and the functions that give a list, inside the list the values of the field; the parser and the resolver judge the text that is applied.
+  Applying the query and Escape close the options, so they never cover the refusal of a query applied by Enter; the next input or move of the caret opens them again.
   A refusal names the character (counted from 1) or the field it concerns.
 - **The hub part joins the list key** (`core/tasks/filters.ts`, the key `query`): with "only open tasks" the hub gets one tree, the parts of a top-level `AND` beside the open statuses, so the tree gets no level deeper.
   Only the hub decides which rows such a list holds, so a changed row is not moved into it (`hubDecides`).
