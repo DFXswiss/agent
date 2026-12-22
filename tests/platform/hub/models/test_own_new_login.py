@@ -25,6 +25,7 @@ from agent_hub.notifications.rules import Notification
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import refusals
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _decide, _limit, _session
@@ -204,7 +205,8 @@ def test_a_late_429_judged_while_the_new_version_is_written_waits_for_the_write(
             (sent, writer, SUBSCRIPTION),
         )
         late.start()
-        late.join(2)
+        # released as soon as the judgement waits for the record's row, not after a fixed hold (`lock_waits`)
+        until_waiting(keys.hub.pool, what="the judgement of the 429 (for the write of the new version)")
         assert late.is_alive(), "the judgement of the 429 did not wait for the write of the new version"
     late.join(30)
     assert effects == ["none"]

@@ -90,11 +90,6 @@ ALLOWED: dict[tuple[str, str], str] = {
         "agent_hub/community/store.py",
         "SQL: SELECT count(*) FROM hub.community_message WHERE seq > %s AND author_id <> %s AND deleted_at IS NULL",
     ): COMMUNITY_STATE,
-    # written exception of 11-agent-access.md section 6: checks for humans (a captcha, a second factor)
-    ("agent_runner/vnc/requests.py", "flow.requester != flow.user"): (
-        "a screen that waits for a human (captcha, second factor) is taken over by the person only - the written"
-        " exception for checks for humans"
-    ),
     # ADR-691 section 3: a run of the platform's own CI belongs to the device that wrote its first `ci.check` event
     (
         "agent_hub/events/store.py",

@@ -25,6 +25,7 @@
         "unplaced",
         "device_away",
         "session_ended",
+        "reader",
         "unreported",
         "untold",
         "unread",

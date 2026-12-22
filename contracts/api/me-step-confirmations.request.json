@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-step-confirmations.request.json",
+  "title": "GET /v1/me/step-confirmations request",
+  "description": "GET /v1/me/step-confirmations carries no body (ADR-1750 gap G1, feature step_confirmation).",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

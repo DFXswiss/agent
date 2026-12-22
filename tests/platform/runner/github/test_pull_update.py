@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import pull_update, ready_rule, text_gate
+from agent_runner.github import labeller, pull_update, ready_rule, text_gate
 from agent_runner.github.client import GitHubClient, graphql_url
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -29,6 +29,8 @@ from .test_pipeline import pipeline_run
 PULL = f"/repos/{REPO}/pulls/1"
 NEVER = ("PUT", "/merge", "/reviews", "/git/refs")
 """Requests `github.update_pull_request` must never send: a merge, a review (approve) or a moved branch."""
+MAY_LABEL = {labeller.MAY_LABEL: True}
+"""The pre-check's fact that the identity may label (`precheck.repo_access`): it writes its labels itself."""
 
 
 def pull_of(github: GitHub, number: int = 1) -> dict[str, Any]:
@@ -97,7 +99,10 @@ def test_draft_and_ready_go_through_graphql_and_labels_through_the_issue(store_d
             github.double.world.add_comment(hello, 1, example(title, head), "octo-user")
         start = len(github.journal())
         ready = await execute(
-            env, "github.update_pull_request", {"repo": REPO, "number": 1, "draft": False, "labels": ["bug", "ui"]}
+            env,
+            "github.update_pull_request",
+            {"repo": REPO, "number": 1, "draft": False, "labels": ["bug", "ui"]},
+            data=MAY_LABEL,
         )
         assert (ready["draft"], ready["labels"]) == (False, ["bug", "ui"])
         sent = github.journal()[start:]
@@ -108,7 +113,9 @@ def test_draft_and_ready_go_through_graphql_and_labels_through_the_issue(store_d
         assert "markPullRequestReadyForReview" in last["query"]
         stored = pull_of(github)
         assert (stored["draft"], stored["labels"], stored["state"]) == (False, ["bug", "ui"], "open")
-        cleared = await execute(env, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": []})
+        cleared = await execute(
+            env, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": []}, data=MAY_LABEL
+        )
         assert cleared["labels"] == []
         never_merges(github)
 
@@ -142,7 +149,9 @@ def test_prechecks_check_the_connection_and_the_repository(store_dsn: str, githu
             # the reason of a refusal, kept on this device (`label_ci.Facts.detail`, with `unwritable`)
             "label_ci_detail": {"head": None, "reviewed": None, "unwritable": False},
         }
-        assert (found.dedupe, found.data) == ({}, {**await own(env), **no_ci})
+        # the identity holds push in the double: it may label, so the executor writes the labels itself
+        may_label = {labeller.MAY_LABEL: True}
+        assert (found.dedupe, found.data) == ({}, {**may_label, **await own(env), **no_ci})
         # a repository the identity cannot reach and an owner without a connection
         assert await refused(env, op_type, {"repo": "octo-org/hidden"}) == "repo_not_accessible"
         assert await refused(env, op_type, {"repo": REPO}, owner=None) == "identity_forbidden"
