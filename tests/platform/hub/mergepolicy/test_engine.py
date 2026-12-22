@@ -208,6 +208,29 @@ def test_stale_facts_wait_for_the_facts(changes: dict[str, Any]) -> None:
     assert found.head_sha == ""
 
 
+def test_stale_facts_wait_also_where_the_workgroups_criteria_found_none_to_judge() -> None:
+    """Review 2 of #2043: a workgroup whose kept criteria ask for green checks or approvals refuses stale facts with
+    `facts_unread` before the hub's own rules; the request still waits for the facts instead of ending
+    `assessment_failed`. Any other refusal of the criteria stays the request's reason, and with fresh facts
+    `facts_unread` stays as well."""
+
+    def unread(_connection: Any, _request: Pinned) -> str:
+        return "facts_unread"
+
+    def unmet(_connection: Any, _request: Pinned) -> str:
+        return "checks_not_green"
+
+    stale = row(stored(feature_facts(APP)), built_at=NOW - timedelta(hours=1))
+    for criteria, reasons in ((unread, (FACTS_PENDING,)), (unmet, ("checks_not_green",))):
+        found = engine.HubAssessor(FakePool(stale), lambda: NOW, criteria_on_hub=True, criteria=criteria).assess(
+            request()
+        )
+        assert (found.passes, found.reasons) == (False, reasons)
+    fresh = row(stored(feature_facts(APP)))
+    kept = engine.HubAssessor(FakePool(fresh), lambda: NOW, criteria_on_hub=True, criteria=unread).assess(request())
+    assert (kept.passes, kept.reasons) == (False, ("facts_unread",))
+
+
 def test_facts_without_the_inputs_wait() -> None:
     facts = stored(feature_facts(APP))
     facts.pop(KEY)

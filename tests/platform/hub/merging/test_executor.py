@@ -907,8 +907,8 @@ def test_a_request_without_fresh_facts_waits_for_them_and_merges_once_they_are_b
     """Incident of 2026-12-22: agent#2035 was finished, and the hub refused three merge requests with
     `assessment_failed`, blocker `facts` ("The hub has no fresh facts of the head."), until a person merged it by hand.
     Red on the old state: the first pass refused it. Now it waits without an attempt, is assessed again within
-    seconds once the reader kept a build of its head - only looked at meanwhile, so many passes write one `claimed` and
-    one `requeued` row (Review 1 of #2043) - and merges once the facts are there."""
+    seconds once the reader kept fresh facts of its head - only looked at meanwhile, so many passes write one
+    `claimed` and one `requeued` row (Review 1 of #2043) - and merges once the facts are there."""
     engine, writer = Engine(), Writer()
     ident = queued(checkpoints, 92, engine)
     engine.refuse = (policy.FACTS_PENDING,)
@@ -930,21 +930,41 @@ def test_a_request_without_fresh_facts_waits_for_them_and_merges_once_they_are_b
     assert events == ["queued", "claimed", "requeued", "claimed", "merged"]
 
 
-def built(checkpoints: Checkpoints, ident: str) -> None:
-    """A build of the request's head kept now (the reader's `hub.core_pull_facts` row of its pull request)."""
+def built(checkpoints: Checkpoints, ident: str, began: Any = None) -> None:
+    """A build of the request's head kept now (the reader's `hub.core_pull_facts` row of its pull request), its
+    `built_at` the time the build began (`began`, else now) as `hubfacts.build_due` keeps it."""
     now = checkpoints.outbox.hub.clock()
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, facts, built_at, source_read_at)"
         " SELECT r.id, m.number, r.org_id, m.head_sha, '{}'::jsonb, %s, %s FROM hub.merge_request m"
         " JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo WHERE m.id = %s"
         " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, built_at = EXCLUDED.built_at",
-        now,
+        now if began is None else began,
         now,
         ident,
     )
     assert checkpoints.outbox.desk.rows(
         "SELECT 1 FROM hub.core_pull_facts f JOIN hub.merge_request m ON m.number = f.number WHERE m.id = %s", ident
     )
+
+
+def test_a_build_begun_before_the_request_went_back_ends_its_wait(checkpoints: Checkpoints) -> None:
+    """Review 2 of #2043: the reader keeps a build with the time it began, so a build begun while the request was
+    assessed is kept with an earlier `built_at` than the request's return. Red when the wait ended only on a build
+    begun after it: the request waited for the next rebuild. Now fresh facts of its head end the wait, whenever the
+    build began."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 96, engine)
+    began = checkpoints.outbox.hub.clock()
+    checkpoints.outbox.hub.clock.advance(2)
+    engine.refuse = (policy.FACTS_PENDING,)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("queued", policy.FACTS_PENDING)
+    engine.refuse = ()
+    built(checkpoints, ident, began)  # kept after the return, begun before it
+    checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[0] == "merged"
 
 
 def test_a_request_waiting_for_facts_whose_head_moves_ends_at_the_next_look(checkpoints: Checkpoints) -> None:
