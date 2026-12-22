@@ -129,7 +129,9 @@ The numbers are those of "Caps and omissions" in [webhook-facts.md](github-reque
 | 19 | the removed repositories are missing when the selection changes | one read of the installation's repositories at that event |
 | 21 | redelivery only for 3 days | the list is compared every 30 seconds, so a gap is hours from that bound |
 | 22 | `sender` can be the ghost user | no rule decides by `sender` alone; the actor of a pull event is kept as GitHub sent it |
-| none | no parents and no verification in `push` commits | one read per commit, kept; `status` payloads carry the verification |
+| 24, 25 | `repository` `deleted` reaches only an organization webhook, `transferred` only the new owner | both hook kinds per owner; the hourly read of the installation's repositories |
+| 27 | `workflow_job` names no pull request | a job is joined by its run and head commit |
+| none | no parents and no verification in `push` commits | one read per commit, kept; a `status` payload carries both for its commit |
 
 ## 4. The state the platform keeps instead of asking
 
@@ -240,6 +242,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
   Test: exists for the route; the projector's test sends the same ID twice and expects one application.
 - **Comes twice over two hooks.**
   Mechanism: two rows with two IDs are projected onto the same object by GitHub's identifier, and the order rule lets the second change nothing.
+  Whether the two hooks use two IDs or one is not documented (V2 of [webhook-facts.md](github-request-inventory/webhook-facts.md)); with one ID the route refuses the second copy as a replay, and the comparison counts a delivery GitHub lists with the answer `409` as held.
   Test: every projector test runs each delivery once through an organization hook and once through an App hook and expects the same rows.
 - **Comes out of order.**
   Mechanism: the order rule of each table of section 4.1; a `push` whose `before` is not the stored head waits up to 30 seconds for the missing link and then makes the ref a reason that one read settles.
