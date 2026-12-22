@@ -671,6 +671,12 @@ class GitHubClient:
     def _endpoint(self, method: str, target: str) -> str:
         return quota.endpoint_of(method, self._relative(target))
 
+    def count(self, resource: str, endpoint: str, outcome: str) -> None:
+        """One request in the daemon's meter (the monitoring textfile) and in the budget of `resource` (`resource_of`)
+        of this client's identity for the report to the hub (`quota.Budget.tally`, ADR-1914)."""
+        self.meter.count(endpoint, outcome)
+        self.gate.budget(resource).tally(endpoint, outcome)
+
     def _admit(self, resource: str, method: str) -> str:
         """The budget scheduler's admission (`quota.Budget.hold`): a request its lane may not send now fails
         `rate_limited` for the scheduler's wait (until the reset, or below a floor of the hub until its view runs out,
@@ -741,7 +747,7 @@ class GitHubClient:
         window = quota.fresh_for(method, relative, quota.CALLER.get()[0], live=live) if self.fresh else 0.0
         kept = quota.keeps(relative, cached.raw, app=self.company_app is not None)
         if self.cache.fresh(cached, window, self.wall()) and kept:
-            self.meter.count(endpoint, "fresh")
+            self.count(resource_of(self.api_url + relative), endpoint, "fresh")
             return _from_cache(cached)
         if live and window > 0 and self.cache.fallback(cached, window, self.wall()):
             self.meter.fallback(endpoint)  # no event ended this answer - only its window did (the slow poll)
@@ -778,7 +784,7 @@ class GitHubClient:
         key, fixed = self._cache_key(method, target, params)
         cached = None if key is None else self.cache.get(key)
         if cached is not None and cached.etag is None:
-            self.meter.count(endpoint, "cached")
+            self.count(resource, endpoint, "cached")
             return _from_cache(cached)
         kept = None if cached is None else self._fresh(method, relative, repo, endpoint, cached)
         if kept is not None:
@@ -814,7 +820,7 @@ class GitHubClient:
         if joined is not None:
             shared = await asyncio.shield(joined)
             if shared is not None:
-                self.meter.count(endpoint, "coalesced")
+                self.count(resource, endpoint, "coalesced")
                 return _from_cache(shared)
         future = self.flights.lead(flight)
         answer: quota.Cached | None = None
@@ -852,14 +858,14 @@ class GitHubClient:
             status, answer_headers, raw = await self._send(request, MAX_BODY_BYTES)
             exhausted = self._note_limit(answer_headers, resource)
             if status == 304 and cached is not None:
-                self.meter.count(endpoint, "not_modified")
+                self.count(resource, endpoint, "not_modified")
                 confirmed = replace(
                     cached, at=self.wall(), generation=ask.generation, scope=ask.scope, touched=ask.touched
                 )
                 assert key is not None  # a kept answer has a key
                 self.cache.put(key, confirmed)
                 return _from_cache(cached), confirmed
-            self.meter.count(endpoint, "counted")
+            self.count(resource, endpoint, "counted")
             self.gate.budget(resource).spend(*quota.CALLER.get(), lane=lane)
             if 200 <= status < 300:
                 data = _parse(raw)
@@ -1009,7 +1015,7 @@ class GitHubClient:
         try:
             response = await self._client.send(request, stream=True)
             try:
-                self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
+                self.count("core", self._endpoint("GET", self.api_url + path), "counted")
                 self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
                 exhausted = self._note_limit(response.headers)
                 self._owned(quota.owner_of(self._relative(str(request.url)), b""))  # by the owner's hook (ADR-2032 S0)

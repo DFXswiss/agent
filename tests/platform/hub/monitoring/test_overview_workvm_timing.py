@@ -8,7 +8,9 @@ newest transition and not the copies' common creation time. `RUNNING_VMS` runnin
 of the resting sessions and `KEPT_VMS` running work VMs of as many ended sessions (each such session is kept by its
 work VM, `read._VISIBLE_SESSION`), each sampled every `STEP` seconds over the 15-minute grace (`WINDOW` samples); and
 `OLD_VMS` work VMs of the ended sessions that ended an hour ago with `WINDOW` samples each - outside the grace, so no
-list reads them, but their raw samples lie in the table.
+list reads them, but their raw samples lie in the table. Every sample carries the disk reads of a runner since #1865
+(DISK-SERIES: both statuses and the guest's root and task volume); the overview leaves them out (`read.FLEET_COLUMNS`),
+so wider rows are all they cost it.
 
 The scenes: `listed` with `SESSIONS` resting sessions (1,201 visible sessions, below `read.SESSIONS_MAX`, so every
 visible session and its work VMs are listed: the largest answer) and `capped` with `CAPPED_SESSIONS` resting sessions
@@ -80,10 +82,12 @@ TABLES = ("hub.task", "hub.session", "hub.session_transition", "hub.metric_sampl
 _WORK_SAMPLES = """
 INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, cpu_ratio, mem_used_bytes,
   mem_limit_bytes, disk_used_bytes, disk_limit_bytes, net_rx_bytes, net_tx_bytes, uptime_seconds, reachable, state,
-  cpus)
+  cpus, disk_host_probe, disk_guest_probe, guest_root_total_bytes, guest_root_used_bytes, guest_root_avail_bytes,
+  guest_root_inodes_free, guest_task_total_bytes, guest_task_used_bytes, guest_task_avail_bytes, guest_task_inodes_free)
 SELECT 'workvm', 'wvm-' || lpad(to_hex(%(first)s + i), 8, '0'),
   %(now)s - make_interval(secs => %(ago)s + k * %(step)s + 3), %(device)s, s.a[1 + i %% cardinality(s.a)],
-  1.0, 2^30, 4 * 2^30, 2^30, 50 * 2^30, k, k, 600, true, %(state)s, 1
+  1.0, 2^30, 4 * 2^30, 2^30, 50 * 2^30, k, k, 600, true, %(state)s, 1, 'ok', 'ok', 10 * 2^30, 3 * 2^30, 7 * 2^30,
+  600000, 40 * 2^30, 2^30, 39 * 2^30, 2600000
 FROM (SELECT array_agg(id ORDER BY id) AS a FROM (SELECT id FROM hub.session WHERE wg_id = %(wg)s
   AND id <> %(template)s AND state = %(owners)s ORDER BY id LIMIT %(spread)s) x) s,
   generate_series(0, %(count)s - 1) i, generate_series(0, %(window)s - 1) k

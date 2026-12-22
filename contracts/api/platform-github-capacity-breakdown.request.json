@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-github-capacity-breakdown.request.json",
+  "title": "GET /v1/platform/github-capacity/breakdown request",
+  "description": "query parameters; `identity`: the credential (required); `resource`: default core; `hours`: the number of hours back, the current hour (hub clock) included, 1-24, default 24; `top`: the largest endpoints, callers and tasks per list, 1-25, default 10",
+  "type": "object",
+  "properties": {
+    "identity": {
+      "type": "string",
+      "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+    },
+    "resource": {
+      "type": "string",
+      "pattern": "^[a-z_]{1,32}$"
+    },
+    "hours": {
+      "type": "string",
+      "pattern": "^([1-9]|1[0-9]|2[0-4])$"
+    },
+    "top": {
+      "type": "string",
+      "pattern": "^([1-9]|1[0-9]|2[0-5])$"
+    }
+  },
+  "required": [
+    "identity"
+  ],
+  "additionalProperties": false
+}

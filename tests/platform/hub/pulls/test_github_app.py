@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
 from agent_hub.config import ConfigError, load_config
+from agent_hub.github_budgets import hub_meter
 from agent_hub.http import timing
 from agent_hub.pulls import github_app
 from agent_hub.pulls.github_app import (
@@ -718,6 +719,80 @@ def test_graphql_rate_limited_holds_until_the_known_reset(app: GitHubApp, github
     again = failure(app)
     assert (again.code, again.reset_at, again.status, again.message) == ("throttled", NOW + 900, None, None)
     assert github.paths() == [TOKEN_PATH, "/graphql"]
+
+
+def test_every_answer_and_every_hold_of_the_reader_is_in_the_hub_meter(
+    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1914 section 2a (review finding 1): the reader's installation reaches the capacity view and every request
+    its guard holds - the rate limit GitHub named and every query refused `throttled` after it - is a held read, so a
+    throttled reader that makes auto-merge wait `read_throttled` is a recorded defect; red before, when the hub's own
+    clients were measured nowhere."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    github.token()
+    github.queue(
+        "/graphql",
+        httpx.Response(
+            200,
+            headers={
+                "x-ratelimit-limit": "5000",
+                "x-ratelimit-remaining": "0",
+                "x-ratelimit-reset": str(int(NOW) + 900),
+                "x-ratelimit-resource": "graphql",
+            },
+            json={"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]},
+        ),
+    )
+    assert failure(app).code == "rate_limited"
+    assert failure(app).code == "throttled"
+    found = {(item.identity, item.resource): item for item in meter.drain()}
+    taken = found[("installation:77", "graphql")]
+    assert (taken.limit, taken.remaining, taken.reset) == (5000, 0, int(NOW) + 900)
+    assert (dict(taken.counted), dict(taken.held), dict(taken.longest)) == ({"read": 1}, {"read": 2}, {"read": 900})
+    # the token exchange, a request with the App's JWT, counts in the App's own bucket, never the installation's
+    assert dict(found[("app:42", "core")].counted) == {"read": 1}
+    assert set(found) == {("installation:77", "graphql"), ("app:42", "core")}
+
+
+def test_a_rate_limited_exchange_is_a_wait_on_the_app_s_bucket_not_the_installation_s(
+    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1914 section 2a (review finding of 6e16ea5): the token exchange is a request with the App's JWT, so a `403`
+    of GitHub's rate limit on it is a held read of the App's own bucket (`app:42`) and nothing of the installation
+    (`installation:77`); red before, when the exchange's hold went through the installation's identity."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    github.queue(
+        TOKEN_PATH,
+        httpx.Response(403, headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(NOW) + 600)}),
+    )
+    assert failure(app).code == "rate_limited"
+    found = {(item.identity, item.resource): item for item in meter.drain()}
+    assert set(found) == {("app:42", "core")}
+    taken = found[("app:42", "core")]
+    # a refusal for GitHub's rate limit is no counted request (ADR-2032 S0, the one count the meter takes), but a hold
+    assert (dict(taken.counted), dict(taken.held), dict(taken.longest)) == ({}, {"read": 1}, {"read": 600})
+
+
+def test_the_guard_s_refusal_of_an_exchange_counts_in_the_app_s_bucket(
+    app: GitHubApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard's check right before the exchange (`token`) refuses a request with the App's JWT: its hold counts in
+    the App's own bucket as well (review finding of 6e16ea5)."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    app.guard.hold(NOW + 300)
+    with pytest.raises(GitHubAppError) as error:
+        asyncio.run(app.token())
+    assert error.value.code == "throttled"
+    [taken] = meter.drain()
+    assert (taken.identity, taken.resource, dict(taken.held), dict(taken.longest)) == (
+        "app:42",
+        "core",
+        {"read": 1},
+        {"read": 300},
+    )
 
 
 def test_graphql_rate_limited_without_a_known_reset_holds_a_minute(

@@ -21,9 +21,10 @@ Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percenti
 - the statements of H3e: the task's own pull request by the hub's records (`readying.OWN`, as H3d reads it, under every
   key epoch), the mark of its links' auto-merge states (`readying.MARK`), and the one read of the device's features
   (`features_of`);
-- the statements auto-merge's Ready adds to the report route: `readying.NEWEST` (`failed`) and `readying.COUNT`
-  (`ordered`), and the fallback compensation's `readying.READIED_BEFORE`, `readying.REVERT_RECORDED` and
-  `readying.SEEN_READY` (`revert`);
+- the statements auto-merge's Ready adds to the report route: `readying.NEWEST`, `readying.SHOWN` and
+  `readying.COUNTS` (`failed`, `attempts`), `readying.COUNT` (`ordered`), and the fallback compensation's
+  `readying.READIED_BEFORE`, `readying.REVERT_RECORDED` and `readying.SEEN_READY` (`revert`) - the set-based ones for
+  the `REPORT_LINKS` heads of one report (`readying.Looks`, #1939), and the report's Ready reads as a whole;
 - the job's page of pending intents (`prflow.ready._PENDING`, with its cursor), its read of stuck claims
   (`prflow.ready.STUCK`), the node ID it hands the writer
   (`prflow.ready.NODE`), the draft changes since a compensation was recorded (`prflow.ready.DRAFT_SINCE`), and the
@@ -292,6 +293,37 @@ def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[str, str, UUID, str]:
     return task, session, repo, wg
 
 
+REPORT_LINKS = 50
+"""The heads one report reads at once (`readying.Looks`): the measured pull request's and `REPORT_LINKS - 1` other pull
+requests of the repository at their seeded heads, as many as a report of `reasons_timing.CANDIDATES` links names."""
+
+
+def report_heads(repo: UUID, head: str) -> tuple[list[UUID], list[int], list[str]]:
+    """The arrays of `readying._HEADS` for one report: the measured pull request #7 at `head`, then other pull
+    requests of the seed (`volume`: number `1000 + n` at head `md5('ph-' || n) || 'abcdefab'`)."""
+    others = range(1, REPORT_LINKS)
+    numbers = [7] + [1000 + n for n in others]
+    heads = [head] + [hashlib.md5(f"ph-{n}".encode()).hexdigest() + "abcdefab" for n in others]
+    return [repo] * REPORT_LINKS, numbers, heads
+
+
+def looks_figures(connection: Any, repo: UUID, now: Any) -> list[str]:
+    """One report's Ready reads of `REPORT_LINKS` marked heads as a whole (`readying.Looks`): `failed` of each at its
+    head, and `revert` of each for a newer head than the one marked readied; the runs over the bound."""
+
+    def looked() -> None:
+        repos, numbers, heads = report_heads(repo, HEAD)
+        marked = list(zip(repos, numbers, heads, strict=True))
+        looks = readying.Looks(heads=marked, marks=[(r, n, "c" * 40, hubfacts.head_key(r, n, h)) for r, n, h in marked])
+        for head in looks.heads:
+            looks.failed(connection, head, now)
+        for mark in looks.marks:
+            looks.revert(connection, mark, now)
+
+    found = figures(f"readying.Looks ({REPORT_LINKS} marked heads, failed and revert)", timed(looked))
+    return [f"Looks: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
+
+
 def revert(connection: Any, repo: UUID, now: Any) -> str:
     """`readying.revert` for a newer head than the measured `HEAD`, whose hub Readies the link marks readied: it reads
     every Ready of the pull request in the window and picks the marked head's (`READIED_BEFORE`)."""
@@ -335,20 +367,20 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
                 readying.MARK,
                 {"head": hubfacts.head_key(repo, 7, HEAD), "repo": repo, "number": 7, "task": UUID(task)},
             ),
-            "NEWEST": (readying.NEWEST, (repo, 7, HEAD)),
+            "NEWEST": (readying.NEWEST, report_heads(repo, HEAD)),
             "COUNT": (readying.COUNT, (repo, 7, HEAD)),
+            "COUNTS": (readying.COUNTS, report_heads(repo, HEAD)),
+            "SHOWN": (readying.SHOWN, report_heads(repo, HEAD)[:2]),
             "COORDINATED": (readying.COORDINATED, (UUID(ops.desk.org), REPO)),
             "PENDING": (ready_job._PENDING, (ops.hub.clock() - pull_store.LIVE_WINDOW,) * 2 + (UUID(int=0), 50)),
             "FACTS": (prflow_facts._FACTS, (repo, 7)),
             "READIED_BEFORE": (
                 readying.READIED_BEFORE,
-                {
-                    "repo": repo,
-                    "number": 7,
-                    "head": "c" * 40,
-                    "since": ops.hub.clock() - 2 * pull_store.LIVE_WINDOW,
-                    "stuck": ops.hub.clock() - readying.CLAIM_WINDOW,
-                },
+                (
+                    *report_heads(repo, "c" * 40),
+                    ops.hub.clock() - 2 * pull_store.LIVE_WINDOW,
+                    ops.hub.clock() - readying.CLAIM_WINDOW,
+                ),
             ),
             "SEEN_READY": (
                 readying.SEEN_READY,
@@ -430,6 +462,7 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             now = ops.hub.clock()
             figures("readying.failed", timed(lambda: readying.failed(connection, repo, 7, HEAD, now)))
             figures("readying.revert", timed(lambda: revert(connection, repo, now)))
+            over += looks_figures(connection, repo, now)
             figures(
                 "readying.ordered (records)",
                 timed(lambda: readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now)),

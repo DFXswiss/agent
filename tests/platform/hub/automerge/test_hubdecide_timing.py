@@ -1,0 +1,120 @@
+"""U-HUB-automerge (timing, ADR-695 section 10 point 9, ADR-1191): the two statements the hub's own decision of finished
+links adds (`hubdecide._FINISHED_PULLS`, `_LINKS_OF`) run within 100 ms each time in the hub's process, also the first
+cold call after the seed, on a real PostgreSQL, over
+the volume of the core pull requests' own timing test (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50
+repositories with 1,000 open pull requests each, 500,000 changes, about 303,000 task links of 2,000 tasks), with kept
+facts for every pull request, a quarter of them finished by the reader's rows (12,500, far more than are ever open), and
+an involvement and a link for every task link.
+
+Each of `CALLS` calls - every finished pull request, the pull requests of one build, and then with only 50 and with no
+finished pull request among the 50,000 open ones (the usual state, served by the partial index `core_pull_finished`,
+migration `20261222215219_core_pull_finished`) - is timed around the hub's own
+call (`hubdecide._candidates`, both statements) and asserted below 100 ms, and every hub statement of the test, the
+first cold one included, is held to 100 ms by `tests/platform/hub/statement_budget.py`; the maximum, 99th percentile and
+median
+are printed only as an aid for reports. The rest of the decision is the report's own (`store.prefetch`, `store.decide`),
+whose statements the report route's timing tests measure (`test_merge_orders_timing.py`)."""
+
+from __future__ import annotations
+
+import time
+from datetime import timedelta
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.automerge import hubdecide, hubfacts
+from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, SEEDED_PULLS, figures
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import SEED, V7
+from tests.platform.hub.quiet import quiet
+
+CALLS = 200
+WARM = 20
+FINISHED = f"""
+UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', review2_on_head = true,
+  review2_result = 'no_defect' WHERE org_id = %(org)s AND number %% 4 = 0;
+INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
+  source_read_at)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, 'develop', '{{}}'::jsonb, true,
+  %(now)s - (p.number %% 300) * interval '1 second', GREATEST(p.read_at, p.changed_at)
+FROM hub.core_pull p WHERE p.org_id = %(org)s;
+INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, user_id, role, sealed, at, created_at)
+SELECT ct.id, %(wg)s, 1, left(md5(ct.id::text) || md5(ct.task_id::text), 42) || 'A', ct.task_id, %(user)s, 'asked',
+  repeat('A', 379), ct.at, ct.at
+FROM hub.core_pull_task ct WHERE ct.org_id = %(org)s;
+INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)
+SELECT wg_id, epoch, tag, task_id, {V7}, created_at FROM hub.pr_involvement WHERE wg_id = %(wg)s
+ON CONFLICT DO NOTHING
+"""
+SEEDED = (*SEEDED_PULLS, "hub.core_pull_facts", "hub.pr_involvement", "hub.pr_link")
+"""The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+
+
+def timed(call: Any) -> list[float]:
+    for _ in range(WARM):
+        call()
+    durations = []
+    for _ in range(CALLS):
+        started = time.perf_counter()
+        call()
+        durations.append(time.perf_counter() - started)
+    return durations
+
+
+@pytest.mark.timing
+def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    values = {"org": str(scene_.org), "wg": str(scene_.wg), "user": scene_.reader.id, "now": hub.clock()}
+    for statement in (*SEED.split(";"), *FINISHED.split(";")):
+        if statement.strip():
+            owner.execute(statement, values if "%(" in statement else None)
+    quiet(migrated_db, *SEEDED)
+    now = hub.clock()
+    pulls = [
+        (repo, number)
+        for repo, number in owner.execute(
+            "SELECT repo_id, number FROM hub.core_pull WHERE org_id = %s AND number %% 4 = 0 ORDER BY number LIMIT 5",
+            (str(scene_.org),),
+        ).fetchall()
+    ]
+    measured: dict[str, list[float]] = {}
+    with hub.pool.connection() as connection:
+        found = hubdecide._candidates(connection, now, None)
+        assert len(found) == hubdecide.DECIDE_PER_PASS  # the seed's links are found: the statement does its work
+        measured["every finished pull request"] = timed(lambda: hubdecide._candidates(connection, now, None))
+        assert hubdecide._candidates(connection, now, pulls)
+        measured["the pull requests of one build"] = timed(lambda: hubdecide._candidates(connection, now, pulls))
+    # the usual state of production: few or no finished pull requests among many open ones (Review 2 of #2083 at
+    # aa7aca36: without the partial index `core_pull_finished` the statement read every open pull request then)
+    owner.execute(
+        "UPDATE hub.core_pull SET review2_result = 'defects' WHERE org_id = %s AND number %% 4 = 0 AND number <> 4",
+        (str(scene_.org),),
+    )
+    quiet(migrated_db, "hub.core_pull")
+    with hub.pool.connection() as connection:
+        assert hubdecide._candidates(connection, now, None)  # one finished pull request per repository is left
+        measured["few finished pull requests (50)"] = timed(lambda: hubdecide._candidates(connection, now, None))
+    owner.execute(
+        "UPDATE hub.core_pull SET review2_result = 'defects' WHERE org_id = %s AND number = 4", (str(scene_.org),)
+    )
+    quiet(migrated_db, "hub.core_pull")
+    with hub.pool.connection() as connection:
+        assert hubdecide._candidates(connection, now, None) == []
+        measured["no finished pull request"] = timed(lambda: hubdecide._candidates(connection, now, None))
+    plan = owner.execute(
+        "EXPLAIN " + hubdecide._FINISHED_PULLS.replace("{pulls}", ""),
+        {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": hubdecide.SCAN_LIMIT},
+    ).fetchall()
+    assert "core_pull_finished" in "\n".join(row[0] for row in plan)  # the partial index, not a scan of every row
+    for name, durations in measured.items():
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    over = {
+        name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
+        for name, durations in measured.items()
+    }
+    assert not any(over.values()), {name: found for name, found in over.items() if found}

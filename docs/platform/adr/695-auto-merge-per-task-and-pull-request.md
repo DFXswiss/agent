@@ -9,6 +9,7 @@ Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) (2026-12-17, section 3):
 Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the review rule and the light-check rule of `github.merge` (the addenda of 2026-12-14 and 2026-12-15) are no check of the runner's pre-check any more; the hub's merge executor judges them on exactly the pinned head and refuses with its own reasons (`review1`, `review2`, `checks`, ...).
 The device codes `review_rule=<code>` (`review_head_mismatch`, `review2_missing`, ...) and `checks_rule=<code>` remain only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 Changed by [ADR-1939](1939-the-hub-decides-and-writes-ready.md) (2026-12-21, WP-29b of ADR-1932): the Ready step of §10 point 8 is the hub's own write - it decides Ready from its own facts and its writer marks the draft ready -, and no device is ordered, except a runner without `ready.hub` where the hub cannot write for the organization.
+Amended on 2026-12-22 by pull request #2083 (§10 point 9): the hub also decides a finished link itself, without a device's report.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)
@@ -75,7 +76,7 @@ What exists and what this concept builds on:
 - **Per task:** the working mode `auto_merge` ([ADR-098](098-working-modes.md)).
   While it is on, every pull request
   the task opened or linked is a candidate.
-  Like every mode it is never on by default and only a person switches it on
+  It is never on by default and only a person switches it on
   (web, agent tool, or the verified words of an instruction through `task.mode`); a session may switch it off.
   Since the owner decision of 2026-12-14 the mode adds nothing: every link is a candidate without it (addendum below).
 - **Per pull request:** a setting on the platform's pull request link: `on`, `off` or `inherit` (the default).
@@ -376,6 +377,16 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    The
    sentence "A human merges; claim completion only after that merge is verified." of `AGENTS.md` was removed by the
    owner's decision of 2026-12-11; `CONTRIBUTING.md` carries the merge rule.
+9. **The hub decides a finished link itself (amendment of 2026-12-22, pull request #2083).**
+   The owner's words of 2026-12-22: „ich will das agent die offenen pr selber merged“.
+   Until then the decision ran only inside a device's report (point 4), once per tick of the keeper of the task's newest main session (two minutes), and never without such a device.
+   The hub now also decides a link whose pull request its own records show finished: no draft, Review 1 and Review 2 of exactly the head without a defect, no failed check, kept facts of that head without a failure and newer than the reader's newest change.
+   It decides right after a facts build that finds it finished, and in a sweep every few seconds (`agent_hub.automerge.hubdecide`, job `automerge.hub_decide`), only while the hub hands attempts to its merge executor (`merging.policy.hands_over`).
+   It is the report's decision (`store.decide`) with the report's locks in the report's order, so every condition, setting, opt-out (section 1, an `off` of any link of the pull request), class, merge order, workgroup switch and freeze holds alike, and the workgroup's default rules and a person's merge orders stay two separate levels.
+   The audit lock serializes it with every report, and `decide` orders nothing for a link in `merging`, so one head never gets two orders.
+   The hub keeps the decision only when it handed an attempt to the executor and nothing is left for a device to carry out or say (no Ready, no start of the light checks, no notice); any other decision is rolled back and left to the next report.
+   The Ready of a draft stays with the report until WP-29b ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), #1939) moves it to the hub.
+   A report tries at most `store.HAND_OVERS_PER_REPORT` hand-overs; the hub's own pass has its own bound (`hubdecide.HAND_OVERS_PER_PASS`, with `SCAN_LIMIT` pull requests and links read, of each pull request its `ROWS_PER_PULL` newest task links, and `DECIDE_PER_PASS` decided per pass), and its audit rows name the actor `hub`.
 
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
 owner must do to set it up - since 2026-12-14 the merge account, as the switch is on by default - is in

@@ -9,7 +9,10 @@ job's outcome codes."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -22,6 +25,7 @@ from agent_hub.operations import readying
 from agent_hub.operations.device_state import API
 from agent_hub.prflow import live
 from agent_hub.prflow import ready as ready_job
+from agent_hub.prflow import store as pull_store
 from agent_hub.prflow.plan import Assessment
 
 HEAD = "a" * 40
@@ -291,3 +295,153 @@ def test_the_hold_reads_no_person_event_without_its_names_and_no_timeline_that_f
         raise draft_hold.TimelineUnavailable
 
     assert draft_hold.ready_hold(failing()) == draft_hold.UNREAD
+
+
+NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
+NEXT = "b" * 40
+
+
+REPO_ID = UUID("01930001-0000-7000-8000-000000000005")
+
+
+def _pull(*, state: str = "open", head_sha: str = HEAD) -> readying.Shown:
+    """The reader's row of the pull request as `revert` reads it (`readying.SHOWN`)."""
+    return readying.Shown(ORG, REPO_ID, 7, "invented-org/invented-repo", head_sha, state, False)
+
+
+class _Shown:
+    """A connection that answers only `SHOWN`, with `rows`; any other statement fails the test."""
+
+    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+        self.rows = rows
+
+    def execute(self, statement: str, _params: Any = None) -> Any:
+        assert statement == readying.SHOWN, "read nothing more"
+        return SimpleNamespace(fetchall=lambda: self.rows)
+
+
+@pytest.mark.parametrize("rows", [[], [(REPO_ID, 7, ORG, "invented-org/invented-repo", HEAD, "closed", False)]])
+def test_the_fallback_settles_a_pull_request_that_is_closed_or_gone(rows: list[tuple[Any, ...]]) -> None:
+    """`revert`: a pull request the reader no longer keeps, or keeps closed, has nothing to compensate (`SETTLED`), and
+    nothing else is read."""
+    found = readying.revert(_Shown(rows), REPO_ID, 7, NEXT, readied="key", now=NOW)  # type: ignore[arg-type]
+    assert found == readying.SETTLED
+
+
+@pytest.mark.parametrize(
+    ("done", "ended", "claimed", "answer"),
+    [
+        (True, True, NOW - timedelta(seconds=10), readying.OPEN),  # ended `done`, the reader not at the head yet
+        (False, False, NOW - readying.CLAIM_WINDOW - timedelta(seconds=1), readying.OPEN),  # a claim in flight too long
+        (True, True, NOW - 2 * pull_store.LIVE_WINDOW, readying.SETTLED),  # beyond the window
+    ],
+)
+def test_the_fallback_waits_while_the_reader_does_not_show_the_newer_head(
+    done: bool, ended: bool, claimed: datetime, answer: str
+) -> None:
+    """`_looked`: a Ready that wrote, or may have, while the reader's row does not show the newer head yet waits
+    (`OPEN`), bounded by `store.LIVE_WINDOW` after its newest run row (`SETTLED` then)."""
+    found = (HEAD, claimed, claimed, done, ended, "ready-key", False, claimed)
+    pull = _pull(head_sha=HEAD)  # still the readied head, not the newer one
+    assert readying._looked(None, pull, NEXT, found, {}, now=NOW, write=True) == answer  # type: ignore[arg-type]
+
+
+@dataclasses.dataclass(frozen=True)
+class _State:
+    """The fields of `automerge.store.State` that `_reverted` reads."""
+
+    head_key: str
+    head_sha: str | None
+    readied: str | None
+
+
+def test_a_report_reads_whether_its_device_announced_ready_hub_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`automerge.store._knows_hub_ready` (ADR-1191, #1939): a report that tells `not_ready` for many links probes the
+    reporting device once (`Prefetched.hub_ready`), and the next report reads it again."""
+    from agent_hub.automerge import store as automerge_store  # noqa: PLC0415
+    from agent_hub.device import features  # noqa: PLC0415
+
+    probed: list[UUID] = []
+
+    def announced(_connection: Any, device: UUID, feature: str) -> bool:
+        assert feature == features.READY_HUB
+        probed.append(device)
+        return True
+
+    monkeypatch.setattr(features, "announced", announced)
+    report = automerge_store.Prefetched({}, {})
+    assert [automerge_store._knows_hub_ready(None, ORG, report) for _ in range(3)] == [True] * 3  # type: ignore[arg-type]
+    assert probed == [ORG]
+    assert automerge_store._knows_hub_ready(None, ORG, automerge_store.Prefetched({}, {})) is True  # type: ignore[arg-type]
+    assert probed == [ORG, ORG]
+
+
+def test_a_report_registers_the_heads_its_links_mark_readied() -> None:
+    """`automerge.store._looks` (ADR-1191, #1939): a link whose state marks its own head readied is a head of
+    `readying.failed`, one that marks another head a mark of `readying.revert`; a link without a state, kept facts, a
+    mark or a head SHA is none."""
+    from agent_hub.automerge import hubfacts  # noqa: PLC0415
+    from agent_hub.automerge import store as automerge_store  # noqa: PLC0415
+
+    kept = hubfacts.Kept(REPO_ID, 7, NEXT, {}, True, ())
+    marked = automerge_store.State("waiting", head_key="h", head_sha=HEAD, readied="h")
+    states = {
+        ("w", 1, "none"): None,
+        ("w", 1, "own"): marked,
+        ("w", 1, "other"): dataclasses.replace(marked, head_key="h2", head_sha=NEXT),
+        ("w", 1, "headless"): dataclasses.replace(marked, head_sha=None),
+        ("w", 1, "unmarked"): dataclasses.replace(marked, readied=None),
+        ("w", 1, "unkept"): marked,
+    }
+    looks = automerge_store._looks({key: kept for key in states if key[2] != "unkept"}, states)
+    assert (looks.heads, looks.marks) == ([(REPO_ID, 7, HEAD)], [(REPO_ID, 7, NEXT, "h")])
+
+
+@pytest.mark.parametrize("registered", [True, False])
+def test_a_recorded_ready_makes_the_report_read_its_pull_request_again(
+    monkeypatch: pytest.MonkeyPatch, registered: bool
+) -> None:
+    """`automerge.store._readied`: the hub's new Ready intent changes what a later link of the same pull request reads
+    in the report, so the report's looks of it are dropped (`Looks.forget`); without looks nothing is dropped."""
+    from agent_hub.automerge import hubfacts  # noqa: PLC0415
+    from agent_hub.automerge import store as automerge_store  # noqa: PLC0415
+
+    monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: readying.RECORDED)
+    looks = readying.Looks()
+    forgotten: list[tuple[Any, int]] = []
+    monkeypatch.setattr(looks, "forget", lambda repo, number: forgotten.append((repo, number)))
+    state = automerge_store.State("waiting", head_key="h", head_sha=HEAD)
+    decision = SimpleNamespace(ready="h", state=state, events=[])
+    kept = hubfacts.Kept(REPO_ID, 7, HEAD, {}, True, ())
+    automerge_store._readied(
+        None,  # type: ignore[arg-type]
+        decision,  # type: ignore[arg-type]
+        None,
+        kept,
+        NOW,
+        device=None,
+        looks=looks if registered else None,
+    )
+    assert forgotten == ([(REPO_ID, 7)] if registered else [])
+
+
+def test_auto_merges_look_at_a_ready_without_its_head_or_settled_tells_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`automerge.store._reverted`: a state that knows no head SHA asks nothing; a conclusive `SETTLED` drops the mark
+    and tells nothing (only `REVERTED` is told)."""
+    from agent_hub.automerge import hubfacts  # noqa: PLC0415
+    from agent_hub.automerge import store as automerge_store  # noqa: PLC0415
+
+    asked: list[str] = []
+
+    def revert(*_args: Any, **_kwargs: Any) -> str:
+        asked.append("revert")
+        return readying.SETTLED
+
+    monkeypatch.setattr(readying, "revert", revert)
+    kept = hubfacts.Kept(ORG, 7, NEXT, {}, True, ())
+    headless = SimpleNamespace(state=_State("new", None, "old"), events=[])
+    automerge_store._reverted(None, headless, kept, NOW)  # type: ignore[arg-type]
+    assert (asked, headless.state.readied, headless.events) == ([], "old", [])
+    settled = SimpleNamespace(state=_State("new", NEXT, "old"), events=[])
+    automerge_store._reverted(None, settled, kept, NOW)  # type: ignore[arg-type]
+    assert (asked, settled.state.readied, settled.events) == (["revert"], None, [])

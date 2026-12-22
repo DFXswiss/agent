@@ -430,6 +430,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "topic_type": ("entity", "one per type a topic lists, at most 105 per topic (ADR-906 section 2)"),
         "topic_key_counter": ("latest", "one row per topic whose keys were started: the next key number"),
         "task_key": ("entity", "one per key number a task was given in a topic; an ended key is kept (ADR-906)"),
+        "task_follow": ("entity", "one per task whose sub-tasks followed its move to another topic (V39); overwritten"),
         "board": ("entity", "one per board of a topic, at most 50 per topic (ADR-906 section 3)"),
         "board_column": ("entity", "one per column of a board, at most 50 per board (ADR-906 section 3)"),
         "board_column_status": ("entity", "one per status a column showed; an ended row is kept (ADR-906 section 3)"),
@@ -765,6 +766,36 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the executors' GitHub requests: one row per identity, resource and minute a report arrived - 60 rows an"
             " hour per reported budget, 1 440 a day, kept (ADR-1051, E-66)",
         ),
+        "github_budget_hour": (
+            "record",
+            "the executors' GitHub requests per hour: one row per identity, resource and hour a report arrived -"
+            " 24 rows a day per reported budget, kept (ADR-1914, E-66)",
+        ),
+        "github_call_hour": (
+            "record",
+            "one row per identity, resource, hour, caller, endpoint and outcome reported (ADR-1914, E-66)",
+        ),
+        "github_task_hour": (
+            "record",
+            "one row per identity, resource, hour and task with counted GitHub requests (ADR-1914, E-66)",
+        ),
+        "github_budget_report": (
+            "retention",
+            "one row per report of a central executor that the fold needs (requests counted or held, a breakdown or"
+            " a moved word; an idle report keeps none), deleted by the job github_budgets.fold (every second) in the"
+            " transaction that folds it: the table holds only the reports of the last seconds, never the 8,640 rows a"
+            " day per active executor of 1.9 to 16.9 KB that keeping them would add (6 to 26 GB a year each); the"
+            " owner's explicit exception to E-66 of 2026-12-22 (ADR-1914 gap G6, KONZEPT part D,"
+            " history.EXEMPT owner-exception)",
+        ),
+        "github_limit_change": (
+            "record",
+            "one row per change of the limit GitHub names for an identity and resource (ADR-1914, E-66)",
+        ),
+        "github_quota_wait": (
+            "latest",
+            "one row per GitHub identity, resource and lane that ever waited for a quota (ADR-1914)",
+        ),
         "github_budget_window": (
             "record",
             "the sessions of each window of a GitHub budget: one row per identity, resource and hour (ADR-1051, E-66)",
@@ -845,6 +876,19 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per work VM start a runner asked the hub to admit for a session (ticket, caller and kind), closed and"
             " never deleted; its overwritten grants and closes are kept in row_history (WORK-START, E-66)",
+        ),
+        "launcher_order": (
+            "record",
+            "one per order of the minimal VM launcher to a device (start, stop, delete; ADR-2020 section 4, ML-03,"
+            " 20261222201830_launcher_orders), ended once (done, failed or expired by the job launcher.expire) and"
+            " never deleted (E-66); grows with the orders, the boot data of a start cleared when it ends; readers load"
+            " the queued orders of one device (index launcher_order_queued)",
+        ),
+        "launcher_report": (
+            "latest",
+            "one row per device: the newest report of its minimal VM launcher (ML-03), replaced by the next every 15 s;"
+            " a replaced version, instances, images or evidence snapshot is kept in row_history, the moving figures of"
+            " capacity and health are not",
         ),
         "ci_handover": (
             "record",

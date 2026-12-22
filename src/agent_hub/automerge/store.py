@@ -184,7 +184,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 import psycopg
@@ -213,6 +213,9 @@ from agent_hub.merging import policy as merging_policy
 from agent_hub.merging import requests as merge_requests
 from agent_hub.operations.releases import RELEASE_BASES  # the branches never an auto-merge base (ADR-695 section 2)
 from agent_hub.orgs import rights
+
+if TYPE_CHECKING:
+    from agent_hub.operations import readying
 
 Connection = psycopg.Connection[Any]
 Key = tuple[str, int, str]
@@ -746,10 +749,11 @@ class Report:
 
 @dataclass(frozen=True)
 class Scope:
-    """Who reports, for the audit: the device and the task's newest main session."""
+    """Who reports, for the audit: the device and the task's newest main session; both None when the hub decides a
+    finished link itself (`agent_hub.automerge.hubdecide`), audited with the actor `hub`."""
 
-    device: UUID
-    session_id: UUID
+    device: UUID | None
+    session_id: UUID | None
 
 
 @dataclass
@@ -1046,7 +1050,7 @@ def _audit(
         connection,
         AuditRow(
             at=now,
-            actor_kind="device",
+            actor_kind="hub" if scope.device is None else "device",
             actor_id=scope.device,
             action=AUDIT,
             result="ok",
@@ -1103,6 +1107,16 @@ class Prefetched:
     fresh: frozenset[Key] = frozenset()
     """The links whose watch rows the report stored before this prefetch (`agent_hub.contexts.watch._batch`): their
     `ended` in `links` is current, so `_current` reads it from there instead of `_ENDED`."""
+    hand_overs: int | None = None
+    """The most hand-overs this round tries (`_hand_over`): None for a device's report, whose bound is
+    `HAND_OVERS_PER_REPORT`; the hub's own bound per pass for its decision of finished links
+    (`agent_hub.automerge.hubdecide.HAND_OVERS_PER_PASS`)."""
+    hub_ready: dict[UUID | None, bool] = field(default_factory=dict)
+    """Whether the reporting device announced `ready.hub` (`_knows_hub_ready`), read at most once per report: a report
+    that tells `not_ready` for many links probes the device once, not once per link (ADR-1191, #1939)."""
+    looks: readying.Looks | None = None
+    """The Ready reads of the report's links whose state marks a head readied (`readying.Looks`, registered by
+    `prefetch`): one statement per kind for all of them instead of up to four per link (ADR-1191, #1939)."""
 
     def executed_of(self, connection: Connection) -> dict[Key, Executed]:
         """The executor's requests of the report's handed attempts, read in one statement at the first handed link of
@@ -1147,14 +1161,35 @@ def prefetch(
     statement per report instead of four per link); the executor's requests follow in one more only for a report with
     a handed link (`Prefetched.executed_of`). `fresh`: the links whose watch rows the report stored already."""
     wanted = list(dict.fromkeys(keys))
+    kept = hubfacts.kept_many(connection, wanted, now)
+    locked = _locked_many(connection, wanted)
     return Prefetched(
-        hubfacts.kept_many(connection, wanted, now),
+        kept,
         reads.rows(connection, wanted),
         keys=tuple(wanted),
         links=links(connection, wanted),
-        locked=_locked_many(connection, wanted),
+        locked=locked,
         fresh=fresh,
+        looks=_looks(kept, locked),
     )
+
+
+def _looks(kept: Mapping[Key, hubfacts.Kept], locked: Mapping[Key, State | None]) -> readying.Looks:
+    """The heads the report's links mark readied, registered for the report's Ready reads (`readying.Looks`, ADR-1191,
+    #1939): a head the link is at for `_ready_failed`, another head for `_reverted`; no statement of its own."""
+    from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
+
+    looks = readying.Looks()
+    for key, state in locked.items():
+        found = kept.get(key)
+        if state is None or found is None or state.readied is None or state.head_sha is None:
+            continue
+        pull = (UUID(str(found.repo_id)), int(found.number), state.head_sha)
+        if state.readied == state.head_key:
+            looks.heads.append(pull)
+        else:
+            looks.marks.append((*pull, state.readied))
+    return looks
 
 
 _STATE_COLUMNS = (
@@ -1432,7 +1467,7 @@ def _hand_over(
     key = _key_of(attempt)
     if (
         memo.waited
-        or len(memo.tried) >= HAND_OVERS_PER_REPORT
+        or len(memo.tried) >= (HAND_OVERS_PER_REPORT if memo.hand_overs is None else memo.hand_overs)
         or _frozen(connection, link.org_id, memo.frozen)
         or _held(connection, link, found, key, memo)
     ):
@@ -1686,16 +1721,17 @@ def decide(
         current = decision.state
         if current is None or current.state != MERGING:
             facts = _decided(connection, key, link, decision, now=now, prefetched=prefetched)
-            _reverted(connection, decision, prefetched.kept.get(key), now)
-            _ready_failed(connection, decision, prefetched.kept.get(key), now, device=scope.device)
-            _readied(connection, decision, before, prefetched.kept.get(key), now, device=scope.device)
+            kept, looks = prefetched.kept.get(key), prefetched.looks
+            _reverted(connection, decision, kept, now, looks)
+            _ready_failed(connection, decision, kept, now, device=scope.device, looks=looks)
+            _readied(connection, decision, before, kept, now, device=scope.device, looks=looks)
             link = replace(link, state=decision.state)
     if decision.state is not None and decision.state.reason not in READ_REASONS and decision.state.detail is not None:
         # a detail goes only with a reason without facts (module docstring, "Without facts")
         decision.state = replace(decision.state, detail=None)
         link = replace(link, state=decision.state)
     tell = _tell(decision, attempted) if link.task_open else None  # a closed task is told nothing
-    if tell is not None and tell["event"] == NOT_READY and not _knows_hub_ready(connection, scope.device):
+    if tell is not None and tell["event"] == NOT_READY and not _knows_hub_ready(connection, scope.device, prefetched):
         # a runner before WP-29b words `not_ready` as its own failed call with the merge account (ask an admin for
         # `Pull requests: write`, "does not try again"), which is wrong for the hub's Ready: such a device is told
         # nothing of it, the event stays audited (Review 1 of #1939)
@@ -1735,12 +1771,14 @@ def decide(
     return answer, [event[0] for event in decision.events]
 
 
-def _knows_hub_ready(connection: Connection, device: UUID) -> bool:
+def _knows_hub_ready(connection: Connection, device: UUID | None, prefetched: Prefetched) -> bool:
     """The watching device announced `ready.hub` (WP-29b), so it words the hub's `not_ready` tells (one probe of the
-    device's primary key, only for such a tell)."""
+    device's primary key, only for such a tell, and at most once per report: `Prefetched.hub_ready`)."""
     from agent_hub.device.features import READY_HUB, announced  # noqa: PLC0415 - kept local like `readying`
 
-    return announced(connection, device, READY_HUB)
+    if device not in prefetched.hub_ready:
+        prefetched.hub_ready[device] = announced(connection, device, READY_HUB)
+    return prefetched.hub_ready[device]
 
 
 READY_CODES = {"stale": "merge_outdated"}
@@ -1766,7 +1804,13 @@ READY_REVERTED = "ready_reverted"
 than the one it decided (`readying.revert`, ADR-1298): told once; the new head needs its own reviews."""
 
 
-def _reverted(connection: Connection, decision: Decision, kept: hubfacts.Kept | None, now: datetime) -> None:
+def _reverted(
+    connection: Connection,
+    decision: Decision,
+    kept: hubfacts.Kept | None,
+    now: datetime,
+    looks: readying.Looks | None = None,
+) -> None:
     """The compensation of a Ready that reached a newer head (`readying.revert`, Review 1 of #1939 and of 8340779): only
     for a link whose state marks another head readied than its current one. The mark stays while the answer is `OPEN`
     (it cannot be told yet, also while the compensation waits for its write; `revert` bounds it by
@@ -1780,7 +1824,9 @@ def _reverted(connection: Connection, decision: Decision, kept: hubfacts.Kept | 
         return
     if state.head_sha is None:
         return
-    found = readying.revert(connection, kept.repo_id, kept.number, state.head_sha, readied=state.readied, now=now)
+    found = readying.revert(
+        connection, kept.repo_id, kept.number, state.head_sha, readied=state.readied, now=now, looks=looks
+    )
     if found == readying.OPEN:
         return
     decision.state = replace(state, readied=None)
@@ -1789,7 +1835,13 @@ def _reverted(connection: Connection, decision: Decision, kept: hubfacts.Kept | 
 
 
 def _ready_failed(
-    connection: Connection, decision: Decision, kept: hubfacts.Kept | None, now: datetime, *, device: UUID
+    connection: Connection,
+    decision: Decision,
+    kept: hubfacts.Kept | None,
+    now: datetime,
+    *,
+    device: UUID | None,
+    looks: readying.Looks | None = None,
 ) -> None:
     """The Ready of the head the state marks `readied` (auto-merge's own, or a session's accepted by H3e,
     `readying.record`) did not happen (WP-29b, Review 2 of #1939; `readying.failed`):
@@ -1805,8 +1857,10 @@ def _ready_failed(
       runner before WP-29b carried out the older hub's order itself and stays untouched -, once recorded the rule
       above bounds it.
 
-    One statement on `core_pull_intent_pull` (and one count after a failure, or one probe of the device's primary key
-    for an orphaned head), only while the state marks the head readied."""
+    Read with the report's other marked heads (`looks`: `NEWEST`, `SHOWN` and the counts after a failure, one
+    statement each for the whole report), and one probe of the device's primary key for an orphaned head, only while
+    the state marks the head readied. A hub's own decision without a device (`hubdecide`) wants no orphaned head again:
+    no device announced `ready.hub` for it."""
     from agent_hub.device.features import READY_HUB, announced  # noqa: PLC0415 - kept local like `readying`
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` reaches this module through its imports
 
@@ -1815,7 +1869,7 @@ def _ready_failed(
         return
     if state.head_sha is None or decision.ready is not None:
         return
-    found = readying.failed(connection, kept.repo_id, kept.number, state.head_sha, now)
+    found = readying.failed(connection, kept.repo_id, kept.number, state.head_sha, now, looks=looks)
     if found is None:
         return
     if found == readying.ORPHANED:
@@ -1826,7 +1880,8 @@ def _ready_failed(
         decision.ready = state.head_key
         decision.events.append((READIED, None, state.reason, None))
         return
-    exhausted = readying.attempts(connection, kept.repo_id, kept.number, state.head_sha) >= readying.MAX_ATTEMPTS
+    attempted = readying.attempts(connection, kept.repo_id, kept.number, state.head_sha, looks=looks)
+    exhausted = attempted >= readying.MAX_ATTEMPTS
     decision.state = replace(state, readied=None)
     reason = READY_STOPPED if exhausted else None
     decision.events.append((NOT_READY, None, reason, READY_CODES.get(found, "upstream_error")))
@@ -1839,7 +1894,8 @@ def _readied(
     kept: hubfacts.Kept | None,
     now: datetime,
     *,
-    device: UUID,
+    device: UUID | None,
+    looks: readying.Looks | None = None,
 ) -> None:
     """The Ready the decision wants (module docstring, "Ready") is written by the hub itself (WP-29b of ADR-1932): its
     `ready` intent of the mode `hub` for exactly the head (`agent_hub.operations.readying.ordered`, carried out by
@@ -1861,6 +1917,9 @@ def _readied(
     if kept is not None and head_sha is not None:
         outcome = readying.ordered(connection, kept.repo_id, kept.number, head_sha, head_key=decision.ready, now=now)
     if outcome == readying.RECORDED:
+        if looks is not None:
+            # the new intent changes what a later link of the same pull request reads in this report
+            looks.forget(cast(hubfacts.Kept, kept).repo_id, cast(hubfacts.Kept, kept).number)
         return
     if outcome == readying.NO_WRITER and not announced(connection, device, READY_HUB):
         decision.ready_by_device = True  # an older runner, untouched: its order and its own rule, as before WP-29b

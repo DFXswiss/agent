@@ -742,6 +742,78 @@ def _readied(ops: Ops, repo: UUID, now: Any, *outcomes: str) -> tuple[Any, Any]:
     return key[0], key[1]
 
 
+class Counted:
+    """A connection that counts its statements (`readying.Looks`: one per kind for a whole report)."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection = connection
+        self.statements: list[str] = []
+
+    def execute(self, statement: str, params: Any = None) -> Any:
+        self.statements.append(statement)
+        return self.connection.execute(statement, params)
+
+
+def test_a_reports_looks_record_a_compensation_only_in_the_links_own_look(ops: Ops, facts: Any) -> None:
+    """ADR-1191, #1939: a report reads the compensation looks of all its marked heads at once (`readying.Looks`) and
+    records nothing ahead of a link's own look: a mark whose answer needs the reader's draft changes and a record (a
+    claim the hub stopped after, the newer head out of draft) is looked at on its own when its link asks, recorded once,
+    and the pull request's other looks are read again after that record (`Looks.forget`)."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    newer = "b" * 40
+    _readied(ops, repo, now, "claimed")
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", newer)
+    _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=30))
+    _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=30))
+    later = now + readying.CLAIM_WINDOW + timedelta(seconds=30)  # the claim is stuck: it may have written
+    raced, other = (repo, 7, newer, READIED(repo)), (repo, 7, HEAD, READIED(repo))
+    looks = readying.Looks(marks=[raced, other])
+    with ops.hub.pool.connection() as connection:
+        counted = Counted(connection)
+        found = readying.revert(counted, repo, 7, HEAD, readied=READIED(repo), now=later, looks=looks)  # type: ignore[arg-type]
+        assert found == readying.SETTLED  # no Ready of another head than the reader's
+        assert counted.statements == [readying.SHOWN, readying.READIED_BEFORE, readying.REVERT_RECORDED]
+        assert [row for row in intents(ops) if row[0] == "draft_hold"] == []  # nothing recorded ahead of its look
+        assert (
+            readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=later, looks=looks) == readying.OPEN
+        )
+        assert (
+            readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=later, looks=looks) == readying.OPEN
+        )
+        assert (
+            readying.revert(connection, repo, 7, HEAD, readied=READIED(repo), now=later, looks=looks)
+            == readying.SETTLED
+        )
+    assert [row for row in intents(ops) if row[0] == "draft_hold"] == [("draft_hold", "hub", newer, "revert")]
+
+
+def test_a_reports_looks_read_the_failed_heads_and_their_attempts_once(ops: Ops, facts: Any) -> None:
+    """ADR-1191, #1939: `readying.Looks` reads `failed` of every registered head and the attempts of those that failed
+    with one statement per kind; a head the report did not register, or after `forget`, is read on its own."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    _readied(ops, repo, now, "claimed", "stale")
+    looks = readying.Looks(heads=[(repo, 7, HEAD)])
+    with ops.hub.pool.connection() as connection:
+        counted = Counted(connection)
+        assert readying.failed(counted, repo, 7, HEAD, now, looks=looks) == "stale"  # type: ignore[arg-type]
+        assert readying.attempts(counted, repo, 7, HEAD, looks=looks) == 1  # type: ignore[arg-type]
+        assert counted.statements == [readying.NEWEST, readying.SHOWN, readying.COUNTS]
+        assert readying.failed(connection, repo, 7, "b" * 40, now, looks=looks) is None  # not registered
+        assert readying.attempts(connection, repo, 7, "b" * 40, looks=looks) == 0
+        looks.forget(repo, 8)  # another pull request: kept
+        assert readying.failed(counted, repo, 7, HEAD, now, looks=looks) == "stale"  # type: ignore[arg-type]
+        assert len(counted.statements) == 3
+        looks.forget(repo, 7)
+        assert readying.failed(connection, repo, 7, HEAD, now, looks=looks) == "stale"  # read again
+        quiet = readying.Looks(heads=[(repo, 7, "b" * 40)])
+        assert readying.failed(connection, repo, 7, "b" * 40, now, looks=quiet) is None  # nothing failed: no counts
+        readying.Looks().forget(repo, 7)  # nothing read yet
+
+
 def test_the_fallback_keeps_looking_while_the_reader_cannot_tell(ops: Ops, facts: Any) -> None:
     """Review 1 of 8340779, defect 1: the reader may process the push's delivery before the Ready's, so its row shows
     the newer head still a draft. `revert` answers `OPEN` then (auto-merge keeps its mark) while the compensation the

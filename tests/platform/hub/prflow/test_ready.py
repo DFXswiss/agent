@@ -9,6 +9,7 @@ compensation of `readying.revert`) is written back to draft the same way."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
@@ -1074,6 +1075,117 @@ def test_the_job_passes_with_the_coordinator_roles_writers(
     monkeypatch.setattr(live, "WRITER", [live.OrgWriters()])
     assert ready.sweep(SimpleNamespace(pool=hub_pool, clock=clock)) == {}
     assert len(ready.JOBS) == 1
+
+
+class _Answers:
+    """A connection of the unit paths below: each statement answers the next of `rows` (`fetchone` its first row,
+    `fetchall` all of them); `transaction()` is a savepoint that does nothing."""
+
+    def __init__(self, *rows: list[Any]) -> None:
+        self.rows = list(rows)
+        self.executed: list[str] = []
+
+    def execute(self, sql: str, params: Any = None) -> Any:
+        self.executed.append(sql)
+        found = self.rows.pop(0) if self.rows else []
+        return SimpleNamespace(fetchone=lambda: found[0] if found else None, fetchall=lambda: found, rowcount=1)
+
+    def transaction(self) -> Any:
+        return contextlib.nullcontext()
+
+
+def _unit_row(*, kind: str = "ready", detail: Any = None) -> tuple[Any, ...]:
+    """An intent row in the form of `ready._PENDING` for the unit paths."""
+    found = {} if detail is None else detail
+    return (ORG, UUID(int=5), 7, HEAD, kind, "unit-key", found, datetime(2026, 1, 1, tzinfo=UTC), UUID(int=6))
+
+
+def _in(connection: _Answers, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`ready.transaction` of `connection` (the job's own transactions, without a pool)."""
+    monkeypatch.setattr(ready, "transaction", lambda _pool: contextlib.nullcontext(connection))
+
+
+def test_an_unclear_compensation_whose_ready_has_no_run_row_asks_nothing() -> None:
+    """`_seen`: a compensation of an unclear Ready whose run rows are gone (`RUN_TIMES` answers no claim) is no evidence
+    of someone else's Ready, so the reader is not asked."""
+    asked: list[Any] = []
+
+    def seen_ready(*args: Any, **kwargs: Any) -> bool:
+        asked.append(args)
+        return True
+
+    row = _unit_row(kind="draft_hold", detail={"unclear": True, "readied_key": "k"})
+    assert ready._seen(_Answers([(None, None)]), row, seen_ready) is False
+    assert ready._seen(_Answers([]), row, seen_ready) is False  # no row at all
+    assert asked == []
+
+
+def test_a_compensation_whose_assessor_fails_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_reviewed`: an assessor that raises defers the compensation (a savepoint keeps the claim's transaction)."""
+
+    class Failing:
+        def assess(self, connection: Any, pull: Any) -> Assessment | None:
+            raise RuntimeError("the reader's facts do not read")
+
+    monkeypatch.setattr(ready, "FactsAssessor", Failing)
+    monkeypatch.setattr(ready, "_changed", lambda *_args: False)
+    monkeypatch.setattr(ready, "_seen", lambda *_args: False)
+    pull = SimpleNamespace(repo_id=UUID(int=5), view=SimpleNamespace(number=7, head_sha=NEXT))
+    row = _unit_row(kind="draft_hold", detail={"readied_head": HEAD})
+    assert ready._reviewed(_Answers(), pull, row) == live.DEFERRED  # type: ignore[arg-type]
+
+
+def test_the_claim_of_a_compensation_the_reader_is_behind_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_claim`: under the lock, a compensation whose race the reader has not caught up with (`_behind`) waits and
+    records nothing."""
+    monkeypatch.setattr(store, "read_pull", lambda *_args: None)
+    monkeypatch.setattr(ready, "_behind", lambda *_args: True)
+    connection = _Answers([(True,)], [])
+    orgs, _ = writers()
+    row = _unit_row(kind="draft_hold")
+    assert ready._claim(connection, row, datetime(2026, 1, 1, tzinfo=UTC), orgs) == (live.DEFERRED, None)
+    assert len(connection.executed) == 2  # the lock and the run probe, no run row
+
+
+def test_a_stuck_claim_another_process_settled_is_left(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_unsettled`: a claim that got its outcome meanwhile is left (None) and nothing is recorded."""
+    connection = _Answers([(True,)], [(1,)])
+    _in(connection, monkeypatch)
+    assert ready._unsettled(None, _unit_row(), datetime(2026, 1, 1, tzinfo=UTC)) is None
+    assert len(connection.executed) == 2
+
+
+def test_a_stuck_claim_of_a_pull_request_the_reader_no_longer_keeps_is_closed_without_a_compensation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_unsettled`: without the reader's row the claim is closed `failed`, and no compensation is recorded (no pull
+    request to write back)."""
+    connection = _Answers([(True,)], [], [])
+    _in(connection, monkeypatch)
+    monkeypatch.setattr(store, "read_pull", lambda *_args: None)
+    reverted: list[Any] = []
+    monkeypatch.setattr(ready, "_reverted", lambda *args, **kwargs: reverted.append(args))
+    assert ready._unsettled(None, _unit_row(), datetime(2026, 1, 1, tzinfo=UTC)) == ready.UNSETTLED
+    assert (connection.executed[2], reverted) == (live._RUN, [])
+
+
+@pytest.mark.parametrize(("settled", "counted"), [("raise", {"error": 1}), (None, {})])
+def test_a_pass_counts_a_stuck_claim_that_fails_and_skips_one_settled_meanwhile(
+    monkeypatch: pytest.MonkeyPatch, settled: str | None, counted: dict[str, int]
+) -> None:
+    """`run_pass`: closing a stuck claim that raises is counted `error` and never stops the pass; one another process
+    settled meanwhile (`_unsettled` None) is not counted."""
+    connection = _Answers([_unit_row()], [])  # `STUCK` finds one, the pending page none
+    _in(connection, monkeypatch)
+
+    def unsettled(*_args: Any) -> str | None:
+        if settled == "raise":
+            raise RuntimeError("broken")
+        return None
+
+    monkeypatch.setattr(ready, "_unsettled", unsettled)
+    orgs, _ = writers()
+    assert ready.run_pass(None, datetime(2026, 1, 1, tzinfo=UTC), orgs) == counted
 
 
 def test_an_intent_whose_node_id_the_reader_has_not_read_waits(

@@ -321,4 +321,8 @@ kind `rule`, and the hub decides nothing by the runner version (H3e is gated on 
   Ready of a head, the count of its attempts, the device's features (read once per registration) - in fractions of a
   millisecond; the job's page of pending intents on the partial index `core_pull_intent_hub` grows with the run
   hub Ready intents of its window.
+  Auto-merge's report reads the Ready of all its links that mark a head readied with one statement per kind
+  (`readying.Looks`: `NEWEST`, `SHOWN`, `COUNTS`, `READIED_BEFORE`, `REVERT_RECORDED`), not per link, and the
+  device's `ready.hub` once per report; a record of the fallback is made only in its link's own look
+  (`docs/platform/hub-call-inventory.md`, V17).
 - `limits.api` 9 follows ADR-1905's 8; merged before #1905, a runner of #1905 would send `merge_target` to a hub that does not know it, so #1905 merges first.

@@ -52,8 +52,9 @@ operation), which the hub's own writer carries out outside the request path (`ag
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Final, Literal, cast
 from uuid import UUID
@@ -64,6 +65,7 @@ from pydantic import Field, StringConstraints
 from agent_hub.auth.fields import B64u32, Strict
 from agent_hub.automerge import hubfacts
 from agent_hub.automerge.rules import draft_hold
+from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import READY_HUB
 from agent_hub.merging.executor import LEASE_SECONDS
 from agent_hub.prflow import live, plan
@@ -125,19 +127,37 @@ COUNT = (
     " AND kind = 'ready' AND mode = 'hub'"
 )
 """The hub Ready intents of a head so far (`core_pull_intent_pull`): the attempt of auto-merge's next one."""
+_HEADS = "unnest(%s::uuid[], %s::int[], %s::text[]) AS k(repo, number, head)"
+"""The heads of one report's links (`Looks`): repository, number and head SHA in three arrays of one order."""
+COUNTS = (
+    f"SELECT k.repo, k.number, k.head, c.n FROM {_HEADS} CROSS JOIN LATERAL (SELECT count(*) AS n"
+    " FROM hub.core_pull_intent i WHERE i.repo_id = k.repo AND i.number = k.number AND i.head_sha = k.head"
+    " AND i.kind = 'ready' AND i.mode = 'hub') c"
+)
+"""`COUNT` of every given head in one statement (`attempts_many`, one probe of `core_pull_intent_pull` each)."""
 NEWEST = (
-    "SELECT i.recorded_at,"
+    f"SELECT k.repo, k.number, k.head, n.* FROM {_HEADS} CROSS JOIN LATERAL (SELECT i.recorded_at,"
     " (SELECT r.outcome FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key"
     "   AND r.outcome <> 'claimed' LIMIT 1),"
     " (SELECT max(r.ran_at) FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key),"
     " EXISTS (SELECT 1 FROM hub.core_pull_intent d JOIN hub.core_pull_intent_run w ON w.org_id = d.org_id"
     "   AND w.key = d.key AND w.outcome = 'done' WHERE d.repo_id = i.repo_id AND d.number = i.number"
     "   AND d.head_sha = i.head_sha AND d.kind = 'ready' AND d.mode = 'hub')"
-    " FROM hub.core_pull_intent i WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = %s"
-    " AND i.kind = 'ready' AND i.mode = 'hub' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1"
+    " FROM hub.core_pull_intent i WHERE i.repo_id = k.repo AND i.number = k.number AND i.head_sha = k.head"
+    " AND i.kind = 'ready' AND i.mode = 'hub' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1) n"
 )
-"""The newest hub Ready of a head with its outcome and when it was claimed, if it ran at all, and whether any hub
-Ready of the head was written (`failed`)."""
+"""The newest hub Ready of each given head with its outcome and when it was claimed, if it ran at all, and whether any
+hub Ready of the head was written (`failed_many`): one statement for all heads of a report, a head without a hub Ready
+absent (ADR-1191, #1939: per link it was one round trip of the report each)."""
+SHOWN = (
+    "SELECT p.repo_id, p.number, p.org_id, r.full_name, p.head_sha, p.state, p.draft"
+    " FROM unnest(%s::uuid[], %s::int[]) AS k(repo, number)"
+    " JOIN hub.core_pull p ON p.repo_id = k.repo AND p.number = k.number JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
+)
+"""The reader's row of each given pull request as the Ready reads of a report need it (`Shown`): the conditions of
+`prflow.store.read_pull` (a listed, coordinated repository), without the history `read_pull` also reads; one statement
+for all of a report's pull requests (`core_pull_repo_id_number_key`)."""
 COORDINATED = "SELECT 1 FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL AND coordinated"
 """The runner's plaintext repository is a listed, coordinated repository of the task's organization (`decide`: a pull
 request that is not the task's own is `not_coordinated` when it is not, else `not_own`); the name as `OWN` compares it,
@@ -242,19 +262,21 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
 
 
 READIED_BEFORE = (
-    "WITH runs AS MATERIALIZED (SELECT i.head_sha, i.key, max(i.recorded_at) AS recorded, min(r.ran_at) AS start,"
+    "SELECT k.repo, k.number, k.head, runs.head_sha, runs.start, runs.ran, runs.done, runs.ended, runs.key,"
+    f" runs.unclear, runs.recorded FROM {_HEADS} CROSS JOIN LATERAL (SELECT i.head_sha, i.key,"
+    " max(i.recorded_at) AS recorded, min(r.ran_at) AS start,"
     " max(r.ran_at) AS ran, coalesce(bool_or(r.outcome = 'done'), false) AS done,"
     " coalesce(bool_or(r.outcome = 'failed' OR r.outcome LIKE 'refused:github_5%%'), false) AS unclear,"
     " coalesce(bool_or(r.outcome <> 'claimed'), false) AS ended"
     " FROM hub.core_pull_intent i LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
-    " WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.kind = 'ready' AND i.mode = 'hub'"
-    " AND i.head_sha <> %(head)s AND i.recorded_at >= %(since)s GROUP BY i.key, i.head_sha)"
-    " SELECT runs.head_sha, runs.start, runs.ran, runs.done, runs.ended, runs.key,"
-    " runs.unclear, runs.recorded FROM runs ORDER BY runs.head_sha, runs.done DESC,"
-    " (runs.unclear OR (runs.start IS NOT NULL AND NOT runs.ended AND runs.start < %(stuck)s)) DESC,"
+    " WHERE i.repo_id = k.repo AND i.number = k.number AND i.kind = 'ready' AND i.mode = 'hub'"
+    " AND i.head_sha <> k.head AND i.recorded_at >= %s GROUP BY i.key, i.head_sha) runs"
+    " ORDER BY k.repo, k.number, k.head, runs.head_sha, runs.done DESC,"
+    " (runs.unclear OR (runs.start IS NOT NULL AND NOT runs.ended AND runs.start < %s)) DESC,"
     " (runs.start IS NOT NULL AND NOT runs.ended) DESC, runs.ran DESC NULLS LAST"
 )
-"""Every hub Ready of each head of the pull request other than `head_sha`, recorded within twice `store.LIVE_WINDOW`
+"""For each given head (one statement for all marked heads of a report, ADR-1191, #1939):
+every hub Ready of each head of the pull request other than `head_sha`, recorded within twice `store.LIVE_WINDOW`
 (an older one ran before the fallback's own bound; Review 1 of ed870a6: a bound of the index, so a generic plan never
 reads the pull request's whole history; `core_pull_intent_pull`, the run's unique key), ranked per head. `revert`
 takes the head the link marks readied (Review 1 of 72ab7f8: never another head's Ready) and of its Readies the one
@@ -304,7 +326,16 @@ REVERTED, SETTLED, OPEN = "reverted", "settled", "open"
 ended without its write (conclusive), or it cannot be told yet (keep looking, bounded by `store.LIVE_WINDOW`)."""
 
 
-def revert(connection: Connection, repo_id: UUID, number: int, head_sha: str, *, readied: str, now: datetime) -> str:
+def revert(
+    connection: Connection,
+    repo_id: UUID,
+    number: int,
+    head_sha: str,
+    *,
+    readied: str,
+    now: datetime,
+    looks: Looks | None = None,
+) -> str:
     """The fallback compensation of a Ready that reached a newer head (ADR-1298: no unreviewed head may leave draft;
     Review 1 of #1939 and of 8340779). The job records the compensation itself from GitHub's answer to the Ready, or
     for a Ready whose outcome does not say whether it wrote (`prflow.ready._reverted`); this look from auto-merge's
@@ -339,55 +370,118 @@ def revert(connection: Connection, repo_id: UUID, number: int, head_sha: str, *,
       one (`prflow.ready.compensation`, so once, whatever head a later push brought) - and has no outcome yet: looked
       at again on the next report.
 
-    At most five indexed statements, only for a link whose state marks another head readied than its current one."""
-    pull = pull_store.read_pull(connection, repo_id, number)
-    if pull is None or pull.view.state != "open":
-        return SETTLED
-    params = {
-        "repo": repo_id,
-        "number": number,
-        "head": head_sha,
-        "since": now - 2 * pull_store.LIVE_WINDOW,
-        "stuck": now - CLAIM_WINDOW,
+    At most four indexed statements (`SHOWN`, `READIED_BEFORE`, `REVERT_RECORDED`, and `SEEN_READY` before a record),
+    only for a link whose state marks another head readied than its current one; a report reads them once for all of
+    its links (`looks`, `Looks.revert`)."""
+    mark = (*_head(repo_id, number, head_sha), str(readied))
+    if looks is not None:
+        return looks.revert(connection, mark, now)
+    return cast(str, _reverts(connection, [mark], now, write=True)[mark])
+
+
+Head = tuple[UUID, int, str]
+"""A head of a pull request: its repository, its number and the head SHA (`failed`, `attempts`)."""
+Mark = tuple[UUID, int, str, str]
+"""A link's look at its readied head (`revert`): the repository, the number, the current head SHA and the head key the
+link's state marks readied."""
+
+
+def _head(repo_id: object, number: int, head_sha: str) -> Head:
+    return UUID(str(repo_id)), int(number), str(head_sha)
+
+
+def _arrays(heads: Sequence[Head]) -> tuple[list[UUID], list[int], list[str]]:
+    """The three arrays of `_HEADS`, in one order."""
+    return [head[0] for head in heads], [head[1] for head in heads], [head[2] for head in heads]
+
+
+@dataclass(frozen=True)
+class Shown:
+    """The reader's row of a pull request as the Ready reads need it (`SHOWN`)."""
+
+    org_id: UUID
+    repo_id: UUID
+    number: int
+    full_name: str
+    head_sha: str
+    state: str
+    draft: bool
+
+
+def shown_many(connection: Connection, pulls: Sequence[tuple[UUID, int]]) -> dict[tuple[UUID, int], Shown]:
+    """The reader's rows of the given pull requests in one statement (`SHOWN`); a pull request of a repository that is
+    no longer listed or coordinated, or that the reader does not keep, is absent."""
+    wanted = list(dict.fromkeys(pulls))
+    rows = connection.execute(SHOWN, ([repo for repo, _ in wanted], [number for _, number in wanted])).fetchall()
+    return {
+        (UUID(str(row[0])), int(row[1])): Shown(
+            UUID(str(row[2])), UUID(str(row[0])), int(row[1]), str(row[3]), str(row[4]), str(row[5]), bool(row[6])
+        )
+        for row in rows
     }
-    rows = connection.execute(READIED_BEFORE, params).fetchall()
-    mine = [row for row in rows if hubfacts.head_key(repo_id, number, str(row[0])) == readied]
-    if not mine:
-        return SETTLED
-    compensated = _compensated(connection, pull, number, mine)
-    found, written = _judged(mine, compensated, now)
-    answer = _looked(connection, pull, head_sha, found, compensated, now=now)
-    # Readies in flight together are judged together (Review 1 of 07edfac): when a compensation of one of them was
-    # written, the group's end is told as `REVERTED`, never `SETTLED` from another one's compensation that then ended
-    # `stale` or from a Ready answered with its own head
-    return REVERTED if answer == SETTLED and written else answer
+
+
+def _reverts(connection: Connection, marks: Sequence[Mark], now: datetime, *, write: bool) -> dict[Mark, str | None]:
+    """`revert` of every given mark, with one statement per kind for all of them (`SHOWN`, `READIED_BEFORE`,
+    `REVERT_RECORDED` per organization). Without `write` it records nothing and reads no `SEEN_READY`: a mark whose
+    answer needs them is None, and `revert` looks at it on its own (`Looks.revert`)."""
+    wanted = list(dict.fromkeys(marks))
+    shown = shown_many(connection, [(mark[0], mark[1]) for mark in wanted])
+    found: dict[Mark, str | None] = dict.fromkeys(wanted, SETTLED)
+    looked = [mark for mark in wanted if (mark[0], mark[1]) in shown and shown[mark[0], mark[1]].state == "open"]
+    if not looked:
+        return found  # closed or not in the reader's row: nothing to compensate
+    heads = list(dict.fromkeys((mark[0], mark[1], mark[2]) for mark in looked))
+    params = (*_arrays(heads), now - 2 * pull_store.LIVE_WINDOW, now - CLAIM_WINDOW)
+    rows: dict[Head, list[tuple[Any, ...]]] = {}
+    for row in connection.execute(READIED_BEFORE, params).fetchall():
+        rows.setdefault(_head(row[0], row[1], row[2]), []).append(tuple(row[3:]))
+    mine = {
+        mark: [
+            row for row in rows.get((mark[0], mark[1], mark[2]), []) if hubfacts.head_key(*mark[:2], row[0]) == mark[3]
+        ]
+        for mark in looked
+    }
+    compensated = _compensated(connection, shown, mine)
+    for mark, readies in mine.items():
+        if not readies:
+            continue  # no hub Ready of the marked head within the window: settled
+        judged, written = _judged(readies, compensated.get(mark, {}), now)
+        pull = shown[mark[0], mark[1]]
+        answer = _looked(connection, pull, mark[2], judged, compensated.get(mark, {}), now=now, write=write)
+        # Readies in flight together are judged together (Review 1 of 07edfac): when a compensation of one of them was
+        # written, the group's end is told as `REVERTED`, never `SETTLED` from another one's compensation that then
+        # ended `stale` or from a Ready answered with its own head
+        found[mark] = REVERTED if answer == SETTLED and written else answer
+    return found
 
 
 def _looked(  # noqa: PLR0911 - one fallback, its answers in their order
     connection: Connection,
-    pull: pull_store.Pull,
+    pull: Shown,
     head_sha: str,
     found: Sequence[Any],
     compensated: Mapping[str, Compensated],
     *,
     now: datetime,
-) -> str:
-    """`revert`'s answer for the one Ready `_judged` names (`revert`'s list, without the group's written flag)."""
+    write: bool,
+) -> str | None:
+    """`revert`'s answer for the one Ready `_judged` names (`revert`'s list, without the group's written flag); None
+    without `write` where the answer needs the reader's `SEEN_READY` and perhaps a record (`_reverts`)."""
     from agent_hub.prflow import ready as ready_job  # noqa: PLC0415 - `prflow.ready` imports this module lazily
 
-    repo_id, number = pull.repo_id, pull.view.number
     head, start, ran, done, ended = str(found[0]), found[1], found[2], bool(found[3]), bool(found[4])
     if start is None:  # recorded, not claimed yet
         return OPEN if now - found[7] <= pull_store.LIVE_WINDOW else SETTLED
     waiting = OPEN if now - ran <= pull_store.LIVE_WINDOW else SETTLED
     if not (done or bool(found[6]) or (not ended and now - start > CLAIM_WINDOW)):
         return SETTLED if ended else waiting
-    if pull.view.head_sha != head_sha:
+    if pull.head_sha != head_sha:
         return waiting
     # the job records the compensation of a Ready that named the newer head under its clear key, and of one whose
     # answer or outcome did not under its unclear key, both of exactly that Ready (Review 1 of 9514847); this look (no
     # head in hand) finds either and records the latter, so one compensation per Ready (Review 1 of 3879e59)
-    key, detail = ready_job.compensation(pull.full_name, number, head, str(found[5]), unclear=True)
+    key, detail = ready_job.compensation(pull.full_name, pull.number, head, str(found[5]), unclear=True)
     recorded = compensated.get(str(found[5]))
     if recorded is not None:
         if recorded[0]:
@@ -399,11 +493,14 @@ def _looked(  # noqa: PLR0911 - one fallback, its answers in their order
         # 3879e59): none under either key proves GitHub answered exactly the readied head - no race (Review 1 of
         # c8ead03)
         return SETTLED
-    if pull.view.draft:
+    if pull.draft:
         return waiting
-    if seen_ready(connection, repo_id, number, start, ran):
+    if not write:
+        return None  # a claim the hub stopped after: looked at on its own, with the reader's draft changes
+    if seen_ready(connection, pull.repo_id, pull.number, start, ran):
         return SETTLED
-    pull_store.record_new(connection, pull, [plan.Intent(REVERT, key, head_sha, detail)], now, mode=MODE)
+    intent = (uuid7(), pull.org_id, pull.repo_id, pull.number, head_sha, REVERT, key, MODE)
+    connection.execute(pull_store._RECORD, (*intent, json.dumps(detail, sort_keys=True), now))
     return waiting  # recorded now: told once the job wrote it
 
 
@@ -413,23 +510,31 @@ and when its outcome was recorded (None without one)."""
 
 
 def _compensated(
-    connection: Connection, pull: pull_store.Pull, number: int, mine: Sequence[Sequence[Any]]
-) -> dict[str, Compensated]:
-    """The compensation of each Ready of the marked head (`REVERT_RECORDED`, one statement for all their keys), by the
-    Ready's key: whether it was written (`done`), whether it has an outcome at all and the newest time of an outcome; a
-    Ready without one is absent."""
+    connection: Connection, shown: Mapping[tuple[UUID, int], Shown], mine: Mapping[Mark, Sequence[Sequence[Any]]]
+) -> dict[Mark, dict[str, Compensated]]:
+    """The compensation of each Ready of each mark's readied head (`REVERT_RECORDED`, one statement for all their keys
+    per organization), by the mark and the Ready's key: whether it was written (`done`), whether it has an outcome at
+    all and the newest time of an outcome; a Ready without one is absent."""
     from agent_hub.prflow import ready as ready_job  # noqa: PLC0415 - `prflow.ready` imports this module lazily
 
-    owner: dict[str, str] = {}
-    for row in mine:
-        for unsure in (False, True):
-            key, _ = ready_job.compensation(pull.full_name, number, str(row[0]), str(row[5]), unclear=unsure)
-            owner[key] = str(row[5])
-    found: dict[str, Compensated] = {}
-    for key, done, ended, at in connection.execute(REVERT_RECORDED, (pull.org_id, list(owner))).fetchall():
-        before = found.get(owner[key], (False, False, None))
-        newest = at if before[2] is None or (at is not None and at > before[2]) else before[2]
-        found[owner[key]] = (before[0] or bool(done), before[1] or bool(ended), newest)
+    owners: dict[tuple[UUID, str], list[tuple[Mark, str]]] = {}
+    for mark, readies in mine.items():
+        pull = shown[mark[0], mark[1]]
+        for row in readies:
+            for unsure in (False, True):
+                key, _ = ready_job.compensation(pull.full_name, pull.number, str(row[0]), str(row[5]), unclear=unsure)
+                owners.setdefault((pull.org_id, key), []).append((mark, str(row[5])))
+    keys: dict[UUID, list[str]] = {}
+    for org, key in owners:
+        keys.setdefault(org, []).append(key)
+    found: dict[Mark, dict[str, Compensated]] = {}
+    for org, wanted in keys.items():
+        for key, done, ended, at in connection.execute(REVERT_RECORDED, (org, wanted)).fetchall():
+            for mark, ready_key in owners[org, str(key)]:
+                of_mark = found.setdefault(mark, {})
+                before = of_mark.get(ready_key, (False, False, None))
+                newest = at if before[2] is None or (at is not None and at > before[2]) else before[2]
+                of_mark[ready_key] = (before[0] or bool(done), before[1] or bool(ended), newest)
     return found
 
 
@@ -619,13 +724,103 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
     return RECORDED
 
 
-def attempts(connection: Connection, repo_id: UUID, number: int, head_sha: str) -> int:
-    """The hub Ready intents of the head so far (`COUNT`), a session's among them."""
+def attempts(connection: Connection, repo_id: UUID, number: int, head_sha: str, *, looks: Looks | None = None) -> int:
+    """The hub Ready intents of the head so far (`COUNT`), a session's among them; a report's from its `looks`."""
+    if looks is not None:
+        return looks.attempts(connection, _head(repo_id, number, head_sha))
     counted = connection.execute(COUNT, (repo_id, number, head_sha)).fetchone()
     return 0 if counted is None else int(counted[0])
 
 
-def failed(connection: Connection, repo_id: UUID, number: int, head_sha: str, now: datetime) -> str | None:
+def attempts_many(connection: Connection, heads: Sequence[Head]) -> dict[Head, int]:
+    """`attempts` of every given head in one statement (`COUNTS`)."""
+    rows = connection.execute(COUNTS, _arrays(list(dict.fromkeys(heads)))).fetchall()
+    return {_head(row[0], row[1], row[2]): int(row[3]) for row in rows}
+
+
+@dataclass
+class Looks:
+    """The Ready reads of one report of `POST /v1/device/pr-watch` (ADR-1191, #1939): auto-merge registers the heads
+    its links mark readied (`heads` for `failed` and `attempts`, `marks` for `revert`, `automerge.store.prefetch`), and
+    the first look of each kind reads them all with one statement per kind (`NEWEST`, `SHOWN`, `COUNTS`,
+    `READIED_BEFORE`, `REVERT_RECORDED`) instead of up to four per link. A look the report did not register, or whose
+    pull request the report wrote an intent of since (`forget`), is read on its own; `revert`'s record is never made
+    ahead of its link's own look."""
+
+    heads: list[Head] = field(default_factory=list)
+    marks: list[Mark] = field(default_factory=list)
+    _failed: dict[Head, str | None] | None = None
+    _counts: dict[Head, int] = field(default_factory=dict)
+    _reverts: dict[Mark, str | None] | None = None
+
+    def failed(self, connection: Connection, head: Head, now: datetime) -> str | None:
+        """`failed` of `head`; the first call reads every registered head, and the attempts of those that failed."""
+        if self._failed is None:
+            self._failed = failed_many(connection, [*self.heads, head], now)
+            ended = [found for found, why in self._failed.items() if why not in (None, ORPHANED)]
+            if ended:
+                self._counts.update(attempts_many(connection, ended))
+        if head not in self._failed:
+            self._failed.update(failed_many(connection, [head], now))
+        return self._failed[head]
+
+    def attempts(self, connection: Connection, head: Head) -> int:
+        """`attempts` of `head`, read with the report's failed heads (`failed`) or on its own."""
+        if head not in self._counts:
+            self._counts.update(attempts_many(connection, [head]))
+        return self._counts[head]
+
+    def revert(self, connection: Connection, mark: Mark, now: datetime) -> str:
+        """`revert` of `mark`; the first call reads every registered mark without a record (`_reverts`), and a mark
+        whose answer needs the reader's look and perhaps a record is looked at on its own, with its record."""
+        if self._reverts is None:
+            self._reverts = _reverts(connection, [*self.marks, mark], now, write=False)
+        found = self._reverts.get(mark)
+        if found is None:
+            found = cast(str, _reverts(connection, [mark], now, write=True)[mark])
+            self.forget(mark[0], mark[1])  # its record changes what a later look of the pull request reads
+        return found
+
+    def forget(self, repo_id: UUID, number: int) -> None:
+        """Drop what the report read of a pull request once it wrote an intent of it (`automerge.store._readied`,
+        `revert`'s record): a later look of it reads again."""
+        repo = UUID(str(repo_id))
+        for cache in (self._failed, self._counts, self._reverts):
+            for key in [key for key in cache or {} if key[0] == repo and key[1] == number]:
+                del cast(dict[Any, Any], cache)[key]
+
+
+def failed_many(connection: Connection, heads: Sequence[Head], now: datetime) -> dict[Head, str | None]:
+    """`failed` of every given head with two statements for all of them (`NEWEST`, `SHOWN`)."""
+    wanted = list(dict.fromkeys(heads))
+    rows = connection.execute(NEWEST, _arrays(wanted)).fetchall()
+    newest = {_head(row[0], row[1], row[2]): tuple(row[3:]) for row in rows}
+    shown = shown_many(connection, [(head[0], head[1]) for head in wanted])
+    return {head: _failed(newest.get(head), shown.get((head[0], head[1])), head[2], now) for head in wanted}
+
+
+def _failed(row: Sequence[Any] | None, pull: Shown | None, head_sha: str, now: datetime) -> str | None:
+    """`failed` of one head from its newest hub Ready (`NEWEST`) and the reader's row (`SHOWN`)."""
+    drafted = pull is not None and pull.state == "open" and pull.draft and pull.head_sha == head_sha
+    if row is None:
+        return ORPHANED if pull is not None and drafted and writes_for(pull.org_id) else None
+    recorded_at, outcome, claimed_at, written = row
+    if written or outcome == "done":
+        return None  # a hub Ready of the head was written: a later one that ended without the write is no failure
+    found: str | None
+    if outcome is None and claimed_at is None:
+        found = EXPIRED if recorded_at <= now - pull_store.LIVE_WINDOW else None
+    elif outcome is None:
+        found = UNSETTLED if claimed_at <= now - CLAIM_WINDOW else None
+    else:
+        found = str(outcome)
+    # still waiting, or the reader's row shows no draft at the head any more (written, or moved on): None
+    return found if drafted else None
+
+
+def failed(
+    connection: Connection, repo_id: UUID, number: int, head_sha: str, now: datetime, *, looks: Looks | None = None
+) -> str | None:
     """Why the Ready of exactly this head that auto-merge marks readied did not happen (Review 2 of #1939), None when it
     still waits, when any hub Ready of the head was written (`done`, also an older one than the newest), or when the
     reader's row no longer shows an open draft at that head (a person marked it ready, or the head moved on) - a Ready
@@ -640,33 +835,13 @@ def failed(connection: Connection, repo_id: UUID, number: int, head_sha: str, no
       Ready the hub had no writer for (`automerge.store._readied`); auto-merge wants it again only for a reporting
       device that announced `READY_HUB` (`automerge.store._ready_failed`).
 
-    Auto-merge tells the task and wants the Ready again (`agent_hub.automerge.store._ready_failed`). One statement on
-    `core_pull_intent_pull`, and the reader's row of the pull request only when it found no written Ready."""
-    row = connection.execute(NEWEST, (repo_id, number, head_sha)).fetchone()
-    if row is None:
-        pull = _draft_at(connection, repo_id, number, head_sha)
-        return ORPHANED if pull is not None and writes_for(pull.org_id) else None
-    recorded_at, outcome, claimed_at, written = row
-    if written or outcome == "done":
-        return None  # a hub Ready of the head was written: a later one that ended without the write is no failure
-    found: str | None
-    if outcome is None and claimed_at is None:
-        found = EXPIRED if recorded_at <= now - pull_store.LIVE_WINDOW else None
-    elif outcome is None:
-        found = UNSETTLED if claimed_at <= now - CLAIM_WINDOW else None
-    else:
-        found = str(outcome)
-    if found is None or _draft_at(connection, repo_id, number, head_sha) is None:
-        return None  # still waiting, or the reader's row shows no draft at the head any more (written, or moved on)
-    return found
-
-
-def _draft_at(connection: Connection, repo_id: UUID, number: int, head_sha: str) -> pull_store.Pull | None:
-    """The reader's row of the pull request when it is an open draft at exactly `head_sha`, else None."""
-    pull = pull_store.read_pull(connection, repo_id, number)
-    if pull is None or pull.view.state != "open" or not pull.view.draft or pull.view.head_sha != head_sha:
-        return None
-    return pull
+    Auto-merge tells the task and wants the Ready again (`agent_hub.automerge.store._ready_failed`). Two statements
+    (`NEWEST` on `core_pull_intent_pull`, the reader's row `SHOWN`); a report reads them once for all of its links
+    (`looks`, `Looks.failed`)."""
+    head = _head(repo_id, number, head_sha)
+    if looks is not None:
+        return looks.failed(connection, head, now)
+    return failed_many(connection, [head], now)[head]
 
 
 def answer(operation_type: str, facts: ReadyFacts | None) -> dict[str, Any]:

@@ -2463,7 +2463,7 @@ def test_a_hub_ready_that_ended_without_the_write_is_told_and_wanted_again(
 
     ended: list[str | None] = [None]
     monkeypatch.setattr(readying, "ordered", ordered)
-    monkeypatch.setattr(readying, "failed", lambda *_args: ended[0])
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: ended[0])
     draft = facts(
         draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
     )
@@ -2503,8 +2503,8 @@ def test_the_hubs_ready_of_one_head_is_bounded_and_its_end_told_once(
         return readying.RECORDED
 
     monkeypatch.setattr(readying, "ordered", ordered)
-    monkeypatch.setattr(readying, "failed", lambda *_args: "refused:not_found")
-    monkeypatch.setattr(readying, "attempts", lambda *_args: len(recorded))
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: "refused:not_found")
+    monkeypatch.setattr(readying, "attempts", lambda *_args, **_kwargs: len(recorded))
     draft = facts(
         draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
     )
@@ -2542,7 +2542,7 @@ def test_a_readied_head_the_hub_never_recorded_is_wanted_again(
 
     monkeypatch.setattr(readying, "ordered", ordered)
     found: list[str | None] = [None]
-    monkeypatch.setattr(readying, "failed", lambda *_args: found[0])
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: found[0])
     draft = facts(
         draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
     )
@@ -2574,7 +2574,7 @@ def test_a_device_of_wp29b_without_a_hub_writer_is_told_once_per_head(
     outcome = [readying.NO_WRITER]
     monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: outcome[0])
     found: list[str | None] = [None]
-    monkeypatch.setattr(readying, "failed", lambda *_args: found[0])
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: found[0])
     draft = facts(
         draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
     )
@@ -2601,7 +2601,7 @@ def test_a_persons_hold_on_a_finished_draft_is_told_once_per_head(
     checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
     monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: readying.HELD)
     found: list[str | None] = [None]
-    monkeypatch.setattr(readying, "failed", lambda *_args: found[0])
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: found[0])
     draft = facts(
         draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
     )
@@ -2630,11 +2630,13 @@ def test_a_ready_that_reached_a_newer_head_is_set_back_to_draft_and_told_once(
     by_default(checkpoints)
     checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
     monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: readying.RECORDED)
-    monkeypatch.setattr(readying, "failed", lambda *_args: None)
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: None)
     asked: list[str] = []
     answers = [readying.OPEN, readying.REVERTED]
 
-    def revert(connection: Any, repo_id: Any, number: int, head_sha: str, *, readied: str, now: Any) -> str:
+    def revert(
+        connection: Any, repo_id: Any, number: int, head_sha: str, *, readied: str, now: Any, **_kwargs: Any
+    ) -> str:
         assert readied != NEW_HEAD  # the head the link marks readied, never the newer one (Review 1 of 72ab7f8)
         asked.append(head_sha)
         return answers.pop(0)

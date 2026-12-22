@@ -7,14 +7,17 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
 
 - **Read** (`AppRead`, `rules.read.GitHubRead`): REST `GET`s of the reader's App client (`GitHubApp.rest`), each a
   conditional request with the ETag of its last answer - a `304` costs no budget -, a paged list read page by page
-  (`per_page` 100), a file of a branch decoded from base64. The one exception is a git blob (`BLOBS`, the baselines
-  of the visual carry, ADR-1525): read without its ETag, so no content stays in the cache (E-67), and so each read
-  costs budget; the carry therefore keeps the PNG verdict of each blob SHA (`guard_reviews.VERDICTS`, no content) and
-  reads a blob once, not on every build. One `AppRead` serves the builds of one pass and gives an answer it read in
-  the last `MEMO_S` again without a request: the rules of a build read the pull request, its files and the checks of
-  its head several times, and the builds of a repository its branch rules and the files of its base (incident of
-  2026-12-22); only the last read of the pull request, which finds a head that moved, always asks (`AppRead.fresh`),
-  and a git blob is never kept there either.
+  (`per_page` 100), a file of a branch decoded from base64. Every answer that carries code - a comparison, a pull
+  request's files with patches, a commit with its files, a git blob - is read without its ETag and kept in no
+  client's cache (`github_app.carries_code`, E-67; task 01a29f27, where such answers filled the production reader's
+  cache), so each such read costs budget; the configuration files of a branch stay kept, one counted read per tip.
+  A git blob (`BLOBS`, the baselines of the visual carry, ADR-1525) is not kept even for the pass; the carry therefore
+  keeps the PNG verdict of each blob SHA (`guard_reviews.VERDICTS`, no content) and reads a blob once, not on every
+  build. The other code-bearing answers stay only for the pass that read them (below), which ends with its builds. One
+  `AppRead` serves the builds of one pass and gives an answer it read in the last `MEMO_S` again without a request:
+  the rules of a build read the pull request, its files and the checks of its head several times, and the builds of a
+  repository its branch rules and the files of its base (incident of 2026-12-22); only the last read of the pull
+  request, which finds a head that moved, always asks (`AppRead.fresh`), and a git blob is never kept there either.
 - **Build** (`build`): the facts of the pull request's current head in the words of the facts contract, step by step
   as `read_facts` read them, with the same failing value of each fact that does not read; a failure of the codes of
   `rules.read.HOLDING` is raised, never a failing value. Not built: `criteria`, which the hub's merge executor checks
@@ -221,7 +224,8 @@ class AppRead:
 
     async def get(self, path: str, params: Params | None = None) -> Any:
         """One answer; a git blob (`/git/blobs/`, the baselines the visual carry of ADR-1525 reads) is read with
-        `keep` false, so no file content stays in the reader's ETag cache beyond its caller (E-67)."""
+        `keep` false, so no file content stays beyond its caller (E-67); every other answer that carries code is kept
+        by no client's ETag cache either (`github_app.carries_code`), only for this pass."""
         return (await self._rest(path, params, keep=BLOBS not in path)).data
 
     async def fresh(self, path: str, params: Params | None = None) -> Any:
@@ -863,6 +867,8 @@ _FINISHED = (
 """The pull request may be finished by the reader's own rows (no GitHub read): Review 1 and Review 2 of exactly its
 current head report no defect, and no check of the head failed (`hub.core_pull`, written from GitHub's webhooks and the
 reconciliation)."""
+FINISHED = _FINISHED
+"""`_FINISHED` for the hub's own decision of finished links (`agent_hub.automerge.hubdecide`), the same condition."""
 _READIED = "(NOT p.draft AND coalesce((f.facts ->> 'draft') = 'true', false))"
 """A person or the platform took it out of draft after the build: the kept facts still say draft."""
 _CHANGED = (
@@ -1022,7 +1028,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
     failure of the budget (`rules.read.HOLDING`) ends the builds of the pass and is raised to the reader, any other
     failure of a pull request is kept as its `failure`. Only pull requests of the repositories of `org_of` are due
     (the reader's repositories in its organization's scope, ADR-1778): any other is neither built nor kept, and takes
-    no place of the pass. The number of builds kept."""
+    no place of the pass. The links of the pull requests a build found finished are then decided by the hub at once
+    (`agent_hub.automerge.hubdecide`, ADR-695 section 10 point 9). The number of builds kept."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
     now = context.clock()
@@ -1038,8 +1045,10 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
             repos=org_of.keys(),
             urgent=urgent,
         )
+    from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
+    finished: list[tuple[UUID, int]] = []
     read = AppRead(app, context.clock)
     assessed = merge_inputs.enabled(context.config.features)
     kept = 0
@@ -1068,6 +1077,12 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
         with transaction(context.pool) as connection:
             keep(connection, org_id, pull, now, built=built, failure=failure)
         kept += 1
+        if built is not None and hubdecide.finished_of(built):
+            finished.append((pull.repo_id, pull.number))
+    if finished:
+        # the hub decides the links of a pull request this pass found finished at once, not at a device's next report
+        # (ADR-695 section 10 point 9)
+        hubdecide.decide_finished(context.pool, context.clock, pulls=finished)
     return kept
 
 
