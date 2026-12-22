@@ -847,11 +847,15 @@ def test_a_closed_tasks_link_is_watched_for_the_open_task_that_works_on_it(check
     assert device_link(checkpoints, old_session, sealed=sealed(old_task, f"device:{old_session}"))[0] == 200
     assert report(checkpoints, item(told_session_id=old_session)) == (200, {"items": [answer("told")]})
     assert writer.browser.post(f"/v1/tasks/{old_task}/close", json={}).status_code == 200
-    assert watched(checkpoints)["items"] == []
+    # the closed task's link is still open: watched for its own task until it ended (2026-12-22), never told
+    assert [(entry["task_id"], entry["session_id"]) for entry in watched(checkpoints)["items"]] == [
+        (old_task, old_session)
+    ]
     task, session = checkpoints.outbox.session()
     involve(checkpoints, task, session, "read")  # reading it is no work on it
-    assert watched(checkpoints)["items"] == []
-    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer(found=False)]})
+    assert [entry["task_id"] for entry in watched(checkpoints)["items"]] == [old_task]
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer()]})  # kept for nobody
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
     body = involve(checkpoints, task, session, "resolved_conflicts")
     [entry] = watched(checkpoints)["items"]
     assert (entry["task_id"], entry["session_id"], entry["sealed"], entry["origin"]) == (
@@ -867,8 +871,10 @@ def test_a_closed_tasks_link_is_watched_for_the_open_task_that_works_on_it(check
     assert [notice["session_id"] for notice in watched(checkpoints)["notices"]] == [session]
     assert report(checkpoints, item(told_session_id=session)) == (200, {"items": [answer("told")]})
     assert watched(checkpoints)["items"][0]["told_key"] == KEY
-    # the adopting task closed as well: nobody's again
+    # the adopting task closed as well: watched for its own closed task again, only until it ended - no notice, no wake
     assert writer.browser.post(f"/v1/tasks/{task}/close", json={}).status_code == 200
-    assert watched(checkpoints)["items"] == []
+    assert [entry["task_id"] for entry in watched(checkpoints)["items"]] == [old_task]
     failed(checkpoints, session, "guest_unreachable")
-    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer(found=False)]})
+    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer()]})
+    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
+    assert desk.rows("SELECT conflict_key FROM hub.pr_link_watch") == [(KEY,)]

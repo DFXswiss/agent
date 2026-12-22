@@ -1250,7 +1250,8 @@ def test_a_pull_request_still_open_holds_the_wipe_quietly_until_its_end_was_repo
         # the hub answered that the task is closed for the pull request that ended: the wipe goes on
         async with rig.pool.connection() as conn:
             await conn.execute(
-                "UPDATE runner.pr_outcome SET outcome = 'merged', task_state = 'closed' WHERE operation_id = %s",
+                "UPDATE runner.pr_outcome SET outcome = 'merged', outcome_at = now(), checked_at = now(),"
+                " task_state = 'closed', reported_at = now() WHERE operation_id = %s",
                 (ids.op_pull,),
             )
         assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
@@ -2301,8 +2302,8 @@ def test_an_attempt_asks_the_hub_at_most_once(store_dsn: str, tmp_path: Path, mo
         gates = ["first", "in the transaction"]
         gate = Wiper.gate
 
-        async def late(self: Wiper, conn: Any, task_id: str) -> str | None:
-            found = await gate(self, conn, task_id)
+        async def late(self: Wiper, conn: Any, task_id: str, closed_at: Any = None) -> str | None:
+            found = await gate(self, conn, task_id, closed_at)
             return "auto_merge" if gates.pop(0) == "in the transaction" else found
 
         monkeypatch.setattr(Wiper, "gate", late)
