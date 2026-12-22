@@ -1799,6 +1799,8 @@ What it settled:
   (`GET /v1/scopes/{scope}/events` of the kinds of topics, labels, custom fields, key prefixes, types, workflows,
   resolutions and the profiles of people and workgroups), each read shared with that field, and the key of a task a
   query writes through the resolution the field uses; it asks the hub for no task list and no count.
+  These reads start only while the text is a query the parser takes (`QueryResolver`, mounted only then), also one
+  without a mark, whose query option depends on them; a field at rest, a title, a key and a number read none of them.
 - **A query is the fifth kind of a search text** (`classifySearch` of `core/work/search.ts`, beside empty, key, number and title): a text the parser of WM-11a takes, or a text it refuses that holds an operator of the language or one of its keywords written in capitals as a word of its own (`queryMarked`).
   Any other text the parser refuses is a title, as before; a key or a number keeps its own search.
   A text the parser takes without such a mark (`urgency is empty`, `order by urgency`, `topic in (Payments)`) may as
@@ -1819,9 +1821,10 @@ What it settled:
   concerns, in the words of the query field ("This is no query: …"), the field is marked invalid, the polite live
   region of the search says it once the typing rests, and the one option is the title search of the same text, which
   may have been a title; Escape closes the listbox and nothing else.
-  While the names are read or the keys a query writes are resolved, nothing is offered: a query resolved before its
-  names are read would be refused for a name not read yet; names that could not be read are said, with the title
-  search.
+  While the names are read or the keys a query writes are resolved, no query is offered: a query resolved before its
+  names are read would be refused for a name not read yet; the title search of an unmarked text is offered at once.
+  Names that could not be read - a failed read, or a log of the organization the browser refused, which is never
+  verified - end the wait: a marked query says so and offers the title search, an unmarked text stays a title.
 - **No completion in the header.**
   Section 6 puts the completion of fields, operators, values and functions on the task overview; the header search jumps, and a query is completed and changed in the query field it is led to.
 - **Design acceptance.** [design-acceptance/WM-11b](../design-acceptance/WM-11b/README.md).
@@ -3311,11 +3314,11 @@ reused element of the web client a file of the package imports it and uses it be
   `loadWorkNames` and `loadResolutionNames` (`web/src/core/work/names.ts:125`, `:186`), the shared pull `pullOnce` (`web/src/core/tasks/pull.ts:91`) of `PROFILE_KINDS` (`web/src/core/tasks/directory.ts:27`),
   and the verified log `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`)
   - For: whether the names a query reads are read (`useNamesRead`), each read shared with the query field, no read of its own
-- Reused: the search of WM-18, `SearchBox` with its listbox, status and `LiveRegion` (`web/src/ui/work/HeaderWork.tsx:148`, `web/src/ui/a11y/LiveRegion.tsx:14`), `overviewSearchPath` and `optionsForm` (`web/src/core/work/search.ts:85`, `:96`)
+- Reused: the search of WM-18, `SearchBox` with its listbox, status and `LiveRegion` (`web/src/ui/work/HeaderWork.tsx:189`, `web/src/ui/a11y/LiveRegion.tsx:14`), `overviewSearchPath` and `optionsForm` (`web/src/core/work/search.ts:85`, `:96`)
   - For: the option of a query, the refusal in the status and its announcement, the title search of a refused or an unmarked query, the first option of an unmarked one
 - Changed: `SearchText` and `classifySearch` (`web/src/core/work/search.ts:32`, `:71`): the fifth kind `query`, with `marked`; a key, a number and a title keep their search
 - Added: `queryMarked` with `MARK_WORDS` (`web/src/core/work/search.ts:56`, `:49`), `overviewQueryPath` (`web/src/core/work/search.ts:90`)
-- Added: `useNamesRead` with `NamesRead` (`web/src/ui/work/HeaderWork.tsx:116`, `:109`)
+- Added: `useNamesRead` with `NamesRead` (`web/src/ui/work/HeaderWork.tsx:120`, `:111`), `QueryResolver` with `Resolution` (`web/src/ui/work/HeaderWork.tsx:160`, `:145`), mounted only while the text is a query the parser takes, so the names are read for a query alone
 - Added: the texts `search.query`, `search.query-refused` and `search.query-unread` of the area `worknav` (`web/src/core/i18n/lazy/worknav.en.json:29`, `web/src/core/i18n/lazy/worknav.de.json:29`); changed: `search.placeholder` (`web/src/core/i18n/lazy/worknav.en.json:25`)
 
 ## 14. Open decisions of the owner

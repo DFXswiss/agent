@@ -5315,7 +5315,11 @@ there.
   field is marked invalid, the polite live region says it, and the one option is the title search of the same text: a
   refused query is never led to the query field.
   While the names are read or the keys a query writes are resolved, the status says the search is running and no query
-  is offered; names that could not be read are said for a marked query, with the title search.
+  is offered (the title search of an unmarked text is offered at once); names that could not be read - a failed read,
+  or a log of the organization the browser refused - end the wait: they are said for a marked query, with the title
+  search.
+  The names are read only while the text is a query the parser takes, also an unmarked one; the field at rest, a title,
+  a key and a number read none of the organization's profiles.
 - **"Create"** (`web/src/ui/work/CreateDialog.tsx`, `web/src/core/work/capture.ts`).
   The prominent button of the header opens the one capture form (§5.1a, `CaptureForm.tsx`) in the dialog, preset from
   the page it was opened on: the workgroup of a workgroup's pages, the topic of a topic's pages or of the overview's

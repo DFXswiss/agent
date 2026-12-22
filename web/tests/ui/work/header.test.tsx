@@ -19,7 +19,7 @@ import { I18nProvider } from '../../../src/ui/i18n';
 import { type CaptureDraft, CaptureForm } from '../../../src/ui/screens/tasks/CaptureForm';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { headerItem, WorkActions } from '../../../src/ui/shell/header/work';
-import { keepCapture, SearchBox } from '../../../src/ui/work/HeaderWork';
+import { keepCapture, SEARCH_REST_MS, SearchBox } from '../../../src/ui/work/HeaderWork';
 import { accept } from '../ticketing-kit';
 import { putSealed, sealed, switched, TOPIC } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
@@ -440,6 +440,52 @@ describe('the header search', () => {
     expect(options()).toHaveLength(0);
     act(() => setLog(t.store, t.org, log));
     await waitFor(() => expect(options()).toHaveLength(1));
+  });
+
+  it('reads no profiles of the organization at rest, for a title, a key or a number - only for a query (WM-11b)', async () => {
+    const { t, epic } = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/21`, () => ({ task_id: E1, current: true }));
+    t.client.on(`GET /v1/tasks/${E1}`, () => ({ task: epic, sessions: [] }));
+    const profiles = () => t.client.calls.filter((call) => call.target.includes('member.profile'));
+    const before = profiles().length;
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    // at rest, the log of the organization verified
+    await act(async () => new Promise((resolve) => setTimeout(resolve, SEARCH_REST_MS + 50)));
+    expect(profiles()).toHaveLength(before);
+    for (const text of ['login form', 'SEC-21', '#21', '5']) {
+      type(text);
+      await act(async () => new Promise((resolve) => setTimeout(resolve, SEARCH_REST_MS + 50)));
+      expect(profiles(), text).toHaveLength(before);
+    }
+    // a query reads them, for the query
+    type('urgency = high');
+    await waitFor(() => expect(profiles().length).toBeGreaterThan(before));
+    await waitFor(() => expect(options()).toHaveLength(1));
+  });
+
+  it('ends with the title search when the log of the organization was refused, never searching for good (WM-11b)', async () => {
+    const { t } = await world();
+    t.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: {
+        ...orgs.byId,
+        [t.org]: { ...orgs.byId[t.org]!, log: null, blocked: { code: 'signature_invalid' } as never },
+      },
+    }));
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('urgency = high');
+    await waitFor(() =>
+      expect(screen.getByTestId('work.search.status')).toHaveTextContent(
+        /^The names of the organization could not be read, so the query cannot be checked\. 1 result\./,
+      ),
+    );
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "urgency = high"']);
+    // an unmarked text offers its title search at once and keeps it
+    type('urgency is empty');
+    expect(options().map((item) => item.textContent)).toEqual([
+      'Search the titles of all tasks for "urgency is empty"',
+    ]);
+    await waitFor(() => expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^1 result\./));
   });
 
   it('drops the read of the names of a query the person left meanwhile (WM-11b)', async () => {

@@ -19,8 +19,9 @@
 // announced, and it offers only the title search of the same text - it is never led to the overview. A text the parser
 // takes without an operator or a keyword in capitals (`urgency is empty`) may as well be a title: its title search stays
 // the first option, as before WM-11b, the query is the second one when the resolver takes it, and it is never said as
-// refused. The header search evaluates no query itself: the overview is the one place that applies one (its hub part
-// with the reader's zone).
+// refused. The names are read only while the text is a query the parser takes (`QueryResolver`): the field at rest, a
+// title, a key and a number read none of them. The header search evaluates no query itself: the overview is the one
+// place that applies one (its hub part with the reader's zone).
 //
 // **"Create"** opens the one capture form in the dialog (`CreateDialog.tsx`), preset from where the
 // person is (`core/work/capture.ts`); the button keeps a capture whose answer was lost while the dialog is closed.
@@ -40,7 +41,8 @@ import {
   overviewSearchPath,
   SEARCH_MAX,
 } from '../../core/work/search';
-import { isProblem } from '../../core/query/search';
+import { isProblem, type QueryProblem } from '../../core/query/search';
+import { orgEntry } from '../../core/store/slices/orgs';
 import { PROFILE_KINDS } from '../../core/tasks/directory';
 import { loadFieldDefs } from '../../core/tasks/fields';
 import { loadLabels } from '../../core/tasks/labels';
@@ -109,16 +111,18 @@ function useNumberLookup(org: string, number: number | null): Numbered | null {
 type NamesRead = 'reading' | 'read' | 'failed';
 
 /**
- * Whether the sealed names of `org` that a query reads are read, while `on`: the same reads as the query field of the
- * task overview starts (`useQuery`), each shared with it (`pullOnce`, `loadKindToStart`), and the verified log of the
- * organization, which names its people. A query resolved before then would be refused for a name not read yet.
+ * Whether the sealed names of `org` that a query reads are read: the same reads as the query field of the task
+ * overview starts (`useQuery`), each shared with it (`pullOnce`, `loadKindToStart`), and the verified log of the
+ * organization, which names its people. A query resolved before then would be refused for a name not read yet. A log
+ * the browser refused (`blocked`) is never verified: the names count as not read, so the search ends with the title
+ * search instead of waiting for good.
  */
-function useNamesRead(org: string, on: boolean): NamesRead {
+function useNamesRead(org: string): NamesRead {
   const { app } = useAppEnv();
   const { state } = useOrgView(org);
+  const blocked = useStore((store) => orgEntry(store.orgs, org).blocked !== null, app.store);
   const [read, setRead] = useState<{ readonly org: string; readonly result: NamesRead } | null>(null);
   useEffect(() => {
-    if (!on) return;
     let live = true;
     const reads = [loadTopics, loadLabels, loadFieldDefs, loadWorkNames, loadResolutionNames].map((load) =>
       load(app.tasks, org),
@@ -130,9 +134,46 @@ function useNamesRead(org: string, on: boolean): NamesRead {
     return () => {
       live = false;
     };
-  }, [app, org, on]);
+  }, [app, org]);
+  if (state === null && blocked) return 'failed';
   if (read === null || read.org !== org) return 'reading';
   return read.result === 'read' && state === null ? 'reading' : read.result;
+}
+
+/** How far a query of the header search is resolved: for `text` of `org`, whether its names are read, whether the keys
+ *  it writes are still being resolved, and the resolver's refusal. */
+interface Resolution {
+  readonly org: string;
+  readonly text: string;
+  readonly namesRead: NamesRead;
+  readonly pending: boolean;
+  readonly problem: QueryProblem | null;
+}
+
+/**
+ * Resolves the query `text` with the names of `org` as the query field of the task overview does (`useQuery`), and
+ * hands its state to `onResolved`. The search mounts it only while its text is a query the parser took, so the reads
+ * of the names - the organization's profiles among them - start for a query and never for a field at rest, a title, a
+ * key or a number; for a text the parser took without a mark they start as well, since only they tell whether the
+ * query is offered beside its title search.
+ */
+function QueryResolver({
+  org,
+  text,
+  onResolved,
+}: {
+  readonly org: string;
+  readonly text: string;
+  readonly onResolved: (resolution: Resolution) => void;
+}) {
+  const { app } = useAppEnv();
+  const userId = useStore((state) => state.me.userId, app.store);
+  const namesRead = useNamesRead(org);
+  const query = useQuery(org, text, userId, namesRead === 'read');
+  useEffect(() => {
+    onResolved({ org, text, namesRead, pending: query.pending, problem: query.problem });
+  }, [onResolved, org, text, namesRead, query.pending, query.problem]);
+  return null;
 }
 
 /** One option of the listbox. */
@@ -163,11 +204,14 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
       numbered?.status === 'found' && numbered.task !== null ? (state.tasks.tasks[numbered.task] ?? null) : null,
     app.store,
   );
-  // a query the parser took is resolved with the organization's names once they are read (module comment)
+  // a query the parser took is resolved with the organization's names once they are read (module comment), by
+  // `QueryResolver`, which is mounted only then; its state counts only for the text and the organization it resolved
   const parsedQuery = kind.kind === 'query' && !isProblem(kind.parsed);
-  const userId = useStore((state) => state.me.userId, app.store);
-  const namesRead = useNamesRead(org, parsedQuery);
-  const query = useQuery(org, kind.kind === 'query' ? kind.text : '', userId, parsedQuery && namesRead === 'read');
+  const [resolution, setResolution] = useState<Resolution | null>(null);
+  const resolved =
+    kind.kind === 'query' && resolution?.org === org && resolution.text === kind.text ? resolution : null;
+  const namesRead: NamesRead = resolved?.namesRead ?? 'reading';
+  const query = { pending: resolved?.pending ?? false, problem: resolved?.problem ?? null };
   // a text the parser took without an operator or a keyword in capitals may as well be a title (`marked` of
   // `classifySearch`): its title search stays the first option, the query is only offered beside it, and it is never
   // said as a refused query - a text the resolver refuses is simply a title
@@ -338,6 +382,7 @@ export function SearchBox({ org, onDone }: { readonly org: string; readonly onDo
         </p>
       </div>
       <LiveRegion text={said} testId="work.search.live" />
+      {kind.kind === 'query' && parsedQuery && <QueryResolver org={org} text={kind.text} onResolved={setResolution} />}
     </div>
   );
 }
