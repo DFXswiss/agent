@@ -191,7 +191,7 @@ def test_the_window_of_the_newest_word_sets_the_floors_not_a_stale_one() -> None
     assert found is not None
     assert (found.reset, found.remaining, found.devices) == (now + 3060, 5200, 2)
     assert view.window_of([stale, newest]) == now + 3060
-    # without `seen` (an older daemon) the hub's receipt counts and the earliest reset of equally new words wins
+    # a Word built without `seen`: the hub's receipt counts and the earliest reset of equally new words wins
     assert view.window_of([word("a", 1, reset=2000.0), word("b", 1, reset=3000.0)]) == 2000.0
 
 
