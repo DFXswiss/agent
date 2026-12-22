@@ -191,6 +191,7 @@ describe('the figures of the page', () => {
       vms: 40,
       activeVms: 9,
       activeSessions: 14,
+      // ADR-1836: this hub sends no test VMs per kind - not known, never zero
       testVms: null,
       activeTestVms: null,
       low: 1,
@@ -224,7 +225,7 @@ describe('the figures of the page', () => {
     });
     expect(vmCount(counted.devices[0]!)).toBe(11);
     expect(counted.devices[0]!.group_counts).toMatchObject({ agent: 1, pool: 5, stopped: 3, broken: 2 });
-    // an older hub sends no test VMs per device (ADR-1836): not known, never zero
+    // ADR-1836: a hub that names no active test VMs of the device - not known, never zero
     expect(counted.devices[0]!.active).toEqual({ sessions: 2, vms: 1, tests: null });
     expect(fleetCounts(counted)).toMatchObject({ vms: 11, activeVms: 1, activeSessions: 2 });
     // a hub of ADR-1836 counts the test VMs apart, per kind

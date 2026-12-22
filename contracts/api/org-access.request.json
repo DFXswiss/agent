@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-access.request.json",
+  "title": "GET /v1/orgs/{org}/access request",
+  "description": "query parameters (03-api.md section 4.3): `after` the user ID of the last member of the previous page, `limit` the page size (default 100, at most 200)",
+  "type": "object",
+  "properties": {
+    "after": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
+  "additionalProperties": false
+}

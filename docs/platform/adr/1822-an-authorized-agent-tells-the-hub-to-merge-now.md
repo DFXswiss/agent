@@ -71,7 +71,8 @@ A refused request named only its first reason.
 
 - "Merge every ready pull request of the agent repository" is one command of the orchestrator, and its answer names what merged and what blocks each other one.
 - Nothing merges that ADR-1660 would not merge: the executor decides at the current head, right before its single write.
-- Until a merge manager grants the person merges of a repository and base, `pr merge` answers `no_grant`; that grant is a merge manager's decision, which the merge manager's local agent or hosted orchestrator may carry out on their word ([ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), amendment of 2026-12-22).
+- Until a merge manager grants the person merges of a repository and base, `pr merge` answers `no_grant`; that grant is a merge manager's decision.
+  The merge manager's local agent or hosted orchestrator may carry it out on their word ([ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), amendment of 2026-12-22).
 - The web client still shows the request's state and reason; showing `blockers` there is a later step of the web client.
 
 ## Alternatives considered

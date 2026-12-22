@@ -71,7 +71,8 @@ The owner's decision of 2026-12-21 removes both completely: no person has to tak
 ## Consequences
 
 - A finished pull request like #1893 is marked ready and merged without a person's click, a manual merge or a separate approval because the requester is an agent.
-- What a person decided before stays a person's: the freeze, holds, the opt-out, releases; for grants and managers "Amendment (2026-12-22)" below holds.
+- What a person decided before stays a person's: the freeze, holds, the opt-out, releases.
+  For grants and managers "Amendment (2026-12-22)" below holds.
 - A runner and a hub of this release go together: the runner sends `merge_target` only to a hub of `limits.api` 8, and the hub refuses a merge without it.
 - A guest of an older golden gets the merge request as a failed answer that names it (`without_merge_request`); the hub still carries it out.
 
