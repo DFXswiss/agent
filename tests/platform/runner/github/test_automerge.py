@@ -503,9 +503,10 @@ def fake(routes: dict[tuple[str, str], Any] | None = None) -> Any:
 
 
 def test_the_trusted_file_reads_or_fails_in_its_form() -> None:
-    """`trusted_config`, which the light-check and Ready rules use (`checks_rule`, `ready_rule`): the file of the
-    default branch, `{}` without one, `Unread` for an answer without content or a file out of form, and any other
-    failure of GitHub raised. Since WP-29a no attempt of the device reads it; these rules still do."""
+    """`trusted_config`: the file of the default branch, `{}` without one, `Unread` for an answer without content or a
+    file out of form, and any other failure of GitHub raised. Since WP-29a no attempt of the device reads it, and since
+    #2106 no module of `src` calls it; only the frozen light-check rule `checks_rule_original` of the hub's parity tests
+    does (its removal is a follow-up)."""
 
     async def body() -> None:
         assert await automerge.trusted_config(fake({CONFIG_ROUTE: contents(CONFIG)}), REPO, "main") == CONFIG

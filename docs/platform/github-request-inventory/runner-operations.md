@@ -81,6 +81,7 @@ Callers of E1 (`request`, `items`, `graphql`, `graphql_read`, `graphql_try`) in 
 - `a38.py` (`GuardApi.request`, `GuardApi.paginate`, `poster_id`), `access.py`, `actions.py`, `app.py`, `branches.py`, `bundle.py`, `checkout.py`, `comments.py`, `commit.py`.
 - `device_flow.py`, `dispatch.py`, `fork.py`, `identity.py`, `issues.py`, `label_ci.py`, `merge.py`, `merge_base.py`, `migration_numbers.py`, `ops.py` (`app_installation_lists`).
 - `checks_rule.py` holds two more call sites of E1 that no code reaches (R-115, R-117).
+  Removed by #2106 (2026-12-22): `checks_rule.py` is gone from the runner, and with it R-115 and R-117.
 - `people.py`, `precheck.py`, `pull_list.py`, `pull_text.py`, `pull_update.py`, `pullbatch.py`, `pullquery.py`, `pulls.py`, `push.py`, `reach.py`, `ready_rule.py`, `rebase.py`, `repos.py`, `review_once.py`, `revoke.py`, `start_conflicts.py`, `text_gate.py`.
 
 Callers of E1 in the background modules:
@@ -291,6 +292,8 @@ A write is marked **WRITE** in the endpoint column.
 | R-142 | src/agent_runner/github/start_conflicts.py | _common | REST | `GET /repos/{r}/compare/{tip}...{head}`, encoded; `<owner>:<branch>` for a fork's head | Same, both types, unless the start is the tip itself | Once; then R-103, R-104, R-080 when both sides diverged. | write, calling type, core | The merge base; a `404` is no common history, both sides just read. | None; per pair. |
 | R-143 | src/agent_runner/github/branches.py | _made | REST | `GET /repos/{r}/git/ref/heads/{branch}`, in the fork when routed | A repeated `github.create_branch` (attempt above 1, ADR-2039), before R-140 | Once per repeated attempt. | write, `github.create_branch`, core | Whether an earlier attempt created the branch at the resolved commit. | Now; a lost answer. |
 
+Removed by #2106 (2026-12-22): R-115 and R-117 are gone with `checks_rule.py`, and R-116 `automerge.trusted_config` has no caller in `src` any more; its removal is a follow-up.
+
 Notes:
 
 1. `identity.resolved` wraps every `github.*` pre-check except `github.request_connection` and `github.list_identities`; `listing.execute`, `commit._person` and `identity.signs_for` call `check_account` as well, each once per record version.
@@ -350,7 +353,7 @@ Notes:
 | `UNREACHABLE_LIMIT`, `MAX_EXPIRES` | github/device_flow.py | 5, 3600 s | Failed polls in a row; the longest flow. |
 | `CALL_TIMEOUT_S`, `MAX_PAGES` | github/a38.py | 120 s, 30 | One guard request; the guard's pagination. |
 | `COMMENT_PAGES` | github/review_once.py, github/label_ci.py | 10 | Comment pages read for the review facts. |
-| `WORKFLOW_PAGES` | github/checks_rule.py | 10 | Workflow run pages of the light-check rule, which no code reaches. |
+| `WORKFLOW_PAGES` | github/checks_rule.py | 10 | Workflow run pages of the light-check rule, which no code reaches; removed by #2106 (2026-12-22). |
 | `FILE_PAGES` | github/pull_text.py | `readme_only.MAX_FILES // 100` | File pages of the Markdown-only read. |
 | `MAX_FILE_PAGES` | github/migration_numbers.py | 30 | File pages of the migration check. |
 | `SCAN_PER_PAGE`, `SCAN_PAGES` | github/issues.py | 100, 10 | The pages one `list_issues` reads. |
@@ -815,6 +818,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 - R-137, R-138: downloads of pinned content outside the client and outside every budget; they were missing before the adversarial check.
 - R-139: `c-content` as the nearest code; it is a session's own request with a released credential and lies outside the plan.
 - R-115, R-116, R-117: `none`; nothing outside `github/checks_rule.py` names that module, and `automerge.trusted_config` is called only from it.
+  Removed by #2106 (2026-12-22): `checks_rule.py` is gone, so R-115 and R-117 are gone and `automerge.trusted_config` (R-116) has no caller in `src`; its removal is a follow-up.
   The pre-check of `github.merge` left the light-check rule to the hub with WP-29c (note 18), and the device carries out no auto-merge attempt any more.
 - A scan of the syntax trees of `src/` for functions that only unreached code names found no other row without a caller.
 - R-140 to R-142: the reads of the conflict check of ADR-2039, which the owner allowed on 2026-12-22 as a limited, temporary exception to E-93 (KONZEPT E-93, "Ausnahme des Auftraggebers"); the central synchronization replaces them with the packages named, together with the implementation of E-93.

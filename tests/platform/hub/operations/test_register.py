@@ -475,6 +475,16 @@ CORE_REPO_REFERRERS = (
 )
 """The tables outside `CORE_PULL_TABLES` that reference `hub.core_repo`: no pull request table, but each names a core
 pull request only of a listed core repository of one organization (`org_id`)."""
+LINK_PULLS = {
+    # ADR-1316 P3 (migration `20261221213001_pr_watch_pull`): the core pull request of a watched link, null for a
+    # repository the hub does not keep as core (ADR-1137 section 8)
+    "pr_link_watch": ("repo_id", "number"),
+    # ADR-695 section 1 amendment of 2026-12-22 (migration `20261222193551_pr_link_auto_merge_pull`): the core pull
+    # request of a link's auto-merge setting, so an opt-out holds its pull request, null as above
+    "pr_link_auto_merge": ("repo_id", "number"),
+}
+"""The link tables that keep beside a sealed link the core pull request it names - the row ID of a listed core
+repository (`hub.core_repo`) and the number - and no other name of a pull request."""
 CORE_SETTINGS = {
     # ADR-1516 section 1 (migration `20261217195912_pull_overview`): an organization's setting of the open pull request
     # overview, at most one row per organization with the ordered `owner/name` of its repositories as an admin wrote
@@ -588,7 +598,7 @@ def test_no_pull_request_table(ops: Ops) -> None:
         " WHERE c.contype = 'f' AND c.confrelid = 'hub.core_repo'::regclass"
     )
     assert sorted(name for (name,) in bound) == sorted(
-        (set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL) | set(CORE_REPO_REFERRERS)
+        (set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL) | set(CORE_REPO_REFERRERS) | set(LINK_PULLS)
     )
     by_pull = ops.desk.rows(
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"
@@ -603,7 +613,12 @@ def test_no_pull_request_table(ops: Ops) -> None:
     assert sorted(name for (name, _) in referrers_owned) == sorted(CORE_REPO_REFERRERS)
     watched = ops.desk.rows(HUB_COLUMNS + " AND c.relname IN ('pr_link_watch', 'pr_link_notice', 'pr_link_auto_merge')")
     assert {table for (table, _) in watched} == {"pr_link_watch", "pr_link_notice", "pr_link_auto_merge"}
-    assert not any(word in name for (_, name) in watched for word in ("url", "title", "repo", "path", "number"))
+    assert not any(
+        word in name
+        for (table, name) in watched
+        if name not in LINK_PULLS.get(table, ())
+        for word in ("url", "title", "repo", "path", "number")
+    )
     operation = ops.desk.rows(HUB_COLUMNS + " AND c.relname = 'operation'")
     assert operation
     assert not any("pull" in name or "url" in name or "title" in name for (_, name) in operation)
