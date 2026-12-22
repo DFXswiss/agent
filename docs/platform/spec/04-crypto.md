@@ -656,7 +656,7 @@ The reference functions are `agent_hub.deploy.mailbox` and `agent_hub.deploy.ssh
   The platform never writes an allowed-signers list.
 - **Gate texts**
   The proposal's text is the deploy gate's request text and the status text the gate's status text; the hub's mailbox code parses neither.
-  Only the release approval of ADR-1821 parses the proposal text of its one target, which the browser sends to it in the clear (`agent_hub.release.text`).
+  At the hub the release approval of ADR-1821 parses the proposal text of its one target, which the browser sends to it in the clear, and its merge check parses the stored text again (`agent_hub.release.text`, `agent_hub.release.gate`).
 
 ### 4.5 Device request and response **(new)**
 
@@ -2382,7 +2382,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   the nonces of the device's requests for 600 seconds and the audit rows `deploy.target`, `deploy.entry` and `deploy.auth_refused`.
   These tables and audit rows hold no label, repository, gate target, commit, request or status text or signature: they stay sealed in the record and the boxes.
   The one-step release of ADR-1821 is the exception: for its approval the browser gives the hub the release text, the device's proposal signature and the approval signature in the clear (`POST /v1/workgroups/{wg}/release-approvals`, 03-api.md).
-  The hub keeps them with the pull request's number and its base, head and tree commits (`hub.release_request`, `hub.release_approval`); that text names the repository and the gate target
+  The hub keeps them with the pull request's number and its base and head commits and the tree of GitHub's computed merge (`hub.release_request`, `hub.release_approval`); that text names the repository and the gate target
   - Purpose: the approval passkeys of a person, the device API, the rate limits and the order of the entries, audit; for the release of ADR-1821 the hub's own check of the approvals before its merge
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF
