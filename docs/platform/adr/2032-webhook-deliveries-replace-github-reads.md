@@ -133,6 +133,7 @@ Completeness is shown by the exit functions: every request leaves through one of
 - Every Agent API call and every statement behind it stays within 100 ms on every request ([E-87](../KONZEPT.md#e-87), ADR-1191); the projector's own statements are held to the same bound.
 - The projector applies one delivery per transaction with a bounded number of indexed statements and never computes over a whole table.
 - The hub deletes nothing ([E-66](../KONZEPT.md#e-66)): the mirror's overwritten rows go to `hub.row_history`, and the plan's section 9 bounds their growth.
+- Amended on 2026-12-22 (S3a, #2110): the tables written only from deliveries are of the class `projection` instead, rebuilt from the append-only `hub.github_delivery_raw`, each row naming its delivery in `seq`; the plan's section 4.1 gives the reason.
 
 ### 3.11 An act that cannot be taken back is confirmed by one read
 

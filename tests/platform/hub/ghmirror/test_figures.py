@@ -35,8 +35,9 @@ def test_the_figures_name_the_position_the_lag_the_outcomes_the_reasons_and_the_
         " (gen_random_uuid(), 'pull', 'mirror_behind', '{draft}', now()), (gen_random_uuid(), 'pull', 'equal', '{}',"
         " now())"
     )
-    writer.execute("INSERT INTO hub.gh_count (day, outcome, name, count) VALUES (%s, 'pull', 'mirror_behind', 1)",
-                   (NOW.date(),))
+    writer.execute(
+        "INSERT INTO hub.gh_count (day, outcome, name, count) VALUES (%s, 'pull', 'mirror_behind', 1)", (NOW.date(),)
+    )
     found = figures.measure(writer, NOW + timedelta(seconds=40))
     assert (found.position, found.behind, found.lag_seconds) == (4, 1, 30.0)
     assert found.deliveries == (
@@ -49,7 +50,8 @@ def test_the_figures_name_the_position_the_lag_the_outcomes_the_reasons_and_the_
     assert found.differences == (("pull", "mirror_behind", 1),)
     assert found.found == (("pull", "mirror_behind", 1),)
     shown = found.as_dict()
-    assert shown["behind"] == 1 and shown["ties"] == [{"table": "gh_pull", "count": 1}]
+    assert shown["behind"] == 1
+    assert shown["ties"] == [{"table": "gh_pull", "count": 1}]
     assert shown["differences_found"] == [{"subject": "pull", "cause": "mirror_behind", "count": 1}]
     lines = figures.lines(found)
     assert "agent_hub_github_mirror_lag_seconds 30.0" in lines

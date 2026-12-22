@@ -163,7 +163,5 @@ def every_text(connection: Connection) -> str:
     """Every row of every table of the mirror as text."""
     tables = ("gh_repo", "gh_pull", "gh_pull_event", "gh_label", "gh_comment", "gh_a38_review", "gh_sync_reason")
     return "\n".join(
-        str(row[0])
-        for table in tables
-        for row in connection.execute(f"SELECT t::text FROM hub.{table} t").fetchall()  # noqa: S608 - fixed names
+        str(row[0]) for table in tables for row in connection.execute(f"SELECT t::text FROM hub.{table} t").fetchall()
     )

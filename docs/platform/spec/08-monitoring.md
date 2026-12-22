@@ -356,6 +356,19 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_hub_github_delivery_bytes_total` (bytes of the stored GitHub deliveries' bodies since the hub process started, by event; the bytes per delivery are this over `agent_hub_github_deliveries_total`; hub textfile, ADR-2032 S0, W4 of ADR-1937; Grafana rule `agent-hub-github-deliveries-fill-disk`)
   - Type: counter
   - Labels: `event`
+- Metric: `agent_hub_github_mirror_position` / `agent_hub_github_mirror_behind` / `agent_hub_github_mirror_lag_seconds` (the mirror of ADR-2032 S3a: the `seq` of the last stored delivery the projector applied, the stored deliveries it has not applied yet, and the age of the oldest of them, 0 without one - the projector's lag;
+  hub textfile, `agent_hub.ghmirror.figures`, only while the switch `github_mirror` is on)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_hub_github_mirror_deliveries_total` (the stored deliveries the projector took, by outcome - `projected`, `skipped` for an event or action this version does not project, `failed`, `unreadable` - and by the event or `<event>.<action>`; `hub.gh_count`) / `agent_hub_github_mirror_ties_total` (ties of the order rule, by table)
+  - Type: counter
+  - Labels: `outcome`, `name` / `table`
+- Metric: `agent_hub_github_mirror_reasons_open` (open reasons of `hub.gh_sync_reason`, by the kind of object and the cause) / `agent_hub_github_mirror_differences` (the comparison's current differences to `hub.core_pull` and `hub.core_review`, by subject and cause)
+  - Type: gauge
+  - Labels: `kind`, `cause` / `subject`, `cause`
+- Metric: `agent_hub_github_mirror_differences_total` (the comparison's differences, each counted once when a row's cause turns to it; per UTC day in `hub.gh_count`, outcome `pull` or `review` - the measurement "differences per day by cause" of package S3)
+  - Type: counter
+  - Labels: `subject`, `cause`
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`

@@ -21,10 +21,11 @@ An A38 review record (`hub.core_review` against `hub.gh_a38_review`, by comment 
 defects, model, the merge signal and the author agree; `not_projected` without a record, `ended` when the mirror saw the
 comment deleted or no longer holding a record, `projection` for any other difference.
 
-Each page is three statements, all by primary key or unique index: the page with the mirror's rows (`PULLS`,
-`REVIEWS`), the stored results of its rows (`STORED`), the changed results (`WRITE`), and the counts (`COUNT` of the
-projector) and the position (`MOVE`). The job runs every `PASS_SECONDS` while the switch `github_mirror` is on, at most
-`PAGES` pages per table.
+Each page is a transaction of at most six statements, every one by a primary key or a unique index: the position
+(`POSITION`), the page with the mirror's rows (`PULLS`, `REVIEWS`), the stored results of its rows (`STORED`), the
+changed results (`WRITE`), one count per cause with new differences (`COUNT` of the projector; at most six causes) and
+the new position (`MOVE`). The job runs every `PASS_SECONDS` while the switch `github_mirror` is on, at most `PAGES`
+pages per table.
 """
 
 from __future__ import annotations
@@ -174,7 +175,7 @@ def run(context: Any, clock: Callable[[], datetime] | None = None, pages: int = 
     for subject in ("pull", "review"):
         for _ in range(pages):
             with transaction(context.pool) as connection:
-                done = compare_page(connection, subject, now_of())
+                done = compare_page(connection, subject, now_of(), PAGE)
             compared += done
             if done < PAGE:
                 break

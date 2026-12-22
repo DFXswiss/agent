@@ -55,27 +55,52 @@ def life() -> list[Sent]:
     repo.refs["refs/heads/feature"] = NEXT_HEAD
     edited = pull(labels=["ci", "ready"], body=f"Fix.\nAuto-merge class: bugfix\n{MARKER}")
     draft = pull(labels=["ci", "ready"], body=f"Fix.\nAuto-merge class: bugfix\n{MARKER}", draft=True)
-    merged = pull(labels=["ci", "ready"], body=f"Fix.\nAuto-merge class: bugfix\n{MARKER}", draft=True,
-                  state="merged", merged_at=7000, closed=7000, merged_sha="e" * 40)
+    merged = pull(
+        labels=["ci", "ready"],
+        body=f"Fix.\nAuto-merge class: bugfix\n{MARKER}",
+        draft=True,
+        state="merged",
+        merged_at=7000,
+        closed=7000,
+        merged_sha="e" * 40,
+    )
     head_repo = double()
     return [
         Sent("pull_request", gh.pull_request(head_repo, first, "opened", 2000, sender="dev-one")),
-        Sent("pull_request", gh.pull_request(head_repo, labeled, "labeled", 3000, sender="dev-one",
-                                             label=gh.label_object(head_repo, "ready"))),
-        Sent("pull_request", gh.pull_request(repo, labeled, "synchronize", 4000, sender="dev-one",
-                                             before="a" * 40, after=NEXT_HEAD)),
-        Sent("pull_request", gh.pull_request(repo, edited, "edited", 5000, sender="dev-one",
-                                             changes={"body": {"from": "old"}})),
+        Sent(
+            "pull_request",
+            gh.pull_request(
+                head_repo, labeled, "labeled", 3000, sender="dev-one", label=gh.label_object(head_repo, "ready")
+            ),
+        ),
+        Sent(
+            "pull_request",
+            gh.pull_request(repo, labeled, "synchronize", 4000, sender="dev-one", before="a" * 40, after=NEXT_HEAD),
+        ),
+        Sent(
+            "pull_request",
+            gh.pull_request(repo, edited, "edited", 5000, sender="dev-one", changes={"body": {"from": "old"}}),
+        ),
         Sent("pull_request", gh.pull_request(repo, draft, "converted_to_draft", 6000, sender="maintainer")),
         Sent("pull_request", gh.pull_request(repo, merged, "closed", 7000, "maintainer", sender="maintainer")),
-        Sent("issue_comment", gh.issue_comment(repo, 12, "created", 3500, comment=41, body=FIRST, user="reviewer",
-                                               created=3500)),
-        Sent("issue_comment", gh.issue_comment(repo, 12, "edited", 4500, comment=41, body=SECOND, user="reviewer",
-                                               created=3500)),
-        Sent("issue_comment", gh.issue_comment(repo, 3, "created", 3600, pull=False, comment=42,
-                                               body=f"A note {MARKER}", user="dev-two")),
-        Sent("issue_comment", gh.issue_comment(repo, 3, "deleted", 3700, pull=False, comment=42,
-                                               body=f"A note {MARKER}", user="dev-two", created=3600)),
+        Sent(
+            "issue_comment",
+            gh.issue_comment(repo, 12, "created", 3500, comment=41, body=FIRST, user="reviewer", created=3500),
+        ),
+        Sent(
+            "issue_comment",
+            gh.issue_comment(repo, 12, "edited", 4500, comment=41, body=SECOND, user="reviewer", created=3500),
+        ),
+        Sent(
+            "issue_comment",
+            gh.issue_comment(repo, 3, "created", 3600, pull=False, comment=42, body=f"A note {MARKER}", user="dev-two"),
+        ),
+        Sent(
+            "issue_comment",
+            gh.issue_comment(
+                repo, 3, "deleted", 3700, pull=False, comment=42, body=f"A note {MARKER}", user="dev-two", created=3600
+            ),
+        ),
         Sent("label", gh.label(repo, "ready", "created")),
         Sent("label", gh.label(repo, "ready", "edited", color="00ff00", previous="ready")),
     ]
@@ -172,8 +197,9 @@ def test_a_deleted_comment_is_final_and_its_review_record_ends(writer: Connectio
 
 
 def test_a_comment_edited_out_of_a_review_ends_its_record_and_a_new_one_starts_it_again(writer: Connection) -> None:
-    deliver(writer, [Sent("issue_comment", gh.issue_comment(double(), 12, "created", 3500, comment=41, body=FIRST))],
-            NOW)
+    deliver(
+        writer, [Sent("issue_comment", gh.issue_comment(double(), 12, "created", 3500, comment=41, body=FIRST))], NOW
+    )
     plain = Sent("issue_comment", gh.issue_comment(double(), 12, "edited", 3600, comment=41, body="Nothing here."))
     deliver(writer, [plain], NOW)
     assert one(writer, "SELECT ended, as_of FROM hub.gh_a38_review")[0] is True
@@ -188,8 +214,14 @@ def test_a_label_follows_its_deliveries_and_a_deleted_label_stays_deleted(writer
     label_id = one(writer, "SELECT id FROM hub.gh_label")[0]
     deliver(writer, [Sent("label", gh.label(repo, "ready", "edited", color="ff0000"))], NOW)
     assert one(writer, "SELECT id, color, deleted FROM hub.gh_label") == (label_id, "ff0000", False)
-    deliver(writer, [Sent("label", gh.label(repo, "ready", "deleted", color="ff0000")),
-                     Sent("label", gh.label(repo, "ready", "edited", color="0000ff"))], NOW)
+    deliver(
+        writer,
+        [
+            Sent("label", gh.label(repo, "ready", "deleted", color="ff0000")),
+            Sent("label", gh.label(repo, "ready", "edited", color="0000ff")),
+        ],
+        NOW,
+    )
     assert one(writer, "SELECT color, deleted FROM hub.gh_label") == ("ff0000", True)
     deliver(writer, [Sent("pull_request", gh.pull_request(repo, pull(labels=["ready"]), "labeled", 3000))], NOW)
     assert one(writer, "SELECT deleted FROM hub.gh_label") == (True,)
@@ -209,9 +241,7 @@ def test_no_text_is_a_column(writer: Connection) -> None:
     deliver(writer, doubled(life()), NOW)
     assert MARKER not in every_text(writer)
     assert "Second review with" not in every_text(writer)
-    assert one(writer, "SELECT text_digest FROM hub.gh_comment WHERE id = 42") == (
-        facts.digest(f"A note {MARKER}"),
-    )
+    assert one(writer, "SELECT text_digest FROM hub.gh_comment WHERE id = 42") == (facts.digest(f"A note {MARKER}"),)
 
 
 def test_a_delivery_it_cannot_apply_never_stops_the_projector(
@@ -232,8 +262,9 @@ def test_a_delivery_it_cannot_apply_never_stops_the_projector(
         ("failed", "issue_comment"),
         ("projected", "pull_request"),
     ]
-    reasons = writer.execute("SELECT kind, object_id, repository_id, cause, detail FROM hub.gh_sync_reason"
-                             " ORDER BY seq").fetchall()
+    reasons = writer.execute(
+        "SELECT kind, object_id, repository_id, cause, detail FROM hub.gh_sync_reason ORDER BY seq"
+    ).fetchall()
     assert reasons == [
         ("delivery", None, None, "unreadable", None),
         ("delivery", None, None, "unreadable", None),
@@ -251,7 +282,9 @@ def test_a_delivery_it_cannot_apply_never_stops_the_projector(
     failed = deliver(writer, [good], NOW)
     assert [(step.outcome, step.name) for step in failed] == [("failed", "pull_request")]
     assert one(writer, "SELECT kind, cause, detail FROM hub.gh_sync_reason ORDER BY seq DESC LIMIT 1") == (
-        "delivery", "failed", "RuntimeError",
+        "delivery",
+        "failed",
+        "RuntimeError",
     )
     assert "ghmirror.project seq=" in caplog.text
     assert one(writer, "SELECT seq FROM hub.gh_projection WHERE name = 'projector'") == (failed[0].seq,)
@@ -278,6 +311,7 @@ def test_an_unknown_event_or_action_is_counted_by_name_and_skipped(writer: Conne
         Sent("projects_v3_item", gh.event_payload("projects_v3_item", repo, "invented")),
         Sent("pull_request", gh.pull_request(repo, pull(), "stacked", 2000)),
         Sent("issue_comment", gh.issue_comment(repo, 12, "pinned", 2000)),
+        Sent("installation", gh.event_payload("installation", repo)),
     ]
     steps = deliver(writer, sent, NOW)
     assert [(step.outcome, step.name) for step in steps] == [
@@ -285,6 +319,7 @@ def test_an_unknown_event_or_action_is_counted_by_name_and_skipped(writer: Conne
         ("skipped", "projects_v3_item"),
         ("skipped", "pull_request.stacked"),
         ("skipped", "issue_comment.pinned"),
+        ("skipped", "installation"),
     ]
     assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (0,)
     assert one(writer, "SELECT full_name FROM hub.gh_repo") == ("invented-org/mirror",)

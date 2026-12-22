@@ -49,6 +49,8 @@ OTHER_BRACES = {
     "20261221135740_merge_operation": "'^[a-z0-9._-]{1,100}/[a-z0-9._-]{1,100}$'",
     "20261221172108_core_review_model": "'^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$'",
     "20261221213000_github_delivery_raw": "'^[A-Za-z0-9-]{1,64}$'",
+    # the quantifiers of the mirror's checks (ADR-2032 S3a)
+    "20261222201947_github_mirror": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

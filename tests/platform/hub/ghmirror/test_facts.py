@@ -29,13 +29,20 @@ def test_a_pull_request_gives_its_facts_its_event_and_its_labels() -> None:
     repo = double()
     repo.labels["ci"] = Label(31, "ci", "00FF00")
     found = facts.read("pull_request", gh.pull_request(repo, pull(), "opened", 2000, sender="dev-one"))
-    assert found.skipped is None and found.comment is None
-    assert found.repo == facts.RepoFact(7, 70, "invented-org", "invented-org/mirror", False, False, False, "main",
-                                        False, at(0))
+    assert found.skipped is None
+    assert found.comment is None
+    assert found.repo == facts.RepoFact(
+        7, 70, "invented-org", "invented-org/mirror", False, False, False, "main", False, at(0)
+    )
     pulled = found.pull
     assert pulled is not None
     assert (pulled.id, pulled.repository_id, pulled.number, pulled.state, pulled.merged, pulled.draft) == (
-        1212, 7, 12, "open", False, False,
+        1212,
+        7,
+        12,
+        "open",
+        False,
+        False,
     )
     assert (pulled.author_login, pulled.author_id) == ("dev-one", gh.user_id("dev-one"))
     assert (pulled.head_ref, pulled.head_sha, pulled.head_repository_id) == ("feature", HEAD, 7)
@@ -45,8 +52,9 @@ def test_a_pull_request_gives_its_facts_its_event_and_its_labels() -> None:
     assert (pulled.declared_class, pulled.declared_switches) == (None, ())
     assert pulled.text_digest == facts.digest(f"Add a thing {MARKER}", f"What it does. {MARKER}")
     assert found.labels == (facts.LabelFact(31, 7, "ci", "00ff00", False),)
-    assert found.pull_event == facts.PullEventFact(1212, 7, 12, "opened", at(2000), gh.user_id("dev-one"), "dev-one",
-                                                   None)
+    assert found.pull_event == facts.PullEventFact(
+        1212, 7, 12, "opened", at(2000), gh.user_id("dev-one"), "dev-one", None
+    )
 
 
 @pytest.mark.parametrize(
@@ -76,7 +84,8 @@ def test_a_merged_pull_request_names_its_merge() -> None:
     payload = gh.pull_request(double(), pull(), "auto_merge_enabled", 2000)
     payload["pull_request"]["auto_merge"] = {"merge_method": "merge"}
     enabled = facts.read("pull_request", payload).pull
-    assert enabled is not None and enabled.auto_merge
+    assert enabled is not None
+    assert enabled.auto_merge
 
 
 @pytest.mark.parametrize(
@@ -98,7 +107,9 @@ def test_each_action_names_what_it_changed(action: str, extra: dict[str, Any], d
     found = facts.read("pull_request", gh.pull_request(double(), pull(), action, 2000, sender="dev-two", **extra))
     assert found.pull_event is not None
     assert (found.pull_event.action, found.pull_event.detail, found.pull_event.actor_login) == (
-        action, detail, "dev-two",
+        action,
+        detail,
+        "dev-two",
     )
 
 
@@ -137,7 +148,7 @@ def test_a_known_event_without_a_field_it_needs_names_the_field(
 def test_a_label_out_of_form_is_a_missing_field_and_a_colour_out_of_form_is_none() -> None:
     payload = opened()
     payload["pull_request"]["labels"] = [{"name": "no-id"}]
-    with pytest.raises(facts.Missing, match="pull_request.labels"):
+    with pytest.raises(facts.Missing, match=r"^pull_request\.labels$"):
         facts.read("pull_request", payload)
     assert facts.label({"id": 3, "name": "x", "color": "zz00zz"}, 7) == facts.LabelFact(3, 7, "x", None, False)
     assert facts.label({"id": 3, "name": "x", "color": 7}, 7) == facts.LabelFact(3, 7, "x", None, False)
@@ -159,9 +170,11 @@ def test_a_repository_is_kept_only_when_it_names_itself_completely() -> None:
     naive["repository"]["updated_at"] = "2026-12-22T10:00:00"
     assert facts.repository(naive) is None
     deleted = facts.read("repository", gh.event_payload("repository", double(), "deleted"))
-    assert deleted.repo is not None and deleted.repo.deleted
+    assert deleted.repo is not None
+    assert deleted.repo.deleted
     renamed = facts.read("repository", gh.event_payload("repository", double(), "renamed"))
-    assert renamed.repo is not None and not renamed.repo.deleted
+    assert renamed.repo is not None
+    assert not renamed.repo.deleted
     with pytest.raises(facts.Missing, match="repository"):
         facts.read("repository", _without(gh.event_payload("repository", double(), "edited"), "repository", "id"))
 
@@ -184,8 +197,12 @@ def test_every_other_event_and_action_is_skipped_by_its_name_and_keeps_its_repos
 
 
 def test_a_comment_gives_its_facts_the_digest_of_its_text_and_its_review_record() -> None:
-    plain = facts.read("issue_comment", gh.issue_comment(double(), 3, "created", 2500, pull=False, comment=9,
-                                                           body=f"Hello {MARKER}", user="dev-two", created=2400))
+    plain = facts.read(
+        "issue_comment",
+        gh.issue_comment(
+            double(), 3, "created", 2500, pull=False, comment=9, body=f"Hello {MARKER}", user="dev-two", created=2400
+        ),
+    )
     comment = plain.comment
     assert comment is not None
     assert (comment.id, comment.number, comment.target, comment.deleted) == (9, 3, "issue", False)
@@ -198,37 +215,51 @@ def test_a_comment_gives_its_facts_the_digest_of_its_text_and_its_review_record(
         2, "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "no_defect", 0, "01a27476-3fa3-7a69-99dc-a9f86364b961", False
     )
     assert reviewed.comment.target == "pull"
-    invalid = facts.read("issue_comment", gh.issue_comment(double(), 12, "created", 2500,
-                                                             body=review_text("first-defects.txt")))
-    assert invalid.comment is not None and invalid.comment.review is not None
+    invalid = facts.read(
+        "issue_comment", gh.issue_comment(double(), 12, "created", 2500, body=review_text("first-defects.txt"))
+    )
+    assert invalid.comment is not None
+    assert invalid.comment.review is not None
     assert (invalid.comment.review.outcome, invalid.comment.review.defects) == ("invalid", None)
     gone = facts.read("issue_comment", gh.issue_comment(double(), 12, "deleted", 2600, body=second))
-    assert gone.comment is not None and (gone.comment.deleted, gone.comment.review) == (True, None)
+    assert gone.comment is not None
+    assert (gone.comment.deleted, gone.comment.review) == (True, None)
     blank = facts.read("issue_comment", gh.issue_comment(double(), 12, "created", 2500))
-    assert blank.comment is not None and blank.comment.text_digest == facts.digest(None)
+    assert blank.comment is not None
+    assert blank.comment.text_digest == facts.digest(None)
 
 
 @pytest.mark.parametrize(
     ("path", "field"),
-    [(("comment", "id"), "comment.id"), (("issue", "number"), "issue.number"),
-     (("comment", "created_at"), "comment.created_at"), (("comment", "updated_at"), "comment.updated_at")],
+    [
+        (("comment", "id"), "comment.id"),
+        (("issue", "number"), "issue.number"),
+        (("comment", "created_at"), "comment.created_at"),
+        (("comment", "updated_at"), "comment.updated_at"),
+    ],
 )
 def test_a_comment_without_a_field_it_needs_names_the_field(path: tuple[str, ...], field: str) -> None:
     payload = gh.issue_comment(double(), 12, "created", 2500, comment=9)
     with pytest.raises(facts.Missing) as raised:
         facts.read("issue_comment", _without(payload, *path))
     assert raised.value.field == field
-    assert (raised.value.kind, raised.value.object_id) == (("delivery", None) if field == "comment.id" else
-                                                           ("comment", 9))
+    assert (raised.value.kind, raised.value.object_id) == (
+        ("delivery", None) if field == "comment.id" else ("comment", 9)
+    )
 
 
 def test_a_label_event_gives_the_label_and_its_deletion() -> None:
     created = facts.read("label", gh.label(double(), "ready", "created", color="AABBCC"))
-    assert created.label is None and created.labels[0].name == "ready" and created.labels[0].color == "aabbcc"
+    assert created.label is None
+    assert created.labels[0].name == "ready"
+    assert created.labels[0].color == "aabbcc"
     deleted = facts.read("label", gh.label(double(), "ready", "deleted"))
-    assert deleted.labels == () and deleted.label is not None and deleted.label.deleted
+    assert deleted.labels == ()
+    assert deleted.label is not None
+    assert deleted.label.deleted
     edited = facts.read("label", gh.label(double(), "ready", "edited", previous="old"))
-    assert edited.label is not None and not edited.label.deleted
+    assert edited.label is not None
+    assert not edited.label.deleted
     payload = gh.label(double(), "ready", "created")
     del payload["label"]["id"]
     with pytest.raises(facts.Missing, match="label"):
@@ -238,7 +269,9 @@ def test_a_label_event_gives_the_label_and_its_deletion() -> None:
 def test_the_digest_of_a_fact_leaves_out_its_time() -> None:
     first = facts.read("pull_request", opened()).pull
     later = facts.read("pull_request", gh.pull_request(double(), pull(), "edited", 9000)).pull
-    assert first is not None and later is not None and first.as_of != later.as_of
+    assert first is not None
+    assert later is not None
+    assert first.as_of != later.as_of
     assert facts.fact_digest(first) == facts.fact_digest(later)
     assert facts.fact_digest(first) != facts.fact_digest(facts.read("pull_request", opened(draft=True)).pull)
     assert facts.digest(at(0), b"\x01", (1, 2)) == facts.digest(at(0).isoformat(), "01", [1, 2])

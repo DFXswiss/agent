@@ -2577,6 +2577,18 @@ These are listed as the owner asked; they are no calls of their own.
   It asserts every statement of the owner `job capacity.rebalance` within 100 ms, every kind's work done within three rounds while the holds go on, and no round longer than its retry time and 1 s.
   CI has not run it yet, so the finding stays open until it does (owner order of 2026-12-19).
 
+### F4
+
+- What: the statements of the hub jobs `ghmirror.project` and `ghmirror.compare` and of the mirror's lines of the textfile (ADR-2032 package S3a, behind the switch `github_mirror`; no route), each held to 100 ms as a job's statement (ADR-1191, plan section 9).
+- A job is no call, so it stands here; no route reads the mirror yet.
+- Statements per delivery, each by a primary key or a unique index: the try lock, the next stored delivery, a savepoint, per repository, pull request, comment or edited label its read `FOR UPDATE` and, when the order rule writes, its upsert and the close of its open reasons (a tie opens one instead), a pull request's event and its labels one insert each, a comment's A38 record one upsert or update, the savepoint's release, a count per tie, the delivery's count and the position.
+  At most, with every tie: 16 statements for a `pull_request` delivery, 15 for an `issue_comment`, 14 for a `label`, 10 for any other event.
+- A page of the comparison: the page of `core_pull` or `core_review` with the mirror's rows, the stored results of its rows, the changed results, the new differences' counts and the position.
+- Volume: 2,000 repositories, 50 of them with 50,000 pull requests, 300,000 pull request events, 300,000 comments, 50,000 A38 records, 200,000 reasons (20,000 open), 160,000 stored deliveries, a year of counts, and the pull reader's 50,000 pull requests and 50,000 review rows with their comparison.
+- Measured: 20 calls of each statement after a first one, every call, never an average; the plan of each uses its index (`tests/platform/hub/ghmirror/test_timing.py`, which asserts both).
+  Slowest call per statement on a work VM with 1 core and 2 GiB and PostgreSQL 16 (2026-12-22, #2110 at the head that adds this entry): a comparison page of 200 pull requests 3.5 ms (its read 1.2 ms, its write of 200 results 2.3 ms), of 200 reviews 2.4 ms, the textfile's figures 4.4 ms (their count by name 2.4 ms over 29,200 rows), every statement of the projector at most 0.2 ms; 0 over 100 ms.
+- CI has not run the timing test yet, so the finding stays open until it does (owner order of 2026-12-19).
+
 ## Statements
 
 Reads of hub.audit that no index of hub.audit fits (the indexes per organization, actor, task, session, workgroup, agent and principal by `seq`, the ones by `at`, and the partial `audit_task_action`, `audit_session_action` and `audit_link_outcome`); each scans every audit row of its task or organization in the worst case.

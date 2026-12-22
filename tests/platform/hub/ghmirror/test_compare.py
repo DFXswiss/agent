@@ -8,12 +8,13 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_doubles.github import webhooks as gh
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import GITHUB_MIRROR, Switches
-from agent_hub.ghmirror import compare
+from agent_hub.ghmirror import compare, jobs, projector
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock
 from tests.platform.hub.ghmirror.support import HEAD, Connection, Sent, counts, deliver, double, one, pull, review_text
 
@@ -78,16 +79,35 @@ def core_pull(owner: Connection, repo: UUID, number: int, updated: int, **change
 
 
 def core_review(owner: Connection, repo: UUID, comment: int, **change: Any) -> UUID:
-    values: dict[str, Any] = {"run": 2, "head_sha": REVIEW_HEAD, "result": "no_defect", "defects": 0, "model": MODEL,
-                              "blocks_merge": False, "author": "reviewer"}
+    values: dict[str, Any] = {
+        "run": 2,
+        "head_sha": REVIEW_HEAD,
+        "result": "no_defect",
+        "defects": 0,
+        "model": MODEL,
+        "blocks_merge": False,
+        "author": "reviewer",
+    }
     values.update(change)
     review = new_id(comment)
     owner.execute(
         "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, model,"
         " model_read, blocks_merge, author, at, read_at) VALUES (%s, %s, %s, 12, %s, %s, %s, %s, %s, %s, true, %s, %s,"
         " %s, now())",
-        (review, ORG, repo, comment, values["run"], values["head_sha"], values["result"], values["defects"],
-         values["model"], values["blocks_merge"], values["author"], at(3500)),
+        (
+            review,
+            ORG,
+            repo,
+            comment,
+            values["run"],
+            values["head_sha"],
+            values["result"],
+            values["defects"],
+            values["model"],
+            values["blocks_merge"],
+            values["author"],
+            at(3500),
+        ),
     )
     return review
 
@@ -113,14 +133,19 @@ def test_each_pull_request_and_review_gets_its_cause_and_each_difference_counts_
             Sent("pull_request", gh.pull_request(repo, pull(14, draft=True), "opened", 2000)),
             Sent("pull_request", gh.pull_request(repo, pull(15, labels=["ci", "new"]), "labeled", 2000)),
             Sent("pull_request", gh.pull_request(repo, pull(16, user="someone"), "opened", 2000)),
-            Sent("pull_request", gh.pull_request(repo, pull(17, state="merged", merged_at=2000, closed=2000),
-                                                 "closed", 2000)),
-            Sent("issue_comment", gh.issue_comment(repo, 12, "created", 3500, comment=41, body=SECOND,
-                                                   user="reviewer")),
-            Sent("issue_comment", gh.issue_comment(repo, 12, "created", 3500, comment=44, body=SECOND,
-                                                   user="reviewer")),
-            Sent("issue_comment", gh.issue_comment(repo, 12, "deleted", 3600, comment=44, body=SECOND,
-                                                   user="reviewer")),
+            Sent(
+                "pull_request",
+                gh.pull_request(repo, pull(17, state="merged", merged_at=2000, closed=2000), "closed", 2000),
+            ),
+            Sent(
+                "issue_comment", gh.issue_comment(repo, 12, "created", 3500, comment=41, body=SECOND, user="reviewer")
+            ),
+            Sent(
+                "issue_comment", gh.issue_comment(repo, 12, "created", 3500, comment=44, body=SECOND, user="reviewer")
+            ),
+            Sent(
+                "issue_comment", gh.issue_comment(repo, 12, "deleted", 3600, comment=44, body=SECOND, user="reviewer")
+            ),
             Sent("issue_comment", gh.issue_comment(repo, 12, "created", 3500, comment=45, body=FIRST)),
         ],
         NOW,
@@ -191,6 +216,31 @@ def test_the_walk_goes_in_pages_and_starts_again(writer: Connection, owner: Conn
     assert [walk(writer, "pull", page=2) for _ in range(4)] == [2, 2, 1, 2]
     assert one(writer, "SELECT after_id FROM hub.gh_projection WHERE name = 'compare_pull'")[0] is not None
     assert len(causes(writer)) == 5
+
+
+def test_an_empty_table_is_a_short_page(writer: Connection) -> None:
+    assert (walk(writer, "pull"), walk(writer, "review")) == (0, 0)
+    assert causes(writer) == {}
+
+
+def test_a_pass_stops_after_its_pages(
+    hub_pool: ConnectionPool[Any], writer: Connection, owner: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hooked = core_repo(owner, "invented-org/mirror")
+    for number in range(1, 6):
+        core_pull(owner, hooked, number, 2000)
+    monkeypatch.setattr(compare, "PAGE", 2)
+    features = Switches("local", frozenset({GITHUB_MIRROR}))
+    context = SimpleNamespace(pool=hub_pool, clock=FixedClock(NOW), config=SimpleNamespace(features=features))
+    assert compare.run(context, pages=2) == 4  # two full pages of pull requests, then the reviews' short one
+    assert len(causes(writer)) == 4
+
+
+def test_the_jobs_are_the_projector_and_the_comparison() -> None:
+    assert [(job.name, job.interval_seconds) for job in jobs.JOBS] == [
+        ("ghmirror.project", projector.PASS_SECONDS),
+        ("ghmirror.compare", compare.PASS_SECONDS),
+    ]
 
 
 def test_the_job_compares_both_tables_and_nothing_while_switched_off(

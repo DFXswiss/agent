@@ -230,6 +230,13 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - Which run is "the latest check run of a name" after a re-run is not documented by GitHub; the mirror takes the newest run of one App and one name on a commit, and package S4 fixes the rule by comparing with both `filter=latest` and `filter=all` before any consumer uses it.
 - The CI state of a head, the class of a pull request, `merge_ready`, "behind its base" and the open counts are derived columns, computed when a row they depend on is written, as `hub.core_pull` does today.
 - The task link of a pull request (`hub.core_pull_task`) and the one stored decision per pull request of E-93 point 6 stay where they are and read the mirror.
+- Amended on 2026-12-22, because the code is the fact (S3a, #2110): the tables written only from deliveries keep no row of `hub.row_history`; they are of the class `projection` of `agent_hub.storage.history`, rebuilt from the append-only `hub.github_delivery_raw`, and each row names the delivery that wrote it in `seq`.
+  A trigger of `hub.keep_row()` selects a row of no organization as `hub`, and every organization's export carries such rows (`agent_hub.backup.tables`), so it would put one owner's facts into every organization's export; it would also cost every overwrite a second insert.
+  Rows the import or the synchronizer write (`source` `import` or `read`) are in no delivery; S3c decides how they are kept when it writes the first of them.
+- Amended on 2026-12-22 (S3a, #2110): a label object carries no time, so `gh_label` follows the order of the deliveries: `created` keeps a label only when none of that ID is held, `edited` replaces it, `deleted` is final.
+  Of two renames of one label delivered out of order the later delivery wins; the import of S3c and the anchor of S7 correct it.
+- Amended on 2026-12-22 (S3a, #2110): two facts of one object with the same order key and different content keep the larger digest of the facts (`fact_digest`), so every order of the deliveries ends in the same row, and the object gets the reason `tie`.
+- Amended on 2026-12-22 (S3a, #2110): a pull request's title is a text like its body, so neither is a column of `gh_pull`; `text_seq` and `text_digest` stand for both.
 
 ### 4.2 The projector
 
@@ -640,6 +647,14 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: differences per day by cause; the projector's lag.
 - Removes: nothing; the mirror is used for nothing yet.
 - Switch: `github_mirror`.
+- Amended on 2026-12-22: S3 is built in three pull requests, each behind `github_mirror`.
+  S3a (#2110): the projector, `gh_projection`, `gh_sync_reason`, the tables of repositories, pull requests, pull events, labels, comments and A38 review records from deliveries, the comparison with `hub.core_pull` and `hub.core_review` counted by cause (`gh_compare`, `gh_count`), and the figures in the textfile.
+  S3b: reviews, review comments, review threads and issues, and the owner mapping of section 4.5 with the route of an organization's administrator that creates it.
+  S3c: the import of section 4.6 with the timeline of every open pull request and `gh_table_scope`, paced in the background lane and counted by S0's counter.
+- Amended on 2026-12-22 (S3a, #2110): the anchor's query does not exist before S7, so S3a compares with the rows the pull reader of today writes from its reconciliation and its reads after deliveries; their `written_by` says which.
+  The causes of S3a are `repository_unknown`, `not_projected` (no delivery of the object since the hook; the import of S3c brings them), `mirror_behind`, `core_behind`, `projection` and, for a review record, `ended`.
+  S1's list of deliveries tells `delivery_missing` from `delivery_late` once both are on `develop`.
+- Amended on 2026-12-22 (S3a, #2110): the operator page `GET /v1/platform/github-mirror` is S1's (#2090); whichever of the two pull requests merges second adds the mirror's figures there (`agent_hub.ghmirror.figures.Figures.as_dict`), until then they are in the textfile.
 
 ### S4: checks, statuses, workflow runs and jobs
 

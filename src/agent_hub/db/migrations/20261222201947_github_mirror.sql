@@ -180,7 +180,8 @@ CREATE TABLE hub.gh_sync_reason (
   CHECK ((kind = 'delivery') OR object_id IS NOT NULL),
   CHECK ((closed_at IS NULL) = (closed_seq IS NULL))
 );
-CREATE INDEX gh_sync_reason_open ON hub.gh_sync_reason (kind, object_id) WHERE closed_at IS NULL;
+-- the open reasons of an object (the close by a newer fact) and their count by kind and cause (the textfile)
+CREATE INDEX gh_sync_reason_open ON hub.gh_sync_reason (kind, object_id) INCLUDE (cause) WHERE closed_at IS NULL;
 
 CREATE TABLE hub.gh_count (
   day      date    NOT NULL,
