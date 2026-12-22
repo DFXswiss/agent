@@ -30,9 +30,10 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
    Every conflict the merge lists counts, as it does for `github.merge_base`; GitHub's `mergeable` cannot serve, as it exists only for a pull request that is already open.
 3. **The way out** is in the message.
    For a pull request: create a new branch from the current base and carry the own change over.
-   If the work cannot be done without another pull request's unmerged code, first make that pull request free of conflicts, branch from it, and still open the pull request against the base branch (section 5a).
-   For a back-merge: the conflict-resolution branch of section 5.
-   For a branch: create it from the working branch; work that cannot be done without a conflicting branch's unmerged code first makes that branch's pull request free of conflicts.
+   Stack only as section 5a says: when the work is impossible without another pull request's unmerged code and that pull request is free of conflicts (`mergeable` freshly read true), branch from it, name it under `Depends on` and still open the pull request against the base branch.
+   The message never orders a session to change another task's pull request.
+   For a back-merge: a refused back-merge needs a person, whom the session asks with `human.question` (section 5).
+   For a branch: create it from the working branch; stack on the conflicting starting point only once its pull request is free of conflicts, as section 5a says.
    `github.merge_base` is no way out before a pull request exists, as it merges into a pull request.
 4. **Unknown is neither clean nor a conflict.**
    A read GitHub did not answer (`unreachable`, a server error) ends the attempt with `mergeability_unknown`, retryable: a read of the base tip, of the head commit, of the working branch or of the merge itself (`start_conflicts.reading`).
@@ -50,14 +51,15 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
    - A release pull request `develop` -> `staging` or `staging` -> `main` is opened by the release automation, not by the platform's operations, and CONTRIBUTING forbids a session to open one; if one is opened through the platform it is checked like any other, and a release head that conflicts with its base is a conflict to resolve before the release.
    - A back-merge in this repository is a pull request with head `main` (or `staging`) and base `develop` (ADR-957, ADR-902, `.github/workflows/ci-after-review-1.yml`).
      Opened through the platform it is checked like any other pull request, with no exemption by name (decision of the task's main session, 2026-12-22): a clean back-merge passes, a conflicting one is refused with its files.
-     Its way out is a conflict-resolution branch: created from the current `develop`, it merges `main` (or `staging`) with the conflicts resolved in a merge commit, and its pull request into `develop` then passes, also after `develop` moved on without touching the resolved files.
-     The refusal of a back-merge names that way out.
+     A conflicting back-merge needs a person (decision of the task's main session, 2026-12-22): the platform's session operations cannot carry out its resolution, as `github.merge_base` merges only a pull request's own base into its branch.
+     The refusal says so and tells the session to ask with `human.question`; the person merges the release branch into a branch from the current working branch outside the platform's session operations, or resolves it otherwise.
+     Such a conflict-resolution branch, once a person made it, passes: its pull request into `develop` opens, also after `develop` moved on without touching the resolved files.
    - A starting point other than the working branch that merges into it without conflicts stays allowed: another branch, another commit, a commit behind the working branch.
    - A starting point without a common history with the working branch (an orphan branch such as `gh-pages`) is no work on the working branch and stays allowed; GitHub itself refuses a pull request between unrelated histories.
    - A head in the identity's fork (HOT-33) is read in the fork and compared as `<fork owner>:<branch>`, as GitHub compares across a fork network; the base and the merge base are read in the repository.
    - A repository without `develop` is checked against its default branch.
    - **Section 5a, stacked work** (decision of the task's main session, 2026-12-22, the same rule as the team skill agreed in DFXswiss/tools#218).
-     A new branch starts from the freshly fetched working branch of the repository, never from an older commit and as a rule never from another pull request's branch.
+     A new branch starts from the freshly fetched head of the base branch its pull request will target, as a rule the repository's working branch, never from an older commit and as a rule never from another pull request's branch.
      The same page or the same files are no reason to stack.
      The only exception: the work is impossible without that pull request's unmerged code, and that pull request is free of conflicts at that moment (`mergeable` freshly read true); it is then named under `Depends on`.
      The stacked pull request still targets the base branch, the working branch, never the other pull request's branch.
@@ -87,4 +89,5 @@ The platform tells conflicts of pull requests that exist (`agent_runner.github.w
 - Each refused or checked creation costs a few GitHub reads more: the working branch's head, one compare and, only when the two sides diverged, three tree listings and the contents of the files both sides changed.
 - The tests replay the incident against the GitHub double and cover every point of section 5 and the unknown state, also of an unanswered tip read (`tests/platform/runner/github/test_start_conflicts.py`).
   Section 5a there: a branch stacked on a conflict-free pull request's branch whose pull request into the base branch passes, and one stacked on a conflicting pull request's branch that is refused (the incident).
-  Section 5 there: the technical check against a given base that is another branch, the adoption of an open pull request, a clean release pull request, a clean and a conflicting back-merge and the conflict-resolution branch, a clean starting point other than the working branch and a commit behind it, an orphan branch, a fork's head and a repository without `develop`.
+  Section 5 there: the technical check against a given base that is another branch, the adoption of an open pull request, a clean release pull request.
+  Also a clean and a conflicting back-merge (which needs a person), the conflict-resolution branch a person made, a clean starting point other than the working branch and a commit behind it, an orphan branch, a fork's head and a repository without `develop`.

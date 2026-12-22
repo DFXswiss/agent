@@ -84,17 +84,18 @@ PULL_REFUSED = (
     "No pull request was opened: {head} does not merge into the current head of {base} ({tip}) without conflicts, and a"
     " pull request may never start with merge conflicts (ADR-2039). Next step: create a new branch from the current"
     " {base} (github.create_branch with from {base}), carry your own change over and open the pull request from it;"
-    " if your work cannot be done without another pull request's unmerged code, first make that pull request free of"
-    " conflicts, branch from it and still open your pull request against the base branch; for a back-merge of {head},"
-    " merge {head} into the new branch with the conflicts resolved and open the pull request from it."
-    " Conflicting files ({count}): {paths}."
+    " stack only when your work is impossible without another pull request's unmerged code and that pull request is"
+    " free of conflicts (mergeable freshly read true): branch from it, name it under Depends on and still open your"
+    " pull request against the base branch. A back-merge that is refused this way needs a person: ask with"
+    " human.question. Conflicting files ({count}): {paths}."
 )
 BRANCH_REFUSED = (
     "The branch {branch} was not created: its starting point {start} ({sha}) does not merge into the current head of"
     " {base} ({tip}) without conflicts, so work that starts there would start with merge conflicts (ADR-2039)."
-    " Next step: create the branch from {base} (github.create_branch with from {base}); only if your work cannot be"
-    " done without the unmerged code of {start}, first make its pull request free of conflicts, then branch from it"
-    " and still open your pull request against {base}. Conflicting files ({count}): {paths}."
+    " Next step: create the branch from {base} (github.create_branch with from {base}); stack on {start} only when"
+    " your work is impossible without its unmerged code and its pull request is free of conflicts (mergeable freshly"
+    " read true), name it under Depends on and still open your pull request against {base}."
+    " Conflicting files ({count}): {paths}."
 )
 UNKNOWN_TEXT = (
     "Nothing was created: the platform could not tell whether {head} merges into the current head of {base} without"

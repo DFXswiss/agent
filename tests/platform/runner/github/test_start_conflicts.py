@@ -199,6 +199,8 @@ def test_the_incident_is_refused_with_its_files_and_current_develop_passes(store
         message = str(refused.message)
         assert f"Conflicting files (1): {APP}." in message
         assert "github.create_branch with from develop" in message
+        assert "its pull request is free of conflicts (mergeable freshly read true)" in message
+        assert "name it under Depends on and still open your pull request against develop" in message
         assert message.isascii()
         assert len(message) <= 1024
         assert "refs/heads/pulls-age-filter-2" not in refs(double)
@@ -354,8 +356,9 @@ def test_a_head_in_the_identity_s_fork_is_merged_with_the_repository_s_base(stor
 
 def test_a_back_merge_is_checked_like_any_other_pull_request(store_dsn: str, double: GitHub) -> None:
     """A back-merge here is a pull request with head `main` (or `staging`) into `develop` (ADR-957, ADR-902): no name
-    exempts it. A clean one passes; a conflicting one is refused with its files and the way out, a conflict-resolution
-    branch from `develop` that merges the release branch with the conflicts resolved, whose pull request passes."""
+    exempts it. A clean one passes; a conflicting one is refused with its files and needs a person (`human.question`,
+    ADR-2039 section 5). A technical test: a conflict-resolution branch from `develop` that merges the release branch
+    with the conflicts resolved, once a person made it, passes."""
 
     def back(head: str) -> dict[str, Any]:
         return {**pull(head), "repo": BACK}
@@ -363,17 +366,20 @@ def test_a_back_merge_is_checked_like_any_other_pull_request(store_dsn: str, dou
     async def body(env: Env) -> None:
         # (a) a back-merge that merges cleanly is opened
         assert "existing" not in await execute(env, "github.create_pull_request", back("main"))
-        # (b) one that conflicts is refused with its files named and the way out
+        # (b) one that conflicts is refused with its files named; it needs a person
         refused = await fails(env, "github.create_pull_request", back("staging"))
         assert refused.code == "head_conflicts_with_base"
         message = str(refused.message)
         assert message.endswith(f"Conflicting files (1): {APP}.")
-        assert "for a back-merge of staging, merge staging into the new branch with the conflicts resolved" in message
-        # stacked work still targets the base branch; no other pull request's branch is recommended as base
-        assert "still open your pull request against the base branch" in message
+        assert "A back-merge that is refused this way needs a person: ask with human.question." in message
+        assert "merge staging into" not in message
+        # stacked work: only on a conflict-free pull request, named under Depends on, still against the base branch;
+        # never an order to change another task's pull request, never another pull request's branch as base
+        assert "name it under Depends on and still open your pull request against the base branch" in message
+        assert "make that pull request free of conflicts" not in message
         assert "as its base" not in message
         assert "github.create_branch with from develop" in message
-        # (c) the conflict-resolution branch, though develop moved on since it was cut, is opened
+        # (c) technical: the conflict-resolution branch a person made, though develop moved on since, is opened
         assert "existing" not in await execute(env, "github.create_pull_request", back("resolve-staging"))
 
     run(store_dsn, double, body)
