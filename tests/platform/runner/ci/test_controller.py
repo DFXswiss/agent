@@ -2403,6 +2403,23 @@ def test_a_check_without_room_or_runner_names_why_and_starts_on_the_first_tick_w
     assert all(run.waiting is None and run.wait_since is None for run in control.heads[(REPO, 7)].runs)
 
 
+def test_an_unchanged_reason_does_not_delay_the_next_one(tmp_path: Path) -> None:
+    """`Run.wait_at` is the time the shown text last changed: the same reason seen again after `poll_seconds` keeps it,
+    so a new reason on the next tick is shown at once. Without the early return for an unchanged text in
+    `Controller._wait` the same reason resets `wait_at` and the new one waits up to another `poll_seconds`."""
+    control, link, github, clock, _logs = _hanging(tmp_path)
+    asyncio.run(control.poll())
+    link.fail["capacity"] = [LinkDown("x"), LinkDown("x")]
+    _advance_within(control)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: runner not reachable since {SINCE}")
+    clock[0] += control.config.poll_seconds + 1
+    link.fail["capacity"] = [LinkDown("x"), LinkDown("x")]
+    _advance_within(control)  # the same reason, after poll_seconds: wait_at stays
+    link.room = "memory"
+    _advance_within(control)  # another reason: shown at once
+    assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: {ROOM_4} (memory) since {SINCE}")
+
+
 def test_a_hung_runner_operation_of_one_head_does_not_hold_the_start_of_another(tmp_path: Path) -> None:
     """Regression of 2026-12-22: every call of the runner is bounded (`Controller._call`), so a `review` the runner
     never answers for one head costs that head one bound and the other head's check starts in the same tick. On the
