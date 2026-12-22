@@ -807,6 +807,108 @@ def _job_compensated(ops: Ops, repo: UUID, readied_key: str, at: Any) -> str:
     return key
 
 
+def _ready_of_head(ops: Ops, repo: UUID, key: str, at: Any, *runs: tuple[str, int]) -> None:
+    """A hub Ready of `HEAD` with the key `key` recorded at `at`, with its run rows (outcome, seconds after `at`)."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, 7, %s, 'ready', %s, 'hub', '{}'::jsonb, %s)",
+        new_id(),
+        ops.desk.org,
+        repo,
+        HEAD,
+        key,
+        at,
+    )
+    for outcome, seconds in runs:
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+            new_id(),
+            ops.desk.org,
+            key,
+            outcome,
+            at + timedelta(seconds=seconds),
+        )
+
+
+def _compensation_of(ops: Ops, repo: UUID, ready_key: str, head: str, at: Any, *, unclear: bool) -> str:
+    """The job's compensation of the hub Ready `ready_key` of `HEAD` for `head`, recorded at `at`; its key."""
+    key, detail = ready_job.compensation(REPO, 7, HEAD, ready_key, unclear=unclear)
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, 7, %s, 'draft_hold', %s, 'hub', %s, %s)",
+        new_id(),
+        ops.desk.org,
+        repo,
+        head,
+        key,
+        json.dumps(detail),
+        at,
+    )
+    return key
+
+
+@pytest.mark.parametrize("first", ["raced", "own_head"])
+@pytest.mark.parametrize("second", ["claimed", "failed", "refused:github_502", "recorded"])
+def test_a_later_ready_of_the_same_head_is_judged_on_its_own(ops: Ops, facts: Any, first: str, second: str) -> None:
+    """Review 1 of 3a898eb: R1 of `HEAD` is settled - it raced to `NEXT1` and its compensation C1 was written, or GitHub
+    answered it with `HEAD` itself - and a second Ready R2 of `HEAD` follows, recorded only, in flight, `failed` or
+    `refused:github_5xx` (with the job's unclear compensation C2). The fallback judges R2, not R1: `OPEN` - never
+    `REVERTED` from C1 or `SETTLED` from R1's own head - so auto-merge keeps its mark. Once R2 ends and C2 is written,
+    it answers `REVERTED`, and no compensation of its own is recorded."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    newer = "b" * 40
+    r1, r2 = "1" * 64, "2" * 64
+    _ready_of_head(ops, repo, r1, now, ("claimed", 0), ("done", 2))
+    if first == "raced":
+        c1 = _compensation_of(ops, repo, r1, "1" * 40, now + timedelta(seconds=2), unclear=False)
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'done', %s)",
+            new_id(),
+            ops.desk.org,
+            c1,
+            now + timedelta(seconds=20),
+        )
+    at = now + timedelta(seconds=60)  # the session brought HEAD back and asked Ready again
+    runs = {"claimed": (("claimed", 1),), "recorded": ()}.get(second, (("claimed", 1), (second, 3)))
+    _ready_of_head(ops, repo, r2, at, *runs)
+    c2 = None
+    if second in ("failed", "refused:github_502"):
+        c2 = _compensation_of(ops, repo, r2, HEAD, at + timedelta(seconds=3), unclear=True)
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", newer)
+    _change(ops, repo, "head", old=HEAD, new=newer, at=at + timedelta(seconds=2))
+    _change(ops, repo, "draft", old="true", new="false", at=at + timedelta(seconds=3))
+    look = at + timedelta(seconds=10)
+    with ops.hub.pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=look) == readying.OPEN
+    if c2 is None:  # R2 ends: written, GitHub answered the newer head, the job compensates it
+        if second == "recorded":
+            _readied_runs(ops, r2, ("claimed", at + timedelta(seconds=11)))
+        _readied_runs(ops, r2, ("done", at + timedelta(seconds=12)))
+        c2 = _compensation_of(ops, repo, r2, newer, at + timedelta(seconds=12), unclear=False)
+    _readied_runs(ops, c2, ("done", at + timedelta(seconds=15)))  # C2 written back to draft
+    later = at + timedelta(seconds=20)
+    with ops.hub.pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=later) == readying.REVERTED
+    reverts = ops.desk.rows("SELECT key FROM hub.core_pull_intent WHERE kind = 'draft_hold' ORDER BY recorded_at")
+    assert [row[0] for row in reverts][-1] == c2
+    assert len(reverts) == (2 if first == "raced" else 1)  # the fallback recorded none of its own
+
+
+def _readied_runs(ops: Ops, key: str, *runs: tuple[str, Any]) -> None:
+    """Run rows (outcome, time) of the intent `key`."""
+    for outcome, at in runs:
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+            new_id(),
+            ops.desk.org,
+            key,
+            outcome,
+            at,
+        )
+
+
 @pytest.mark.parametrize("later", ["stale", "failed"])
 @pytest.mark.parametrize("path", ["fallback", "job"])
 def test_a_second_ready_of_the_head_that_ended_after_the_write_never_hides_it(
@@ -816,7 +918,8 @@ def test_a_second_ready_of_the_head_that_ended_after_the_write_never_hides_it(
     of the same head, accepted meanwhile, ended `stale` or `failed` later. `READIED_BEFORE` takes the newest readied
     head and of it the Ready that wrote, so the fallback finds the job's unclear compensation of that Ready's key
     (`OPEN` until it is written) and a compensation the job recorded from GitHub's answer is told once written
-    (`REVERTED`) - never `SETTLED` for the second Ready's outcome."""
+    (`REVERTED`) - never `SETTLED` for the second Ready's outcome. A second Ready that ended `failed` has its own
+    unclear compensation, and once the first is settled it is judged on its own (Review 1 of 3a898eb): `OPEN`."""
     task, session = ops.session()
     repo = seed(ops, task, session)
     now = ops.hub.clock()
@@ -865,15 +968,21 @@ def test_a_second_ready_of_the_head_that_ended_after_the_write_never_hides_it(
         )
     else:  # answered without the head: the job's unclear compensation, not written yet (Review 1 of c8ead03)
         _job_compensated(ops, repo, str(wrote), now + timedelta(seconds=2))
+    if later == "failed":  # the job's unclear compensation of the second Ready, in its outcome's transaction
+        _job_compensated(ops, repo, second, now + timedelta(seconds=10))
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = %s", newer, path == "job")
     _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=1))
     _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=3))
     with ops.hub.pool.connection() as connection:
         found = readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=now + timedelta(seconds=30))
-    assert found == (readying.REVERTED if path == "job" else readying.OPEN)
-    reverts = ops.desk.rows("SELECT head_sha, detail FROM hub.core_pull_intent WHERE kind = 'draft_hold'")
-    expected = newer if path == "job" else HEAD
-    assert [(str(row[0]), row[1]["readied_key"]) for row in reverts] == [(expected, str(wrote))]
+    # Review 1 of 3a898eb: once the first Ready is settled (its compensation written), a second Ready that may have
+    # written is judged on its own - `OPEN` until its own compensation is written; one that ended `stale` is not
+    assert found == (readying.REVERTED if (path, later) == ("job", "stale") else readying.OPEN)
+    reverts = ops.desk.rows(
+        "SELECT head_sha, detail FROM hub.core_pull_intent WHERE kind = 'draft_hold' ORDER BY recorded_at"
+    )
+    expected = [(newer if path == "job" else HEAD, str(wrote))] + ([(HEAD, second)] if later == "failed" else [])
+    assert [(str(row[0]), row[1]["readied_key"]) for row in reverts] == expected
 
 
 def test_a_ready_still_writing_is_never_hidden_by_a_later_ended_ready_of_its_head(ops: Ops, facts: Any) -> None:

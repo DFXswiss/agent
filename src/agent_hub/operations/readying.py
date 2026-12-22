@@ -52,7 +52,7 @@ operation), which the hub's own writer carries out outside the request path (`ag
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Final, Literal, cast
@@ -249,31 +249,32 @@ READIED_BEFORE = (
     " FROM hub.core_pull_intent i LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
     " WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.kind = 'ready' AND i.mode = 'hub'"
     " AND i.head_sha <> %(head)s AND i.recorded_at >= %(since)s GROUP BY i.key, i.head_sha)"
-    " SELECT DISTINCT ON (runs.head_sha) runs.head_sha, runs.start, runs.ran, runs.done, runs.ended, runs.key,"
+    " SELECT runs.head_sha, runs.start, runs.ran, runs.done, runs.ended, runs.key,"
     " runs.unclear, runs.recorded FROM runs ORDER BY runs.head_sha, runs.done DESC,"
     " (runs.unclear OR (runs.start IS NOT NULL AND NOT runs.ended AND runs.start < %(stuck)s)) DESC,"
     " (runs.start IS NOT NULL AND NOT runs.ended) DESC, runs.ran DESC NULLS LAST"
 )
-"""The best hub Ready of each head of the pull request other than `head_sha`, recorded within twice `store.LIVE_WINDOW`
+"""Every hub Ready of each head of the pull request other than `head_sha`, recorded within twice `store.LIVE_WINDOW`
 (an older one ran before the fallback's own bound; Review 1 of ed870a6: a bound of the index, so a generic plan never
-reads the pull request's whole history; `core_pull_intent_pull`, the run's unique key). `revert` takes the head the
-link marks readied (Review 1 of 72ab7f8: never another head's Ready). Of each head: the Ready that wrote (`done`),
-else one that may have written (Review 1 of 72ab7f8, ADR-1298: `failed` - a timeout or transport error after the
-POST -, `refused:github_5xx` - a gateway status after the mutation -, or a claim older than `CLAIM_WINDOW` without an
-outcome, `stuck` - the hub stopped after the write), else one still in flight (a younger claim), else the newest
-other (a clear refusal, `stale`, or an intent not yet claimed). Its head, the time of its claim, the time of its
-newest row, whether it wrote, whether it has an outcome at all, its key (the compensation's `detail.readied_key`),
-whether its outcome is unclear, and when it was recorded."""
+reads the pull request's whole history; `core_pull_intent_pull`, the run's unique key), ranked per head. `revert`
+takes the head the link marks readied (Review 1 of 72ab7f8: never another head's Ready) and of its Readies the one
+`_judged` names (Review 1 of 3a898eb: a later Ready of the same head after a settled one is judged on its own). The
+rank of each head: the Ready that wrote (`done`), else one that may have written (Review 1 of 72ab7f8, ADR-1298:
+`failed` - a timeout or transport error after the POST -, `refused:github_5xx` - a gateway status after the mutation
+-, or a claim older than `CLAIM_WINDOW` without an outcome, `stuck` - the hub stopped after the write), else one still
+in flight (a younger claim), else the newest other (a clear refusal, `stale`, or an intent not yet claimed). Its head,
+the time of its claim, the time of its newest row, whether it wrote, whether it has an outcome at all, its key (the
+compensation's `detail.readied_key`), whether its outcome is unclear, and when it was recorded."""
 REVERT_RECORDED = (
-    "SELECT count(DISTINCT i.id), bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed')"
+    "SELECT i.key, bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed')"
     " FROM hub.core_pull_intent i LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
-    " WHERE i.org_id = %s AND i.key IN (%s, %s)"
+    " WHERE i.org_id = %s AND i.key = ANY(%s) GROUP BY i.key"
 )
-"""The compensation of exactly that Ready (`core_pull_intent_key`, the run's key), under either of its keys - the one
-of a Ready that named the newer head and the one of a Ready whose answer or outcome did not
-(`prflow.ready.compensation`, Review 1 of 3879e59): whether it is recorded - by the job (`prflow.ready._reverted`) or
-by an earlier fallback -, whether it was written (`done`) and whether it has an outcome at all (Review 1 of 5e62e4d:
-the task is told only of a compensation that happened)."""
+"""The compensations of the Readies of the marked head (`core_pull_intent_key`, the run's key), under either key of
+each - the one of a Ready that named the newer head and the one of a Ready whose answer or outcome did not
+(`prflow.ready.compensation`, Review 1 of 3879e59): each recorded one - by the job (`prflow.ready._reverted`) or by
+an earlier fallback - with whether it was written (`done`) and whether it has an outcome at all (Review 1 of 5e62e4d:
+the task is told only of a compensation that happened). One statement for all keys (`_compensated`)."""
 SEEN_READY = (
     "WITH h AS (SELECT min(c.at) AS at FROM hub.core_pull_change c WHERE c.repo_id = %(repo)s"
     " AND c.number = %(number)s AND c.kind = 'head' AND c.at >= %(start)s)"
@@ -309,7 +310,9 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
     for a Ready whose outcome does not say whether it wrote (`prflow.ready._reverted`); this look from auto-merge's
     report serves an answer without the head, and tells the task (`automerge.store._reverted`) of either. `readied` is
     the head key the link's state marks readied (`hubfacts.head_key`, Review 1 of 72ab7f8): only a Ready of exactly
-    that head counts, never another head's.
+    that head counts, never another head's, and of its Readies the one `_judged` names: after a settled Ready (answered
+    with its own head, or its compensation ended) only a later one that has not ended clearly without the write
+    (Review 1 of 3a898eb), so a second Ready of the head is told from its own compensation.
 
     - `SETTLED` (conclusive): the pull request is closed or not in the reader's row, no hub Ready of the marked head is
       recorded within the window, it ended clearly without the write (`stale`, a refusal other than a gateway status),
@@ -346,9 +349,11 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
         "stuck": now - CLAIM_WINDOW,
     }
     rows = connection.execute(READIED_BEFORE, params).fetchall()
-    found = next((row for row in rows if hubfacts.head_key(repo_id, number, str(row[0])) == readied), None)
-    if found is None:
+    mine = [row for row in rows if hubfacts.head_key(repo_id, number, str(row[0])) == readied]
+    if not mine:
         return SETTLED
+    compensated = _compensated(connection, pull, number, mine)
+    found = _judged(mine, compensated)
     head, start, ran, done, ended = str(found[0]), found[1], found[2], bool(found[3]), bool(found[4])
     if start is None:  # recorded, not claimed yet
         return OPEN if now - found[7] <= pull_store.LIVE_WINDOW else SETTLED
@@ -360,13 +365,12 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
     # the job records the compensation of a Ready that named the newer head under its clear key, and of one whose
     # answer or outcome did not under its unclear key, both of exactly that Ready (Review 1 of 9514847); this look (no
     # head in hand) finds either and records the latter, so one compensation per Ready (Review 1 of 3879e59)
-    named, _ = ready_job.compensation(pull.full_name, number, head, str(found[5]))
     key, detail = ready_job.compensation(pull.full_name, number, head, str(found[5]), unclear=True)
-    recorded = connection.execute(REVERT_RECORDED, (pull.org_id, named, key)).fetchone()
-    if recorded is not None and recorded[0]:
-        if recorded[1]:
+    recorded = compensated.get(str(found[5]))
+    if recorded is not None:
+        if recorded[0]:
             return REVERTED  # written back to draft: told now
-        return SETTLED if recorded[2] else waiting  # it ended without the write, or waits for its run
+        return SETTLED if recorded[1] else waiting  # it ended without the write, or waits for its run
     if ended:
         # the job closed that Ready (`done`, `failed`, `refused:github_5xx`) and records in the outcome's transaction
         # the compensation of every answer with another head or none and of every unclear outcome (Review 1 of
@@ -379,6 +383,49 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
         return SETTLED
     pull_store.record_new(connection, pull, [plan.Intent(REVERT, key, head_sha, detail)], now, mode=MODE)
     return waiting  # recorded now: told once the job wrote it
+
+
+def _compensated(
+    connection: Connection, pull: pull_store.Pull, number: int, mine: Sequence[Sequence[Any]]
+) -> dict[str, tuple[bool, bool]]:
+    """The compensation of each Ready of the marked head (`REVERT_RECORDED`, one statement for all their keys), by the
+    Ready's key: whether it was written (`done`) and whether it has an outcome at all; a Ready without one is absent."""
+    from agent_hub.prflow import ready as ready_job  # noqa: PLC0415 - `prflow.ready` imports this module lazily
+
+    owner: dict[str, str] = {}
+    for row in mine:
+        for unsure in (False, True):
+            key, _ = ready_job.compensation(pull.full_name, number, str(row[0]), str(row[5]), unclear=unsure)
+            owner[key] = str(row[5])
+    found: dict[str, tuple[bool, bool]] = {}
+    for key, done, ended in connection.execute(REVERT_RECORDED, (pull.org_id, list(owner))).fetchall():
+        before = found.get(owner[key], (False, False))
+        found[owner[key]] = (before[0] or bool(done), before[1] or bool(ended))
+    return found
+
+
+def _judged(mine: Sequence[Sequence[Any]], compensated: Mapping[str, tuple[bool, bool]]) -> Sequence[Any]:
+    """The Ready of the marked head the fallback judges (Review 1 of 3a898eb): of the Readies recorded after the newest
+    settled one - one GitHub answered with its own head (`done` without a compensation under either key) or one whose
+    compensation already has an outcome - those that have not ended clearly without the write (`stale`, a clear
+    refusal), ranked as `READIED_BEFORE` ranks them; so a later Ready of the same head that is recorded, in flight or
+    may have written keeps the look `open` and is told from its own compensation, never from an earlier one. Without
+    such a later Ready, the newest settled one (its compensation's outcome, or its own head: `settled`); without a
+    settled one, the best of all of them (`READIED_BEFORE`'s first), as before."""
+
+    def settled(row: Sequence[Any]) -> bool:
+        compensation = compensated.get(str(row[5]))
+        return (bool(row[3]) and compensation is None) or (compensation is not None and compensation[1])
+
+    def clearly_ended(row: Sequence[Any]) -> bool:
+        return bool(row[4]) and not bool(row[3]) and not bool(row[6])
+
+    done = [row for row in mine if settled(row)]
+    if not done:
+        return mine[0]
+    newest = max(done, key=lambda row: row[7])
+    later = [row for row in mine if row[7] > newest[7] and not clearly_ended(row)]
+    return later[0] if later else newest
 
 
 def seen_ready(

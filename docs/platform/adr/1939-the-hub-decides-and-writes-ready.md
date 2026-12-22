@@ -121,6 +121,13 @@ It looks only at the head the link's state marks readied (its head key), never a
 head at the Ready that wrote, else at one that may have written, else at one still being written, else at the newest
 other (`readying.READIED_BEFORE`); a Ready only recorded, not claimed yet, keeps the look open for at most
 `store.LIVE_WINDOW`.
+A Ready of that head is settled once GitHub answered it with its own head or its compensation has an outcome.
+After a settled Ready the fallback judges only the Readies of the same head recorded after the newest settled one that
+have not ended clearly without the write (`stale`, a clear refusal), ranked as above (`readying._judged`, Review 1 of
+3a898eb).
+So a second Ready of the head - recorded, in flight, `failed` or `refused:github_5xx` - keeps the look open and is told
+from its own compensation, never `reverted` from the first one's or `settled` from the first one's own head.
+Without such a later Ready it judges the newest settled one; without a settled one, the best of all, as above.
 For a Ready the job closed (`done`, `failed`, `refused:github_5xx`) the fallback records nothing of its own: the job
 records in the outcome's transaction the compensation of every answer with another head or none and of every unclear
 outcome, so a closed Ready whose compensation `readying.REVERT_RECORDED` finds under neither key was answered with

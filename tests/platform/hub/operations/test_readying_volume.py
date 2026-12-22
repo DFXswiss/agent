@@ -357,8 +357,10 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
                 readying.REVERT_RECORDED,
                 (
                     UUID(ops.desk.org),
-                    ready_job.compensation(REPO, 7, HEAD, READIED_KEY)[0],
-                    ready_job.compensation(REPO, 7, HEAD, READIED_KEY, unclear=True)[0],
+                    [
+                        ready_job.compensation(REPO, 7, HEAD, READIED_KEY)[0],
+                        ready_job.compensation(REPO, 7, HEAD, READIED_KEY, unclear=True)[0],
+                    ],
                 ),
             ),
             "DRAFT_SINCE": (
