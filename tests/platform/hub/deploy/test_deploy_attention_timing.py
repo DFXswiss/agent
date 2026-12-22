@@ -262,3 +262,65 @@ def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
         for name, durations in measured.items()
     }
     assert not any(over.values()), {name: found for name, found in over.items() if found}
+
+
+HISTORY = 300_000
+LONG_HISTORY = """
+INSERT INTO hub.deploy_entry (target_id, seq, id, org_id, wg_id, kind, request, not_after, deployed, entry, received_at)
+SELECT %(with_proposal)s, 1, gen_random_uuid(), %(org)s, %(wg)s, 'proposal', %(request)s, %(now)s + interval '20 hours',
+  NULL, '{}', %(now)s;
+INSERT INTO hub.deploy_entry (target_id, seq, id, org_id, wg_id, kind, request, not_after, deployed, entry, received_at)
+SELECT t.target, s + t.first, gen_random_uuid(), %(org)s, %(wg)s, 'status', NULL, NULL, '', '{}', %(now)s
+FROM (VALUES (%(with_proposal)s::uuid, 1), (%(without)s::uuid, 0)) AS t(target, first),
+  generate_series(1, %(history)s) AS s;
+ANALYZE hub.deploy_entry
+"""
+
+
+@pytest.mark.timing
+def test_a_target_with_a_long_status_history_finds_its_open_request_by_index(
+    bench: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The look for a target's open request (`attention.open_request`: `_NEWEST_PROPOSAL` and `_DEPLOYED`), which every
+    status append, ask, retirement and the job run, reads one range of `deploy_entry_proposal` and of
+    `deploy_entry_deployed`, not the target's history: a target with `HISTORY` statuses after its newest proposal and
+    one with `HISTORY` statuses and no proposal stay below 100 ms per statement, and the plans use the two indexes."""
+    hub, scene = bench.hub, bench.desk.scene
+    with_proposal, without = uuid7(), uuid7()
+    request = "ab" * 32
+    values = {
+        "with_proposal": with_proposal,
+        "without": without,
+        "org": scene.org,
+        "wg": bench.wg,
+        "request": request,
+        "now": hub.clock(),
+        "history": HISTORY,
+    }
+    for statement in LONG_HISTORY.split(";"):
+        if statement.strip():
+            owner.execute(statement, values if "%(" in statement else None)
+    quiet(migrated_db, "hub.deploy_entry")
+    for sql, index in (
+        (attention._NEWEST_PROPOSAL, "deploy_entry_proposal"),
+        (attention._DEPLOYED, "deploy_entry_deployed"),
+    ):
+        params = (with_proposal,) if sql is attention._NEWEST_PROPOSAL else (with_proposal, 1, request)
+        plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + sql, params).fetchall())
+        assert index in plan, plan
+    measured: dict[str, list[float]] = {}
+    with hub.pool.connection() as connection:
+        for name, target in (("after its newest proposal", with_proposal), ("without a proposal", without)):
+            measured[f"_NEWEST_PROPOSAL, {HISTORY} statuses {name}"] = timed_statement(
+                connection, lambda c, target=target: c.execute(attention._NEWEST_PROPOSAL, (target,)).fetchone()
+            )
+        measured[f"_DEPLOYED, {HISTORY} statuses after the proposal, none naming it"] = timed_statement(
+            connection, lambda c: c.execute(attention._DEPLOYED, (with_proposal, 1, request)).fetchone()
+        )
+    for name, durations in measured.items():
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    over = {
+        name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
+        for name, durations in measured.items()
+    }
+    assert not any(over.values()), {name: found for name, found in over.items() if found}

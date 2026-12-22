@@ -13,7 +13,8 @@
 -- `hub.notification.kind` takes `deploy.attention`, told once per request and person; the check is replaced NOT VALID
 -- like every earlier change of the kind list, reading the kinds the check admits in the database it runs on (as
 -- 20261214221240_model_access_none does). `notification_deploy` finds a person's earlier notice of a request, and
--- `deploy_entry_open` the proposals whose expiry has not passed (the job's look for open requests).
+-- `deploy_entry_open` the proposals whose expiry has not passed (the job's look for open requests), and
+-- `deploy_entry_proposal` and `deploy_entry_deployed` a target's newest proposal and the status that names it.
 -- Additive: the previous hub code starts on this schema.
 
 CREATE TABLE hub.deploy_attention (
@@ -35,6 +36,10 @@ REVOKE ALL ON hub.deploy_attention FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON hub.deploy_attention TO {writer};
 
 CREATE INDEX deploy_entry_open ON hub.deploy_entry (not_after) WHERE kind = 'proposal';
+-- a target's newest proposal and a later status that names its request (`attention.open_request`, run by every append,
+-- ask, retirement and the job): one index range each, whatever the length of the target's status history
+CREATE INDEX deploy_entry_proposal ON hub.deploy_entry (target_id, seq) WHERE kind = 'proposal';
+CREATE INDEX deploy_entry_deployed ON hub.deploy_entry (target_id, deployed, seq) WHERE kind = 'status';
 
 DO $kinds$
 DECLARE
