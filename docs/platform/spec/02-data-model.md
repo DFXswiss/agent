@@ -1956,7 +1956,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables: `metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`
 - Class: `cursor`
   - Meaning: a position
-  - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's lowest remaining, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration),
+  - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's limit and remaining of the word with the most used - the lowest remaining while the limit stays -, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration),
     `org_member_span_fill` (the cursor of the one-time fill of the membership spans, `20261215074814_org_member_span`),
     `github_delivery_relay` (the relay's position in `github_delivery_raw`, only moved forward; `20261221213000_github_delivery_raw`)
   - Tables (ADR-1191): `audit_verify` (how far the job `audit.verify` verified the audit chain, `20261215151724_audit_verify`)
@@ -1965,7 +1965,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `cost_hour` (ADR-1010), `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`),
     `credit_origin` (every change is a `credit_entry` or a `charge_cover`, ADR-1104),
     `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `ui_health_slot`, `github_delivery_count` (`0100_github_webhooks`), `github_budget_count` (counts and holds add up,
-    the longer hold and the lower remaining win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`)
+    the longer hold and the limit and remaining of the word with the most used win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row
   - Tables: `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`;

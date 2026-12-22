@@ -19,7 +19,11 @@ closed it while the request was in flight: `RemoteProtocolError`, `ReadError`, `
 more, signed anew (time, nonce) with the same body; the pool has dropped the broken connection and takes a new one or
 another idle one, and a failure of the repeat is final. This is safe because every device endpoint
 treats a repeated identical body as a repeat (outbox items by `origin_seq`, responses by `seq`, credential writes by
-the stored bytes, operations by their ID; reads have no effect). A failure on a new connection, a timeout, a failure
+the stored bytes, operations by their ID; reads have no effect). One exception is accepted: `POST
+/v1/device/github-budgets` adds a report's counts, so a repeat after the hub carried out the first attempt counts it
+twice; the case means the hub closed a connection the request was already on, and a report covers seconds of counts
+(ADR-1051 addendum "limit and remaining of one word, and a report counted once"). A repeat that fails keeps `sent` of
+the first attempt, which went out. A failure on a new connection, a timeout, a failure
 after the answer began, and every answer that does not verify are not repeated. `HubTransportError` names whether the
 connection was reused and the class of the transport error (`describe()`), never secrets.
 
@@ -620,8 +624,13 @@ class HubClient:
         try:
             try:
                 signed, status, headers, answer = await self._send(method, target, raw, body is not None)
-            except _StaleConnection:
-                signed, status, headers, answer = await self._send(method, target, raw, body is not None)
+            except _StaleConnection as stale:
+                try:
+                    signed, status, headers, answer = await self._send(method, target, raw, body is not None)
+                except HubTransportError as repeated:
+                    if stale.sent:  # the first attempt went out: the hub may have carried it out
+                        repeated.sent = True
+                    raise
         except HubTransportError as failed:
             await self._failed(lane, failed)
             raise

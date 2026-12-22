@@ -11,6 +11,7 @@ the operator.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import Callable, Coroutine
 from typing import Any
 
@@ -327,6 +328,27 @@ def test_a_session_s_writes_never_use_up_the_fair_share_that_holds_its_reads() -
     assert budget.hold("read", "writer", now) is None  # before: held behind its own writes
     assert budget.hold("write", "writer", now) is None
     assert budget.spent == {"writer": 10}
+
+
+def test_a_limit_raised_within_a_window_is_paired_with_its_own_remaining_by_the_daemon_too() -> None:
+    """Review 1 of #2099: the daemon took its own limit next to the lower remaining of its word and the hub's view, so
+    its last word before a raise (5 000 with 200 left) lent its remaining to the view's 7 850 with 3 040 left, and a
+    read waited 60 s again and again - a held read gets no answer that would renew the word. Red on the state before."""
+    now = 100.0
+    budget = quota.Budget(limit=5000, remaining=200, reset=3600.0, window=3600.0)  # 4 800 used of the old limit
+    budget.shared = dataclasses.replace(shared(3040), limit=7850)  # 4 810 used of the new one
+    assert budget.current(now) == (7850, 3040, 3600.0)
+    assert budget.hold("read", "s", now) is None
+    assert budget.fair(now) == pytest.approx(7850 * 0.85)  # the limit `current` goes by
+    # the other way: the daemon's own newer word wins over a view still at the old limit
+    fresh = quota.Budget(limit=7850, remaining=3040, reset=3600.0, window=3600.0)
+    fresh.shared = dataclasses.replace(shared(200), limit=5000)
+    assert fresh.current(now) == (7850, 3040, 3600.0)
+    assert fresh.hold("read", "s", now) is None
+    # while the limits agree, the lower remaining wins as before
+    agree = local(4000)
+    agree.shared = shared(3000)
+    assert agree.current(now) == (LIMIT, 3000, 3600.0)
 
 
 def test_holds_and_counts_are_kept_for_the_next_report() -> None:

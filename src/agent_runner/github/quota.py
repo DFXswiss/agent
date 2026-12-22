@@ -69,7 +69,8 @@ to the hub every few seconds (limit, remaining, reset, the counted requests, hol
 reports of all daemons into one view per identity and resource - the window of the word GitHub gave last (among
 equally new words the earliest reset) and the limit and remaining of its word with the most used win, the sessions
 of all daemons count for the fair share - and answers it with the floors it decided for each lane. The scheduler goes
-by the lower of GitHub's last word and that view (`Budget.current`). Without a view that holds - the hub out of reach,
+by whichever of GitHub's last word and that view shows the most used, its limit and remaining together
+(`Budget.current`: the lower remaining while the limits agree). Without a view that holds - the hub out of reach,
 an organization's own device - the daemon goes by its own word and the floors above: nothing waits for the hub.
 
 **Fresh answers** (ADR-798 section 4, `fresh_for`): a kept answer of the repository itself (`GET /repos/{r}`, every
@@ -398,8 +399,11 @@ class Budget:
 
     def current(self, now: float) -> tuple[int, int, float | None] | None:
         """`(limit, remaining, reset)` the scheduler goes by: GitHub's last word to this daemon while its window has
-        not ended, and the hub's view while it holds - the lower remaining and the earlier reset of the two win, the
-        hub's remaining less what this daemon counted since. None while neither names a budget (the quota is full)."""
+        not ended, and the hub's view while it holds (its remaining less what this daemon counted since) - limit and
+        remaining of the one of the two that shows the most used (`limit - remaining`, as the hub's
+        `view.limit_and_remaining`: an App installation's limit can change within a window, and a word before the
+        change must not lend its remaining to the new limit), and the earlier reset. While the limits agree this is the
+        lower remaining. None while neither names a budget (the quota is full)."""
         local: tuple[int, int, float | None] | None = None
         limit, remaining, reset = self.limit, self.remaining, self.reset
         if limit is not None and remaining is not None and limit > 0 and (reset is None or reset > now):
@@ -411,7 +415,9 @@ class Budget:
         if local is None:
             return (found.limit, remaining, found.reset)
         reset = found.reset if local[2] is None else min(local[2], found.reset)
-        return (local[0], min(local[1], remaining), reset)
+        if found.limit - remaining > local[0] - local[1]:
+            return (found.limit, remaining, reset)
+        return (local[0], local[1], reset)
 
     def share(self, now: float) -> float | None:
         """The share of the limit that is left (`current`), None while GitHub named none or once the window it named
@@ -481,10 +487,12 @@ class Budget:
     def fair(self, now: float | None = None) -> float:
         """A session's even part of the window: the limit without the write reserve `FLOOR_READ`, split between the
         sessions that spent a read of their own in it (`spend`: neither background work nor writes count) - on every
-        daemon while the hub's view holds (`Shared.sessions`)."""
+        daemon while the hub's view holds (`Shared.sessions`); the limit is the one `current` goes by."""
         found = None if now is None else self.view(now)
+        named = None if now is None else self.current(now)
         sessions = max(len(self.spent), 0 if found is None else found.sessions)
-        return (self.limit or (0 if found is None else found.limit)) * (1 - FLOOR_READ) / max(sessions, 1)
+        limit = named[0] if named is not None else (self.limit or (0 if found is None else found.limit))
+        return limit * (1 - FLOOR_READ) / max(sessions, 1)
 
     def recheck(self, wait: float, now: float) -> float:
         """The wait of a request held below a floor (`hold`): the time to the reset while the floors are this daemon's
