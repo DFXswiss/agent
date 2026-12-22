@@ -1439,8 +1439,9 @@ another of them remains, so avoiding never makes a strained or failing device el
 none remains (`core.choose(avoid=...)`; the log line ends with `avoided=<device>`).
 A work VM whose start failed is
 requested again on the session's own device, a child session whose start failed gets no attempt elsewhere, a session
-that already worked and whose resume failed is neither avoided nor counted, and an operator's chosen device that the failed start was on is avoided like any other (`core.choose(preferred=...,
+that already worked and whose resume failed is not counted, and an operator's chosen device that the failed start was on is avoided like any other (`core.choose(preferred=...,
 avoid=...)`, the log names `preferred=<device>:avoided`).
+A session that already worked and whose resume failed is not avoided either, except one whose resume the hub's watchdog ended (`stalled` with `resuming` before it, §4.6.6, task 01a29cae of 2026-12-22): its attempt avoids the device like a failed start, without being counted (`health.STALLED_RESUME`).
 The targets of ADR-631 (a move, a child) are judged without point (7): their own room test decides.
 The fit also
 gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
@@ -1935,6 +1936,9 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   2026-12-04, and likewise a turn the session left for `resuming` or `suspended` without an `idle` (its device
   resumed it again while the turn ran), ADR-371 addendum of 2026-12-11 -, first the last accepted prompt again (`failover_of`
   the failed session, as §4.6.5).
+  It takes that prompt again as well for a turn that ended (`idle`) to wait for a subagent or an operation at work below it, after which the watchdog ended the session's resume, unless a credit, budget, model-quota or model-switch pause came after the turn (task 01a29cae of 2026-12-22).
+  The attempt after a resume the watchdog ended avoids that device while another one is eligible (like a failed
+  start, §4.6.2 point 8, without counting as a start failure).
   Attempt n waits 30 s, 2 min, 10 min (task `scheduling`, reason `recovering`); a
   prompt of a person ends the wait.
   After three attempts in a row since the last session a person caused or the last
@@ -1947,6 +1951,11 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   `sandbox_ready` (10 min), `agent_starting` (15 min), `prompt_delivering` (20 min), `resuming` (20 min): `failed` with
   `stalled` by the hub, `reconcile` to the device, then the automatic next attempt; `stopping` beyond 10 min ends
   `stopped` with `stalled`.
+  A main session whose resume began after its turn had ended (`idle` after its newest `working`) and that the
+  watchdog ends in `resuming` with nothing open - no undelivered prompt, no subagent or operation at work below it -
+  only rests: the task is `idle`, not `failed`, and its next prompt or notice starts a session from the newest
+  checkpoint (as a session whose agent exited after its turn, addendum of 2026-12-14 to ADR-076).
+  A session suspended after its turn for a credit, budget, model-quota or model-switch pause does not rest: its device resumes it for a continuation the hub cannot see, so the task stays `failed`.
   A main session in `prompt_delivering` without a prompt of the queue to deliver waits in its terminal (ADR-544) and is never stalled (`at_terminal`).
   A `resuming` main session of an active monitor whose `resuming` carries no reason (a runner before ADR-1495 section 7) is not ended while a run of that monitor on that session was reported `ok` after the resume began and within the last 20 min and no prompt routed to the session is still undelivered, for at most 60 min after the resume began (`monitor_runs`).
   A named resume (`platform_wake`), a resume for an undelivered prompt (a fixed runner resumes for a prompt of the queue without a reason), one past 60 min, runs that stop reporting `ok` and a mode that is off are a real stall, ended as above and started again by the next attempt.
@@ -2851,7 +2860,9 @@ Its `verdict` is the hub's verdict of the first program's own record (`agent_hub
 Only it carries `program {need}`: what it needs as `need` of `GET /v1/me/subscriptions` names it for a record (`provider_refused` while that key is blocked, `unreadable` for an unreadable reading, else null); it asks the caller to act exactly when that need names a blocker, here and in `subscription_requests` of `GET /v1/me/attention/summary`.
 Switched off the answer shows nothing of the record; the course's read of the caller's samples still returns the samples written while the switch was on, and the hub drops them, as no row is that record.
 The groups of a section, the lines of the preview and the course are per category and provider, so its figure is never in the line of the first program; the totals of a section count every provider of its category.
-The figures depend only on the database (owner rule 2026-12-10): the hub decides itself which records verify (`agent_hub.subscriptions.verdict`: stored header, author key and signature, CK epoch; ADR-082 §9.14: one that does not is in no figure, never usable); what a client could open or load changes no figure, and `skip` and `unloaded` of older clients are accepted and ignored.
+The figures depend only on the database (owner rule 2026-12-10): the hub decides itself which records verify (`agent_hub.subscriptions.verdict`: stored header, author key and signature, CK epoch;
+for a subscription an organization owns the author is a reader of the organization's own key by its verified log and the epoch one of that key, ADR-1892 §2;
+ADR-082 §9.14: one that does not is in no figure, never usable); what a client could open or load changes no figure, and `skip` and `unloaded` of older clients are accepted and ignored.
 `names` per record with a name `<id>:<key>`, `key` the first 16 hex digits of the SHA-256 of the name in lower case – a token file whose label has that key is that record (its reading when the record has none; not listed again); the clients send `names` only for the holder of the platform role `operator` with a granted organization (nobody else has token files); the names stay sealed.
 Category: `workspace` for the primary record, a record whose mirrored use names the pool or an organization, one that does not verify and a token file; `view` for measure only.
 Per subscription its one figure (the product of the shares left of its counted windows – 5 hours and week, a token file its fullest window, with Fable also the week of Fable, of the two weeks only the fuller one binds –, 0 while the hub's state counts it as not usable, `at` its release or the reset of its tightest counted window);
@@ -6076,6 +6087,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Params: `{purpose,prompt,model_id?,github_identity?,profile?}` (`github_identity`: the child session's identity, usable by the task owner, else `identity_forbidden`; KOR-47; `profile`: the child's rights profile, within the requesting session's effective rights and never the built-in `orchestrator` (ADR-320 §3) or `task_orchestrator`;
     for the main session of an `orchestrator` task checked against its ceiling without the computed `task_orchestrator` (ADR-1012 §2), else `rights_denied`, ADR-094 §1 – registered as `child_profile`)
   - Formal checks (runner): purpose 1–200, prompt 1–32768 chars; `model_id` from the allowed list of the parent session's access kind (checked by the runner against the model catalog ⇒ `model_not_allowed`);
+    with `profile` `review` a `model_id` outside the packaged catalog passes on to the hub, which admits only the reviewer of ADR-1882 decision 4 and a model of the task's pin (else `params_invalid` for a pinned task, `model_not_allowed` for one without a pin; ADR-1882 amendment of 2026-12-21);
     without it, a subagent of an `orchestrator` task at any depth prefers the organization's `executor_model` - a preference, not required (`session.requested_by_role`, ADR-1012 §4) - and a subagent below one whose request named its own model follows that one, unless a person chose the task's model, which it then runs on; a `model_id` of the request is required
   - Dedupe fields: parent session, sha256(purpose‖prompt)
   - Window: 10 min

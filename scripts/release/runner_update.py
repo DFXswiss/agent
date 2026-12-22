@@ -4,7 +4,8 @@ Runs as root on the device (`sudo -n <python> - <phase> --commit <sha>`; the rel
 release commit in). Standard library only: it runs before the release's own environment exists. Every runner step runs
 as the runner account named in the installed LaunchDaemon (`Device.as_user`); its `agent-runner` commands and the
 programs it runs from the daemon's `PATH` get the daemon's environment as launchd builds it: the account's `HOME`,
-`USER`, `LOGNAME` and `SHELL`, the plist's `EnvironmentVariables` over them (`Device.with_env`).
+`USER`, `LOGNAME` and `SHELL`, the plist's `EnvironmentVariables` over them (`Device.with_env`). Every command runs
+in `/` (`RUN_DIR`), never in the caller's working directory, which the runner account may not read.
 
 Layout below `RELEASE_BASE` (the runner account's): `repo.git` (a bare clone), `releases/<sha>/` (a worktree of the
 commit with its own `.venv`, complete once `.release-prepared` exists), `current`, a link to the active release, and
@@ -25,7 +26,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   `scripts/release/components.py` of the release commit; one `release.component` line each with the first changed path,
   then `release.plan runner=<switch|keep> golden=<build|keep> workvm=<build|keep> host=<do|keep>` (`host`: a host part
   differs, `host_wanted`; a device with only that runs `images` and nothing else). The later phases act on it. A
-  runner the plan keeps whose daemon does not run is exit 3 (`current_not_running`): nothing would switch it.
+  runner the plan keeps whose daemon does not run is exit 3 (`current_not_running`): nothing would switch it. A plan
+  without a decision is red `plan_failed` after one line `release.plan.output <cause>` (`plan_cause`).
 - `preflight`: configuration, plist, `current`, free space, `agent-runner status` (a hub connection) and `doctor`
   (no `fail`, except a `workvm_queue` `stuck` whose `granted_s` is at most `QUEUE_MOVES_S`: normal load, counted as a
   warning, `queue_moves`, ADR-953).
@@ -54,7 +56,11 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   ended; a switch left unfinished is refused) or when the release keeps the runner (`not_switched`). The daemon serves
   with the ready golden meanwhile; a failed build keeps it and records nothing, so the next release builds it again
   (exit 4), and prints the last lines of the build's own output, one `release.images.<name>.output <line>` each
-  (`output_tail`). Then the host parts (`host`; in `all` only on a device the plan changes, and the release command
+  (`output_tail`). A work image build the runner refuses with `workvm_image_exists` (an image of the same source tag
+  was built the same day) counts as built only when `workvm image list` of the release says the ready image carries
+  the release's source tag (`work_image_current`): `release.images.workvm state=current build=exists image=<name>`,
+  recorded in `BUILT`, green; any other refusal stays red. Then the host parts (`host`; in `all` only on a device the
+  plan changes, and the release command
   calls `images` only on those): `workvm install` as root with the daemon's settings when the device has work VMs
   (`WORKVM_QUOTA` set, or the volume of the slot homes mounted at `WORKVM_HOME`) and the installation's own code
   (`workvm_host`) changed since the release it last ran with - without any quota: the work volume has none any more
@@ -156,6 +162,11 @@ PLAYWRIGHT_LABEL = "agent.login.playwright"
 PLAYWRIGHT_VERSION = "import importlib.metadata as m, sys; sys.stdout.write(m.version('playwright'))"
 REPO_URL = "https://github.com/DFXswiss/agent.git"
 IMAGE_COMMANDS = {"golden": ("image", "build"), "workvm": ("workvm", "image", "build")}
+WORKVM_IMAGE_EXISTS = "runner.error code=workvm_image_exists"
+"""The line `agent-runner workvm image build` prints on stderr when the image of its name (`wimg-<yyyymmdd>-<source
+tag>`) is already there (`agent_runner.workvm.image.Builder.build`): the release then asks `workvm image list` whether
+the ready image is the one of the release's sources (`work_image_current`). The golden has no such refusal on the
+release's path: a build without `--tag` takes the next free version (`golden.Builder._version`)."""
 OUTPUT_LINES = 40
 OUTPUT_WIDTH = 400
 """A failed image build prints the last `OUTPUT_LINES` lines of its own output, each cut to `OUTPUT_WIDTH` characters
@@ -252,6 +263,14 @@ HEALTH_POLL_S = 5
 `HEALTH_POLL_S`) in a nightly window when no session works; here the drained operations of every session on the
 device wait for the first good probe, so a shorter pause ends the drain up to 25 s earlier per device."""
 SHA = re.compile(r"^[0-9a-f]{40}$")
+RUN_DIR = "/"
+"""The working directory of every command a step runs (`_run`, `_probe`), as root or as the runner account: never the
+caller's. The release command starts the script over SSH in the administrator's home, which the runner account cannot
+read, and Python as the runner account then fails in its import machinery (`PermissionError`, the plan of 2026-12-21).
+`/` is readable by every account, exists on every device and holds nothing an account can write: no step reads a
+relative path, and a `python -c` there imports nothing from a directory of the runner account or the administrator."""
+URL_USERINFO = re.compile(r"(?<=://)[^/@\s]+@")
+"""The credentials of a URL (`https://<user>:<token>@host`): a cause line shows `***@` instead (`plan_cause`)."""
 EXIT_OK, EXIT_RED, EXIT_ROLLED_BACK, EXIT_BROKEN, EXIT_IMAGES, EXIT_USAGE = 0, 1, 2, 3, 4, 64
 DEFAULTS = {
     "REPO_URL": REPO_URL,
@@ -280,9 +299,10 @@ class Done:
 
 def _probe(argv: Sequence[str], timeout: float) -> Done:
     """A command that must end within `timeout` seconds (a health probe); a probe that does not is exit 124, and its
-    whole process group is killed (`sudo` passes no SIGKILL on to the command it runs)."""
+    whole process group is killed (`sudo` passes no SIGKILL on to the command it runs). It runs in `RUN_DIR`."""
     with subprocess.Popen(
         list(argv),
+        cwd=RUN_DIR,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -300,7 +320,10 @@ def _probe(argv: Sequence[str], timeout: float) -> Done:
 
 
 def _run(argv: Sequence[str]) -> Done:
-    found = subprocess.run(list(argv), stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    """A command of a step, in `RUN_DIR`: never in the caller's working directory."""
+    found = subprocess.run(
+        list(argv), cwd=RUN_DIR, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False
+    )
     return Done(found.returncode, found.stdout, found.stderr)
 
 
@@ -1006,6 +1029,18 @@ class Plan:
         return self.runner or any(self.images.values())
 
 
+def plan_cause(done: Done) -> str:
+    """Why `components.py` gave no decision, for the line `release.plan.output <cause>` right before the red line
+    `plan_failed`: the last non-empty line of its stderr (of its stdout when stderr has none; a traceback ends with the
+    exception), the credentials of a URL hidden (`URL_USERINFO`), as one line of printable ASCII of at most
+    `OUTPUT_WIDTH` characters (`output_tail`); `exit=<code>` when it wrote nothing."""
+    for text in (done.stderr, done.stdout):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if lines:
+            return output_tail(Done(done.returncode, URL_USERINFO.sub("***@", lines[-1])))[-1]
+    return f"exit={done.returncode}"
+
+
 def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
     """Which of the runner and the configured images the release commit changes, each against the commit it runs or
     was built from: the runner against `current`, an image against `BUILT`. Nothing else is decided here."""
@@ -1029,6 +1064,7 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
         argv = [device.python, "-c", PLAN_BOOT, str(device.repo), sha, COMPONENTS_SCRIPT, *args, "--json"]
         done = device.system.run(device.as_user(argv))
         if done.returncode != 0:
+            device.system.out(f"release.plan.output {plan_cause(done)}")
             raise Red("plan_failed")
         reasons = []  # why: the first changed path of each component, against its base
         try:
@@ -1050,7 +1086,8 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
                 state = "change" if found[name]["change"] else "keep"
                 first = f" first={paths[0]}" if paths else ""
                 reasons.append(f"release.component {name} {state} base={base_of[:12]} paths={len(paths)}{first}")
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError) as exc:
+            device.system.out(f"release.plan.output answer_unreadable {type(exc).__name__}")
             raise Red("plan_failed") from None
         cached.host = host_wanted(device, sha, cached.workvm_host)
         device.plans[sha] = cached
@@ -1522,10 +1559,39 @@ def output_tail(done: Done) -> list[str]:
     return [line[:OUTPUT_WIDTH] for line in shown]
 
 
+def refused_as_exists(done: Done) -> bool:
+    """The work image build failed only because the image of its name is already there (`WORKVM_IMAGE_EXISTS`)."""
+    return done.returncode != 0 and WORKVM_IMAGE_EXISTS in done.stderr.splitlines()
+
+
+def work_image_current(device: Device, sha: str, templates: dict[str, str]) -> str | None:
+    """The name of the ready work image when it carries the source tag of the release's own `images/`, else None:
+    `workvm image list` of the release with the release's templates (`TEMPLATES`) reads the store's newest `ready` image
+    and the tag of those sources (`workvm.image.source state=current`, as the root maintenance reads it,
+    `install.root.ensure_work_image`). An image that is not `ready` (a build that failed or never registered), one of
+    other sources and a list that cannot be read are None: the refused build stays red."""
+    done = device.runner(device.release(sha), ["workvm", "image", "list", "--json"], templates)
+    lines = done.stdout.strip().splitlines()
+    try:
+        found = json.loads(lines[-1]) if done.returncode == 0 and lines else None
+    except ValueError:
+        return None
+    if not isinstance(found, dict) or found.get("ok") is not True or not isinstance(found.get("facts"), list):
+        return None
+    source = next(iter(facts(found, "workvm.image.source")), None)
+    if source is None or source.get("state") != "current":
+        return None
+    ready, tag = source.get("ready"), source.get("tag")
+    if not isinstance(ready, str) or not isinstance(tag, str) or not ready.endswith(f"-{tag}"):
+        return None
+    return ready
+
+
 def images(device: Device, sha: str) -> None:
     """Build each configured image whose bundle the release changes against the commit it was last built from
     (`plan`, `BUILT`), with the release's own runner command, and record it; an image the release does not change is
-    not built. A failed build records nothing, so the next release builds it again."""
+    not built. A failed build records nothing, so the next release builds it again. A work image build refused because
+    the image of the release's sources was already built that day counts as built (`work_image_current`)."""
     started = device.system.clock()
     wanted = plan(device, sha)
     if not any(wanted.images.values()):
@@ -1546,6 +1612,12 @@ def images(device: Device, sha: str) -> None:
             device.say(f"images.{name}", step, state="unchanged")
             continue
         done = device.runner(device.release(sha), list(IMAGE_COMMANDS[name]), templates)
+        existing = work_image_current(device, sha, templates) if name == "workvm" and refused_as_exists(done) else None
+        if existing is not None:
+            # built before (the same sources, the same day): the ready image is the release's, so it counts as built
+            device.say(f"images.{name}", step, state="current", build="exists", image=existing)
+            record_built(device, name, sha)
+            continue
         device.say(f"images.{name}", step, state="ready" if done.returncode == 0 else "failed")
         if done.returncode != 0:
             for line in output_tail(done):
