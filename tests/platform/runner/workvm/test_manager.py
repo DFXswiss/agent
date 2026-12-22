@@ -3123,6 +3123,21 @@ def test_a_work_vm_whose_disk_the_device_cannot_hold_does_not_start(world: World
     assert world.run(body) == [(False, DISK), (True, None), (True, None)]
 
 
+def test_the_ci_controllers_look_judges_the_capped_disk_of_a_ci_vm(world: World) -> None:
+    """ADR-1085 addendum of 2026-12-22: a CI VM is cloned at the class's capped disk (`vm_size.run_disk_gib`), so the
+    CI controller's `capacity` (`start_refusal(cpus, kind=CI)`) judges that disk, not the disk of a work VM of the same
+    cores: where the measured free disk holds the cap but not the work VM's disk, a CI check starts and a work VM
+    does not."""
+    cap = vm_size.run_disk_gib(world.settings.vm_class)
+    assert cap < vm_size.disk_gib(4, world.settings.vm_class)
+    world.disk_free_gib = cap
+
+    async def body(vms: WorkVms) -> tuple[str | None, str | None, bool]:
+        return await vms.start_refusal(4, kind=CI), await vms.start_refusal(4), await vms.can_start(4, kind=CI)
+
+    assert world.run(body) == (None, DISK, True)
+
+
 def test_a_work_vm_whose_slot_home_is_gone_counts_as_deleted(world: World) -> None:
     """The volume hung elsewhere after the restart: the real slot command finds no home and no instance, so the
     reconciliation deletes the VMs left over without an error and the sweep has nothing to do again."""
