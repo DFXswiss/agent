@@ -31,6 +31,11 @@ from tests.platform.hub.orgs.support import new_id
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 
+SEEDED_ROWS: dict[str, list[tuple[Any, ...]]] = {"github_delivery_relay": [("(1,0,)",)]}
+"""What a restored hub holds in each excluded table a migration seeds (`EXCLUDED_SEEDS`): the seeded rows, as they were
+- the relay starts at 0 against no stored delivery; every other excluded table is empty."""
+assert set(SEEDED_ROWS) == set(EXCLUDED_SEEDS)
+
 
 def restored(target: HubDatabase, files: list[bytes]) -> int:
     """Restore `files` into `target` as its owner; the number of rows."""
@@ -134,11 +139,8 @@ def test_restore_of_every_org_reproduces_every_table(
     assert {bytes(row[6]) for row in restored_ceremonies if row[6] is not None} == {bytes(32)}
     assert {row[7] for row in restored_ceremonies} == {True}
     assert table_rows(target, "request_nonce_removed") == table_rows(migrated_db, "request_nonce_removed") != []
-    for table in sorted(set(EXCLUDED) - {"schema_version"} - set(EXCLUDED_SEEDS)):
-        assert table_rows(target, table) == [], table
-    # an excluded table a migration seeds keeps its seeded row: the relay starts at 0 against no stored delivery
-    assert table_rows(target, "github_delivery_relay") == [("(1,0,)",)]
-    assert set(EXCLUDED_SEEDS) == {"github_delivery_relay"}
+    for table in sorted(set(EXCLUDED) - {"schema_version"}):
+        assert table_rows(target, table) == SEEDED_ROWS.get(table, []), table
 
 
 def test_a_restored_hub_exports_byte_identical_files(estate: Estate, target_hub: HubHarness) -> None:
