@@ -45,6 +45,8 @@ Where the draft is opened:
   No pull request starts with merge conflicts ([ADR-2039](platform/adr/2039-no-pull-request-starts-with-merge-conflicts.md), the switch `conflict_free_start`).
   `github.create_branch` refuses a starting point that does not merge into the current head of `develop` (else the default branch) without conflicts, with `head_conflicts_with_base` and the conflicting files.
   `github.create_pull_request` refuses a head that does not merge into the current head of its base the same way.
+  A new branch starts from the freshly fetched working branch, never from an older commit and as a rule never from another pull request's branch; the same page or the same files are no reason to stack (ADR-2039 section 5a, the rule of DFXswiss/tools#218).
+  Stacking is allowed only when the work is impossible without that pull request's unmerged code and that pull request is free of conflicts at that moment (`mergeable` freshly read true); it is named under `Depends on`, and the stacked pull request still targets the base branch, never the other pull request's branch.
   Ten minutes after the task's first change (`agent_hub.sessions.rows.NO_PR_AFTER`) the open task is marked "no PR" in the task list while it has no linked pull request of its own that is open or merged.
   Reading, research, the empty initial commit and refused, denied or failed operations never trigger it.
 - **The legacy executor flow** opens it with `pr.open`, then `agent github pending` or the equivalent knock-driven scan.

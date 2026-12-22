@@ -6013,7 +6013,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: 7 days; additionally, if the executor finds an open PR with the same head/base at GitHub, the operation ends `succeeded` with that PR and `result.existing:true`, and MCP reports `status:"duplicate"` - unless the session opened it itself:
     the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without getting the answer, then without `existing` (05-runner.md section 12.1); CI counts only a result without `existing` (16-ci-runners.md section 17.3)
   - No start with merge conflicts (ADR-2039, while the device state names `conflict_free_start` true): after the look for an open pull request of the same head and base, which is answered as above, the executor merges the head with the current head of the given base.
-    The given base counts, also another pull request's branch or a release branch; the head commit of a fork's head is read in the fork.
+    The given base counts, also a release branch; the head commit of a fork's head is read in the fork.
+    A base that is another pull request's branch is technically checked against that branch, but no text recommends it: stacked work still targets the base branch (ADR-2039 section 5a).
     Conflicting files refuse it with `head_conflicts_with_base` (not retryable, the message names up to 20 files and the next step), a merge it cannot tell with `mergeability_unknown` (retryable while GitHub did not answer a read); nothing is opened then.
   - Result: `{number,url,id,draft}`
 - Type: `github.comment`

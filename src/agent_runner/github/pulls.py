@@ -38,7 +38,8 @@ pull request of the same head and base (which is still answered as above, also w
 `POST`, the base tip and the head commit are read (`GET .../git/ref/heads/...`; the head in the fork for a fork's head;
 a missing one is `not_found`) and merged (`start_conflicts.conflicting_paths`); conflicting files refuse the operation
 with `head_conflicts_with_base`, a merge that cannot be told with `mergeability_unknown`. The given base is the one
-checked, also another pull request's branch (a stacked pull request) or a release branch: no base is exempt.
+checked, also a release branch, and technically another pull request's branch: no base is exempt by its name. No text
+recommends another pull request's branch as base: stacked work still targets the base branch (ADR-2039 section 5).
 
 `existing` names only a pull request this session did not open (D-12, CI-02: the runner seals its link as adopted). An
 open pull request found for the same head and base counts as the session's own creation only when GitHub names the

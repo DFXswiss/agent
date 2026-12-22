@@ -3,11 +3,14 @@
 The incident of 2026-12-22 replayed against the GitHub double: a branch created from the branch of an open pull request
 that conflicts with `develop` (`pulls-every-open-pr`), and a pull request into `develop` from a branch built on it
 (`pulls-age-filter`), are refused with the conflicting file named; the same work from the current `develop` passes.
-Then each point of ADR-2039 section 5 - a starting point that is not `develop` but merges cleanly, a commit behind
-`develop`, the adoption of an open pull request, a stacked pull request checked against its own base, a release pull
-request that merges cleanly, a back-merge `main` -> `develop` that merges cleanly and one that conflicts, the
-conflict-resolution branch that merges the release branch and passes, a repository without `develop`, a head in the
-identity's fork - and the unknown state, which is neither clean nor a conflict, also when a tip cannot be read.
+The incident is also the refused case of stacked work (ADR-2039 section 5a): a branch stacked on a conflicting pull
+request's branch. Its passing case: a branch stacked on a conflict-free pull request's branch whose pull request
+targets `develop`. Then each point of ADR-2039 section 5 - a starting point that is not `develop` but merges cleanly, a
+commit behind `develop`, the adoption of an open pull request, the technical check against a given base that is
+another branch (no text recommends such a base), a release pull request that merges cleanly, a back-merge `main` ->
+`develop` that merges cleanly and one that conflicts, the conflict-resolution branch that merges the release branch
+and passes, a repository without `develop`, a head in the identity's fork - and the unknown state, which is neither
+clean nor a conflict, also when a tip cannot be read.
 Without the hub's order both executors write as before."""
 
 from __future__ import annotations
@@ -61,9 +64,16 @@ def world() -> dict[str, Any]:
                         "commits": [{"files": {"docs/age.md": "age\n"}}],
                     },
                     {"name": "clean-feature", "from": "develop", "commits": [{"files": {"docs/other.md": "o\n"}}]},
+                    {"name": "age-from-develop", "from": "develop", "commits": [{"files": {"docs/age.md": "age\n"}}]},
                     {"name": "side", "from": "main", "commits": [{"files": {"README.md": "hello\nside\n"}}]},
                     {"name": "stacked", "from": "pulls-every-open-pr", "commits": [{"files": {"docs/s.md": "s\n"}}]},
                     {"name": "gh-pages", "commits": [{"files": {"index.html": "<p>pages</p>\n"}}]},
+                    # stacked on the conflict-free pull request of `clean-feature`, whose unmerged code it needs
+                    {
+                        "name": "on-clean-feature",
+                        "from": "clean-feature",
+                        "commits": [{"files": {"docs/other.md": "o\nmore\n"}}],
+                    },
                 ],
                 "pulls": [
                     {
@@ -72,7 +82,14 @@ def world() -> dict[str, Any]:
                         "base": "develop",
                         "draft": True,
                         "user": "octo-user",
-                    }
+                    },
+                    {
+                        "title": "Clean feature",
+                        "head": "clean-feature",
+                        "base": "develop",
+                        "draft": True,
+                        "user": "octo-user",
+                    },
                 ],
             },
             {
@@ -187,7 +204,28 @@ def test_the_incident_is_refused_with_its_files_and_current_develop_passes(store
         made = await execute(env, "github.create_branch", {"repo": REPO, "branch": "fresh", "from": "develop"})
         assert made["sha"] == refs(double)["refs/heads/develop"]
         assert not [path for path in double.paths()[before:] if "/compare/" in path]
-        opened = await execute(env, "github.create_pull_request", pull("clean-feature"))
+        # the incident's own change, carried over to a branch from the current develop, opens its pull request
+        opened = await execute(env, "github.create_pull_request", pull("age-from-develop"))
+        assert "existing" not in opened
+
+    run(store_dsn, double, body)
+
+
+def test_work_stacked_on_a_conflict_free_pull_request_targets_the_base_branch_and_passes(
+    store_dsn: str, double: GitHub
+) -> None:
+    """ADR-2039 section 5a: stacked only on a pull request that is free of conflicts, and the stacked pull request
+    targets the base branch: the branch from the lower pull request's branch is created, and its pull request into
+    `develop` opens, as the lower one's code it carries merges as well. The refused case - a branch and a pull request
+    stacked on a conflicting pull request's branch - is the incident
+    (`test_the_incident_is_refused_with_its_files_and_current_develop_passes`)."""
+
+    async def body(env: Env) -> None:
+        made = await execute(
+            env, "github.create_branch", {"repo": REPO, "branch": "stacked-2", "from": "clean-feature"}
+        )
+        assert made["sha"] == refs(double)["refs/heads/clean-feature"]
+        opened = await execute(env, "github.create_pull_request", pull("on-clean-feature"))
         assert "existing" not in opened
 
     run(store_dsn, double, body)
@@ -243,9 +281,12 @@ def test_an_open_pull_request_is_still_adopted_without_a_check(store_dsn: str, d
     run(store_dsn, double, body)
 
 
-def test_a_stacked_or_release_pull_request_is_checked_against_its_own_base(store_dsn: str, double: GitHub) -> None:
+def test_a_pull_request_is_checked_against_the_base_it_is_given(store_dsn: str, double: GitHub) -> None:
+    """A technical test: the check takes the given base, also another branch, and refuses no base by its name. No text
+    of the platform recommends another pull request's branch as base (ADR-2039 section 5a)."""
+
     async def body(env: Env) -> None:
-        # stacked on the conflicting branch: clean against that base, though it conflicts with develop
+        # given another branch as base: clean against that base, though it conflicts with develop
         assert "existing" not in await execute(
             env, "github.create_pull_request", pull("stacked", "pulls-every-open-pr")
         )
@@ -304,7 +345,10 @@ def test_a_back_merge_is_checked_like_any_other_pull_request(store_dsn: str, dou
         assert refused.code == "head_conflicts_with_base"
         message = str(refused.message)
         assert message.endswith(f"Conflicting files (1): {APP}.")
-        assert "for a back-merge of staging, merge staging into that new branch with the conflicts resolved" in message
+        assert "for a back-merge of staging, merge staging into the new branch with the conflicts resolved" in message
+        # stacked work still targets the base branch; no other pull request's branch is recommended as base
+        assert "still open your pull request against the base branch" in message
+        assert "as its base" not in message
         assert "github.create_branch with from develop" in message
         # (c) the conflict-resolution branch, though develop moved on since it was cut, is opened
         assert "existing" not in await execute(env, "github.create_pull_request", back("resolve-staging"))

@@ -10,8 +10,9 @@ While the hub names `conflict_free_start` true in the device state (the switch `
 
 - `github.create_pull_request` (`pulls.create_pull_request`): after an open pull request of the same head and base was
   looked for (that one is still answered as before, `existing`), the head must merge into the current head of the
-  given base without conflicts - the base the session names, also another pull request's branch (a stacked pull
-  request) and a base that is no default branch; for a head in the identity's fork the head commit is read in the fork.
+  given base without conflicts - the base the session names, also a base that is no default branch, and technically
+  also another pull request's branch, which no text recommends (ADR-2039 section 5: stacked work still targets the base
+  branch); for a head in the identity's fork the head commit is read in the fork.
 - `github.create_branch` (`branches.create_branch`): a starting point that is not the current head of the repository's
   working branch (`develop`, else the default branch, `working_branch`) must merge into that head without conflicts. A
   starting point that does - another branch or commit as well - stays allowed, and so does one without a common history
@@ -73,15 +74,17 @@ PULL_REFUSED = (
     "No pull request was opened: {head} does not merge into the current head of {base} ({tip}) without conflicts, and a"
     " pull request may never start with merge conflicts (ADR-2039). Next step: create a new branch from the current"
     " {base} (github.create_branch with from {base}), carry your own change over and open the pull request from it;"
-    " for a back-merge of {head}, merge {head} into that new branch with the conflicts resolved and open the pull"
-    " request from it; when your work builds on another open pull request, open yours with that pull request's branch"
-    " as its base. Conflicting files ({count}): {paths}."
+    " if your work cannot be done without another pull request's unmerged code, first make that pull request free of"
+    " conflicts, branch from it and still open your pull request against the base branch; for a back-merge of {head},"
+    " merge {head} into the new branch with the conflicts resolved and open the pull request from it."
+    " Conflicting files ({count}): {paths}."
 )
 BRANCH_REFUSED = (
     "The branch {branch} was not created: its starting point {start} ({sha}) does not merge into the current head of"
     " {base} ({tip}) without conflicts, so work that starts there would start with merge conflicts (ADR-2039)."
-    " Next step: create the branch from {base} (github.create_branch with from {base}); work that must build on"
-    " {start} waits until {start} merges into {base} without conflicts. Conflicting files ({count}): {paths}."
+    " Next step: create the branch from {base} (github.create_branch with from {base}); only if your work cannot be"
+    " done without the unmerged code of {start}, first make its pull request free of conflicts, then branch from it"
+    " and still open your pull request against {base}. Conflicting files ({count}): {paths}."
 )
 UNKNOWN_TEXT = (
     "Nothing was created: the platform could not tell whether {head} merges into the current head of {base} without"
