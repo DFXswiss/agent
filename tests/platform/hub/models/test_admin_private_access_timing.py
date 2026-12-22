@@ -449,23 +449,33 @@ def _ended(keys: Keys) -> str:
     return str(task)
 
 
+@pytest.fixture
+def ended_tasks(keys: Keys, private_estate: str) -> list[str]:
+    """`TRIES` tasks of `_ended`, built in the fixture's setup inside `statement_budget.fixture_setup` with the scene's
+    other device offline (`_only_scene_device`): a slow statement of the test's own SQL there (a slow `COMMIT` of its
+    writes) is reported, not failed. Only the setup or teardown of a fixture counts as fixture setup, never a test's
+    call (`statement_budget.IN_CALL`), so these tasks are built here and not in the test; a statement of a hub request
+    or of the hub's own code fails here as anywhere."""
+    with statement_budget.fixture_setup("ended_tasks"):
+        _only_scene_device(keys)
+        return [_ended(keys) for _ in range(TRIES)]
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_100_ms(
-    keys: Keys, private_estate: str, caplog: pytest.LogCaptureFixture
+    keys: Keys, ended_tasks: list[str], caplog: pytest.LogCaptureFixture
 ) -> None:
     """The two other calls that run the decision of a new session of the private organization inside the request,
     each within 100 ms on every single request (neither is an open call, ADR-1191 section 5): `POST
     /v1/tasks/{task}/prompts` to a task whose main session stopped (V6 of `docs/platform/hub-call-inventory.md`) and
     `POST /v1/device/operations` with a `subagent.request` of such a session (V33). Each new session is placed on one
     of the admin organizations' released subscriptions. Each request is judged by the hub's own measure (`_hub_each`);
-    the client's is printed beside it. The tasks whose main session ran and stopped (`_ended`) are the test's own setup,
-    no timed hub request: their session walk runs inside `statement_budget.fixture_setup`, so its statements (a slow
-    `COMMIT` of the test's own writes among them) are reported, not failed."""
+    the client's is printed beside it. The tasks whose main session ran and stopped come from the fixture `ended_tasks`,
+    whose setup builds them inside `statement_budget.fixture_setup` with the other device offline: a slow statement of
+    the test's own SQL there is reported, not failed; every statement of this test's call is judged as always."""
     writer, desk, ops = keys.bill.scene.writer, keys.bill.meter.desk, keys.bill.meter.ops
-    _only_scene_device(keys)
-    with statement_budget.fixture_setup("ended_tasks"):
-        tasks = [_ended(keys) for _ in range(TRIES)]
+    tasks = ended_tasks
     _task, parent = ops.session(keys.device)
     desk.set_capacity(
         keys.device,
