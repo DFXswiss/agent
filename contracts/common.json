@@ -1771,6 +1771,7 @@
                 "task_orchestrator",
                 "hierarchy",
                 "keys_exhausted",
+                "follow_running",
                 "personal_agent_only",
                 "rank",
                 "readers_changed",

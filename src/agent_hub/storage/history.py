@@ -16,9 +16,12 @@ No API and no reader reads a keep table: a removed passkey, credential, agent or
   there; the others go without a copy.
 - `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason. Class
   `not-archived` holds `NOT_ARCHIVED`, the receipts and nonces whose copy trigger `NARROWED_BY` dropped; their archives
-  and the rows in them stay keep tables.
+  and the rows in them stay keep tables. Class `owner-exception` holds a table whose named rows the owner explicitly
+  excepted from E-66 (KONZEPT part D): the executors' GitHub budget reports, deleted by the fold that folded them.
 
-Every table of the schema `hub` is in exactly one of these three, or append-only (`hub.refuse_change()`); the
+Every table of the schema `hub` is in exactly one of these three, or append-only: a table whose `hub.refuse_change()`
+trigger guards its deletes or its truncation. A table whose only such trigger guards its updates is no append-only
+table but in `EXEMPT` (`github_budget_report`: inserted, locked and deleted by the fold, never changed). The
 catalog test (`tests/platform/hub/storage/test_history.py`) compares them with the migrated schema and the triggers,
 and the static guard there fails for a `DELETE FROM hub.<t>`, an `ON CONFLICT ... DO UPDATE` or a `SET <col> = NULL`
 of `src/agent_hub` whose table none of them covers.
@@ -494,6 +497,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "issue_type": (Kept(ORG, ("id",)),),
         "topic_type": (Kept(ORG, ("id",)),),
         "task_key": (Kept(ORG, ("topic_id", "number")),),
+        # the follow of a parent's sub-tasks after its move to another topic (V39, 20261222125420_task_follow): a new
+        # move, a failed step and the end overwrite it; every overwrite is kept
+        "task_follow": (Kept(ORG, ("task_id",)),),
         # --- the boards of a topic (ADR-906 section 3): a board and a column are archived, a status leaves a column by
         # an ended row - never deleted ---
         "board": (Kept(ORG, ("id",)),),
@@ -709,12 +715,25 @@ table of `ARCHIVED` moves every deleted row."""
 KEEP_TABLES: tuple[str, ...] = ("row_history", *(f"{table}_removed" for table in (*ARCHIVED, *NOT_ARCHIVED)))
 """The append-only keep tables themselves."""
 
-CLASSES = ("3a", "3b", "3c", "E-46", "projection", "seeded", "cursor", "additive", "kept", "not-archived")
+CLASSES = (
+    "3a",
+    "3b",
+    "3c",
+    "E-46",
+    "projection",
+    "seeded",
+    "cursor",
+    "additive",
+    "kept",
+    "not-archived",
+    "owner-exception",
+)
 """Why a table needs no copy: `3a` a secret, `3b` a privacy promise, `3c` derived at runtime (the reason says where
 the information is), `E-46` screen content, `projection` rebuilt from an append-only log, `seeded` a migration seeds
 it, `cursor` a position, `additive` an update only adds, `kept` the hub never deletes or overwrites the row,
 `not-archived` the owner's decision B of 2026-12-14 names the rows as no information the hub must keep (KONZEPT E-66
-amendment B)."""
+amendment B), `owner-exception` an explicit exception of the owner to E-66 for exactly the rows its reason names,
+recorded in KONZEPT part D."""
 
 _DECISION_B = "not archived by the owner's decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B)"
 
@@ -1013,6 +1032,30 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261212160512_github_budgets)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
+        "github_budget_hour": (
+            "additive",
+            "an update only adds counts and holds and takes the longer hold, and the limit and remaining of the one"
+            " word with the higher consumption; a limit and remaining only an older word set are replaced by the first"
+            " live one"
+            " (20261221151506_github_capacity)",
+        ),
+        "github_call_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
+        "github_task_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
+        "github_budget_report": (
+            "owner-exception",
+            "the owner's explicit exception to E-66 of 2026-12-22 for exactly these rows (ADR-1914 gap G6, KONZEPT part"
+            " D): the writer inserts a report, and the job github_budgets.fold deletes it in the transaction that"
+            " folded it into github_budget_hour, github_limit_change, github_call_hour, github_task_hour and the defect"
+            " signal, where what it held stays (20261221151506_github_capacity)",
+        ),
+        "github_limit_change": (
+            "kept",
+            "a change of a GitHub limit is appended and never changed (20261221151506_github_capacity)",
+        ),
+        "github_quota_wait": (
+            "additive",
+            "an update only adds waits and takes the longer wait (20261221151506_github_capacity)",
+        ),
         "github_app_word": (
             "cursor",
             "each executor's newest word on a GitHub App's webhook events, replaced by its next report"

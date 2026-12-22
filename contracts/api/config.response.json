@@ -338,6 +338,10 @@
         "conflict_free_start": {
           "type": "boolean",
           "description": "ADR-2039 (contracts/changes/ADR-2039.md): no branch and no pull request starts with merge conflicts - the device state names conflict_free_start and the executors of github.create_pull_request and github.create_branch refuse a head that does not merge into the current head of its base without conflicts (head_conflicts_with_base, or mergeability_unknown when that cannot be told); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "coordinator_default": {
+          "type": "boolean",
+          "description": "ADR-1417 addendum The chosen default (contracts/changes/COORDINATOR-DEFAULT.md): the web client's field Working modes of a new task starts with coordinator ticked and the agent tool's task create names it unless --no-coordinator; the person may untick it and the mode is that person's choice; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
