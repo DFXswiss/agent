@@ -2365,15 +2365,19 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 
 ### P11
 
-- Call: `POST /v1/device/loki/query`, an open call of ADR-1191 section 5 (a call to the log store inside the request); #2049 replaces the check of the task's sessions with one statement that also tells an access not reported yet from one really outside (`agent_hub.loki.service.OUTSIDE_KIND`), both at the admission and before a result is relayed, so the call runs no further statement.
+- Call: `POST /v1/device/loki/query`, an open call of ADR-1191 section 5 (a call to the log store inside the request); #2049 replaces the check of the task's sessions with one statement that also tells an access not reported yet from one really outside (`agent_hub.loki.service.OUTSIDE_KIND`), both at the admission and before a result is relayed.
+- Its first `EXISTS` is the old check and stops at the first row; its second, which looks for a session really outside, runs only when the first found one.
+- On a refusal for an access not reported yet the admission also reaches its keyed lookup of the attempt in `hub.log_query`, which the admitted path always ran.
 - Volume: 200,030 rows of `hub.session` (40,030 not ended) over 20,001 tasks, the queried task with 30 sessions that have not ended; analyzed before the first timed request.
 - Measured: 2026-12-22 by #2049 at the hub with `HubTime` of `tests/platform/hub/scheduler/test_runner_version_timing.py` (from the request handed to the application to the last byte of its answer), 200 requests per path after 20 warm ones, on one 1-core work VM with PostgreSQL 16.
 - The measurement was copied into the clone and not committed; the log store is the suite's double (`tests/platform/hub/loki/support.LogStore`), so the store's own time is not in the figures.
 - Sides: before is `develop` (its check `OUTSIDE`, a `SELECT 1 ... LIMIT 1`, at the admission and before a result is relayed), after is the head of #2049, in three rounds that alternate the two sides; median, p99 and slowest in ms per round.
-- Admitted, every access known: before 4.29, 5.63, 5.81; 5.21, 6.63, 6.90; 4.77, 5.94, 6.60; after 4.89, 6.36, 7.15; 4.29, 5.90, 5.91; 5.02, 6.02, 6.20.
-- Refused, one session's access not reported yet: before (final) 2.30, 3.64, 4.15; 2.93, 3.61, 4.26; 3.02, 3.97, 4.54; after (retryable) 3.42, 6.96, 9.32; 2.60, 6.94, 7.93; 2.99, 3.72, 3.80.
-- The two sides are the same within the spread of the rounds (the medians of each side cross the other's).
-- `EXPLAIN (ANALYZE, BUFFERS)` on the same volume: `OUTSIDE` an index scan on `session_task_agent_path` (4 buffers, stops at the first row), `OUTSIDE_KIND` a bitmap index scan on the same index over the task's 30 sessions (10 buffers).
+- Admitted, every access known: before 4.54, 5.66, 5.82; 4.44, 5.61, 6.05; 4.13, 5.97, 6.47; after 3.92, 9.62, 10.32; 3.51, 5.11, 5.14; 3.49, 8.72, 10.69.
+- Refused, one session's access not reported yet: before (final) 2.95, 4.56, 18.25; 2.59, 3.37, 3.42; 2.20, 2.73, 3.03; after (retryable) 2.32, 3.23, 3.40; 2.29, 3.17, 3.62; 2.40, 3.83, 5.96.
+- Every median after is at or below the medians before; the slowest requests of both sides reach above the other's in some round (18.25 ms before, 10.69 ms after), the spread of the 1-core VM.
+- On the admitted path the statement runs the same index scan as the old check and its second `EXISTS` never runs, so that path does no more work than before.
+- `EXPLAIN (ANALYZE, BUFFERS)` on the same volume, refused for one access not reported yet: `OUTSIDE` an index scan on `session_task_agent_path`, 4 buffers, stops at the first row; `OUTSIDE_KIND` the same scan with 4 buffers and then a second index scan on the same index with 5 buffers that finds no session really outside, 0.028 ms in all.
+- That second scan is what the retryable answer needs: it must see that no session of the task is really outside.
 - 0 of the 2,400 requests over 100 ms.
 - Partly measured: the request to the real log store (up to 20 s, the reason section 5 lists the call) is not measured, and neither are the other refusals.
 
