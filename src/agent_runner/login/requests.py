@@ -328,11 +328,11 @@ class HumanCheck:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.opts.verify_wait
         await self.show(sandbox)
-        seen = page
+        seen = shown = page
         while True:
             follow = await self.flow.wait_follow_up(min(self.opts.verify_tick, max(deadline - loop.time(), 0.0)))
-            # a click is scaled to the page the owner's picture was taken of: the newest one
-            outcome = "none" if follow is None else await self.click(sandbox, seen if seen.width else page, follow)
+            # a click is scaled to the page the owner's picture was taken of: the newest check seen
+            outcome = "none" if follow is None else await self.click(sandbox, shown, follow)
             if outcome == "relay":
                 _line(self.flow, f"verify_relayed {_seen(seen)}")
                 raise AutomationFailed("human_check")
@@ -340,15 +340,19 @@ class HumanCheck:
             if outcome == "clicked" or watched:  # only the owner gives the check its time again
                 deadline = loop.time() + self.opts.verify_wait
             seen, picture = await self.look(sandbox)
-            if seen.kind != "challenge":  # the page left the check: the login goes on with this page
+            # a page that cannot be read now (it navigates, often right after the owner's answer) is no verdict: the
+            # next round looks again, within the same time (2026-12-22, as `automation.next_page` treats it)
+            if seen.kind not in ("challenge", "unknown"):  # the page left the check: the login goes on with it
                 _line(self.flow, f"verify_passed {_seen(seen)}")
                 await self.progress("verified")
                 return
             if loop.time() >= deadline:
                 _line(self.flow, f"verify_timeout {_seen(seen)} frames={self.frames}")
                 raise AutomationFailed("human_check")
-            if not watched:
-                await self.show(sandbox, picture)
+            if seen.kind == "challenge":
+                shown = seen
+                if not watched:
+                    await self.show(sandbox, picture)
 
 
 def _seen(page: Page) -> str:

@@ -719,8 +719,9 @@ def test_a_round_of_the_check_looks_once_at_a_sandbox_that_observes() -> None:
 
 
 def test_a_look_the_sandbox_cannot_answer_is_an_unknown_page_and_the_check_goes_on() -> None:
-    """`observe` fails while the page navigates: that round sees an unknown page (no picture), as `classify` does,
-    and the next round goes on."""
+    """`observe` fails while the page navigates: that round sees an unknown page, which is no verdict - the check
+    neither passes (as it did before 2026-12-22) nor sends a picture, and the next round goes on; the owner's click is
+    scaled to the last check that was shown."""
 
     class Flaky(Scripted):
         def __init__(self, pages_: list[str]) -> None:
