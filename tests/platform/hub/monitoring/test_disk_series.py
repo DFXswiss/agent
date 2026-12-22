@@ -239,6 +239,44 @@ def test_the_disk_history_through_the_agent_api_with_its_gaps(watch: Watch) -> N
     assert [value for _, value in response.json()["points"]] == [None]
 
 
+def test_a_work_vm_that_did_not_run_reads_the_same_coverage_raw_and_rolled_up(watch: Watch) -> None:
+    """The coverage of a bucket is one figure whichever table a window reads: the rollup leaves out the samples of a
+    work VM that did not run (`rollup.ran`), so the raw samples leave them out as well - two read samples of a running
+    work VM, one whose task volume was a gap and its ended sample (state `deleted`, both reads `not_running`) read 2 of
+    3 in both (the ended sample counted, the raw samples read 2 of 4)."""
+    _task, session = watch.session(watch.own, watch.mine.default_wg)
+    workvm = "wvm-0e1ded00"
+    start = bucket_start(watch.now() - timedelta(minutes=10))
+    age = (watch.now() - start).total_seconds() - 1
+    root_only = {key: value for key, value in GUEST.items() if "task" not in key}
+    task_gap = {**root_only, "disk_guest_probe": "task_unreadable"}  # a root read whose task volume is a gap
+    covered = {**root_only, "disk_guest_probe": "ok"}
+    watch.sample("workvm", workvm, watch.own, age=age, session=session, **{**covered, "disk_host_probe": "ok"})
+    watch.sample("workvm", workvm, watch.own, age=age - 15, session=session, **{**task_gap, "disk_host_probe": "ok"})
+    watch.sample("workvm", workvm, watch.own, age=age - 30, session=session, **{**covered, "disk_host_probe": "ok"})
+    ended = {"state": "deleted", "disk_guest_probe": "not_running", "disk_host_probe": "not_running"}
+    watch.sample("workvm", workvm, watch.own, age=age - 45, session=session, **ended)
+    query = {
+        "entity_kind": "workvm",
+        "entity_id": workvm,
+        "metric": "disk_coverage",
+        "from": format_time(start),
+        "to": format_time(start + timedelta(minutes=5)),
+        "step": "300",
+    }
+    response = watch.member.browser.get("/v1/monitoring/series", params=query)
+    assert response.status_code == 200, response.text
+    [[_moment, raw]] = response.json()["points"]
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())
+        [(rolled,)] = connection.execute(
+            f"SELECT {read.disk_aggregate('disk_coverage', True)} FROM hub.metric_rollup"
+            " WHERE entity_kind = 'workvm' AND entity_id = %s",
+            (workvm,),
+        ).fetchall()
+    assert round(raw, 4) == round(rolled, 4) == round(2 / 3, 4)  # the ended sample counts in neither
+
+
 ROLLUP_ROW = (
     "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, reachable, state,"
     " guest_root_used_bytes_max, guest_root_avail_bytes_min, disk_probed, disk_missing)"

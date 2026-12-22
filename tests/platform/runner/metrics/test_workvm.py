@@ -113,7 +113,7 @@ def test_entries_of_the_live_work_vms(world: World, monkeypatch: pytest.MonkeyPa
     assert first.cpus is not None
     # the guest's disk is read inside every running work VM, independent of the host probes (DISK-SERIES, #1865)
     assert second.disk == first.disk
-    assert second.disk_host_probe == "not_running"  # no host values reached it in self mode
+    assert second.disk_host_probe == "failed"  # it runs, but no host values reached it in self mode
     assert second.cpus is not None
     assert second.cpus >= first.cpus >= 1
     # the CPU is read inside every running work VM, also where the host probes do not reach (slot accounts)
@@ -130,6 +130,7 @@ def test_entries_of_the_live_work_vms(world: World, monkeypatch: pytest.MonkeyPa
     assert len(seen[0]) == 2
     # a slot whose listing fails is left out of the host values, its VM is still an entry
     assert sorted(entry.workvm_id for entry in partial) == sorted([task_vm["workvm_id"], own["workvm_id"]])
+    assert {entry.disk_host_probe for entry in partial if entry.workvm_id == own["workvm_id"]} == {"failed"}
     assert lines == [f"workvm_list_failed slot={broken} code=lima_failed"]
 
 

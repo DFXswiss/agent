@@ -135,12 +135,14 @@ def test_only_a_work_vm_with_a_task_volume_expects_one() -> None:
 
 def test_the_host_figure_of_a_work_vm_and_its_status() -> None:
     """The host's figure is the runner's own read (a slot VM's is the gap `no_permission`: the runner never reads into
-    a slot home, E-96 allows no read as the slot account); the guest's figures are read apart and kept."""
+    a slot home, E-96 allows no read as the slot account); the guest's figures are read apart and kept. Without host
+    values a VM that runs names the failed read, one that does not run `not_running` (contracts/outbox/objects.json)."""
     host = HostVm(1, 2, 0.5, 1, 1, 7 * 2**30, 0, 0)
-    assert workvm.host_disk_status(host) == "ok"
+    assert workvm.host_disk_status(host, True) == "ok"
     refused = HostVm(1, 2, 0.5, 1, 1, None, 0, 0, disk_host_probe=guestdisk.HOST_NO_PERMISSION)
-    assert workvm.host_disk_status(refused) == "no_permission"
-    assert workvm.host_disk_status(None) == "not_running"
+    assert workvm.host_disk_status(refused, True) == "no_permission"
+    assert workvm.host_disk_status(None, True) == "failed"
+    assert workvm.host_disk_status(None, False) == "not_running"
 
 
 def test_a_device_without_a_lima_home_reads_the_volume_it_would_lie_on(tmp_path: Path) -> None:

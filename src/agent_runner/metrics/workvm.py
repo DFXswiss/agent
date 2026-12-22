@@ -233,18 +233,21 @@ async def entries(
                 cpu_reading=health.get(row.id),
                 probed=row.id in health,
                 disk=guest.get(row.id, guestdisk.Reading(guestdisk.NOT_RUNNING)),
-                disk_host_probe=host_disk_status(values),
+                disk_host_probe=host_disk_status(values, row.state in RUNNING_STATES),
                 purpose=work_cap.purpose(row.scope) if named else None,
             )
         )
     return tuple(found)
 
 
-def host_disk_status(values: vm.HostVm | None) -> str:
-    """The status of the host's figure of a work VM's disk (`guestdisk.HOST_*`): the runner's own read's status
-    (`metrics.vm._allocated`: `no_permission` for a VM in a slot account's home, which the runner never reads into),
-    `not_running` for a VM without host values."""
-    return guestdisk.HOST_NOT_RUNNING if values is None else values.disk_host_probe
+def host_disk_status(values: vm.HostVm | None, running: bool) -> str:
+    """The status of the host's figure of a VM's disk (`guestdisk.HOST_*`): the runner's own read's status
+    (`metrics.vm._allocated`: `no_permission` for a VM in a slot account's home, which the runner never reads into);
+    without host values `failed` for a VM that runs (its listing failed, timed out or missed it) and `not_running` for
+    one that does not (contracts/outbox/objects.json)."""
+    if values is not None:
+        return values.disk_host_probe
+    return guestdisk.HOST_FAILED if running else guestdisk.HOST_NOT_RUNNING
 
 
 async def _ended(workvms: Any, at: datetime) -> tuple[WorkvmEntry, ...]:

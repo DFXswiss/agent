@@ -453,6 +453,11 @@ def test_vm_uptime_falls_back_to_the_guest() -> None:
     sampler = Sampler(SimpleNamespace(config=SimpleNamespace(vm_disk_free_min_mib=4096)), tools(FakeRun({})))
     entry = sampler._vm_entry(row=row, instance=None, host=None, guest=guest, clock=1.0, states={}, broken=False)
     assert (entry.uptime_seconds, entry.cpu_ratio, entry.probe_ok) == (1234, None, True)
+    # without host values a running VM names the failed read, a stopped one `not_running` (#1865)
+    assert entry.disk_host_probe == "failed"
+    stopped = replace(row, state="stopped")
+    idle = sampler._vm_entry(row=stopped, instance=None, host=None, guest=None, clock=1.0, states={}, broken=False)
+    assert idle.disk_host_probe == "not_running"
 
 
 def test_work_vm_cpu() -> None:

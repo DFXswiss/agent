@@ -231,10 +231,11 @@ reach a rollup, so they add no measured seconds to a task (ADR-477 section 2), a
 
 
 def ran(sample: str) -> str:
-    """The raw samples (alias `sample`) that count: every sample but that of a work VM that did not run
-    (`WORKVM_RAN`)."""
+    """The raw samples (alias `sample`, or empty for the bare columns) that count: every sample but that of a work VM
+    that did not run (`WORKVM_RAN`)."""
+    p = f"{sample}." if sample else ""
     states = ", ".join(f"'{state}'" for state in WORKVM_RAN)
-    return f"({sample}.entity_kind <> 'workvm' OR {sample}.state IS NULL OR {sample}.state IN ({states}))"
+    return f"({p}entity_kind <> 'workvm' OR {p}state IS NULL OR {p}state IN ({states}))"
 
 
 RAN = ran("s")

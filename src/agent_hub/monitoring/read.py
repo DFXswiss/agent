@@ -97,6 +97,7 @@ from agent_hub.monitoring.rollup import (
     cores,
     disk_measured,
     disk_probed,
+    ran,
 )
 from agent_hub.orgs.rights import wg_access
 from agent_hub.scheduler.core import CAPACITY_FIELDS
@@ -940,15 +941,21 @@ def aggregate(metric: str, rollup: bool) -> str:
 
 def disk_aggregate(metric: str, rollup: bool) -> str:
     """The SQL value of a disk series (DISK-SERIES): the peak of the used bytes, the lowest of the room left, and the
-    coverage - probed samples against the samples of a measured entity, from the rollups' counts or the raw samples."""
+    coverage - probed samples against the samples of a measured entity, from the rollups' counts or the raw samples.
+    The raw coverage counts only the samples the rollup takes in (`rollup.ran`: no sample of a work VM that did not
+    run), so a bucket reads the same coverage from either table."""
     if metric in DISK_PEAK_SERIES:
         return f"max({metric}_max)" if rollup else f"max({metric})"
     if metric in DISK_LOW_SERIES:
         return f"min({metric}_min)" if rollup else f"min({metric})"
     if rollup:
         return "sum(disk_probed)::float8 / NULLIF(sum(disk_probed) + sum(disk_missing), 0)"
+    counted = ran("")
     probed, measured = disk_probed(""), disk_measured("")
-    return f"(count(*) FILTER (WHERE {probed}))::float8 / NULLIF(count(*) FILTER (WHERE {measured}), 0)"
+    return (
+        f"(count(*) FILTER (WHERE {counted} AND {probed}))::float8"
+        f" / NULLIF(count(*) FILTER (WHERE {counted} AND {measured}), 0)"
+    )
 
 
 def is_rollup(query: SeriesQuery, now: datetime) -> bool:
