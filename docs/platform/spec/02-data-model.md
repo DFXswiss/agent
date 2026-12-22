@@ -859,7 +859,8 @@ Nothing is deleted: the writer role has `SELECT`,
   - Notes: a log of work on a task: who, from when, how long, written by whom and when.
     Never changed and never deleted: a correction voids it (`voided_at`, `voided_by`, once), an edit adds the log that names it in `replaces_id` (at most one per log); the trigger `work_log_kept` (BEFORE UPDATE OR DELETE, `ENABLE ALWAYS`) refuses every other change, for every writer.
     No workgroup column: a log belongs to its task, whose workgroup never changes (ADR-906 §12 invariant 3).
-    The time spent on a task is the sum of its live logs (`voided_at` IS NULL), computed when it is read.
+    The time spent on a task is the sum of its live logs (`voided_at` IS NULL), kept on the task's row as
+    `task.spent_seconds` by the trigger `work_log_spent` (below).
     At most 2000 live logs per task (the route, under the task's row lock)
 
 `task` gains two columns: `estimate_seconds` integer NULL CHECK `task_estimate_seconds` 0 to 999999999 (the original
@@ -874,6 +875,15 @@ The history trigger
 whichever writer overwrites it - the fields route, a work log that lowers the remaining estimate or a void that sets
 it.
 The previous hub code names neither column nor the table (ADR-906 §12 invariant 6).
+
+`task.spent_seconds` integer NOT NULL DEFAULT 0 (migration `20261222131500_task_spent_seconds`, ADR-1191) is the
+task's time spent: the sum of the `seconds` of its live logs. The trigger `work_log_spent` (AFTER INSERT OR UPDATE OF
+`voided_at` ON `work_log`, enabled always) adds the seconds of a live log that is inserted and subtracts them on its
+void, for every writer, under the task's row lock the work-log routes already hold; during a restore
+(`agent_hub.restoring`) it does nothing, because the task rows come with the exported value. The rows (`time.spent`)
+and the query field `time_spent` read the column, so a tree over `time_spent` costs no lookup in `work_log` per task.
+At most 1209600000, so an integer holds it. The migration backfilled it in sixteen statements by the last hex digit of
+the task ID; no history trigger watches it.
 
 #### 2.4.9 The rank and the boards (WM-05, ADR-906 §3)
 

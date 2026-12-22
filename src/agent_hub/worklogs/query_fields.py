@@ -7,19 +7,15 @@ presentation: a client turns `2h` into 7200 before it sends a tree.
 - `remaining_estimate` (alias `remainingestimate`) - the task's remaining estimate, `task.remaining_seconds`; empty
   without one. The list is ordered by it. The rows carry it (`time.remaining`).
 - `time_spent` (alias `timespent`) - the time spent on the task, the sum of its live work logs (0 without any; never
-  empty), derived when it is asked and stored nowhere, so the list is not ordered by it. The rows carry it
-  (`time.spent`).
+  empty), `task.spent_seconds`, which the trigger `work_log_spent` keeps equal to that sum (migration
+  `20261222131500_task_spent_seconds`): a column of the task scan, not a lookup in `hub.work_log` per task, so a
+  tree over it stays within 100 ms on a large workgroup (ADR-1191). The list is not ordered by it. The rows carry it
+  (`time.spent`, the same column).
 """
 
 from __future__ import annotations
 
 from agent_hub.tasks.query import NUMBER, QueryField
-
-SPENT_SOURCE = (
-    "ws",
-    "SELECT sum(l.seconds) AS spent FROM hub.work_log l WHERE l.task_id = t.id AND l.voided_at IS NULL",
-)
-"""The derived source of `time_spent`: the sum of the task's live logs (`QueryField.derived`)."""
 
 FIELDS = {
     "original_estimate": QueryField(
@@ -38,7 +34,5 @@ FIELDS = {
         order=True,
         aliases=("remainingestimate",),
     ),
-    "time_spent": QueryField(
-        NUMBER, "COALESCE(ws.spent, 0)", row="time.spent", derived=SPENT_SOURCE, aliases=("timespent",)
-    ),
+    "time_spent": QueryField(NUMBER, "t.spent_seconds", row="time.spent", aliases=("timespent",)),
 }

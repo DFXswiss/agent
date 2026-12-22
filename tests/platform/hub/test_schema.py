@@ -452,6 +452,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # the start and the due date (ADR-906 section 5, migration 20261216091853_work_dates)
         ("start_date", "date"),
         ("due_date", "date"),
+        # the time spent, the sum of the live work logs kept by the trigger `work_log_spent` (ADR-1191, migration
+        # 20261222131500_task_spent_seconds)
+        ("spent_seconds", INT),
     ],
     # the due days the job reached, the record of "once" and the event of the rules (ADR-906 section 9, migration
     # 20261216091853_work_dates); append-only by grant
@@ -3756,6 +3759,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_workflow_status",),
             ("vault_send_subject",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
+            ("work_log_spent",),  # ADR-1191, migration 20261222131500_task_spent_seconds: the time spent on the task
             *((f"{table}_removed",) for table in ARCHIVED if table not in NOT_COPIED),
         ]
     )
