@@ -9,6 +9,7 @@ freeze each stop the queued merge before its write."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -985,6 +986,60 @@ def test_a_request_assessed_pending_again_goes_back_without_a_second_requeued_ro
     assert events == ["queued", "claimed", "requeued", "claimed"]
     [(looked,)] = checkpoints.outbox.desk.rows("SELECT looked_at FROM hub.merge_request WHERE id = %s", ident)
     assert looked == now - timedelta(seconds=executor.RECHECK_SECONDS - executor.FACTS_RECHECK_SECONDS)
+    assert writer.calls == []
+
+
+@dataclass
+class Waiting(Engine):
+    """The fake decision engine, answering `facts_pending` for the requests of `waiting` only."""
+
+    waiting: set[str] = field(default_factory=set)
+
+    def assess(self, request: policy.Pinned) -> policy.Assessment:
+        if request.id not in self.waiting:
+            return super().assess(request)
+        self.assessed.append(request.id)
+        return policy.Assessment(False, request.head_sha, self.version_now, None, (policy.FACTS_PENDING,))
+
+
+def _two_of_one_base(checkpoints: Checkpoints) -> tuple[Waiting, Writer, str, str]:
+    """An older request of a base that waits for facts (assessed once, back to `queued`) and a younger one of the same
+    base that would pass."""
+    engine, writer = Waiting(), Writer()
+    older = queued(checkpoints, 98, engine)
+    younger = queued(checkpoints, 99, engine)
+    engine.waiting.add(older)
+    run(checkpoints, engine, writer)  # one claim per base and pass: the older one, which goes back to wait
+    assert state(checkpoints, older)[:2] == ("queued", policy.FACTS_PENDING)
+    assert state(checkpoints, younger)[:2] == ("queued", None)
+    return engine, writer, older, younger
+
+
+def test_a_request_waiting_for_facts_holds_back_no_younger_request_of_its_base(checkpoints: Checkpoints) -> None:
+    """Review 2 of #2043: the waiting request is the oldest due one of its base, so each pass looked only at it, and
+    no younger request of the base merged for up to 30 minutes. Red on the old state: the younger one stays queued.
+    Now the pass that only looks at the waiting one takes the younger one and merges it."""
+    engine, writer, older, younger = _two_of_one_base(checkpoints)
+    checkpoints.outbox.hub.clock.advance(jobs.INTERVAL_SECONDS)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, younger) == ("merged", None, 0, "c" * 40)
+    assert state(checkpoints, older)[:3] == ("queued", policy.FACTS_PENDING, 0)
+    assert writer.calls == [(younger, HEAD, "squash")]
+    events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT)]
+    assert events == ["queued", "queued", "claimed", "requeued", "claimed", "merged"]
+
+
+def test_a_pass_looks_at_no_more_than_its_bound_of_waiting_requests_of_a_base(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`PENDING_PER_BASE` bounds the waiting requests one pass looks at in one base: beyond it the pass ends the base,
+    and the next request of it waits for the next pass."""
+    engine, writer, older, younger = _two_of_one_base(checkpoints)
+    monkeypatch.setattr(executor, "PENDING_PER_BASE", 0)
+    checkpoints.outbox.hub.clock.advance(jobs.INTERVAL_SECONDS)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, younger)[:2] == ("queued", None)  # not taken in this pass
+    assert state(checkpoints, older)[:2] == ("queued", policy.FACTS_PENDING)
     assert writer.calls == []
 
 

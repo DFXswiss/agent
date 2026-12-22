@@ -25,8 +25,9 @@
   (`agent_hub.release.facts.moved_since`), else `release_stale` - never written.
 - **Facts pending** (incident of 2026-12-22): an assessment that cannot judge the head because the hub has no fresh
   facts of it yet (`policy.FACTS_PENDING`) refuses nothing - no fact of the head failed. The request goes back to
-  `queued` without an attempt, with the reason `facts_pending`, and is looked at every `FACTS_RECHECK_SECONDS`
-  (`_wait_for_facts`): it is claimed and assessed again once the kept facts of its head are fresh (`hubfacts.fresh`),
+  `queued` without an attempt, with the reason `facts_pending`, and is looked at in the executor's passes, at least
+  `FACTS_RECHECK_SECONDS` apart (`_wait_for_facts`), without holding back a younger request of its base (`_claim`,
+  `PENDING_PER_BASE`): it is claimed and assessed again once the kept facts of its head are fresh (`hubfacts.fresh`),
   or at once when its head, base, state or authority changed, so `revalidate` ends it (`_still_pending`); the reader
   builds the facts of a pull request a live request names first (`agent_hub.automerge.hubfacts.due`). Only a request
   older than `FACTS_WAIT_SECONDS` ends `assessment_failed` with the blocker `facts_pending`.
@@ -88,9 +89,12 @@ ACTOR, ORIGIN, GRANT, ORDER, VERSION, STATE, CANCEL, ATTEMPTS, LEASE, CLAIM = 8,
 ENQUEUED_AT = 24
 REASON, CREATED = 15, 20
 FACTS_RECHECK_SECONDS = 5
-"""How soon a request that waits for the hub's facts of its head (`policy.FACTS_PENDING`) is assessed again: the reader
-builds the facts of a pull request a live request names first (`agent_hub.automerge.hubfacts.due`), within a few of its
-one-second passes."""
+"""The least time before a request that waits for the hub's facts of its head (`policy.FACTS_PENDING`) is looked at
+again; it is looked at in the executor's next pass after that (`merging.jobs.INTERVAL_SECONDS`, 10 seconds). The reader
+builds the facts of a pull request a live request names first (`agent_hub.automerge.hubfacts.due`)."""
+PENDING_PER_BASE = 5
+"""The requests of one base waiting for facts that a pass looks at before it claims the next one of the base
+(`_claim`): a waiting request never holds back a younger one of its base."""
 FACTS_WAIT_SECONDS = 1800
 """How long a request waits for the hub's facts of its head at most, from its creation; then it ends
 `assessment_failed` with the blocker `facts_pending` (`_facts_pending`)."""
@@ -307,22 +311,25 @@ def _claim(pool: Pool, now: datetime, org: UUID, repo: str, base: str) -> tuple[
         if not _lock_base(connection, org, repo, base):
             return None
         params = {"org": org, "repo": repo, "base": base, "recheck": now - timedelta(seconds=RECHECK_SECONDS)}
-        row = connection.execute(_OLDEST, params).fetchone()  # of a frozen organization only an enqueued one (`_DUE`)
-        if row is None:
-            return None
-        if row[ENQUEUED_AT] is not None:
-            looked = connection.execute(
-                f"UPDATE hub.merge_request SET looked_at = %s WHERE id = %s RETURNING {C}", (now, row[ID])
-            ).fetchone()
-            return cast(tuple[Any, ...], looked)
-        if _still_pending(connection, row, now):
-            # no fresh facts of its head yet: only `looked_at` moves (a bump column - no version, no audit)
+        for _ in range(PENDING_PER_BASE + 1):
+            row = connection.execute(_OLDEST, params).fetchone()  # of a frozen organization only an enqueued one
+            if row is None:
+                return None
+            if row[ENQUEUED_AT] is not None:
+                looked = connection.execute(
+                    f"UPDATE hub.merge_request SET looked_at = %s WHERE id = %s RETURNING {C}", (now, row[ID])
+                ).fetchone()
+                return cast(tuple[Any, ...], looked)
+            if not _still_pending(connection, row, now):
+                return _running(connection, row, now)
+            # no fresh facts of its head yet: only `looked_at` moves (a bump column - no version, no audit), so it is no
+            # longer due and the next request of the base is taken in the same pass (Review 2 of #2043: a waiting
+            # request held back every younger one of its base)
             connection.execute(
                 "UPDATE hub.merge_request SET looked_at = %s WHERE id = %s",
                 (now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS), row[ID]),
             )
-            return None
-        return _running(connection, row, now)
+        return None
 
 
 _WAITING = (

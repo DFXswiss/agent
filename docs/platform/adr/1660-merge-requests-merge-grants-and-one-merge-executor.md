@@ -254,7 +254,8 @@ On 2026-12-22 agent#2035 was refused three times and agent#1980 and #1811 once w
 No fact of a head fails while the hub has no fresh facts of it, so such an assessment refuses nothing.
 The assessor answers `facts_pending` (`merging.policy.FACTS_PENDING`), also where the workgroup's kept criteria found no facts to judge (`facts_unread` with an assessment of verdict `unknown` on the rule `facts`).
 The executor puts the request back to `queued` without an attempt, with the reason `facts_pending`, audited `requeued` once.
-It then only moves its `looked_at` every 5 seconds (`FACTS_RECHECK_SECONDS`) until the kept facts of its head are fresh as the assessor judges them (`hubfacts.fresh`), and claims and assesses it again then.
+It then only moves its `looked_at` in the executor's passes (every 10 seconds, `merging.jobs.INTERVAL_SECONDS`; at least `FACTS_RECHECK_SECONDS`, 5 seconds, apart) until the kept facts of its head are fresh as the assessor judges them (`hubfacts.fresh`), and claims and assesses it again then.
+A waiting request holds back no younger request of its base: the same pass takes the next one (up to `PENDING_PER_BASE` waiting requests per base and pass).
 It claims it at once, so that `revalidate` ends it, when the reader's row no longer holds its head, base or open state or its authority ends.
 After 30 minutes from its creation (`FACTS_WAIT_SECONDS`) it is refused `assessment_failed` with the blocker `facts_pending`.
 The reader builds the facts of a pull request a live request names first (ADR-695, addendum of 2026-12-15, amendment of 2026-12-22).
