@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -27,6 +27,7 @@ from agent_runner.github import (
     app,
     approval_policy,
     automerge,
+    migration_numbers,
     ops,
     pull_update,
     ready_rule,
@@ -156,12 +157,117 @@ CONFIG: dict[str, Any] = {
 }
 
 
+# --- GitHub's answers of the device's facts read before ADR-1316 P5 (`rules.device_original`), for
+# `tests/platform/hub/automerge/test_production_defects.py` -----------------------------------------------------------
+
+
+def run(name: str, conclusion: str | None = "success", status: str = "completed") -> dict[str, Any]:
+    return {"name": name, "status": status, "conclusion": conclusion}
+
+
+def status(context: str, state: str = "success", creator: str = GUARD) -> dict[str, Any]:
+    return {"context": context, "state": state, "creator": {"login": creator}}
+
+
+def commit_routes(
+    sha: str, runs: list[dict[str, Any]], statuses: list[dict[str, Any]], *, total: int | None = None
+) -> dict[tuple[str, str], Any]:
+    return {
+        ("ITEMS", f"/repos/{REPO}/commits/{sha}/check-runs"): runs,
+        ("GET", f"/repos/{REPO}/commits/{sha}/status"): {
+            "sha": sha,
+            "statuses": [{"context": s["context"], "state": s["state"]} for s in statuses],
+            "total_count": len(statuses) if total is None else total,
+        },
+        ("ITEMS", f"/repos/{REPO}/commits/{sha}/statuses"): statuses,
+    }
+
+
+def review(user: str | None, state: str, commit: str = HEAD, ident: int = 1) -> dict[str, Any]:
+    return {"id": ident, "user": None if user is None else {"login": user}, "state": state, "commit_id": commit}
+
+
 AUTHOR_ID = 3
-"""The pull request's author (`AUTHORED`)."""
+"""The pull request's author (`AUTHORED`, `routes`)."""
+
+
+def permission(login: str, level: str = "write", role: str | None = "write") -> dict[tuple[str, str], Any]:
+    """GitHub's answer of `GET /repos/{r}/collaborators/{login}/permission`."""
+    answer: dict[str, Any] = {"permission": level}
+    if role is not None:
+        answer["role_name"] = role
+    return {("GET", f"/repos/{REPO}/collaborators/{login}/permission"): answer}
+
+
+def commit(author: int | None, committer: int | None = None, sha: str = HEAD) -> dict[str, Any]:
+    """A commit of the pull request's list with GitHub's `author` and `committer` users (None: no user)."""
+    return {
+        "sha": sha,
+        "author": None if author is None else {"id": author},
+        "committer": None if committer is None else {"id": committer},
+    }
+
+
+def routes(
+    *,
+    pull: dict[str, Any] | None = None,
+    config: Any = CONFIG,
+    runs: list[dict[str, Any]] | None = None,
+    statuses: list[dict[str, Any]] | None = None,
+    merge_runs: list[dict[str, Any]] | None = None,
+    reviews: list[dict[str, Any]] | None = None,
+    files: list[dict[str, Any]] | None = None,
+) -> dict[tuple[str, str], Any]:
+    """Every answer of one read of the facts of a pull request whose every condition holds."""
+    found: dict[tuple[str, str], Any] = {
+        ("GET", f"/repos/{REPO}/pulls/5"): pull or pull_data(),
+        ("GET", f"/repos/{REPO}/contents/.github/pr-guard.json"): contents(config),
+        ("ITEMS", f"/repos/{REPO}/pulls/5/reviews"): reviews if reviews is not None else [review("person", "APPROVED")],
+        ("ITEMS", f"/repos/{REPO}/pulls/5/files"): files if files is not None else [{"filename": "src/app.py"}],
+        ("GET", f"/repos/{REPO}/commits/{HEAD}"): {"commit": {"committer": {"date": "2026-12-11T10:00:00Z"}}},
+        ("GET", f"/repos/{REPO}/activity"): [{"after": HEAD, "timestamp": "2026-12-11T10:00:00Z"}],
+        ("ITEMS", f"/repos/{REPO}/pulls/5/commits"): [commit(AUTHOR_ID)],
+        **permission("person"),
+    }
+    found.update(
+        commit_routes(
+            HEAD,
+            runs if runs is not None else [run("lint")],
+            statuses if statuses is not None else [status(A38), status("agent/migrations")],
+        )
+    )
+    found.update(commit_routes(MERGE, merge_runs if merge_runs is not None else [run("test")], []))
+    return found
 
 
 TARGET = automerge.Target(WG, 1, TAG, TASK, SESSION, REPO, 5, KEYS)
 ORDER = automerge.Order(IDENTITY, (".github/workflows/**",), frozenset({"main", "staging"}), (), None)
+NAMES = (frozenset({"staging", "main"}), frozenset({"develop", "staging", "main"}))
+"""The release branches the hub sends (`limits.release_bases`, `limits.release_heads`)."""
+
+
+def facts_read(
+    client: Any,
+    order: automerge.Order = ORDER,
+    settings: WorkgroupSettings = SETTINGS,
+    gate: Any = None,
+    names: Any = NAMES,
+) -> Any:
+    """The facts as the device read them before ADR-1316 P5 (`rules.device_original.read_facts`), for
+    `test_production_defects.py`."""
+
+    async def body() -> original.Read:
+        return await original.read_facts(
+            client,
+            pool=None,
+            settings=settings,
+            target=cast(Any, TARGET),
+            order=cast(Any, order),
+            gate=gate,
+            names=names,
+        )
+
+    return asyncio.run(body())
 
 
 PASSING = {
@@ -439,6 +545,28 @@ def test_the_branches_and_labels_of_a_pull_request() -> None:
     asyncio.run(body())
     assert automerge._labels(pull_data(labels=[{"name": "ci"}, {"name": 5}])) == frozenset({"ci"})
     assert automerge._labels(pull_data(labels=None)) == frozenset()
+
+
+def wf(
+    path: str = CI,
+    conclusion: str | None = "success",
+    status_word: str = "completed",
+    *,
+    at: str | None = "2026-12-11T10:00:00Z",
+    ident: Any = 1,
+    links: Any = None,
+) -> dict[str, Any]:
+    """A workflow run of `GET /actions/runs` (`test_production_defects.py`)."""
+    found: dict[str, Any] = {
+        "id": ident,
+        "path": path,
+        "status": status_word,
+        "conclusion": conclusion,
+        "created_at": at,
+    }
+    if links is not None:
+        found["pull_requests"] = links
+    return found
 
 
 @pytest.mark.parametrize(
@@ -1174,6 +1302,11 @@ def test_a_hubs_read_errors_asks_this_device_for_nothing_and_only_true_is_its_fo
 # --- the owner's rule of 2026-12-14: the facts of a finished pull request, the method, the start and the notice -------
 
 FINISHED = replace(ORDER, finished=True)
+# GitHub's answers `test_production_defects.py` adds to `routes`
+RULES_ROUTE = ("GET", f"/repos/{REPO}/rules/branches/develop")
+REPO_ROUTE = ("GET", f"/repos/{REPO}")
+EVERY_SETTING = {"allow_merge_commit": True, "allow_squash_merge": True, "allow_rebase_merge": True}
+HUB_SERIES = (migration_numbers.Series("hub", "src/agent_hub/db/migrations", True),)
 
 
 def test_an_order_of_the_owners_rule_is_read_and_only_true_is_its_form() -> None:
