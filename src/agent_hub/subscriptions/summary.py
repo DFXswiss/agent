@@ -66,8 +66,11 @@ milestones keep the 7 days.
 (now for the step that holds now) with their newest measurement then (`sources`: each row's samples looked up by
 bisection, `measured`; `course_charts` computes both variants from one lookup per step and a row's figure again only
 where its sample or one of its `thresholds` changes), null for a step in which no subscription of the line was measured
-in the step or at most `STALE_MS` before its end and for a step that starts after now. The route reads in its
-transaction (`read`) and computes afterwards (`compute`).
+in the step or at most `STALE_MS` before its end and for a step that starts after now. The course is prepared by the
+job `subscriptions.prepare_courses` (`course_for`, `agent_hub.subscriptions.prepared`) for the four steps of the web and
+read by the request (`agent_hub.subscriptions.courses`: the steps of its span, `prepared_at` the time it was computed,
+null while none is prepared, `400` for another step), ADR-1191 section 4. The route reads in its transaction (`read`)
+and computes afterwards (`compute`).
 
 **Requests** (`owner_requests`, once for both variants and in every answer, also one with `variant`): the keys of the
 subscriptions that ask the caller to act (`owner_keys`) and their number, the figure "Action needed" of the page and
@@ -110,7 +113,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import history, orgowned
+from agent_hub.subscriptions import courses, history, orgowned
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, released_in, usable_by
 from agent_hub.subscriptions.store import (
@@ -1510,14 +1513,48 @@ def variant(
 
 @dataclass(frozen=True)
 class Inputs:
-    """What the figures are computed from, read in one transaction (`read`): the rows and, with a span, the
-    database's rows of the samples of the course (`own`: `history.own_rows` and, of the subscriptions of other
-    owners, `history.shared_rows`; `files`: per organization `history.operator_rows`), which `compute` turns into
+    """What the figures are computed from, read in one transaction (`read`): the rows and, with a span, the prepared
+    course of the span (`prepared`, per variant, `agent_hub.subscriptions.courses.read`: None while none is prepared).
+    The job that prepares the course (`agent_hub.subscriptions.prepared`) gives instead the database's rows of the
+    samples (`own`: `history.own_rows_by_record` and, of the subscriptions of other owners,
+    `history.shared_rows_by_record`; `files`: per organization `history.operator_rows`), which `course_for` turns into
     samples outside the transaction."""
 
     rows: list[Row]
     own: list[tuple[Any, ...]] | None = None
     files: list[list[tuple[Any, ...]]] | None = None
+    prepared: dict[bool, dict[str, Any] | None] | None = None
+
+
+@dataclass(frozen=True)
+class CourseRows:
+    """The rows of a user (`course_rows`) with what the samples of their course are read for: the granted
+    organizations of the token files and the subscriptions of other owners the user's sessions may use."""
+
+    rows: list[Row]
+    orgs: list[UUID]
+    usable: list[Shared]
+
+
+def course_rows(
+    connection: Connection,
+    user: UUID,
+    query: Query,
+    platform: PlatformState | None,
+    now: datetime,
+    *,
+    programs: bool = False,
+) -> CourseRows:
+    """The rows of `user` (module docstring) and the scopes of their samples; `programs` as for `read`."""
+    orgs = _granted(connection, user, platform)
+    usable = usable_by(connection, user, platform)
+    rows = subscription_rows(
+        _records(connection, user, query, now, platform),
+        _files(connection, orgs, now),
+        shared_rows(connection, usable, now, platform),
+        program_rows(connection, user, now, platform) if programs else (),
+    )
+    return CourseRows(rows, list(orgs), list(usable))
 
 
 def read(
@@ -1529,26 +1566,26 @@ def read(
     *,
     programs: bool = False,
 ) -> Inputs:
-    """The rows and, with a span, the rows of the samples of the course (module docstring): the reads of the answer,
-    nothing computed yet (`compute` runs outside the transaction, and builds the samples there too: at 200
-    subscriptions over 90 days they are 72 000). `programs`: the switch `multi_agent` is on, so the caller's own
-    subscription logins of the second agent program are rows too (`program_rows`); off, they are read not at all."""
-    orgs = _granted(connection, user, platform)
-    usable = usable_by(connection, user, platform)
-    rows = subscription_rows(
-        _records(connection, user, query, now, platform),
-        _files(connection, orgs, now),
-        shared_rows(connection, usable, now, platform),
-        program_rows(connection, user, now, platform) if programs else (),
-    )
+    """The rows and, with a span, the prepared course of the span (module docstring): the reads of the answer, nothing
+    computed yet (`compute` runs outside the transaction). The course is the one the job prepared
+    (`agent_hub.subscriptions.courses`, ADR-1191 section 4): computing it here read 72,200 samples at 200 subscriptions
+    over 90 days. `programs`: the switch `multi_agent` is on, so the caller's own subscription logins of the second
+    agent program are rows too (`program_rows`); off, they are read not at all."""
+    rows = course_rows(connection, user, query, platform, now, programs=programs).rows
     if query.span is None:
         return Inputs(rows)
-    span = query.span
-    files = [history.operator_rows(connection, org, span) for org in orgs]
-    records = history.own_rows(connection, user, span, families=programs)
-    if usable:
-        records += history.shared_rows(connection, [shared.id for shared in usable], span)
-    return Inputs(rows, records, files)
+    return Inputs(rows, prepared=courses.read(connection, user, query.span))
+
+
+def course_for(inputs: Inputs, span: history.Query, now: datetime) -> dict[bool, dict[str, Any]]:
+    """The course of `span` at `now` of both variants from the rows of the samples (`Inputs.own` and `Inputs.files`),
+    computed as the request computed it before it was prepared (`course_charts` over the rows that verify, the lines of
+    `lines_of`): for the job that prepares it (`agent_hub.subscriptions.prepared`), never in a request."""
+    with _PAUSE:
+        course = course_of(inputs, span) or Course({}, {})
+        at = ms_of(now)
+        countable = [row for row in inputs.rows if not unverifiable(row)]
+        return course_charts(course, countable, lines_of(inputs.rows, at), span, at)
 
 
 def owner_keys(rows: Sequence[Row]) -> list[str]:
@@ -1685,13 +1722,9 @@ def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
 def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     rows, at = inputs.rows, ms_of(now)
     charts: dict[bool, dict[str, Any] | None] = {False: None, True: None}
-    course = None if query.span is None else course_of(inputs, query.span)
-    if course is not None and query.span is not None:
-        countable = [row for row in rows if not unverifiable(row)]
-        charts = {
-            **charts,
-            **course_charts(course, countable, lines_of(rows, at), query.span, at, variants=query.variants),
-        }
+    if inputs.prepared is not None:
+        # the prepared course (`agent_hub.subscriptions.courses`), never computed in the request
+        charts = {**charts, **inputs.prepared}
     # the same for both variants: in every answer, also one that computes only one variant (SUB-VARIANT)
     asking = owner_keys(rows)
     return {

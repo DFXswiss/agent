@@ -17,6 +17,7 @@ import json
 import math
 import os
 import secrets
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,7 @@ from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
+from tests.platform.hub.subscriptions.courses_support import prepared
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
 
@@ -161,7 +163,26 @@ def _scene(keys: Keys) -> dict[str, str]:
     }
 
 
+_HUB: list[Any] = []
+"""The running hub of the test (`_courses`), whose job's pass `_summary` runs before a request with a course."""
+
+
+@pytest.fixture(autouse=True)
+def _courses(request: pytest.FixtureRequest) -> Iterator[None]:
+    """The hub of a test that uses `keys`, for the pass of the course before its summary (`courses_support`)."""
+    if "keys" in request.fixturenames:
+        _HUB.append(request.getfixturevalue("keys").hub)
+    try:
+        yield
+    finally:
+        _HUB.clear()
+
+
 def _summary(actor: Actor, **query: str) -> Any:
+    """The caller's summary; with a course (`step`), the job's pass of the caller's course first, at the hub's now
+    (`agent_hub.subscriptions.prepared`): the request reads the prepared course."""
+    if "step" in query and _HUB:
+        prepared(_HUB[-1], actor.id)
     return actor.browser.get("/v1/me/subscriptions/summary", params=query)
 
 

@@ -746,6 +746,10 @@
                     "additionalProperties": false
                   },
                   "maxItems": 16
+                },
+                "prepared_at": {
+                  "$ref": "../common.json#/$defs/time",
+                  "description": "when the hub's job computed this course (ADR-1191 section 4): its figures are those of then, a later step has no value yet"
                 }
               },
               "required": [

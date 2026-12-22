@@ -660,6 +660,10 @@ EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
+    "subscription_course": (
+        "derived: each user's prepared course of net free (ADR-1191 section 4), which the job"
+        " subscriptions.prepare_courses computes again from the samples within its next pass"
+    ),
     "request_picture": (
         "runtime state: the newest picture of a check for humans of an active login, relayed only; the hub stores no"
         " pictures (ADR-100 amendment of 2026-12-12)"

@@ -110,6 +110,16 @@ row per bucket, so the newest bucket of a step holds its newest measurement; cho
 joined through the primary key."""
 OWN_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.owner_id = %(user)s")
 SHARED_SAMPLES = RECORD_SAMPLES.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
+SAMPLED_RECORDS = (
+    "SELECT DISTINCT p.credential_id FROM hub.subscription_sample p WHERE {which}"
+    f" AND{IN_SPAN.format(table='p')} ORDER BY 1"
+)
+"""The records of `which` with a sample in the span, in the order `RECORD_SAMPLES` gives their rows: the records whose
+samples `own_rows_by_record` and `shared_rows_by_record` read one record at a time."""
+OWN_SAMPLED = SAMPLED_RECORDS.replace("{which}", "p.owner_id = %(user)s")
+SHARED_SAMPLED = SAMPLED_RECORDS.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
+ONE_OWN_RECORD = RECORD_SAMPLES.replace("{which}", "p.credential_id = %(id)s AND p.owner_id = %(user)s")
+ONE_RECORD = RECORD_SAMPLES.replace("{which}", "p.credential_id = %(id)s")
 CURRENT_FILES = (
     "SELECT q.device_id, e.value->>'name' AS label FROM hub.operator_quota q CROSS JOIN LATERAL"
     f" jsonb_array_elements(q.snapshot) e WHERE q.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')})"
@@ -336,6 +346,29 @@ def shared_rows(connection: Connection, ids: list[UUID], query: Query) -> list[t
     reading's measuring device."""
     params = _params(query, ids=ids)
     return [row for statement in (SHARED_BEFORE, SHARED_SAMPLES) for row in connection.execute(statement, params)]
+
+
+def own_rows_by_record(
+    connection: Connection, user: UUID, query: Query, *, families: bool = False
+) -> list[tuple[Any, ...]]:
+    """The rows of `own_rows`, in the same order, read one record at a time (`OWN_SAMPLED`, `ONE_OWN_RECORD`): every
+    statement reads the samples of one record, so each stays within 100 ms at 200 subscriptions over 90 days, where
+    the read of all of them at once took about 1 s (ADR-1191). For the job that prepares the course
+    (`agent_hub.subscriptions.prepared`), never for a request."""
+    params = _params(query, user=user)
+    rows = list(connection.execute(OWN_BEFORE_FAMILIES if families else OWN_BEFORE, params))
+    for (record,) in connection.execute(OWN_SAMPLED, params).fetchall():
+        rows.extend(connection.execute(ONE_OWN_RECORD, {**params, "id": record}))
+    return rows
+
+
+def shared_rows_by_record(connection: Connection, ids: list[UUID], query: Query) -> list[tuple[Any, ...]]:
+    """The rows of `shared_rows`, in the same order, read one record at a time (as `own_rows_by_record`)."""
+    params = _params(query, ids=ids)
+    rows = list(connection.execute(SHARED_BEFORE, params))
+    for (record,) in connection.execute(SHARED_SAMPLED, params).fetchall():
+        rows.extend(connection.execute(ONE_RECORD, {**params, "id": record}))
+    return rows
 
 
 def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:

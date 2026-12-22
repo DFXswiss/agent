@@ -1,6 +1,7 @@
 """Jobs of the subscriptions area (ADR-027 section 4): `subscriptions.prune_history` removes the samples of the course
 of "net free" older than their retention (`agent_hub.subscriptions.history.prune`), every 5 minutes like the
-monitoring's rollup pass."""
+monitoring's rollup pass; `subscriptions.prepare_courses` prepares each user's course of "net free" for the page
+(`agent_hub.subscriptions.prepared`, ADR-1191 section 4) as often."""
 
 from __future__ import annotations
 
@@ -17,4 +18,15 @@ def prune_history(context: Any) -> int:
         return prune(connection, context.clock())
 
 
-JOBS = (Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),)
+def prepare_courses(context: Any) -> int:
+    """One pass of `agent_hub.subscriptions.prepared.prepare_courses`; the number of users prepared."""
+    from agent_hub.subscriptions import prepared  # noqa: PLC0415 - the summary's imports reach this area's jobs
+
+    return prepared.prepare_courses(context)
+
+
+JOBS = (
+    Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
+    # the course of "net free" each user's page reads (ADR-1191 section 4), as often as samples arrive
+    Job("subscriptions.prepare_courses", float(SAMPLE_SECONDS), prepare_courses, initial_delay_seconds=0.0),
+)

@@ -64,6 +64,7 @@ from tests.platform.hub.models.test_program_limits_timing import (
 from tests.platform.hub.models.test_subscription_summary import PRIMARY, _record
 from tests.platform.hub.models.test_subscription_summary_program import PROGRAM, _program_record
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.subscriptions.courses_support import prepared
 from tests.platform.hub.usage.support import window
 
 CREDENTIALS = 100_000
@@ -187,6 +188,8 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
         "ahead": "86400",
         "variant": "general",
     }
+    # the job's pass of the course before the timed calls, which read it (`agent_hub.subscriptions.prepared`)
+    prepared(keys.hub, writer.id)
     answers: list[Any] = []
     # every call timed, the first of each route and query too: the hub's first summary request writes the read log's
     # first row of its key (`agent_hub.http.readlog`), which the hub's measure includes (ADR-1191 section 2)

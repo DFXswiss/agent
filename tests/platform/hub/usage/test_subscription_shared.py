@@ -19,6 +19,7 @@ from agent_hub.orgs import rights
 from agent_hub.subscriptions import history, store, usage
 from tests.platform.hub.models.test_subscription_summary import _record as sealed_record
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
+from tests.platform.hub.subscriptions.courses_support import prepared
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _reading, _record, _use
 
@@ -494,6 +495,7 @@ def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     assert _reading(meter, reader, shared, window("five_hour", 30, meter.time(3600))) == ("ok", None)
     assert _reading(meter, reader, hidden, window("five_hour", 50, meter.time(3600))) == ("ok", None)
     query = {"since": meter.time(-3600), "until": meter.time(60), "step": "300"}
+    prepared(meter.hub, writer.id)  # the job's pass of the course (`agent_hub.subscriptions.prepared`)
     response = writer.browser.get("/v1/me/subscriptions/summary", params=query)
     assert response.status_code == 200, response.text
     general = response.json()["general"]

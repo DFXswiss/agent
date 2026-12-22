@@ -41,6 +41,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_program_limits import FAMILY
 from tests.platform.hub.models.test_subscription_summary import FIXTURES, PRIMARY, _epoch, _fixture, _limit, _record
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.subscriptions.courses_support import prepared
 from tests.platform.hub.usage.support import window
 
 PROGRAM = "0193002d-0000-7000-8000-0000000000b1"
@@ -256,6 +257,7 @@ def test_the_course_line_of_the_second_program_carries_its_figure_from_its_own_s
     assert state["usable"] is True
     since = bucket_start(keys.hub.clock()) - timedelta(hours=1)
     query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1, minutes=30)), "step": "1800"}
+    prepared(keys.hub, writer.id)  # the job's pass of the course (`agent_hub.subscriptions.prepared`)
     response = writer.browser.get("/v1/me/subscriptions/summary", params=query)
     assert response.status_code == 200, response.text
     for variant in ("general", "fable"):

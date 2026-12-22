@@ -467,6 +467,18 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With 50,000 more heap objects: 0.46 to 0.53 s after (0.78 to 1.03 s before); with 200,000 more: 0.49 to 0.52 s after (0.70 to 1.06 s before).
 - Measured: by #1354 (merged 2026-12-16), in a test process.
 - Repair: none yet; #1354 made it faster and kept the test's bound of 2.5 s, a place of ADR-1191 section 9.
+- Measured by #2028 on develop f216f78: one-core work VM, PostgreSQL 16, the scene of `test_two_hundred_subscriptions_over_90_days_fit_into_one_answer`, the hub's functions without coverage, four runs.
+- There `history.own_rows` took 927 to 1354 ms, building the samples 878 to 1416 ms and `course_charts` 373 to 699 ms, so 2.5 to 3.5 s per request.
+- The keys and times of the 72,200 samples alone took 95 to 129 ms, so no request that reads the samples holds 100 ms.
+- In the release suites of staging 5067207e (run 51039713383, shard 65) the statement `history.own_rows` took 640.0 ms.
+- Repair by #2028 (ADR-1191 section 4, a result prepared in the background): the job `subscriptions.prepare_courses` computes each user's course for the four steps of the web and stores it (`hub.subscription_course`, migration `20261222130258_subscription_course`).
+- The request reads one row and cuts the steps it asks for, with `prepared_at` (`agent_hub.subscriptions.courses`).
+- After #2028, the same VM and scene: the request's read of the course is one statement of 0.2 to 1.9 ms (read and cut 0.4 to 2.1 ms).
+- The job reads the samples one record at a time (`history.own_rows_by_record`): 202 statements, the slowest 21.9 ms (the records with samples in the span), about 1.2 s in all.
+- It computes for about 0.8 s outside any transaction and stores in 2.8 ms.
+- The course cut to the request's span equals the one computed before (SHA-256 prefix `b629a0f0135766bc` of both variants).
+- The course of an answer now holds the figures as of the job's last pass (`prepared_at`, every 300 s), not of the request's now.
+- A step other than 300, 1800, 7200 and 21600 s is `400 request_invalid`, and the course is null while none is prepared yet (option A, decided for #2028 on 2026-12-22).
 - #1403 measured the route end to end for a caller with two own subscriptions at the volume of `tests/platform/hub/models/test_subscription_summary_program_timing.py`, the slowest of 20 single requests per run, work VM with 4 cores and 8 GiB.
 - That volume: 300,000 sessions, 2,000,000 decisions, 500,000 limits, 2,000,000 observations, 100,000 records of other owners with their readings, 2.88 million samples of 1,000 of them, the caller's records with 90 days of samples.
 - On the base of #1403 (f0949e4, three runs): 51.3, 22.8 and 23.3 ms without a course, 46.0, 33.8 and 36.0 ms with the page's course of 24 hours; its read of the caller's samples (`history.own_rows`, 24 hours) 4.0, 3.2 and 2.8 ms.
