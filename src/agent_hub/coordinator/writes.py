@@ -90,9 +90,12 @@ ROLE, OPERATION = "coordinator", "pull.comment"
 """The provider's role and operation of these writes (`dfx_app.json`, ADR-1759)."""
 SENT = frozenset({"timeout", "unreachable", "invalid_answer"})
 """The provider's codes of the write request after which it may have reached GitHub: `unclear`, never written again.
-A rate limit (`rate_limited`, an HTTP `429`) is GitHub's answer that it wrote nothing, and every failure before the
-request was sent (the token, `throttled`) sent nothing: both are `refused`, so a closing comment goes back to the
+A rate limit (an HTTP `429`, which the provider raises as `rate_limited` with GitHub's status, `RATE_LIMITED`) is
+GitHub's answer that it wrote nothing - `refused:http_429`, as every other answer of GitHub -, and every failure before
+the request was sent (the token, `throttled`) sent nothing: both are `refused`, so a closing comment goes back to the
 session (Review 2 of #1950)."""
+RATE_LIMITED = "rate_limited"
+"""The provider's code of GitHub's rate limit (`agent_hub.dfx_app.provider`), raised with GitHub's status."""
 UNAVAILABLE = "refused:hub_writer_unavailable"
 OUT_OF_SCOPE = "refused:not_found"
 """A repository outside the organization's known scope (ADR-1778), refused as the merge writer refuses it."""
@@ -192,6 +195,10 @@ class Coordination:
         try:
             answer = client.request("POST", f"/repos/{target.repo}/issues/{target.number}/{kind}", json=body)
         except DfxAppError as error:
+            if error.code == RATE_LIMITED:
+                # GitHub's answer, which the provider raises as its rate limit with GitHub's status (provider.py, the
+                # only `rate_limited` of a request): `http_<status>` as every other answer of GitHub
+                return _code("refused", f"http_{error.status}")
             return _code("unclear" if error.code in SENT else "refused", error.code)
         if answer.status in (200, 201):
             return machine.DONE_WRITE

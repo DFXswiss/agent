@@ -25,6 +25,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
     REPO,
+    _another,
     _checks,
     _now,
     _on,
@@ -95,10 +96,23 @@ def _pass(ops: Ops, now: datetime, writer: Any) -> dict[str, int]:
 
 
 def _labelled(ops: Ops, now: datetime) -> tuple[str, str, str]:
-    """A task whose Review 1 of the head is clean and whose draft lacks `ci`: the sweep records the hub's label."""
+    """A task whose Review 1 of the head is clean and whose draft lacks `ci`: the sweep records the hub's label. The
+    first one's pull request is `NUMBER` in the listed repository `REPO` (`_pull`); a further one in the same test gets
+    the next number in that repository, which the organization lists once (`core_repo_listed_name`)."""
     task, session = _on(ops)
-    repo = _pull(ops, task)
-    _review(ops, repo, 1, "no_defect", comment=501, at=now)
+    listed = ops.desk.rows(
+        "SELECT r.id::text, max(p.number) FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
+        " WHERE r.org_id = %s AND r.full_name = %s AND r.unlisted_at IS NULL GROUP BY r.id",
+        ops.desk.org,
+        REPO,
+    )
+    if listed:
+        [(repo, newest)] = listed
+        number = int(newest) + 1
+        _another(ops, task, repo, number, HEAD)
+    else:
+        repo, number = _pull(ops, task), NUMBER
+    _review(ops, repo, 1, "no_defect", comment=501 + 10 * (number - NUMBER), at=now, number=number)
     _session(ops, session, "idle")
     assert _sweep(ops, now) == 1
     return task, session, repo
@@ -272,10 +286,12 @@ def test_without_the_executor_nothing_is_recorded_or_written(ops: Ops) -> None:
 
 
 def _child(ops: Ops, task: str, model: str) -> UUID:
+    """A subagent of the task's main session with `model` (`hub.session`: a session of depth 1 names its parent)."""
     child = UUID(str(uuid7()))
     ops.desk.execute(
-        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at, model_id)"
-        " VALUES (%s, %s, %s, %s, %s, 1, 'idle', %s, %s)",
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, parent_session_id, state, created_at,"
+        " model_id) SELECT %s, %s, %s, %s, %s, 1, s.id, 'idle', %s, %s FROM hub.session s WHERE s.task_id = %s"
+        " AND s.depth = 0 ORDER BY s.created_at, s.id LIMIT 1",
         str(child),
         task,
         ops.desk.org,
@@ -283,6 +299,7 @@ def _child(ops: Ops, task: str, model: str) -> UUID:
         ops.desk.scene.writer.id,
         ops.desk.hub.clock(),
         model,
+        task,
     )
     return child
 
