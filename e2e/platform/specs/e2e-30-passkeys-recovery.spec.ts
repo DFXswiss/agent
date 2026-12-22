@@ -126,8 +126,9 @@ test('@E2E-30 @R-1.6 @R-1.7 @R-5.6 @R-14.1 @R-P.5 a second passkey, a passkey si
   await lose(noPrf);
   const replacement = await addAuthenticator(page, 'platform');
   await anonymousBudget(COST.recover);
-  await page.getByTestId('login.recover').click();
-  await expect(page).toHaveURL(/\/recover$/);
+  // the sign-in page offers the link only after a failed sign-in (a hub request this budget does not hold): the route
+  // directly
+  await navigate(page, '/recover');
   await page.getByTestId('recover.code').fill(ada.onboarded.recoveryCode.toLowerCase());
   await page.getByTestId('recover.submit').click();
   await page.getByTestId('recover.create-passkey').click();

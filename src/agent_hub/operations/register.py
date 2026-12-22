@@ -59,14 +59,19 @@ registration runs in one transaction:
      device older than ADR-1145 sends no facts and its comments pass as before, ADR-1145 as amended 2026-12-15), and
      with `review_duplicate` when its facts say it is a
      review whose kind, head, result or the pull request's reviews are not known, or that repeats a review of the same
-     kind and head with the same result (`defects`, for Review 2 also `blocks_merge`) - before anything is forwarded
-     to a device;
+     kind and head with the same result (`defects`, for Review 2 also `blocks_merge`; a Review 2 of another known
+     model is no repetition, an unknown model on either side is one, ADR-1145 as amended 2026-12-19) - before
+     anything is forwarded to a device;
    - H3c a release (ADR-695 addendum of 2026-12-14, `agent_hub.operations.releases`): a `github.merge` is `rejected`
      with `runner_outdated` when its registration names no `merge_release` (a device that does not know the code reads
      `rights_denied`, `agent_hub.compat`), and with `merge_release_base` when its base
      or head is a release branch or could not be read - a person merges releases;
-   - H3d sessions never merge (ADR-1433, `releases.session_refusal`): every other `github.merge` is `denied` with
-     `rights_denied`, whatever the session's profile - the hub merges (`agent_hub.automerge`), else a person;
+   - H3d a session's merge is the hub's merge request (ADR-1905, the owner's decision of 2026-12-21, superseding the
+     session refusal of ADR-1433): a `github.merge` whose registration names no `merge_target` is `rejected` with
+     `runner_outdated` (a runner before it would merge on the device: fail closed); an accepted one asks the hub's
+     merge request of the person the session acts for, the task owner, under that person's grant
+     (`agent_hub.merging.requests.for_task`), and answers it as `merge_request` (step 5) - the hub's executor alone
+     merges, after it revalidated everything at exactly the pinned head;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -93,9 +98,12 @@ registration runs in one transaction:
    combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
    (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task pinned to a
    further program is `rejected` `combination_unavailable` (detail `subagents`, ADR-1027 section 13: these programs run
-   no subagent yet), before any child or device. H4c (ADR-1259 section 3, rule E-76,
-   `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` (or without a known fact
-   `workflow`) is `rejected` `params_invalid`, one whose workflow file is `changed` or `new` against the default branch,
+   no subagent yet), before any child or device. One with the rights profile `review` of a task without a pin whose
+   model the hub's catalog does not offer is `rejected` `model_not_allowed` unless it is the reviewer of ADR-1882
+   decision 4 (the runner passes such a request on, ADR-1882 amendment of 2026-12-21). H4c (ADR-1259 section 3, rule
+   E-76, `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` (or without a known fact
+   `workflow`) is `rejected` `params_invalid`, one whose workflow file is no state the default branch held (`changed`)
+   or one the branch added (`new`) (ADR-1259 amendment of 2026-12-21),
    or none of whose tags is a link of the task (`hub.pr_link`) under its epoch, is `rejected` `rights_denied` with its
    reason (`dispatch_pull: {refused}`); an accepted one answers the tag the hub matched (`dispatch_pull`), also on a
    repetition. The decision is one lookup per registration, reused for refusal and answer (ADR-1191). An accepted
@@ -152,6 +160,7 @@ child, its `session`/`task` frames and the `session.start` hint).
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal, cast
@@ -161,7 +170,7 @@ import psycopg
 from pydantic import Field, StringConstraints
 
 from agent_hub import compat
-from agent_hub.agents import combinations, pinning
+from agent_hub.agents import combinations, pinning, review_child
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK
@@ -187,6 +196,7 @@ from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.macbooking import registration as mac_registration
 from agent_hub.macbooking import store as mac_store
+from agent_hub.merging import requests as merge_requests
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
@@ -234,6 +244,13 @@ CHILD_VERSION_REFUSAL = "workvm_unavailable"
 version and no other device takes the child (KONZEPT E-89, `agent_hub.operations.placement.below_minimum`): an
 existing code of the closed list that an older runner reads, and that says what is true for the session - no place
 for the request now, ask again later. It wins over `CHILD_MODEL_REFUSAL`: updating the runner settles both."""
+CHILD_CAPACITY_REFUSAL = "workvm_unavailable"
+"""The error code of a `subagent.request` denied because no usable eligible device has room for the child now and the
+child cannot wait for a device: the parent's runner has not announced `capacity.move`, no other active device of the
+workgroup did, or the child runs a program of its own (ADR-1882) (rule E-92, `agent_hub.operations.placement.Waits`):
+the same existing code of the closed list as `CHILD_VERSION_REFUSAL`, read
+by every runner, and what is true - no place for a work VM of the child now, ask again later. No full or ineligible
+device is named instead."""
 
 
 class DedupeRequest(Strict):
@@ -274,6 +291,9 @@ class RegistrationRequest(Strict):
     the pull request's head (ADR-1145, H3b)."""
     merge_release: releases.ReleaseFacts | None = None
     """For a `github.merge` that passed the local checks: whether its base or head is a release branch (H3c)."""
+    merge_target: releases.MergeTarget | None = None
+    """For a `github.merge` that passed the local checks: the pull request and head the hub's merge request pins (H3d,
+    ADR-1905)."""
     mac_booking: mac_registration.MacFacts | None = None
     """For a `mac.request` that passed the local checks: its duration in plaintext (ADR-1106, step 5c)."""
     dispatch_pull: dispatch.DispatchFacts | None = None
@@ -302,6 +322,8 @@ class RegistrationRequest(Strict):
             raise HubError("request_invalid", detail={"pointers": ["/review_once"]})
         if self.merge_release is not None and (self.local_check != "passed" or self.type != releases.MERGE_TYPE):
             raise HubError("request_invalid", detail={"pointers": ["/merge_release"]})
+        if self.merge_target is not None and (self.local_check != "passed" or self.type != releases.MERGE_TYPE):
+            raise HubError("request_invalid", detail={"pointers": ["/merge_target"]})
         if self.dispatch_pull is not None and (self.local_check != "passed" or self.type != dispatch.TYPE):
             raise HubError("request_invalid", detail={"pointers": ["/dispatch_pull"]})
         if self.mac_booking is not None and (self.local_check != "passed" or self.type != mac_registration.REQUEST):
@@ -603,6 +625,8 @@ def _replay(
             switches=switches,
         )
         body.update(dispatch.answer(found))
+        # H3d (ADR-1905): the answer the first registration pinned; nothing is asked again
+        body.update(_merge_replayed(connection, request, session))
     refused = dispatch.replayed_refusal(
         request.type,
         request.dispatch_pull,
@@ -696,7 +720,7 @@ def _type_refusal(connection: Connection, request: RegistrationRequest, device: 
         refused = reviews.refusal(
             request.type, request.review_once, announced=announced(connection, device, REVIEW_ONCE)
         )
-    return refused or releases.refusal(request.type, request.merge_release)
+    return refused or releases.refusal(request.type, request.merge_release, request.merge_target)
 
 
 def _refusal(
@@ -717,15 +741,16 @@ def _refusal(
         return "rejected", request.error_code
     if not rights.can(connection, task.owner_id, rights.WG_WRITE, wg_id=task.wg_id):
         return "denied", "rights_denied"
-    if not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task)):
+    if (
+        not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task))
+        # ADR-1882: a review child of the second program registers only its review scope
+        or review_child.out_of_scope(connection, request.session_id, request.type)
+    ):
         return "denied", "rights_denied"
     refused_type = _type_refusal(connection, request, parent.device_id, features)
     if refused_type is not None:
         return "rejected", refused_type
-    # H3d: sessions never merge (ADR-1433), before the limits of H4
-    exceeded = releases.session_refusal(request.type) or _limits(
-        connection, request, task, parent, now=now, subagent_limits=subagent_limits
-    )
+    exceeded = _limits(connection, request, task, parent, now=now, subagent_limits=subagent_limits)
     return None if exceeded is None else ("denied", exceeded)
 
 
@@ -820,22 +845,84 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     """H4b: a `subagent.request` of a task pinned to a combination (ADR-1027 section 6) that names a model outside the
     combination is `rejected` `params_invalid` - the child runs the pinned program, family and access kind, only a
     model of them (`combinations.model_allowed`); naming a program, family or kind is no parameter of the type at all
-    (the contract refuses it). None for every other request, a task without a pin and while the pin does not hold."""
+    (the contract refuses it). A task without a pin (or while the pin does not hold) refuses a `review` request whose
+    model the hub's catalog does not offer, `rejected` `model_not_allowed`: the runner passes such a request on
+    unchecked (ADR-1882 decision 4 as amended 2026-12-21) and only the reviewer the hub decided leaves the catalog.
+    None for every other request."""
     known = settings.access()
     if request.type != SUBAGENT_REQUEST or known is None:
         return None
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+    # ADR-1882: a review subagent of the accepted second program for a first-program task has its own combination
+    reviewed = _review_decision(connection, request, task, held, known.features)
+    if reviewed is not None:
+        return ("rejected", combinations.UNAVAILABLE) if isinstance(reviewed, review_child.Refused) else None
     if held is not None and combinations.limit(held.program, depth=1, profile=False, continues=False) is not None:
         # ADR-1027 section 13 (detail `subagents`): the third program runs no subagent yet - refused before any device
         # is asked, never a child that would fail at its guest; the first and the second program run them (the
         # owner's decision of 2026-12-14, `combinations.FULL_PROGRAMS`): the child is a new session of the task's
         # program at depth + 1
         return "rejected", combinations.UNAVAILABLE
-    if held is None or request.child_model is None:
+    if request.child_model is None:
         return None
-    if combinations.model_allowed(known.catalog, held, str(request.child_model)):
+    model = str(request.child_model)
+    if held is None:
+        # ADR-1882 decision 4 as amended 2026-12-21: the runner passes on a `review` request whose model its packaged
+        # catalog does not list, so a task without a pin takes only a model the hub's catalog offers
+        unknown = request.child_profile == review_child.PROFILE and not known.catalog.offered(model)
+        return ("rejected", "model_not_allowed") if unknown else None
+    return None if combinations.model_allowed(known.catalog, held, model) else ("rejected", "params_invalid")
+
+
+def _review_decision(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    held: combinations.Combination | None,
+    features: Switches,
+) -> combinations.Combination | review_child.Refused | None:
+    """H4b, ADR-1882 (`agent_hub.agents.review_child.decide`): the own combination of a review subagent of the second
+    program for a first-program task while its preferred model is in effect (`policy.in_effect`, ADR-1932 section 2),
+    its refusal, or None for every other request."""
+    if request.type != SUBAGENT_REQUEST:
         return None
-    return "rejected", "params_invalid"
+    # decided once per registration (`_REVIEWED`): the check H4b, the child's placement and its creation reuse it
+    kept = _REVIEWED.get()
+    if kept is not None and request.operation_id in kept:
+        return kept[request.operation_id]
+    found = review_child.decide(
+        connection,
+        task_id=task.id,
+        owner=task.owner_id,
+        held=held,
+        profile=request.child_profile,
+        model=None if request.child_model is None else str(request.child_model),
+        features=features,
+    )
+    if kept is not None:
+        kept[request.operation_id] = found
+    return found
+
+
+_REVIEWED: ContextVar[dict[str, combinations.Combination | review_child.Refused | None] | None] = ContextVar(
+    "reviewed", default=None
+)
+"""The review-child decision of the registration under way, by operation (`_review_decision`, ADR-1882): `register`
+starts each registration with an empty one, so the decision and its reads (the task's production logs, the owner's
+records) run once per registration, never across two."""
+
+
+def _review_child(
+    connection: Connection, request: RegistrationRequest, task: TaskRow
+) -> combinations.Combination | None:
+    """The own combination of the child of an accepted `subagent.request` (`_review_decision`), None for an ordinary
+    child; read again where the child is placed and created, in the registration's transaction."""
+    known = settings.access()
+    if request.type != SUBAGENT_REQUEST or known is None:
+        return None
+    held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+    found = _review_decision(connection, request, task, held, known.features)
+    return found if isinstance(found, combinations.Combination) else None
 
 
 def _dispatch_refusal(dispatched: dispatch.Decision | None) -> tuple[str, str] | None:
@@ -905,25 +992,34 @@ def _child_placement(
     decision: tuple[str, str | None],
     *,
     now: datetime,
-) -> tuple[str, str | None, UUID | None]:
+) -> tuple[str, str | None, UUID | placement.Waits | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
     written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
-    would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); every
-    other decision unchanged, without a device."""
+    would not start it on the model of its owner's setting for subagents, or of its own program (ADR-1882) for which no
+    device runs that program, is refused (`CHILD_MODEL_REFUSAL`); one with no usable eligible device with room that
+    cannot wait for one (`placement.Waits`, not `routable`: the parent's runner cannot follow a child elsewhere, no
+    other device could take it, or it runs a program of its own) is refused `CHILD_CAPACITY_REFUSAL`
+    (`CHILD_VERSION_REFUSAL` on a parent below the minimum runner version), a routable one is accepted and waits
+    without a device; every other decision unchanged, without a device."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
+    reviewer = _review_child(connection, request, task)
     device = children.child_device(
         connection,
         task,
         parent,
         now,
         requested_model=_requested(connection, task, parent, request)["requested_model"],
+        runtime=None if reviewer is None else reviewer.runtime_feature,
     )
-    if device is None:
+    if device is None or (isinstance(device, placement.Waits) and not device.routable):
         # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated
         old = placement.below_minimum(connection, parent.device_id)
-        return "denied", CHILD_VERSION_REFUSAL if old else CHILD_MODEL_REFUSAL, None
+        if old:
+            return "denied", CHILD_VERSION_REFUSAL, None
+        # rule E-92: no full or ineligible device is named for want of one, and this parent cannot wait elsewhere
+        return "denied", CHILD_MODEL_REFUSAL if device is None else CHILD_CAPACITY_REFUSAL, None
     return state, error_code, device
 
 
@@ -1051,12 +1147,56 @@ def _answer_work(
     if decided.accepted:
         # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
         outcome.body.update(dispatch.answer(decided.dispatched))
+        outcome.body.update(_merge_answer(connection, request, task, now=now))
     if decided.accepted and decided.booking is not None:
         ordered = mac_registration.order(
             connection, request.type, decided.booking, operation=decided.operation, facts=request.mac_booking, now=now
         )
         if ordered is not None:
             outcome.body["mac_booking"] = ordered
+
+
+MERGE_ANSWER = "merge_request"
+"""The field of the hub's answer to an accepted `github.merge` (H3d, ADR-1905)."""
+
+
+def _merge_target(request: RegistrationRequest) -> merge_requests.Target | None:
+    """The `merge_target` of a `github.merge` in the form `merge_requests.for_task` takes; None for every other type."""
+    found = request.merge_target
+    if request.type != releases.MERGE_TYPE or found is None:
+        return None
+    return merge_requests.Target(found.repo, found.number, found.head_sha, found.pull.epoch, found.pull.tag)
+
+
+def _merge_answer(
+    connection: Connection, request: RegistrationRequest, task: TaskRow, *, now: datetime
+) -> dict[str, Any]:
+    """H3d (module docstring, ADR-1905): an accepted `github.merge` asks the hub's merge request of the task owner - the
+    person the session acts for (`_asker`, KONZEPT E-72) - for exactly its `merge_target` of the session's own task,
+    with the operation's ID as the request's idempotency key, pins the answer with the operation
+    (`merge_requests.for_task`) and answers it as `merge_request`: the request, or its refusal `{error, reason?}`.
+    Empty for every other type. The device executes nothing of it: its executor returns this answer
+    (`agent_runner.github.merge_answer`)."""
+    target = _merge_target(request)
+    if target is None:
+        return {}
+    answer = merge_requests.for_task(
+        connection, _asker(task), task.wg_id, task.id, target, operation=UUID(request.operation_id), now=now
+    )
+    return {MERGE_ANSWER: answer}
+
+
+def _merge_replayed(connection: Connection, request: RegistrationRequest, session: _Session) -> dict[str, Any]:
+    """The answer an accepted `github.merge` pinned (`merge_requests.pinned`), for a repetition of its registration:
+    never asked again, also after a grant arrived meanwhile; a repetition that names another target is
+    `409 id_conflict`. Empty for every other type (no read, no lock)."""
+    if request.type != releases.MERGE_TYPE:
+        return {}
+    target = _merge_target(request)
+    if target is None:
+        raise HubError("id_conflict")  # an accepted `github.merge` named its target (H3d): this names none
+    found = merge_requests.pinned(connection, UUID(request.operation_id), session.task_id, target)
+    return {} if found is None else {MERGE_ANSWER: found}
 
 
 def _announce_executor(outcome: Outcome, executor: UUID | None) -> None:
@@ -1084,6 +1224,7 @@ def register(
     `person.request` captures gets its watchers
     (`agent_hub.tasks.requests.create`)."""
     request.check_form()
+    _REVIEWED.set({})  # this registration's review-child decision, decided once (`_review_decision`)
     requested_at = moment(request.requested_at)
     if requested_at > now + FUTURE_SKEW:
         raise _invalid("/requested_at")
@@ -1213,6 +1354,8 @@ def register(
             ),
             **_requested(connection, task, parent, request),
             device=device_of_child,
+            # ADR-1882: a review child of the accepted second program gets its own combination before its access
+            combination=_review_child(connection, request, task),
         )
         # only for the decision written: a hand-over the hub could not route was accepted when the child's device was
         # chosen and is written `rejected` with `params_lost` (step 5), and then no child exists

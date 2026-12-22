@@ -103,3 +103,7 @@ Owner expects one core sufficient for ~90% after offloading tests (hypothesis, n
 - `tests/platform/runner/workvm/test_test_rule.py`: the rule from the device state, every program of the hub's rule, prefixes, `bash -c`, substitutions (also backticks and inside double quotes), quoted arguments (no false positive for single-quoted or escaped text), exempt words, valued options, the refusal of `workvm_exec` before any VM, the public repository, the call without a rule.
 - `tests/platform/hub/sessions/test_test_rule.py`: the rule while the switch is on, null while it is off, and the rule validates against the contract of the device state.
 - `tests/platform/images/test_harness_rules.py`: the new statements of the rules and the removed examples.
+
+## Amendment of 2026-12-19 (ADR-1836)
+
+While the switch `work_vm_one_core` is on, the development VM keeps exactly one core by the hub's cap, not only by its default: a larger size is refused, and the test VM of `test.run` keeps the sizes of the class table ([ADR-1836](1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md)).

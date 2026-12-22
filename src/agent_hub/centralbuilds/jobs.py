@@ -16,16 +16,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+from agent_hub import github_access
 from agent_hub.centralbuilds import store
 from agent_hub.db.pool import transaction
+from agent_hub.dfx_app.binding import HEAD_READ_BOUND, head_read_of
 from agent_hub.jobs import Job
+from agent_hub.pulls import overview
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.reader import app_of as reader_app_of
+from agent_hub.scheduler import settings
 from agent_hub.stream.publish import hint
 
 LOG = logging.getLogger("agent_hub.centralbuilds")
@@ -36,18 +40,46 @@ NOT_CONFIGURED = "not_configured"
 class Heads:
     """The head reads of one hub process: one App client on one event loop (module docstring)."""
 
-    def __init__(self, app: GitHubApp | None) -> None:
+    def __init__(self, app: GitHubApp | None, scope: github_access.Scope | None = None, head_app: Any = None) -> None:
         self.app = app
+        self.scope = scope
+        """The authorized scope of the organization whose installation `app` is (ADR-1778): the client refuses the
+        head of a rule's repository outside it `not_found`, so no build of it is decided; `heads_of` always sets it."""
+        self.head_app = head_app
+        """The client of the head read installation the same organization authorized (`github_access.head_reader_for`,
+        ADR-1778 section 9), None while the switch is off or nothing is verified."""
+        self.head_allowed: frozenset[str] = frozenset()
+        """The repositories the head read installation may read in this pass (`head_allowed`), read at use."""
         self.loop = asyncio.new_event_loop()
 
-    async def _one(self, rule: store.RuleView) -> store.Read:
+    def _reader(self, repo: str, org: str | None) -> Any:
+        """The client that reads the head of `repo` for a rule of organization `org`: the installation's own client
+        within its scope; else the head read installation, only for a repository the same organization lists in its
+        projected list (`Scope.lists`) and in its current explicit setting under a current authorization that names the
+        verified installation (`head_allowed`), and that the verified head read installation reaches; else None
+        (`not_found`, as any repository outside the scope)."""
+        if self.scope is None or self.scope.permits(org, repo):
+            return self.app
+        head = self.head_app
+        if head is not None and repo.lower() in self.head_allowed and self.scope.lists(org, repo) and head.covers(repo):
+            return head
+        return None
+
+    async def _one(self, rule: store.RuleView, org: str | None) -> store.Read:
         if self.app is None:
             return store.Read(None, NOT_CONFIGURED)
         path = f"/repos/{rule.field('repo')}/branches/{quote(str(rule.field('branch')), safe='')}"
+        app = self.app
         try:
-            answer = await self.app.rest(path)
+            found = self._reader(str(rule.field("repo")), org)
+            if found is None:
+                # the rule's own organization (its task's) must hold this installation and list the repository: a
+                # rule of another organization reads exactly what a repository outside the scope reads (ADR-1778)
+                raise GitHubAppError(github_access.NOT_FOUND, 404)
+            app = found
+            answer = await app.rest(path)
         except GitHubAppError as error:
-            guard = self.app.guard
+            guard = app.guard
             return store.Read(
                 None,
                 error.code,
@@ -62,11 +94,13 @@ class Heads:
             return store.Read(None, "invalid_answer")
         return store.Read(sha)
 
-    def read(self, rules: Iterable[store.RuleView]) -> dict[str, store.Read]:
-        """The head of each rule's branch, by rule ID, one read after the other."""
+    def read(self, rules: Iterable[store.RuleView], orgs: Mapping[str, str] | None = None) -> dict[str, store.Read]:
+        """The head of each rule's branch, by rule ID, one read after the other; `orgs` names the organization of each
+        rule's task (`task_orgs`)."""
+        owned = orgs or {}
 
         async def every() -> dict[str, store.Read]:
-            return {rule.id: await self._one(rule) for rule in rules}
+            return {rule.id: await self._one(rule, owned.get(rule.id)) for rule in rules}
 
         return self.loop.run_until_complete(every())
 
@@ -77,15 +111,49 @@ _state: dict[str, Heads | None] = {"heads": None}
 def heads_of(context: Any) -> Heads:
     """The head reads of this hub process, made on the first pass with the client the pull reader makes from the
     configuration (`agent_hub.pulls.reader.app_of`: the one App's role `reader` with `AGENT_HUB_DFX_APP_*`, else the
-    reader App of ADR-1137); while the one App's key has not arrived from the secrets socket there is no client yet,
-    and the next pass asks again (ADR-1759 section 7)."""
+    reader App of ADR-1137) and the scope of the installation it reads with (`agent_hub.github_access`, ADR-1778);
+    while the one App's key has not arrived from the secrets socket there is no client yet, and the next pass asks
+    again (ADR-1759 section 7)."""
     found = _state["heads"]
     if found is None:
-        found = Heads(reader_app_of(context.config))
+        found = Heads(reader_app_of(context.config), github_access.scope_of(context))
         _state["heads"] = found
     elif found.app is None and getattr(context.config, "dfx_app", None) is not None:
         found.app = reader_app_of(context.config)
+    # the head read installation (ADR-1778 section 9): from memory, None while its switch is off
+    found.head_app = github_access.head_reader_for(context.config, found.head_app)
     return found
+
+
+TASK_ORGS = "SELECT id::text, org_id::text FROM hub.task WHERE id = ANY(%s::uuid[])"
+"""The organization of each rule's fixed task (the primary key of `hub.task`, one statement per pass)."""
+
+
+def task_orgs(connection: Any, rules: Iterable[store.RuleView]) -> dict[str, str]:
+    """The organization of each rule's task, by rule ID (`TASK_ORGS`); a rule whose task the hub does not hold has
+    none, so its repository is read by no installation (ADR-1778)."""
+    tasks = {rule.id: str(rule.item["rule"].get("task")) for rule in rules if rule.item["rule"].get("task")}
+    if not tasks:
+        return {}
+    rows = connection.execute(TASK_ORGS, (sorted(set(tasks.values())),)).fetchall()
+    org_of = {str(row[0]): str(row[1]) for row in rows}
+    return {rule_id: org_of[task] for rule_id, task in tasks.items() if task in org_of}
+
+
+def head_allowed(connection: Any, org_id: str, app_id: int, verified: tuple[int, int] | None) -> frozenset[str]:
+    """What the head read installation may read for organization `org_id` in this pass, decided at use from the
+    organization's current rows (ADR-1778 section 9), never from the projected list `hub.core_repo` alone, which the
+    job `pulls.sync_overview` writes after a save of the setting and which may lag it: the names of its current
+    explicit overview setting (`hub.core_pull_overview`, `pulls.overview.setting`, one primary-key statement) while
+    its current authorization (`dfx_app.binding.HEAD_READ_BOUND`, one keyed statement) names exactly the verified
+    installation and account `verified`; empty otherwise. So a withdrawn authorization or a repository taken off the
+    setting reads nothing from the next pass on, even while the projection or the next verification lags."""
+    if verified is None:
+        return frozenset()
+    bound = head_read_of(connection.execute(HEAD_READ_BOUND, (org_id, app_id)).fetchall())
+    if bound is None or bound.ambiguous or (bound.installation_id, bound.account_id) != verified:
+        return frozenset()
+    return frozenset(name.lower() for name in overview.setting(connection, org_id))
 
 
 def run(context: Any) -> int:
@@ -93,11 +161,28 @@ def run(context: Any) -> int:
     root = context.config.platform_root_key
     if root is None:
         return 0
+    settings.bind(context.config)  # the refusal hold of this pass is the configured one (`store.refusal_hold`)
+    reads = heads_of(context)
+    if reads.scope is not None:
+        reads.scope.refresh_installed()  # GitHub's word on the installation, outside the transaction (ADR-1778)
+    orgs: dict[str, str] = {}
     with transaction(context.pool) as connection:
         rules = store.to_read(connection)
+        reads.head_allowed = frozenset()
+        if rules and reads.scope is not None:
+            reads.scope.refresh(connection)  # the organization's list, one keyed statement per pass (ADR-1778)
+            orgs = task_orgs(connection, rules)
+            if reads.head_app is not None:
+                # the head read installation: the current setting and authorization, at use (ADR-1778 section 9)
+                reads.head_allowed = head_allowed(
+                    connection,
+                    reads.scope.org_id,
+                    reads.head_app.provider.identity.app_id,
+                    reads.head_app.installation(),
+                )
     if not rules:
         return 0
-    heads = heads_of(context).read(rules)
+    heads = reads.read(rules, orgs)
     with transaction(context.pool) as connection:
         changes = store.decide(connection, root, heads, context.clock(), context.config.device_online_seconds)
     for who in sorted(changes.told):

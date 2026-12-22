@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/deploy-target-ask.request.json",
+  "title": "PUT /v1/deploy-targets/{id}/ask request",
+  "description": "The people to ask of a target that is not retired (members who read the workgroup, at most 20) and the version the caller read; the answer is the new version (ADR-849 section 4).",
+  "type": "object",
+  "properties": {
+    "ask": {
+      "type": "array",
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      }
+    },
+    "expected_version": {
+      "$ref": "../common.json#/$defs/positive"
+    }
+  },
+  "required": [
+    "ask",
+    "expected_version"
+  ],
+  "additionalProperties": false
+}

@@ -14,6 +14,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.config import HubConfig
+from agent_hub.credentials.eligibility import eligible_owners, eligible_owners_of
 from agent_hub.features import Switches
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import summary
@@ -22,10 +23,12 @@ from agent_hub.urgency import rule, store
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.urgency.support import (
     Figures,
     figure_at,
     judged,
+    now,
     recorded,
     started,
     subject,
@@ -38,7 +41,7 @@ def test_the_constants_of_the_rule() -> None:
     assert rule.THRESHOLDS == {"low": 10.0, "normal": 6.0, "high": 3.0}
     assert rule.HOLD_MIN == rule.HOLD_NEXT == timedelta(minutes=15)
     assert (rule.REASON, rule.TRIGGER) == ("urgency_hold", "urgency")
-    assert rule.CAUSES == ("figure", "urgency", "no_figure", "switch_off", "access", "quota_wait", "ended")
+    assert rule.CAUSES == ("figure", "urgency", "no_figure", "switch_off", "access", "quota_wait", "ended", "open_pull")
     assert rule.URGENCIES == ("low", "normal", "high", "urgent")
 
 
@@ -130,6 +133,26 @@ def test_the_figure_is_asked_for_the_organization_and_variant_of_the_session(key
     with keys.hub.pool.connection() as connection:
         rule.judge(connection, found, on=True, figure=figure)
         assert asked == [(connection, found.org, found.now, True)]
+
+
+def test_a_task_working_on_an_open_pull_request_is_never_held(keys: Keys) -> None:
+    """ADR-1517, "Never paused" (the owner's order of 2026-12-19): the session of a task that works on an open pull
+    request waiting for no person is not held; the lookup is asked only where the rule would hold."""
+    asked: list[str] = []
+
+    def open_pull() -> bool:
+        asked.append("asked")
+        return True
+
+    found = subject(keys, urgency="normal")
+    with keys.hub.pool.connection() as connection:
+        above = rule.judge(connection, found, on=True, figure=Figures(50.0, found.now), open_pull=open_pull)
+        assert asked == []
+        below = rule.judge(connection, found, on=True, figure=Figures(1.0, found.now), open_pull=open_pull)
+        assert asked == ["asked"]
+        held = rule.judge(connection, found, on=True, figure=Figures(1.0, found.now), open_pull=lambda: False)
+    assert (above.hold, below.hold, below.cause, below.differs) == (False, False, None, False)
+    assert held.hold
 
 
 # --- an open hold ---
@@ -276,6 +299,14 @@ def test_an_open_hold_ends_at_once(
     assert (verdict.hold, verdict.cause, verdict.differs, verdict.until) == (False, cause, True, None)
 
 
+def test_an_open_hold_ends_once_the_task_works_on_an_open_pull_request(keys: Keys) -> None:
+    found = _held(keys)
+    later = _later(keys, found, 1)
+    with keys.hub.pool.connection() as connection:
+        verdict = rule.judge(connection, later, on=True, figure=Figures(1.0, later.now), open_pull=lambda: True)
+    assert (verdict.hold, verdict.cause, verdict.differs, verdict.until) == (False, "open_pull", True, None)
+
+
 def test_the_verdict_differs_only_when_a_hold_begins_or_ends(keys: Keys) -> None:
     found = _held(keys)
     with keys.hub.pool.connection() as connection:
@@ -363,8 +394,8 @@ def test_the_figure_is_the_one_of_the_summary(keys: Keys, monkeypatch: pytest.Mo
     asked: list[Any] = []
     rows = [object()]
 
-    def org_rows(connection: Any, org: UUID, now: Any, platform: Any) -> list[Any]:
-        asked.append(("rows", org, now, platform))
+    def org_rows(connection: Any, org: UUID, now: Any, platform: Any, devices: Any = None) -> list[Any]:
+        asked.append(("rows", org, now, platform, devices))
         return rows
 
     def org_figure(found: list[Any], now: Any, *, fable: bool) -> OrgFigure | None:
@@ -374,7 +405,8 @@ def test_the_figure_is_the_one_of_the_summary(keys: Keys, monkeypatch: pytest.Mo
     monkeypatch.setattr(summary, "org_rows", org_rows)
     monkeypatch.setattr(summary, "org_figure", org_figure)
     org, now = UUID(keys.org), keys.hub.clock()
-    read = ("rows", org, now, None)
+    # without a live main session of the organization no device narrows the rows (ADR-1148 amendment of 2026-12-21)
+    read = ("rows", org, now, None, None)
     with keys.hub.pool.connection() as connection:
         assert rule.org_figures(connection, org, now, None) == (None, figure_at(7.0, now))
         assert asked == [read, ("figure", True, False), ("figure", True, True)]
@@ -402,3 +434,60 @@ def test_the_rule_through_the_real_figure_of_the_organization(keys: Keys) -> Non
     assert (held.hold, kept.hold, stale.hold) == (True, False, False)
     assert held.free_percent == kept.free_percent == pytest.approx(5.0)
     assert stale.free_percent is None
+
+
+def test_only_the_devices_of_live_main_sessions_narrow_the_figure(keys: Keys) -> None:
+    """ADR-1148 amendment of 2026-12-21: with a live main session of the organization on a device that opens the
+    writer's records and not the reader's, only the writer's further subscription makes the figure. An ended main
+    session and a live subagent on another device that opens the reader's records do not widen it; a live main session
+    there does. Without a live main session every further subscription counts as before."""
+    scene = keys.bill.scene
+    writer, reader = scene.writer.id, scene.reader.id
+    near, far = scene.device.id, scene.other_device.id
+    _further(keys, writer, 20.0)  # 80 free
+    _further(keys, reader, 60.0)  # 40 free
+    # the reader's workgroup access moves to a workgroup only the far device is assigned to
+    wg = new_id()
+    keys.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", wg, keys.org)
+    keys.execute("INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) VALUES (%s, %s, 0)", wg, far)
+    keys.execute("UPDATE hub.wg_access SET revoked_seq = 0 WHERE user_id = %s", reader)
+    keys.execute(
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'write', 0)", wg, reader
+    )
+    org, at = UUID(keys.org), now(keys)
+    with keys.hub.pool.connection() as connection:
+        assert eligible_owners(connection, near, [writer, reader]) == {UUID(writer)}
+        assert UUID(reader) in eligible_owners(connection, far, [writer, reader])
+        # the one statement over several devices is the union of `eligible_owners` of each
+        assert eligible_owners_of(connection, [near], [writer, reader]) == {UUID(writer)}
+        assert eligible_owners_of(connection, [near, far], [writer, reader]) == {UUID(writer), UUID(reader)}
+        assert eligible_owners_of(connection, [], [writer, reader]) == set()
+
+    def free() -> float | None:
+        with keys.hub.pool.connection() as connection:
+            general, _fable = rule.org_figures(connection, org, at, None)
+        return None if general is None else general.free_percent
+
+    def devices() -> set[UUID]:
+        with keys.hub.pool.connection() as connection:
+            return {UUID(str(row[0])) for row in connection.execute(rule.DEVICES, {"org": org}).fetchall()}
+
+    # no live main session: no device narrows, both count
+    assert devices() == set()
+    assert free() == pytest.approx((80 + 40) / 2)
+    _task, main = started(keys, device_id=near)
+    started(keys, device_id=far, state="stopped", ended_at=at)
+    keys.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) SELECT %s, task_id, org_id, wg_id, owner_id, %s, id, 1, 'working', created_at FROM hub.session"
+        " WHERE id = %s",
+        new_id(),
+        far,
+        main,
+    )
+    assert devices() == {UUID(near)}
+    assert free() == pytest.approx(80.0)
+    # a live main session on the far device: the reader's subscription counts again
+    started(keys, device_id=far)
+    assert devices() == {UUID(near), UUID(far)}
+    assert free() == pytest.approx((80 + 40) / 2)

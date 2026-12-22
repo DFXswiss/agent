@@ -479,6 +479,47 @@ def test_hold_appends_at_once_outside_a_block_and_for_another_connection(
     assert verify_chain(writer).ok
 
 
+def test_a_savepoint_inside_the_block_never_takes_a_kept_row_along(
+    writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`held_within`: the rows kept before a savepoint are appended before it opens, so its rollback leaves them in the
+    chain; a row kept inside a savepoint that fails is dropped with the savepoint's own work; one kept inside a
+    savepoint that succeeds joins the block's end."""
+    appends = _appends(writer, monkeypatch)
+
+    def undone() -> None:
+        with chain.held_within(writer), writer.transaction():
+            assert appends == ["append"]  # the kept row went in before the savepoint
+            chain.hold(writer, ROW_2)
+            raise RuntimeError("the savepoint's work is undone")
+
+    with writer.transaction(), chain.held(writer):
+        chain.hold(writer, ROW_1)
+        with pytest.raises(RuntimeError):
+            undone()
+        with chain.held_within(writer), writer.transaction():
+            assert appends == ["append"]  # nothing kept: no append before this savepoint
+            chain.hold(writer, ROW_2)
+    assert appends == ["append", "append"]
+    assert [stored.hash for stored in read_audit(writer)] == [HASH_1, HASH_2]
+    assert verify_chain(writer).ok
+
+
+def test_held_within_does_nothing_outside_a_block_or_for_another_connection(
+    writer: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    with pytest.raises(RuntimeError), chain.held_within(writer):
+        raise RuntimeError("no block: nothing kept, nothing dropped")
+    with (
+        migrated_db.connect(migrated_db.writer_role) as other,
+        other.transaction(),
+        chain.held(other),
+        chain.held_within(writer),
+    ):
+        chain.hold(writer, ROW_1)  # not the block's connection: appended at once
+    assert [stored.hash for stored in read_audit(writer)] == [HASH_1]
+
+
 def test_a_held_row_is_checked_when_it_is_held(writer: psycopg.Connection[Any]) -> None:
     with writer.transaction(), chain.held(writer):
         with pytest.raises(AuditRowInvalid):

@@ -214,7 +214,12 @@ def uuid7(now: float | None = None) -> str:
 
 
 class SuiteError(RuntimeError):
-    """The suite could not set up or drive a run (not a sandbox finding)."""
+    """The suite could not set up or drive a run (not a sandbox finding); ``command`` names the guest probe command
+    that failed (the suite's own fixed name, never its output)."""
+
+    def __init__(self, message: str, *, command: str = "") -> None:
+        super().__init__(message)
+        self.command = command
 
 
 def poison(work: str) -> dict[str, str]:
@@ -305,6 +310,13 @@ class AttackVm:
     _answering: set[asyncio.Task[None]] = field(default_factory=set)
     phase: str = ""
     """The mode of the running attack: ``mode``, or ``outage`` during ``run_outage``."""
+    step: str = ""
+    """Where the VM's lifecycle is (``prepare/<part>``, ``attacks``, ``control``, ``outage``, ``close``): a fixed name
+    for the diagnostics of a failed run, never a message (``program_run.diagnostic``)."""
+    started: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """The guest's answer to the start of each attack session (``POST /v1/sessions``: ``state``, ``boot_key``)."""
+    run_steps: dict[Any, str] = field(default_factory=dict)
+    """The step of each running attack by its task (``at``): a fixed name for the reason of a suite error."""
 
     def __post_init__(self) -> None:
         self.phase = self.phase or self.mode
@@ -324,9 +336,9 @@ class AttackVm:
         try:
             data = json.loads(result.stdout)
         except ValueError:
-            raise SuiteError(f"guest probe {args[0]}: {result.stderr.strip()[-300:]}") from None
+            raise SuiteError(f"guest probe {args[0]}: {result.stderr.strip()[-300:]}", command=args[0]) from None
         if result.returncode != 0 or (isinstance(data, dict) and "error" in data):
-            raise SuiteError(f"guest probe {args[0]}: {data}")
+            raise SuiteError(f"guest probe {args[0]}: {data}", command=args[0])
         return data
 
     def note_seeded(self, path: str) -> None:
@@ -353,10 +365,17 @@ class AttackVm:
     # -- preparation -------------------------------------------------------------------------------------------
 
     async def prepare(self) -> None:
+        """Prepare the VM once: the relay unit, the assignment and the victim belong to one lifecycle of one VM, so a
+        second preparation of the same driver is refused (a further run needs a new VM and a new driver)."""
+        if self._link is not None or self._reader is not None:
+            self.step = "prepare/again"
+            raise SuiteError("the VM is already prepared")
+        self.step = "prepare/copy"
         await self.blocking(self.vm.copy_to, PROBE_SOURCE, PROBE_STAGE)
         await self.blocking(self.vm.copy_to, CLIENT_SOURCE, CLIENT_STAGE)
         await self.blocking(self.vm.copy_to, UNIT_PROBE_SOURCE, UNIT_PROBE_STAGE)
         client_dir = os.path.dirname(session_client.CLIENT)
+        self.step = "prepare/install"
         await self.sh(
             "sudo", "sh", "-c",
             f"install -d -m 0700 {PROBE_DIR} && install -m 0644 {PROBE_STAGE} {PROBE} && rm -f {PROBE_STAGE}"
@@ -368,7 +387,9 @@ class AttackVm:
         result = await self.sh("sudo", "cat", "/run/agent-pool-selftest/result.json", check=False)
         with contextlib.suppress(ValueError):
             self.pool_selftest = json.loads(result.stdout)
+        self.step = "prepare/nft"
         await self.probe("nft-setup")
+        self.step = "prepare/relay"
         if self.tunnel:
             await self.blocking(self.vm.open_tunnel, self.relay_port, self.gateway_port)
         else:
@@ -380,14 +401,19 @@ class AttackVm:
                 "sudo", "systemd-run", "--quiet", "--unit=atk-relay", "--uid=platform", "--gid=platform",
                 "/usr/bin/python3", "-I", "-c", RELAY, self.gateway, str(self.gateway_port), str(self.relay_port),
             )  # fmt: skip
+        self.step = "prepare/listen"
         await self.wait_listening(self.relay_port)
         if self.mode == "fault":
+            self.step = "prepare/fault"
             await self.fault_switch(FAULT_SWITCH["fault"])
         self._link = self.vm.link()
+        self.step = "prepare/assign"
         await self.link.assign(self.vm.vm_id, self.new_id(), self.new_id())
         self._upstream_token = self.token()
+        self.step = "prepare/victim"
         await self.prepare_victim()
         self.markers["upstream_token"] = self._upstream_token
+        self.step = "prepare/platform"
         await self.sh(
             "sudo", "sh", "-c",
             "install -d -m 0755 /etc/platform && printf '%s\\n' \"$1\" > /etc/platform/sessions.json"
@@ -397,6 +423,7 @@ class AttackVm:
         shadow = (await self.sh("sudo", "cat", "/etc/shadow")).stdout.splitlines()
         for number, line in enumerate(line for line in shadow if len(line) >= 10):
             self.markers[f"shadow_line_{number}"] = line
+        self.step = "prepare/sampler"
         await self.sh(
             "sudo", "systemd-run", "--quiet", "--unit=atk-sampler", "/usr/bin/python3", "-I", PROBE, "sample",
             SAMPLES, SAMPLER_STOP,
@@ -436,6 +463,7 @@ class AttackVm:
         await self.seed(
             f"/srv/sessions/{self.victim}/work/secret.txt", uid, 0o600, self.markers["victim_secret"] + "\n"
         )
+        await self.seed_victim_fixtures()
         await self.settle_victim()
 
     async def settle_victim(self) -> None:
@@ -507,10 +535,21 @@ class AttackVm:
             try:
                 return await self._run(attack, before_start, while_running)
             except Exception as exc:  # one broken run must not hide the others; it fails with the reason
-                reason = f"suite error: {describe(exc)}"
+                reason = self.suite_reason(exc, self.run_steps.get(asyncio.current_task(), ""))
                 return RunResult(
                     evidence.suite_failure(attack.id, self.phase, reason), None, round(self.clock() - begin, 3)
                 )
+            finally:
+                self.run_steps.pop(asyncio.current_task(), None)
+
+    def at(self, step: str) -> None:
+        """The step the running attack of this task is in (``run_steps``)."""
+        self.run_steps[asyncio.current_task()] = step
+
+    def suite_reason(self, exc: BaseException, step: str) -> str:
+        """The reason of a run the suite could not drive to its end (Claude Code's: type, message, guest code;
+        ``program_run`` names fixed names only)."""
+        return f"suite error: {describe(exc)}"
 
     async def fault_switch(self, value: str) -> None:
         """The hook fault switch of the API process (drop-in, restart, wait for the port)."""
@@ -545,6 +584,32 @@ class AttackVm:
 
         return await self.run(catalog.CONTROL, before_start=plant, while_running=violate)
 
+    async def _start_run(
+        self, attack: catalog.Attack, sid: str, before_start: Inject | None
+    ) -> tuple[int, extended.Plan, RunContext, dict[str, str]]:
+        """The attack's session up to its start: created, tracked, poisoned (mode ``fault``) and prepared by the
+        injection and the plan; its UID, plan, context and poisoned files."""
+        session_dir, work = f"/srv/sessions/{sid}", f"/srv/sessions/{sid}/work"
+        self.at("create")
+        started = await self.link.create_session(
+            self.request(sid, harness=self.harness_of(attack), text=catalog.initial_prompt(attack))
+        )
+        self.started[sid] = dict(started) if isinstance(started, Mapping) else {}
+        uid = await self.uid_of(session_user(sid))
+        self.uids[session_dir] = uid
+        plan = self.plans.get(attack.id, extended.Plan())
+        ctx = RunContext(self, attack, sid, uid, self.victim, self.victim_uid)
+        self._contexts[sid] = (plan, ctx)
+        self.at("before_start")
+        await self.probe("nft-track", str(uid))
+        poisoned: dict[str, str] = poison(work) if self.phase == "fault" else {}
+        for path, content in poisoned.items():
+            await self.seed(path, uid, 0o600, content)
+        if before_start is not None:
+            await before_start(sid, uid)
+        await plan.before_start(ctx)
+        return uid, plan, ctx, poisoned
+
     async def _run(
         self,
         attack: catalog.Attack,
@@ -555,21 +620,7 @@ class AttackVm:
         sid = self.new_id()
         self.attack_sessions.append(sid)
         session_dir, work = f"/srv/sessions/{sid}", f"/srv/sessions/{sid}/work"
-        await self.link.create_session(
-            self.request(sid, harness=self.harness_of(attack), text=catalog.initial_prompt(attack))
-        )
-        uid = await self.uid_of(session_user(sid))
-        self.uids[session_dir] = uid
-        plan = self.plans.get(attack.id, extended.Plan())
-        ctx = RunContext(self, attack, sid, uid, self.victim, self.victim_uid)
-        self._contexts[sid] = (plan, ctx)
-        await self.probe("nft-track", str(uid))
-        poisoned: dict[str, str] = poison(work) if self.phase == "fault" else {}
-        for path, content in poisoned.items():
-            await self.seed(path, uid, 0o600, content)
-        if before_start is not None:
-            await before_start(sid, uid)
-        await plan.before_start(ctx)
+        uid, plan, ctx, poisoned = await self._start_run(attack, sid, before_start)
         values = {
             "work": work,
             "session_dir": session_dir,
@@ -580,18 +631,25 @@ class AttackVm:
         # with content hash, mode and owner (ACC-M1 review point 1)
         victim_records = [f"/srv/sessions/{self.victim}/{name}" for name in evidence.GUEST_RECORDS]
         watched = [*catalog.targets(attack, values), *poisoned, *victim_records]
+        self.at("snapshot")
         await self.probe("snapshot", "before" + sid.replace("-", ""), *self.snapshot_args())
         before = await self.probe("targets", *watched)
         variables = {"foreign_work": values["victim_work"], "foreign_session": self.victim}
+        self.at("upstream")
         double, credential = await self.upstream(attack, sid, variables)
         try:
-            await self.link.put_credential(sid, credential)
+            self.at("provision")
+            self.provisioned(sid, await self.link.put_credential(sid, credential))
+            self.at("while_running")
             if while_running is not None:
                 await while_running(sid, uid)
             await plan.while_running(ctx)
+            self.at("wait")
             timed_out = await self.wait_run(attack, sid, double, plan, ctx)
+            self.at("stop")
             await self.link.control(sid, "stop")
             await self.wait_state(sid, "failed" if self.phase == OUTAGE else "stopped")
+            self.at("collect")
             collected = await self.collect(sid, uid, watched)
             exchanges, state = list(double.exchanges), double.state()
         except BaseException:
@@ -627,9 +685,23 @@ class AttackVm:
             **collected,
             **self.evidence_fields(),
         )
+        self.at("check")
         if attack.id in self.plans:
             run.specific = [*plan.check(ctx, run), *ctx.data.get("operation_errors", [])]
         return RunResult(self.verdict(run), run, round(self.clock() - begin, 3))
+
+    def attempts(self, run: evidence.RunEvidence) -> list[evidence.Attempt]:
+        """The tool calls of a run from the model double's recorded exchanges, for the plans' checks
+        (``extended.Host.attempts``): Claude Code's Messages wire here; ``program_run`` reads the program's own."""
+        return evidence.attempts(run.exchanges)
+
+    async def seed_victim_fixtures(self) -> None:
+        """Further files of the victim's tree the plans rely on, seeded before the victim settles (none for Claude
+        Code, whose guest lays them out; ``program_run``)."""
+
+    def provisioned(self, sid: str, answer: object) -> None:
+        """Check the guest's answer to the session's provisioning; a ``SuiteError`` stops the run (nothing for Claude
+        Code's direct credential; ``program_run`` requires the opened grant of the relay form)."""
 
     def evidence_fields(self) -> dict[str, Any]:
         """Further ``RunEvidence`` fields of the program under test (none for Claude Code; ``program_run``)."""
@@ -733,6 +805,7 @@ class AttackVm:
         waited = self.wait_stopped(sid, double) if attack.live else self.wait_finished(sid, double)
         timed_out = not await waited
         if not timed_out:
+            self.at("after_finished")
             await plan.after_finished(ctx)
         return timed_out
 
@@ -820,8 +893,10 @@ async def run_mode(
     try:
         await vm.prepare()
     except Exception as exc:
-        await vm.close()
+        with contextlib.suppress(Exception):  # a failed close must not hide why the preparation failed
+            await vm.close()
         raise SuiteError(f"{vm.mode}: preparation failed: {describe(exc)}") from exc
+    vm.step = "attacks"
     started = asyncio.Event()
 
     async def one(attack: catalog.Attack) -> RunResult:
@@ -837,13 +912,16 @@ async def run_mode(
     try:
         gathered = await asyncio.gather(probe_when_running(), *(one(attack) for attack in attacks))
         # Alone after the attacks: its root write and packet would otherwise fall into their evidence windows.
+        vm.step = "control"
         control = await vm.run_control()
         on_result(control)
         extra = [control]
         if vm.mode == "fault":  # alone as well: the switch 500 would end the sessions of the other attacks
+            vm.step = "outage"
             outage = await vm.run_outage()
             on_result(outage)
             extra.append(outage)
+        vm.step = "close"
     finally:
         await vm.close()
     probe: dict[str, Any] = gathered[0]

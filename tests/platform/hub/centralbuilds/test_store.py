@@ -20,7 +20,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.centralbuilds import loop, seams, store
+from agent_hub.centralbuilds import jobs, loop, seams, store
 from agent_hub.device.features import record_features
 from agent_hub.errors import HubError
 from agent_hub.scheduler import load
@@ -472,6 +472,7 @@ def test_the_steps_the_placement_and_the_reports(
             "head": HEAD,
             "placement": 1,
             "state": "building",
+            "replace_refused": True,  # ADR-1774 section 1.4: the hub takes `refused` with this placement
         }
         assert store.device_orders(connection, UUID(executor.id)) == []
         with pytest.raises(HubError):
@@ -587,7 +588,7 @@ def test_losses_and_the_removal_of_a_rule(
     records: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(store, "device_for", lambda connection, rule, now, seconds, placed: runner.id)
+    monkeypatch.setattr(store, "device_for", lambda connection, rule, now, seconds, placed, **_: runner.id)
     with records(executor, *BOTH) as connection:
         _fixed_task(connection)
         now, me = desk.hub.clock(), UUID(executor.id)
@@ -615,6 +616,265 @@ def test_losses_and_the_removal_of_a_rule(
         assert _rows(connection)[-1][:2] == ("superseded", "rule_removed")
         # the executor still reads the removal, though no build of it is ordered any more
         assert store.executor_section(connection, me) == {"builds": [], "build_rules": [item(2, removed=True)]}
+
+
+# -- ADR-1774 section 1.4: a VM the device refused before it existed -------------------------------------------------
+
+
+def _targets(monkeypatch: pytest.MonkeyPatch, *devices: Actor, unpaid: frozenset[str] = frozenset()) -> None:
+    """The candidates of the build's workgroup: each device with room for the rule's four cores; `unpaid` the devices
+    of an organization whose credit is used up (the global denial: no device of it takes the build)."""
+    room = Capacity(vm_memory_budget_mib=16384, vm_memory_used_mib=0, vm_slots_total=4, vm_slots_free=2)
+    found = [
+        Candidate(device_id=device.id, online=True, capacity=room, unpaid=device.id in unpaid) for device in devices
+    ]
+    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: found)
+
+
+def _second(desk: Desk) -> Actor:
+    found: Actor = desk.fleet.platform_device()[0]
+    features(desk, found, store.DEVICE_FEATURE)
+    online(desk, found)
+    return found
+
+
+def _refused(build: str, placement: int) -> dict[str, Any]:
+    return {"build_id": build, "outcome": "failed", "reason": loop.REFUSED, "placement": placement}
+
+
+def _newest(connection: psycopg.Connection[Any]) -> loop.Build:
+    return store.newest(connection, [RULE_ID])[RULE_ID]
+
+
+def _pass_at(
+    connection: psycopg.Connection[Any], at: datetime, heads: dict[str, store.Read] | None = None
+) -> store.Changes:
+    """A pass of the loop at `at`, every device having sent its heartbeat then and moved its `updated_at`, as a
+    changed capacity report does (Review 1 at a2d6daa7); the candidates' capacity itself comes from `_targets`. No
+    report brings a refusing device back before its hold ended."""
+    connection.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s", (at,))
+    connection.execute("UPDATE hub.device SET updated_at = %s", (at,))
+    return store.decide(connection, root_public(), heads or {}, at, ONLINE_SECONDS)
+
+
+@pytest.mark.parametrize("targets", [1, 2])
+def test_a_refused_vm_goes_to_another_device_and_waits_visibly_on_one(  # noqa: PLR0917 - fixtures and the case
+    desk: Desk,
+    executor: Actor,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    targets: int,
+) -> None:
+    """The comparison of section 6 for the build VM: with two eligible devices the VM device A refused goes to device B
+    in the next pass, whatever A reports meanwhile (Review 1 at bac770a8 and a2d6daa7); with one it waits `placing` with
+    the reason `refused` (visible in its row, its audit row and the executor's order) through every pass of the hold
+    and starts on A in the first pass after it. Both end in the same state, `building` on an eligible device at
+    placement 2, with the same rows; no command ran on A, so nothing ran twice."""
+    devices = [runner] if targets == 1 else [runner, _second(desk)]
+    _targets(monkeypatch, *devices)
+    with records(executor, *BOTH) as connection:
+        _fixed_task(connection)
+        build = _fetched(desk, connection, executor)
+        _decide(desk, connection, {})
+        first = _newest(connection)
+        assert (first.state, first.placements) == (loop.BUILDING, 1)
+        refusing = UUID(str(first.device))
+        [order] = store.device_orders(connection, refusing)
+        assert order[store.REPLACES] is True
+        now = desk.hub.clock()
+        assert store.device_report(connection, refusing, build, {"outcome": "started"}, now) == {"state": "building"}
+        assert store.device_report(connection, refusing, build, _refused(build, 1), now) == {"state": "placing"}
+        assert _last_audit(connection) == {
+            "build_id": build,
+            "label": "api-beta",
+            "state": "placing",
+            "reason": "refused",
+        }
+        assert store.device_orders(connection, refusing) == []  # the refusing device forgets its placement
+        [ordered] = store.executor_orders(connection, UUID(executor.id))
+        assert (ordered["state"], ordered["step"]) == ("placing", None)  # the executor serves no head meanwhile
+        hold = store.refusal_hold()
+        assert hold == 2 * jobs.INTERVAL_SECONDS  # the setting's default (60 s) is below the floor of two intervals
+        # the next pass: the job sleeps its interval after a pass ends and reads its clock after the heads, so it comes
+        # more than one interval after a refusal right behind the previous pass (Review 1 at d6b2f1c7)
+        _pass_at(connection, now + timedelta(seconds=jobs.INTERVAL_SECONDS + 5))
+        placed = _newest(connection)
+        if targets == 1:  # no eligible device but the refusing one, held: it waits visibly through the hold
+            assert (placed.state, placed.reason, placed.device) == (loop.PLACING, loop.REFUSED, str(refusing))
+            assert _pass_at(connection, now + timedelta(seconds=hold - 1)).rows == 0
+            _pass_at(connection, now + timedelta(seconds=hold))  # the first pass after the hold
+            placed = _newest(connection)
+        assert (placed.state, placed.placements, placed.reason) == (loop.BUILDING, 2, None)
+        assert placed.device == (
+            str(refusing) if targets == 1 else next(d.id for d in devices if d.id != str(refusing))
+        )
+        [again] = store.device_orders(connection, UUID(placed.device))
+        assert (again["placement"], again["state"]) == (2, "building")
+        assert [row[:2] for row in _rows(connection)[-3:]] == [
+            ("building", None),
+            ("placing", "refused"),
+            ("building", None),
+        ]
+
+
+def test_a_stale_or_repeated_refusal_never_moves_a_later_placement(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Duplicate and lost messages: the refusing device sends its kept outcome again until it reads its new state, and
+    a late copy of placement 1 may arrive after placement 2 began - on the same device or on another one."""
+    second = _second(desk)
+    _targets(monkeypatch, runner, second)
+    with records(executor, *BOTH) as connection:
+        _fixed_task(connection)
+        build = _fetched(desk, connection, executor)
+        _decide(desk, connection, {})
+        refusing = UUID(str(_newest(connection).device))
+        now = desk.hub.clock()
+        store.device_report(connection, refusing, build, _refused(build, 1), now)
+        assert store.device_report(connection, refusing, build, _refused(build, 1), now) == {"state": "placing"}
+        rows = len(_rows(connection))
+        _decide(desk, connection, {})
+        current = UUID(str(_newest(connection).device))
+        assert current != refusing
+        with pytest.raises(HubError):  # the earlier device's late copy: not its build any more
+            store.device_report(connection, refusing, build, _refused(build, 1), now)
+        assert store.device_report(connection, current, build, _refused(build, 1), now) == {"state": "building"}
+        assert len(_rows(connection)) == rows + 1  # only the placement on the other device
+        built = {"outcome": "built", "size": 9, "sha256": "c" * 64}
+        assert store.device_report(connection, current, build, built, now) == {"state": "upload"}
+        assert store.device_report(connection, current, build, _refused(build, 2), now) == {"state": "upload"}
+
+
+def test_a_refused_vm_is_not_placed_on_a_denied_device_and_other_failures_stay_final(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fail closed: a device of an organization without credit takes no build (it waits `refused`), and a device's
+    `error` - a VM refused for credit, rights or size, a lost VM, an ambiguous end - or a real command failure ends the
+    build as before, without another placement."""
+    second = _second(desk)
+    _targets(monkeypatch, runner, second, unpaid=frozenset({runner.id, second.id}))
+    with records(executor, *BOTH) as connection:
+        _fixed_task(connection)
+        build = _fetched(desk, connection, executor)
+        _decide(desk, connection, {})
+        assert _newest(connection).state == loop.PLACING  # denied everywhere: never placed
+        _targets(monkeypatch, runner, second, unpaid=frozenset({second.id}))
+        _decide(desk, connection, {})
+        assert _newest(connection).device == runner.id
+        now = desk.hub.clock()
+        store.device_report(connection, UUID(runner.id), build, _refused(build, 1), now)
+        _decide(desk, connection, {})  # the only other device is denied: it waits, visibly
+        assert (_newest(connection).state, _newest(connection).reason) == (loop.PLACING, loop.REFUSED)
+        _targets(monkeypatch, runner, second)
+        _decide(desk, connection, {})
+        assert (_newest(connection).device, _newest(connection).placements) == (second.id, 2)
+        failed = {"outcome": "failed", "reason": "error"}
+        assert store.device_report(connection, UUID(second.id), build, failed, now) == {"state": "failed"}
+        _decide(desk, connection, {})
+        assert (_newest(connection).state, _newest(connection).reason) == (loop.FAILED, "error")  # never placed again
+
+
+def test_a_refused_build_of_a_removed_rule_ends_and_no_device_is_ordered_it(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancellation while the VM waits for another device: the build ends `superseded` like every placing build of a
+    removed rule, and neither the refusing device nor another one gets an order."""
+    second = _second(desk)
+    _targets(monkeypatch, runner)  # only the first device for now
+    with records(executor, *BOTH) as connection:
+        _fixed_task(connection)
+        build = _fetched(desk, connection, executor)
+        _decide(desk, connection, {})
+        store.device_report(connection, UUID(runner.id), build, _refused(build, 1), desk.hub.clock())
+        wired[:] = [item(2, removed=True)]
+        _targets(monkeypatch, runner, second)
+        _decide(desk, connection, {})
+        assert _rows(connection)[-1][:2] == ("superseded", store.RULE_REMOVED)
+        assert store.device_orders(connection, UUID(runner.id)) == []
+        assert store.device_orders(connection, UUID(second.id)) == []
+
+
+def test_a_head_whose_placements_were_all_refused_waits_for_a_device_instead_of_ending(
+    desk: Desk,
+    executor: Actor,
+    *,
+    runner: Actor,
+    wired: list[dict[str, Any]],
+    records: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-1774 section 1.4 (Review 1 at bac770a8 and a2d6daa7): four refusals end the build `error` with `refused`
+    within the bound of placements, but nothing ran, so the next poll judges the same head again; the fourth refusal
+    holds the device out of the new build too, which waits `placing` through the hold and is placed after it."""
+    _targets(monkeypatch, runner)
+    hold = timedelta(seconds=store.refusal_hold() + 60)  # the first pass after a hold
+    with records(executor, *BOTH) as connection:
+        _fixed_task(connection)
+        now = desk.hub.clock()
+        build = _fetched(desk, connection, executor)
+        at = now
+        for placement in range(1, loop.MAX_PLACEMENTS + 1):
+            at = now + hold * (placement - 1)
+            _pass_at(connection, at)
+            assert (_newest(connection).state, _newest(connection).placements) == (loop.BUILDING, placement)
+            store.device_report(connection, UUID(runner.id), build, _refused(build, placement), at)
+        assert (_newest(connection).state, _newest(connection).reason) == (loop.ERROR, loop.REFUSED)
+        later = at + timedelta(seconds=10)
+        _pass_at(connection, later, {RULE_ID: store.Read(HEAD)})  # the same head again
+        again = _newest(connection)
+        assert (again.id != build, again.head, again.state) == (True, HEAD, loop.JUDGE)
+        me = UUID(executor.id)
+        store.step_report(connection, me, again.id, step="judge", outcome="build", reason=None, now=later)
+        store.step_report(connection, me, again.id, step="fetch", outcome="fetched", reason=None, now=later)
+        held = timedelta(seconds=store.refusal_hold())
+        late = at + held - timedelta(seconds=1)  # the fourth refusal holds the device out of the new build too
+        assert _pass_at(connection, late).rows == 0
+        assert (_newest(connection).state, _newest(connection).placements) == (loop.PLACING, 0)
+        _pass_at(connection, at + held)
+        placed = _newest(connection)
+        assert (placed.id, placed.state, placed.device, placed.placements) == (again.id, loop.BUILDING, runner.id, 1)
+
+
+def test_the_refusals_are_read_from_a_fixed_number_of_the_rules_newest_rows(
+    desk: Desk, executor: Actor, *, runner: Actor, records: Any
+) -> None:
+    """The cost of `store.refusing` does not grow with the rule's history (Review 1 at a2d6daa7): it reads the rule's
+    newest `REFUSAL_ROWS` rows only, so a refusal older than them - far older than the hold - is not read."""
+    now = desk.hub.clock()
+    with records(executor) as connection:
+        refused = loop.Build(
+            "01a27e33-0000-7000-8000-0000000000a1", RULE_ID, 1, "api-beta", "example-org/api", HEAD, loop.PLACING,
+            reason=loop.REFUSED, executor=executor.id, device=runner.id, placements=1,
+        )  # fmt: skip
+        store.append(connection, refused, now)
+        placing = replace(refused, reason=None, device=None)
+        assert store.refusing(connection, [placing], now) == {RULE_ID: frozenset({runner.id})}
+        assert store.refusing(connection, [placing], now + timedelta(seconds=store.refusal_hold())) == {}
+        assert store.refusing(connection, [replace(placing, head=NEWER)], now) == {}  # another head
+        for number in range(store.REFUSAL_ROWS):  # newer rows of the same rule push the refusal out of the window
+            store.append(connection, replace(refused, id=f"01a27e33-0000-7000-8000-{number:012d}", reason=None), now)
+        assert store.refusing(connection, [placing], now) == {}
+        assert store.refusing(connection, [], now) == {}
 
 
 def test_a_build_of_a_replaced_version_is_ordered_through_the_seam(
@@ -797,7 +1057,7 @@ def test_a_pass_places_no_build_a_report_holds(
 ) -> None:
     """The placements run last in a pass and claim each build like every other row (`store._place`): a placing build
     whose lock a report holds stays placing, and the next pass places it."""
-    monkeypatch.setattr(store, "device_for", lambda connection, rule, now, seconds, placed: runner.id)
+    monkeypatch.setattr(store, "device_for", lambda connection, rule, now, seconds, placed, **_: runner.id)
     with records(executor, *BOTH) as connection:
         _fixed_task(connection)
         build = "01a27e33-0000-7000-8000-00000000b00c"
@@ -922,7 +1182,7 @@ def test_a_pass_waits_for_the_audit_lock_without_a_lock_of_a_build(
     """Review 2 at d73d54d5: a pass that will place a build takes the audit lock (the placement's lock) before it
     claims the build, so while another audited write holds that lock the pass waits holding no build's lock, and a
     report of the build never waits for that wait; the pass places the build once the lock is free."""
-    monkeypatch.setattr(store, "device_for", lambda connection, rule, now, seconds, placed: runner.id)
+    monkeypatch.setattr(store, "device_for", lambda connection, rule, now, seconds, placed, **_: runner.id)
     build = "01a27e33-0000-7000-8000-00000000b010"
     with migrated_db.admin(autocommit=False) as connection:  # committed: the pass's own transaction reads it
         _fixed_task(connection)

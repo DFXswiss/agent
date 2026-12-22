@@ -115,25 +115,42 @@ def test_another_tenants_pull_request_and_an_unlinked_one_are_not_found(checkpoi
     assert ask(checkpoints, writer, 16) == (404, {"error": "not_found"})  # unknown to the reader
 
 
-def test_a_repository_outside_the_mandate_is_refused(checkpoints: Checkpoints) -> None:
+def test_a_repository_outside_the_organizations_scope_is_refused(checkpoints: Checkpoints) -> None:
+    """The organization's scope decides, no list (`test_org_scope.py`): a grant is a person's permission for a name of
+    the form `owner/name`; a request for a repository the organization does not keep is not found."""
     writer = checkpoints.scene.writer
-    assert grant(checkpoints, writer.id, repo="DFXswiss/other")[1]["detail"] == {"pointers": ["/repo"]}
-    assert ask(checkpoints, writer, 1, repo="DFXswiss/other")[1]["detail"] == {"pointers": ["/repo"]}
+    manage(checkpoints)
+    # a malformed name is refused by the route's model (`Repo`) before the hub reads anything
+    malformed = {"person_id": writer.id, "repo": "not a name", "base": "develop"}
+    status, body = error(
+        checkpoints.scene.admin.browser.post(grants_path(checkpoints), json=malformed, extensions=NOT_CONTRACT)
+    )
+    assert (status, body["detail"]) == (400, {"pointers": ["/repo"]}), body
+    asked = {"repo": "not a name", "number": 1, "base": "develop", "head_sha": HEAD, "idempotency_key": "key-malformed"}
+    status, body = error(writer.browser.post(requests_path(checkpoints), json=asked, extensions=NOT_CONTRACT))
+    assert (status, body["detail"]) == (400, {"pointers": ["/repo"]}), body
+    assert grant(checkpoints, writer.id, repo="DFXswiss/other")[0] == 200
+    status, body = ask(checkpoints, writer, 1, repo="DFXswiss/other")
+    assert (status, body["error"]) == (404, "not_found"), body
 
 
 def test_a_release_base_needs_a_release_grant_of_its_own(checkpoints: Checkpoints) -> None:
     """Explicit release routes: `release` is true exactly for `staging` and `main`; a `develop` grant never covers
-    `main`."""
+    `main`. Into `main` of `dfxswiss/agent` no grant requests a merge at all: only two release approvals order it
+    (ADR-1821, `tests/platform/hub/release`)."""
     writer = checkpoints.scene.writer
-    pull(checkpoints, 17, base="main")
-    assert grant(checkpoints, writer.id, base="main")[1]["detail"] == {"pointers": ["/release"]}
+    pull(checkpoints, 17, base="staging")
+    assert grant(checkpoints, writer.id, base="staging")[1]["detail"] == {"pointers": ["/release"]}
     assert grant(checkpoints, writer.id, base="develop", release=True)[1]["detail"] == {"pointers": ["/release"]}
     assert grant(checkpoints, writer.id)[0] == 200
-    assert ask(checkpoints, writer, 17, base="main")[1]["detail"] == {"reason": "no_grant"}
-    status, release = grant(checkpoints, writer.id, base="main", release=True)
+    assert ask(checkpoints, writer, 17, base="staging")[1]["detail"] == {"reason": "no_grant"}
+    status, release = grant(checkpoints, writer.id, base="staging", release=True)
     assert (status, release["release"]) == (200, True)
-    status, body = ask(checkpoints, writer, 17, base="main")
+    status, body = ask(checkpoints, writer, 17, base="staging")
     assert (status, body["grant_id"]) == (200, release["id"])
+    assert grant(checkpoints, writer.id, base="main", release=True)[0] == 200
+    refused = (403, {"error": "forbidden", "detail": {"reason": "release_approval_required"}})
+    assert ask(checkpoints, writer, 18, base="main") == refused
 
 
 def test_a_revoked_or_ended_grant_covers_nothing(checkpoints: Checkpoints) -> None:

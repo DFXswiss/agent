@@ -42,7 +42,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from agent_runner.errors import RunnerError
@@ -51,9 +51,9 @@ from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.memory import Judged, VmMemory, Watch, parse_proc
 from agent_runner.metrics.probes import Tools
 from agent_runner.vm.lima import Instance, LimaError, blocking
-from agent_runner.workvm import records
+from agent_runner.workvm import records, work_cap
 from agent_runner.workvm.jobs import Shell
-from agent_runner.workvm.manager import SlotState, StartTimes
+from agent_runner.workvm.manager import LOGIN_SCOPE, SlotState, StartTimes
 from agent_runner.workvm.service import existing
 
 LIST_TIMEOUT_S = 10.0
@@ -64,6 +64,15 @@ PROC_LIMIT = 64 * 1024
 SAMPLED_STATES = ("starting", "running", "stopping", "stopped", "deleting")
 RUNNING_STATES = frozenset({"starting", "running"})
 """States in which a work VM runs: only these have host values and a runtime."""
+ENDED = "deleted"
+"""The state of the one sample of a work VM that ended (`_ended`, ADR-1836 section 4, task 01a297b9)."""
+NO_ENDED_SAMPLE = (LOGIN_SCOPE,)
+"""The scopes whose end is not sampled (`_ended`): a login VM runs under a login request, no hub session, so the hub
+would refuse the whole metrics item (`agent_hub.outbox.handlers_metrics.session_of_workvm`, `not_found`)."""
+ENDED_FIRST = timedelta(minutes=15)
+"""How far the first sampling round of a process looks back for ended work VMs: the hub's grace
+(`agent_hub.monitoring.read.SESSION_GRACE`), so a VM deleted just before a restart, whose last sample still keeps it in
+the platform overview, is reported too; one reported twice across a restart changes nothing at the hub."""
 
 
 @dataclass(frozen=True)
@@ -88,6 +97,9 @@ class WorkvmEntry:
     """The VM runs, so it was asked (its CPU sample is then `ok` or `unavailable`, never absent)."""
     cpu: Cpu | None = None
     """The CPU health sample the sampler made of `cpu_reading` (`cpu.Tracker`); None while it starts."""
+    purpose: str | None = None
+    """`work`, `test_run` or `ci` by the VM's scope (`work_cap.purpose`, ADR-1836 section 4); None while the hub does
+    not take it (`report_vm_purpose`), so an older hub never gets the field."""
 
 
 async def slots(context: Any) -> SlotState | None:
@@ -153,9 +165,11 @@ async def entries(
     workvms = existing(context)
     if workvms is None:
         return ()
+    named = workvms.deps.reports_purpose()
+    ended = await _ended(workvms, at) if named else ()
     rows = await records.live(workvms.deps.db, *SAMPLED_STATES)
     if not rows:
-        return ()
+        return ended
     inside: dict[str, VmMemory | None] = {}
     if watch is not None:
         measured = [row for row in rows if row.state == "running"]
@@ -186,7 +200,7 @@ async def entries(
     health = dict(zip((row.id for row in probed), readings, strict=True))
     known = {row.lima_name for row in running}
     host = await vm.host_values(tools, [instance for name, instance in instances.items() if name in known])
-    found = []
+    found = list(ended)
     for row in rows:
         values = host.get(row.lima_name) if row.state in RUNNING_STATES else None
         runtime = max(0, int((at - row.created_at).total_seconds())) if row.state in RUNNING_STATES else None
@@ -207,9 +221,45 @@ async def entries(
                 memory=None if watch is None else watch.judge(row.id, inside.get(row.id)),
                 cpu_reading=health.get(row.id),
                 probed=row.id in health,
+                purpose=work_cap.purpose(row.scope) if named else None,
             )
         )
     return tuple(found)
+
+
+async def _ended(workvms: Any, at: datetime) -> tuple[WorkvmEntry, ...]:
+    """One entry of state `deleted` for every work VM whose deletion the runner confirmed since the previous round
+    (`records.ended_since`: the row is `deleted` only once the instance is gone). For a test VM (`test.run`, scope
+    `run`) or CI VM (scope `ci`) the hub so learns its purpose also when it ran between two rounds and was never
+    sampled (ADR-1836 section 4); for every work VM it is the end the hub needs: its newest sample is then `deleted`,
+    so the platform overview and the capacity reads drop it at once instead of listing its last `running` sample for
+    15 minutes (task 01a297b9). A login VM (`NO_ENDED_SAMPLE`) gets none: its session is a login request, no hub
+    session, and the hub would refuse the whole item for it. A VM that only stopped being sampled - a runner offline,
+    a deletion that failed - gets no such sample and stays until the hub's grace ends. The first round of a process
+    looks back `ENDED_FIRST`; a VM reported twice across a restart is kept once by the hub (`hub.metric_latest` keeps
+    the newest sample, `hub.test_vm` the first row of a VM and session). A round that finds more than
+    `records.ENDED_LIMIT` reports the oldest and goes on from the last one's end at the next round, so none is lost."""
+    since = workvms.ended_through or at - ENDED_FIRST
+    rows, cut_at = await records.ended_since(workvms.deps.db, since, NO_ENDED_SAMPLE)
+    workvms.ended_through = at if cut_at is None else cut_at
+    return tuple(
+        WorkvmEntry(
+            workvm_id=row.id,
+            session_id=row.session_id or row.requested_by,
+            state=ENDED,
+            cpu_ratio=None,
+            memory_bytes=None,
+            memory_limit_bytes=row.memory_mib * MIB,
+            disk_used_bytes=None,
+            disk_limit_bytes=row.disk_gib * GIB,
+            uptime_seconds=None,
+            net_rx_bytes=None,
+            net_tx_bytes=None,
+            cpus=row.cpus,
+            purpose=work_cap.purpose(row.scope),
+        )
+        for row in rows
+    )
 
 
 async def cpu_health(shell: Shell) -> cpu.Reading | None:

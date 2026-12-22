@@ -43,6 +43,8 @@ def test_repeat_window_validates_and_finds_only_a_stored_fresh_window(hub_pool: 
     pending = log._open[read_key(row)] = _Window(opened=0.0, first=row)
     assert log.repeat_window(row) is None  # its first row is still being written
     pending.first_seq = 1
+    assert log.repeat_window(row) is None  # its place is known but its write has not ended (`_recorded`, #1653)
+    pending.stored.set()
     assert log.repeat_window(row) is pending
     now[0] = 10.0
     assert log.repeat_window(row) is None  # expired

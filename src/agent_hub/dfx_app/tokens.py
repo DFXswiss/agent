@@ -44,7 +44,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from agent_hub.dfx_app import identity as identity_file
-from agent_hub.dfx_app import shared
+from agent_hub.dfx_app import shared, socket_key
 from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
 from agent_hub.merging.policy import TokenUnavailable
 
@@ -93,6 +93,14 @@ class HubTokens:
         provider = self._source()
         return frozenset({provider.tenant}) if provider is not None and provider.ready() else frozenset()
 
+    def installed(self) -> frozenset[str] | None:
+        """What the installation the organization chose reaches, as GitHub reports it
+        (`DfxAppProvider.installed_repositories`): the writer's side of the organization's scope (ADR-1778), read by
+        the executor's job outside every request and transaction. None while the process has no provider or GitHub
+        gives no answer (the scope stays unknown or keeps its last answer)."""
+        provider = self._source()
+        return None if provider is None else provider.installed_repositories()
+
     def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
         name = self._operation(permissions)
         provider = self._provider()
@@ -125,7 +133,9 @@ def install(config: Any, pool: Any = None) -> HubTokens | None:
     the provider comes from the job `dfx_app.verify` once the socket handed over the key, and until then every `token`
     is refused with the reason (`not_configured`, `delivery_unavailable`, ...). `pool` is the hub's pool, as the start
     passes it (`agent_hub.app`, the same call as #1759's eager form); the job's own build binds the organization with
-    the job's pool, so it is not read here."""
+    the job's pool, so it is not read here. As the start's step of the one App it also lets the key's socket be read
+    again after a stop of an earlier start in this process (`socket_key.resume`, memory only)."""
+    socket_key.resume()
     if config.dfx_app is None or config.core_repos_org is None:
         return None
     return HubTokens()

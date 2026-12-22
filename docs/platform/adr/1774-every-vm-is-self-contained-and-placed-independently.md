@@ -101,10 +101,25 @@ None is implemented by this ADR.
   This is the missing independent placement that pull request #4234 met.
 - V4, the browser VM of the platform browser starts on the device of its session.
 - V5, a subagent stays on its parent's device while that device is as little occupied as the best other (ADR-1452), and a child bound to its parent (a test workgroup's shared VM) stays there; the preference is allowed only as the result of the order, the binding is a gap.
+  Partly closed by pull request #1845: the first placement follows the one order of every candidate (`agent_hub.operations.placement.order`), the parent's device with no tie-break and no check of its own, and the attempt after a refusal takes the same order.
+  No full or ineligible device is named for want of one: without a usable eligible device that has room the child waits without a device with the scheduler's typed reason and the sweep places it once one has room (`placement.Waits`).
+  Where it could never start - the parent's runner cannot follow a child elsewhere, no other active device of the workgroup takes a remote child, or the child is a review subagent of its own program (ADR-1882) - the request is denied with `workvm_unavailable` instead; a waiting child whose request ended is ended by the sweep.
+  A review subagent of its own program never waits because no check asks whether another device that takes a remote child runs that program.
+  Still open:
+  (a) A child placed after its registration - the attempt after a refusal and a child that waited - never goes to the parent's device, even when the order would choose it, because the parent's runner refuses a child it did not request itself (`subagent_not_requested`, `agent_runner.subagents.session_request`).
+  Closing it needs a runner feature, announced like `capacity.move`, with which the parent's device starts a child the hub placed there from the request it already holds, writes the turn marks of a hub-placed child although its parent is local, and follows it through `remote_children`; the hub then admits that device for such a runner.
+  It depends on no other pull request; it is runner work of its own.
+  (b) A child of a test workgroup's task VM (ADR-112) is a second process in that one shared VM, not an independent VM, and is not split; a child of a task holding a dedicated Mac (ADR-325) stays with the device that steers the Mac (an ownership constraint of ADR-325 and ADR-1106).
+  (c) A parent whose runner has not announced `capacity.move` gets a child only on its own device while that device is eligible with room (protocol compatibility of ADR-1284 decision 6), else the request is denied.
+  The acceptance of section 6 on physical devices has not run.
 - V6, a platform check of `.agent/ci.json` runs in CI VMs of its controller's device, and a CI check with its head archive waits for that controller (ADR-1452, 13-work-vm.md §2; already a row of E-78 in part D).
 - V7, a central image build has a hub placement, but the build's executor and its credentials come from one device's secrets socket (ADR-538 §4c point 11).
+  Pull request #1847 closes only the refusal path of the build's VM (section 1 point 4): a device that refuses the VM before it exists reports `refused` with its placement, and the hub gives just that VM to another eligible device instead of ending the build `failed` (`contracts/changes/ADR-1774-central-build-refused-vm.md`).
+  The gap of the executor and its credential source stays open; a second central executor needs a new decision of the owner (D-538-2).
+  Closing V7 stays within DFX's per-device process (for example by enrolling a further device in it); it is no reason to move those credentials elsewhere.
 - V8, a checkpoint above the hub's size limit stays on its device (ADR-111), and runner-local state is not fully synchronized (E-78 row of part D); work that needs either is bound to that device.
 - V9, no test runs the same work once with two VMs on one device and once on two devices and compares the results (section 6).
+- V10, `AGENTS.md` does not name the rule yet: it is a protected name that no platform session writes (ADR-045, ADR-1040), so a person adds its paragraph, as for ADR-1750 G7.
 
 ### 6. Acceptance
 

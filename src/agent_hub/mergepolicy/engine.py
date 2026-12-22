@@ -105,6 +105,12 @@ def _policy() -> approval.Policy | None:
         return None
 
 
+def failing(found: contract.Assessment) -> tuple[str, ...]:
+    """The codes of every rule of the assessment that fails or did not read, in the order of its stage: the first is
+    `first_failing`, the request's reason as before; the rest are the further blockers a person is shown (ADR-1822)."""
+    return tuple(rule.code for rule in found.rules if rule.outcome in ("fail", "unknown"))
+
+
 def passes(found: contract.Assessment, request: Pinned, origin: str) -> bool:
     """Whether the request may be written on the assessment (module docstring)."""
     if found.head_sha != request.head_sha:
@@ -172,17 +178,19 @@ class HubAssessor:
         with self.pool.connection() as connection:
             row = connection.execute(_ROW, (request.id,)).fetchone()
             refused = None if row is None else self.criteria(connection, request)
-        if refused is not None:
-            # the workgroup's own constraints do not hold or are not kept: never replaced by the hub's conditions
-            return Assessment(False, "", VERSION, None, (refused,))
         if row is None:
             return Assessment(False, "", VERSION, None, ("pull_unknown",))
         inputs, origin = inputs_of(tuple(row), request, self.clock())
         found = assess(inputs)
+        if refused is not None:
+            # the workgroup's own constraints do not hold or are not kept: never replaced by the hub's conditions; the
+            # rules of the assessment that fail as well follow it in `blockers`, so a person sees every blocker at once
+            # (ADR-1822)
+            return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *failing(found)))
         if passes(found, request, origin):
             return Assessment(True, request.head_sha, VERSION, found.provenance.get("merge_method"), ())
         reason = found.first_failing or found.verdict
-        return Assessment(False, found.head_sha or "", VERSION, None, (reason,))
+        return Assessment(False, found.head_sha or "", VERSION, None, (reason,), blockers=failing(found) or (reason,))
 
 
 def install(context: Any) -> bool:

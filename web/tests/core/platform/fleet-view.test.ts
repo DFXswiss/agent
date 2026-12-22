@@ -94,7 +94,7 @@ describe('what needs attention', () => {
     expect(groupsOf(fleet, third).some(groupNeedsAttention)).toBe(false);
   });
 
-  it('a device only for its host: offline, not active, unreachable or low on capacity', () => {
+  it('a device only for its host: offline, not active, unreachable, low on capacity or its runner outdated', () => {
     // the first device holds a VM set aside and a VM with a memory alarm: VM monitoring, not its device's attention
     expect(fleet.devices.map(deviceNeedsAttention)).toEqual([false, true, false]);
     const device = (extra: Record<string, unknown>) =>
@@ -107,6 +107,12 @@ describe('what needs attention', () => {
       true,
     );
     expect(deviceNeedsAttention(device({ latest: null }))).toBe(false);
+    // KONZEPT E-89: a runner the hub judged below the minimum runner version, also an unknown one while online
+    const version = (state: string, running: number | null) => ({ runner_version: { state, running, expected: 5 } });
+    expect(deviceNeedsAttention(device(version('below_minimum_version', 4)))).toBe(true);
+    expect(deviceNeedsAttention(device(version('below_minimum_version', null)))).toBe(true);
+    expect(deviceNeedsAttention(device(version('ok', 5)))).toBe(false);
+    expect(deviceNeedsAttention(device(version('ok', 6)))).toBe(false);
   });
 
   it('never for its VMs (08-monitoring.md section 1.2): a VM set aside or alarming leaves a healthy host calm', () => {

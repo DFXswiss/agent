@@ -733,7 +733,11 @@ class Deliverer:
         self, session: LocalSession, head: queue.Delivery, opened: Opened | None = None
     ) -> None:
         if pause.deferred(self.env, session):
-            # the organization's credit is used up: the prompt waits until it is back (KOR-31, ADR-062 section 6)
+            # the organization's credit is used up, or the hub's order waits: the prompt waits until it is back (KOR-31,
+            # ADR-062 section 6); never silent - said once per prompt, and the end of a model wait wakes the delivery
+            # (`model.fallback.release_wake`)
+            if self._note("deferred", Routing("", session.id, "", 0, head.event_id)):
+                self.line(f"resume_held session_id={session.id} event_id={head.event_id}")
             return
         outcome = await self.resumer.resume(session)
         if outcome != RESUMED:

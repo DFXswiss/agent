@@ -109,4 +109,25 @@ async def run_workvm_health(context: Any) -> None:
             await asyncio.wait_for(context.stopping.wait(), HEALTH_INTERVAL)
 
 
-TASKS = [TaskSpec("workvm", run_workvm), TaskSpec("workvm_health", run_workvm_health)]
+DISK_INTERVAL = 15.0
+"""How often `workvm_disk` asks the slots' wrappers (`service.SlotAllocations.refresh`): as often as a heartbeat."""
+
+
+async def run_workvm_disk(context: Any) -> None:
+    """Daemon task `workvm_disk` (#1855): every `DISK_INTERVAL` seconds the slots' wrappers are asked what the work
+    VM disks hold (`Deps.refresh_disk`), outside every lock, so the disk figures read under the device's admission lock
+    never start a process. A task of its own: a slow wrapper never delays the other passes."""
+    workvms = workvms_for(context)
+    if workvms is None:
+        return
+    while not context.stopping.is_set():
+        await _round(workvms, "disk_pass", workvms.deps.refresh_disk())
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(context.stopping.wait(), DISK_INTERVAL)
+
+
+TASKS = [
+    TaskSpec("workvm", run_workvm),
+    TaskSpec("workvm_health", run_workvm_health),
+    TaskSpec("workvm_disk", run_workvm_disk),
+]

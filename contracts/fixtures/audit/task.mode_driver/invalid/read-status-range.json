@@ -1,0 +1,7 @@
+{
+  "mode": "coordinator",
+  "step": "start",
+  "reason": "read_failed",
+  "read_code": "unavailable",
+  "read_status": 42
+}

@@ -2105,6 +2105,167 @@ def test_without_a_pool_nothing_is_kept_warm(world: World) -> None:
     assert any("pooled=0" in line for line in world.logs)
 
 
+def warm_logs(world: World) -> list[str]:
+    return [line.removeprefix("runner.workvm warm_pool state=") for line in world.logs if "warm_pool state=" in line]
+
+
+def test_the_warm_pool_is_off_without_the_hubs_word() -> None:
+    """ADR-1824: `Deps.warm_pool` defaults to off, so a construction that names no switch keeps no reserve."""
+    nothing: Any = None
+    deps = manager_module.Deps(
+        start_request=None,
+        db=nothing,
+        settings=manager_module.Settings(
+            slots=1, max_cpus=8, idle_seconds=60, queue_seconds=60, ssh_port_base=47200, test_mode=True, pool_size=1
+        ),
+        now=nothing,
+        lima_for=nothing,
+        shell_for=nothing,
+        base_for=nothing,
+        boundary_ok=nothing,
+        free_memory_mib=nothing,
+        log=print,
+    )
+    assert deps.warm_pool() is False
+    assert deps.warm_pool_unreadable() is False
+    assert WorkVms(deps).pool_target() == 0
+
+
+def test_switched_off_the_pool_stays_empty_and_a_request_goes_cold(world: World) -> None:
+    """ADR-1824, the switch `warm_vm_pool` off: zero reserve at rest, pass after pass; a request clones on demand."""
+    pooled(world, size=2, slots=3)
+    world.warm = False
+
+    async def body(vms: WorkVms) -> tuple[list[int], dict[str, Any]]:
+        started = [await vms.pool_pass() for _ in range(3)]
+        return started, await request(vms)
+
+    started, result = world.run(body)
+    assert started == [0, 0, 0]
+    assert pool_rows(world) == []
+    assert (result["created"], result["state"]) == (True, "running")
+    assert any("pooled=0" in line for line in world.logs)
+    assert warm_logs(world) == ["off"]  # once per change, not per pass
+
+
+def test_switching_off_gives_back_the_ready_entries_and_keeps_the_work_vms(world: World) -> None:
+    """Deactivation with ready entries and a work VM that came from the pool: the entries go, the work VM stays."""
+    pooled(world, size=2, slots=3)
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], int]:
+        await vms.pool_pass()
+        await vms.pool_pass()
+        taken = await request(vms)  # takes a ready entry
+        world.warm = False
+        return taken, await vms.pool_pass()
+
+    taken, started = world.run(body)
+    assert started == 0
+    assert pool_rows(world) == []
+    assert [(row["id"], row["state"]) for row in rows(world)] == [(taken["workvm_id"], "running")]
+    assert any(operation == "delete" for operation, _ in world.calls)
+    assert warm_logs(world) == ["on", "off"]
+
+
+def test_switched_off_entries_stay_while_the_volume_is_away(world: World) -> None:
+    """No entry goes while the volume of the slot homes is away: its deletion would count as done while its disk
+    stays; the next pass with the volume back gives it back."""
+    pooled(world)
+
+    async def body(vms: WorkVms) -> tuple[int, int]:
+        await vms.pool_pass()
+        world.warm = False
+        world.volume = False
+        await vms.pool_pass()
+        away = len(await records.pool(vms.deps.db))
+        world.volume = True
+        await vms.pool_pass()
+        return away, len(await records.pool(vms.deps.db))
+
+    assert world.run(body) == (1, 0)
+
+
+def test_before_the_first_device_state_the_pool_is_held(world: World) -> None:
+    """While the switch is unknown (no device state named it yet) the switch neither drops nor starts an entry, and
+    none is handed out; the entries of an earlier daemon go with its reconciliation anyway (13-work-vm.md §7)."""
+    pooled(world, size=2, slots=3)
+
+    async def body(vms: WorkVms) -> tuple[int, dict[str, Any]]:
+        await vms.pool_pass()
+        world.warm = None
+        return await vms.pool_pass(), await request(vms)
+
+    started, result = world.run(body)
+    assert started == 0
+    assert len(pool_rows(world)) == 1  # held, not filled up to 2 and not dropped
+    assert result["created"] is True
+    assert warm_logs(world) == ["on", "unknown"]
+
+
+def test_an_entry_that_finishes_starting_after_the_switch_went_off_goes(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refill race: the hub switched the reserve off while an entry was starting; it never becomes ready."""
+    pooled(world)
+
+    async def body(vms: WorkVms) -> int:
+        start = vms._clone_and_start
+
+        async def switched(vm: Any, *rest: Any) -> Any:
+            cloned = await start(vm, *rest)
+            world.warm = False
+            return cloned
+
+        monkeypatch.setattr(vms, "_clone_and_start", switched)
+        return await vms.pool_pass()
+
+    assert world.run(body) == 0
+    assert pool_rows(world) == []
+    assert not any("pool_ready" in line for line in world.logs)
+    assert any(operation == "delete" for operation, _ in world.calls)
+
+
+def test_switched_off_concurrent_requests_each_get_a_cold_vm(world: World) -> None:
+    pooled(world, slots=3)
+    world.warm = False
+    other = session("0193000a-0000-7000-8000-0000000000b2", task_id=TASK_B)
+
+    async def poll(_seconds: float) -> None:
+        await asyncio.sleep(0.01)  # really yields: the kit's sleep moves its clock at once, a queued one would time out
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        vms.deps.sleep = poll  # the second request waits in the queue while the first VM boots
+        return list(await asyncio.gather(request(vms), request(vms, local=other)))
+
+    first, second = world.run(body)
+    assert first["workvm_id"] != second["workvm_id"]
+    assert sorted(row["state"] for row in rows(world)) == ["running", "running"]
+    assert pool_rows(world) == []
+
+
+def test_an_unreadable_switch_keeps_no_entry_and_is_reported(world: World) -> None:
+    """ADR-820 §5: a `warm_pool` that is no boolean is kept off - every entry goes - and logged as decision_missing."""
+    pooled(world)
+
+    async def body(vms: WorkVms) -> int:
+        await vms.pool_pass()
+        world.warm, world.unreadable = False, True
+        return await vms.pool_pass()
+
+    assert world.run(body) == 0
+    assert pool_rows(world) == []
+    assert "runner.workvm warm_pool state=unreadable cause=decision_missing" in world.logs
+
+
+def test_switching_on_again_restores_the_pool(world: World) -> None:
+    pooled(world)
+    world.warm = False
+    assert world.run(lambda vms: vms.pool_pass()) == 0
+    world.warm = True
+    assert world.run(lambda vms: vms.pool_pass()) == 1
+    assert [entry["state"] for entry in pool_rows(world)] == ["ready"]
+
+
 def test_a_larger_size_is_cloned_and_the_pool_stays(world: World) -> None:
     pooled(world)
 
@@ -2345,13 +2506,16 @@ def test_a_request_the_pool_cannot_make_fit_leaves_the_pool(world: World) -> Non
     assert [entry["state"] for entry in pool_rows(world)] == ["ready"]
 
 
-def test_the_disk_quota_holds_requests_and_the_pool(world: World) -> None:
+def test_the_measured_free_disk_holds_requests_and_the_pool(world: World) -> None:
+    """The device's last check (#1855): a start or a pool entry fits while the measured free disk holds its disk beside
+    what every disk that is not deleted may still take (here every disk counts in full, `World.disk_free_gib`)."""
     world.settings = manager_module.Settings(
-        **{**world.settings.__dict__, "slots": 3, "pool_size": 1, "disk_quota_gib": 120, "queue_seconds": 2}
+        **{**world.settings.__dict__, "slots": 3, "pool_size": 1, "queue_seconds": 2}
     )
+    world.disk_free_gib = 120
 
     async def body(vms: WorkVms) -> tuple[int, dict[str, Any]]:
-        pool = await vms.pool_pass()  # two standard disks (100 GiB) fit the quota: one entry starts
+        pool = await vms.pool_pass()  # two standard disks (100 GiB) fit 120 GiB free: one entry starts
         first = await request(vms, {"cpus": 8})  # 100 GiB: the pool entry gives its disk back
         return pool, first
 
@@ -2368,33 +2532,49 @@ def test_the_disk_quota_holds_requests_and_the_pool(world: World) -> None:
     assert caught.value.code == "timeout"
 
 
-def test_on_a_class_that_is_not_sold_the_quota_counts_the_former_disks(world: World) -> None:
-    """Owner rule of 2026-12-14: a device of class M5 holds as many work VMs as before the packages. Its quota counts
-    each VM with the disk of its former size (50 GiB for 4 cores), not with the 60 GiB of 4 packages: two 4-core VMs fit
-    a quota of 110 GiB there, while a device of the sold class M6 lets only one of them through."""
+THIRD, THIRD_TASK = "0193000a-0000-7000-8000-0000000000c1", "0193000a-0000-7000-8000-0000000000c2"
+FOURTH, FOURTH_TASK = "0193000a-0000-7000-8000-0000000000d1", "0193000a-0000-7000-8000-0000000000d2"
+
+
+def test_on_class_m5_a_third_start_after_two_disks_passes_where_the_disk_is_free(world: World) -> None:
+    """dfx02 of 2026-12-19 (#1855): two work VMs of 4 cores held a quota of the device's own (100 GiB, counted with
+    their former disks) and every further start was refused while the container had about 357 GiB free. With no quota,
+    the measured free disk decides alone: a third start fits where it is free, and a real shortage holds it back."""
     world.settings = manager_module.Settings(
-        **{**world.settings.__dict__, "slots": 3, "disk_quota_gib": 110, "queue_seconds": 2, "vm_class": "M5"}
+        **{**world.settings.__dict__, "slots": 4, "queue_seconds": 2, "vm_class": "M5"}
     )
+    disk = world.settings.sizes[4][2]
+    world.disk_free_gib = 357
 
     async def body(vms: WorkVms) -> list[dict[str, Any]]:
-        return [await request(vms), await request(vms, {}, session(CHILD, task_id=TASK_B))]
+        return [
+            await request(vms),
+            await request(vms, {}, session(CHILD, task_id=TASK_B)),
+            await request(vms, {}, session(THIRD, task_id=THIRD_TASK)),
+        ]
 
-    first, second = world.run(body)
-    assert (first["created"], second["created"]) == (True, True)
+    assert [found["created"] for found in world.run(body)] == [True, True, True]
+    assert 3 * disk <= 357
+    world.disk_free_gib = 3 * disk + disk - 1  # the fourth disk does not fit beside the three
+
+    with pytest.raises(OperationFailed) as caught:
+        world.run(lambda vms: request(vms, {}, session(FOURTH, task_id=FOURTH_TASK)))
+    assert caught.value.code == "timeout"
 
 
-def test_on_the_sold_class_the_quota_counts_the_disks_of_the_packages(world: World) -> None:
+def test_on_the_sold_class_the_measured_free_disk_holds_the_second_start(world: World) -> None:
     world.settings = manager_module.Settings(
-        **{**world.settings.__dict__, "slots": 3, "disk_quota_gib": 110, "queue_seconds": 2, "vm_class": "M6"}
+        **{**world.settings.__dict__, "slots": 3, "queue_seconds": 2, "vm_class": "M6"}
     )
+    world.disk_free_gib = 110
     assert world.run(request)["created"] is True
     with pytest.raises(OperationFailed) as caught:
         world.run(lambda vms: request(vms, {}, session(CHILD, task_id=TASK_B)))  # 60 + 60 > 110: waits, times out
     assert caught.value.code == "timeout"
 
 
-def test_without_a_disk_quota_the_disk_is_not_checked(world: World) -> None:
-    world.settings = manager_module.Settings(**{**world.settings.__dict__, "disk_quota_gib": 0})
+def test_without_a_disk_measurement_the_hubs_judgement_stands(world: World) -> None:
+    world.disk_free_gib = None
     assert world.run(request)["created"] is True
 
 
@@ -2898,22 +3078,15 @@ def test_whether_a_vm_would_start_looks_at_the_offer_and_the_free_slots(world: W
     assert world.run(body) == [True, False, False]
 
 
-def test_a_work_vm_whose_disk_the_device_cannot_promise_does_not_start(world: World) -> None:
-    """ADR-1085 D3: the disks of every VM of the device stay within its volume less the host reserve
-    (`Deps.disk_room_gib`): a work VM of 4 cores needs 60 GiB of that room, with or without a quota of its own."""
-    room: list[int | None] = [59]
-
-    async def disk_room(pool_gib: int) -> int | None:
-        assert pool_gib == vm_size.disk_gib(4)  # no base known: a pool entry holds the disk of the pool's cores
-        return room[0]
+def test_a_work_vm_whose_disk_the_device_cannot_hold_does_not_start(world: World) -> None:
+    """#1855: a work VM of 4 cores needs 60 GiB of the measured free disk beside what every disk may still take; one GiB
+    short it does not start, and without a measurement the hub's judgement stands."""
 
     async def body(vms: WorkVms) -> list[bool]:
-        vms.deps.disk_room_gib = disk_room
-        found = [await vms.can_start(4)]
-        room[0] = vm_size.disk_gib(4)
-        found.append(await vms.can_start(4))
-        room[0] = None  # the volume's size is unknown: no bound
-        found.append(await vms.can_start(4))
+        found = []
+        for free in (vm_size.disk_gib(4) - 1, vm_size.disk_gib(4), None):
+            world.disk_free_gib = free
+            found.append(await vms.can_start(4))
         return found
 
     assert world.run(body) == [False, True, True]

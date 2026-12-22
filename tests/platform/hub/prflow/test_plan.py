@@ -79,6 +79,16 @@ def test_light_checks_are_dispatched_once_after_a_clean_review_1() -> None:
     assert kinds(view(), verdict, done=done) == ["status"]
 
 
+def test_agent_budget_allows_the_first_dispatch_but_no_retry_or_recovery() -> None:
+    current = view(repo="DFXswiss/agent")
+    missing = assessment(light="missing", review2="missing")
+    assert kinds(current, missing) == ["ci_dispatch", "status"]
+    lost = Done(dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS))
+    assert kinds(current, missing, done=lost) == ["ask", "status"]
+    assert kinds(current, assessment(light="failed")) == ["fix_checks", "status"]
+    assert kinds(current, assessment(light="pending")) == ["status"]
+
+
 def test_a_lost_dispatch_is_recovered_once_after_the_wait() -> None:
     verdict = assessment(light="missing", review2="missing")
     done = Done(dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS - 1))
@@ -490,6 +500,42 @@ def test_keys_name_pull_request_head_kind_and_attempt() -> None:
         intent_key("invented-org/other", 7, HEAD, "status", "a"),
     }
     assert len(keys) == 5
+
+
+def test_the_held_runs_of_a_fork_are_approved_once_per_head_and_open_cycle() -> None:
+    """`ci_approve` (ADR-1661 step 5): once per head and cycle, after the head's other intents and before the status."""
+    fork = view(fork=True, draft=False)
+    allowed = assessment(light="missing", review2="missing", merge_allowed=False, fork_approval_allowed=True)
+    result = plan(fork, allowed, FULL, Done(), now=NOW, budget=10)
+    assert [intent.kind for intent in result.intents] == ["ci_approve", "status"]
+    approve = result.intents[0]
+    assert approve.key == intent_key(REPO, 7, HEAD, "ci_approve")
+    assert (approve.head_sha, dict(approve.detail)) == (HEAD, {"cycle": "0"})
+    assert "ci_approve" in planner.WRITES
+    assert kinds(fork, allowed, done=Done(keys=frozenset({approve.key}))) == ["status"]
+    # reopened on the same head: a new open cycle approves the runs GitHub holds again
+    reopened = plan(replace(fork, cycle=1), allowed, FULL, Done(keys=frozenset({approve.key})), now=NOW, budget=10)
+    again = [intent for intent in reopened.intents if intent.kind == "ci_approve"]
+    assert [(intent.key, dict(intent.detail)) for intent in again] == [
+        (intent_key(REPO, 7, HEAD, "ci_approve", "cycle1"), {"cycle": "1"})
+    ]
+    # a fork's own branch named like a chain branch is the fork's, on the ordinary route
+    assert "ci_approve" in kinds(replace(fork, head_ref="develop"), allowed)
+    # a write beyond the budget is deferred, never dropped
+    deferred = plan(fork, allowed, FULL, Done(), now=NOW, budget=0)
+    assert [intent.kind for intent in deferred.deferred] == ["ci_approve", "status"]
+
+
+def test_the_held_runs_are_never_approved_without_the_assessment_s_word_or_off_a_fork() -> None:
+    fork = view(fork=True, draft=False)
+    allowed = assessment(light="missing", review2="missing", merge_allowed=False, fork_approval_allowed=True)
+    assert "ci_approve" not in kinds(view(draft=False), allowed)  # a head of the repository itself
+    assert "ci_approve" not in kinds(fork, replace(allowed, fork_approval_allowed=False))
+    assert "ci_approve" not in kinds(fork, None)
+    assert "ci_approve" not in kinds(fork, replace(allowed, head_sha=OLD))
+    assert "ci_approve" not in kinds(replace(fork, base="staging"), allowed)  # off the route
+    assert "ci_approve" not in kinds(replace(fork, state="closed"), allowed)
+    assert kinds(fork, replace(allowed, holds=("draft_hold:held",))) == ["draft_hold", "status"]
 
 
 @pytest.mark.parametrize(

@@ -144,7 +144,7 @@ async def scenario(args: argparse.Namespace, dsn: str, home: Path) -> None:
         emit("log", name=name, **fields)
 
     env = VmEnv(lima=machine, db=db, settings=settings, tokens=TokenStore(home / "vm"),
-                physical_mib=physical_memory_mib, log=log)  # fmt: skip
+                physical_mib=physical_memory_mib, log=log, warm_pool=lambda: True)  # fmt: skip
     manager = VmManager(env)
     try:
         await manager.reconcile()

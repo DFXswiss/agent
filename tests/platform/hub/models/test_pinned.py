@@ -377,7 +377,14 @@ def test_the_pin_holds_for_the_successor_a_subagent_and_the_next_main_session(ke
     assert _order(keys, child)[:3] == ("subscription", SHARED, pooled)
     assert _programs(keys)[child] == "claude-code"
     # a subagent may name a model of the pinned combination, never one of another family (H4b)
-    for model, answer in ((DEEPSEEK, ("rejected", "params_invalid")), (SUBSCRIPTION_MODEL, ("accepted", None))):
+    # a model of the second program's family stays outside the pin for an ordinary subagent; only a review subagent of
+    # an accepted program gets its own combination (ADR-1882, tests/platform/hub/models/test_review_child.py)
+    for model, answer in (
+        (DEEPSEEK, ("rejected", "params_invalid")),
+        ("gpt-6.3-astra", ("rejected", "params_invalid")),
+        ("claude-fable-5-2", ("accepted", None)),
+        (SUBSCRIPTION_MODEL, ("accepted", None)),
+    ):
         body = {**ops.request(session, "subagent.request"), "child_model": model}
         registered = ops.register(body)
         assert registered.status_code == 200, registered.text
@@ -879,7 +886,8 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
             online_seconds=60,
         )
         assert [item.device_id for item in back.candidates] == [keys.device.id]
-    # a subagent on another device: only a device that runs the program, else it stays with its parent
+    # a subagent on another device: only a device that runs the program; the parent's device has no room here, so with
+    # no other that runs it no device is named and the child waits (rule E-92: never a full device, `placement.Waits`)
     # (every candidate eligible, and only a device other than the parent's with room; both runners take part in the
     # moves, `capacity.move`, ADR-1284 decision 6)
     keys.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
@@ -888,13 +896,14 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
     monkeypatch.setattr(capacity_room, "eligible", lambda found, _now: [(item, room_fit) for item in found])
     parent = UUID(keys.device.id)
 
-    def child_device() -> UUID | None:
+    def child_device() -> UUID | child_placement.Waits | None:
         with keys.hub.pool.connection() as connection:
             pinned_task = lock_task(connection, task)
             assert pinned_task is not None
             return child_placement.device_for(connection, pinned_task, parent, now, 60)
 
-    assert child_device() == parent  # the other device does not run the program
+    # the other device does not run the program, the parent's has no room: nothing is named
+    assert child_device() == child_placement.Waits("capacity_exhausted", routable=True)
     # while the switch is off no device is asked for the runtime: the child goes to the device with room
     hub = keys.hub
     settings.bind(dataclasses.replace(hub.config, features=Switches("stg")))

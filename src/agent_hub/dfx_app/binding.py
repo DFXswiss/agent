@@ -15,6 +15,10 @@ with its record. `org_bound(pool)` answers the check the provider makes at every
 - `Binding(installation_id, account_id)`: its choice; two records of the organization with different choices are
   `Binding(ambiguous=True)` - `installation_ambiguous`. The provider never picks one.
 
+`head_read_bound(pool)` answers, in the same form, the organization's authorization of one more installation of the
+same App for the central builds' head read alone (ADR-1778 section 9, `HEAD_READ_BOUND`); it never changes the binding
+above.
+
 The check is one indexed read (`credential_owner_github`, the primary keys of `github_app` and `org`) in the hub's
 background job `dfx_app.verify` and before a token after a stale verification, never inside an Agent API request
 (ADR-1191). The binding is durable: it lives in the organization's record, so a restart of the hub or a changed setting
@@ -74,5 +78,45 @@ def org_bound(pool: Any) -> Callable[[str, int], Binding | None]:
         with transaction(pool) as connection:
             rows = connection.execute(BOUND, (org_id, app_id)).fetchall()
         return binding_of(rows)
+
+    return bound
+
+
+MAX_HEAD_READ_CHOICES = 2
+"""The distinct authorizations of a head read installation read at most: enough to tell none, one and ambiguous apart
+whatever the number of records (`head_read_of`)."""
+HEAD_READ_BOUND = (
+    "SELECT DISTINCT a.head_read_installation_id, a.head_read_account_id FROM hub.credential c"
+    " JOIN hub.github_app a ON a.identity_id = c.id"
+    " JOIN hub.org o ON o.id = c.owner_id"
+    " WHERE c.owner_id = %s AND c.kind = 'github' AND c.owner_kind = 'org' AND a.app_id = %s AND NOT o.private"
+    " AND a.head_read_installation_id IS NOT NULL"
+    " ORDER BY a.head_read_installation_id, a.head_read_account_id"
+    f" LIMIT {MAX_HEAD_READ_CHOICES}"
+)
+"""The organization's authorization of one more installation of the same App for the head read of the central builds
+(`PUT /v1/github-identities/{id}/head-read-installation`, the columns `head_read_installation_id` and
+`head_read_account_id` of `hub.github_app`): the distinct choices of its company records with the App, at most two,
+enough to tell none, one and ambiguous apart. Keyed and indexed like `BOUND` (`credential_owner_github`)."""
+
+
+def head_read_of(rows: list[tuple[Any, ...]]) -> Binding | None:
+    """The authorization the organization's rows of `HEAD_READ_BOUND` make: None without one, the one choice, or
+    `Binding(ambiguous=True)` for two different ones; the provider never picks one."""
+    if not rows:
+        return None
+    if len(rows) > 1:
+        return Binding(ambiguous=True)
+    return Binding(int(rows[0][0]), int(rows[0][1]))
+
+
+def head_read_bound(pool: Any) -> Callable[[str, int], Binding | None]:
+    """The head read authorization of `pool`'s database (`HEAD_READ_BOUND`), read in the background job
+    `dfx_app.verify` only, never in an Agent API request (ADR-1191)."""
+
+    def bound(org_id: str, app_id: int) -> Binding | None:
+        with transaction(pool) as connection:
+            rows = connection.execute(HEAD_READ_BOUND, (org_id, app_id)).fetchall()
+        return head_read_of(rows)
 
     return bound

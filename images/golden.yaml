@@ -14,9 +14,11 @@ images:
 # Defaults: 4 cores; the runner overrides them from its configuration (AGENT_RUNNER_VM_POOL_CPUS with the RAM and disk
 # of that row of the device's class table, contracts/vm/packages.json, ADR-1085) and clones each workgroup VM with the
 # cores of its placement and the RAM and disk of their row.
+# The disk is the smallest disk of every class's table (15 GiB, 1 core; owner decision of 2026-12-19): no clone is
+# smaller than this build's disk, and each clone grows it to the disk of its cores.
 cpus: 4
 memory: 8GiB
-disk: 20GiB
+disk: 15GiB
 mounts: []
 containerd:
   system: false

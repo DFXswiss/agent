@@ -23,6 +23,11 @@ that fails one point is no candidate, whatever its score:
    runner is below the version this hub release expects, or named none, gets no work
    (`agent_hub.device.runner_version`); the placement log names it `below_minimum_version`;
 2. **keys** (`Candidate.keys`: a device assigned only through the organization holds the wraps it needs);
+2a. **opens a subscription the session may run on** (`Candidate.reaches`, `agent_hub.scheduler.reach`, task 01a29cae):
+   for a session whose access may be a subscription, a device that holds the key of none of the subscriptions it may
+   run on (for `auto` also the owner's own API key), or whose runner refused each of them, is no candidate while
+   another candidate the scheduler could choose opens one (`agent_hub.scheduler.load.with_reach`) - the session then
+   waits for room there rather than fail on a device that opens none; the placement log names it `subscriptions`;
 3. **paid** (`Candidate.unpaid`: a platform device of an org whose credit is used up is never chosen, KOR-31, ADR-062);
    **runs the task's model** (`Candidate.runs_model`, ADR-641 section 2 as amended 2026-12-12): a task whose model is
    chosen goes only to a device that announced `task.model` - an older runner reads past `model_required` and would
@@ -117,7 +122,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub.device.runner_version import BELOW_MINIMUM_VERSION
-from agent_hub.scheduler import occupancy
+from agent_hub.scheduler import diskroom, occupancy
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.vm_size import SIZES, SOLD, disk_gib
 
@@ -164,6 +169,9 @@ DEVICE_FAILED = "device_failed"
 COMBINATION_UNAVAILABLE = "combination_unavailable"
 """The workgroup has devices, but none announces the runtime of the agent program the task is pinned to (ADR-1027,
 `agent_hub.scheduler.load.no_runtime`): the session waits for such a device."""
+NO_SUBSCRIPTION = "subscriptions"
+"""The point a device that opens none of the subscriptions the session may run on fails on in the placement log
+(point 2a, `Candidate.reaches`)."""
 RUNNING, STOPPED, OTHER = "running", "stopped", "other"
 CAPACITY_KEYS = ("vm_memory_budget_mib", "vm_memory_used_mib", "vm_slots_total", "vm_slots_free", "pool_ready")
 OPTIONAL_KEYS = (
@@ -186,6 +194,12 @@ OPTIONAL_KEYS = (
     "workvm_disk_pool_mib",
     "workvm_disk_max_mib",
     "workvm_disk_base_mib",
+    "disk_container_free_mib",
+    "disk_container_growth_mib",
+    "disk_work_free_mib",
+    "disk_work_growth_mib",
+    "vm_pool_cpus",
+    "disk_measured_s",
 )
 """The optional counters the hub reads from a stored capacity (the five disk figures of a work start:
 `agent_hub.capacity.disk`). The load measurement of a heartbeat (`LOAD_KEYS`) is
@@ -382,10 +396,9 @@ class Capacity:
         if REASON_MEMORY in reasons or REASON_PROMISED in reasons:
             found.append(STRAIN_MEMORY)
         figures = self.optional
-        room = figures.get("workvm_disk_room_mib")
         # the ready agent pool's disk is no headroom here: a new session goes where its work fits without evicting it
         smallest = max(WORK_DISK_MIN_MIB, figures.get("workvm_disk_base_mib", 0))
-        if room is not None and room + figures.get("workvm_disk_reclaim_mib", 0) < smallest:
+        if _disk_strained(figures, smallest):
             found.append(STRAIN_DISK)
         return tuple(found)
 
@@ -433,7 +446,8 @@ class Capacity:
 
     @property
     def disk_ok(self) -> bool:
-        """Room on the disk for a new VM (always when the device does not report its free disk)."""
+        """Room on the disk for a new VM of an unknown size (always when the device does not report its free disk): the
+        bound of a device's own list, never of a placement, which knows its need (`Candidate.disk_fits`)."""
         return self.disk_free_mib is None or self.disk_free_mib >= NEW_VM_DISK_MIB
 
     def room(self, sessions: int) -> int:
@@ -454,6 +468,21 @@ class Vm:
     vm_id: str
     state: str
     sessions: int = 0
+    disk_mib: int = 0
+    """Its disk (`hub.vm.disk_gib`); 0 when unknown. A restart of a stopped VM grows it again (`Candidate.fit`)."""
+
+
+def _disk_strained(figures: Mapping[str, int], smallest: int) -> bool:
+    """`STRAIN_DISK`: not even the smallest work VM fits the device's disk now. From the measured figures (#1855: the
+    room per volume, `diskroom.binding_room_mib`; incomplete ones count as no room), else from the former figure of a
+    runner before DISK-MEASURED.md (`workvm_disk_room_mib` plus what a start reclaims); a device without either is never
+    strained by its disk."""
+    if any(key in figures for key in diskroom.MEASURED):
+        measured = diskroom.binding_room_mib(figures, work=True)
+        # what a start takes back by itself counts as room, as for an older runner (review 2 of #1855)
+        return measured is None or measured + figures.get("workvm_disk_reclaim_mib", 0) < smallest
+    room = figures.get("workvm_disk_room_mib")
+    return room is not None and room + figures.get("workvm_disk_reclaim_mib", 0) < smallest
 
 
 @dataclass(frozen=True)
@@ -490,6 +519,9 @@ class Candidate:
     credential key)."""
     org_only: bool = False
     """Assigned only through the organization (its keys come by catch-up)."""
+    reaches: bool = True
+    """False for a device that opens none of the subscriptions the session may run on while another candidate does
+    (point 2a, `agent_hub.scheduler.load.with_reach`)."""
     pinned_vm: str | None = None
     """A chosen VM (only its room counts); None when no VM is chosen or the chosen one is gone."""
     unpaid: bool = False
@@ -511,6 +543,66 @@ class Candidate:
     turn: int = -1
     """The decision's round, the same for every candidate of it (`occupancy.next_turn`, from 0, set by
     `agent_hub.scheduler.load.refreshed`); -1 outside a decision of the database."""
+    session_cpus: int = 0
+    """The cores of the workgroup's session VM (`hub.wg.session_vm_cpus`); 0 when unknown."""
+    session_disk_mib: int = 0
+    """The disk of one new session VM of the workgroup on this device: 15 GiB per core of its class
+    (`agent_hub.vm_size.disk_gib`); 0 when unknown (then the former bound `NEW_VM_DISK_MIB` applies)."""
+    reserved: diskroom.Reserved = diskroom.NONE
+    """What the hub promised on the device that its last measurement does not hold (`diskroom.reservations`), less
+    the pending sessions of the candidate's own workgroup; read again after the placement lock (`load.refreshed`)."""
+    wg_id: str = ""
+    """The workgroup of the placement (`load.candidates`): its own pending sessions are left out of `reserved`."""
+    read_at: datetime | None = None
+    """The hub clock of `load.candidates`: `load.refreshed` reads `reserved` again at it; None: kept as given."""
+
+    def disk_fits(self, new_vms: int) -> bool:
+        """Whether the device's disk holds the session VMs a placement here adds (#1855): `new_vms` new VMs - the
+        pending sessions' and this one -, of which the ready agent pool VMs of the workgroup's size need no new disk
+        (the runner hands them out only when their cores are the session VM's, `vm_pool_cpus`). A device that reports
+        the measured figures is judged by the container's room less what the hub granted there since
+        (`diskroom.session_room_mib`: no work image base, no legacy work volume); an older runner by its free disk
+        against the exact need, and without a known need by `NEW_VM_DISK_MIB`.
+
+        The ready pool VMs serve every workgroup's new VMs of their cores once, until the next heartbeat names what is
+        left (`pool_ready`): the other workgroups' pending new VMs are reserved as clones (`reserved.pending`), so of
+        all those claims and this placement's only the ones beyond the pool need disk - what the pool takes of theirs
+        comes back here, and one pool VM is never counted for two placements. A VM taken from the pool whose row
+        exists holds its whole disk in `reserved` until a measurement holds it, and a work start's `grant_yield`
+        promises the pool's disk to itself (`reserved.work_mib`): both leave no room for a claim on that pool VM."""
+        capacity = self.capacity
+        disk = self.session_disk_mib or NEW_VM_DISK_MIB
+        pooled = capacity.optional.get("vm_pool_cpus")
+        need = new_vms * disk
+        if pooled is not None:
+            mine = new_vms if pooled == self.session_cpus else 0
+            other_vms, other_mib = self.reserved.pool_claims(pooled)
+            per_vm = other_mib // other_vms if other_vms else disk
+            cloned = max(mine + other_vms - capacity.pool_ready, 0)
+            need = (new_vms - mine) * disk + cloned * per_vm - other_mib
+        return self._disk_holds(need)
+
+    def restart_fits(self, vm: Vm) -> bool:
+        """Whether the device's disk holds the restart of the workgroup's stopped VM `vm` (review 2 of #1855): a stopped
+        session VM is not in the measured growth (`agent_runner.vm.diskfit.session_disks`), so its restart grows its
+        disk again - its whole disk, the blocks it holds counted as possibly shared - and never from the pool. Nothing
+        more when the hub already reserves that restart for an occupying session that names the VM
+        (`Reserved.restarts`): the disk is promised once."""
+        if self.reserved.restarting(vm.vm_id):
+            return self._disk_holds(0)
+        return self._disk_holds(vm.disk_mib or self.session_disk_mib or NEW_VM_DISK_MIB)
+
+    def _disk_holds(self, need: int) -> bool:
+        """`need` MiB fit the container's room less every reservation (`diskroom.session_room_mib`), an older runner's
+        free disk less them; incomplete figures never; a device that reports no disk always."""
+        capacity = self.capacity
+        figures = capacity.optional
+        if any(key in figures for key in diskroom.MEASURED) and diskroom.incomplete(figures):
+            return False  # incomplete figures are never read as room
+        room = diskroom.session_room_mib(figures, self.reserved)
+        if room is not None:
+            return need <= room
+        return capacity.disk_free_mib is None or need <= capacity.disk_free_mib - self.reserved.container_mib
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
@@ -533,14 +625,23 @@ class Candidate:
             pending_new = 1 if per_vm == 0 else -(-remaining // per_vm)
             left[OTHER] += UNBOUNDED if per_vm == 0 else pending_new * per_vm - remaining
         slots = capacity.vm_slots_free - pending_new
+        # a runner that measures each VM's room (`sessions_per_vm` 0) may find the workgroup's VM full and clone another
+        # (05-runner.md section 3.3): the hub reserves that VM for every session placed there until the runner names its
+        # VM (`diskroom.RESERVED_SQL`, `pending_vms`), so it places one beside a live, stopped or pending VM only where
+        # that one new VM fits - the disk is promised once, whichever placement comes first (#1855)
+        if capacity.sessions_per_vm == 0 and self.pinned_vm is None and not self.disk_fits(max(pending_new, 1)):
+            return Fit(0, False, slots, pending_new)
         if left[RUNNING] > 0:
             return Fit(1, False, slots, pending_new)
         if left[STOPPED] > 0:
-            return Fit(2, False, slots, pending_new)
+            # the session restarts the first stopped VM with room (the order of `considered`): its disk must fit, since
+            # the measured figures leave a stopped VM out (review 2 of #1855)
+            restarted = next(vm for vm in self.considered() if vm.state == STOPPED and capacity.room(vm.sessions) > 0)
+            return Fit(2 if self.restart_fits(restarted) else 0, False, slots, pending_new)
         if left[OTHER] > 0:
             return Fit(3, False, slots, pending_new)
         # a new VM takes a ready pool VM (no further slot) or a free slot
-        if self.pinned_vm is None and slots + capacity.pool_ready > 0 and capacity.disk_ok:
+        if self.pinned_vm is None and slots + capacity.pool_ready > 0 and self.disk_fits(pending_new + 1):
             return Fit(3, True, slots, pending_new)
         return Fit(0, False, slots, pending_new)
 
@@ -589,14 +690,16 @@ class Judged:
 
 
 def _absent(item: Candidate) -> str | None:
-    """The first of the points online, the minimum runner version, keys, paid and the task's model a candidate fails
-    on (module docstring, points 1-3)."""
+    """The first of the points online, the minimum runner version, keys, a subscription it opens, paid and the task's
+    model a candidate fails on (module docstring, points 1-3)."""
     if not item.online:
         return "offline"
     if item.below_minimum:
         return BELOW_MINIMUM_VERSION
     if not item.keys:
         return "keys"
+    if not item.reaches:
+        return NO_SUBSCRIPTION
     if item.unpaid:
         return "unpaid"
     return None if item.runs_model else "outdated"
@@ -605,7 +708,8 @@ def _absent(item: Candidate) -> str | None:
 def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False) -> Judged:
     """Which candidates are eligible at `now` (module docstring): the yes or no of every point in its order, the
     first failed point named as the placement log names it - `offline`, `below_minimum_version` (its runner is below
-    the minimum runner version, KONZEPT E-89), `keys`, `unpaid`, `outdated` (it does not run
+    the minimum runner version, KONZEPT E-89), `keys`, `subscriptions` (it opens no subscription the session may run
+    on while another candidate does, point 2a), `unpaid`, `outdated` (it does not run
     the task's chosen model), `none` (the device never
     reported a score), `stale(<seconds>)` (its score is older than `LOAD_FRESH_SECONDS`), `full` (no room for the
     session), `refused` (it refused the workgroup since its last report), and with `strain` (a new session, `choose`)
@@ -772,10 +876,11 @@ def choose(
     """The placement of a new session at the hub's time `now` (module docstring): the chosen device `preferred` when
     it is eligible among all candidates, else the first eligible device in the order of the decision (`order`: the
     smallest occupancy once it takes the work, then the lowest stored score, then the turn of the round); `avoid`: a
-    device the session's failed start was on, left out of the devices the whole judgment found eligible while another
-    one is (module docstring): points 7 and 8 are judged over all candidates first, so avoiding a device never makes
-    a strained or failing one eligible. A chosen device the session's failed start was on is no preference for that
-    attempt: it is avoided like any other device (rule E-78 point 6, the log names `preferred=<device>:avoided`)."""
+    device the session's failed start - or a resume the hub's watchdog ended (`health.avoided`) - was on, left out of
+    the devices the whole judgment found eligible while another one is (module docstring): points 7 and 8 are judged
+    over all candidates first, so avoiding a device never makes a strained or failing one eligible. A chosen device
+    the session's failed start was on is no preference for that attempt: it is avoided like any other device (rule
+    E-78 point 6, the log names `preferred=<device>:avoided`)."""
     items = list(candidates)
     left = ""
     if preferred is not None and preferred == avoid and any(item.device_id == preferred for item in items):

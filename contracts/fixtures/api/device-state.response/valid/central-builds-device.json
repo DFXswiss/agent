@@ -115,6 +115,23 @@
       "placement": 1,
       "state": "building",
       "kind": "branch"
+    },
+    {
+      "build_id": "01a27e33-0000-7000-8000-0000000000b2",
+      "executor": "0193002d-0000-7000-8000-000000000042",
+      "channel": "https://executor.example.test:8443",
+      "task_id": "0193001e-0000-7000-8000-00000000001e",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "session_id": "01930028-0000-7000-8000-000000000028",
+      "cpus": 4,
+      "timeout_seconds": 3600,
+      "max_bytes": 8589934592,
+      "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "placement": 2,
+      "state": "building",
+      "kind": "branch",
+      "replace_refused": true
     }
   ]
 }

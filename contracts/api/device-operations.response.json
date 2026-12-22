@@ -35,7 +35,7 @@
         "child_elsewhere": {
           "type": "boolean",
           "const": true,
-          "description": "subagent.request (ADR-631 section 7): the hub placed the child on another device with room; the requesting device keeps a record of the remote child and reaches it through the hub instead of starting it. Absent: the child starts on the requesting device as before"
+          "description": "subagent.request (ADR-631 section 7, rule E-92): the hub placed the child on another device with room, or the child waits without a device until the hub places it on one; the requesting device keeps a record of the remote child and reaches it through the hub instead of starting it. Absent: the child starts on the requesting device as before"
         },
         "child_vm_cpus": {
           "$ref": "../common.json#/$defs/vm_cpus",
@@ -112,6 +112,46 @@
                     "rights_denied",
                     "params_invalid",
                     "limit_exceeded"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z_]{0,31}$"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "merge_request": {
+          "description": "github.merge (ADR-1905), only to a registration that named merge_target: the hub's answer, computed when it accepted the registration - the merge request it asked for the person the session acts for, which its executor revalidates and carries out at exactly the pinned head, or the refusal; the device's executor returns it as the result (merge_requested), or fails with its error. The device merges nothing itself",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "merge_request": {
+                  "$ref": "objects.json#/$defs/merge_request"
+                }
+              },
+              "required": [
+                "merge_request"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "description": "the request was refused: the pull request is not one the hub keeps linked to the session's own task (not_found), the person has no merge grant of the repository and base, the pull request is a release, the person set its link off or the workgroup's switch is off (rights_denied with reason no_grant, release_pull, opt_out, switch_off or refused), the pull request is not open, changed its base or head, the organization is frozen or a request of the pull request is live (merge_outdated with reason not_open, base_mismatch, stale_head, frozen, duplicate or idempotency_mismatch), or the repository does not read (params_invalid with reason repo)",
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": [
+                    "not_found",
+                    "rights_denied",
+                    "merge_outdated",
+                    "params_invalid"
                   ]
                 },
                 "reason": {

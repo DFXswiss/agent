@@ -152,10 +152,10 @@
       ]
     },
     "kinds": {
-      "description": "one line per kind, always all three in this order: session, workvm, ci",
+      "description": "one line per kind, always all four in this order: session, workvm (the ordinary work VMs), ci (Test-VM · CI), test_run (Test-VM · Testlauf, the test VMs of test.run, ADR-1836); each VM counts in exactly one kind",
       "type": "array",
-      "minItems": 3,
-      "maxItems": 3,
+      "minItems": 4,
+      "maxItems": 4,
       "items": {
         "type": "object",
         "properties": {
@@ -164,7 +164,8 @@
             "enum": [
               "session",
               "workvm",
-              "ci"
+              "ci",
+              "test_run"
             ]
           },
           "total": {

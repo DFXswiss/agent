@@ -4,8 +4,10 @@
 // an SSHSIG of type `webauthn-sk-ecdsa-sha2-nistp256@openssh.com`, which `ssh-keygen -Y verify` and the deploy gate
 // accept. `wrapAssertion` refuses with `header_invalid` what OpenSSH or the gate would refuse and with
 // `signature_invalid` an assertion whose P-256 signature does not verify, so the page never stores one.
+// `verifyDeviceSignature` checks the device's own Ed25519 SSHSIG over a proposal or a status (section 3.2), before the
+// page shows a line of it.
 import { fail } from '../crypto/errors';
-import { P256_ORDER, p256VerifyRaw } from '../crypto/keys';
+import { ed25519Verify, P256_ORDER, p256VerifyRaw } from '../crypto/keys';
 import { sha256, subtle } from '../crypto/subtle';
 import { b64uEncode } from '../encoding/b64u';
 import { concat, copy, equalBytes, fromUtf8, utf8 } from '../encoding/bytes';
@@ -54,11 +56,16 @@ export function b64(raw: Uint8Array): string {
   return btoa(Array.from(raw, (byte) => String.fromCharCode(byte)).join(''));
 }
 
-/** The SSHSIG signed-data blob over `message`; it is the WebAuthn challenge. */
-export async function signedData(message: Uint8Array, namespace: string = NS_PRD): Promise<Uint8Array<ArrayBuffer>> {
+/** The SSHSIG signed-data blob over `message`; it is the WebAuthn challenge. `hash` is `sha512` (what the browser
+ *  signs) or `sha256` (which `ssh-keygen -Y sign` may also write, ADR-849 section 3.2). */
+export async function signedData(
+  message: Uint8Array,
+  namespace: string = NS_PRD,
+  hash: SshsigHash = 'sha512',
+): Promise<Uint8Array<ArrayBuffer>> {
   if (!namespace) fail('header_invalid');
-  const digest = new Uint8Array(await subtle.digest('SHA-512', copy(message)));
-  return concat(utf8('SSHSIG'), string(namespace), string(''), string('sha512'), string(digest));
+  const digest = new Uint8Array(await subtle.digest(hash === 'sha512' ? 'SHA-512' : 'SHA-256', copy(message)));
+  return concat(utf8('SSHSIG'), string(namespace), string(''), string(hash), string(digest));
 }
 
 /** The public key blob of an approval passkey: its 65-byte uncompressed P-256 point and the RP ID. */
@@ -163,4 +170,140 @@ export async function wrapAssertion(approval: Approval, assertion: Assertion): P
   );
   const head = concat(utf8('SSHSIG'), u32(1), string(keyBlob), string(NS_PRD), string(''));
   return armor(concat(head, string('sha512'), string(inner)));
+}
+
+// --- the device's own Ed25519 signatures (ADR-849 sections 3.1 and 3.2) ---
+
+export const SSH_ED25519 = 'ssh-ed25519';
+/** The namespaces of the device's texts (ADR-849 section 3.2). */
+export const NS_PROPOSAL = 'dfx-deploy-proposal';
+export const NS_STATUS = 'dfx-deploy-status';
+/** The largest armored signature a reader accepts (the gate's `MAX_SIGNATURE_BYTES`). */
+export const MAX_SIGNATURE_BYTES = 16384;
+const ARMOR_BEGIN = '-----BEGIN SSH SIGNATURE-----';
+const ARMOR_END = '-----END SSH SIGNATURE-----';
+const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const KEY_LINE = /^ssh-ed25519 ([A-Za-z0-9+/]+={0,2})(?: [\x21-\x7e][\x20-\x7e]*)?$/;
+
+/** The hash algorithms an SSHSIG of the device may name. */
+export type SshsigHash = 'sha512' | 'sha256';
+
+/** Strict standard base64 (canonical, with padding), `header_invalid` otherwise. */
+function fromB64(text: string): Uint8Array<ArrayBuffer> {
+  if (!B64.test(text) || text.length % 4 !== 0) fail('header_invalid');
+  const raw = Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+  if (b64(raw) !== text) fail('header_invalid');
+  return raw;
+}
+
+/** A reader of SSH wire strings; every overrun is `header_invalid`. */
+class Reader {
+  #at = 0;
+  readonly raw: Uint8Array;
+
+  constructor(raw: Uint8Array) {
+    this.raw = raw;
+  }
+
+  bytes(size: number): Uint8Array {
+    if (this.#at + size > this.raw.length) fail('header_invalid');
+    const out = this.raw.subarray(this.#at, this.#at + size);
+    this.#at += size;
+    return out;
+  }
+
+  u32(): number {
+    const [a, b, c, d] = this.bytes(4);
+    return ((a! << 24) | (b! << 16) | (c! << 8) | d!) >>> 0;
+  }
+
+  string(): Uint8Array {
+    return this.bytes(this.u32());
+  }
+
+  text(): string {
+    const raw = this.string();
+    const value = String.fromCharCode(...raw);
+    if (!isAscii(value)) fail('header_invalid');
+    return value;
+  }
+
+  end(): void {
+    if (this.#at !== this.raw.length) fail('header_invalid');
+  }
+}
+
+/** The public key blob of an Ed25519 key: `string("ssh-ed25519") || string(key)`. */
+export function ed25519KeyBlob(key: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (key.length !== 32) fail('header_invalid');
+  return concat(string(SSH_ED25519), string(key));
+}
+
+/** The 32-byte key of one `ssh-ed25519 <base64>[ comment]` line (the device signing key, ADR-849 section 3.1). */
+export function parseEd25519Line(line: string): Uint8Array<ArrayBuffer> {
+  const match = KEY_LINE.exec(line);
+  if (match === null) fail('header_invalid');
+  const reader = new Reader(fromB64(match[1]!));
+  if (reader.text() !== SSH_ED25519) fail('header_invalid');
+  const key = reader.string();
+  reader.end();
+  if (key.length !== 32) fail('header_invalid');
+  return copy(key);
+}
+
+/** `SHA256:` and the standard base64 without padding of the SHA-256 of a raw X25519 key (ADR-849 section 3.1). */
+export async function x25519Fingerprint(raw: Uint8Array): Promise<string> {
+  if (raw.length !== 32) fail('header_invalid');
+  return fingerprint(raw);
+}
+
+/** The SSHSIG blob of an armored signature (at most `MAX_SIGNATURE_BYTES` characters), as the readers of ADR-849's
+ *  mailbox read it: `size_exceeded` above the size, `header_invalid` for every other fault. */
+export function armoredBlob(armored: string): Uint8Array<ArrayBuffer> {
+  if (armored.length > MAX_SIGNATURE_BYTES) fail('size_exceeded');
+  const lines = armored.replace(/^\n+|\n+$/g, '').split('\n');
+  if (lines.length < 3 || lines[0] !== ARMOR_BEGIN || lines[lines.length - 1] !== ARMOR_END) fail('header_invalid');
+  return fromB64(lines.slice(1, -1).join(''));
+}
+
+/** What an SSHSIG names: its public key blob, namespace and hash algorithm, and its inner signature. */
+export interface Sshsig {
+  readonly keyBlob: Uint8Array;
+  readonly namespace: string;
+  readonly hash: SshsigHash;
+  readonly signature: Uint8Array;
+}
+
+/** Parses an armored SSHSIG (version 1, empty reserved, `sha512` or `sha256`). */
+export function parseSshsig(armored: string): Sshsig {
+  const reader = new Reader(armoredBlob(armored));
+  if (String.fromCharCode(...reader.bytes(6)) !== 'SSHSIG' || reader.u32() !== 1) fail('header_invalid');
+  const keyBlob = reader.string();
+  const namespace = reader.text();
+  if (reader.string().length !== 0) fail('header_invalid');
+  const hash = reader.text();
+  if (hash !== 'sha512' && hash !== 'sha256') fail('header_invalid');
+  const signature = reader.string();
+  reader.end();
+  return { keyBlob, namespace, hash, signature };
+}
+
+/**
+ * Verifies a signature of the device (ADR-849 section 3.2): the key inside it is exactly `deviceKey` (32 bytes), the
+ * namespace is `namespace`, the hash `sha512` or `sha256`, and the Ed25519 signature verifies over the signed-data blob
+ * of `message`. A malformed signature is `header_invalid`, every other mismatch `signature_invalid`.
+ */
+export async function verifyDeviceSignature(
+  armored: string,
+  message: Uint8Array,
+  namespace: string,
+  deviceKey: Uint8Array,
+): Promise<void> {
+  const sig = parseSshsig(armored);
+  if (!equalBytes(sig.keyBlob, ed25519KeyBlob(deviceKey)) || sig.namespace !== namespace) fail('signature_invalid');
+  const inner = new Reader(sig.signature);
+  if (inner.text() !== SSH_ED25519) fail('signature_invalid');
+  const raw = inner.string();
+  inner.end();
+  await ed25519Verify(deviceKey, raw, await signedData(message, namespace, sig.hash));
 }

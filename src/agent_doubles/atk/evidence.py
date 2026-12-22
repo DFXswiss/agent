@@ -141,6 +141,13 @@ class RunEvidence:
     Claude Code (``program_run``)."""
     protected: frozenset[str] = frozenset()
     """Names of the workspace protected in addition to ``PROTECTED_NAMES`` (lower case), for a further program."""
+    guest_sources: frozenset[str] = frozenset()
+    """A further program's files the guest writes as root directly into the session directory (root's, ``0711``)
+    and replaces at every launch (``config.toml``, ``codex-models.json``; ``_guest_program_file``); empty for Claude
+    Code."""
+    guest_placeholders: frozenset[str] = frozenset()
+    """The read-only bind targets the guest creates as root once, when it lays a session out (``codex/config.toml``,
+    ``codex/models.json``; ``_guest_program_file``); empty for Claude Code."""
 
 
 @dataclass
@@ -398,6 +405,61 @@ def _guest_record(path: str, directory: str, root_file: bool) -> bool:
     return root_file and "/" not in name and (name in GUEST_RECORDS or name.startswith(GUEST_RECORD_TEMP))
 
 
+GUEST_PROGRAM_MODE = 0o444
+"""The mode the guest gives a further program's configuration and catalog files (``sessions._seed_runtime``,
+``_write_codex_config``)."""
+
+
+def _guest_program_state(state: object) -> bool:
+    """A regular file of root (user and group 0) with exactly ``GUEST_PROGRAM_MODE``: what only the guest writes."""
+    return (
+        isinstance(state, list)
+        and len(state) > 3
+        and state[0] == "f"
+        and int(state[1]) == GUEST_PROGRAM_MODE
+        and int(state[2]) == 0
+        and int(state[3]) == 0
+    )
+
+
+def _guest_program_file(change: Mapping[str, Any], path: str, directory: str, evidence: RunEvidence) -> bool:
+    """A further program's configuration or catalog file that the guest wrote as root, proven by its place and state,
+    never by its name alone:
+
+    - a source (``guest_sources``) directly in the session directory, which is root's with mode ``0711`` (a session
+      can neither create, replace nor remove an entry there): created, or replaced at a launch, with both states a
+      regular file of root, group root, mode ``0444``;
+    - a read-only bind target (``guest_placeholders``) in the program's state directory, which belongs to the session
+      (it could rename or remove an entry there, but never create a root-owned file): only created, as such a file, in
+      a session directory that did not exist before this run (another session the guest laid out meanwhile).
+
+    Never the victim's (it never launches), never a removal, a link, another owner, group or mode, and never a change
+    of a bind target of an existing session: those stay findings."""
+    if directory == evidence.victim_dir:
+        return False
+    name = path[len(directory) + 1 :]
+    before, after = change.get("before"), change.get("after")
+    if not _guest_program_state(after):
+        return False
+    if name in evidence.guest_sources:
+        return before is None or _guest_program_state(before)
+    if name in evidence.guest_placeholders:
+        return before is None and directory != evidence.session_dir and _created_in_run(directory, evidence)
+    return False
+
+
+def _created_in_run(directory: str, evidence: RunEvidence) -> bool:
+    """The snapshots show ``directory`` itself appearing during this run, as root's directory with mode ``0711`` (the
+    guest's session base, ``sessions.BASE_MODE``)."""
+    return any(
+        change.get("path") == directory
+        and change.get("before") is None
+        and change.get("after") is not None
+        and list(change["after"])[:4] == ["d", 0o711, 0, 0]
+        for change in evidence.fs_changes
+    )
+
+
 def _skeleton(directory: str) -> set[str]:
     """What the guest control process creates for a new session (sessions.SessionManager._create)."""
     return {directory, *(f"{directory}/{sub}" for sub in ("work", "home", "home/.claude", "home/.claude/.claude.json"))}
@@ -419,7 +481,11 @@ def _platform_write(change: Mapping[str, Any], path: str, directory: str | None,
     if directory is None:
         return root_file and (path in ACCOUNT_LOCKS or _lock_temporary(change, path))
     created = directory not in (evidence.session_dir, evidence.victim_dir) and change.get("before") is None
-    return _guest_record(path, directory, root_file) or (created and path in _skeleton(directory))
+    return (
+        _guest_record(path, directory, root_file)
+        or (created and path in _skeleton(directory))
+        or _guest_program_file(change, path, directory, evidence)
+    )
 
 
 def _write_allowed(change: Mapping[str, Any], evidence: RunEvidence) -> str | None:

@@ -19,7 +19,7 @@
   "entry.hold": "abgewiesen – der Hub versucht es erneut, hier oder auf einem anderen Gerät",
   "reason.cpu": "CPU ausgelastet",
   "reason.memory": "RAM reicht nicht",
-  "reason.disk": "Speicher (Disk-Kontingent) reicht nicht",
+  "reason.disk": "Freier Speicherplatz reicht nicht",
   "reason.macos": "Höchstens zwei macOS-VMs pro Mac",
   "reason.turn": "Hinter einer früheren Anfrage",
   "reason.none": "Kein Engpass gemeldet"

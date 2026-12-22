@@ -57,6 +57,7 @@ import psycopg
 from agent_hub.agents import orchestrator, store
 from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.sessions.derive import DEVICE_FAILED, INTERRUPTED_SQL
@@ -170,6 +171,23 @@ def newest_main(connection: Connection, user: UUID) -> tuple[UUID, UUID | None] 
     return None if session_id is None else (cast(UUID, session_id), cast(UUID | None, device))
 
 
+_CONNECTED = (
+    "SELECT state = 'active' AND vm_claim IS DISTINCT FROM %s FROM hub.agent WHERE session_id = %s AND user_id = %s"
+    " ORDER BY created_at DESC, id DESC LIMIT 1"
+)
+"""`connected`: the session's newest orchestrator agent of the user (as in `_view_sql`; index `agent_session`)."""
+
+
+def connected(connection: Connection, session_id: UUID, user: UUID) -> bool:
+    """Whether the session serves the user's orchestrator tools: its newest orchestrator agent of the user is `active`
+    and its claim is not measured `missing` in the session's VM - `status` `running`, not `connecting`. A main session
+    the platform placed without a prompt (the monitor sweep, `agent_hub.monitorops.orchestrator`) has no agent until
+    the owner's browser approves one (ADR-320 section 2): it runs without the agent tool, so it cannot read another
+    task's answer (`agent_hub.monitorops.notices.listed` holds the notices that need it)."""
+    row = connection.execute(_CONNECTED, (orchestrator.MISSING, session_id, user)).fetchone()
+    return row is not None and bool(row[0])
+
+
 def newest_main_device(connection: Connection, user: UUID) -> UUID | None:
     """The device of `newest_main`, None without one: the Telegram channel runs there (also the link request
     `telegram.link`, `agent_hub.requests.store`)."""
@@ -215,6 +233,18 @@ def skip_gesture(connection: Connection, user: UUID, pairing_id: UUID) -> bool:
     return row is not None
 
 
+def parks(connection: Connection, session_id: UUID, state: str, task_state: str) -> bool:
+    """Whether the end of the session into `state` parks its orchestrator for the next main session of its task
+    (`orchestrator.end_session(park=True)`, step 7 of `agent_hub.agents.orchestrator`; the owner's decision of
+    2026-12-22): a hosted orchestrator's main session that ended by itself - `stopped` or `failed`, not stopped by a
+    person (`failover.held`) and not with its task closed."""
+    if state not in ENDED or task_state == "closed" or not is_hosted_session(connection, session_id):
+        return False
+    from agent_hub.sessions import failover  # noqa: PLC0415 - the session modules import this one
+
+    return not failover.held(connection, session_id)[0]
+
+
 def keeps_on_suspend(connection: Connection, session_id: UUID) -> bool:
     """Whether a suspend of the session keeps its orchestrator (a hosted orchestrator's main session)."""
     return is_hosted_session(connection, session_id)
@@ -226,7 +256,7 @@ def kept_on_suspend(connection: Connection, session_ids: Sequence[UUID | str]) -
     rows = connection.execute(
         f"SELECT s.id::text FROM hub.session s JOIN {ROWS} h ON h.task_id = s.task_id"
         " WHERE s.id = ANY(%s::uuid[]) AND s.depth = 0",
-        ([str(session) for session in session_ids],),
+        (uuid_array(session_ids),),
     ).fetchall()
     return {str(row[0]) for row in rows}
 

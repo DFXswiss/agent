@@ -194,6 +194,85 @@ def test_every_failure_of_a_build_is_reported_failed(
     assert not (tmp_path / f"{BUILD_ID}.head").exists()
 
 
+@pytest.mark.parametrize(
+    ("replaces", "body"),
+    [
+        (True, {"build_id": BUILD_ID, "outcome": "failed", "reason": "refused", "placement": 2}),
+        (None, {"build_id": BUILD_ID, "outcome": "failed", "reason": "error"}),  # an older hub: no field
+        (False, {"build_id": BUILD_ID, "outcome": "failed", "reason": "error"}),
+    ],
+)
+def test_a_refused_vm_is_reported_with_its_placement_only_to_a_hub_that_takes_it(  # noqa: PLR0917 - fixtures, case
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    hub: Hub,
+    audited: list[Mapping[str, Any]],
+    replaces: bool | None,
+    body: Mapping[str, Any],
+) -> None:
+    """ADR-1774 section 1.4 and mixed versions: `refused` with the placement it was ordered, so the hub places just
+    this VM elsewhere; to a hub whose order does not name `replace_refused` (which would refuse the reason and leave
+    the build waiting) `error` as before. The outcome is kept and sent again unchanged until the hub moved on."""
+
+    async def fetch(context: Any, order: Mapping[str, Any], target: Path) -> None:
+        target.write_bytes(b"head")
+
+    async def build(context: Any, order: Mapping[str, Any], head: Path) -> central_build.Built:
+        return central_build.Built("failed", reason=central_build.REFUSED)
+
+    monkeypatch.setattr(buildseams, "fetch_head", fetch)
+    monkeypatch.setattr(buildseams, "run_build", build)
+    order = dict(ORDER) if replaces is None else {**ORDER, central_build.REPLACES: replaces}
+    kept = central_build.State()
+    asyncio.run(central_build.carry(None, order, tmp_path, kept))
+    assert hub.posted == [{"build_id": BUILD_ID, "outcome": "started"}, body]
+    assert kept.outcomes == {(BUILD_ID, 2): body}
+    assert (audited[-1]["detail"]["reason"], audited[-1]["detail"]["workvm_id"]) == (body["reason"], None)
+
+
+def test_a_kept_refusal_is_sent_again_as_the_current_order_takes_it(tmp_path: Path, hub: Hub) -> None:
+    """Lost and sent again: a kept `refused` goes out unchanged while the order names `replace_refused`; once the hub
+    was rolled back to a version without the reason (its order no longer names it), the device sends `error` instead,
+    so that hub ends the build rather than refusing the report every pass (Review 2 at 9119d8a4)."""
+    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
+    refused = {"build_id": BUILD_ID, "outcome": "failed", "reason": "refused", "placement": 2}
+
+    async def passes() -> None:
+        kept = central_build.state_of(context)
+        kept.outcomes[(BUILD_ID, 2)] = dict(refused)
+        for order in ({**ORDER, central_build.REPLACES: True}, ORDER, ORDER):
+            run = SimpleNamespace(context=context, desired={"central_builds": [order]})
+            await central_build.device_step(cast(Run, run))
+        kept.outcomes.clear()
+
+    asyncio.run(passes())
+    error = {"build_id": BUILD_ID, "outcome": "failed", "reason": "error"}
+    assert hub.posted == [refused, error, error]
+    built = {"build_id": BUILD_ID, "outcome": "built", "size": 1, "sha256": "c" * 64}
+    assert central_build.offered(built, ORDER) == built  # every other kept report goes out as it is
+
+
+def test_only_the_proven_refusal_before_the_vm_is_refused() -> None:
+    """`refused_before_start`: the work VMs' own cause, no VM, no job, no start - never another `error` (a credit or
+    rights refusal, a lost VM, a failed transfer or start of the command), never a state after the VM existed."""
+    proven = SimpleNamespace(state="error", reason="placed_refused", workvm_id=None, job_id=None, started=None)
+    assert central_build.refused_before_start(proven)
+    for change in (
+        {"reason": "workvm_unavailable"},
+        {"reason": "credit_exhausted"},
+        {"reason": "device_short"},
+        {"reason": "transfer_failed"},
+        {"reason": "vm_lost"},
+        {"workvm_id": "wvm-0123abcd"},
+        {"job_id": "j-0123456789ab"},
+        {"started": "2026-12-19T18:00:00.000Z"},
+        {"state": "failed"},
+        {"state": "cancelled"},
+        {"state": "timed_out"},
+    ):
+        assert not central_build.refused_before_start(SimpleNamespace(**{**vars(proven), **change})), change
+
+
 @pytest.mark.parametrize(("stopped", "workvm_id"), [("fetch_head", None), ("run_build", "wvm-0123abcd")])
 def test_a_build_the_hub_no_longer_orders_ends_its_job_row_withdrawn(
     tmp_path: Path,

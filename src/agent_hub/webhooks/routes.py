@@ -1,4 +1,4 @@
-"""Routes of GitHub's webhooks (03-api.md sections 4.17 and 6.1, ADR-798 A1).
+"""Routes of GitHub's webhooks (03-api.md sections 4.17 and 6.1, ADR-798 A1, ADR-1937 W1).
 
 | Route | Right |
 |---|---|
@@ -8,11 +8,12 @@
 | `GET /v1/platform/github-hooks` | `platform:admin`: every hook with its deliveries (never a secret) |
 | `POST /v1/platform/github-hooks/{id}/retire` | `platform:operator` |
 
-**A delivery** (`POST /v1/github/webhooks`, body at most `MAX_BODY`, its HMACs and parse off the event loop;
+**A delivery** (`POST /v1/github/webhooks`, body at most `MAX_BODY`, its HMACs, parse and digest off the event loop;
 GitHub's headers `X-GitHub-Event`, `X-GitHub-Delivery`, `X-Hub-Signature-256`), checked in this order - the first
 failure is refused, counted per reason (`store.count`, outcome `refused`) and nothing else is kept:
 
-1. the three headers are present and well-formed, the content type is JSON (`headers`: `400 request_invalid`);
+1. the three headers are present and well-formed - the event any name of `deliveries.EVENT_RE`, so every event GitHub
+   sends (ADR-1937 section 4.2) -, the content type is JSON (`headers`: `400 request_invalid`);
 2. the signature verifies with the secret of an active hook (`deliveries.signature_valid`; `signature`: `401
    signature_invalid`);
 3. the body is a JSON object (`body`: `400 request_invalid`);
@@ -20,13 +21,14 @@ failure is refused, counted per reason (`store.count`, outcome `refused`) and no
 5. its delivery ID was not stored before (`replay`: `409 id_conflict`; GitHub's own redelivery of a delivery the hub
    kept is a replay as well: the hub has it already).
 
-An event the platform does not subscribe to is answered `{status: "ignored"}` and not stored. Every other one is
-stored (`store.record`, its routed fields only) and counted. In the same transaction a delivery of a listed core
-repository is handed to the hub's pull reader in memory (`agent_hub.pulls.handoff`, ADR-1137 section 3): what its
-payload carries is written into the core pull tables at once, and after the commit the reads it needs go into the
-reader's dirty queue; the stored delivery stays sealed. After the commit every active platform device gets the
-content-free hint `github_events`; it reads the feed. The answer is `{status: "stored", seq}`; GitHub only looks at
-the status code.
+Store first, use afterwards (ADR-1937 section 4.5): a delivery of any event that passes is stored completely and in
+the clear in one statement (`store.store_raw`: GitHub's headers, the body byte for byte, its size and SHA-256) and
+counted by its event, and the answer is `{status: "stored", seq}` with the `seq` of `hub.github_delivery_raw`; GitHub
+only looks at the status code. Nothing that uses the delivery runs in the request: the job `webhooks.relay`
+(`agent_hub.webhooks.relay`) hands it on after the commit - into the feed of the platform devices with its routed
+fields sealed, to the hub's pull reader (`agent_hub.pulls.handoff`, ADR-1137 section 3) and as the hint
+`github_events` to every active platform device - so a reader that fails or is slow neither refuses nor loses a
+delivery, and the request holds no lock beyond its one insert.
 
 **The feed** (`GET /v1/device/github-events`): `store.feed` - the deliveries after `after` (none without it: a device
 that starts reads from the current end), `next`, `more` and the owners of the active hooks with their last delivery.
@@ -60,20 +62,17 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import REQUEST_BODY_BYTES, HubRouter
 from agent_hub.models.dfx import platform_device
 from agent_hub.platform.fleet import is_admin, require_admin
-from agent_hub.pulls import handoff
-from agent_hub.stream.publish import hint
 from agent_hub.webhooks import deliveries, store
 
 router = HubRouter()
 PATH = "/v1/github/webhooks"
-HINT = "github_events"
 OPERATOR_ROLES = ("operator",)
 CONTENT_TYPE = "application/json"
 MAX_BODY = REQUEST_BODY_BYTES
-"""The largest delivery the hub reads (1 MiB): a CI event's payload is a few KiB; GitHub caps payloads at 25 MiB and
-sends the large ones for pushes of many commits, which the platform routes by the repository alone - a larger `push` is
-refused `413` and the slow fallback covers it."""
-_EVENT_RE = re.compile(r"^[a-z_]{1,32}$")
+"""The largest delivery the hub reads (1 MiB): a CI event's payload is a few KiB; GitHub caps payloads at 25 MB and
+sends the large ones for pushes of many commits - a larger one is refused `413`. ADR-1937 section 4.6 raises the bound
+only on the measured times of receiving, verifying and storing a body (W1, `docs/platform/measurements/
+github-webhooks.md`), never by a guess."""
 _AFTER_PATTERN = r"^(0|[1-9][0-9]{0,17})$"
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 REFUSALS = {
@@ -112,17 +111,13 @@ async def _refuse(context: HubContext, reason: str) -> HubError:
     return HubError(code, status=status)
 
 
-def _platform_devices(connection: Any) -> list[UUID]:
-    rows = connection.execute("SELECT id FROM hub.device WHERE kind = 'platform' AND state = 'active'").fetchall()
-    return [UUID(str(row[0])) for row in rows]
-
-
-def _parse(body: bytes) -> object:
-    """The JSON of a delivery's body, None when it is none."""
+def _parse(body: bytes) -> tuple[object, bytes]:
+    """The JSON of a delivery's body (None when it is none) and the body's SHA-256 (`store.body_digest`)."""
     try:
-        return json.loads(body)
+        payload: object = json.loads(body)
     except (ValueError, RecursionError):
-        return None
+        payload = None
+    return payload, store.body_digest(body)
 
 
 @router.post(PATH, auth="anon", right="anon", max_body=MAX_BODY, anon_limit="webhook")
@@ -133,7 +128,7 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
     if (
         event is None
-        or _EVENT_RE.fullmatch(event) is None
+        or deliveries.EVENT_RE.fullmatch(event) is None
         or delivery_id is None
         or deliveries.DELIVERY_RE.fullmatch(delivery_id) is None
         or content_type != CONTENT_TYPE
@@ -142,36 +137,40 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     body = await request.body()
     now = context.clock()
     hooks = await _in_transaction(context, lambda c: store.active_secrets(c, now))
-    # the HMACs (one per active secret over up to MAX_BODY) and the parse run off the event loop; GitHub signs with the
-    # text pasted into its form, which is the secret's hex (the create route answers `secret.hex()`), not its raw bytes
+    # the HMACs (one per active secret over up to MAX_BODY), the parse and the digest run off the event loop; GitHub
+    # signs with the text pasted into its form, which is the secret's hex (the create route answers `secret.hex()`)
     keys = [deliveries.pasted_key(hook.secret) for hook in hooks]
     index = await asyncio.to_thread(deliveries.signature_valid, signature, body, keys)
     if index is None:
         raise await _refuse(context, "signature")
     hook = hooks[index]
-    payload = await asyncio.to_thread(_parse, body)
+    payload, digest = await asyncio.to_thread(_parse, body)
     if not isinstance(payload, dict):
         raise await _refuse(context, "body")
-    if deliveries.owner_of(payload) != hook.owner:
+    owner = deliveries.owner_of(payload)
+    if owner != hook.owner:
         raise await _refuse(context, "owner")
-    if event not in deliveries.EVENTS:
-        return {"status": "ignored"}
-    found = deliveries.extract(event, payload)
+    raw = store.Raw(
+        delivery_id,
+        hook.id,
+        event,
+        deliveries.action_of(payload),
+        owner,
+        deliveries.repo_of(payload),
+        deliveries.headers_of(request.headers.items()),
+        body,
+        digest,
+    )
 
-    def work(connection: Any) -> tuple[int | None, list[UUID], list[handoff.Read]]:
-        seq = store.record(connection, delivery_id, hook.id, found, now)
-        if seq is None:
-            return None, [], []
-        store.count(connection, "received", found.event, now)
-        reads = handoff.hand_off_safely(connection, event, payload, seq, now)
-        return seq, _platform_devices(connection), reads
+    def work(connection: Any) -> int | None:
+        seq = store.store_raw(connection, raw, now)
+        if seq is not None:
+            store.count(connection, "received", event, now)
+        return seq
 
-    seq, devices, reads = await _in_transaction(context, work)
+    seq = await _in_transaction(context, work)
     if seq is None:
         raise await _refuse(context, "replay")
-    handoff.enqueue(reads)
-    for device in devices:
-        hint(device, HINT)
     return {"status": "stored", "seq": seq}
 
 

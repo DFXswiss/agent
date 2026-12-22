@@ -255,6 +255,7 @@ def test_the_capacity_report(harness: Harness) -> None:
         "vm_slots_total": 4,  # the memory budget alone (no fixed number of VMs)
         "vm_slots_free": 2,
         "pool_ready": 0,
+        "vm_pool_cpus": 4,  # the cores of the pool VMs (#1855: a session VM of these cores takes one without new disk)
         "cpus": 8,
         "memory_total_mib": 32768 + 4 * 8400,
         "vms_running": 1,

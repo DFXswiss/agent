@@ -9,6 +9,8 @@ Every automatic login drives its own browser, nothing is shared between logins:
 - `ProcessSandbox` (`LOGIN_SANDBOX=process`): a headless Chromium of the device (Playwright for Python, extra `login`)
   with its own profile directory below the login's working directory, removed with it. When `SSL_CERT_FILE` names a
   private CA (the hermetic doubles), Chromium accepts exactly the key of the authorize origin verified against it.
+- `ContainerSandbox` (`LOGIN_SANDBOX=container`, `login.container`): the browser of one login in a container of its own
+  on the central executor's Linux host, removed with the login; the page calls are those of `ProcessSandbox`.
 
 Both answer the same calls: `goto`, `evaluate` (the JSON text of a script's value), `type` and `click` at a CSS
 selector, `click_at` a viewport point, and `picture` (the viewport as JPEG, at most `IMAGE_BYTES`, or None). Every

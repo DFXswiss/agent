@@ -3,6 +3,8 @@
 Status: Accepted (2026-12-11); amends [ADR-902](902-no-ci-before-review-1.md) (section 1 points 1, 3 and 4: the light
 workflows' release trigger, the cancellers and the guard's `workflow_run`)
 Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `platform-pr-check` also runs on the merge queue of develop (`merge_group`), and the canceller leaves out the merge queue's `gh-readonly-queue/**`.
+Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` also runs on the merge queue of develop (`merge_group`).
+By the owner's correction of ADR-1921 the merge queue of develop is not applied, so no `merge_group` run starts, and no ruleset of `develop` requires a status check.
 Amended by the addendum "A push to develop, staging or main starts no canceller run" below: the canceller's push trigger also leaves out exactly `develop`, `staging` and `main`.
 Amended by the addendum "No canceller run on a release commit" below: the push trigger runs only for a push that changes a file, and the close of a pull request into `staging` or `main` starts no run.
 
@@ -37,7 +39,8 @@ comment and two guard runs of the light completions.
 
 1. **The release pull requests take the push results.**
    `platform-static.yml` and `platform-pr-check.yml` run on
-   `push` to `develop`, `staging` and `main` and on the gate's dispatch, nothing else; `platform-pr-check.yml` alone also runs on the merge queue of develop (`merge_group`, ADR-1458).
+   `push` to `develop`, `staging` and `main` and on the gate's dispatch, nothing else; both also run on the merge queue of develop (`merge_group`, ADR-1458; `platform-static.yml` since ADR-1921).
+   That trigger is dormant: by the owner's correction of ADR-1921 no merge queue of develop is applied.
    A release pull request's head is
    the tip of `develop` or `staging`, and every commit there is pushed, so the push run of exactly that commit exists;
    its check runs (`static`, `check`) belong to the commit, which is the head the pull request shows.
@@ -99,7 +102,7 @@ The measured 20 on #941 also hold the guard runs of the older head's cancelled p
   The push run of `develop` or
   `staging` produces `check` and `static` on exactly that commit.
 - **No skipped light job.**
-  A light job runs for every event it has (a push of a long-lived branch, a dispatch, for `platform-pr-check` a run of the merge queue of develop, ADR-1458); a push
+  A light job runs for every event it has (a push of a long-lived branch, a dispatch, a run of the merge queue of develop, ADR-1458; `platform-static` since ADR-1921); a push
   of a case variant (`Develop`) fails in the first step.
   No other event is a trigger, and the tests pin the triggers:
   an added trigger would skip the job, not fail it.
@@ -192,8 +195,11 @@ A filter of branches alone starts no run for a tag push, as before.
 The push-only guard in each job's group is gone, since no push it guarded reaches the canceller any more: every job's group is `<target>-` plus the key of the close, which is the pushed ref for a push.
 Nothing else changes.
 The close of a pull request cancels as before: a feature branch of this repository by `refs/heads/<head_ref>`, a release, fork or back-merge pull request by its own `refs/pull/<n>/merge`, so a close never joins the push group of develop, staging or main.
-The six groups stay one per target, a heavy suite a person started on develop, staging or main runs to its end, a newer manual run of the same suite still replaces the older one through the suite's own group, and the newer light push run of such a branch still replaces the older one in its own group.
+The six groups stay one per target, a heavy suite a person started on develop, staging or main runs to its end, and a newer manual run of the same suite still replaces the older one through the suite's own group.
+Under the default CI budget of `CONTRIBUTING.md`, a push to develop replaces a pending light run while the active run finishes.
+New pushes on staging and main still replace running light checks.
 No job name is a required check, and the merge queue keeps its run of `check`.
+No merge queue of develop is applied by the owner's correction of ADR-1921, so that run does not start.
 The release pull request's light checks remain the push runs of its head, which no canceller touched before either.
 `tests/platform/test_ci_start_rule.py` pins the trigger, models GitHub's push filter (the last matching pattern decides, `*` stops at `/`, a filter of branches alone takes no tag) and checks which refs start a canceller run.
 
@@ -241,7 +247,9 @@ What else puts a canceller run on a commit (observed on GitHub in the runs named
 ### What a push without a changed file no longer does
 
 A push that changes no file - an empty commit pushed onto an existing branch, or a forced push to a commit with the same tree - starts no canceller run, so it no longer cancels the older runs of its branch at once.
-Such a push changes nothing a run tests; the older run goes on to its end, the next push with a change, the close of the pull request or a newer run of the same target in its own group still cancels it, and the guard reads only the checks of the current head.
+Such a push changes nothing a run tests.
+The older run continues until it ends or a cancellation event applies to its group.
+The guard reads only the checks of the current head.
 The signed empty initial commit of a new task branch is one of these pushes; nothing runs on a new branch yet, so nothing is lost there.
 
 ### What stays

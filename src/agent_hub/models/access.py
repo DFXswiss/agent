@@ -182,8 +182,10 @@ the rest the highest **selection figure** wins (the owner's rule of 2026-12-16, 
 the 5-hour window times the share left of the week, unrounded (`product`; for a Fable model the tighter of the week
 and a week of Fable) - 60 % x 60 % = 36 % beats 80 % x 40 % = 32 %. No placement, source, owner, parent or current
 access outweighs a higher figure: the sessions placed on a candidate since its reading order only candidates of an
-equal figure, then the key (`order_key`). A candidate without both windows ranks after every one with a figure, the one
-with the fewest live sessions placed on it first; ties go by key. The owner's own free subscription competes with the
+equal figure, then the key (`order_key`). A window a readable reading does not report counts as whole (ADR-818
+amendment of 2026-12-21); a candidate has no figure only without a reading or when the reading reports neither the
+5-hour window nor the week, and it then ranks after every one with a figure, the one with the fewest live sessions
+placed on it first; ties go by key. The owner's own free subscription competes with the
 organization's by the same figure where the crossing rules allow the organization's for the owner (`_higher_pool`); at
 an equal figure the own one stays, by the walk's order. Only a session that runs on a subscription keeps it while it
 stays eligible (`Scope.keep`, ADR-818 section 6: no running work is interrupted); every start, child session, retry,
@@ -216,8 +218,9 @@ from agent_hub.config import ModelCatalog
 from agent_hub.credentials.eligibility import eligible_owners, is_eligible
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.arrays import uuid_array
 from agent_hub.device.features import MODEL_ACCESS_ORDER
-from agent_hub.features import OFF
+from agent_hub.features import OFF, OPEN_PULL_GUARD
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import dfx, limits, moves, quotas
 from agent_hub.models.families import FAMILIES
@@ -725,17 +728,24 @@ def product(windows: Iterable[dict[str, Any]] | None, now: datetime, *, fable: b
     """The selection figure of a subscription (the owner's rule of 2026-12-16, ADR-818 amendment): the share left of
     its 5-hour window times the share left of its week, in percent and unrounded - 80 % x 40 % = 32 %, which loses to
     60 % x 60 % = 36 %. A window whose reset has passed is whole again (`summary.free_percent`). For a Fable model
-    (`fable`) the week is the tighter of the week and a week of Fable. None without a reading and for a partial one -
-    no 5-hour window or no week (`seven_day`): a window the reading does not report is unknown, never whole, so a
-    partial reading is not measured and ranks with the subscriptions without a reading, after every complete one
-    (`order_key`); among the unmeasured ones, and as the fallback when nothing is measured, it stays eligible. No
-    provider guarantees a window that does not apply, so no missing window counts as unlimited."""
+    (`fable`) the week is the tighter of the week and a week of Fable, and a week of Fable alone measures the
+    subscription as well - its 5-hour window and week whole, capped by the week of Fable -, as the Fable variant of
+    "My subscriptions" counts it (`summary.for_fable`, `summary.window_product`); for any other session a week of
+    Fable is no window of the figure. None without a reading and for one that reports none of these windows: such a
+    subscription is not measured and ranks after every measured one (`order_key`); among the unmeasured ones, and as
+    the fallback when nothing is measured, it stays eligible.
+
+    A readable reading that reports one of the two windows and not the other is measured, the missing window whole
+    (ADR-818 amendment of 2026-12-21): the provider's usage document reports a window only while one is open - after a
+    reset, until the subscription is used again, it names no 5-hour window (or no week) - so a missing window of a
+    readable reading is one nobody used, exactly as "My subscriptions" counts it (`summary.window_product`). The
+    incident of 2026-12-21: three subscriptions that "My subscriptions" showed 100 % free after their weekly reset had
+    no figure here, ranked after every measured one, got no session and so never opened the window again."""
     if windows is None:
         return None
     at = summary.ms_of(now)
     five: list[float] = []
     week: list[float] = []
-    complete_week = False
     for item in windows:
         name, used = str(item["window"]), item.get("used_percent")
         if used is None:
@@ -745,10 +755,9 @@ def product(windows: Iterable[dict[str, Any]] | None, now: datetime, *, fable: b
             five.append(left)
         elif name == SEVEN_DAY or (fable and quotas.is_fable(name)):
             week.append(left)
-            complete_week = complete_week or name == SEVEN_DAY
-    if not five or not complete_week:
+    if not five and not week:
         return None
-    return min(five) * min(week) * 100
+    return min(five, default=1.0) * min(week, default=1.0) * 100
 
 
 def _figure(row: summary.Row | None, fable: bool, now: datetime) -> tuple[float | None, datetime | None]:
@@ -1167,15 +1176,20 @@ required when a person chose them, a preference when the hub chose them as a rol
 model on purpose: a strong main agent on the task's model, cheaper children. (Not `MODEL`: that is the trigger of a
 decision made again for a task's model.)"""
 BINDING_JOINS = " LEFT JOIN hub.session f ON f.id = s.failover_of LEFT JOIN hub.session p ON p.id = s.parent_session_id"
-PINNED_JOIN = " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
+PINNED_JOIN = (
+    " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
+    " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
+)
 """The combination of the session's task (ADR-1027): every session of the task - a restart, a successor, a recovery
-attempt, a subagent - reads the same row."""
+attempt, a subagent - reads the same row; and, read first, the own combination of a review subagent of the accepted
+second program (`sc`, ADR-1882, `agent_hub.agents.review_child`)."""
 SESSION = (
     "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + DECIDED_MODEL + ","
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
     " d.kind = 'platform', %s = ANY(d.features), s.task_id, s.model_id, " + BOUND_FAMILY + ","
     " s.bound_family IS NOT NULL, (SELECT a.wait->>'until' FROM hub.session_access a WHERE a.session_id = s.id),"
-    " " + LOGS_READ + ", c.agent_program, c.provider_family, c.access_kind,"
+    " " + LOGS_READ + ", COALESCE(sc.agent_program, c.agent_program), COALESCE(sc.provider_family,"
+    " c.provider_family), COALESCE(sc.access_kind, c.access_kind),"
     " COALESCE(s.agent_profile, t.agent_profile) IS NOT NULL,"
     " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL, t.urgency"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
@@ -1950,6 +1964,17 @@ def _orchestrator(connection: Connection, facts: Facts) -> bool:
     return profile is not None and profile.name == ORCHESTRATOR
 
 
+def _open_pull(connection: Connection, subject: urgency.Subject) -> bool:
+    """The session's task works on an open pull request waiting for no person while the switch `open_pull_guard` is
+    on (ADR-1517, "Never paused"): the rule never holds it. Asked only for a session the rule would otherwise hold."""
+    from agent_hub.openpulls.store import works_on_open_pull  # noqa: PLC0415 - the guard imports the sessions area
+
+    known = bound.access()
+    if known is None or not known.features.enabled(OPEN_PULL_GUARD):
+        return False
+    return works_on_open_pull(connection, subject.task)
+
+
 def _subject(  # noqa: PLR0917 - the parts of the session the rule judges
     connection: Connection,
     facts: Facts,
@@ -2026,6 +2051,7 @@ def _over(
         figure=once.figures,
         held=once.holds,
         orchestrator=lambda: _orchestrator(connection, facts),
+        open_pull=lambda: _open_pull(connection, subject),
     )
     if not verdict.hold:
         return order, verdict
@@ -2521,7 +2547,9 @@ def adopt(connection: Connection, device: UUID, now: datetime, effects: Effects 
 
 # --- the order on the wire ---
 
-ORDERS = "SELECT session_id, seq, kind, source, key, wait, cause FROM hub.session_access WHERE session_id = ANY(%s)"
+ORDERS = (
+    "SELECT session_id, seq, kind, source, key, wait, cause FROM hub.session_access WHERE session_id = ANY(%s::uuid[])"
+)
 
 
 def orders(connection: Connection, sessions: Iterable[UUID | str]) -> dict[str, dict[str, Any]]:
@@ -2532,7 +2560,7 @@ def orders(connection: Connection, sessions: Iterable[UUID | str]) -> dict[str, 
     then names the reason."""
     found: dict[str, dict[str, Any]] = {}
     wanted = sorted({str(session) for session in sessions})
-    for session, seq, kind, source, key, wait, cause in connection.execute(ORDERS, (wanted,)).fetchall():
+    for session, seq, kind, source, key, wait, cause in connection.execute(ORDERS, (uuid_array(wanted),)).fetchall():
         order: dict[str, Any] = {"seq": seq, "kind": kind, "wait": wait, "cause": cause}
         if source is not None:
             order["source"] = source

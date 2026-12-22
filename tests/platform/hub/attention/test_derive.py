@@ -18,6 +18,7 @@ from tests.platform.contracts.harness import CONTRACTS
 MAIN = uuid.UUID(int=1)
 OP = uuid.UUID(int=2)
 OLDER = uuid.UUID(int=3)
+WAIT_UNTIL = datetime(2026, 12, 19, 18, 0, tzinfo=UTC)
 
 
 def _inputs(task_state: str, **fields: Any) -> Inputs:
@@ -156,10 +157,11 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
                 "idle",
                 main_state="suspended",
                 main_reason="model_quota_exhausted",
+                main_wait_until=WAIT_UNTIL,
                 main_dfx_choice=True,
                 asked=_op("human.question", "succeeded"),
             ),
-            Attention("needs_decision", "quota_choice", "session", MAIN),
+            Attention("needs_decision", "quota_choice", "session", MAIN, WAIT_UNTIL),
         ),
         # ... after every other decision the answer needs first (`BEFORE_ANSWER`, Review 1 of #1229): a device of a
         # scheduling task, the credit of an idle task and of a refused operation
@@ -381,6 +383,23 @@ def test_a_main_session_waiting_for_model_quota() -> None:
     )
     assert derive.derive(_inputs("idle", main_state="idle", main_reason="model_quota_exhausted")) == Attention(
         "done", "idle"
+    )
+    # 2026-12-19 (tasks #1718 and #2216): the reason outlives the wait the hub lifted (`wait_until` cleared); the
+    # session waits for nothing - its next prompt resumes it - and the task shows no pause that goes on by itself
+    lifted = {"main_state": "suspended", "main_reason": "model_quota_exhausted"}
+    assert derive.derive(_inputs("idle", **lifted)) == Attention("done", "idle")
+    assert derive.derive(_inputs("idle", main_dfx_choice=True, **lifted)) == Attention("done", "idle")
+    assert not derive.waits("suspended", "model_quota_exhausted", None)
+    assert derive.waits("suspended", "model_quota_exhausted", until)
+    # Review 1 of #1859: an order without an access that still waits keeps its wait in no `wait_until` - the session
+    # still waits; and credit first: while the org's credit is used up the device keeps it suspended
+    assert derive.derive(_inputs("idle", main_order_waits=True, **lifted)) == Attention(
+        "blocked", "quota_wait", "session", MAIN
+    )
+    assert derive.waits("suspended", "model_quota_exhausted", None, order_waits=True)
+    assert not derive.waits("idle", None, None, order_waits=True)  # an order that waits pauses no idle session here
+    assert derive.derive(_inputs("idle", credit_exhausted=True, **lifted)) == Attention(
+        "needs_decision", "credit_empty", "session", MAIN
     )
     # a wait time holds any live main session (KOR-50: the item session_wait), an ended one never
     assert derive.derive(_inputs("working", main_state="working", main_wait_until=until)) == wait

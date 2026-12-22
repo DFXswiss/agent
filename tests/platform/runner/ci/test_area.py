@@ -2058,8 +2058,47 @@ def test_a_central_build_of_an_organization_without_credit_ends_error(
 ) -> None:
     world.exhausted.add(ORG)  # the credit check when the VM is asked for
     built, log, _metered = _central(world, spool, central_order(), monkeypatch)
-    assert (built.outcome, built.reason, built.workvm_id) == ("failed", "error", None)
-    assert "code=credit_exhausted" in log
+    assert (built.outcome, built.reason, built.workvm_id) == ("failed", "error", None)  # never `refused`: no device
+    assert "code=credit_exhausted" in log  # of the organization would admit it (ADR-1774 section 1.4, fail closed)
+
+
+def test_a_device_without_room_refuses_the_vm_before_it_exists(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1774 section 1.4: the one physical check of a VM the hub placed finds no room - no VM, no job, the command
+    never ran - and only that refusal is `refused` (`central_build.refused_before_start`)."""
+    world.scripts[build_command(SHA)] = (b"#1 DONE\n", "exited", 0)
+    world.built = BUILT
+    world.free_mib = 0  # the device's RAM is taken
+    built, log, after = _central(world, spool, central_order(), monkeypatch)
+    assert (built.outcome, built.reason, built.workvm_id) == ("failed", central_build.REFUSED, None)
+    assert world.started == []  # no command ran
+    assert [vm for vm in after if vm.vm_kind == "ci"] == []
+    assert "code=placed_refused" in log
+    assert not (spool / f"{BUILD_ID}.image").exists()
+
+
+def test_one_device_and_two_devices_build_the_same_image(
+    world: World, tmp_path: Path, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The comparison of ADR-1774 section 6 at the device: the build on the only device with room, and the same order
+    first refused by a device without room (A) and then built by a device with room (B), give the same image archive,
+    the same command once and the same reason-free result; A ran nothing."""
+    world.scripts[build_command(SHA)] = (b"#1 DONE\n", "exited", 0)
+    world.built = BUILT
+    alone, _log, _after = _central(world, spool, central_order(), monkeypatch)
+    once = list(world.started)
+    world.started.clear()
+    refusing = World(dsn=world.dsn, tmp=tmp_path / "a")
+    (tmp_path / "a").mkdir()
+    refusing.free_mib = 0
+    refused, _log, _after = _central(refusing, spool, central_order(), monkeypatch)
+    assert (refused.reason, refusing.started) == (central_build.REFUSED, [])
+    moved, _log, _after = _central(world, spool, central_order(placement=2), monkeypatch)
+    assert (moved.outcome, moved.size, moved.sha256) == (alone.outcome, alone.size, alone.sha256)
+    assert [(item["command"], item["cwd"], item["env"]) for item in world.started] == [
+        (item["command"], item["cwd"], item["env"]) for item in once
+    ]
 
 
 def test_a_cancelled_central_build_deletes_its_vm_and_leaves_no_image(

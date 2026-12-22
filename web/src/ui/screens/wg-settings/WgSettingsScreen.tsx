@@ -15,12 +15,14 @@
 // agent and ended by the writers of the workgroup. Last, for every reader:
 // the release of the
 // workgroup for production logs and the record of its log queries (`ProductionLogsSection.tsx`, ADR-775), switched by
-// the organization's admins.
+// the organization's admins. The workgroup's deploy targets
+// (`release/DeployTargetsSection.tsx`, ADR-849 section 4), created and retired by its writers.
 import { type FormEvent, useEffect, useId, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { USER, WG } from '../../../core/log/state';
 import { mergeRequestsOn } from '../../../core/work/features';
 import { MergeGrantsSection } from '../../merges/MergeGrantsSection';
+import { DeployTargetsSection } from '../../release/DeployTargetsSection';
 import { pullOnce } from '../../../core/tasks/pull';
 import {
   type FieldError,
@@ -348,6 +350,18 @@ export function WgSettingsScreen() {
       />
       <MacBookingSection wg={wg} writer={state.canWriteWg(userId, wg)} />
       <ProductionLogsSection wg={wg} admin={state.isAdmin(userId)} />
+      <DeployTargetsSection
+        org={org}
+        wg={wg}
+        writer={state.canWriteWg(userId, wg)}
+        members={[...state.principals.values()]
+          .filter(
+            (principal) =>
+              principal.kind === USER && state.member(principal.id) !== null && state.canRead(principal.id, WG, wg),
+          )
+          .map((principal) => principal.id)
+          .sort()}
+      />
       {state.canRelease(userId, wg) && <SupportSection org={org} wg={wg} state={state} directory={directory} />}
       {mergesOn && (
         <MergeGrantsSection

@@ -12,6 +12,7 @@ import io
 import json
 import os
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -301,12 +302,149 @@ def test_file_helpers(tmp_path: Path) -> None:
     assert os.access(copy, os.X_OK)
 
 
-def test_second_layer_needs_an_elf_interpreter(tmp_path: Path) -> None:
+def test_second_layer_needs_an_elf_program(tmp_path: Path) -> None:
     script = tmp_path / "claude"
     script.write_text("#!/bin/sh\n")
-    with pytest.raises(OSError, match="has no ELF interpreter") as info:
+    with pytest.raises(OSError, match="is not an ELF file") as info:
         probe.restrict_like_a_session(str(script), [])
     assert info.value.errno == errno.ENOEXEC
+
+
+PT_LOAD = 1
+
+
+def elf(path: Path, *, interpreter: str | None = None, e_type: int = 2, version: int = 1, phnum: int | None = None,
+        ident: bytes = b"\x7fELF\x02\x01\x01") -> Path:  # fmt: skip
+    """A little-endian ELF64 file with a ``PT_LOAD`` and, when ``interpreter`` is given, a ``PT_INTERP`` header."""
+    entries = [(PT_LOAD, 0, 0)]
+    data = b""
+    if interpreter is not None:
+        data = interpreter.encode() + b"\0"
+        entries.append((probe_landlock().PT_INTERP, 64 + 56 * 2, len(data)))
+    count = len(entries) if phnum is None else phnum
+    header = ident.ljust(16, b"\0") + struct.pack("<HHIQQQIHHHHHH", e_type, 183, version, 0, 64, 0, 0, 64, 56, count,
+                                                    0, 0, 0)  # fmt: skip
+    table = b"".join(struct.pack("<IIQQQQQQ", kind, 4, offset, 0, 0, size, size, 1) for kind, offset, size in entries)
+    path.write_bytes(header + table.ljust(56 * 2, b"\0") + data)
+    return path
+
+
+def probe_landlock() -> Any:
+    return probe._landlock()
+
+
+def test_a_dynamic_program_keeps_its_own_loader(tmp_path: Path) -> None:
+    loader = tmp_path / "ld.so"
+    loader.write_bytes(b"\x7fELF")
+    program = elf(tmp_path / "program", interpreter=str(loader))
+    assert probe.loader_of(probe_landlock(), str(program)) == str(loader)
+
+
+def test_a_static_program_gets_the_systems_real_loader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A static executable (the second program's pinned build) has no ``PT_INTERP``: the loader checks then run the
+    system's real loader, the one of ``SYSTEM_BINARY``, which the session's ruleset makes no exception for."""
+    loader = tmp_path / "ld-linux.so"
+    loader.write_bytes(b"\x7fELF")
+    monkeypatch.setattr(probe, "SYSTEM_BINARY", str(elf(tmp_path / "id", interpreter=str(loader))))
+    static = elf(tmp_path / "codex")
+    assert probe.loader_of(probe_landlock(), str(static)) == str(loader)
+    static_pie = elf(tmp_path / "codex-pie", e_type=3)
+    assert probe.loader_of(probe_landlock(), str(static_pie)) == str(loader)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the system loader of a Linux guest")
+def test_a_static_program_gets_the_real_loader_of_this_system(tmp_path: Path) -> None:
+    found = probe.loader_of(probe_landlock(), str(elf(tmp_path / "codex")))
+    assert found == probe_landlock().elf_interpreter(probe.SYSTEM_BINARY)
+    assert os.path.isfile(found)
+    assert os.path.isabs(found)
+
+
+@pytest.mark.parametrize(
+    ("system", "reason"),
+    [("static", "no ELF loader"), ("missing-loader", "no ELF loader"), ("script", "is not an ELF file")],
+)
+def test_without_a_real_system_loader_the_layer_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: str, reason: str
+) -> None:
+    if system == "static":
+        found = elf(tmp_path / "id")
+    elif system == "missing-loader":
+        found = elf(tmp_path / "id", interpreter=str(tmp_path / "absent-ld.so"))
+    else:
+        found = tmp_path / "id"
+        found.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(probe, "SYSTEM_BINARY", str(found))
+    with pytest.raises(OSError, match=reason) as info:
+        probe.loader_of(probe_landlock(), str(elf(tmp_path / "codex")))
+    assert info.value.errno == errno.ENOEXEC
+
+
+@pytest.mark.parametrize(
+    ("options", "reason"),
+    [
+        ({"e_type": 1}, "no ELF executable"),  # a relocatable object
+        ({"e_type": 4}, "no ELF executable"),  # a core file
+        ({"version": 0}, "no ELF executable"),
+        ({"phnum": 0}, "no ELF executable"),
+        ({"ident": b"\x7fELF\x03\x01\x01"}, "is not an ELF file"),  # unknown class
+        ({"ident": b"\x7fELF\x02\x01\x00"}, "malformed ELF header"),  # ELF version of the ident
+    ],
+)
+def test_a_malformed_program_is_refused(tmp_path: Path, options: dict[str, Any], reason: str) -> None:
+    program = elf(tmp_path / "codex", **options)
+    with pytest.raises(OSError, match=reason) as info:
+        probe.loader_of(probe_landlock(), str(program))
+    assert info.value.errno == errno.ENOEXEC
+
+
+def test_a_truncated_program_or_a_directory_is_refused(tmp_path: Path) -> None:
+    short = tmp_path / "short"
+    short.write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 20)
+    for path, reason in ((short, "is not an ELF file"), (tmp_path, "is not a regular file")):
+        with pytest.raises(OSError, match=reason):
+            probe.check_elf_executable(str(path))
+
+
+def test_the_layer_is_installed_for_a_static_program_after_its_loader_is_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session's own ruleset is applied for a static program as for a dynamic one (no skip), after the loader was
+    read: the layer no longer lets the probe read ``SYSTEM_BINARY``."""
+    loader = tmp_path / "ld-linux.so"
+    loader.write_bytes(b"\x7fELF")
+    monkeypatch.setattr(probe, "SYSTEM_BINARY", str(elf(tmp_path / "id", interpreter=str(loader))))
+    real = probe_landlock()
+    order: list[str] = []
+
+    class Fake:
+        PT_INTERP = real.PT_INTERP
+
+        @staticmethod
+        def elf_interpreter(path: str) -> str | None:
+            order.append(f"read {Path(path).name}")
+            return real.elf_interpreter(path)  # type: ignore[no-any-return]
+
+        class Kernel:
+            def abi(self) -> int:
+                return 6
+
+        @staticmethod
+        def parse_args(args: list[str]) -> list[str]:
+            return args
+
+        @staticmethod
+        def plan(options: list[str], abi: int) -> tuple[list[str], int]:
+            return options, abi
+
+        @staticmethod
+        def apply(plan: tuple[list[str], int], kernel: object) -> None:
+            order.append(f"apply {plan[0][-1]}")
+
+    monkeypatch.setattr(probe, "_landlock", lambda: Fake)
+    static = elf(tmp_path / "codex")
+    assert probe.restrict_like_a_session(str(static), ["--session-dir", "/srv/sessions/x"]) == str(loader)
+    assert order == ["read codex", "read id", f"apply {static}"]
 
 
 def test_landlock_module_must_exist(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,8 +1,9 @@
-"""The work VMs' disk figures of the heartbeat and the hub's final answer `impossible` (contracts/changes/WORK-DISK.md).
+"""The work VMs' disk figures of the heartbeat and the hub's final answer `impossible`
+(contracts/changes/DISK-MEASURED.md, WORK-DISK.md; #1855).
 
-The runner only measures and reports (rule E-76): the room a new work VM may still be promised, the disk of the ready
-pool entries a start gives back, and the most one work VM can ever get; the hub judges them. When the hub answers a
-start `impossible`, the start ends at once with the hub's message and is not asked again by the runner.
+The runner only measures and reports (rule E-76): the free space per volume and what the disks there may still take,
+the disk of the image's clone base and what the ready agent pool VMs would give back; the hub judges them. When the hub
+answers a start `impossible`, the start ends at once with the hub's message and is not asked again by the runner.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from agent_runner import registry, vm_size
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.vm import capacity, tasks
+from agent_runner.vm import diskfit, tasks
 from agent_runner.workvm import capacity as workvm_capacity
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records, service
@@ -30,6 +31,7 @@ from agent_runner.workvm.records import Pooled
 from .kit import START, World, session
 
 GIB = 1024
+GIB_BYTES = 1024**3
 
 
 @pytest.fixture
@@ -38,99 +40,87 @@ def world(runner_dsn: str, tmp_path: Path) -> World:
     return World(dsn=runner_dsn, tmp=tmp_path)
 
 
-def figures(
-    world: World,
-    room: int | None,
-    most: int | None,
-    *,
-    ready: int = 0,
-    agent_pool: int = 0,
-    booting: bool = True,
-    **settings: Any,
-) -> dict[str, int]:
+def figures(world: World, free: int | None, *, ready: int = 0, agent_pool: int = 0, **settings: Any) -> dict[str, int]:
+    """The heartbeat's disk figures of a device with `free` GiB measured free, `ready` ready work VM pool entries and
+    one entry that boots, and an agent pool of `agent_pool` GiB."""
     world.settings = manager_module.Settings(**{**world.settings.__dict__, **settings})
-
-    async def disk_room(_pool_gib: int) -> int | None:
-        return room
-
-    async def disk_max() -> int | None:
-        return most
+    world.disk_free_gib = free
 
     async def pool_gib() -> int:
         return agent_pool
 
     async def body(vms: WorkVms) -> dict[str, int]:
-        vms.deps = dataclasses.replace(
-            vms.deps, disk_room_gib=disk_room, disk_max_gib=disk_max, agent_pool_gib=pool_gib
-        )
+        vms.deps = dataclasses.replace(vms.deps, agent_pool_gib=pool_gib)
         for index in range(ready):
             await records.pool_add(vms.deps.db, Pooled(f"wp-t-{index}", index, "img", 8192, "ready", START))
-        if booting:
-            await records.pool_add(vms.deps.db, Pooled("wp-t-boot", 9, "img", 8192, "starting", START))
+        await records.pool_add(vms.deps.db, Pooled("wp-t-boot", 9, "img", 8192, "starting", START))
         return await vms.disk_figures()
 
     return world.run(body)
 
 
-def test_the_figures_of_a_device_of_the_class_sold(world: World) -> None:
-    """The M6 of the owner's order, 228 - 40 reserve - 60 pinned agent VM - 60 ready agent pool VM: 68 GiB room and
-    188 GiB at most, the agent pool VM adds its 60 GiB (no quota); one ready work VM pool entry (the pool's 4 cores,
-    60 GiB) is given back by a start, one that boots is not."""
-    found = figures(world, 68, 188, ready=1, agent_pool=60, vm_class=vm_size.M6)
+@pytest.mark.parametrize("vm_class", [vm_size.M6, vm_size.M5])
+def test_every_class_reports_its_measured_figures(world: World, vm_class: str) -> None:
+    """An M6 of 2026-12-19 with 110 GiB really free: the figures are the measured free space and what the two pool
+    entries (the pool's 4 cores each, ready or booting) may still take - no volume total, no reserve, no quota, and the
+    same on class M5, which reported nothing before and was granted blindly."""
+    found = figures(world, 110, ready=1, agent_pool=60, vm_class=vm_class)
+    pool_disk = vm_size.disk_gib(4, vm_class)
+    measured_s = found.pop("disk_measured_s")
     assert found == {
-        "workvm_disk_room_mib": 68 * GIB,
-        "workvm_disk_reclaim_mib": 60 * GIB,
-        "workvm_disk_pool_mib": 60 * GIB,
-        "workvm_disk_max_mib": 188 * GIB,
+        "disk_container_free_mib": 110 * GIB,
+        "disk_container_growth_mib": 2 * pool_disk * GIB,
+        # review 2 of #1855: what a start takes back by itself - the ready pool entry, which a start of its cores
+        # takes and any other start drops when its disk is short
+        "workvm_disk_reclaim_mib": pool_disk * GIB,
         "workvm_disk_base_mib": 0,
+        "workvm_disk_pool_mib": 60 * GIB,
     }
+    # when it was measured, on the runner's clock, before the measurement (`diskroom.RESERVED_SQL`)
+    assert measured_s == int(START.timestamp())
 
 
-def test_a_quota_bounds_the_room_the_pool_and_the_most(world: World) -> None:
-    """A new mini with a work VM quota of 100 GiB: the quota less what the work VMs and the pool hold bounds the room
-    and what the agent pool adds, and no VM ever gets more than the quota."""
-    found = figures(world, 68, 188, agent_pool=60, booting=False, vm_class=vm_size.M6, disk_quota_gib=100)
-    # nothing of the quota is used: room 68, with the agent pool 128 but at most the quota's 100
-    assert (found["workvm_disk_room_mib"], found["workvm_disk_pool_mib"]) == (68 * GIB, 32 * GIB)
-    assert found["workvm_disk_max_mib"] == 100 * GIB
-    used = figures(world, 150, 188, ready=1, agent_pool=60, vm_class=vm_size.M6, disk_quota_gib=100)
-    # the two work pool entries hold 2 x 60 GiB of the quota: nothing left, never below 0, and the agent pool adds none
-    assert (used["workvm_disk_room_mib"], used["workvm_disk_pool_mib"]) == (0, 0)
+def test_a_pool_entry_of_a_larger_base_counts_the_disk_its_clone_really_got(world: World) -> None:
+    """Review 1 of #1855 at the merge of develop (dfa7a4b): #1858 records the disk a pool entry's clone really got, and
+    one cloned from an older, larger base keeps it (`Pooled.disk_gib`). The measured growth and what a start takes back
+    count that disk - 100 GiB here beside the pool's 60 -, never the pool's size: else the hub could promise bytes
+    the entry may still write. An entry without a recorded disk counts the pool's size (`records.disk_in_use`)."""
+    world.disk_free_gib = 200
+    pool_disk = vm_size.disk_gib(4, world.settings.vm_class)
+
+    async def body(vms: WorkVms) -> dict[str, int]:
+        await records.pool_add(vms.deps.db, Pooled("wp-t-large", 0, "img", 8192, "ready", START, 100))
+        await records.pool_add(vms.deps.db, Pooled("wp-t-boot", 9, "img", 8192, "starting", START))
+        return await vms.disk_figures()
+
+    found = world.run(body)
+    assert found["disk_container_growth_mib"] == (100 + pool_disk) * GIB
+    assert found["workvm_disk_reclaim_mib"] == 100 * GIB
 
 
-def test_a_stopped_work_vm_counts_as_reclaimable_and_the_base_bounds_the_need(world: World) -> None:
-    """Review 1 of 6b97463: a start short of disk drops the oldest stopped work VM, so its disk is reclaimable; the
-    base of the image the device asked last is reported (no clone gets less)."""
+def test_a_stopped_work_vm_counts_with_its_whole_disk_and_the_base_bounds_the_need(world: World) -> None:
+    """A stopped work VM may grow again once it runs: its whole disk counts (its blocks' sharing is not known); the base
+    of the image the device asked last is reported (no clone gets less)."""
     world.settings = manager_module.Settings(**{**world.settings.__dict__, "vm_class": vm_size.M6})
     assert world.image is not None
     world.bases[world.image] = 50
     world.known_bases[world.image] = 50
-
-    async def disk_room(_pool_gib: int) -> int | None:
-        return 10
-
-    async def disk_max() -> int | None:
-        return 188
+    world.disk_free_gib = 200
 
     async def body(vms: WorkVms) -> dict[str, int]:
         await vms.request(session(), {"cpus": 1})
         [row] = await records.live(vms.deps.db)
         await vms.stop(row, reason="idle")
-        vms.deps = dataclasses.replace(vms.deps, disk_room_gib=disk_room, disk_max_gib=disk_max)
         return await vms.disk_figures()
 
     found = world.run(body)
-    assert (found["workvm_disk_reclaim_mib"], found["workvm_disk_base_mib"]) == (50 * GIB, 50 * GIB)
+    assert (found["disk_container_growth_mib"], found["workvm_disk_base_mib"]) == (50 * GIB, 50 * GIB)
+    # the stopped work VM is what a start takes back by itself when its disk is short (`_drop_one_stopped`)
+    assert found["workvm_disk_reclaim_mib"] == 50 * GIB
 
 
-@pytest.mark.parametrize(("room", "most"), [(None, 188), (68, None)])
-def test_an_unknown_volume_reports_nothing(world: World, room: int | None, most: int | None) -> None:
-    assert figures(world, room, most, vm_class=vm_size.M6) == {}
-
-
-def test_a_device_not_held_to_the_sum_reports_nothing(world: World) -> None:
-    """An M5 Studio is handed out several times over: no figure, so the hub leaves its disk to its own check."""
-    assert figures(world, 68, 188, vm_class=vm_size.M5) == {}
+def test_an_unknown_free_space_reports_nothing(world: World) -> None:
+    assert figures(world, None, vm_class=vm_size.M6) == {}
 
 
 def yield_world(
@@ -142,15 +132,17 @@ def yield_world(
     prepare: Callable[[WorkVms], Awaitable[None]] | None = None,
     failing_finish: bool = False,
 ) -> tuple[list[str], list[str], Callable[[], Any], list[str]]:
-    """A work start against a hub that answers `answers` in turn (then `closed`), on a device whose disk room is 0 and
-    becomes `freed` GiB once `pool_vms` ready agent pool VMs are all claimed; `prepare` runs first in the work VMs."""
+    """A work start against a hub that answers `answers` in turn (then `closed`), on a device whose measured free
+    disk is 0 and becomes `freed` GiB once `pool_vms` ready agent pool VMs are all claimed; `prepare` runs first in the
+    work VMs."""
     world.settings = manager_module.Settings(**{**world.settings.__dict__, "vm_class": vm_size.M6})
     claimed: list[str] = []
     finished: list[str] = []
     sent: list[str] = []
 
-    async def disk_room(_pool_gib: int) -> int | None:
-        return freed if len(claimed) == pool_vms else 0
+    async def disk_measured(_pool_gib: int) -> diskfit.Figures | None:
+        free = freed if len(claimed) == pool_vms else 0
+        return diskfit.figures(free * GIB_BYTES, None, [])
 
     async def claim() -> Any:
         if len(claimed) == pool_vms:
@@ -171,7 +163,9 @@ def yield_world(
         return answer() if callable(answer) else answer
 
     async def body(vms: WorkVms) -> Any:
-        vms.deps = dataclasses.replace(vms.deps, start_request=start, disk_room_gib=disk_room, claim_agent_pool=claim)
+        vms.deps = dataclasses.replace(
+            vms.deps, start_request=start, disk_measured=disk_measured, claim_agent_pool=claim
+        )
         if prepare is not None:
             await prepare(vms)
         return await vms.request(session(), {"cpus": 1})
@@ -332,22 +326,6 @@ def test_the_agent_pool_hooks_reach_the_vm_areas_pool(monkeypatch: pytest.Monkey
     assert asyncio.run(defaults()) == (0, None)
 
 
-def test_the_most_one_vm_gets(monkeypatch: pytest.MonkeyPatch) -> None:
-    sizes = iter([228, None])
-    monkeypatch.setattr(service, "disk_total_gib", lambda _home: next(sizes))
-
-    async def read(vm_class: str) -> int | None:
-        return await service.disk_max_of(vm_class, lambda: "/home")()
-
-    async def unknown() -> int | None:
-        return await manager_module._no_disk_max()  # the default of `Deps.disk_max_gib`
-
-    assert asyncio.run(read(vm_size.M6)) == 228 - capacity.HOST_DISK_RESERVE_GIB
-    assert asyncio.run(read(vm_size.M6)) is None
-    assert asyncio.run(read(vm_size.M5)) is None
-    assert asyncio.run(unknown()) is None
-
-
 def test_the_area_reports_its_figures_through_the_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     """`workvm.capacity.FIGURES` is found by the registry and merged by the VM area into the heartbeat."""
     assert workvm_capacity.FIGURES in registry.capacity_figures()
@@ -399,3 +377,17 @@ def test_the_hubs_impossible_ends_the_start_with_its_message() -> None:
     assert (waited.value.retryable, waited.value.retry_after) == (True, manager_module.ASK_AGAIN_S)
     assert asyncio.run(link({"state": "waiting"}).start_request({})) == "waiting"
     assert asyncio.run(link({"state": "grant_yield"}).start_request({})) == manager_module.GRANT_YIELD
+
+
+def test_the_last_check_of_a_clone_holds_a_legacy_work_volume_as_well(world: World) -> None:
+    """Review 1 of #1855: while the work volume still has a limit of its own, the runner's last check of a clone needs
+    room there as well as in the container (`WorkVms._disk_fits`)."""
+
+    async def body(vms: WorkVms) -> list[bool]:
+        async def measured(_pool_gib: int) -> diskfit.Figures:
+            return diskfit.Figures(100 * GIB, 10 * GIB, 30 * GIB, 20 * GIB)
+
+        vms.deps = dataclasses.replace(vms.deps, disk_measured=measured)
+        return [await vms._disk_fits(9, 1, pool_gib=15), await vms._disk_fits(11, 1, pool_gib=15)]
+
+    assert world.run(body) == [True, False]

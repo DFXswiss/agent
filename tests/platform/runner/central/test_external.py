@@ -813,6 +813,15 @@ def test_the_fields_of_a_mount_spec() -> None:
         # ... and so, fail closed, any non-literal character after cargo in its command, also without a build
         f'FROM rust{PIN}\nRUN cargo fetch --manifest-path "$D/Cargo.toml"\n',
         f'FROM rust{PIN}\nRUN echo "installing cargo"\n',
+        # Review 2 of #1806: the redirections &> and &>> stay in their command, and ~ is the value of HOME
+        f"FROM rust{PIN}\nRUN cargo &>/dev/null build --release\n",
+        f"FROM rust{PIN}\nRUN cargo &>>log install foo\n",
+        f'FROM rust{PIN}\nSHELL ["/bin/bash", "-c"]\nRUN cargo &>/dev/null build --release\n',
+        f'FROM rust{PIN}\nSHELL ["/bin/bash", "-c"]\nRUN cargo &>>log install foo\n',
+        f"FROM rust{PIN}\nENV HOME=build\nRUN cargo ~\n",
+        f"FROM rust{PIN}\nRUN export HOME=build && cargo ~ --release\n",
+        f"FROM rust{PIN}\nRUN export HOME=install && cargo ~ ripgrep\n",
+        f'FROM rust{PIN}\nENV HOME=build\nRUN ["sh","-c","cargo ~"]\n',
     ],
 )
 def test_an_unlocked_cargo_build_of_the_exec_form_is_refused(text: str) -> None:
@@ -985,6 +994,7 @@ def test_a_cargo_command_without_a_build_passes() -> None:
         "apt-get install -y cargo",
         'rm -rf "/usr/local/cargo/registry"',
         'chown -R "$USER" /usr/local/cargo',
+        "cp x ~/y && mkdir -p ~/.cargo",  # ~ in commands without cargo (Review 2 of #1806)
     ],
 )
 def test_paths_through_a_cargo_directory_are_no_cargo_build(command: str) -> None:
@@ -1067,6 +1077,7 @@ def test_a_posix_shell_with_fixed_options_passes(shell: str) -> None:
         "cargo build --target-dir x\f--locked",
         "cargo build --target-dir x\xa0--locked",
         "a-b=c cargo build --locked",  # a word with `=` that is no assignment: another program runs cargo
+        "cargo build --locked --target-dir ~",  # `~`, the value of HOME (Review 2 of #1806)
     ],
 )
 def test_each_character_class_the_contract_excludes_is_refused(command: str) -> None:

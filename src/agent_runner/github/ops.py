@@ -38,7 +38,15 @@ from typing import Any
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.github import app, gitobj, quota, reach
-from agent_runner.github.client import TOKEN_RE, GitHubClient, GitHubError, ReadyRefused, TextRefused, settings_for
+from agent_runner.github.client import (
+    TOKEN_RE,
+    GitHubClient,
+    GitHubError,
+    HubMismatchRefused,
+    ReadyRefused,
+    TextRefused,
+    settings_for,
+)
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.operations.records import Operation
 from agent_runner.orgs.db import session
@@ -291,6 +299,8 @@ def failure(error: GitHubError, *, not_found: str = "not_found") -> OperationFai
         return OperationFailed("params_invalid", message=error.refusal)
     if isinstance(error, ReadyRefused):  # refused before it was sent (ADR-1298): no Ready without the Ready rule
         return OperationFailed("rights_denied", message=error.refusal)
+    if isinstance(error, HubMismatchRefused):  # refused before it was sent (ADR-1778): the device's hubs disagree
+        return OperationFailed("rights_denied", message=error.refusal)
     return _github_failure(error, not_found=not_found)
 
 
@@ -326,6 +336,8 @@ def executor(body: Body, *, not_found: str = "not_found") -> Callable[[Operation
         except GitHubError as error:
             if isinstance(error, ReadyRefused):
                 ready_refused(ctx, "ready_not_permitted")
+            if isinstance(error, HubMismatchRefused):  # no access hint: the device itself is misconfigured (ADR-1778)
+                raise failure(error) from None
             raise _refused(client, ctx, error) or failure(error, not_found=not_found) from None
 
     return run

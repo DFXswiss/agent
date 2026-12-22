@@ -9,7 +9,7 @@ those of macOS 27 on the runner device (fixtures under `tests/platform/runner/me
 | `sysctl -n hw.memsize hw.ncpu kern.boottime` | `parse_sysctl` | memory bytes, CPU count, boot time (epoch seconds) |
 | `top -l 2 -n 0 -s 1` | `parse_top_idle` | idle percent of the last sample (the first one is since boot) |
 | `vm_stat` | `parse_vm_stat` | used bytes: anonymous - purgeable + wired + occupied by the compressor |
-| `df -k <dir>` | `parse_df` | used and total bytes of the volume |
+| `df -k <dir>` | `parse_df` | used (total less available) and total bytes of the volume |
 | `netstat -ib` | `parse_netstat` | received/transmitted bytes of the active interfaces |
 | `lsof -F pn <file>...` | `parse_lsof` | the processes holding each file |
 | `ps -o pid=,%cpu=,rss=,etime= -p <pids>` | `parse_ps` | `ProcessStat` per PID |
@@ -169,12 +169,16 @@ def parse_vm_stat(text: str) -> int:
 
 
 def parse_df(text: str) -> tuple[int, int]:
-    """`(used, total)` bytes of the single volume line of `df -k`."""
+    """`(used, total)` bytes of the single volume line of `df -k`: used is the total less the available space, never
+    the column `Used`. On APFS `Used` counts the one volume only, while `Available` is the free space of the whole
+    container that the volume shares with the system and other volumes; total less available is what really limits the
+    device, so the used share and the free space fit together (never below zero)."""
     lines = text.splitlines()
     match = _DF_RE.match(lines[1]) if len(lines) == 2 else None
     if match is None:
         raise ProbeError("df")
-    return int(match.group(3)) * KIB, int(match.group(2)) * KIB
+    total, available = int(match.group(2)) * KIB, int(match.group(4)) * KIB
+    return max(total - available, 0), total
 
 
 def parse_netstat(text: str) -> tuple[int, int]:

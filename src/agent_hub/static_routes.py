@@ -66,6 +66,9 @@ SPA_ROUTES = (
     "/o/{org}/messages/{member}/all",
     "/o/{org}/workgroups",
     "/o/{org}/pulls",
+    # the one entry "Pull Requests" (ADR-1516 section 5): every repository of the overview and one repository's
+    "/o/{org}/pulls/repos",
+    "/o/{org}/pulls/repos/{owner}/{name}",
     "/o/{org}/pulls/all",
     "/o/{org}/pulls/people",
     "/o/{org}/pulls/obligations",
@@ -78,7 +81,7 @@ SPA_ROUTES = (
     "/o/{org}/repos/{owner}/{name}",
     # an address of before (the watched repository, the retired manage page) that the web client leads to `/repos`
     "/o/{org}/repos/{former}",
-    # the open pull request overview (ADR-1516)
+    # the former addresses of the open pull request overview (ADR-1516), which the web client leads to `/pulls`
     "/o/{org}/open-pulls",
     "/o/{org}/open-pulls/all",
     "/o/{org}/starts",

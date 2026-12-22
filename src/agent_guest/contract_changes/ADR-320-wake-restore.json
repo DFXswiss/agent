@@ -1,0 +1,4 @@
+{
+  "summary": "The hosted orchestrator after a wake without input: a main session that resumed its conversation and waits in its terminal (prompt_delivering, the runner reports it idle) takes the import of its claimed orchestrator, the reload with the second MCP server, the MCP socket and a Telegram text; a paused one is served again after its agent started again; the import creates the missing state directory below /var/lib/agent-orch as the account's 0700 directory without following a link (ADR-320 section 4).",
+  "parts": []
+}

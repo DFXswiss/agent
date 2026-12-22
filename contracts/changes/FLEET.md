@@ -37,6 +37,12 @@ Additive changes (ADR-027 section 3). 03-api.md section 4.11, 08-monitoring.md s
   the light from `mem_total_bytes` and `mem_used_bytes` (MemTotal and MemTotal − MemAvailable), so only the `reserve`
   alarm is possible and pressure, OOM kills and swap stay unknown until the VM's image has the new guest.
 - `enums/ui-views.json`: the view type `platform-fleet` (`/platform/fleet`); an older hub counts it as `other`.
+- `api/platform-fleet.response.json`: the kind `ci`, reserved until then, names a work VM the hub knows as a CI VM
+  (`hub.ci_vm`, or a `runtime` item of `vm_kind` `ci` in `hub.reservation_counter`); such a VM is no longer listed
+  or counted as `work`.
+  The optional `summary.groups` counts the VMs of the whole platform per group before any cap.
+  An older hub lists a CI VM as `work` and sends no `groups`; the web and the agent tool already know the kind and
+  the group `ci` and read no `groups`, so no client must change first.
 
 Rollout: hub first (migration `0072_sample_vm_values`, then the code).
 An older hub refuses a whole `metrics` item with `cpus` or a

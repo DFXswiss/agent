@@ -36,7 +36,6 @@ from agent_hub.pulls.github_app import (
     RateGuard,
     app_jwt,
     credentials,
-    from_environ,
     github_message,
     iso,
     reader_status,
@@ -224,7 +223,6 @@ def test_the_hub_knows_the_three_variables(key_b64: str) -> None:
 def test_without_the_variables_the_reader_is_not_configured() -> None:
     assert credentials({}) is None
     assert credentials({"AGENT_HUB_GITHUB_APP_ID": "", "AGENT_HUB_GITHUB_APP_KEY": ""}) is None
-    assert from_environ({}) is None
     assert reader_status(None) == {"reader": "not_configured"}
 
 
@@ -244,14 +242,7 @@ def test_the_variables_give_the_credentials(key: rsa.RSAPrivateKey, key_b64: str
         assert (found.app_id, found.installation_id) == (42, 77)
         assert found.key.private_numbers() == key.private_numbers()
         assert_no_secret(repr(found), key_b64)
-    client = from_environ(
-        {
-            "AGENT_HUB_GITHUB_APP_ID": "42",
-            "AGENT_HUB_GITHUB_APP_INSTALLATION_ID": "77",
-            "AGENT_HUB_GITHUB_APP_KEY": key_b64,
-        }
-    )
-    assert repr(client) == "GitHubApp(app_id=42, installation_id=77)"
+        assert repr(GitHubApp(found)) == "GitHubApp(app_id=42, installation_id=77)"
 
 
 @pytest.mark.parametrize(

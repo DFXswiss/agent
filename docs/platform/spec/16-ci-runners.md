@@ -562,7 +562,7 @@ beste ergebnis wenn wir denen den vorrang geben die noch nicht viele plätze hab
   - Budget of a device: Enough cores really idle (Release 44, 05-runner.md §3.8): the host's reserve of about 1–2 cores for macOS, the runner and the VMs' I/O (or what `CPU_LOAD_MAX_PERCENT` leaves) and 1 core for a session's start, above the 1 core the CI VM's boot takes
   - Counted per VM: Configured vCPUs
 - Resource: Disk
-  - Budget of a device: Volume quota per workload kind − reserve for image generations
+  - Budget of a device: the measured free disk the hub allocates once with its reservations (no volume quota since #1855) − reserve for image generations
   - Counted per VM: Allocated disk or profile size, plus the pool entry reserve (`13-work-vm.md` §7)
 - Resource: macOS VMs
   - Budget of a device: 2 (§8.4)
@@ -625,7 +625,8 @@ all start.
 - One wide workflow (matrix) counts as many jobs and as many active instances.
 
 **Pool.**
-One warm VM per device in total (§6.2), not one per kind or class.
+At most one warm VM per device in total (§6.2), not one per kind or class.
+A device keeps it only while the hub's switch `warm_vm_pool` is on ([ADR-1824](../adr/1824-vms-only-on-demand-the-warm-reserve-behind-a-switch.md)); otherwise every VM is created on demand.
 
 **Visible.**
 `agent-runner status` (`runner.status.admission kind= active= waiting=`) and the metrics
@@ -1094,7 +1095,7 @@ The recommendation flips (research 2 §7):
     countermeasure was researched; the effect is **unsure** and the risk is listed in §15.
     D-24 covers co-residency
     of classes, not of workload kinds, which E-35 and E-36 set.
-  - Exhaustion: CI has quotas for CPU, RAM, disk and slot accounts (§6.6), its own APFS volume with quota, a wall-clock
+  - Exhaustion: CI has budgets for CPU, RAM and slot accounts (§6.6), each VM bounded by its own disk size with the hub's allocation of the measured free disk behind the runner's last check (no volume quota since #1855), a wall-clock
     limit per job, and a limit on egress.
     Work VMs have no bandwidth limit today (`13-work-vm.md` §6.2), so one is
     needed for CI (`CI_EGRESS_LIMIT`, to be measured, M-7).
@@ -1207,7 +1208,7 @@ The concrete assignment to the fleet is kept in the operator's internal infrastr
 - Resource: RAM
   - Requirement: Host reserve (default 32 GiB, [ADR-009](../adr/009-vm-start-under-ten-seconds.md)) plus the agent VMs plus the CI sizes of §7.2 (the package catalogue); RAM figures are no CI capacity: the RAM slots are for both workloads together (budgets per device: [OPS])
 - Resource: Disk
-  - Requirement: Golden, work and CI images with two generations each, warm-pool clones of both workloads, Docker layers per running VM; 50 GiB reserve per pool entry and disk admission against a volume quota (`13-work-vm.md` §7); one APFS volume with quota per workload kind (`13-work-vm.md` §6.1)
+  - Requirement: Golden, work and CI images with two generations each, warm-pool clones of both workloads, Docker layers per running VM; 50 GiB reserve per pool entry and disk admission against the measured free disk, which the hub alone allocates (`13-work-vm.md` §7, `contracts/changes/DISK-MEASURED.md`); the work volume without a quota since #1855 (`13-work-vm.md` §6.1)
 - Resource: Isolation
   - Requirement: Work boundary installed (`13-work-vm.md` §6), CI slot accounts apart from the work slots; for class U the interface boundary of gate U is recommended (§9.3; open, D-7, D-20)
 - Resource: Enrollment
@@ -1761,7 +1762,7 @@ read rights (configuration `push_attribution`) is a decision of the client.
   - Countermeasure: Drain/takeover, alarm, never repeat silently (D-14)
 - Risk: Disk overflow
   - Path: Docker layers, Xcode/simulator, hanging VMs
-  - Countermeasure: Volume quota, reserve, two generations, sweep, disk alarm
+  - Countermeasure: each VM's own disk size and the hub's allocation of the measured free disk (no volume quota since #1855), reserve, two generations, sweep, disk alarm
 - Risk: Cloudflare outage or throttling
   - Path: All VMs fail-closed on one exit
   - Countermeasure: Load test (M-7), capacity alarm, D-8
@@ -2002,7 +2003,7 @@ before the hub's link.
 A job that is not taken is not acquired and stays at GitHub.
 
 ### 17.4 VM, capacity and runner process
-- `capacity`: `WorkVms.can_start(cpus, kind=ci)` (the cores the check names, §7.2) - ready image and boundary, a free slot, the device's one admission (`agent_runner.admission`, kind `ci`, fewest active first) and the disk quota.
+- `capacity`: `WorkVms.can_start(cpus, kind=ci)` (the cores the check names, §7.2) - ready image and boundary, a free slot, the device's one admission (`agent_runner.admission`, kind `ci`, fewest active first) and the measured disk room (no quota since #1855).
   The controller acquires a job only while this holds (§6.6: no job without capacity); otherwise the check stays queued at the controller and starts here once `can_start` holds.
   A check is never handed to another device (ADR-631, addendum of 2026-12-12: the hub stores no copy of code, the head archive is one).
 - `vm`: `WorkVms.obtain(scope=ci, kind=ci)`; the row names the job's task, workgroup, organization and the session
@@ -2193,6 +2194,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    characters, `cpus` the CPU cores of the check's VM, one of the sizes of the package catalogue, which gives its RAM and disk (§7.2; required, no
    default, neither in the file nor in the controller's configuration), `timeout_seconds` 60–21600 (default 3600),
    `cwd` a relative path without `..`.
+   While the switch `run_vm_lifetime` is on, `timeout_seconds` is cut to what is left of the lifetime of the check's VM
+   (13-work-vm.md §12.2b, ADR-1849), and a check that limit ended is `timed_out` with the reason `lifetime`.
    A check without `cpus`, with a size the catalogue does not have or with the former key `size` makes the file invalid with the
    code `vm_size_invalid`: the status `error` on `agent/ci` names the pointer, the code and the short reason (a status
    keeps 140 characters), the controller's log the pointer and the code.
@@ -2224,10 +2227,11 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    waits, without attributing it, until the label, ready for review or a command attributes the head again.
    A light check a command names runs also on an unlabelled draft, also one that already waits there.
    A heavy check is never queued by the
-   controller itself - not by a Review 1 comment, a release rule, a label or ready for review - only by the **manual
+   controller itself - not by a Review 1 comment, another release rule, a label or ready for review - only by the **manual
    platform command**: a comment `/agent-ci run <40-hex head sha> [<check> ...]` on the pull request by a person's
    account (`user.type` `User`) with write access (GitHub's collaborator permission `admin`, `maintain` or `write`), given by a
    person or on a person's explicit order.
+   The one exception ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), 2026-12-21): the head of the pull request of the release rule `staging` -> `main` queues every heavy check of the base's definition by itself, once per head (`RELEASE_HEAVY`); a restart restores their ends.
    The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
    heavy check) for exactly that head of an open pull request; a command for another head starts nothing while that
@@ -2266,7 +2270,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    It then starts only while a CI VM of its size would start now (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller.
    A check is never handed to another device: the hub stores no copy of code, and the head archive is one (ADR-631, addendum of 2026-12-12, section 8 withdrawn).
    The area then obtains a fresh work VM of scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`),
-   runs the command as a job of the VM's job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that stops answering (`error`, `vm_lost`).
+   runs the command as a job of the VM's job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`; while the switch `run_vm_lifetime` is on also the lifetime of its VM from its allocation, reason `lifetime`, 13-work-vm.md §12.2b),
+   credit of the organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that stops answering (`error`, `vm_lost`).
    As for a test run (HOT-45), a poll without an answer does not end the check: the area asks again every poll, reports the silence to the work VMs (their alarm `workvm_unresponsive` after two minutes) and ends the check `vm_lost` only after 15 minutes without any answer (log line `runner.ci unresponsive`), at once when the VM no longer knows the job or its row is no longer `running`.
    Always: the counts of the summary line are read (`testrun.summarize`), the log reference is taken (`{bytes, kept: "nowhere"}`: the complete output goes with the VM, the hub stores no full log, ADR-080 addendum of 2026-12-12) and the VM is deleted (`ci_ended`).
    A check that ended `failed`, `timed_out` or `error` keeps its failure tail before the VM goes: the last 8 KiB of the output, secrets masked (`agent_runner.ci.tail`), for its final `ci.check` event only (ADR-080, clarification of 2026-12-16).
@@ -2336,6 +2341,13 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    `statuses` is `aggregate` passes the gate as well; it never hides a red status, since the state of the
    head's checks above counts every context's newest status (a heavy check's `failure` behind an `agent/ci` `success`
    of a restarted controller still refuses, step 4).
+   Since WP-29a (RG-04) and ADR-1905 every merge is written by the hub's merge executor, which no device's
+   `merge_gate` reaches: the gate of every merge the executor writes is decided by the hub's declaration
+   `agent_hub.automerge.hubfacts.MERGE_GATE` (repository and the account whose statuses count; empty by default, like
+   `merge_gate`).
+   For a declared repository the hub's facts build runs the same gate (`agent_hub.automerge.rules.gate`), a head it
+   holds has `checks` `failure` in the kept facts, and the executor's assessment refuses it on every path; a device's
+   `merge_gate` gates only its own pre-check of `github.merge` (ADR-1905).
    `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
    earlier definition left on the head shows there until the next head; the gate's refusal names the state the gate
    read.
@@ -2909,8 +2921,8 @@ GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repositor
      A Dockerfile without `FROM`, that is a JSON document, whose `escape` directive is not `\`, or with `ONBUILD` or a heredoc is refused as well; its instructions and flags are read as BuildKit v0.29.0's parser reads them.
      A `SHELL` must be a JSON array of `/bin/` or `/usr/bin/` `sh`, `bash`, `ash` or `dash`, only `-e`, `-u`, `-x` (also combined) or `-o pipefail`, and `-c` last; any other is `build_conf_invalid`, since BuildKit runs a shell-form `RUN` as the `SHELL` words and its text (#1798).
      A `RUN --mount` spec is read as BuildKit's CSV (`csvvalue`, quoted fields, its keys in any case), and one BuildKit could not read is refused (`build_conf_invalid`).
-     A cargo build (a command with the word `cargo` and later `build`, `install` or `b`; commands end at `&&`, `||`, `;`, `|`, `&` and a newline) must prove its lock literally (#1771).
-     Its command is plain words - letters, digits, blanks and `-_./=:,+@%^~`, no quote, `$`, redirection, backtick, glob or comment - of the form `[NAME=value ...] cargo [options] build|install|b ... --locked|--frozen ...`; the exec form takes the same words from its JSON array (read after Go's leading Unicode space, as BuildKit's `parseJSON` does).
+     A cargo build (a command with the word `cargo` and later `build`, `install` or `b`; commands end at `&&`, `||`, `;`, `|`, `&` other than in `&>`, and a newline) must prove its lock literally (#1771).
+     Its command is plain words - letters, digits, blanks and `-_./=:,+@%^`, no quote, `$`, `~`, redirection (also `&>`), backtick, glob or comment - of the form `[NAME=value ...] cargo [options] build|install|b ... --locked|--frozen ...`; the exec form takes the same words from its JSON array (read after Go's leading Unicode space, as BuildKit's `parseJSON` does).
      Anything else, also a shell or another program running cargo and an expansion such as `-j $(nproc)`, is refused as `cargo_unlocked` (#1771); an option word holding `cargo` (`env -Scargo build`) names cargo run by a wrapper (#1798).
      A command with the word `cargo` followed by any character the contract excludes counts as a cargo build, since the shell may put the subcommand together (`cargo bu''ild`, `cargo ${X:-build}`); fail closed, also one without a build such as `echo "installing cargo"` (#1806).
      It fetches the source at `COMMIT` anonymously and checks the checked-out commit (`agent_runner.central.external`).

@@ -47,7 +47,19 @@ Amended 2026-12-16 (pull request #1396, question Q3 of step P4): section 4c desi
 The registry token and the App key are central records there, the build rules are signed by the root, and section 8 names the residual risks.
 Amended 2026-12-16 (exception of the owner to rule [E-78](../KONZEPT.md#e-78), approved with the words "do it! jetzt umsetzen!"): new runner devices of the platform are added before P6, with no operator secret file or setting and with `LOGIN_AUTOMATION=off`, and P6 strips them like every other runner device (sections 6 and 7).
 Amended 2026-12-16 (pull request #1448, the login sandbox on the hub host): the owner's words of that day doubt that a login needs a VM of its own and, if one is needed, place it in a separate Lima VM next to the hub host (sections 2 and 9).
-The container per login (a proposal of pull request #1448) and the hold of the hub host's certification until that container mode is built (a decision of pull request #1448 in reply to a review finding) are both open for the owner's confirmation (sections 1, 2, 7 and 8).
+The container per login (a proposal of pull request #1448) and the hold of the hub host's certification until that container mode is built (a decision of pull request #1448 in reply to a review finding) are both confirmed by the orchestrator on 2026-12-19 under the owner's standing rule (sections 1, 2, 7 and 8).
+Amended 2026-12-19 (pull request #1846, step P4 part 6): the two proposals of pull request #1448 are confirmed by the orchestrator on 2026-12-19 under the owner's standing rule of that day that the agents choose the professional option on technical questions themselves and bring only business decisions (money, production, irreversible steps) to the owner.
+They are: (1) on the hub host each subscription login runs in its own container (not built when confirmed; pull request #1860 has since built it as an opt-in setting); (2) the hub host is neither enrolled nor certified until that container mode is built, and since pull request #1860 until a person has approved its activation on the hub host.
+The owner may reverse both.
+Where the key of [ADR-1252](1252-dfx-debug-with-the-platforms-own-hardware-key.md) is plugged in stays open: its hardware placement on the production Mac is the operator's.
+Amended 2026-12-21 (owner, pull request #1962): the owner approved the activation on the hub host with the words (verbatim) "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderess"; this is the person's approval of the container mode that decision (2) waits for, and it ends the hold (central-executor.md section 13 orders the activation).
+The same words decide for the subscriptions, without an interim.
+Once a central executor takes the measurement, no device but a central executor - platform runner device or device of an organization - is elected to measure or renew any owner's subscriptions.
+That holds also for an owner no central executor is eligible for and also after the last executor was decertified: the fallback of section 7 step P2 ("an owner no central executor is eligible for, and every owner without a central executor, keeps the election of before") ends in both its cases once a central executor took the measurement.
+An organization's subscriptions are measured and renewed by a central executor only, and its credential key is read among devices only by central executors ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6 as amended).
+This narrows the exception of section 6 and D-538-1 for every subscription.
+The `CK` of persons sealed for the platform key stays on the runner devices until P5 and P6, which remain the steps that remove it; they are not built, and this is an open point of the owner's order, not an accepted interim (central-executor.md section 13.11).
+The same pull request #1846 builds the execution part of the central executor (section 4b point 8) and registers its reconcile step, which acts only while a valid central certificate names the installation; by decision (2) no executor was certified in production, so the step made no call there; that hold ended on 2026-12-21 (amendment above, central-executor.md section 13).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -145,7 +157,7 @@ sentence names devices of an organization itself, that sentence holds.
   A principal of the platform that runs on a host the platform operates – never on a runner
   device; its host must run the logins of section 2 in a sandbox of their own each: the login VMs (virtualization, the work image, room for parallel logins) on a host that is not itself a VM, a container per login on the hub host;
   by decision D-538-2 of the owner, changed on 2026-12-16 (section 9), it runs on the hub host, never on a runner device.
-  There no login runs in a nested VM; the owner's words of 2026-12-16 doubt that a login needs a VM of its own, and a container per login is the proposal of pull request #1448, open for the owner's confirmation (section 2, the row of the full login's browser).
+  There no login runs in a nested VM; the owner's words of 2026-12-16 doubt that a login needs a VM of its own, and a container per login is the proposal of pull request #1448, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule (section 2, the row of the full login's browser).
   It is the only holder of the
   central platform key (section 5), the only holder of any platform key after the strip (P6), and runs every
   function of section 2.
@@ -243,7 +255,7 @@ sentence names devices of an organization itself, that sentence holds.
     The scope `login` of the work VMs is removed from runner devices with P6.
     Amended 2026-12-16 with the owner's words (quoted verbatim): "ich kann nicht glauben dass es für sowas eine eigene vm braucht, und wenn dnn kannst ja ne extra lim vm dafür daneben aufbauen".
     They decide two things only: the owner doubts that a login needs a VM of its own, and if one is needed, it runs in a separate Lima VM next to the hub host.
-    The rest of this amendment is the proposal of pull request #1448, worked out on the orchestrator's request to propose a lighter way, and open for the owner's confirmation: on the hub host the logins of the central executor do not run in nested VMs inside the hub host's VM.
+    The rest of this amendment is the proposal of pull request #1448, worked out on the orchestrator's request to propose a lighter way, and confirmed by the orchestrator on 2026-12-19 under the owner's standing rule: on the hub host the logins of the central executor do not run in nested VMs inside the hub host's VM.
     Target: each login runs in its own container on the hub host, which already runs Docker - one container per login, removed with the login, under its own unprivileged user.
     The container mounts and reaches none of the central executor's keys, the operator's secrets or another login's directory, and has its own network boundary: only the provider's sign-in pages and the login's mailbox, as the outside boundary of the work VMs allows.
     The token is still created by the login program in the central executor, never in the container.
@@ -251,7 +263,11 @@ sentence names devices of an organization itself, that sentence holds.
     What it does not give compared to a VM is a kernel of its own: the container shares the hub host's kernel, so an escape through the kernel reaches the hub host; that is the remaining difference.
     If that difference is judged not enough, the login VMs run in a separate Lima VM next to the hub host's VM on the Mac that runs it, reached over the existing internal path and never nested.
     That is the owner's second option in the words above and needs its own VM definition in the operator's infrastructure records.
-    This is a target: `LOGIN_SANDBOX` has `vm` and `process` today; a container mode is not built yet and is a later step of P4 (section 7).
+    Built as an opt-in setting by pull request #1860: `LOGIN_SANDBOX=container`, the only setting that admits the runner on a Linux aarch64 host (`agent_runner.login.container`, central-executor.md §2).
+    The container's network boundary as built: the browser reaches only HTTPS to a fixed list of the provider's sign-in hosts (`login.container.SIGNIN_HOSTS`), through a proxy of the executor that refuses every other name before it is resolved and every address that is not a public internet address.
+    The login's mailbox is not on the list: the executor reads it over IMAP, never in the browser.
+    The containers run in the service account's own rootless Docker engine; the executor never uses the host's system engine (central-executor.md §2).
+    Building it confirms nothing: the confirmation is the orchestrator's of 2026-12-19 above (pull request #1846), and the hub host's hold of section 7 stays in force until a person has approved the activation of the container mode on the hub host.
 
 ### 3. Model access through the central model relay
 
@@ -847,6 +863,21 @@ The formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16
 - Only if D-4 gives the signed merge commit to the central executor, because it needs the identity's signing key (a credential), does this protocol apply to it: the export goes up as `keeper_export` and the merged files come down as `keeper_import` (04-crypto.md §4.15f), over the archive channel of point 3.
 - Until then a session keeps the keeper of today.
 
+**8. Execution at the central executor (step P4 part 6, pull request #1846).**
+
+- An operation the hub routed to a central executor with the hand-over (an entry of `central.operations` with `handover`, `boot_key`, `boot_sig`) is the executor's: it ends it and reports its result event and its steps in its own outbox (03-api.md §8.3), and the session's device only may report it `expired`.
+- The executor executes only the parameters it kept from a pre-check request of exactly that operation, session and type (point 2), opened again as at the pre-check; it refuses everything else.
+- Each operation it cannot run it ends once, visibly and without an `executing` step, with a content-free result event and the transition `failed`.
+  The ending is `params_invalid` for a `boot_sig` that does not verify against the registering device's key in its own verified platform log, or for items that do not belong to the operation.
+  It is `params_lost`, retryable, when it keeps no items of the operation's pre-check, and `upstream_error`, retryable, for an upward transfer (the archive channel of sessions is not built) and for a type it does not execute yet.
+- A record in its own store (`runner.central_ended`) makes that end exactly once across a restart; the end, the result event and the transition are one transaction.
+- Built in `agent_runner.central.execution`; the reconcile step `central_operations` runs it after the protocol's round, only while a valid central certificate names the installation, and by the hold of section 7 step 5 no executor is certified in production.
+- No type is executed yet, and this part names why.
+  The execution of a type through the session device's own executors (reused, never copied, [E-67](../KONZEPT.md#e-67)) needs the task owner, whose records alone an operation may open ([E-72](../KONZEPT.md#e-72), ADR-636), from a source the executor trusts; no field of the hub's lists names the owner today.
+  It also needs the `operation.params` event, whose stored form the kept parameters must equal (04-crypto.md §4.15g), and which binds the workgroup, task and session to the registering device's signature.
+  The workspace types further need the archive channel of sessions in both directions (point 3).
+  Until those parts follow, the workgroup, task and session of the result event are those of the hub's entry (a hub that names another workgroup gets only a content-free failure written there, which it could record as the operation's end anyway), and a result event names no `connection_of` and no `dedupe_tag`.
+
 ### 4c. Image builds of the CI controller's loop (P4, Q3)
 
 Added 2026-12-16 (pull request #1396, question Q3 of step P4, section 7 step 5: "an amendment of its own within P4").
@@ -905,6 +936,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - Every installation token the executor mints for these steps is narrowed at GitHub to the rule's repository and to the permission Contents read.
 - A GitHub or registry call that did not answer (`unreachable`, a server error) ends no head: the executor reports it, and the hub orders the same step again at its next poll, at most five times per head, then ends it `error`.
 - A head that ended with `failed` - the build's own exit, `timeout` or `oversized` - or with any other `error` is not built again until the branch has a new head; the hub shows the outcome.
+- Amendment of [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md) section 1.4 (pull request #1847): a head that ended `error` with `refused` (the fourth placement of its build was refused before a VM existed, each earlier one refused or lost) is judged again at the next poll, like `executor_lost`, because its last placement ran nothing.
 - The operator has the hub judge the current head of a rule again by signing a new version of the rule with the same fields (`agent-hub platform build-rule`), for example after an outage of the registry on a branch that moves only with a release.
 
 **3. The hub orders the build VM.**
@@ -917,10 +949,14 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - The build VM belongs to the rule's fixed task, as in ADR-865 §2 and §3: the hub attributes and bills it to that task's organization with the `ci.job` audit rows of today, and the organization's credit ends a build there as it ends one today; the order to the device names the task, never the repository.
 - The device runs the platform's fixed build command (`agent_runner.ci.build.command`) in a fresh CI VM of scope `ci`, as its CI area runs a build today: no credential enters the VM, base images are pulled anonymously, and the VM writes an OCI archive and nothing else.
 - It applies only the limits of the order and reports to the hub `started`, then `built` with the size and SHA-256 of the archive, or `failed` with its reason (the build's exit, `timeout`, `oversized`).
+- Amendment of ADR-1774 section 1.4 (pull request #1847): a device that refused the build's VM before it existed reports `failed` with `refused` and the placement it was ordered, only to a hub whose order names `replace_refused`.
+- The hub then places just that VM again on another eligible device and keeps every device that refused the head out of its placements for its refusal hold (`AGENT_HUB_REFUSAL_HOLD_SECONDS`, at least two intervals of the loop).
 - A build the hub no longer orders on the device is cancelled there and its VM deleted; its `ci.job` row ends `failed` with the reason `withdrawn`, its duration and the VM it had, and the device reports nothing more, because the hub moved the placement on already.
 - A build whose device goes offline before it reported `failed` or before the executor confirmed the complete upload of the image archive is `lost`, which the hub decides by its presence rule; the hub then places it again on another device, at most three times per head, and the executor gives the head archive to the new placement.
 - A head is so placed at most four times in all; after the fourth loss it ends `error` with the reason `lost`.
+- Amendment of ADR-1774 section 1.4 (pull request #1847): the bound of four placements holds per build; a refused placement counts, and after the fourth one the build ends `error` with `refused` and its head is judged again, so a head may get further builds.
 - A build whose central executor goes offline or is no valid central executor any more, by the hub's presence rule or its certificate, ends `error` with the reason `executor_lost`; unlike every other `error`, the hub judges the same head again at its next poll with another executor, from the step `judge`, so the rule does not stall.
+- Amendment of ADR-1774 section 1.4 (pull request #1847): `error` with `refused` is judged again in the same way.
 - Every such end is shown by the hub with its reason; no build waits without a state the hub decided (rule E-76).
 - The device decides nothing about a build: what, when and where come from the hub, and a build it cannot carry out fails visibly (rule E-76).
 
@@ -1327,7 +1363,9 @@ path is removed only after every running session moved over by itself.
    On the hub host the enrolment, the certification and the central certificate wait until the container mode of the logins of P4 is built ([central-executor.md](../runbooks/central-executor.md) §2 to §4): the container mode comes before the first certification of the hub host in production, so the hub host is never certified as a platform device that may receive sessions while it waits.
    Every central function needs a valid central certificate and no second central executor is allowed (section 1), so until then the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices.
    The operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
-   This hold and its order are the decision of pull request #1448 in reply to a review finding, open for the owner's confirmation.
+   This hold and its order are the decision of pull request #1448 in reply to a review finding, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule.
+   The container mode is built since pull request #1860, which keeps the hold until the proposal of section 2 is confirmed and a person has approved its activation on the hub host (central-executor.md §2).
+   The confirmation is the orchestrator's of 2026-12-19; the approval of the activation is not given, so the hold stands.
    **The
    program and its role:** the central executor is the runner program, enrolled and certified like a platform
    device, while a valid central certificate names it (`agent_runner.central.role`): the hub sends the certificate,
@@ -1336,7 +1374,7 @@ path is removed only after every running session moved over by itself.
    While it acts it reports no VM capacity and keeps no warm session VM, keeps the login VMs of its own
    logins (`LOGIN_SANDBOX=vm`, the work VMs of scope `login`); `doctor` `hardware_only` answers `central_executor`
    there by the same check.
-   On the hub host each login runs in a container of its own (a target of P4, not built yet, proposed by pull request #1448 and open for the owner's confirmation, section 2), never in a nested VM.
+   On the hub host each login runs in a container of its own (`LOGIN_SANDBOX=container`, built by pull request #1860, proposed by pull request #1448 and confirmed by the orchestrator on 2026-12-19 under the owner's standing rule, section 2), never in a nested VM.
    Every runner of this step announces `central.requests` and `central.measurement` (from P3 an
    installation with `RELAY_URL` and `RELAY_LISTEN` also `central.relay` and `central.secrets`) as a
    capability of the release, which the hub uses only for a device a valid certificate names.
@@ -1369,8 +1407,10 @@ path is removed only after every running session moved over by itself.
    and where:** the operator's token files with their quota, the platform key's spend and the DFX key issuer stay on
    the runner devices that hold these files until P3 imports them as records; a client may still address a login or a
    check to a runner device it names itself (the hub only prefers the central executor) until the strip (P6); devices
-   of an organization are outside (section 6, D-538-1): they are candidates of the election as before, finish their
-   own renewals and hand nothing over.
+   of an organization are outside (section 6, D-538-1): they are candidates of the election only for an owner no
+   central executor is eligible for, finish their own renewals and hand nothing over.
+   Amended 2026-12-21 by the owner's order of 2026-12-21, "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderes": once a central executor is eligible for an owner, only central executors
+   are candidates, devices of an organization included (ADR-1892 section 6).
 4. **P3 central model relay**: on platform devices (devices of an organization keep their provisioning until D-538-1,
    section 6) new sessions and every renewal of a running session's provisioning get a relay grant
    (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model
@@ -1443,8 +1483,10 @@ path is removed only after every running session moved over by itself.
    By the orchestrator's decisions of 2026-12-15 under the owner's mandate of that day, reversible by the owner, P4 also contains: the GitHub reads with a credential of Q2 (section 2), the CI controller's loop with its GitHub and registry calls (Q3, an amendment of its own within P4), `rules.set` of the level `personal` (Q4) and the Telegram bridge with `telegram.link` (Q5, variant A).
    For Q5 there was no recommendation; the orchestrator chose variant A under the same mandate, as [KONZEPT part D](../KONZEPT.md#d-offen) records.
    Moving live credentials - the App key and registry token of the CI controller, the bot token of the Telegram bridge - is left out of P4.
-   By the proposal of pull request #1448 of 2026-12-16, open for the owner's confirmation (section 2), P4 also contains the container mode of `LOGIN_SANDBOX` for the logins of the central executor on the hub host; it is not built yet.
-   It comes before the first certification of the hub host in production: until it is built the hub host is neither enrolled nor certified, and every central function, the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) among them, stays on the runner devices (P2 above).
+   By the proposal of pull request #1448 of 2026-12-16, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule (section 2), P4 also contains the container mode of `LOGIN_SANDBOX` for the logins of the central executor on the hub host; pull request #1860 builds it as an opt-in setting.
+   The container mode comes before the first certification of the hub host in production: it is confirmed by the orchestrator on 2026-12-19, and until a person has approved its activation the hub host is neither enrolled nor certified.
+   Until then every central function, the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) among them, stays on the runner devices (P2 above).
+   Part 6 of P4 (pull request #1846, section 4b point 8) builds the execution part of the central executor and registers the reconcile step `central_operations`; it acts only while a valid central certificate names the installation, so in production, where by this hold no executor is certified, it makes no call and writes nothing.
    By rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)) the outcome reads, the branch keeper's reads and the moved-target check named above go to the hub instead (section 4b points 6 and 7), and so does every item of this list ADR-1316 places on the hub.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
    in the operator CLI; the operator certifies its first epoch and wraps it for the central executors only; `CK` are
@@ -1617,7 +1659,8 @@ path is removed only after every running session moved over by itself.
   Whoever controls the hub host therefore reaches the central executor's keys - the central platform key, every `CK` and the keys of every organization with platform access - and with them every credential these keys open: the same reach as a compromised central executor above.
   This changes the threat model of D-538-2 of 2026-12-12, which had ruled the hub host out because a compromised hub host yielded ciphertext only ([KONZEPT §5](../KONZEPT.md#k-5), ADR-003).
   What still separates the hub application from the central executor: separate processes under separate accounts, no shared key, and the central executor's keys and the credentials it opens never enter the hub's process, so the hub application stays blind as a process (section 1).
-  What no longer separates them: the host boundary; root on the hub host, or a process that escapes to it from the hub, from the central executor or from the sandbox of a login (the container per login proposed in section 2: not built, open for the owner's confirmation; it would share the hub host's kernel), reaches both.
+  What no longer separates them: the host boundary; root on the hub host, or a process that escapes to it from the hub, from the central executor or from the sandbox of a login (the container per login of section 2; it shares the hub host's kernel), reaches both.
+  That container mode is confirmed by the orchestrator on 2026-12-19 under the owner's standing rule and built as an opt-in setting by pull request #1860, unused until a person has approved its activation.
   The zero knowledge towards the hub of [KONZEPT §5](../KONZEPT.md#k-5) holds for the hub application, not against whoever controls the hub host; the decision of 2026-12-16 places the executor there despite that reach.
   This reach is recorded as an open deviation of its own: the row "[E-62](../KONZEPT.md#e-62) Kompromittierter Hub-Host" of the [open deviations](../KONZEPT.md#d-offen).
 
@@ -1651,7 +1694,8 @@ path is removed only after every running session moved over by itself.
   The
   requirement of 2026-12-12 that the host must run the login VMs - hardware virtualization for Lima, the work image
   with its updates, and room for the parallel logins of ADR-100 - no longer applies to the hub host: there no login
-  runs nested in the hub host's VM; the owner's words of 2026-12-16 doubt that a login needs a VM of its own and, if one is needed, place it in a separate Lima VM next to the hub host's VM; a container per login is the proposal of pull request #1448, open for the owner's confirmation (section 2, not built yet).
+  runs nested in the hub host's VM; the owner's words of 2026-12-16 doubt that a login needs a VM of its own and, if one is needed, place it in a separate Lima VM next to the hub host's VM; a container per login is the proposal of pull request #1448 (section 2).
+  It is confirmed by the orchestrator on 2026-12-19 under the owner's standing rule and built as an opt-in setting by pull request #1860, unused until a person has approved its activation.
   The two further questions the text of D-538-2 named are not
   part of this decision and stay open as D-538-4 and D-538-5.
 - **D-538-3** Sealed session content (P7, section 4a): (a) the central executor is the session's executing principal
@@ -1742,7 +1786,7 @@ path is removed only after every running session moved over by itself.
   isolated from its keys, and `vnc.open {kind: "login"}` is routed to the central executor (section 2).
 - [ADR-100](100-parallel-subscription-logins.md) §3: the login VMs run on the central executor's host, never on a
   runner device (section 2).
-  On the hub host no login runs in a nested VM; a container of its own per login is the proposal of pull request #1448, open for the owner's confirmation, and a separate Lima VM next to the hub host the owner's option if a VM is needed (target, section 2).
+  On the hub host no login runs in a nested VM; a container of its own per login is the proposal of pull request #1448, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule, and a separate Lima VM next to the hub host the owner's option if a VM is needed (target, section 2).
 - [ADR-387](387-tasks-the-system-books-as-completed.md): the central executor reads and reports the pull requests'
   outcome for sessions on platform devices (section 4).
 - [ADR-325](325-dedicated-mac.md) §6a: the operator's MDM connector runs in the central executor; the Mac controller

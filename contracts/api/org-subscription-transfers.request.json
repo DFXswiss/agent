@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-subscription-transfers.request.json",
+  "title": "GET /v1/orgs/{org}/subscription-transfers request",
+  "description": "No query parameters.",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

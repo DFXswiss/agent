@@ -1,15 +1,15 @@
-// The full list of the open pull requests of a workgroup (calm pages WP-6, ADR-796 C4): `/o/:org/pulls/all` (the
-// default workgroup) and `/o/:org/w/:wg/pulls/all`, the sub-page "Show all {n}" of the landing page leads to. In the
-// shared sub-page shell (`FullListPage`): the way back, the heading with the workgroup's name, the level bar of the
-// workgroups the user reads (the same list of another workgroup), a search over the pull requests (`owner/name#n`), the
-// filters "Age" (older than 24 hours, the hub's `stale`, PR-AGE-RESPONSIBLE), "Responsible" (mine, nobody, or one
-// person: the person of the link, else of its task, `core/pulls/person.ts`; no "nobody" while the hub has the feature
-// `pulls_stale_by_person` on, which names a person for every row), "State" (a merge state the platform keeps,
-// past the bound of ADR-608, or none kept yet) and "Auto-merge" (the hub's states of ADR-695), the order ("Needs action
-// first", the default and the order of the landing page, "Newest first", the hub's order, or "Oldest first"), and every
-// loaded row (`PullRow`) in the shared windowed list – only the rendered rows read their state through a device –, with
-// "Load more" while the hub has further pages. Search, filters and order stand in the address, the search text in the
-// fragment (D-796-4), so a filtered list is a link that can be kept and sent.
+// The full list of the open pull requests of a workgroup (calm pages WP-6, ADR-796 C4): `/o/:org/w/:wg/pulls/all` (the
+// default workgroup's former `/o/:org/pulls/all` leads here, ADR-1516 section 6), the sub-page "Show all {n}" of the
+// landing page leads to. In the shared sub-page shell (`FullListPage`): the way back, the heading with the workgroup's
+// name, the level bar of the workgroups the user reads (the same list of another workgroup), a search over the pull
+// requests (`owner/name#n`), the filters "Age" (older than 24 hours, the hub's `stale`, PR-AGE-RESPONSIBLE),
+// "Responsible" (mine, nobody, or one person: the person of the link, else of its task, `core/pulls/person.ts`; no
+// "nobody" while the hub has the feature `pulls_stale_by_person` on, which names a person for every row), "State" (a
+// merge state the platform keeps, past the bound of ADR-608, or none kept yet) and "Auto-merge" (the hub's states of
+// ADR-695), the order ("Needs action first", the default and the order of the landing page, "Newest first", the hub's
+// order, or "Oldest first"), and every loaded row (`PullRow`) in the shared windowed list – only the rendered rows read
+// their state through a device –, with "Load more" while the hub has further pages. Search, filters and order stand in
+// the address, the search text in the fragment (D-796-4), so a filtered list is a link that can be kept and sent.
 //
 // While a filter or "Oldest first" is set, the page reads every page of the open list (only the open pull requests of
 // the workgroup, a few hundred at most), so a figure of the landing page and the filtered list it leads to agree and
