@@ -1174,6 +1174,19 @@ def test_a_device_with_room_for_the_test_vm_but_not_for_a_session_vm_takes_the_r
     assert answer["device_id"] in {scene.short.id, scene.room.id}
 
 
+def test_a_device_whose_class_does_not_offer_the_session_vm_size_takes_the_run(scene: Moves) -> None:
+    """Review 1 of #1776 on 0476a2e: the targets of a placed run are read without the session VM's size
+    (`load.class_allows(run=True)`). The workgroup's session VM of 16 cores only an M5 device offers; its 1-core test
+    VM is placed on an M6 device all the same, instead of waiting `ineligible`."""
+    task, session = scene.task(state="working")  # placed first, while the size still fits the M6 devices
+    scene.desk.execute(
+        "UPDATE hub.wg SET session_vm_cpus = 16 WHERE id = (SELECT wg_id FROM hub.task WHERE id = %s)", task
+    )
+    answer = poll(scene, session, operation(scene, session)).json()
+    assert answer["state"] == "placed", answer
+    assert answer["device_id"] in {scene.short.id, scene.room.id}
+
+
 def test_a_poll_of_a_run_that_places_nothing_never_waits_for_the_placement_lock(scene: Moves) -> None:
     """Review 2 of #1776 on 35a511f: the poll of a run ticket with a live attempt (every 2 s while the workspace
     streams) and of a closed one (every 5 s while the run runs) place nothing, so they answer without the placement lock

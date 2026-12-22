@@ -359,9 +359,10 @@ def _admit_run(
     if turn:
         return ("waiting", TURN), None
     # the workgroup's devices as they are, never judged as the target of a new session: a test VM needs no room for a
-    # session VM, no program runtime, no model and no wrap of the owner's credential key (ADR-1774 section 1 points 3
-    # to 5); its own conditions are those of `runplace.eligible_targets` and `_run_ranked`
-    candidates = load.candidates(db, task.wg_id, now, online)
+    # session VM, no class that offers the session VM's size (`run=True`: only the organization rule of the classes),
+    # no program runtime, no model and no wrap of the owner's credential key (ADR-1774 section 1 points 3 to 5); its
+    # own conditions are those of `runplace.eligible_targets` and `_run_ranked`
+    candidates = load.candidates(db, task.wg_id, now, online, run=True)
     classes, held = runplace.eligible_targets(
         db, caller, [item.device_id for item in candidates], seq, now, org=task.org_id
     )
@@ -432,8 +433,9 @@ def _run_ranked(candidates: list[Candidate], now: datetime) -> list[Candidate]:
     """The targets of a placed run in the order of a decision (ADR-1452, `scheduler.core.order`), from the devices that
     hold the test VM's disk, offer its size and are not strained (`_admit_run`): online, at the minimum runner version,
     not an unpaid platform device, with a fresh load score, and without repeated start failures while another one
-    has none (point 8 of `scheduler.core`). Never the points of a new session - its room, its workgroup's refusal, its
-    subscription, model or keys - which a test VM does not need (ADR-1774 section 1)."""
+    has none (point 8 of `scheduler.core`). Never the points of a new session - its room, a class that offers its size
+    (`load.candidates` with `run`), its workgroup's refusal, its subscription, model or keys - which a test VM does not
+    need (ADR-1774 section 1)."""
     rows = [
         (item.load.score, item, item.fit())
         for item in candidates

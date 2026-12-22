@@ -165,12 +165,21 @@ organization never gets an M5 VM, whatever is assigned; a platform device of suc
 and takes none (fail closed). The assignments are never touched."""
 
 
-def class_allows(switches: Switches | None = None) -> str:
+RUN_CLASS_ALLOWS = f"({vm_size.class_sql('d')} IN ({_SOLD_CLASSES}) OR (d.kind = 'org' AND d.owner_org = w.org_id))"
+"""The organization rule of the classes alone (ADR-1085 D15), for the targets of a placed test run (ADR-1776): its test
+VM is sized in the target's own class (`agent_hub.runplace.store.eligible_targets`, `starts.run_classes`), so the size
+of the workgroup's session VM (`SIZE_ALLOWS`) decides nothing for it (ADR-1774 section 1)."""
+
+
+def class_allows(switches: Switches | None = None, *, run: bool = False) -> str:
     """The SQL condition of the device class of every placement (`CLASS_ALLOWS` while the switch `vm_classes` is on,
     else `SIZE_ALLOWS`); `switches` the hub's feature switches (absent: those the app bound, `bind`). Moving the other
     organizations off the devices of class M5 is the owner's step on the live hub; until the switch is on, an M5 device
-    serves every workgroup assigned to it as before (ADR-1085 D12, D15)."""
+    serves every workgroup assigned to it as before (ADR-1085 D12, D15). `run`: the targets of a placed test run, never
+    judged by the session VM's size (`RUN_CLASS_ALLOWS` while the switch is on, else no condition)."""
     on = _bound["vm_classes"] if switches is None else switches.enabled(VM_CLASSES)
+    if run:
+        return RUN_CLASS_ALLOWS if on else "TRUE"
     return CLASS_ALLOWS if on else SIZE_ALLOWS
 
 
@@ -260,7 +269,9 @@ def _vms(connection: Connection, wg_id: UUID | str) -> dict[str, list[Vm]]:
     return found
 
 
-def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_seconds: int) -> list[tuple[Any, ...]]:
+def _rows(
+    connection: Connection, wg_id: UUID | str, now: datetime, online_seconds: int, *, run: bool = False
+) -> list[tuple[Any, ...]]:
     return connection.execute(
         # a device a platform operator closed for new sessions counts as offline (`placement_paused_at`, ADR-075
         # addendum 11)
@@ -300,18 +311,22 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         # ADR-538 section 1: a device a central certificate names runs no session VM, so no session is placed on it
         " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)"
         # the device classes (ADR-1085 D15, switch `vm_classes`): an M5 device serves only its own organization, the
-        # class offers the session VM's size, a device without a class takes nothing
-        f" AND {class_allows()}"
+        # class offers the session VM's size, a device without a class takes nothing; a placed test run's targets only
+        # by the organization rule (`RUN_CLASS_ALLOWS`)
+        f" AND {class_allows(run=run)}"
         " ORDER BY d.id",
         (online_after(now, online_seconds), online_seconds, online_seconds, wg_id),
     ).fetchall()
 
 
-def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_seconds: int) -> list[Candidate]:
+def candidates(
+    connection: Connection, wg_id: UUID | str, now: datetime, online_seconds: int, *, run: bool = False
+) -> list[Candidate]:
     """The active devices assigned to the workgroup with presence, capacity, VMs, pending sessions, their stored load
-    and their start failures in the window of `agent_hub.scheduler.health` (module docstring)."""
+    and their start failures in the window of `agent_hub.scheduler.health` (module docstring). `run`: the targets of a
+    placed test run, whose class need not offer the workgroup's session VM size (`class_allows`, ADR-1776)."""
     vms = _vms(connection, wg_id)
-    found = _rows(connection, wg_id, now, online_seconds)
+    found = _rows(connection, wg_id, now, online_seconds, run=run)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
     reserved = diskroom.reservations(connection, [str(row[0]) for row in found], now)  # #1855, one statement

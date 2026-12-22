@@ -40,8 +40,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_cli.pg import create_database, drop_database
 from agent_hub.capacity import disk
+from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.http import timing
 from agent_runner.store.migrate import migrate
+from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.capacity.test_run_placement import ROOMY, busy, operation, placed
 from tests.platform.hub.conftest import TEST_HUB_SEED, TEST_POSTGRES, TEST_PUBLIC_URL
@@ -82,6 +84,13 @@ ROUTES = {
     ("GET", "/v1/device/state"),
 }
 """The short calls of a placed run, each timed whole (the stream itself passes on the device sockets, no call)."""
+
+
+@pytest.fixture
+def switches() -> Switches | None:
+    """Every feature on but the one-core rule of every work VM (ADR-2054), which refuses the run of two cores at once
+    (`tests/platform/hub/capacity/test_work_start_cap.py` tests it for a placed run), as in the capacity suites."""
+    return feature_switches.without(WORK_VM_ONE_CORE_ALL)
 
 
 @pytest.fixture
