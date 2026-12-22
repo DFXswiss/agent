@@ -355,7 +355,9 @@ def test_a_recorded_result_whose_acknowledgement_breaks_ends_the_run_once() -> N
     once, `record` never runs a second time, and the source asks the hub no more."""
     hub = Hub([placed("ended")])
     made, logs = make(hub)
-    end = End([result_record(made, {"state": "passed", "exit_code": 0})], fail_send=stream.StreamBroken("socket_closed"))
+    end = End(
+        [result_record(made, {"state": "passed", "exit_code": 0})], fail_send=stream.StreamBroken("socket_closed")
+    )
     made.connect = streams(end)
     recorded: list[Any] = []
 
