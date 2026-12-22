@@ -119,7 +119,8 @@ Open:
 
 1. **Whose processes the about 500 per 20 seconds were.**
    By its code the runner created about 210 per 20 seconds with six work VMs (#2019); the operator's 15-second jobs and every other program are not counted.
-   Needed on today's devices: the unified log of process starts of those minutes (`log show` with the predicate of `exec` events) or the gap of process IDs between two process tables; a snapshot of D-2020-17 shows only the processes alive at its moment, with parent, numeric user and start time, which covers long-lived processes and their spawners but not short-lived ones, and it comes only with the launcher (ML-04).
+   Needed on today's devices: the unified log of process starts of those minutes (`log show` with the predicate of `exec` events) or the gap of process IDs between two process tables.
+   A snapshot of D-2020-17 shows only the processes alive at its moment, with parent, numeric user and start time, which covers long-lived processes and their spawners but not short-lived ones, and it comes only with the launcher (ML-04).
 2. **Why `opendirectoryd` broke.**
    About ten lookups a second from the runner (#2019) are no load for a directory service, and the plugin that timed out is not named.
    Needed: a spindump or `log collect` during a stall, the search path (`dscl /Search -read / CSPSearchPath`) and the lines of the plugin.
@@ -349,7 +350,7 @@ The owner may reverse each of them.
   So they stay with the operator after the fact (the unified log of a stall can be collected after a reboot, as on 2026-12-22) and with O-2020-3; a spindump during a stall needs a person on the machine.
   Test: `launcher/internal/watchdog/evidence_test.go` (a stalled loop writes one snapshot of bounded size, a second stall within the minute writes none, and the snapshot code starts no process and calls no directory function).
   Not in today's runner: it is an open deviation that section 1 point 4 forbids to extend, and `spindump` would need `sudo`, a directory lookup itself.
-  Reason: on 2026-12-22 the data could not say whose processes were created at about 500 every 20 seconds (Context, "Open"); the process table with parent and numeric user answers that, also when nobody can log in.
+  Reason: on 2026-12-22 the data could not say whose processes were created at about 500 every 20 seconds (Context, "Open"); the process table with parent, numeric user and start time shows the living processes and their spawners at that moment, also when nobody can log in, and with the unified log it narrows down the short-lived ones.
 
 ### 9. Open decisions for the owner
 
