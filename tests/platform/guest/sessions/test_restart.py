@@ -24,6 +24,7 @@ from agent_guest.control_routes import capture as capture_routes
 from agent_guest.control_routes import prompts as prompt_routes
 from agent_guest.control_routes import sessions as session_routes
 from tests.platform.guest.sessions.conftest import (
+    PARENT,
     PROMPT_ID,
     SESSION,
     FakeSystem,
@@ -200,6 +201,91 @@ def test_a_stopped_agent_asks_systemd_nothing(
     manager.stop(SESSION)
     assert "failed" not in states(context)
     assert fake_system.end_checked == []
+
+
+# -- the unit's runtime limit of a resting main session (task 01a29fc0) -------------------------------------------
+
+AT_LIMIT: dict[str, str | bool] = {"runtime_limit": True, "main_exit": "killed 15/TERM", "unit_result": "timeout"}
+
+
+def in_state(context: ControlContext, state: str) -> None:
+    """The guest's record of the session moves to `state` (as its hooks move it between turns)."""
+    found = context.state.session(SESSION)
+    assert found is not None
+    with context.journal.transaction() as db:
+        context.state.save_session(dataclasses.replace(found, state=state), db)
+
+
+def ended_at_limit(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    fake_system: FakeSystem,
+    *,
+    state: str,
+    ends: dict[str, str | bool] | None = None,
+    **changes: Any,
+) -> None:
+    clock = [100.0]
+    manager.monotonic = lambda: clock[0]
+    manager.create(request(**changes))
+    manager.start(SESSION)
+    in_state(context, state)
+    fake_system.ends[UNIT] = dict(AT_LIMIT if ends is None else ends)
+    clock[0] += 28800
+    Path(manager._running[SESSION].status_file).write_text("143\n")
+    wait_for(lambda: SESSION not in manager._running and UNIT in fake_system.stopped)
+
+
+def test_a_resting_main_session_rests_suspended_at_its_units_runtime_limit(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    fake_system: FakeSystem,
+    tmux_runner: TmuxRunner,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The three sessions of 2026-12-22 waited `idle` for their subagents when `RuntimeMaxSec=8h` ended their units:
+    nothing of them was lost, so the session rests `suspended` as after the idle suspend - no failure that stops its
+    subagents and deletes its task's work VM - and its next wake resumes it in a new unit."""
+    ended_at_limit(manager, context, fake_system, state="idle")
+    assert states(context)[-1] == "suspended"
+    assert failure(context) is None
+    resting = context.state.session(SESSION)
+    assert resting is not None
+    assert resting.state == "suspended"
+    assert "kill-session" in tmux_runner.subcommands()  # what is left of the pane goes
+    assert "rests at its unit's runtime limit" in capsys.readouterr().err
+
+
+def test_a_turn_the_runtime_limit_ends_still_fails(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
+) -> None:
+    """Within a turn the agent's work ended: `agent_exited`, whose turn the hub repeats."""
+    ended_at_limit(manager, context, fake_system, state="working")
+    assert failure(context) == "agent_exited"
+    assert failed_record(context)["details"]["runtime_limit"] is True
+
+
+def test_a_subagent_at_its_runtime_limit_still_fails(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
+) -> None:
+    """A subagent's bound is its runtime setting (ADR-088 section 2): it ends as before."""
+    ended_at_limit(manager, context, fake_system, state="idle", depth=1, parent_session_id=PARENT)
+    assert failure(context) == "agent_exited"
+
+
+def test_a_resting_agent_that_ended_otherwise_still_fails(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
+) -> None:
+    ended_at_limit(manager, context, fake_system, state="idle", ends={"main_exit": "exited 1/FAILURE"})
+    assert failure(context) == "agent_exited"
+
+
+def test_only_systemds_runtime_limit_of_a_main_session_rests() -> None:
+    assert sessions.rests_at_limit({"runtime_limit": True}, 0)
+    assert not sessions.rests_at_limit({"runtime_limit": True}, 1)
+    assert not sessions.rests_at_limit({"runtime_limit": True}, None)
+    assert not sessions.rests_at_limit({"runtime_limit": "true"}, 0)
+    assert not sessions.rests_at_limit({"unit_result": "timeout"}, 0)
 
 
 def test_linux_system_reads_only_systemds_lines_of_the_unit() -> None:

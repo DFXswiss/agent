@@ -309,6 +309,24 @@ def test_how_the_agent_ended_goes_into_the_status_event(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_main_session_the_guest_suspended_at_its_runtime_limit_rests(rig: Rig) -> None:
+    """The guest ends a resting main session whose unit reached its runtime limit `suspended` (task 01a29fc0): the
+    runner records the suspend as after its own idle suspend - no failure, no status event."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.state", state("agent_starting"))
+        found.guest.emit(sid, "session.state", state("idle"))
+        found.guest.emit(sid, "session.state", state("suspended"))
+        await consume(found, reader)
+        assert (await found.transitions(sid))[-2:] == [("idle", None), ("suspended", None)], found.lines
+        assert (await found.stored(sid)).state == "suspended"
+        assert not [header for header, _ in await found.pushed_events() if header["kind"] == "session.status"]
+
+    run(rig, body)
+
+
 @pytest.mark.parametrize(
     ("found", "expected"),
     [

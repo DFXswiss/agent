@@ -1,0 +1,4 @@
+{
+  "summary": "A main session whose unit RuntimeMaxSec ended while no turn ran rests suspended instead of failing agent_exited.",
+  "parts": []
+}

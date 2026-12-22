@@ -338,6 +338,20 @@ def unit_end_facts(lines: str, name: str) -> dict[str, str | bool]:
     return facts
 
 
+def rests_at_limit(details: Mapping[str, Any], depth: int | None) -> bool:
+    """Whether an agent that ended by itself only reached the runtime bound of a main session's unit: systemd says
+    ``RuntimeMaxSec`` ended the unit (``runtime_limit``) and the session is a main session (``depth`` 0; a subagent's
+    bound is its runtime setting, ADR-088 section 2, and stays ``agent_exited``).
+
+    The bound (``RuntimeMaxSec=8h``, 05-runner.md section 4.3) counts from the unit's start, not from a turn's: every
+    suspend and resume starts a new unit. A main session that waits between its turns for its subagents for hours is
+    never suspended by the idle rule and reached it on 2026-12-22 three times (task 01a29fc0): ``failed``
+    ``agent_exited`` stopped its subagents and deleted its task's work VM. Ended while it rests (``idle``), its agent
+    lost nothing - the conversation is on disk, as after a suspend - so ``_ended`` ends it ``suspended``; ended within
+    a turn, it fails as before and the hub repeats the turn (``agent_hub.sessions.recovery``)."""
+    return details.get("runtime_limit") is True and depth == 0
+
+
 class LinuxSystem:
     """``groupadd``/``useradd``/``userdel``, ``chown`` and ``systemctl`` as root."""
 
@@ -1744,7 +1758,7 @@ class SessionManager:
         return (listed is not None and name in listed) or self.tmux.has_session(name)
 
     def _ended(self, session_id: str, running: _Running, code: int, elapsed: float) -> None:
-        failed = False
+        ended = False
         # outside the lock: the journal lookup may take a moment; a stop of the session needs no answer
         oom = (
             code != SANDBOX_EXIT
@@ -1762,6 +1776,10 @@ class SessionManager:
             if running.stopped or session_id in self._stopping
             else self._end_details(session_id, running, code, elapsed)
         )
+        # the bound of a main session's unit, not an end of its agent's work (`rests_at_limit`)
+        at_limit = (
+            details is not None and code != SANDBOX_EXIT and not oom and rests_at_limit(details, self.depth(session_id))
+        )
         with self._lock:
             if running.status_file:
                 Path(running.status_file).unlink(missing_ok=True)
@@ -1770,7 +1788,14 @@ class SessionManager:
             del self._running[session_id]
             session = self.context.state.session(session_id)
             stopped = running.stopped or session_id in self._stopping
-            if session is not None and not stopped and session.state not in ENDED_STATES:
+            if session is not None and not stopped and session.state == "idle" and at_limit:
+                # no turn ran: the session rests as after the runner's idle suspend (`suspend`), with its
+                # conversation and workspace; the next wake resumes it in a new unit (task 01a29fc0)
+                sys.stderr.write(f"agent-guest-control: session {session_id} rests at its unit's runtime limit\n")
+                self._transition(session, "suspended")
+                self._mark_stopped(session_id)
+                ended = True
+            elif session is not None and not stopped and session.state not in ENDED_STATES:
                 if code == SANDBOX_EXIT:
                     reason = "sandbox_failed"
                 elif oom and not vm_short:
@@ -1784,8 +1809,8 @@ class SessionManager:
                 else:
                     reason = "agent_exited"
                 self._fail(session, reason, details)
-                failed = True
-        if failed:
+                ended = True
+        if ended:
             # The pane ended; the unit may outlive it (a killed tmux server): stop it, close what is left.
             self.system.stop_unit(unit.UNIT_PREFIX + session_id)
             self.tmux.kill_session(tmux.session_name(session_id))
