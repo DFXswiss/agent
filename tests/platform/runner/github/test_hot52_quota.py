@@ -49,6 +49,8 @@ def run(body: Any) -> None:
         ("GET", "/repos/octo-org/hello/pulls/7", "GET /repos/{r}/pulls/*"),
         ("PATCH", "/repos/octo-org/hello/git/refs/heads/a/b", "PATCH /repos/{r}/git/refs/heads/*/*"),
         ("GET", "/repos/octo-org/hello", "GET /repos/{r}"),
+        ("POST", "/repos/octo-org/hello/issues/7/labels", "POST /repos/{r}/issues/*/labels"),
+        ("DELETE", "/repos/octo-org/hello/issues/7/labels/ci", "DELETE /repos/{r}/issues/*/labels/*"),
         ("GET", "/user", "GET /user"),
         ("POST", "/graphql", "POST /graphql"),
         ("GET", "", "GET /"),

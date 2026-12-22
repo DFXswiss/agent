@@ -5,7 +5,10 @@ so every call of the one App client (`github_app.GitHubApp`, its token and its r
 pass at a time. A pass:
 
 1. writes the reader's state on every listed repository (`not_configured` without the App variables; `throttled`
-   with `reader_reset_at` while the guard holds the reader; `ok` with `reconcile_seconds`, 60 or 300);
+   with `reader_reset_at` while the guard holds the reader; `ok` with `reconcile_seconds`, 60 or 300), and builds the
+   facts of auto-merge of at most `hubfacts.URGENT_PER_PASS` pull requests that may be finished or a live merge request
+   names (`hubfacts.build_due` with `urgent`; incident of 2026-12-22: behind the reconciliation and the queued reads
+   of a pass, the builds came about twice a minute for 360 open pull requests);
 2. while not throttled, reconciles every repository whose time has come: the repositories of a period are spread
    evenly over it (the first one at once), and after a throttled time every repository is due at once and read
    before any queued read (ADR-1137 section 3, "after the reset the reconciliation runs first"). A reconciliation
@@ -152,7 +155,12 @@ class Reader:
             self.was_held = self.app is not None
             return changed
         readable = [repo for repo in repos if self._permitted(repo)]
+        from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
+
         try:
+            # the facts of a pull request that may be finished first, before the reconciliation and the queued reads,
+            # which take most of a pass while the pull requests change (incident of 2026-12-22, `hubfacts._RANK`)
+            await hubfacts.build_due(context, self.app, {repo.id: repo.org_id for repo in readable}, urgent=True)
             await self._reconcile_due(context, readable, now.timestamp(), changed)
             # read the repositories again: a reconciliation of this pass may have written a repository's default
             # branch (its first read), and a pull request read below derives `counted` from it
@@ -160,8 +168,6 @@ class Reader:
                 readable = [repo for repo in store.listed(connection) if self._permitted(repo)]
             await self._read_queue(context, {repo.id: repo for repo in readable}, changed)
             # the facts of auto-merge after the reader's own reads, on its loop and budget (ADR-1316 P5)
-            from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
-
             await hubfacts.build_due(context, self.app, {repo.id: repo.org_id for repo in readable})
             # the carry-over of reviews in the working mode coordinator, on the same loop and budget (ADR-1468)
             from agent_hub.coordinator import carry, scope  # noqa: PLC0415 - the coordinator imports the pulls area
@@ -448,11 +454,15 @@ def _differs(
     """Whether a listed pull request's state fields differ from the stored ones (ADR-1137 section 3), its stored
     `counted` from the one the repository's current counting base gives (a changed default branch or listing), or its
     stored class or `merge_ready` from the ones its stored facts give under the current waiver list `waiver` (a
-    changed `one_review_authors`), its head has a Review 2 row whose model was never read (`Stored.unmodelled`), or its
+    changed `one_review_authors`), its head has a Review 2 row whose model was never read (`Stored.unmodelled`), its
     runs were counted under another Review 2 model than the one the policy names for its base now (`model_of`,
-    `Stored.review2_model`: a release changed the policy or accepted the preferred model's program)."""
-    if stored is None or stored.state != "open" or stored.unmodelled:
-        return True  # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once
+    `Stored.review2_model`: a release changed the policy or accepted the preferred model's program), or its head has a
+    valid Review 2 row with defects whose `blocks_merge` is not written yet (`store.Stored.unflagged`, read once)."""
+    # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once; `unflagged`: a
+    # valid Review 2 of the head with defects whose `blocks_merge` no reader wrote yet - read once more, which writes it
+    # (`store.Stored.unflagged`); both also when GitHub reports the pull request unchanged
+    if stored is None or stored.state != "open" or stored.unmodelled or stored.unflagged:
+        return True
     # the runs rest on another model of the policy than the current one: count them again under it
     remodelled = stored.review2_seen and stored.review2_model != model_of(stored.base)
     if remodelled or stored.counted != derive.counts(stored.base, stored.head, counting_base):

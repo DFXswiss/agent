@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-17); amends [ADR-320](320-hosted-orchestrator.md) §3 (two reads more for the orchestrator), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P4 (a third kind of the hub's notices) and [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md) (runner version 4).
 Amended by [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) §5: a head the supervision woke or escalated is skipped (section 5).
 Amended on 2026-12-19 (section 6): orders repeat hourly, blockers are counted, and the urgency hold never pauses a task working on an open pull request; this amends [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §2.
+Amended on 2026-12-21 (section 7): a head whose Review 2 names another model than the hub decides for its base is ordered at once, once per head, with a notice that names the model ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) decision 8).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -90,6 +91,20 @@ Observed that day: prompts to suspended sessions stayed in the queue, and the qu
   The lookup is asked only where the rule would hold, after the hosted orchestrator's, and an open hold of such a session ends with the cause `open_pull` (`session.urgency_released`).
   The quota pause is what kept suspended sessions from taking their prompts, so this exemption also lets those prompts be delivered.
 - Not covered still: the hub cannot open a task for a pull request without one, since a task's title and prompt are sealed for the hub; such a pull request is counted (`no_task`) for a person's orchestrator to capture a task.
+
+### 7. Amendment of 2026-12-21: a head whose Review 2 names another model
+
+The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (decision 8) gives the guard one more ground of its own.
+
+- A head is due when the merge gate refuses its own Review 2 with `review2_model` (`openpulls.store.review2_due`): the hub now decides the base's preferred Review 2 model, and the Review 2 record the gate counts names another model, read by the reader.
+- That record is the newest valid Review 2 record of the pull request's author at the head (`hub.core_review`), and it must not block the merge: no defect, or defects with `blocks_merge` false.
+- Review 1 is not read, since such a head needs a new Review 2 whatever Review 1 says.
+- A Review 2 of an earlier head the gate counts over Markdown-only commits, and an `n_a` Review 2 of a Markdown-only pull request, are no ground: the hub keeps no commits or changed files of a pull request (the limits of the ADR-1882 amendment).
+- After the rules of section 2 that leave a pull request alone, the guard orders such a head at once and once per pull request and head, without waiting for `REPEAT_AFTER` after an earlier order of the head.
+- It orders a `notice` to the newest main session whose turn has ended, unless a notice of the head still waits for that session undelivered.
+- It orders a `start` of a new main session for a closed task or one whose session ended, also after a `gave_up` of the head.
+- The order keeps the model (`hub.core_pull_order.review2_model`), which marks the once, and the notice names it and asks for a new Review 2 of exactly this head with it; the hourly repeats of section 6 name it as well while the head stays so.
+- The notice keeps the kind `pull`, so no runner version is raised for it.
 
 ## Consequences
 

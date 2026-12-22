@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import spawner
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.metrics import device, probes, vm
@@ -31,6 +32,15 @@ def test_run_probe_runs_the_argv_and_maps_failures() -> None:
     assert (done.returncode, done.stdout) == (0, "ok\n")
     assert probes.run_probe(["/nonexistent/run15-tool"], 5.0).returncode == 127
     assert probes.run_probe([sys.executable, "-c", "import time; time.sleep(5)"], 0.2).returncode == 124
+
+
+def test_a_probe_the_process_bound_refuses_is_a_failed_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The spawner's device-wide process bound (VM-58) refused the start: the probe failed (126), the round goes on."""
+    monkeypatch.setattr(spawner, "RUNNING", spawner.Running(0))
+    monkeypatch.setattr(spawner, "RUNNING_WAIT_S", 0.0)
+    monkeypatch.setattr(spawner, "log", lambda _line: None)
+    done = probes.run_probe([sys.executable, "-c", "print('ok')"], 5.0)
+    assert (done.returncode, done.stdout, done.stderr) == (126, "", f"{sys.executable}: spawn_refused process_limit")
 
 
 def test_read_text(tmp_path: Path) -> None:
@@ -76,7 +86,7 @@ def test_device_sample_from_recorded_output(fake_run: FakeRun) -> None:
         cpu_ratio=round((100 - 78.83) / 100 * 10, 4),
         mem_used_bytes=(983563 - 838 + 163533 + 343534) * 16384,  # app memory + wired + compressor (ADR-953)
         mem_total_bytes=34359738368,
-        disk_used_bytes=838309272 * 1024,
+        disk_used_bytes=(971298980 - 107305944) * 1024,  # total less available, not the column `Used` (`parse_df`)
         disk_total_bytes=971298980 * 1024,
         net_rx_bytes=6733903200 + 1028934,
         net_tx_bytes=111747567845 + 844937,
@@ -111,7 +121,9 @@ def test_device_boot_time_in_the_future_is_zero_uptime(fake_run: FakeRun) -> Non
 def test_lima_home() -> None:
     assert device.lima_home({"LIMA_HOME": "/x"}) == "/x"
     assert device.lima_home({"HOME": "/home/runner"}) == "/home/runner/.lima"
-    assert device.lima_home({}) == os.path.join(os.path.expanduser("~"), ".lima")
+    # without HOME no lookup of the account database in the runner's process (2026-12-22; red before: `~` was looked up)
+    assert device.lima_home({}) == device.NO_HOME == "/var/empty/.lima"
+    assert device.lima_home({"HOME": ""}) == device.NO_HOME
 
 
 # -- VM host side -------------------------------------------------------------------------------------------------

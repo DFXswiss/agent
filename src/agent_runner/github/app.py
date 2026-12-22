@@ -182,6 +182,9 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     "github.create_issue": {**META, "issues": "write"},
     # GET and PATCH /issues/{n}: on a pull request's number GitHub decides by `pull_requests` (its state alone)
     "github.update_issue": EITHER,
+    # the label `ci` the company App writes on a pull request for an author who may not (`labeller.LABEL_TYPE`):
+    # POST/DELETE /issues/{n}/labels of a pull request; the gate's dispatch widens it by `GATE` (`actions` write)
+    "github.label": ON_PULL,
     "github.list_issues": ISSUES,
     "github.get_issue": {**ISSUES, "pull_requests": "read"},  # GET /issues/{n} of a pull request's number
     **dict.fromkeys(("github.get_pull_request", "github.list_pull_requests", "github.list_reviews"), PULLS),
