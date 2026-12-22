@@ -21,9 +21,10 @@
 -- a series (a caller whose subscriptions never had a sample).
 --
 -- `stored_at` of `subscription_sample` and `operator_sample`: when a sample was stored (the database's clock), so a pass
--- reads only what was stored since the last one. The existing rows read `-infinity` (a constant default, no rewrite of
--- the table): the first pass prepares every series anyway, and a pass never reads them as new. Additive: an older hub
--- never writes or reads it, and its insert takes the default `now()`.
+-- reads only what was stored since the last one, page by page along the index of `stored_at` and the primary key (a
+-- bounded read per statement, also after passes that failed for a long time). The existing rows read `-infinity` (a
+-- constant default, no rewrite of the table): the first pass prepares every series anyway, and a pass never reads them
+-- as new. Additive: an older hub never writes or reads it, and its insert takes the default `now()`.
 
 CREATE TABLE hub.subscription_course_series (
   series       text        NOT NULL CHECK (series ~ '^(r|f):'),
@@ -48,8 +49,8 @@ ALTER TABLE hub.subscription_sample ADD COLUMN stored_at timestamptz NOT NULL DE
 ALTER TABLE hub.subscription_sample ALTER COLUMN stored_at SET DEFAULT now();
 ALTER TABLE hub.operator_sample ADD COLUMN stored_at timestamptz NOT NULL DEFAULT '-infinity';
 ALTER TABLE hub.operator_sample ALTER COLUMN stored_at SET DEFAULT now();
-CREATE INDEX subscription_sample_stored ON hub.subscription_sample (stored_at);
-CREATE INDEX operator_sample_stored ON hub.operator_sample (stored_at);
+CREATE INDEX subscription_sample_stored ON hub.subscription_sample (stored_at, credential_id, bucket);
+CREATE INDEX operator_sample_stored ON hub.operator_sample (stored_at, device_id, label, bucket);
 
 REVOKE ALL ON hub.subscription_course_series, hub.subscription_course_pass FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.subscription_course_series, hub.subscription_course_pass TO {writer};

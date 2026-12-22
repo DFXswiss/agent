@@ -315,6 +315,58 @@ def test_a_pass_advances_and_takes_a_late_sample(keys: Keys) -> None:
     assert _without_time(_course(keys, query)["general"]["history"]) == expected[False]
 
 
+def test_a_pass_after_a_long_gap_reads_what_was_stored_since_page_by_page(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last pass began two days ago (the passes since failed): the samples stored since are read in pages of at
+    most `DIRTY_PAGE` rows, also one stored for a bucket long before, and the course equals the computed one."""
+    user, records, _query = _records(keys)
+    run_pass(keys.hub)
+    keys.bill.meter.execute(
+        "UPDATE hub.subscription_course_pass SET seen_at = seen_at - interval '2 days'",
+    )
+    keys.hub.clock.advance(600)
+    old = bucket_start(keys.hub.clock()) - timedelta(hours=3)
+    sample = keys.rows(
+        "SELECT reading, state, fable_state FROM hub.subscription_sample WHERE credential_id = %s"
+        " ORDER BY bucket DESC LIMIT 1",
+        records[0],
+    )[0]
+    keys.bill.meter.execute(
+        "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        records[0],
+        user,
+        old,
+        old + timedelta(seconds=30),
+        Jsonb({**sample[0], "windows": [window("five_hour", 1, keys.bill.meter.time(3600))]}),
+        Jsonb(sample[1]),
+        Jsonb(sample[2]),
+    )
+    pages: list[int] = []
+    read = prepared._page
+
+    def counted(context: Any, statement: str, params: dict[str, Any]) -> list[tuple[Any, ...]]:
+        found = read(context, statement, params)
+        pages.append(len(found))
+        return found
+
+    monkeypatch.setattr(prepared, "DIRTY_PAGE", 2)
+    monkeypatch.setattr(prepared, "_page", counted)
+    stored = sum(
+        keys.rows(f"SELECT count(*) FROM hub.{table} WHERE stored_at > '-infinity'")[0][0]
+        for table in ("subscription_sample", "operator_sample")
+    )
+    later = run_pass(keys.hub)
+    assert (later.filled, later.left) == (0, 0)
+    assert max(pages) == 2  # never more than a page per statement
+    assert sum(pages) == stored  # every sample stored in the two days, none twice
+    span = courses.window(300, keys.hub.clock())
+    query = {"since": format_time(span.until - timedelta(days=1)), "until": format_time(span.until), "step": "300"}
+    found = _answered(keys, user, query)
+    assert _without_time(found) == _computed(keys, user, query)[False]
+
+
 def test_a_pass_over_its_budget_leaves_the_first_fills_to_the_next(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     user, _records_of, query = _records(keys)
     monkeypatch.setattr(prepared, "BUDGET_SECONDS", -1.0)

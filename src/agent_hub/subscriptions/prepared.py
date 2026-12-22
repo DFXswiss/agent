@@ -6,7 +6,8 @@ sample.
 `courses.STEPS` from the step that held its last preparation to the step that holds now, and from earlier where a
 sample was stored since the last pass for an earlier step (`stored_at` of `hub.subscription_sample` and
 `hub.operator_sample`, read back `LATE_SECONDS` further than the last pass, so a transaction that committed late is not
-missed): the steps before stay as they were prepared. So a pass reads the samples of a few minutes, not of 90 days.
+missed; page by page along `stored_at`, `DIRTY_PAGE` rows per statement, however long the passes failed before): the
+steps before stay as they were prepared. So a pass reads the samples of a few minutes, not of 90 days.
 
 **First fill.** A series without a preparation (a record whose first sample came, every record with samples at the
 first pass after the release, `SAMPLED`) is computed over the whole span of its step in pieces of at most
@@ -86,10 +87,22 @@ KNOWN = (
 )
 """One page of the prepared series after a key, along the primary key (`_known`)."""
 DIRTY_RECORDS = (
-    "SELECT credential_id, min(bucket) FROM hub.subscription_sample WHERE stored_at >= %s GROUP BY credential_id"
+    "SELECT stored_at, credential_id, bucket FROM hub.subscription_sample"
+    " WHERE (stored_at, credential_id, bucket) > (%(at)s, %(id)s, %(bucket)s)"
+    " ORDER BY stored_at, credential_id, bucket LIMIT %(page)s"
 )
-"""Per record the earliest bucket stored since a time (index `subscription_sample_stored`)."""
-DIRTY_FILES = "SELECT min(bucket) FROM hub.operator_sample WHERE stored_at >= %s"
+"""One page of the samples of records stored since a key, along the index `subscription_sample_stored` (`_dirty`)."""
+DIRTY_FILES = (
+    "SELECT stored_at, device_id, label, bucket FROM hub.operator_sample"
+    " WHERE (stored_at, device_id, label, bucket) > (%(at)s, %(id)s, %(label)s, %(bucket)s)"
+    " ORDER BY stored_at, device_id, label, bucket LIMIT %(page)s"
+)
+"""The same of the token files' samples, along the index `operator_sample_stored`."""
+DIRTY_PAGE = 2000
+"""The rows of one page of `DIRTY_RECORDS` and `DIRTY_FILES`: what one statement reads, however long ago the last
+pass began (passes that failed for days)."""
+NEVER = datetime(1, 1, 1, tzinfo=UTC)
+"""A bucket before every bucket: the start of the first page's key."""
 SAMPLED = (
     "WITH RECURSIVE r(id, n) AS ("
     "SELECT (SELECT s.credential_id FROM hub.subscription_sample s WHERE s.credential_id > %(after)s"
@@ -280,6 +293,34 @@ def _discovered(context: Any) -> list[str]:
         after = page[-1]
 
 
+def _page(context: Any, statement: str, params: dict[str, Any]) -> list[tuple[Any, ...]]:
+    """One page of `DIRTY_RECORDS` or `DIRTY_FILES`, in a transaction of its own."""
+    with transaction(context.pool) as connection:
+        return list(connection.execute(statement, {**params, "page": DIRTY_PAGE}).fetchall())
+
+
+def _dirty(context: Any, since: datetime) -> tuple[dict[str, datetime], datetime | None]:
+    """The samples stored since `since`: per record its earliest bucket, and the earliest bucket of a token file's
+    sample (None: none), read page by page along `stored_at` (`DIRTY_PAGE` rows per statement)."""
+    records: dict[str, datetime] = {}
+    key: dict[str, Any] = {"at": since, "id": ZERO, "bucket": NEVER}
+    while page := _page(context, DIRTY_RECORDS, key):
+        for _at, record, bucket in page:
+            records[str(record)] = min(bucket, records.get(str(record), bucket))
+        if len(page) < DIRTY_PAGE:
+            break
+        key = {"at": page[-1][0], "id": page[-1][1], "bucket": page[-1][2]}
+    files: datetime | None = None
+    key = {"at": since, "id": ZERO, "label": "", "bucket": NEVER}
+    while page := _page(context, DIRTY_FILES, key):
+        earliest = min(row[3] for row in page)
+        files = earliest if files is None else min(files, earliest)
+        if len(page) < DIRTY_PAGE:
+            break
+        key = {"at": page[-1][0], "id": page[-1][1], "label": page[-1][2], "bucket": page[-1][3]}
+    return records, files
+
+
 def _known(connection: Any) -> dict[tuple[str, int], tuple[datetime, datetime]]:
     """Every prepared series with its start and its preparation, page by page (`KNOWN`)."""
     found: dict[tuple[str, int], tuple[datetime, datetime]] = {}
@@ -392,15 +433,13 @@ def prepare_courses(context: Any) -> Pass:
         found = connection.execute(PASS).fetchone()
         last, discovered = (found[0], bool(found[1])) if found is not None else (None, False)
         known = _known(connection)
-        since = None if last is None else last - timedelta(seconds=LATE_SECONDS)
-        dirty = {} if since is None else {str(r): b for r, b in connection.execute(DIRTY_RECORDS, (since,)).fetchall()}
-        earliest = None if since is None else connection.execute(DIRTY_FILES, (since,)).fetchone()
-        dirty_files = None if earliest is None else earliest[0]
         platform = platform_state(connection, context.config.platform_root_key)
         operators = [UUID(user) for user in summary.operators(platform)]
         files = {user: summary.operator_file_rows(connection, user, platform, now) for user in operators}
         orgs = sorted({str(org) for rows in files.values() for org in rows.orgs})
         devices = {org: history.devices_per_file(connection, UUID(org)) for org in orgs}
+    # what was stored since the last pass began, a little earlier for a transaction that committed late
+    dirty, dirty_files = ({}, None) if last is None else _dirty(context, last - timedelta(seconds=LATE_SECONDS))
     records = {key[0][2:] for key in known if key[0].startswith("r:")} | set(dirty)
     if not discovered:
         records |= set(_discovered(context))

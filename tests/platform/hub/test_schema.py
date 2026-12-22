@@ -3935,8 +3935,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("subscription_sample", "(bucket)"),
         ("operator_sample", "(bucket)"),
         # what a pass of the job subscriptions.prepare_courses has not seen (20261222130258_subscription_course)
-        ("subscription_sample", "(stored_at)"),
-        ("operator_sample", "(stored_at)"),
+        ("subscription_sample", "(stored_at, credential_id, bucket)"),
+        ("operator_sample", "(stored_at, device_id, label, bucket)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
         ("mailbox_use", "USING gin (wgs)"),
         # the held sends of a user, both subjects (ADR-904 decision 8, migration 20261212090949_hold_subjects)
