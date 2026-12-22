@@ -92,6 +92,16 @@ def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -
     return people
 
 
+def by_age(measured: list[tuple[dict[str, str], list[float]]]) -> str:
+    """The slowest request at the client per age of the page's age filter, alone and with a person (the figures of
+    the hub call inventory)."""
+    found: dict[str, list[float]] = {}
+    for query, times in measured:
+        if "age" in query:
+            found.setdefault(query["age"] + (" with a person" if "person" in query else " alone"), []).extend(times)
+    return "; ".join(f"age {label}: slowest {max(times):.1f} ms" for label, times in sorted(found.items()))
+
+
 @pytest.mark.timing
 def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -140,15 +150,8 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
         assert len(rows) == found, query
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
-    took: list[float] = []
-    by_age: dict[str, list[float]] = {}
-    for _ in range(ROUNDS):
-        for query in queries:
-            measured = pages(query)[2]
-            took += measured
-            if "age" in query:
-                label = query["age"] + (" with a person" if "person" in query else " alone")
-                by_age.setdefault(label, []).extend(measured)
+    measured = [(query, pages(query)[2]) for _ in range(ROUNDS) for query in queries]
+    took = [ms for _query, times in measured for ms in times]
     snapshot = figures.snapshot()
     statements = [kept for kept in snapshot.statements if kept.owner == ROUTE]
     longest = max(statements, key=lambda kept: kept.largest)
@@ -160,8 +163,7 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
         f" {sum(kept.count for kept in statements)} statements, the longest {longest.largest * 1000:.1f} ms"
         f" ({longest.shape.text!r})"
     )
-    # the slowest request at the client per age of the page's age filter, alone and with a person
-    print("; ".join(f"age {label}: slowest {max(values):.1f} ms" for label, values in sorted(by_age.items())))
+    print(by_age(measured))
     assert snapshot.failures == 0
     assert max(took) <= BOUND_MS, f"a request took {max(took):.1f} ms ({sorted(took)[-10:]})"
     assert hub * 1000 <= BOUND_MS, f"a request took {hub * 1000:.1f} ms at the hub"
