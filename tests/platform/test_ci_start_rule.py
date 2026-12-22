@@ -167,7 +167,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "f4eb91d6384de5dcc9b6943c49103613387657d7457e4b8b82a9917b7b19720f",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
-    f"{WF}platform-release-source.yml": "ca0719bdb6acfc4c41f0fc83d93e99681956b7961f48d64403d278c0be09e784",
+    f"{WF}platform-release-source.yml": "350b660811041598a42e736ae4170cbb49f10a5c61944d7aeade58e232f68672",
     f"{WF}{RELEASE_GATE_FILE}": "9ad8a52ac4b8b7e77fca630a18b02a48a6b89c46a89226d579ded04468bd3df8",
     f"{WF}{RELEASE_SUITES_FILE}": "c6b88c2c1975de9a22ecc4e2c58060cab4b39c516b73da99d51a8818cc400929",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
@@ -262,10 +262,17 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
     # on the newest commit (the owner's words of 2026-12-16: "auf dem neusten commit, da verlange ich grüne ci"); its
     # script keeps the order itself and a superseded run ends green
     RELEASE_GATE_FILE: None,
+    # the release source check has no group either: the run of another event of the release pull request for the same
+    # head, or a new attempt of an earlier run of that head (a re-run, or the approval of a run that waited for
+    # approval), cancelled the run in the group, whose cancelled check run turned the release pull request red (run
+    # 51043233105 of #1997, `ready_for_review`, cancelled by the approved attempt 2 of the `opened` run 51037535471);
+    # every run and attempt ends within its minute and reports on its own head
+    "platform-release-source.yml": None,
 }
 """Workflows serialized on purpose and today's group (None: no concurrency at all). A group holds one running and one
 pending run: `cancel-in-progress: false` keeps a release step in progress from being cancelled, while a
-newer run of the group replaces the waiting one and the newest run decides; the deploys and the gate have no group. So
+newer run of the group replaces the waiting one and the newest run decides; the deploys, the gates and the release
+source check have no group. So
 none of them may get `cancel-in-progress: true` or another group."""
 MANUAL = frozenset({"workflow_dispatch", "workflow_call"})
 LIGHT_TRIGGERS = frozenset({"push", "workflow_dispatch"})
@@ -384,7 +391,11 @@ PR_EVENTS = frozenset(
 """The events of a pull request (a comment, a review, a run of a pull request) on which a run may start."""
 FORBIDDEN_EVENTS = frozenset({"pull_request_target", "pull_request_review", "pull_request_review_comment"})
 GROUP = "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
-"""The exact concurrency group of the release signal and the release refusal (pull request triggers only)."""
+"""The exact concurrency group `_concurrency_breaches` demands of a workflow with a `pull_request` trigger that is
+neither light, heavy nor serialized: today only the release signal of the consumer example
+(`examples/a38-pr-event.yml`). It was also the group of the release refusal (`platform-release-source.yml`, `REFUSAL`),
+which has no group since #2001 (`SERIALIZED_GROUPS`); the mutation cases `K-release-source-gets-a-group...` give it
+this group and expect a breach."""
 REF_GROUP = "${{ github.workflow }}-${{ github.ref }}"
 """The exact concurrency group of every other workflow that is not serialized (a heavy suite: by branch)."""
 DOCKER = re.compile(r"\bdocker(?:-compose|\s+(?:build|compose|buildx|run))\b")
@@ -785,9 +796,10 @@ def _release_breaches(name: str, jobs: dict[str, Any], filters: Any) -> list[str
     return found
 
 
-RELEASE_NEWER_COMMIT = "a newer commit of a release pull request may start no run and cancel nothing"
-"""A newer commit cancels everything of the older one: on a release pull request only the workflow's own newer run, in
-the same group, does that (no canceller fires for a commit of develop or staging as the head of a pull request)."""
+RELEASE_NEWER_COMMIT = "a newer commit of a release pull request may start no run"
+"""Every newer commit of a release pull request starts a newer run of each release workflow, which judges the new head
+(no canceller fires for a commit of develop or staging as the head of a pull request, and no release workflow has a
+concurrency group, so the older run ends by itself and reports on the older head only)."""
 
 
 def _release_trigger_breaches(name: str, filters: Any) -> list[str]:
@@ -812,30 +824,42 @@ light workflows have none: a release pull request takes the result of its head's
 RELEASE_COMMIT_RULE = (
     "On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no "
     "`paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that "
-    "leaves the pull request without a merge conflict starts a newer run in the same group, which cancels the older "
-    "run at once, also when the newer commit drops every change such a filter would match."
+    "leaves the pull request without a merge conflict starts a newer run, also when the newer commit drops every "
+    "change such a filter would match. Neither `release source branch` nor the release gate has a concurrency group, "
+    "so GitHub cancels none of their runs: a run of an older head ends by itself and reports on that older head only, "
+    "and no cancelled check run of a second run for the same head turns the release pull request red."
 )
 RELEASE_CONFLICT_RULE = (
     "For the same reason a newer commit of `develop` or `staging` that leaves a release pull request with a merge "
-    "conflict starts no `pull_request` run: no newer run joins the groups of `a38 pr event` and `release source "
-    "branch`, the older run goes on to its end, and its check runs stay on the older head. No workflow closes this "
-    "gap: a canceller on the push of `develop` or `staging` would race the new `pull_request` run of a release pull "
-    "request without a conflict and could cancel that newer run instead. The light checks of a release pull request "
+    "conflict starts no `pull_request` run: the run of the older head goes on to its end, and its check runs stay on "
+    "the older head. So the new head has no run of `release source branch`, and where the branch protection requires "
+    "that check, the missing check blocks the merge until the conflict is resolved and a newer commit starts a run; a "
+    "missing required check never passes. The light checks of a release pull request "
     "are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` replaces "
     "the pending run and a push on `staging` cancels the older run."
 )
 """A review of another repository of the rule: GitHub starts no `pull_request` run while a pull request has a merge
 conflict, so a conflicted
-release pull request's older run is not cancelled; a push canceller would race the newer run, so no workflow changes."""
+release pull request starts no newer run and its older head keeps the only run; its new head lacks the required check
+`release source branch`, which blocks the merge (a missing required check never passes) until a newer commit without a
+conflict starts a run, so no workflow changes."""
 RELEASE_WRONG = (
     "each newer commit starts a newer run in the same group",
+    # Review 1 of #2001: not cancelling is the rule for every release pull request, not a gap of the conflicted one
+    "No workflow closes this gap",
+    "a newer commit that leaves a release pull request with a merge conflict, a commit with a skip",
+    "a conflicted release pull request, a skip instruction",
     # the testing spec without the conflict limit (Review 1 at 6d03e219)
     "runs both on every commit, also",
     "runs it on every commit,",
     "runs it on every commit)",
     "every commit of the release PRs into `staging` or `main` (opened",
 )
-"""The unqualified claim (a conflicted release pull request starts no newer run)."""
+"""Wordings no document of the rule may hold: the unqualified claim that every commit of a release pull request starts
+a run (a conflicted release pull request starts no newer run), and the former claims that a newer run of a release
+pull request cancels the older one in a shared group, that a conflicted release pull request leaves a gap no workflow
+closes, and that only a conflicted release pull request is an exception to cancelling (none of its runs is cancelled
+since #2001)."""
 
 
 def test_exactly_these_workflows_run_on_a_release_pull_request() -> None:
@@ -874,31 +898,28 @@ def test_the_required_check_of_a_release_pull_request_comes_from_the_push_run() 
 
 
 @pytest.mark.parametrize("name", RELEASE_WORKFLOWS)
-def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer_run_in_the_same_group(
+def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer_run_and_cancels_none(
     name: str,
 ) -> None:
-    """Evidence per workflow: no paths filter, `synchronize` among the types, and a group that is the same for every
-    commit of one pull request (its number, or `github.ref`, which is `refs/pull/<n>/merge` on `pull_request`) with
-    `cancel-in-progress: true`, so the newer run cancels the older one - whenever GitHub starts a `pull_request` run,
-    that is unless the newer commit leaves the pull request with a merge conflict (`RELEASE_CONFLICT_RULE`)."""
+    """Evidence per workflow: no paths filter and `synchronize` among the types, so every newer commit starts a newer
+    run - whenever GitHub starts a `pull_request` run, that is unless the newer commit leaves the pull request with a
+    merge conflict (`RELEASE_CONFLICT_RULE`) -, and no concurrency group at the workflow or the job level, so GitHub
+    cancels no run and no cancelled check run stays on a release head. The release gate's script keeps the order of
+    its runs, and a run that finds a newer judging run ends green (`tests/platform/test_release_gate.py`); a run of the
+    release source check ends within its minute and reports on the head it started on (the `ready_for_review` run
+    51043233105 of #1997 was cancelled by the approved attempt 2 of the `opened` run 51037535471 for the same head and
+    turned the release pull request red)."""
     data = load(WORKFLOWS / name)
     trigger = triggers(data)["pull_request"]
     assert not {"paths", "paths-ignore"} & set(trigger)
     assert "synchronize" in trigger["types"]
-    if name == RELEASE_GATE_FILE:
-        # the release gate has no group (`SERIALIZED_GROUPS`): its script keeps the order of its runs, and a run that
-        # finds a newer judging run ends green instead of being cancelled (`tests/platform/test_release_gate.py`)
-        assert "concurrency" not in data
-        return
-    group = _group(data) or ""
-    assert "github.event.pull_request.number" in group or group == normal(light_group(data))
-    assert "github.sha" not in group
-    assert "head.sha" not in group
-    assert data["concurrency"]["cancel-in-progress"] is True
+    assert SERIALIZED_GROUPS[name] is None
+    assert "concurrency" not in data
+    assert all("concurrency" not in job for job in data["jobs"].values())
 
 
 @pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
-def test_the_docs_state_when_a_release_pull_request_s_newer_commit_cancels_the_older_run(relative: str) -> None:
+def test_the_docs_state_when_a_release_pull_request_s_newer_commit_starts_a_newer_run(relative: str) -> None:
     text = _doc(relative)
     assert normal(RELEASE_COMMIT_RULE) in text
     assert normal(RELEASE_CONFLICT_RULE) in text
@@ -2176,7 +2197,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "trigger set changed",
     ),
     # a release pull request's newer commit starts a newer run of every workflow that ran for the older one, which
-    # cancels it in the same group: no paths filter, and the type synchronize (a review of another repository)
+    # judges the new head; nothing is cancelled: no paths filter, and the type synchronize (a review of another
+    # repository)
     *[
         (
             f"R-release-{how}-{name}",
@@ -3414,10 +3436,18 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     # K) exact groups
     (
-        "K-release-source-group-run-id",
+        "K-release-source-gets-a-group",
         "platform-release-source.yml",
-        lambda d: d["concurrency"].update({"group": GROUP + "-${{ github.run_id }}"}),
-        "concurrency group is not",
+        lambda d: d.update({"concurrency": {"group": GROUP, "cancel-in-progress": True}}),
+        "serialized workflow got a concurrency group",
+    ),
+    (
+        "K-release-source-gets-a-group-per-head",
+        "platform-release-source.yml",
+        lambda d: d.update(
+            {"concurrency": {"group": GROUP + "-${{ github.event.pull_request.head.sha }}", "cancel-in-progress": True}}
+        ),
+        "serialized workflow got a concurrency group",
     ),
     (
         "K-light-workflow-group",
@@ -5452,6 +5482,22 @@ def test_adr_889_s_consequence_on_the_label_ci_refers_to_adr_902() -> None:
     assert expected in text
 
 
+def test_adr_889_no_longer_says_the_release_source_check_cancels_per_pull_request() -> None:
+    """Review 1 of #2001 (D3): the release source check has no concurrency group since #2001 (ADR-902 section 1 point
+    3), so ADR-889 names that change instead of its former group per pull request; `a38-pr-event`, which ADR-871 phase
+    3 removed (`GUARD_REMOVED`), stands in the past tense as well."""
+    text = _doc("docs/platform/adr/889-one-ci-start-rule.md")
+    assert "already cancel" not in text
+    assert (
+        normal(
+            "`a38-pr-event` cancelled per pull request until ADR-871 phase 3 removed it, and `platform-release-source` "
+            "did so until #2001, since which it has no concurrency group, so GitHub cancels none of its runs "
+            "([ADR-902](902-no-ci-before-review-1.md) section 1 point 3)"
+        )
+        in text
+    )
+
+
 COMMENT_RULE = (
     "The gate's job runs only for a Review 1 comment of an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` who is "
     "no bot (`user.type` is not `Bot`), whose write access the gate then checks, or of an allowlisted platform App, "
@@ -5611,8 +5657,10 @@ def test_the_workflow_comments_state_that_a_bot_s_association_never_counts(relat
 
 CANCEL_EXCEPTIONS_RULE = (
     "A newer commit or the close of a pull request cancels nothing in five cases, each stated below: the close of a "
-    "pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge "
-    "conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), a "
+    "pull request that GitHub reports as conflicting, a newer commit of a release pull request (the `pull_request` "
+    "runs of `release source branch` and the release gate have no concurrency group and are never cancelled; with a "
+    "merge conflict no newer run starts at all), a commit with a skip instruction (`[skip ci]` and the like, or the "
+    "trailer `skip-checks: true`), a "
     "newer commit pushed to a branch created before this rule, until `develop` is merged into it once, and a push that "
     "changes no file (an empty commit, or a forced push to a commit with the same tree)."
 )
@@ -5642,7 +5690,9 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "A newer commit cancels everything of the older one at once, without a runner (`ci-cancel.yml`, one run per "
         "push, [ADR-957](platform/adr/957-fewer-ci-runs-per-head.md)), apart from the "
         "five cases CONTRIBUTING.md states: the close of a pull request that GitHub reports as conflicting, a newer "
-        "commit that leaves a release pull request with a merge conflict, a commit with a skip instruction "
+        "commit of a release pull request (the `pull_request` runs of `release source branch` and the release gate "
+        "have no concurrency group and are never cancelled; with a merge conflict no newer run starts at all), a "
+        "commit with a skip instruction "
         "(`[skip ci]` and the like, or the trailer `skip-checks: true`), a newer commit pushed to a branch created "
         "before this rule, until `develop` is merged into it once, and a push that changes no file (an empty commit, "
         "or a forced push to a commit with the same tree).",
@@ -5656,7 +5706,8 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "The label `ci` does not lift that gate, and a new commit voids it.",
         "Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; "
         "a newer commit cancels everything of the older one at once without a runner, apart from the five cases of "
-        "section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a "
+        "section 1 point 3 (a conflicted close, a newer commit of a release pull request, a skip instruction, a push "
+        "to a "
         "branch created before this rule, a push that changes no file); a heavy suite a person started by hand on "
         "develop, staging or main runs to its end; the deploy workflows keep their serialization.",
         "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
