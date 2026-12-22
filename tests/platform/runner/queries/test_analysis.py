@@ -393,6 +393,7 @@ def test_a_guest_without_adr_2039_sees_the_start_codes_as_older_ones(rig: Rig) -
             "HOST-BRIDGE",
             "ADR-983",
             "ADR-1145",
+            "ADR-1085-vm-cpus",
             "MERGE-RELEASE-BASE",
             "RUNNER-OUTDATED",
             "PARAMS-LOST",

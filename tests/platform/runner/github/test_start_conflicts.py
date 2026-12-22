@@ -360,6 +360,16 @@ def posted(github: GitHub) -> list[str]:
     return [path for path in github.paths() if path.startswith("POST ")]
 
 
+def scratches() -> list[str]:
+    """The scratch directories of the check (`start_conflicts._merged`) left in the test's `tmp_dir`."""
+    return sorted(path.name for path in SCRATCH[0].glob("op-start-*"))
+
+
+def merge_reads(paths: list[str]) -> list[str]:
+    """The reads of a merge's trees (`merge_base.tree_files`) among `paths`."""
+    return [path for path in paths if "/git/commits/" in path or "/git/trees/" in path]
+
+
 def test_the_incident_is_refused_with_its_files_and_current_develop_passes(store_dsn: str, double: GitHub) -> None:
     async def body(env: Env) -> None:
         # the branch of the incident: from the branch of a pull request that conflicts with develop
@@ -379,6 +389,9 @@ def test_the_incident_is_refused_with_its_files_and_current_develop_passes(store
         assert message.isascii()
         assert len(message) <= 1024
         assert "refs/heads/pulls-age-filter-2" not in refs(double)
+        # the merge read contents into its scratch `op-start-<operation ID>`, which is removed when it ends
+        assert any("/git/blobs/" in path for path in double.paths())
+        assert scratches() == []
         # the pull request of the incident: from a branch built on it, into develop
         refused = await fails(env, "github.create_pull_request", pull("pulls-age-filter"))
         assert refused.code == "head_conflicts_with_base"
@@ -456,15 +469,21 @@ def test_the_order_is_taken_from_the_device_state_only_in_its_form() -> None:
 
 def test_a_clean_starting_point_other_than_develop_stays_allowed(store_dsn: str, double: GitHub) -> None:
     async def body(env: Env) -> None:
-        # another branch that merges cleanly (another file changed)
-        await execute(env, "github.create_branch", {"repo": REPO, "branch": "from-side", "from": "side"})
-        # a commit behind develop (develop contains it): the merge base is the start itself
+        # a commit behind develop (develop contains it): the merge base is the start itself, so no tree is read (first,
+        # before another check read the trees of main and develop)
         main_sha = refs(double)["refs/heads/main"]
+        before = len(double.paths())
         assert (await execute(env, "github.create_branch", {"repo": REPO, "branch": "old", "from": main_sha}))[
             "sha"
         ] == main_sha
-        # a branch built on develop
+        assert merge_reads(double.paths()[before:]) == []
+        # another branch that merges cleanly (another file changed)
+        await execute(env, "github.create_branch", {"repo": REPO, "branch": "from-side", "from": "side"})
+        # a branch built on develop: the merge base is develop's head, so no tree is read either
+        before = len(double.paths())
         await execute(env, "github.create_branch", {"repo": REPO, "branch": "on-clean", "from": "clean-feature"})
+        assert merge_reads(double.paths()[before:]) == []
+        assert any("/compare/" in path for path in double.paths()[before:])
         # an orphan branch without a common history with develop is no work on develop
         await execute(env, "github.create_branch", {"repo": REPO, "branch": "pages-2", "from": "gh-pages"})
 
@@ -512,6 +531,15 @@ def test_a_repository_without_develop_is_checked_against_its_default_branch(stor
 
 
 def test_a_head_in_the_identity_s_fork_is_merged_with_the_repository_s_base(store_dsn: str, double: GitHub) -> None:
+    """The base tip is read in the repository, never in the fork: the fork's own `develop` stands at `main`, against
+    which `forkwork` would merge cleanly. The base's tree and contents are read in the repository, the head's in the
+    fork (ADR-2039)."""
+    fork_owner, fork_name = FORK.split("/")
+    fork_repo = double.double.world.repo(fork_owner, fork_name)
+    assert fork_repo is not None
+    fork_repo.refs["refs/heads/develop"] = refs(double)["refs/heads/main"]
+    develop, head = refs(double)["refs/heads/develop"], refs(double, FORK)["refs/heads/forkwork"]
+
     async def body(env: Env) -> None:
         def routed(branch: str) -> dict[str, Any]:
             return {"fork": {"repo": FORK, "head": f"octo-user:{branch}"}}
@@ -519,9 +547,16 @@ def test_a_head_in_the_identity_s_fork_is_merged_with_the_repository_s_base(stor
         refused = await fails(env, "github.create_pull_request", pull("forkwork"), data=routed("forkwork"))
         assert refused.code == "head_conflicts_with_base"
         assert f"Conflicting files (1): {APP}." in str(refused.message)
-        assert f"GET /repos/{REPO}/compare/{refs(double)['refs/heads/develop']}...octo-user:forkwork" in [
-            path.split("?")[0] for path in double.journal()
-        ]
+        journal = [path.split("?")[0] for path in double.journal()]
+        assert f"GET /repos/{REPO}/compare/{develop}...octo-user:forkwork" in journal
+        assert f"GET /repos/{REPO}/git/commits/{develop}" in journal
+        assert f"GET /repos/{FORK}/git/commits/{head}" in journal
+        assert f"GET /repos/{REPO}/git/commits/{head}" not in journal
+        assert f"GET /repos/{FORK}/git/commits/{develop}" not in journal
+        assert any(path.startswith(f"GET /repos/{FORK}/git/trees/") for path in journal)
+        # the head's content of the conflicting file from the fork, the base's from the repository
+        assert any(path.startswith(f"GET /repos/{FORK}/git/blobs/") for path in journal)
+        assert any(path.startswith(f"GET /repos/{REPO}/git/blobs/") for path in journal)
         assert posted(double) == []
         opened = await execute(env, "github.create_pull_request", pull("forkclean"), data=routed("forkclean"))
         assert opened["fork"] == FORK
@@ -823,6 +858,8 @@ def test_a_base_archive_the_check_takes_is_recorded_for_the_task(
         assert any("/tarball/" in path for path in double.paths())
         used = await env.rows("SELECT task_id::text FROM runner.github_archive_use")
         assert used == [(TASK,)]
+        # the clean merge read contents into its scratch, which is removed when it ends
+        assert scratches() == []
 
     run(store_dsn, double, body)
 
@@ -995,7 +1032,9 @@ def test_a_line_conflict_only_of_untrusted_regions_is_unknown(store_dsn: str, do
 def test_a_repeated_create_branch_answers_the_branch_its_first_attempt_made(store_dsn: str, double: GitHub) -> None:
     """A lost answer: attempt 1 created the branch from a conflicting start (the check was off then, or the answer was
     lost after the write); a repeated attempt finds the branch at the resolved commit and answers it before the check,
-    so no refusal says that nothing was created. A repeated attempt without such a branch is checked as before."""
+    so no refusal says that nothing was created. A repeated attempt without such a branch, or whose branch exists at
+    another commit, is checked as before; a clean start then fails `branch_exists`. Attempt 1 never takes a branch it
+    finds for its own (`ctx.attempt > 1`): at the resolved commit as well, it is `branch_exists`."""
 
     async def body(env: Env) -> None:
         params = {"repo": REPO, "branch": "w", "from": "pulls-every-open-pr"}
@@ -1007,6 +1046,16 @@ def test_a_repeated_create_branch_answers_the_branch_its_first_attempt_made(stor
         refused = await fails(env, "github.create_branch", {**params, "branch": "w2"}, attempt=2)
         assert refused.code == "head_conflicts_with_base"
         assert "refs/heads/w2" not in refs(double)
+        # the branch exists at another commit: no earlier attempt made it, so the check runs
+        before = refs(double)
+        refused = await fails(env, "github.create_branch", {**params, "branch": "side"}, attempt=2)
+        assert refused.code == "head_conflicts_with_base"
+        exists = await fails(env, "github.create_branch", {**params, "branch": "side", "from": "develop"}, attempt=2)
+        assert (exists.code, exists.retryable) == ("branch_exists", False)
+        # attempt 1 on a branch that exists at exactly the resolved (clean) commit: no lost answer, `branch_exists`
+        exists = await fails(env, "github.create_branch", {**params, "branch": "side", "from": "side"})
+        assert (exists.code, exists.retryable) == ("branch_exists", False)
+        assert refs(double) == before
 
     run(store_dsn, double, body)
 
@@ -1026,8 +1075,14 @@ def test_a_repeated_create_branch_finds_the_branch_in_the_identity_s_fork(
 
     async def body(env: Env) -> None:
         for routed in (named, created):
+            before = len(double.paths())
             found = await execute(env, "github.create_branch", params, data={"fork": routed}, attempt=2)
             assert found == {"branch": "pulls-every-open-pr", "sha": sha, "fork": FORK}
+            # the fork the pre-check named is taken as it is: no lookup of the fork (`fork.find`: the repository of
+            # the same name, then the list of forks)
+            reads = [path.split("?")[0] for path in double.paths()[before:]]
+            looked_up = [path for path in reads if path == f"GET /repos/{FORK}" or path.endswith("/forks")]
+            assert bool(looked_up) == (routed is created), looked_up
         refused = await fails(env, "github.create_branch", params, data={"fork": none}, attempt=2)
         assert refused.code == "head_conflicts_with_base"
 
