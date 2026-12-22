@@ -24,6 +24,7 @@ import pytest
 
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto.ids import uuid7
+from agent_hub.sessions import rows as session_rows
 from agent_hub.tasks import read as task_read
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -69,7 +70,7 @@ def _timed(connection: psycopg.Connection[Any], sql: str, params: tuple[Any, ...
     took, rows = [], []
     for _ in range(EXECUTIONS):
         started = time.perf_counter()
-        rows = connection.execute(sql, params).fetchall()  # type: ignore[arg-type]
+        rows = connection.execute(sql, params).fetchall()
         took.append((time.perf_counter() - started) * 1000)
     return took, rows
 
@@ -78,7 +79,7 @@ def _generic_plan(connection: psycopg.Connection[Any], sql: str) -> str:
     """`EXPLAIN (GENERIC_PLAN)` of `sql` with its placeholders numbered."""
     first, *rest = sql.split("%s")
     numbered = first + "".join(f"${index}{part}" for index, part in enumerate(rest, start=1))
-    explained = connection.execute(f"EXPLAIN (GENERIC_PLAN) {numbered}").fetchall()  # type: ignore[arg-type]
+    explained = connection.execute(f"EXPLAIN (GENERIC_PLAN) {numbered}").fetchall()
     return "\n".join(row[0] for row in explained)
 
 
@@ -88,7 +89,7 @@ def test_the_rare_audit_reads_stay_within_the_bound_in_their_generic_plans(migra
     over: list[tuple[str, str, float]] = []
     for mode in ("auto", "force_generic_plan"):
         with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
-            connection.execute(f"SET plan_cache_mode = {mode}")  # type: ignore[arg-type]
+            connection.execute(f"SET plan_cache_mode = {mode}")
             for name, task in (("missing", missing), ("rare", rare), ("empty", empty)):
                 took, rows = _timed(connection, task_read.MODEL_SWITCH_SQL, (task,))
                 assert (len(rows) == 1) == (name == "rare"), (name, rows)
@@ -126,4 +127,4 @@ def test_the_model_switch_answers_the_newest_switch_of_its_task(migrated_db: Hub
     assert switch is not None
     assert newest is not None
     assert switch["to_model"] == "m2"
-    assert switch["at"] == task_read.rows.as_json(newest[0])
+    assert switch["at"] == session_rows.as_json(newest[0])
