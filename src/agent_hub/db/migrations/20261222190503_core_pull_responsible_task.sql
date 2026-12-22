@@ -35,11 +35,12 @@
 -- Locks: the order of `20261214231556_core_pull_claimed` (the audit lock, the task, the repositories' locks
 -- `core_pull_claimed:<repo_id>` in the order of their keys, the rows of `hub.core_pull`), with a new lock between the
 -- task and the repositories - the lock of an organization and a task prefix - so the order is the audit lock, the task,
--- the prefix, the repositories, the rows. The prefix's lock is one of 256 per organization
--- (`hub.core_pull_title_lock`: the key of `core_pull_title:<org_id>:<bucket>`, the bucket the hash of the prefix modulo
--- 256), so a transaction that writes many tasks or titles holds at most 256 of them per organization, never one per
--- task (a seed of 20,000 tasks in one statement ran out of shared memory, `max_locks_per_transaction`); two prefixes of
--- one bucket only wait for each other, and each still reads what the other committed:
+-- the prefix, the repositories, the rows. The prefix's lock is one of 256 in all (`hub.core_pull_title_lock`: the key
+-- of `core_pull_title:<bucket>`, the bucket the hash of the organization and the prefix together modulo 256), so a
+-- transaction that writes many tasks or titles holds at most 256 of them, whatever the number of organizations, never
+-- one per task (a seed of 20,000 tasks in one statement ran out of shared memory, `max_locks_per_transaction`, and with
+-- a bucket per organization 100,000 tasks of 100 organizations did); two prefixes of one bucket, of one organization or
+-- of two, only wait for each other, and each still reads what the other committed:
 --   - a link of role `created` takes its task's lock shared, as a working link did: the value of rule `created` depends
 --     on the task's state (the device's involvement row takes the audit lock before any link,
 --     `agent_hub.contexts.involvement.register`, so the order holds);
@@ -64,11 +65,11 @@
 
 ALTER TABLE hub.core_pull ADD COLUMN responsible_task uuid;
 
--- the key of the advisory lock of an organization and a task prefix (the header): one of 256 per organization, taken by
--- the triggers and by `agent_hub.pulls.tasks.lock_claims` alike
+-- the key of the advisory lock of an organization and a task prefix (the header): one of 256 in all, the organization
+-- and the prefix hashed together, taken by the triggers and by `agent_hub.pulls.tasks.lock_claims` alike
 CREATE FUNCTION hub.core_pull_title_lock(org uuid, prefix text) RETURNS bigint
   LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
-  SELECT hashtextextended('core_pull_title:' || org::text || ':' || (hashtextextended(prefix, 0) & 255)::text, 0)
+  SELECT hashtextextended('core_pull_title:' || (hashtextextended(org::text || ':' || prefix, 0) & 255)::text, 0)
 $$;
 REVOKE ALL ON FUNCTION hub.core_pull_title_lock(uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION hub.core_pull_title_lock(uuid, text) TO {writer};
@@ -159,7 +160,7 @@ BEGIN
     -- claimed pull requests of its organization whose title has its prefix (one probe of the index
     -- `core_pull_title_prefix`; none for almost every task, which then takes no other lock), their repositories' locks
     -- in the order of their keys, then their values; the prefix's lock is its bucket's (`hub.core_pull_title_lock`), so
-    -- a transaction of many tasks holds at most 256 per organization; a restore takes none (the header)
+    -- a transaction of many tasks holds at most 256 in all; a restore takes none (the header)
     PERFORM pg_advisory_xact_lock(742180101);
     IF current_setting('agent_hub.restoring', true) IS DISTINCT FROM 'on' THEN
       PERFORM pg_advisory_xact_lock(hub.core_pull_title_lock(NEW.org_id, substr(NEW.id::text, 1, 8)));

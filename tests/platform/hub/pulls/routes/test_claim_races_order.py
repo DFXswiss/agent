@@ -98,22 +98,26 @@ def test_many_tasks_in_one_transaction_hold_a_bounded_number_of_prefix_locks(
     desk: Desk, seed: Seed, migrated_db: HubDatabase
 ) -> None:
     """Migration `20261222190503_core_pull_responsible_task`: the lock of an organization and a task prefix is one of
-    256 per organization (`hub.core_pull_title_lock`), so one statement that inserts thousands of tasks of distinct
-    prefixes outside a restore - the form of the seeds of the volume tests, on the writer's own connection as theirs -
-    holds the audit lock and at most 256 prefix locks, never one per task (with one per prefix, 20,000 tasks ran out of
-    shared memory). The seed is rolled back."""
+    256 in all (`hub.core_pull_title_lock`, the organization and the prefix hashed together), so one statement that
+    inserts thousands of tasks of distinct prefixes outside a restore - the form of the seeds of the volume tests, on
+    the writer's own connection as theirs - holds the audit lock and at most 256 prefix locks, never one per task, in one
+    organization as over many (with one per prefix, 20,000 tasks ran out of shared memory; with 256 per organization,
+    100,000 tasks of 100 organizations did). Each seed is rolled back."""
     count = 3000
-    with migrated_db.connect(migrated_db.writer_role) as connection:
-        connection.execute(
-            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
-            " SELECT (pg_catalog.lpad(pg_catalog.to_hex(i), 8, '0') || '-0000-7000-8000-000000000002')::uuid,"
-            " %(org)s, %(wg)s, %(owner)s, 'working', %(now)s, %(now)s, %(now)s"
-            " FROM pg_catalog.generate_series(1, %(count)s) i",
-            {"org": seed.org, "wg": desk.scene.wg, "owner": desk.scene.writer.id, "now": seed.now, "count": count},
-        )
-        held = advisory_locks(connection)
-        connection.rollback()
-    assert 1 < held <= 1 + 256  # the audit lock and the prefixes' buckets
+    one = "%(org)s::uuid"
+    many = "pg_catalog.md5('org-' || (i %% 100))::uuid"  # 100 organizations, as `test_build_rules_timing.SEED_TASKS`
+    for org in (one, many):
+        with migrated_db.connect(migrated_db.writer_role) as connection:
+            connection.execute(
+                "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+                " SELECT (pg_catalog.lpad(pg_catalog.to_hex(i), 8, '0') || '-0000-7000-8000-000000000002')::uuid,"
+                f" {org}, %(wg)s, %(owner)s, 'working', %(now)s, %(now)s, %(now)s"
+                " FROM pg_catalog.generate_series(1, %(count)s) i",
+                {"org": seed.org, "wg": desk.scene.wg, "owner": desk.scene.writer.id, "now": seed.now, "count": count},
+            )
+            held = advisory_locks(connection)
+            connection.rollback()
+        assert 1 < held <= 1 + 256, org  # the audit lock and the buckets
 
 
 def same_bucket(desk: Desk, seed: Seed, prefix: str) -> str:

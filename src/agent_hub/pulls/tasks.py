@@ -154,8 +154,9 @@ def lock_claims(connection: Connection, repo_id: UUID, *, org_id: UUID | None = 
     and prefix shared (migration `20261222190503_core_pull_responsible_task`): the creation of a task of that prefix
     takes it exclusive before it looks for the pull requests of its prefix, so the stored responsible task of the title
     is the one of whichever of the two committed first. The key is the triggers' own, `hub.core_pull_title_lock` (one of
-    256 per organization, the prefix's bucket), so a transaction of many titles holds at most 256 such locks per
-    organization. It comes before the repository's lock (the migration's lock order)."""
+    256 in all, the bucket of the organization and the prefix hashed together), so a transaction of many titles holds at
+    most 256 such locks, whatever the number of organizations. It comes before the repository's lock (the migration's
+    lock order)."""
     found = None if title is None or org_id is None else TITLE_RE.match(title)
     if found is not None:
         connection.execute(
