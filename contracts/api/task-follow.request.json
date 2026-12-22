@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-follow.request.json",
+  "title": "GET /v1/tasks/{task}/follow request",
+  "description": "Query of GET /v1/tasks/{task}/follow (03-api.md section 4.6.9, ADR-906 section 2): no parameters.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

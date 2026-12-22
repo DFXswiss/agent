@@ -2142,6 +2142,10 @@
       "group": "read"
     },
     {
+      "action": "read.task.follow",
+      "group": "read"
+    },
+    {
       "action": "board.put",
       "group": "settings"
     },
