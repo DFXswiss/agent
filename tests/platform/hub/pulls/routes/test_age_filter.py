@@ -8,7 +8,7 @@ parameter of the routes."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -157,7 +157,7 @@ def test_with_the_switch_off_age_is_no_parameter(desk: Desk, seed: Seed) -> None
     ages_world(desk, seed)
     for route, extra in (("open-counts", {}), ("open-list", {"repo": "example-org/app"}), ("open-history", {})):
         assert read(desk, route, status=400, age="24h", **extra) == {"error": "request_invalid"}, route
-        assert "age" not in read(desk, route, **extra)
+        assert "age" not in read(desk, route, status=200, **extra)
     assert "age" not in read(desk, "open-history")
     # the full list keeps its own ages, exactly as #2021 built it, and refuses the page's at `/age`
     refused = read(desk, "open-all", status=400, age="24h")
@@ -268,7 +268,7 @@ def test_the_age_module() -> None:
 
 
 def test_a_tally_counts_strictly_older() -> None:
-    at = datetime(2026, 12, 22, 12, tzinfo=history.UTC)
+    at = datetime(2026, 12, 22, 12, tzinfo=UTC)
     tally = history.Tally()
     for opened in (at - 24 * HOUR, at - 24 * HOUR - SECOND, at - 72 * HOUR - SECOND, at):
         tally.add(opened, at)
