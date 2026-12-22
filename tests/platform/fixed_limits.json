@@ -2334,6 +2334,14 @@
    "CHANGES_MAX": "answer",
    "PULLS_MAX": "answer"
   },
+  "src/agent_hub/pulls/linked.py": {
+   "NAMES_MAX": "answer",
+   "NUMBER_MAX": "integer",
+   "SETTLE_MAX": "page"
+  },
+  "src/agent_hub/pulls/tasks.py": {
+   "DEVICE_LIST_MAX": "answer"
+  },
   "src/agent_hub/pulls/a38_reviews.py": {
    "DEFECTS_MAX": "integer"
   },
@@ -4916,6 +4924,10 @@
   },
   "contracts/api/device-pr-involvement-post.request.json": {
    "/$defs/pull/properties/number/maximum": "integer"
+  },
+  "contracts/api/workgroup-pr-link-pulls-post.request.json": {
+   "/properties/items/maxItems": "answer",
+   "/properties/items/items/properties/number/maximum": "integer"
   },
   "contracts/api/device-notice-post.request.json": {
    "/properties/covers/maxItems": "answer"

@@ -379,17 +379,26 @@ def test_a_renamed_link_is_open_again_until_its_new_pull_request_is_read(ops: Op
     assert job(ops, github, scope) == 1
     assert open_list(ops)[0] == [544]
     ops.desk.execute(
-        "UPDATE hub.pr_link_watch SET reason = 'quota', told_key = %s, told_at = now(), told_session_id = %s"
-        " WHERE tag = %s",
+        "UPDATE hub.pr_link_watch SET reason = 'quota', told_key = %s, told_at = now(), told_session_id = %s,"
+        " conflict_at = now(), text_codes = '{}', text_at = now(), text_mark = %s WHERE tag = %s",
         "K" * 42 + "Q",
         new_id(),
+        "a" * 64,
         OTHER,
     )
+    core = new_id()  # the core pull request a report of the old number named
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, 'example-org/core', now())",
+        core,
+        ops.scene.org,
+    )
+    ops.desk.execute("UPDATE hub.pr_link_watch SET repo_id = %s, number = 7 WHERE tag = %s", core, OTHER)
     name(615)
     watched = (
-        "SELECT state, conflict_key, reason, told_key, told_at, told_session_id FROM hub.pr_link_watch WHERE tag = %s"
+        "SELECT state, conflict_key, conflict_at, reason, told_key, told_at, told_session_id, repo_id, number,"
+        " text_codes, text_at, text_mark FROM hub.pr_link_watch WHERE tag = %s"
     )
-    assert ops.desk.rows(watched, OTHER) == [("checking", None, None, None, None, None)]
+    assert ops.desk.rows(watched, OTHER) == [("checking", *([None] * 11))]
     assert open_list(ops)[0] == [544, 614]
     # the read of the new number fails: the link stays open
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
@@ -508,27 +517,58 @@ def test_a_low_budget_ends_the_pass_between_repositories(ops: Ops, core_org: Cor
     assert len(github.asked) == 1
 
 
-def test_a_hold_github_names_while_reading_records_nothing(ops: Ops, core_org: CoreOrg) -> None:
+def test_a_hold_github_names_while_reading_records_no_state_and_no_error(ops: Ops, core_org: CoreOrg) -> None:
+    """The claimed pull requests keep their state and error; they are read again once due."""
     close(ops, scene(ops, core_org))
     github = GitHub()
     github.refusal = GitHubAppError("rate_limited", 403)
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
     assert len(github.asked) == 1
     assert named(ops) == [(544, "device", None, None), (614, "device", None, None)]
-    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link_pull WHERE tried_at IS NOT NULL") == [(0,)]
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
+    assert len(github.asked) == 1  # claimed: not read again before it is due
+    ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
+    github.refusal, github.answers = None, {544: ("MERGED", at(ops)), 614: ("OPEN", at(ops))}
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
 
 
-def test_a_second_process_runs_no_pass(ops: Ops, core_org: CoreOrg) -> None:
+def test_a_claim_another_process_holds_reads_nothing(ops: Ops, core_org: CoreOrg) -> None:
+    """While another process claims (`LOCK_KEY`), a pass reads nothing and holds no connection across GitHub."""
     close(ops, scene(ops, core_org))
     github = GitHub()
     github.answers = {544: ("MERGED", at(ops)), 614: ("CLOSED", at(ops))}
-    with ops.hub.pool.connection() as holder:
-        holder.execute("SELECT pg_advisory_lock(%s)", (linked.LOCK_KEY,))
-        try:
-            assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
-        finally:
-            holder.execute("SELECT pg_advisory_unlock(%s)", (linked.LOCK_KEY,))
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (linked.LOCK_KEY,))
+        assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
     assert github.asked == []
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 2
+
+
+def test_the_settling_waits_for_no_link_and_no_watch_row_another_transaction_holds(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """Review 1 of 2f6e4aef: a person's unlink or assignee change holds the link `FOR UPDATE` and waits for the audit
+    lock, which a member's naming holds while it waits for the naming row; a settling that held that naming row and
+    waited for the link closed the cycle. The settling now takes the link `FOR KEY SHARE SKIP LOCKED` first and the
+    watch row `SKIP LOCKED` too: with one link held by another connection and the other link's watch row held by a
+    third, it finishes at once (a lock timeout would fail it) and leaves both to the next pass."""
+    close(ops, scene(ops, core_org))
+    ops.desk.execute("UPDATE hub.pr_link_pull SET state = 'merged', github_at = now(), read_at = now()")
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at) VALUES (%s, 1, %s, 'checking',"
+        " now(), now())",
+        ops.scene.wg,
+        OTHER,
+    )
+    with ops.hub.pool.connection() as person, person.transaction(), ops.hub.pool.connection() as report:
+        person.execute("SELECT 1 FROM hub.pr_link WHERE tag = %s FOR UPDATE", (TAG,))  # as `store.unlink`
+        with report.transaction():
+            report.execute("SELECT 1 FROM hub.pr_link_watch WHERE tag = %s FOR UPDATE", (OTHER,))
+            with transaction(ops.hub.pool) as connection:
+                connection.execute("SET LOCAL lock_timeout = '1s'")
+                assert linked.settle(connection, at(ops)) == []
+    with transaction(ops.hub.pool) as connection:
+        assert sorted(row[2] for row in linked.settle(connection, at(ops))) == sorted([TAG, OTHER])
 
 
 def linked_tag(number: int) -> str:

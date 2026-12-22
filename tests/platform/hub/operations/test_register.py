@@ -485,6 +485,13 @@ LINK_PULLS = {
 }
 """The link tables that keep beside a sealed link the core pull request it names - the row ID of a listed core
 repository (`hub.core_repo`) and the number - and no other name of a pull request."""
+NAMED_PULLS = {
+    # ADR-1316 D-2 (migration `20261222193000_pr_link_pull`, ADR-014 amendment of 2026-12-22): the pull request of a
+    # linked tag of any repository in the clear - `owner/name` and number - and the hub's own read of whether it ended
+    "pr_link_pull": ("repo", "number"),
+}
+"""The link tables that name the pull request of a tag of any repository in the clear: exactly these columns name it,
+no title, head, path or address."""
 CORE_SETTINGS = {
     # ADR-1516 section 1 (migration `20261217195912_pull_overview`): an organization's setting of the open pull request
     # overview, at most one row per organization with the ordered `owner/name` of its repositories as an admin wrote
@@ -536,8 +543,9 @@ def test_no_pull_request_table(ops: Ops) -> None:
     core repositories: exactly the `hub.core_*` tables of ADR-1137 and its follow-up are allowed, and each keeps state
     only of a listed core repository (`repo_id` references `hub.core_repo`) of one organization (`org_id`). Beside them
     only the organization settings of `CORE_SETTINGS` (ADR-1516) carry the prefix, each with exactly its columns and no
-    reference, so no pull request state. Everywhere else ADR-014 still holds: no other pull request table, and the link
-    tables of other repositories hold no plaintext pull request data."""
+    reference, so no pull request state. ADR-1316 D-2 (ADR-014 amendment of 2026-12-22) names one link table of any
+    repository, `pr_link_pull`, with exactly its repository and number in the clear (`NAMED_PULLS`). Everywhere else
+    ADR-014 still holds: no other pull request table, and the other link tables hold no plaintext pull request data."""
     tables = ops.desk.rows(
         HUB_RELATIONS + " AND (c.relname LIKE '%%pull%%' OR c.relname LIKE 'pr\\_%%' OR c.relname LIKE '%%\\_pr')"
         " AND c.relname NOT LIKE 'core\\_%%'"
@@ -548,7 +556,8 @@ def test_no_pull_request_table(ops: Ops) -> None:
     # `pr_link_auto_merge` the same tag with the link's auto-merge setting and its extra conditions (ADR-695 section
     # 10); `milestone_pr` names such link rows by their tag (ADR-1049); `pr_fix`, `pr_fix_setting` and `pr_fix_state`
     # hold auto-fix of a conflict only for a pull request of ADR-1137's central state (`pull_id` of `hub.core_pull`,
-    # named without a foreign key, migration `20261214082911_pr_auto_fix`, ADR-1088), so of a core repository
+    # named without a foreign key, migration `20261214082911_pr_auto_fix`, ADR-1088), so of a core repository;
+    # `pr_link_pull` the repository and number of a tag in the clear (ADR-1316 D-2, `NAMED_PULLS`, ADR-014 amendment)
     assert sorted(tables) == [
         ("milestone_pr",),
         ("pr_fix",),
@@ -558,6 +567,7 @@ def test_no_pull_request_table(ops: Ops) -> None:
         ("pr_link",),
         ("pr_link_auto_merge",),
         ("pr_link_notice",),
+        ("pr_link_pull",),
         ("pr_link_watch",),
     ]
     # the core repositories' tables of ADR-1137, the settings of `CORE_SETTINGS`, the records of `CORE_RECORDS`, and no
@@ -619,6 +629,15 @@ def test_no_pull_request_table(ops: Ops) -> None:
         if name not in LINK_PULLS.get(table, ())
         for word in ("url", "title", "repo", "path", "number")
     )
+    named = ops.desk.rows(HUB_COLUMNS + " AND c.relname = ANY(%s)", list(NAMED_PULLS))
+    assert {table for (table, _) in named} == set(NAMED_PULLS)
+    assert [
+        (table, name)
+        for (table, name) in named
+        for word in ("url", "title", "repo", "path", "number", "head", "branch")
+        if word in name and name not in NAMED_PULLS[table]
+    ] == []
+    assert all(name in {column for (_, column) in named} for names in NAMED_PULLS.values() for name in names)
     operation = ops.desk.rows(HUB_COLUMNS + " AND c.relname = 'operation'")
     assert operation
     assert not any("pull" in name or "url" in name or "title" in name for (_, name) in operation)

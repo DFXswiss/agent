@@ -48,7 +48,10 @@ decides whether the pull request ended.
   GitHub has named the installation's repositories once (`Scope.known`) the pass reads and records nothing. A
   repository the installation does not reach is not read: its rows get `not_installed` and stay open. A read GitHub
   refuses or does not answer keeps the stored state and records only its code (`not_found`, `forbidden`, `failed`):
-  a failed read is never taken as an end. A hold of the budget ends the pass and records nothing.
+  a failed read is never taken as an end. The pass claims what it reads first (`claim`: under the transaction lock
+  `LOCK_KEY` their `tried_at` moves, so a second process reads none of them) and holds no connection while GitHub
+  answers. A hold of the budget ends the pass and records no state and no error; what it claimed is read again once
+  due.
 - A delivery of `pull_request` (`agent_hub.pulls.handoff`, ADR-2032: the stored delivery carries the fact) writes the
   state of every row naming that pull request at once (`from_delivery`), without a read.
 - Both keep GitHub's `updated_at` (`github_at`): an older read or delivery never replaces a newer state.
@@ -58,14 +61,27 @@ not hold it `merged`, takes the state of its named pull request on its watch row
 open list and every figure read, `agent_hub.contexts.store.OPEN_FILTER`): `merged` or `closed` when it ended, and
 `checking` (open again) for a stored `closed` the hub now reads open (a reopened pull request); a stored `merged` is
 final. A settled row drops the conflict and the device's earlier `reason` with it. At most `SETTLE_MAX` links per
-pass, one statement in a transaction of its own that locks the naming rows it reads without waiting (`SKIP LOCKED`: a
-link a member renames meanwhile is left to the next pass, and one renamed just before is read in its new, unread
-form) and the watch rows it writes (in key order); the live frame `pr_watch` of each is sent after the commit
-(`watch.link_frame`; a crash between the two loses only that frame, the list reads the committed row). The task
-stays closed, no outcome is booked (ADR-1153: a merge's obligations are not touched), no device is told. An open
-task's links stay the watching device's (ADR-608): this job never writes them.
+pass, one statement in a transaction of its own (`_SETTLE`, "Locks" below); the live frame `pr_watch` of each is sent
+after the commit (`watch.link_frame`; a crash between the two loses only that frame, the list reads the committed
+row). The task stays closed, no outcome is booked (ADR-1153: a merge's obligations are not touched), no device is
+told. An open task's links stay the watching device's (ADR-608): this job never writes them.
 
-The job runs in one hub process at a time (`LOCK_KEY`, a session advisory lock).
+**Locks** of every path that writes these rows, and why no two of them wait for each other in a cycle:
+
+- the settling (`_SETTLE`): the links (`hub.pr_link`) `FOR KEY SHARE`, then their naming rows (`hub.pr_link_pull`)
+  `FOR UPDATE`, then their existing watch rows (`hub.pr_link_watch`) `FOR UPDATE`, each in key order and
+  `SKIP LOCKED`, no audit lock: it never waits for a row another transaction holds (a link a person changes, a name a
+  member replaces or a watch row a report writes meanwhile is left to the next pass), so it is part of no cycle; the
+  state comes from the locked naming row;
+- a member's naming (`named_by_member`) and a device's involvement row (`agent_hub.contexts.involvement.register`):
+  the audit lock, then the naming row (on a rename then its watch row, `_REOPENED`); neither locks a link row;
+- a person's unlink, assignee change or link (`agent_hub.contexts.store`, as on develop): the link `FOR UPDATE`, then
+  the audit lock; none of them locks a naming row;
+- a delivery (`from_delivery`) and the read's writes (`claim`, `store_reads`): naming rows only, by repository and
+  number, in one statement each and without the audit lock; `claim`'s transaction lock `LOCK_KEY` guards only the claim.
+
+So the only paths that lock a naming row after another lock hold the audit lock first and lock no link row, the only
+paths that lock a link row and then the audit lock lock no naming row, and the one path that locks both never waits.
 """
 
 from __future__ import annotations
@@ -107,7 +123,7 @@ NAMES_MAX = 50
 """The most links one request of a member names (`POST /v1/workgroups/{wg}/pr-links/pulls`): each stored name is
 one audit row, so a request stays well within 100 ms (ADR-1191)."""
 LOCK_KEY = 1316_0201
-"""The session advisory lock of the job: one hub process at a time."""
+"""The transaction lock of a claim (`claim`): one process claims at a time."""
 NUMBER_MAX = 2**31 - 1
 SOURCES = ("device", "member")
 READ_ERRORS = ("not_installed", "not_found", "forbidden", "failed")
@@ -178,11 +194,13 @@ def name(
 
 
 _REOPENED: LiteralString = (
-    "UPDATE hub.pr_link_watch SET state = 'checking', conflict_key = NULL, conflict_since = NULL, reason = NULL,"
-    " told_key = NULL, told_at = NULL, told_session_id = NULL WHERE wg_id = %s AND epoch = %s AND tag = %s"
+    "UPDATE hub.pr_link_watch SET state = 'checking', conflict_key = NULL, conflict_since = NULL, conflict_at = NULL,"
+    " reason = NULL, told_key = NULL, told_at = NULL, told_session_id = NULL, repo_id = NULL, number = NULL,"
+    " text_codes = NULL, text_at = NULL, text_mark = NULL WHERE wg_id = %s AND epoch = %s AND tag = %s"
 )
-"""The link's watch row after a member named another pull request for its tag: open again (`checking`), without the
-old pull request's conflict, reason or told session; the row stays (its times and history with it)."""
+"""The link's watch row after a member named another pull request for its tag: open again (`checking`), without
+anything of the old pull request - its conflict, reason, told session, the core pull request a report named
+(`repo_id`, `number`) and the judgement of its text; the row stays (its times and history with it)."""
 _INSERT: LiteralString = (
     "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
@@ -327,6 +345,26 @@ _TRIED = (
 """Mark a read of the numbers tried (`error` null for one that was answered): their state stays as it was."""
 
 
+_CLAIMED = (
+    "UPDATE hub.pr_link_pull SET tried_at = %(now)s"
+    " WHERE repo = %(repo)s AND number = ANY(%(numbers)s) AND org_id = %(org)s"
+)
+"""Claim the numbers a pass reads: their `tried_at` moves, their state and read error stay as they were."""
+
+
+def claim(connection: Connection, org_id: str, now: datetime) -> list[tuple[str, list[int]]]:
+    """The due pull requests of the organization (`due`), claimed for this pass in the caller's transaction: under the
+    transaction lock `LOCK_KEY` (another process's claim at the same moment gets nothing) their `tried_at` moves, so no
+    other pass reads them again before they are due; no connection is held while GitHub is read (module docstring)."""
+    locked = connection.execute("SELECT pg_try_advisory_xact_lock(%s)", (LOCK_KEY,)).fetchone()
+    if locked is None or not locked[0]:
+        return []
+    work = due(connection, org_id, now)
+    for repo, numbers in work:
+        connection.execute(_CLAIMED, {"now": now, "repo": repo, "numbers": numbers, "org": org_id})
+    return work
+
+
 def due(connection: Connection, org_id: str, now: datetime) -> list[tuple[str, list[int]]]:
     """The due pull requests of the organization, by repository (module docstring)."""
     rows = connection.execute(
@@ -412,31 +450,71 @@ def store_reads(connection: Connection, org_id: str, repo: str, reads: Sequence[
 
 # --- settling --------------------------------------------------------------------------------------------------------
 
-_SETTLE: LiteralString = (
-    "WITH found AS (SELECT p.wg_id, p.epoch, p.tag, w.state AS kept,"
-    " CASE WHEN cr.id IS NULL THEN p.state"
-    " WHEN cr.read_error IS NULL AND cr.read_failure IS NULL AND cr.reader = 'ok' THEN cp.state END AS pull"
-    " FROM hub.pr_link_pull p"
-    " JOIN hub.pr_link l ON l.wg_id = p.wg_id AND l.epoch = p.epoch AND l.tag = p.tag"
-    " JOIN hub.task t ON t.id = l.task_id"
+_PULL: LiteralString = (
     " LEFT JOIN LATERAL (SELECT r.id, r.read_error, r.read_failure, r.reader FROM hub.core_repo r"
-    " WHERE r.org_id = p.org_id AND r.full_name = p.repo AND r.unlisted_at IS NULL LIMIT 1) cr ON true"
-    " LEFT JOIN hub.core_pull cp ON cp.repo_id = cr.id AND cp.number = p.number"
-    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = p.wg_id AND w.epoch = p.epoch AND w.tag = p.tag"
-    " WHERE t.state = 'closed' AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'"
-    " FOR UPDATE OF p SKIP LOCKED),"
-    " due AS (SELECT wg_id, epoch, tag, CASE WHEN pull = 'open' THEN 'checking' ELSE pull END AS state FROM found"
-    " WHERE (pull IN ('merged', 'closed') AND kept IS DISTINCT FROM pull) OR (pull = 'open' AND kept = 'closed')"
-    ' ORDER BY wg_id, epoch, tag COLLATE "C" LIMIT %(max)s)'
-    " INSERT INTO hub.pr_link_watch AS w (wg_id, epoch, tag, state, checked_at, polled_at)"
-    ' SELECT wg_id, epoch, tag, state, %(now)s, %(now)s FROM due ORDER BY wg_id, epoch, tag COLLATE "C"'
-    " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, checked_at = EXCLUDED.checked_at,"
-    " conflict_key = NULL, conflict_since = NULL, reason = NULL"
-    " RETURNING w.wg_id, w.epoch, w.tag, w.state"
+    " WHERE r.org_id = {p}.org_id AND r.full_name = {p}.repo AND r.unlisted_at IS NULL LIMIT 1) {cr} ON true"
+    " LEFT JOIN hub.core_pull {cp} ON {cp}.repo_id = {cr}.id AND {cp}.number = {p}.number"
+    " LEFT JOIN hub.pr_link_watch {w} ON {w}.wg_id = {p}.wg_id AND {w}.epoch = {p}.epoch AND {w}.tag = {p}.tag"
 )
+"""The joins that give the state of the named pull request `p` (the reader's row `cp` of a listed repository `cr`)
+and the link's watch row `w`."""
+_STATE: LiteralString = (
+    "CASE WHEN {cr}.id IS NULL THEN {p}.state WHEN {cr}.read_error IS NULL AND {cr}.read_failure IS NULL"
+    " AND {cr}.reader = 'ok' THEN {cp}.state END"
+)
+"""The state of the named pull request: the hub's own read, or the reader's for a repository the hub keeps current."""
+_CHANGES: LiteralString = (
+    "(({s}) IN ('merged', 'closed') AND {w}.state IS DISTINCT FROM ({s})) OR (({s}) = 'open' AND {w}.state = 'closed')"
+)
+"""Whether the watch row `w` takes another state from the named pull request's state `s`."""
+
+
+def _settle_sql() -> LiteralString:
+    """`_SETTLE` from its parts (each alias set once)."""
+    first = {"p": "p0", "cr": "cr0", "cp": "cp0", "w": "w0"}
+    second = {"p": "p", "cr": "cr", "cp": "cp", "w": "w"}
+    state0, state1 = _STATE.format(**first), _STATE.format(**second)
+    return cast(
+        LiteralString,
+        # 1. the links, `FOR KEY SHARE` in key order without waiting (a link a person changes is left to the next pass)
+        "WITH links AS (SELECT l.wg_id, l.epoch, l.tag FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
+        " JOIN hub.pr_link_pull p0 ON p0.wg_id = l.wg_id AND p0.epoch = l.epoch AND p0.tag = l.tag"
+        + _PULL.format(**first)
+        + " WHERE t.state = 'closed' AND l.outcome IS NULL AND w0.state IS DISTINCT FROM 'merged' AND ("
+        + _CHANGES.format(s=state0, w="w0")
+        + ') ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" LIMIT %(max)s FOR KEY SHARE OF l SKIP LOCKED),'
+        # 2. their naming rows, `FOR UPDATE` in key order without waiting (a member's rename is left to the next pass);
+        # the state is taken from the locked row, so a rename committed meanwhile is read in its new, unread form
+        " named AS (SELECT p.wg_id, p.epoch, p.tag, "
+        + state1
+        + " AS pull, w.state AS kept FROM links k"
+        " JOIN hub.pr_link_pull p ON p.wg_id = k.wg_id AND p.epoch = k.epoch AND p.tag = k.tag"
+        + _PULL.format(**second)
+        + ' ORDER BY p.wg_id, p.epoch, p.tag COLLATE "C" FOR UPDATE OF p SKIP LOCKED),'
+        # 3. their existing watch rows, `FOR UPDATE` in key order without waiting (one a device's report holds is left
+        # to the next pass); a link without a watch row gets one inserted
+        " watched AS (SELECT w.wg_id, w.epoch, w.tag FROM hub.pr_link_watch w"
+        " JOIN named n ON n.wg_id = w.wg_id AND n.epoch = w.epoch AND n.tag = w.tag"
+        ' ORDER BY w.wg_id, w.epoch, w.tag COLLATE "C" FOR UPDATE OF w SKIP LOCKED),'
+        " due AS (SELECT n.wg_id, n.epoch, n.tag, CASE WHEN n.pull = 'open' THEN 'checking' ELSE n.pull END AS state"
+        " FROM named n LEFT JOIN watched v ON v.wg_id = n.wg_id AND v.epoch = n.epoch AND v.tag = n.tag"
+        " WHERE (n.kept IS NULL OR v.tag IS NOT NULL) AND n.kept IS DISTINCT FROM 'merged'"
+        " AND ((n.pull IN ('merged', 'closed') AND n.kept IS DISTINCT FROM n.pull)"
+        " OR (n.pull = 'open' AND n.kept = 'closed')))"
+        # 4. the writes of the watch rows, in key order
+        " INSERT INTO hub.pr_link_watch AS w (wg_id, epoch, tag, state, checked_at, polled_at)"
+        ' SELECT wg_id, epoch, tag, state, %(now)s, %(now)s FROM due ORDER BY wg_id, epoch, tag COLLATE "C"'
+        " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, checked_at = EXCLUDED.checked_at,"
+        " conflict_key = NULL, conflict_since = NULL, reason = NULL"
+        " RETURNING w.wg_id, w.epoch, w.tag, w.state",
+    )
+
+
+_SETTLE: LiteralString = _settle_sql()
 """Settle the links of closed tasks by the state of their named pull request (module docstring, "Settling"): the
-reader's for a repository the hub keeps current, the hub's own read for every other one; at most `SETTLE_MAX`, in key
-order."""
+reader's for a repository the hub keeps current, the hub's own read for every other one; at most `SETTLE_MAX`. Its
+locks (module docstring, "Locks"): the links `FOR KEY SHARE`, their naming rows `FOR UPDATE`, their existing watch rows
+`FOR UPDATE`, each in key order and `SKIP LOCKED`; it never waits for a row another transaction holds."""
 
 
 def settle(connection: Connection, now: datetime) -> list[tuple[UUID, int, str, str]]:
@@ -497,7 +575,7 @@ def read_pass(context: Any, app: GitHubApp | None, scope: github_access.Scope | 
     if not scope.known:
         return 0  # before GitHub has answered once no repository is known to be out of reach
     with transaction(context.pool) as connection:
-        work = due(connection, scope.org_id, now)
+        work = claim(connection, scope.org_id, now)
     written = 0
     for repo, numbers in work:
         if not scope.reaches(repo):
@@ -531,12 +609,6 @@ def run_pass(context: Any) -> int:
 
 
 def run_job(context: Any) -> int:
-    """The job `pulls.linked`: one pass, in one hub process at a time (`LOCK_KEY`)."""
-    with context.pool.connection() as connection:
-        locked = connection.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()
-        if locked is None or not locked[0]:
-            return 0
-        try:
-            return run_pass(context)
-        finally:
-            connection.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))
+    """The job `pulls.linked`: one pass (`run_pass`). It holds no connection across the pass: the reads are claimed
+    (`claim`), and two settling passes never write one link twice (`_SETTLE`)."""
+    return run_pass(context)

@@ -49,7 +49,10 @@ No runner change: the runner names a pull request for every repository of the hu
 - The migration names every tag a device's involvement row named for a core repository before (`hub.core_pull_task`
   under the row's ID): those links settle by themselves after the deploy.
 
-## The job `pulls.linked` (every 60 seconds, one process)
+## The job `pulls.linked` (every 60 seconds)
+
+- A pass claims what it reads in a short transaction (one process at a time) and holds no connection while GitHub
+  answers; the settling locks the links, their naming rows and their watch rows without waiting (`SKIP LOCKED`).
 
 - It reads the state of the named pull requests of closed tasks' links without an outcome that are not known merged,
   in repositories the hub does not keep itself.
