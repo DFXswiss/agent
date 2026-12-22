@@ -79,12 +79,14 @@ _OPEN = """
 WITH s AS (SELECT array_agg(id) AS a FROM hub.session WHERE state = 'stopped'),
   d AS (SELECT array_agg(id ORDER BY id) AS a FROM hub.device WHERE id <> %(caller)s)
 INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib, order_sealed,
-  target_id, state, created_at, placed_at)
+  target_id, state, created_at, placed_at, started_at)
 SELECT gen_random_uuid(), %(caller)s, 'f' || lpad(to_hex(i), 31, '0'), s.a[1 + i %% cardinality(s.a)], %(wg)s, 1, 2,
   4096, repeat('o', 2048), d.a[1 + i %% cardinality(d.a)], CASE WHEN i %% 2 = 0 THEN 'placed' ELSE 'running' END,
-  %(now)s, %(now)s
+  %(now)s, %(now)s, CASE WHEN i %% 2 = 0 THEN NULL ELSE %(now)s + interval '1 second' END
 FROM s, d, generate_series(1, %(count)s * cardinality(d.a)) i
 """
+"""The open placements of every other device: half placed, half running, each running one claimed (`started_at`, as
+`store.report` writes it) after its device's capacity sample, so the room rule counts every one of them."""
 
 
 def _mains(desk: Desk) -> list[str]:
