@@ -5185,8 +5185,12 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Effect: `quota_snapshot` (an `unavailable` report deletes the owner's rows with `fetched_at` ≤ its own; they stay in `row_history`, E-66); with `subscription_id`: `subscription_quota` of that record (newer fetch wins; a gone or primary record drops it)
     An `unavailable` report of the owner's own subscription ends no limit, but the hub decides again for the sessions that wait on it, since the windows of a former login no longer hold them (ADR-818 §6 amendment 2026-12-17).
 - `item_kind`: `metrics`
-  - Body: `{samples:[metric sample]}`
-  - Effect: `metric_sample`
+  - Body: `{samples:[metric sample]}` (1 to 1000 samples naming at most 256 distinct work VMs, WORKVM-CAP; more is
+    `request_invalid`)
+  - Effect: `metric_sample`; every `workvm` sample is checked with the session it names, and a work VM stays with the
+    device and session of its newest stored sample, else of its first sample in the item: a sample naming an unknown
+    session is `404 not_found`, a foreign one `403 forbidden` (the item is refused), another session of the device or a
+    work VM of another device is dropped (`agent_hub.outbox.handlers_metrics`)
 - `item_kind`: `job_memory` **(JOB-TIMELINE)**
   - Body: `{job_id,run_id,workvm_id,session_id,started_at,ended_at,interval_ms,step_ms,peak_bytes,oom_kills,samples}` (the memory and CPU timeline of one ended job of a work VM;
     its session runs on the device, or for a CI check's job is a session of an assigned workgroup that registered the pull request, as for a `workvm` sample; no device reports a job of another device's session, since no run is handed, ADR-631, addendum of 2026-12-12)
@@ -5310,6 +5314,10 @@ except that an item never stored before may be resent with new bytes after `rese
 An `event` item whose only
 failure is E6 (`epoch_stale`) gets `status:"reseal"`; processing of the batch stops there (`acked_through` =
 previous item) and the runner re-seals it with the current epoch.
+Before any other step the hub locks the work VMs of the batch's new `metrics` items that have no newest row within the
+raw retention, without waiting (WORKVM-CAP, `agent_hub.outbox.process.claim_workvms`); the batch ends before the first new item that names a work VM another push
+holds now, or that would take the batch over 256 distinct work VMs (the first new item is always taken): `acked_through`
+= previous item and no result for it or a later item, as after a reseal, and the runner pushes the rest from there.
 An item rejected for content reasons (e.g. `kind_not_allowed`) is acknowledged with `status:"rejected"` and
 logged; the sequence continues (a poison item must not block the stream).
 A `session_transition` the session state
