@@ -1793,6 +1793,35 @@ def restarts(state: State | None) -> bool:
     return state.state != WAITING or state.refusals > 0 or state.facts_key is not None
 
 
+_TAKE_BACK = (
+    "UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
+    " FROM hub.pr_link ol WHERE ol.wg_id = os.wg_id AND ol.epoch = os.epoch AND ol.tag = os.tag"
+    " AND os.setting = 'off' AND os.wg_id = %(wg)s AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
+    " AND (os.wg_id, os.epoch, os.tag) IN (SELECT oi.wg_id, oi.epoch, oi.tag FROM hub.pr_involvement mi"
+    " JOIN hub.core_pull_task mct ON mct.id = mi.id"
+    " JOIN hub.core_pull_task oct ON oct.repo_id = mct.repo_id AND oct.number = mct.number"
+    " JOIN hub.pr_involvement oi ON oi.id = oct.id"
+    " WHERE mi.wg_id = %(wg)s AND mi.epoch = %(epoch)s AND mi.tag = %(tag)s)"
+    " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
+)
+"""A person's `on` or `inherit` of a link takes back every `off` of the other links of the same pull request in the same
+workgroup (`PULL_OFF`): an `off` holds for the pull request, so the person's newer word for it holds for it as well, and
+the agent tool's `pr auto-merge ... inherit`, which sets the task's newest link, frees a pull request an older link
+held. An `off` of a link of another workgroup stays: the person has no say there."""
+
+
+def _take_back_offs(
+    connection: Connection, key: Key, user: UUID, setting: str, now: datetime
+) -> list[tuple[int, str, UUID, Any]]:
+    """Take back the `off` of the other links of the pull request in the workgroup (`_TAKE_BACK`): `(epoch, tag, task,
+    conditions)` of each."""
+    wg, epoch, tag = key
+    rows = connection.execute(
+        _TAKE_BACK, {"setting": setting, "user": user, "now": now, "wg": wg, "epoch": epoch, "tag": tag}
+    ).fetchall()
+    return [(int(row[0]), str(row[1]), cast(UUID, row[2]), row[3]) for row in rows]
+
+
 def set_link(
     connection: Connection,
     user: UUID,
@@ -1815,7 +1844,9 @@ def set_link(
     when reported - `merged` ends auto-merge of the link, a refusal or an outdated attempt starts it afresh then. The
     same setting and conditions of a link that holds none of these (or whose attempt was restarted already) change
     nothing. A `session` (an agent whose pairing belongs to a session, ADR-695 section 1) may only set `off` without
-    conditions - anything else is `403 mode_needs_instruction`, as a session's working mode - and restarts nothing."""
+    conditions - anything else is `403 mode_needs_instruction`, as a session's working mode - and restarts nothing.
+    A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the
+    workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request (`PULL_OFF`)."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
@@ -1857,9 +1888,37 @@ def set_link(
             ordered=current.ordered,
         )
         _write(connection, key, state, replace(current, restarted=True) if current.state == MERGING else fresh, now)
+    taken_back = [] if session or setting == OFF else _take_back_offs(connection, key, user, setting, now)
     link = links(connection, [key])[key]
-    if not changed and not restart:
+    if not changed and not restart and not taken_back:
         unchanged()
+        return view(link)
+    for other_epoch, other_tag, other_task, other_conditions in taken_back:
+        # the `off` of another link of the pull request that a person's setting took back, audited as that link's own
+        found = conditions_of(other_conditions)
+        append_audit(
+            connection,
+            AuditRow(
+                at=now,
+                actor_kind="user",
+                actor_id=user,
+                action=AUDIT_SETTING,
+                result="ok",
+                org_id=link.org_id,
+                wg_id=wg,
+                task_id=other_task,
+                target_kind="pr_link",
+                target_id=other_tag,
+                detail={
+                    "epoch": other_epoch,
+                    "setting": setting,
+                    "github_approvals": found.github_approvals,
+                    "checks": len(found.checks),
+                    "quiet_minutes": found.quiet_minutes,
+                },
+            ),
+        )
+    if not changed and not restart:
         return view(link)
     append_audit(
         connection,

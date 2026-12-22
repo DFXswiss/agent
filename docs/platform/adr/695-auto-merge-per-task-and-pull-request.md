@@ -86,6 +86,8 @@ What exists and what this concept builds on:
   The hub keeps one link per session's key epoch, so one pull request of one task may have several links, and links of other tasks as well.
   When any link of a core pull request is set `off`, every link of that pull request counts as `off`: of every session and task, also a link a later session creates (`agent_hub.automerge.store.PULL_OFF`).
   The strictest setting wins, the link's answer shows that effective setting, and the merge executor checks it again right before its write and refuses the hub's request with `opt_out` (ADR-1660 section 4, `agent_hub.merging.requests.PULL_OFF`).
+  A person's `on` or `inherit` of one link takes back the `off` of every other link of the same pull request in the workgroup, each audited as that link's setting, so `pr auto-merge ... inherit` on the task's newest link frees the pull request again.
+  An `off` of a link of another workgroup stays and keeps holding the pull request.
 - **Workgroup switch:** a workgroup setting `auto_merge_enabled` stops every auto-merge of the workgroup at once; task
   and pull request settings stay as they are.
 - The setting is a record of the platform, not a GitHub label: anyone with triage rights sets a label, also the

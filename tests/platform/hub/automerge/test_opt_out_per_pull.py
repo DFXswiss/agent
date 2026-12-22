@@ -28,16 +28,20 @@ from tests.platform.hub.tasks.support import audit_rows
 OTHER_TAG = "B" * 42 + "A"
 
 
-def other_link(checkpoints: Checkpoints, task: str, *, epoch: int, value: str | None) -> tuple[str, int, str]:
-    """Another link of the scene's pull request (`support.core`): of `task` under the key epoch `epoch`, as a session's
-    `pushed` involvement maps it, with its own setting `value` (None: none, `inherit`). Its key."""
+def other_link(
+    checkpoints: Checkpoints, task: str, *, epoch: int, value: str | None, wg: str | None = None
+) -> tuple[str, int, str]:
+    """Another link of the scene's pull request (`support.core`): of `task` under the key epoch `epoch` in the
+    workgroup `wg` (the scene's by default), as a session's `pushed` involvement maps it, with its own setting `value`
+    (None: none, `inherit`). Its key."""
     desk = checkpoints.outbox.desk
+    group = str(desk.wg) if wg is None else wg
     repo = _mapped(checkpoints, TAG)
     session, involvement = uuid7(), uuid7()
     desk.execute(
         "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
         " VALUES (%s, %s, %s, %s, %s, now())",
-        desk.wg,
+        group,
         epoch,
         OTHER_TAG,
         task,
@@ -47,7 +51,7 @@ def other_link(checkpoints: Checkpoints, task: str, *, epoch: int, value: str | 
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
         " VALUES (%s, %s, %s, %s, %s, %s, 'pushed', %s, now(), now())",
         involvement,
-        desk.wg,
+        group,
         epoch,
         OTHER_TAG,
         task,
@@ -69,13 +73,46 @@ def other_link(checkpoints: Checkpoints, task: str, *, epoch: int, value: str | 
         desk.execute(
             "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
             " VALUES (%s, %s, %s, %s, '{}', %s, now())",
-            desk.wg,
+            group,
             epoch,
             OTHER_TAG,
             value,
             checkpoints.scene.writer.id,
         )
-    return (str(desk.wg), epoch, OTHER_TAG)
+    return (group, epoch, OTHER_TAG)
+
+
+def setting_of(checkpoints: Checkpoints, key: tuple[str, int, str]) -> str:
+    [(found,)] = checkpoints.outbox.desk.rows(
+        "SELECT setting FROM hub.pr_link_auto_merge WHERE wg_id = %s AND epoch = %s AND tag = %s", *key
+    )
+    return str(found)
+
+
+def test_a_persons_inherit_takes_back_the_off_of_another_link_of_the_pull_request(checkpoints: Checkpoints) -> None:
+    """Review 1 of #2085: the agent tool's `pr auto-merge ... inherit` sets the task's newest link; an `off` of an older
+    link (or of another task's link) of the same pull request in the workgroup is taken back with it, audited as that
+    link's setting, so the person's newer word frees the pull request; the order merges again."""
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value="off")
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert setting_of(checkpoints, key) == "inherit"
+    rows = audit_rows(checkpoints.outbox.desk, store.AUDIT_SETTING)
+    assert [(row[3]["epoch"], row[3]["setting"]) for row in rows][-1] == (2, "inherit")
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found["state"] == "merging", found
+
+
+def test_an_off_of_another_workgroups_link_stays(checkpoints: Checkpoints) -> None:
+    """The person's setting takes back only the `off` of links of its own workgroup: an `off` of a link of another
+    workgroup of the same pull request stays and still holds it."""
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value="off", wg=str(uuid7()))
+    assert setting(checkpoints, "on")[0] == 200
+    assert setting_of(checkpoints, key) == "off"
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found == {"state": "waiting", "reason": None, "attempt": None}
+    assert requests(checkpoints) == []
 
 
 def link_of(checkpoints: Checkpoints, key: tuple[str, int, str]) -> store.Link:
