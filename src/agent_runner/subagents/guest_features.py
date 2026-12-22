@@ -58,6 +58,10 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   hand-over of a registration, ADR-538 section 4b; nothing ran): `without_lost_codes(answer)` and `code_for` name it
   `upstream_error` with the same message (`LOST_CODES`). Such a guest is never handed over itself, but it may read the
   operation of another session of its task or workgroup (`list_operations`, `list_workgroup_operations`).
+- A guest without `STARTS` (`ADR-2039`) knows neither `head_conflicts_with_base` nor `mergeability_unknown` (a new
+  branch or pull request that would start with merge conflicts, or whose merge cannot be told):
+  `without_start_codes(answer)` and `code_for` name them `conflicts_unresolved` and `upstream_error` with the same
+  message (`START_CODES`).
 - A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
   (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
   turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
@@ -223,7 +227,8 @@ async def answer_for(
     `RUN_LIFETIME`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
     without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_release_codes` without `RELEASES`,
-    `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_app_logins` before
+    `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_start_codes` without
+    `STARTS`, `without_app_logins` before
     `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`, `without_merge_request`
     without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`), in the order of
     `older_forms`; `without_outdated_codes` names
@@ -254,6 +259,7 @@ def older_forms(
         (RELEASES, without_release_codes),
         (OUTDATED, without_outdated),
         (LOST, without_lost_codes),
+        (STARTS, without_start_codes),
         (RESOURCES, without_resources),
         (RELEASE_IN_USE, without_in_use),
         (RUN_LIFETIME, without_lifetime),
@@ -358,11 +364,12 @@ def code_for(
     outdated: bool = True,
     lost: bool = True,
     op_type: str | None = None,
+    starts: bool = True,
 ) -> Any:
     """An operation error code of an operation of `op_type` in the form a guest accepts: `older_code` before `FORKS`,
     `move_code` without `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS`, `review_code` without
     `REVIEWS`, `size_code` without `VM_CPUS`, `release_code` without `RELEASES`, `outdated_code` without `OUTDATED`,
-    `lost_code` without `LOST` (`list_operations`, `list_workgroup_operations`)."""
+    `lost_code` without `LOST`, `start_code` without `STARTS` (`list_operations`, `list_workgroup_operations`)."""
     found = code if forks else older_code(code)
     found = found if moves else move_code(found)
     found = found if hosts else host_code(found)
@@ -371,6 +378,7 @@ def code_for(
     found = found if reviews else review_code(found)
     found = found if releases else release_code(found)
     found = found if outdated else outdated_code(found, op_type)
+    found = found if starts else start_code(found)
     return found if lost else lost_code(found)
 
 
@@ -510,6 +518,28 @@ def without_lost_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
     error = out.get("error")
     if isinstance(error, dict):
         out["error"] = {**error, "code": lost_code(error.get("code"))}
+    return out
+
+
+STARTS = Change("ADR-2039")
+"""The guest change that knows the operation error codes `head_conflicts_with_base` and `mergeability_unknown` (a new
+branch or pull request that would start with merge conflicts, or whose merge cannot be told, ADR-2039)."""
+START_CODES = {"head_conflicts_with_base": "conflicts_unresolved", "mergeability_unknown": "upstream_error"}
+"""The operation error codes of `STARTS` -> the codes a guest without it knows (the message stays)."""
+
+
+def start_code(code: Any) -> Any:
+    """The code a guest without `STARTS` knows; any other value as it is."""
+    return START_CODES.get(code, code) if isinstance(code, str) else code
+
+
+def without_start_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest without `STARTS` accepts: `head_conflicts_with_base` named
+    `conflicts_unresolved` and `mergeability_unknown` named `upstream_error`, each with its message."""
+    out = dict(answer)
+    error = out.get("error")
+    if isinstance(error, dict):
+        out["error"] = {**error, "code": start_code(error.get("code"))}
     return out
 
 

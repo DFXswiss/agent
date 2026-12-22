@@ -334,6 +334,7 @@
     "agent_runner.github.rebase": "execution:session",
     "agent_runner.github.repos": "execution:session",
     "agent_runner.github.review_once": "execution:session",
+    "agent_runner.github.start_conflicts": "execution:session",
     "agent_runner.github.text_gate": "execution:session",
     "agent_runner.github.vendor_names": "execution:session",
     "agent_runner.skills.fetch": "execution:session"

@@ -2110,5 +2110,29 @@
       "body": "Diese Session ruhte auf einem Gerät, dessen Runner länger unter der Version blieb, die das Release der Plattform braucht, als die Plattform auf sein Update wartet. Das Gerät ist nicht ausgefallen. Die Plattform hat die Session dort beendet, und die Aufgabe geht in einer neuen Session auf einem aktualisierten Gerät weiter, ab dem letzten gesicherten Checkpoint.",
       "action": "Keine Aktion nötig. Ein Operator aktualisiert den Runner des Geräts."
     }
+  },
+  "head_conflicts_with_base": {
+    "en": {
+      "title": "Would start with merge conflicts",
+      "body": "The platform created neither the branch nor the pull request: its head does not merge into the current head of its base without conflicts, and no work may start with merge conflicts.",
+      "action": "The AI starts again from the current base branch."
+    },
+    "de": {
+      "title": "Würde mit Merge-Konflikten starten",
+      "body": "Die Plattform hat weder den Branch noch den Pull Request angelegt: sein Kopf lässt sich nicht ohne Konflikte in den aktuellen Stand seiner Basis mergen, und keine Arbeit darf mit Merge-Konflikten starten.",
+      "action": "Die KI beginnt neu vom aktuellen Basis-Branch."
+    }
+  },
+  "mergeability_unknown": {
+    "en": {
+      "title": "Conflicts could not be checked",
+      "body": "The platform could not tell whether the new branch or pull request merges into its base without conflicts, so it created nothing.",
+      "action": "No action needed. The platform tries again; the AI may start from the current base branch."
+    },
+    "de": {
+      "title": "Konflikte konnten nicht geprüft werden",
+      "body": "Die Plattform konnte nicht feststellen, ob sich der neue Branch oder Pull Request ohne Konflikte in seine Basis mergen lässt, und hat deshalb nichts angelegt.",
+      "action": "Keine Aktion nötig. Die Plattform versucht es erneut; die KI kann vom aktuellen Basis-Branch beginnen."
+    }
   }
 }

@@ -229,6 +229,7 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "run_vm_lifetime": run_lifetime.policy(desk.hub.config.features),
             # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says
             "review2_models": review2.models(),
+            "conflict_free_start": desk.hub.config.features.enabled(features.CONFLICT_FREE_START),
             "sessions": [],
             "pending_prompts": [],
             "delivered_prompt_event_ids": {},
@@ -242,6 +243,13 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
         ):
             switched = replace(request, config=replace(desk.hub.config, features=switches))
             assert provide(switched)["warm_pool"] is warm
+        # ADR-2039: the device state carries the switch `conflict_free_start` of the hub's environment, off and on
+        for switches, ordered in (
+            (features.Switches("prd"), False),
+            (features.Switches("stg", frozenset({features.CONFLICT_FREE_START})), True),
+        ):
+            switched = replace(request, config=replace(desk.hub.config, features=switches))
+            assert provide(switched)["conflict_free_start"] is ordered
 
 
 def test_only_the_last_hundred_delivered_prompts(world: World, fleet: Fleet) -> None:

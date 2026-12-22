@@ -1,0 +1,6 @@
+{
+  "summary": "The operation error codes head_conflicts_with_base and mergeability_unknown, with which github.create_pull_request and github.create_branch refuse a head that would start with merge conflicts against its base, or whose merge cannot be told (ADR-2039); the guest itself never writes them.",
+  "parts": [
+    "contracts/common.json#/$defs/operation_error_code"
+  ]
+}

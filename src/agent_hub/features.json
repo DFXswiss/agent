@@ -328,6 +328,14 @@
         "prd": true,
         "local": true
       }
+    },
+    "conflict_free_start": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
     }
   }
 }

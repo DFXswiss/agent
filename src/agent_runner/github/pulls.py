@@ -32,6 +32,14 @@ checks). A `422` because such a pull request was opened meanwhile is answered th
 from its fork when the fork holds `head` (the pre-check's `fork`, HOT-33): `head` is then `<fork owner>:<head>` and the
 result names the fork (`fork`).
 
+While the hub orders it (`start_conflicts.ordered`, the switch `conflict_free_start`, ADR-2039), a new pull request is
+opened only when its head merges into the current head of the given base without conflicts: after the look for an open
+pull request of the same head and base (which is still answered as above, also when it conflicts) and before the
+`POST`, the base tip and the head commit are read (`GET .../git/ref/heads/...`; the head in the fork for a fork's head;
+a missing one is `not_found`) and merged (`start_conflicts.conflicting_paths`); conflicting files refuse the operation
+with `head_conflicts_with_base`, a merge that cannot be told with `mergeability_unknown`. The given base is the one
+checked, also another pull request's branch (a stacked pull request) or a release branch: no base is exempt.
+
 `existing` names only a pull request this session did not open (D-12, CI-02: the runner seals its link as adopted). An
 open pull request found for the same head and base counts as the session's own creation only when GitHub names the
 identity's own account as its author (`user.id` = the client's `account`) and GitHub's `created_at` lies inside the span
@@ -55,7 +63,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
-from agent_runner.github import app, hubpull, merge, ops, pullbatch, pullquery
+from agent_runner.github import app, hubpull, merge, ops, pullbatch, pullquery, start_conflicts
 from agent_runner.github.client import GitHubClient, GitHubError, ReadyRefused, TextRefused
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
@@ -449,6 +457,25 @@ async def _open_pull(
     return _created(pull, not await _own(ctx, client, pull, posted=posted))
 
 
+MISSING_REF = "The head or base branch does not exist."
+
+
+async def _clean_start(ctx: OperationContext, client: GitHubClient, *, fork: str | None, label: str) -> None:
+    """The head merges into the current head of the given base without conflicts (`start_conflicts`, ADR-2039):
+    `head_conflicts_with_base` otherwise. The base is read in the repository, the head commit in the identity's fork
+    `fork` for a fork's head (named `label`, `<fork owner>:<branch>`, in the compare); a missing head or base is
+    `not_found`, as GitHub's refusal of the `POST` would be."""
+    repo, branch, base = str(ctx.params["repo"]), str(ctx.params["head"]), str(ctx.params["base"])
+    base_sha = await start_conflicts.tip(client, repo, base)
+    head_sha = await start_conflicts.tip(client, fork or repo, branch)
+    if base_sha is None or head_sha is None:
+        raise OperationFailed("not_found", message=MISSING_REF)
+    start = start_conflicts.Start(repo, base, base_sha, head_sha, branch, fork or repo, label if fork else head_sha)
+    paths = await start_conflicts.conflicting_paths(ctx, client, start)
+    if paths:
+        raise start_conflicts.pull_refused(start, paths)
+
+
 async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     params = ctx.params
     repo, head, base = str(params["repo"]), str(params["head"]), str(params["base"])
@@ -459,6 +486,8 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     existing = await _open_pull(ctx, client, repo, head, base, posted=ctx.attempt > 1)  # a lost answer of attempt 1
     if existing is not None:
         return {**existing, **forked}
+    if start_conflicts.ordered():  # the hub's switch `conflict_free_start` (ADR-2039)
+        await _clean_start(ctx, client, fork=forked.get("fork"), label=head)
     body: dict[str, object] = {"title": params["title"], "head": head, "base": base, "draft": bool(params["draft"])}
     if "body" in params:
         body["body"] = params["body"]
@@ -477,7 +506,7 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
             if found is not None:
                 return {**found, **forked}
         if "field:head" in error.message or "field:base" in error.message:
-            raise OperationFailed("not_found", message="The head or base branch does not exist.") from None
+            raise OperationFailed("not_found", message=MISSING_REF) from None
         raise OperationFailed("upstream_error", message="GitHub refused to open the pull request.") from None
     return {**_created(answer.data, False), **forked}
 

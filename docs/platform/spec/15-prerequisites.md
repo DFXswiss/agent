@@ -1379,3 +1379,15 @@ packages that add them.
   - Why it is needed: conflict markers are left in a file of the merge commit (ADR-084 §4)
   - Handling: the step the platform starts (E-05): the agent removes the markers and commits again
   - Started by: agent
+- Code: `head_conflicts_with_base`
+  - Where: operation (`github.create_pull_request`, `github.create_branch`; while the switch `conflict_free_start` is on)
+  - Class: `input`
+  - Why it is needed: the head does not merge into the current head of its base - for a new branch the working branch, `develop` or else the default branch - without conflicts, and no branch or pull request may start with merge conflicts (ADR-2039); the message names the conflicting files
+  - Handling: the step the platform starts (E-05): nothing is created; the agent creates a new branch from the current base and carries its own change over, or opens a pull request that builds on another one with that one's branch as its base
+  - Started by: agent
+- Code: `mergeability_unknown`
+  - Where: operation (`github.create_pull_request`, `github.create_branch`; while the switch `conflict_free_start` is on)
+  - Class: `third_party`
+  - Why it is needed: whether the head merges into its base without conflicts could not be told - GitHub did not answer a read of the merge (retryable), or the merge needs more file reads or a larger tree listing than the platform makes - and an unknown answer counts neither as clean nor as a conflict (ADR-2039)
+  - Handling: the step the platform starts (E-05): nothing is created; the pipeline retries a retryable one within its bounds, then the agent asks again later or starts from the current base, which always passes
+  - Started by: runner

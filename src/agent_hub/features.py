@@ -248,6 +248,12 @@ the web client `/o/:org/pulls` shows every view of the open pull requests and th
 hub takes the query `person` of `GET /v1/workgroups/{wg}/pr-links`, which keeps only the links of that responsible
 person in the rows, `counts` and `stale_people` (`agent_hub.contexts.store.list_links`). Off, the query is no parameter
 of the route and the pages are as before; nothing is recorded behind the switch."""
+CONFLICT_FREE_START = "conflict_free_start"
+"""No branch and no pull request starts with merge conflicts (ADR-2039, `agent_runner.github.start_conflicts`): the
+device state names `conflict_free_start` true, and the executors of `github.create_pull_request` and
+`github.create_branch` refuse a head that does not merge into the current head of its base (of the working branch for a
+new branch) without conflicts (`head_conflicts_with_base`, or `mergeability_unknown` when that cannot be told). Off, the
+device state names it false and both executors write as before. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -290,6 +296,7 @@ FEATURES = (
     FLEET_DEVICE_HARDWARE,
     HEAD_READ_INSTALLATION,
     PULLS_ONE_PAGE,
+    CONFLICT_FREE_START,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

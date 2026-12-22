@@ -318,6 +318,10 @@
         "pulls_one_page": {
           "type": "boolean",
           "description": "ADR-1516 section 9 (contracts/changes/PULLS-ONE-PAGE.md): the web client shows every view of the open pull requests on the one page /o/:org/pulls, and GET /v1/workgroups/{wg}/pr-links takes the query person, which keeps only that responsible person's links in the rows, counts and stale_people; absent from a hub older than the feature, which a client reads as off"
+        },
+        "conflict_free_start": {
+          "type": "boolean",
+          "description": "ADR-2039 (contracts/changes/ADR-2039.md): no branch and no pull request starts with merge conflicts - the device state names conflict_free_start and the executors of github.create_pull_request and github.create_branch refuse a head that does not merge into the current head of its base without conflicts (head_conflicts_with_base, or mergeability_unknown when that cannot be told); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

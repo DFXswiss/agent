@@ -1,0 +1,248 @@
+"""No branch and no pull request starts with merge conflicts (ADR-2039).
+
+The incident of 2026-12-22: a session created a branch from the branch of an open pull request that already conflicted
+with `develop`, and its new pull request into `develop` had all those conflicts from its first minute, with an empty
+start commit as its only own change. CONTRIBUTING's "Branch from develop" did not prevent it, and the platform told
+conflicts only of pull requests that existed (`watch`, `keeper`).
+
+While the hub names `conflict_free_start` true in the device state (the switch `conflict_free_start` of
+`src/agent_hub/features.json`, `agent_hub.sessions.device_state`), two executors check the start before they write:
+
+- `github.create_pull_request` (`pulls.create_pull_request`): after an open pull request of the same head and base was
+  looked for (that one is still answered as before, `existing`), the head must merge into the current head of the
+  given base without conflicts - the base the session names, also another pull request's branch (a stacked pull
+  request) and a base that is no default branch; for a head in the identity's fork the head commit is read in the fork.
+- `github.create_branch` (`branches.create_branch`): a starting point that is not the current head of the repository's
+  working branch (`develop`, else the default branch, `working_branch`) must merge into that head without conflicts. A
+  starting point that does - another branch or commit as well - stays allowed, and so does one without a common history
+  with it (an orphan branch such as `gh-pages`, which is no work on the working branch).
+
+**The merge** is the one `github.merge_base` and the conflict watch compute (`watch._paths`): the merge base of the base
+tip and the head (`GET /compare/{tip}...{head}`; a head contained in the base tip, or the base tip contained in the
+head, merges without conflicts and costs nothing more), the three trees (`merge_base.tree_files`),
+`merge3.merge_entries` and the line merge of every file both sides changed (`merge_base.resolve`), reading only the
+contents of those files
+(`merge_base.fill`: the base's archive when many are missing, else `GET /git/blobs`; a fork head's own contents from the
+fork). Every conflict the merge lists counts, as it does for `github.merge_base`.
+
+**Refused** with `head_conflicts_with_base` (not retryable): nothing is created; the message names the conflicting
+files (`MAX_PATHS_NAMED`, then how many more) and the way out (`PULL_REFUSED`, `BRANCH_REFUSED`).
+
+**Unknown is neither clean nor a conflict**: a read GitHub did not answer (`unreachable`, a server error) ends the
+attempt with `mergeability_unknown`, retryable, so the pipeline retries the operation within its bounds (three more
+attempts after 2, 8 and 30 seconds, `operations.pipeline`) and then answers it failed and retryable; nothing is created
+before the check answered. A rate limit keeps its own handling (the pipeline holds the operation for GitHub's quota). A
+merge the platform cannot compute - more file contents than `merge_base.MAX_BLOB_READS`, or a tree GitHub lists only
+truncated - is `mergeability_unknown` as well, not retryable (a repetition would compute the same), with the way out
+that always passes: start from the current base.
+
+**Not covered** (ADR-2039 section 6): a pull request opened with `gh pr create`, on GitHub's web page or by a local
+agent outside the platform's operations, and a branch pushed by a local agent: none of them passes these executors.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import quote
+
+from agent_runner import bulkio
+from agent_runner.github import gitobj, merge3, merge_base, ops, snapshot
+from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.operations.rules import branch_valid
+
+FIELD = "conflict_free_start"
+"""The device state's field (`agent_hub.sessions.device_state`): true while the hub's switch `conflict_free_start` is
+on."""
+_HELD: list[bool] = [False]
+"""The `conflict_free_start` of the newest device state: false before the first and for a state without it (a hub
+before ADR-2039): the executors then write as before, as the hub ordered nothing else."""
+WORKING = "develop"
+"""The working branch of a repository that has it (CONTRIBUTING: "Branch from develop"); else its default branch."""
+CONFLICTS = "head_conflicts_with_base"
+UNKNOWN = "mergeability_unknown"
+PULL_REFUSED = (
+    "No pull request was opened: {head} does not merge into the current head of {base} ({tip}) without conflicts, and a"
+    " pull request may never start with merge conflicts (ADR-2039). Conflicting files ({count}): {paths}. Next step:"
+    " create a new branch from the current {base} (github.create_branch with from {base}), carry your own change over"
+    " and open the pull request from it; or, when your work builds on another open pull request, open yours with that"
+    " pull request's branch as its base."
+)
+BRANCH_REFUSED = (
+    "The branch {branch} was not created: its starting point {start} ({sha}) does not merge into the current head of"
+    " {base} ({tip}) without conflicts, so work that starts there would start with merge conflicts (ADR-2039)."
+    " Conflicting files ({count}): {paths}. Next step: create the branch from {base} (github.create_branch with from"
+    " {base}); work that must build on {start} waits until {start} merges into {base} without conflicts."
+)
+UNKNOWN_TEXT = (
+    "Nothing was created: the platform could not tell whether {head} merges into the current head of {base} without"
+    " conflicts ({reason}), and an unknown answer counts neither as clean nor as a conflict (ADR-2039). {step}"
+)
+UNANSWERED = "GitHub did not answer a read of the merge"
+UNANSWERED_STEP = "The platform tries again by itself; when it still fails, request the operation again later."
+TOO_LARGE = "the merge needs more file reads or a larger tree listing than the platform makes"
+TOO_LARGE_STEP = "Start from the current head of {base} instead (github.create_branch with from {base})."
+
+
+def take(desired: Mapping[str, Any] | None) -> None:
+    """Keep the order of the device state `desired` (None: no state, nothing changes); a state without the field, or
+    with another value than true, orders no check."""
+    if desired is None:
+        return
+    _HELD[0] = desired.get(FIELD) is True
+
+
+def forget() -> None:
+    """Back to no device state (tests, a restart)."""
+    _HELD[0] = False
+
+
+def ordered() -> bool:
+    """Whether the newest device state orders the check (module docstring)."""
+    return _HELD[0]
+
+
+@dataclass(frozen=True)
+class Start:
+    """What a new branch or pull request starts from: `repo` holds the base `base_ref` (its tip `base_sha`) and the
+    merge base; the head commit `head_sha` is read in `head_repo` (the identity's fork for a fork's head) and named in
+    the compare as `head_label` (`<fork owner>:<branch>` for a fork's head, else the commit)."""
+
+    repo: str
+    base_ref: str
+    base_sha: str
+    head_sha: str
+    head_name: str
+    head_repo: str
+    head_label: str
+
+
+def _paths(paths: list[str]) -> str:
+    named = ", ".join(paths[: merge_base.MAX_PATHS_NAMED])
+    more = len(paths) - merge_base.MAX_PATHS_NAMED
+    return named + (f" and {more} more" if more > 0 else "")
+
+
+def _short(sha: str) -> str:
+    return sha[:12]
+
+
+def pull_refused(start: Start, paths: list[str]) -> OperationFailed:
+    """`head_conflicts_with_base` of `github.create_pull_request`."""
+    message = PULL_REFUSED.format(
+        head=start.head_name,
+        base=start.base_ref,
+        tip=_short(start.base_sha),
+        count=len(paths),
+        paths=_paths(paths),
+    )
+    return OperationFailed(CONFLICTS, message=message)
+
+
+def branch_refused(start: Start, branch: str, paths: list[str]) -> OperationFailed:
+    """`head_conflicts_with_base` of `github.create_branch`."""
+    message = BRANCH_REFUSED.format(
+        branch=branch,
+        start=start.head_name,
+        sha=_short(start.head_sha),
+        base=start.base_ref,
+        tip=_short(start.base_sha),
+        count=len(paths),
+        paths=_paths(paths),
+    )
+    return OperationFailed(CONFLICTS, message=message)
+
+
+def _unknown(start: Start, *, retryable: bool, retry_after: float | None = None) -> OperationFailed:
+    reason, step = (UNANSWERED, UNANSWERED_STEP) if retryable else (TOO_LARGE, TOO_LARGE_STEP)
+    message = UNKNOWN_TEXT.format(
+        head=start.head_name, base=start.base_ref, reason=reason, step=step.format(base=start.base_ref)
+    )
+    return OperationFailed(UNKNOWN, retryable=retryable, retry_after=retry_after, message=message)
+
+
+async def tip(client: GitHubClient, repo: str, branch: str) -> str | None:
+    """The head commit of `branch` in `repo`; None when the branch does not exist."""
+    try:
+        answer = await client.request("GET", f"/repos/{repo}/git/ref/heads/{quote(branch, safe='/')}")
+    except GitHubError as error:
+        if error.kind == "not_found":
+            return None
+        raise
+    return ops.text(ops.obj(ops.obj(answer.data).get("object")).get("sha"), ops.SHA_RE)
+
+
+async def working_branch(client: GitHubClient, repo: str) -> tuple[str, str]:
+    """`(name, head commit)` of the repository's working branch: `develop` where it exists, else the default branch."""
+    found = await tip(client, repo, WORKING)
+    if found is not None:
+        return WORKING, found
+    default = ops.obj((await client.request("GET", f"/repos/{repo}")).data).get("default_branch")
+    if not branch_valid(default):
+        raise ops.invalid()
+    head = await tip(client, repo, str(default))
+    if head is None:
+        raise ops.invalid()
+    return str(default), head
+
+
+async def _common(client: GitHubClient, start: Start) -> str | None:
+    """The merge base of the base tip and the head; None without a common history."""
+    try:
+        answer = await client.request("GET", f"/repos/{start.repo}/compare/{start.base_sha}...{start.head_label}")
+    except GitHubError as error:
+        if error.kind == "not_found":
+            return None
+        raise
+    return ops.text(ops.obj(ops.obj(answer.data).get("merge_base_commit")).get("sha"), ops.SHA_RE)
+
+
+async def _merged(ctx: OperationContext, client: GitHubClient, start: Start, common: str) -> list[str]:
+    """The conflicting paths of the merge of the base tip into the head (module docstring, "The merge")."""
+    fmt = gitobj.object_format(start.head_sha)
+    o = await merge_base.tree_files(client, start.repo, common, fmt)
+    b = await merge_base.tree_files(client, start.repo, start.base_sha, fmt)
+    a = await merge_base.tree_files(client, start.head_repo, start.head_sha, fmt)
+    plan = await bulkio.run(merge3.merge_entries, o, a, b)
+    if not plan.content:
+        return sorted(plan.conflicts)
+    base_side = {b[path][1] for path in plan.content} | {o[path][1] for path in plan.content if path in o}
+    head_side = {a[path][1] for path in plan.content} - base_side
+    task_id = getattr(ctx.session, "task_id", None)
+    # one scratch per operation: its contents are sealed with the task's key and removed at once
+    name = f"start-{hashlib.sha256(str(ctx.operation.id).encode()).hexdigest()[:24]}"
+    scratch = await bulkio.run(snapshot.fresh, ctx.context, name, task_id)
+    try:
+        store = await bulkio.run(merge_base.Store, scratch / "blobs", set(), fmt)
+        await merge_base.fill(ctx.context, client, start.repo, (start.base_sha,), wanted=base_side, store=store)
+        await merge_base.fill(ctx.context, client, start.head_repo, (), wanted=head_side, store=store)
+        labels = merge3.Labels(start.head_name, start.base_ref)
+        outcome = await bulkio.run(lambda: merge_base.resolve(plan, o, a, b, store=store, labels=labels))
+    finally:
+        await bulkio.run(snapshot.remove, ctx.context, name)
+    return sorted(outcome.conflicts)
+
+
+async def conflicting_paths(ctx: OperationContext, client: GitHubClient, start: Start) -> list[str]:
+    """The paths that conflict when the base tip is merged into the head; empty when they merge without conflicts or
+    have no common history. `mergeability_unknown` when it cannot be told (module docstring)."""
+    if start.head_sha == start.base_sha:
+        return []
+    try:
+        common = await _common(client, start)
+        if common is None or common in (start.base_sha, start.head_sha):
+            return []
+        return await _merged(ctx, client, start, common)
+    except merge_base.TooManyBlobs:
+        raise _unknown(start, retryable=False) from None
+    except OperationFailed as failed:
+        if failed.code != "size_exceeded":
+            raise
+        raise _unknown(start, retryable=False) from None
+    except GitHubError as error:
+        if error.retryable and error.kind != "rate_limited":
+            raise _unknown(start, retryable=True, retry_after=error.retry_after) from None
+        raise

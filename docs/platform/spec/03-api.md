@@ -6676,6 +6676,9 @@ With the hub's default such a request without a size gets 1 core; the runner ref
 `runner_outdated` (the hub refuses a registration of a runner older than its release that does not send what the hub needs to judge the operation; only to a device that announced `code.runner_outdated`, with `runner_outdated: {needs}`; `contracts/changes/RUNNER-OUTDATED.md`).
 Every other device reads for it the code of the same refusal before, by the operation's type (`params_invalid`, for a `github.merge` `rights_denied`), also in its lists of operations.
 `params_lost` (the hub cannot route a registration that names `handover` to the central executor of the operation's route, which kept the parameters of its pre-check: nothing ran, and a new attempt starts with a new route; §8.3, ADR-538 §4b point 1).
+`head_conflicts_with_base` (while the switch `conflict_free_start` is on, `github.create_pull_request` or `github.create_branch` refused a head that does not merge into the current head of its base without conflicts; nothing was created, and the message names the conflicting files and the next step; ADR-2039).
+`mergeability_unknown` (the same executors could not tell whether the head merges without conflicts; nothing was created; retryable while GitHub did not answer a read of the merge; ADR-2039).
+A guest without the change `ADR-2039` reads them as `conflicts_unresolved` and `upstream_error`, with the same message.
 Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,

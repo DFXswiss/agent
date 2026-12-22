@@ -56,6 +56,8 @@ OPERATION_ERROR_CODES = frozenset(
         "merge_release_base",
         "runner_outdated",
         "params_lost",
+        "head_conflicts_with_base",
+        "mergeability_unknown",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""

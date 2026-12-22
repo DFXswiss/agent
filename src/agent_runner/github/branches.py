@@ -14,6 +14,13 @@ in the fork at the repository's commit. The result names the fork (`fork`).
 
 A company account's GitHub App (ADR-681 section 2) creates a branch whose files below `.github/workflows/` differ from
 the default branch with a token that holds `workflows: write` (`push.app_widens_new_ref`, `ops.widened_client`).
+
+While the hub orders it (`start_conflicts.ordered`, the switch `conflict_free_start`, ADR-2039), the resolved commit
+must merge into the current head of the repository's working branch (`develop`, else the default branch) without
+conflicts before anything is written: a starting point that is that head passes at once, any other one is merged with it
+(`start_conflicts.conflicting_paths`) and refused with `head_conflicts_with_base` when files conflict, or
+`mergeability_unknown` when that cannot be told. The commit is resolved in the repository also for a fork, so the merge
+is read there.
 """
 
 from __future__ import annotations
@@ -21,7 +28,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.github import fork, ops, push
+from agent_runner.github import fork, ops, push, start_conflicts
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import FULL_SHA_RE, SHA_RE
@@ -51,9 +58,25 @@ async def _head(client: GitHubClient, repo: str, branch: str) -> str | None:
         return None
 
 
+async def _clean_start(ctx: OperationContext, client: GitHubClient, sha: str) -> None:
+    """The starting point `from` (the commit `sha`) merges into the head of the working branch without conflicts
+    (`start_conflicts`, ADR-2039); `head_conflicts_with_base` otherwise. A starting point that is that head passes
+    without a further read."""
+    repo, branch, source = str(ctx.params["repo"]), str(ctx.params["branch"]), str(ctx.params["from"])
+    working, head = await start_conflicts.working_branch(client, repo)
+    if sha == head:
+        return
+    start = start_conflicts.Start(repo, working, head, sha, source, repo, sha)
+    paths = await start_conflicts.conflicting_paths(ctx, client, start)
+    if paths:
+        raise start_conflicts.branch_refused(start, branch, paths)
+
+
 async def create_branch(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     repo, branch, source = str(ctx.params["repo"]), str(ctx.params["branch"]), str(ctx.params["from"])
     sha = await resolve(client, repo, source)
+    if start_conflicts.ordered():  # the hub's switch `conflict_free_start` (ADR-2039)
+        await _clean_start(ctx, client, sha)
     target, done = repo, {"branch": branch, "sha": sha}
     routed = ctx.data.get("fork")
     if isinstance(routed, dict):

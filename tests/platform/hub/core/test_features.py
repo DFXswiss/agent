@@ -74,6 +74,7 @@ ALL = frozenset(
         "fleet_device_hardware",
         "head_read_installation",
         "pulls_one_page",
+        "conflict_free_start",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -165,6 +166,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "fleet_device_hardware",
         "head_read_installation",
         "pulls_one_page",
+        "conflict_free_start",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -235,6 +237,12 @@ def test_the_one_page_feature_names_no_sealed_event_kind() -> None:
     assert features.PULLS_ONE_PAGE not in features.KIND_FEATURES.values()
 
 
+def test_the_conflict_free_start_names_no_sealed_event_kind() -> None:
+    """ADR-2039: the refusal of a start with merge conflicts is a feature of its own; it names no sealed event kind."""
+    assert features.CONFLICT_FREE_START == "conflict_free_start"
+    assert features.CONFLICT_FREE_START not in features.KIND_FEATURES.values()
+
+
 def test_auto_fix_conflicts_is_a_feature_with_its_sealed_event_kind() -> None:
     """ADR-1088 section 1: auto-fix of conflicts is a feature of the hub, and its sealed event kind
     `pr.fix_instruction` is off wherever the feature is off; which environments switch it on is no test's business."""
@@ -292,7 +300,8 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: ai_value, auto_fix_conflicts, coordinator_base_merge, coordinator_check_triage,"
+            "features misses keys: ai_value, auto_fix_conflicts, conflict_free_start, coordinator_base_merge,"
+            " coordinator_check_triage,"
             " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, fleet_device_hardware,"
             " head_read_installation, hub_pr_live, hub_pr_merge_handoff,"
@@ -474,6 +483,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "fleet_device_hardware",
                 "head_read_installation",
                 "pulls_one_page",
+                "conflict_free_start",
             }
         ),
     )

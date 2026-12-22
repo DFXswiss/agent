@@ -244,6 +244,11 @@
     "body": "This page treated the request as one from another computer, but it is not.",
     "action": "Do not confirm. Ask your AI agent to connect again."
   },
+  "head_conflicts_with_base": {
+    "title": "Would start with merge conflicts",
+    "body": "The platform created neither the branch nor the pull request: its head does not merge into the current head of its base without conflicts, and no work may start with merge conflicts.",
+    "action": "The AI starts again from the current base branch."
+  },
   "header_invalid": {
     "title": "Invalid header",
     "body": "A request or record header is malformed.",
@@ -468,6 +473,11 @@
     "title": "Not possible",
     "body": "Closed, merged or a fork.",
     "action": "Open it at GitHub."
+  },
+  "mergeability_unknown": {
+    "title": "Conflicts could not be checked",
+    "body": "The platform could not tell whether the new branch or pull request merges into its base without conflicts, so it created nothing.",
+    "action": "No action needed. The platform tries again; the AI may start from the current base branch."
   },
   "mode_needs": {
     "title": "This working mode needs another one",

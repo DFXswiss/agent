@@ -5508,6 +5508,8 @@ covers that.
   - Items: GB-37, GB-38, RV-06
 - Module: `src/agent_runner/github/stand_in.py`
   - Items: none - the nil ID of the branch keeper's stand-in operation for the identity resolution; it decides nothing
+- Module: `src/agent_runner/github/start_conflicts.py`
+  - Items: none - carries out the hub's order `conflict_free_start` of the device state (ADR-2039): it computes the merge of the session's own new branch or pull request with its base, as `github.merge_base` does, and fails the operation visibly when files conflict or the merge cannot be told; its retries are the pipeline's, and with no order it checks nothing
 - Module: `src/agent_runner/github/tarsafe.py`
   - Items: GB-39
 - Module: `src/agent_runner/github/tasks.py`

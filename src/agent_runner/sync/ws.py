@@ -73,7 +73,7 @@ WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
-RUNNER_VERSION = 8
+RUNNER_VERSION = 9
 """The runner version of this release (KONZEPT E-89, ADR-1299, ADR-1932), named in `VERSION_HEADER` on every
 connection: a release raises it when its runner carries out something an older runner does not (2 since ADR-1316 P5:
 the hub orders attempts with its own head key and the head in the clear, which a runner of version 1 never carries
@@ -83,7 +83,9 @@ notices of the kind `supervision`, which a runner of version 4 drops; 6 since AD
 `work_max_cpus`, the cap of an ordinary work VM, which a runner of version 5 ignores; 7 since ADR-1882: the device state
 names `review2_models`, the hub's Review 2 model of each base, which a runner of version 6 ignores; 8 since the
 ADR-1417 addendum of 2026-12-21: the device state names the turn rules of a mode in `task_modes` and the hub answers
-the state of a core pull request, which a runner of version 7 ignores and reads from GitHub). The hub gives a
+the state of a core pull request, which a runner of version 7 ignores and reads from GitHub; 9 since ADR-2039: the
+device state names `conflict_free_start`, which a runner of version 8 ignores, so it opens branches and pull requests
+that start with merge conflicts). The hub gives a
 device whose running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, never above
 this, and raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew
 7) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""

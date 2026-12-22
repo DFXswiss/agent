@@ -184,6 +184,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "run_vm_lifetime": run_lifetime.policy(fleet.hub.config.features),
         # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says
         "review2_models": review2.models(),
+        # ADR-2039: the refusal of a start with merge conflicts follows the hub's switch `conflict_free_start`
+        "conflict_free_start": fleet.hub.config.features.enabled(features.CONFLICT_FREE_START),
         "hub_time": "2026-11-21T12:00:00.123Z",
     }
     fleet.execute("INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 41)", device.id)

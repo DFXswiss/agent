@@ -244,6 +244,11 @@
     "body": "Diese Seite hat die Anfrage wie eine von einem anderen Computer behandelt, sie ist es aber nicht.",
     "action": "Nicht bestätigen. Bitte deinen KI-Agenten, sich neu zu verbinden."
   },
+  "head_conflicts_with_base": {
+    "title": "Würde mit Merge-Konflikten starten",
+    "body": "Die Plattform hat weder den Branch noch den Pull Request angelegt: sein Kopf lässt sich nicht ohne Konflikte in den aktuellen Stand seiner Basis mergen, und keine Arbeit darf mit Merge-Konflikten starten.",
+    "action": "Die KI beginnt neu vom aktuellen Basis-Branch."
+  },
   "header_invalid": {
     "title": "Ungültiger Header",
     "body": "Ein Anfrage- oder Datensatz-Header ist fehlerhaft.",
@@ -468,6 +473,11 @@
     "title": "Nicht möglich",
     "body": "Geschlossen, gemergt oder Fork.",
     "action": "Bei GitHub öffnen."
+  },
+  "mergeability_unknown": {
+    "title": "Konflikte konnten nicht geprüft werden",
+    "body": "Die Plattform konnte nicht feststellen, ob sich der neue Branch oder Pull Request ohne Konflikte in seine Basis mergen lässt, und hat deshalb nichts angelegt.",
+    "action": "Keine Aktion nötig. Die Plattform versucht es erneut; die KI kann vom aktuellen Basis-Branch beginnen."
   },
   "mode_needs": {
     "title": "Diese Arbeitsweise braucht eine andere",
