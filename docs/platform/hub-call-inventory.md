@@ -29,7 +29,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Routes: 582 rows (route and method, the five WebSockets included, recounted by #1863 from the route table of this file after its merge of `develop` c4647440, whose eleven new rows of [P9](#p9) and [M61](#m61) the counts did not hold yet, the three rows added by #1828 and the row of #1831), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 133 rows - 92 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 41 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
-- Since #1970: the new route `GET /v1/device/moved-target-rule` holds as [M67](#m67); the counts above include its row.
+- Since #1970: the new route `GET /v1/device/moved-target-rule` holds as [M68](#m68); the counts above include its row.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
@@ -2277,6 +2277,18 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M67
 
+- Calls: the person's step confirmation of ADR-1750 gap G1 (behind `step_confirmation`), measured around the hub app's whole ASGI stack, 100 calls each after 10 warm ones, slowest / p99 / median in ms; 0 of 600 over 100 ms (`tests/platform/hub/stepconfirm/test_step_confirmation_timing.py`).
+- Volume: 200,000 rows of `hub.step_confirmation` of other users and agents, used, declined and expired, and 2,000 rows of the measured user and agent on other targets.
+- The gate refusing a new request of an agent (a new row with the decisive fields of its body, its audit and the refusal): 4.6 / 4.6 / 2.7; naming the same open request again: 4.3 / 4.3 / 1.5; consuming a confirmed request and admitting it: 5.3 / 5.3 / 3.2.
+- `GET /v1/me/step-confirmations` with 50 open confirmations, each with its decisive fields, and the cut: 2.2 / 2.2 / 1.5.
+- `POST /v1/me/step-confirmations/{confirmation_id}/confirm` with a fresh passkey assertion: 5.7 / 5.7 / 3.0.
+- `POST /v1/me/step-confirmations/{confirmation_id}/decline`: 3.2 / 3.2 / 2.2.
+- Statements on a new connection, first and warm execution in ms: the consumption 0.7 and 0.1, the lookup of the open or declined request 0.6 and 0.1, the insert 0.4 and 0.1, the person's open list 0.9 and 0.2.
+- Measured: 2026-12-21 on a work VM with 1 core and PostgreSQL 16, head of #1840 with the decisive fields of the body (after fa1dd32).
+- #1840 named it M62, then M65, which #1948 took on develop first, then M66, which #1811 took on develop first; the ID is M67.
+
+### M68
+
 - Call: `GET /v1/device/moved-target-rule` (ADR-1316 P9b, #1970): the hub's moved-target text rule, a constant of the release (`agent_hub.movedtarget.rule.RULE`, about 30 KB); no statement besides the read audit.
 - Measured with `tests/platform/hub/movedtarget/test_movedtarget_timing.py` on one 1-core work VM with PostgreSQL 16, 200 requests after 20 warm ones, slowest / p99 / median in ms: 2.6 / 2.4 / 1.8; 0 of 200 over 100 ms.
 - Volume of the same test: 60,000 rows of `hub.moved_target_event`, 102,001 sessions, 220,000 transitions, 220,000 operations and 100,201 pull request links; the route reads none of them.
@@ -2287,7 +2299,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   Its bound is proven by its work, not by a time: `EXPLAIN (ANALYZE)` of its custom and its generic plan shows the scan of `moved_target_event_found` return exactly one page with no filter beside its index condition.
   That read enters `moved_target_event_found` at its cursor, its only bound, in the custom and the generic plan alike; with a second bound `at > since` beside it, the scan began at the cursor's first case and filtered every older case (Review 1 of #1970 at ef2185e measured 60.7 ms).
 - Measured: 2026-12-22 by #1970 (the fixes of Review 1 at d1cbab4).
-- #1970 named it M65, which #1948 took on develop first, then M66, which #1811 took on develop first; the ID is M67.
+- #1970 named it M65, which #1948 took on develop first, then M66, which #1811 took on develop first, then M67, which #1840 took on develop first; the ID is M68.
 
 ## Partly measured
 
@@ -2691,7 +2703,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/device/minted-handovers/confirm` | device | plain | not measured |
 | GET | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
 | PUT | `/v1/device/model-credentials/{owner}/{kind}` | device | plain | not measured |
-| GET | `/v1/device/moved-target-rule` | device | plain | holds [M67](#m67) |
+| GET | `/v1/device/moved-target-rule` | device | plain | holds [M68](#m68) |
 | GET | `/v1/device/notices` | device | plain | violation [V24](#v24) |
 | POST | `/v1/device/notices/{id}` | device | plain | violation [V24](#v24) |
 | POST | `/v1/device/operations` | device | plain | violation [V33](#v33) |
@@ -2808,6 +2820,9 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/me/recovery/begin` | browser | plain | not measured |
 | DELETE | `/v1/me/registration` | browser | plain | partly measured [P5](#p5) |
 | PUT | `/v1/me/settings` | browser | plain | violation [V25](#v25) |
+| GET | `/v1/me/step-confirmations` | browser | plain | holds [M67](#m67) |
+| POST | `/v1/me/step-confirmations/{confirmation_id}/confirm` | browser | plain | holds [M67](#m67) |
+| POST | `/v1/me/step-confirmations/{confirmation_id}/decline` | browser | plain | holds [M67](#m67) |
 | GET | `/v1/me/subscriptions` | browser | plain | violation [V10](#v10) |
 | GET | `/v1/me/subscriptions/summary` | browser | plain | violation [V11](#v11) |
 | GET | `/v1/me/subscriptions/usage` | browser | plain | not measured |

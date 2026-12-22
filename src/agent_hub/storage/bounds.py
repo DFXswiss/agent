@@ -602,6 +602,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "the merge managers an admin appointed for an organization, at most 100 live (ADR-1660, 2026-12-18)",
         ),
+        "step_confirmation": (
+            "record",
+            "one per refused request of an agent on a step of the person, kept by decision (ADR-1750 gap G1, E-66)",
+        ),
         "release_request": (
             "entity",
             "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",
