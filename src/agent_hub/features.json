@@ -361,6 +361,14 @@
         "local": true
       }
     },
+    "coordinator_default": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "ci_check_anywhere": {
       "environments": {
         "dev": true,

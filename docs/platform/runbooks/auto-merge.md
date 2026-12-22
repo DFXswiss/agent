@@ -7,7 +7,10 @@ hub's one merge writer ([ADR-1660](../adr/1660-merge-requests-merge-grants-and-o
 Since WP-29a (2026-12-21, RG-04, [ADR-1932](../adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)) no device merges: the hub orders no device to merge, and a runner records an attempt an older hub still orders `outdated` without any GitHub write.
 The hub hands an attempt to its executor while it runs it with the shared provider of DFX Agent's one App and `merge_criteria_hub` on and keeps the workgroups' own merge constraints (ADR-1316 D-7).
 It does so for a link whose workgroup is judged (`mergepolicy.constraints.judged`: kept constraints of its newest settings event, undisputed, without passed verdicts and without separate duties) and whose organization the merge writer can write for now (`merging.policy.hand_over_orgs`: the shared provider's organization while it is ready).
-Every other link whose conditions all hold waits with the reason why and is decided again at its next report (section "Faults").
+Every other link whose conditions all hold waits with the reason why and is decided again at its next report (section "Faults"), or by the hub itself (below).
+Since ADR-695 §10 point 9 (2026-12-22, #2083) the hub also decides a link whose pull request its own records show finished without a report: right after a facts build that finds it finished, and in its job `automerge.hub_decide` every few seconds (`agent_hub.automerge.hubdecide`).
+It keeps such a decision only when it handed an attempt to the executor; the wait reasons, the Ready of a draft (until WP-29b, #1939), the start of the light checks and the notices to the task stay with the device's report.
+Its audit rows `pr.auto_merge` name the actor `hub`.
 `executor_unavailable`: the hub hands nothing over or the writer cannot write for the organization (also while the provider is not ready: no key yet, a failed delivery, a refusal).
 `out_of_scope`: the repository is outside the organization's authorized scope.
 `constraints_unjudged`: the workgroup has no kept constraints, stale or disputed ones, or constraints that ask for passed verdicts or separate duties.
@@ -16,7 +19,7 @@ A request written already is only marked for the executor, and its link stays `m
 Before an operator switches `merge_executor` off or the shared provider is taken away, the executor's live requests of auto-merge are drained: no request of origin `auto_merge` or `merge_order` is `queued` or `running` any more (`GET /v1/workgroups/{wg}/merge-requests`).
 A request written already (running, in a base's merge queue, or queued again after an unclear write) is let go only by the executor, and its link stays `merging` until the executor runs again with a writer for its organization.
 The order: first `merge_criteria_hub` off, which ends the hand-over in every process, so no report hands a new attempt over and each report stops its handed request; then wait until the still running executor has let every marked request go; only then `merge_executor` off or the shared provider away.
-From then on every finished link waits `executor_unavailable` and nothing merges automatically, since no device takes over; a person merges what cannot wait, and switching the executor on again lets the links merge at their next report.
+From then on every finished link waits `executor_unavailable` and nothing merges automatically, since no device takes over; a person merges what cannot wait, and switching the executor on again lets the links merge within seconds by the hub's own decision (`automerge.hub_decide`) or at their next report.
 Agent CI's merge gate (spec 16 §18.1 step 7) holds an automatic merge only for a repository the hub declares in `agent_hub.automerge.hubfacts.MERGE_GATE`, with the account whose statuses count: the hub's facts of a head the gate holds carry `checks` `failure`, and the executor refuses it.
 A device's `merge_gate` of `ci/area.json` holds no merge of the executor: on develop before WP-29a the executor already merged without agent CI's gate (the links auto-merge handed over since #1689, and `github.merge` since #1905, apart from the session device's own pre-check), and only the links that went to a device were gated there.
 WP-29a widens nothing: those links now wait instead of going to a device.
@@ -267,7 +270,7 @@ every pull request a person set `off`.
   - Remedy: the task's session goes on as usual; nothing to do (missing light checks are started by the hub, "Missing light checks")
 - Shown: `executor_unavailable`
   - Meaning: every condition holds, but the hub hands no attempt to its merge executor now: the executor or `merge_criteria_hub` is off, the shared provider is not ready, or the merge writer cannot write for the link's organization; no device merges instead (WP-29a)
-  - Remedy: an operator switches the executor on or makes the provider ready for the organization (ADR-1660); the link is decided again at its next report, or a person merges it
+  - Remedy: an operator switches the executor on or makes the provider ready for the organization (ADR-1660); the hub decides a finished link again within seconds (`automerge.hub_decide`), any other at its next report, or a person merges it
 - Shown: `out_of_scope`
   - Meaning: every condition holds, but the repository is outside the organization's authorized scope of the merge executor (not listed or not coordinated for the organization)
   - Remedy: an admin adds the repository to the organization's coordinated repositories; otherwise a person merges it

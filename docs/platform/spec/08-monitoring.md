@@ -28,8 +28,11 @@ All values historised (§4, §5).
   - VM (Lima): physical footprint (`phys_footprint`, `top -l 1 -stats pid,mem -pid <pid>`, what `footprint` reports) of the VZ process + that of the hostagent, never the RSS (below); guest `mem_used/mem_total`
   - Session (sandbox unit): cgroup `memory.current`, `memory.max`, `memory.events oom_kill`
 - Metric (logical): Disk
-  - Device (physical Mac): `df -k` of the volume holding `$LIMA_HOME`, used as its total less its available space
-  - VM (Lima): allocated blocks of `<instance>/disk` (`stat`, `du -k`), guest filesystem used/total
+  - Device (physical Mac): `statvfs` of the volume holding `$LIMA_HOME` (or, before the first VM, of the nearest existing parent): used as its total less its available space, and the available space (`disk_avail_bytes`); a work VMs' volume with a limit of its own apart (`host_work_*`); `disk_host_probe` names the read (`agent_runner.metrics.device`, DISK-SERIES)
+  - VM (Lima): allocated blocks of `<instance>/disk` (`stat`; a work VM's in its slot account's home is not read, status `no_permission`, until the launcher of ADR-2020 reads it with `fstatat`), status `disk_host_probe`;
+    inside the guest one bounded `stat -f` of the root file system and of a work VM's task volume, printed by the call of the work VM's CPU read before its `/proc` files, so no further process starts on the host (E-96; `agent_runner.metrics.guestdisk`;
+    a session VM's root from its `GET /v1/metrics`): total, used, available bytes and free inodes (`guest_root_*`, `guest_task_*`), status `disk_guest_probe`;
+    a figure without a read is a gap with its reason, never a zero; the 5-minute rollups keep the peaks of used and the lowest available bytes and inodes and the bucket's coverage (`disk_probed`, `disk_missing`), and `GET /v1/monitoring/series` serves them
   - Session (sandbox unit): workspace bytes (scanner), cgroup `io.stat` read/write bytes
 - Metric (logical): Network
   - Device (physical Mac): `netstat -ib` counters of active interfaces
@@ -61,6 +64,8 @@ The runner therefore measures the CPU inside every VM it manages, every round (1
 `cpu_psi_some_total_usec` of `guest/objects.json#/$defs/vm_metrics`), work VMs (`runner.workvm`) with one `tail -n +1`
 of `/proc/stat`, `/proc/pressure/cpu` and `/proc/loadavg` over their control channel (the shell of the job helper; no
 agent in the VM, ADR-059 addendum 8), bounded by 2 s and concurrent for all VMs (`agent_runner/metrics/cpu.py`).
+For a work VM that `tail` runs in one `sh -c` that first prints `stat -f` of `/` and `/workspace`, the guest's disk
+(DISK-SERIES, ADR-059 addendum 9, `agent_runner/metrics/guestdisk.py`): one call, no further process on the host.
 Each
 VM sample carries `cpu_busy_ratio` (the busy share of the guest's vCPUs between this and the previous answer: the busy
 time of `/proc/stat` - user, nice, system, irq, softirq, steal - over the time of all CPUs including idle and iowait, so
@@ -176,8 +181,8 @@ Only values of the physical host belong to device monitoring, each with its sour
 - Physical RAM in use: `mem_used_bytes` against `mem_limit_bytes` of the device sample (`vm_stat` and `hw.memsize`, counted as macOS counts it, ADR-953); reported.
 - macOS memory pressure (the system's own pressure level of the host): not reported by the runner today (ADR-953 reads the page counts, not `memory_pressure`).
 - Host swap in use: not reported by the runner today.
-- Free storage: the volume that holds `$LIMA_HOME` (`df -k`, `disk_used_bytes` against `disk_limit_bytes` of the device sample); reported.
-  `disk_used_bytes` of a device is the volume's total less its available space, never df's column `Used`, which on APFS counts the one volume and not the other volumes of the shared container (`agent_runner.metrics.parsers.parse_df`).
+- Free storage: the volume that holds `$LIMA_HOME` (`statvfs`, `disk_used_bytes` against `disk_limit_bytes` of the device sample, and `disk_avail_bytes`); reported.
+  `disk_used_bytes` of a device is the volume's total less its available space, never the total less the free blocks (df's column `Used`), which on APFS counts the one volume and not the other volumes of the shared container (`agent_runner.metrics.device.volume`).
   Stored samples and their rollups keep df's column `Used`, so the disk chart of a device steps up at the update of its runner.
   A runner not yet updated still reports the old formula, which overstates the free space of its device until it is updated (contracts/changes/FLEET-HARDWARE.md); there is no runner version raise for it.
 - Host VM capacity: the RAM really free for VMs, the RAM promised to VMs and the VMs waiting in the device's queue, with the hub's verdicts `capacity_low`, `capacity_reasons`, `memory_use` and the load score `load` (`03-api.md` §4.6.2, ADR-819); reported, judged by the hub.
@@ -348,12 +353,13 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Labels: `type`, `hooked` (`yes`, `no`, `unknown`: the request names no repository)
 - Metric: `agent_hub_github_requests_total` (every request of the hub to GitHub, by exit of `github-request-inventory/hub.md`, the job or other work it belongs to, the limit it is counted against, the endpoint with every name replaced, the outcome and the status of the answer;
   kept in the hub process, hub textfile, ADR-2032 S0) / `agent_hub_github_request_count_failures_total` (requests that counter could not count)
+  - Identity: the credential the request spends, as its client names it on the request (`installation:<id>`, `app:<id>` for a request with the App's JWT, `none` where a client names none; ADR-1914 section 2a); the one count of the hub's requests, from which the job `github_budgets.hub_meter` takes the counted requests per credential for the capacity view (`counted_by_budget`)
   - Resource: `app` (a request with the App's own JWT or below `/app`: the token exchange, `GET /app`, `GET /app/installations...`, `GET /repos/{r}/installation`), `graphql` (`POST /graphql`), `core` (every other request)
   - Outcome: `counted` (every answer but a `304` and a rate-limit refusal, a `404` included; what the hub spent of a limit), `not_modified` (a `304`, not counted by GitHub),
     `refused` (an answer of GitHub's rate limit, status `rate_limited`, which GitHub does not deduct), `no_answer` (a timeout, a cancellation such as the caller's `asyncio.timeout`, a failed connection or another error before an answer; the exception goes on unchanged)
   - Status: `ok`, `not_modified`, `unauthorized`, `not_found`, `rate_limited`, `refused`, `server_error`, `timeout` (httpx's timeout or a cancellation), `unreachable`, `failed` (any other exception, a `KeyboardInterrupt` or `SystemExit` included)
   - Type: counter
-  - Labels: `exit`, `caller`, `resource`, `endpoint`, `outcome`, `status` / –
+  - Labels: `exit`, `identity`, `caller`, `resource`, `endpoint`, `outcome`, `status` / –
 - Metric: `agent_hub_github_delivery_bytes_total` (bytes of the stored GitHub deliveries' bodies since the hub process started, by event; the bytes per delivery are this over `agent_hub_github_deliveries_total`; hub textfile, ADR-2032 S0, W4 of ADR-1937; Grafana rule `agent-hub-github-deliveries-fill-disk`)
   - Type: counter
   - Labels: `event`
@@ -853,8 +859,13 @@ The rules:
 - Rule: `agent-hub-statement-over-budget` (warning, ADR-1191 section 7)
   - Expression (sketch): `max by (server, owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[15m])) * on (server, statement) group_left (sql) agent_hub_statement_info > 0.1` - one alert per statement shape and owner of a request; it also shows the runs over 100 ms of the window
   - For: 0m
-- Rule: `agent-hub-github-budget-person-held` (critical, ADR-1051)
-  - Expression (sketch): `max by (server, identity, resource) (agent_hub_github_budget_held{lane=~"read|write"}) > 0` - a step a person waits for was held for GitHub's quota in the last 15 minutes (the executor's log line and audit row `runner.alert github_person_held` name the identity and the longest hold)
+- Rule: `agent-hub-github-quota-wait` (critical, ADR-1914)
+  - Expression (sketch): `sum by (server, identity, resource, lane) (increase(agent_hub_github_quota_waits_total{lane=~"write|read|operation"}[15m])) > 0` - something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21: a central executor's, a hub client's (`agent_hub.github_budgets.hub_meter`) or a session's wait
+  - Where to look: the audit rows `github.quota_wait` name the credential or the session and the seconds; `GET /v1/platform/github-capacity` shows the consumption per hour against the limit
+  - Replaces: `agent-hub-github-budget-person-held` (ADR-1051), retired by ADR-1914, so one hold raises one critical alert
+  - For: 0m
+- Rule: `agent-hub-github-quota-wait-background` (warning, ADR-1914)
+  - Expression (sketch): `sum by (server, identity, resource, lane) (increase(agent_hub_github_quota_waits_total{lane="background"}[15m])) > 0` - background work (auto-merge, the outcomes) waited for a GitHub quota, a defect as well (ADR-1914 section 1)
   - For: 0m
 - Rule: `agent-runner-reads-slow` (critical, HOT-46)
   - Expression (sketch): `sum by (server)(increase(agent_runner_device_reads_slow_total[5m])) > 0` (log line `runner.alert read_slow` names the session, the kind and the stage)

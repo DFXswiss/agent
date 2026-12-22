@@ -648,6 +648,10 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("core_pull", "core_pull_changed", "O", 1 | 2 | 4 | 16, "core_pull_changed"))
     expected.append(("core_check", "core_check_changed", "O", 1 | 4 | 16, "core_pull_changed_by"))
     expected.append(("core_review", "core_review_changed", "O", 1 | 4 | 16, "core_pull_changed_by"))
+    # a kept GitHub budget report is inserted, locked and deleted by the fold, never updated: the owner's explicit
+    # exception to E-66 of 2026-12-22 covers only that delete (ADR-1914 gap G6), so every UPDATE is refused, also the
+    # writer's `SET id = DEFAULT` (migration 20261221151506_github_capacity; 16 = update)
+    expected.append(("github_budget_report", "github_budget_report_no_update", "A", 1 | 2 | 16, "refuse_change"))
     # and the order key of a session and the numbers of the open sessions, enabled always (V57, migration
     # 20261222182519_session_active_order): the key before an insert of a session and, deferred to the commit, after
     # each added transition; the delta rows of the numbers after each statement (0 = statement) that inserts, updates
