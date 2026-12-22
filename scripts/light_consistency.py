@@ -31,10 +31,10 @@ same, or some tests fail for the setup alone (`unfit`): `test_hygiene` and `rele
 `test_skeleton` runs the console scripts through `PATH`. So `platform` first checks these three and, when one differs,
 names it with its remedy and ends with 2 before any test runs; it changes no test and skips none.
 
-Before its tests `platform` runs the guard of the runner raises, `scripts/runner_raises.py --fetch` (`raise_guard`): it
-fetches develop's history without file contents into the shallow checkout and compares the tree with its merge base
-and develop's first-parent history (ADR-1299 amendment of 2026-12-22), so every pull request head and every release
-head of the job is checked; its findings fail the run.
+Before its tests `platform` runs the guard of the runner raises, `scripts/runner_raises.py` (`raise_guard`, ADR-1299
+amendment of 2026-12-22): only in GitHub Actions (`GITHUB_ACTIONS` "true") with `--fetch`, which fetches develop's
+history without file contents into the job's shallow checkout, so every pull request and release head is checked;
+elsewhere it checks the clone as it is and fetches nothing. Its findings fail the run.
 """
 
 from __future__ import annotations
