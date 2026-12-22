@@ -1986,6 +1986,7 @@
   "tool/test_membership.py": 37.4,
   "tool/test_merge_requests.py": 20.6,
   "tool/test_orgsubs.py": 0.1,
+  "tool/test_org_login_device.py": 0.1,
   "tool/test_pr_merge.py": 21.1,
   "tool/test_milestones.py": 0.0,
   "tool/test_modelaccess.py": 9.5,
