@@ -5,6 +5,8 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decisio
 It amends [ADR-552](552-tests-of-public-repositories-run-on-github-actions.md), [ADR-863](863-heavy-suites-only-by-manual-start.md) and [ADR-889](889-one-ci-start-rule.md) (`platform-static` is a required workflow) and [ADR-1471](1471-a-merge-queue-on-develop.md) (its alternative "`static` as a second required check").
 It amends [ADR-957](957-fewer-ci-runs-per-head.md) (`platform-static` also runs on the merge queue of develop).
 It amends [ADR-1145](1145-one-review-comment-per-head.md) (the CI controller counts a head as started only when each light workflow has a run on it).
+Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the runner's pre-check of `github.merge` judges no light checks any more; the hub's merge executor judges them (`agent_hub.automerge.rules.light`) and refuses with its own reason (`checks`).
+The device codes `checks_rule=<code>` of decision 1 remain only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 (owner order)"): no ruleset or branch rule of `develop` requires a status check, and the rule files of `develop` are withdrawn.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)

@@ -550,6 +550,7 @@ covers that.
   - Where: `src/agent_runner/github/review_rule.py` `requirement` (307), `facts` (326), `code` (249), `refusal` (338), `central_model` (267), `governed_model` (286), `review2_of` (151), `_counted` (174); `src/agent_runner/github/review2_decision.py` `take` (44), `model` (58); `src/agent_runner/github/approval-policy.json` (`bases.*.review2_model`, `review2_model_preferred`)
   - Decides: which A38 reviews a merge, an auto-merge attempt the hub ordered and the Ready rule need into a base, and which model Review 2 must name there - read from the policy shipped with the runner release and, since ADR-1882, from the device state's `review2_models`.
     A change of that rule needed a runner release (`MINIMUM = 7`, withdrawn on 2026-12-21: `agent_hub.device.runner_version`).
+    Since WP-29c (2026-12-21) the pre-check of `github.merge` no longer reads it; only the merge obligation's review facts and the `review2_model` hint of `github.get_pull_request` still do, and they decide no merge or Ready ([additions-github-gates.md](runner-logic-inventory/additions-github-gates.md)).
   - Package: WP-29
 - ID: RG-03
   - Risk: high
@@ -557,6 +558,7 @@ covers that.
   - Kind: policy-check
   - Where: `src/agent_runner/github/checks_rule.py` `light_of` (73), `judge` (89), `code_of` (115), `light_for` (151), `refusal` (165)
   - Decides: which light checks a merge and an auto-merge attempt need on the head and when a missing or failed run refuses them (ADR-1153 decision 10).
+    Since WP-29c (2026-12-21) the pre-check of `github.merge` no longer calls it; its last caller is the auto-merge attempt that WP-29a removes.
   - Package: WP-29
 - ID: GA-01
   - Risk: high
