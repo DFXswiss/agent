@@ -114,7 +114,7 @@ WARM: LiteralString = (
     " PERFORM set_config('lock_timeout', '" + WARM_LOCK_TIMEOUT + "', true);"
     " FOR t IN SELECT c.oid::regclass FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
     " WHERE n.nspname = 'hub' AND c.relkind IN ('r', 'p') ORDER BY c.oid"
-    " LOOP BEGIN EXECUTE format('EXPLAIN SELECT * FROM %s', t);"
+    " LOOP BEGIN EXECUTE format('EXPLAIN SELECT 1 FROM %s', t);"
     " EXCEPTION WHEN lock_not_available THEN NULL; END; END LOOP; END $warm$"
 )
 """Plan one read of every table of the schema `hub` (V1 of docs/platform/hub-call-inventory.md, ADR-1191): planning
