@@ -29,6 +29,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Measured per request: 132 rows - 92 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 40 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
+- Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M66](#m66); the counts above leave it out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
@@ -2114,6 +2115,15 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - 200 calls after 20 warm ones, slowest / p99 / median in ms: 5.4 / 4.8 / 2.0; 0 of 200 over 100 ms, which the test asserts for every call; every statement of the route at most 2.8 ms (`COMMIT`; the pull request 2.0, the task's writes 1.4, the session 0.5; the hub's own figures under the route).
 - Measured: 2026-12-21 by #1948 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/contexts/test_core_pull_read_timing.py` on a work VM with 1 core and PostgreSQL 16.
 
+### M66
+
+- Call: `GET /v1/orgs/{org}/pulls/open-all` (ADR-1516 section 10, behind the switch `pulls_one_page`), every open pull request of the repositories of the overview setting, one page of 50 with its total, filters and order (`agent_hub.pulls.every`).
+- Statements of a request: the right's check, the workgroups the caller reads, with `person` the person's tasks, with `after` whether that row is the organization's, and the one statement of the page and its total.
+- Volume: 7 repositories of the setting with 50 open pull requests each (350, 14 of them release pull requests) and 2,000 ended ones each (14,000), 3,000 closed tasks of three persons, two in three open pull requests linked to a task and one in five named by its title.
+- Measured lists, three rounds each, every page: the feature list in each of the four orders, the release list, each of the six states, each of the three ages, each of three persons and `none`, and each of the 7 repositories; 207 requests per run, every one measured.
+- Two runs, slowest request at the client / at the hub / longest statement in ms: 14.4 / 13.7 / 8.5 and 20.9 / 20.2 / 15.3 (the statement of the page and its total); 0 of 414 over 100 ms, which the test asserts for every request and every statement.
+- Measured: 2026-12-22 by #2021 at the hub (`agent_hub.http.timing`) and at the client, in `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py` on a work VM with 1 core and PostgreSQL 16.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -2707,6 +2717,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/pulls/ignores/{id}/remove` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pulls/open-counts` | browser | plain | violation [V47](#v47) |
 | GET | `/v1/orgs/{org}/pulls/open-list` | browser | plain | holds [M63](#m63) |
+| GET | `/v1/orgs/{org}/pulls/open-all` | browser | plain | holds [M66](#m66) |
 | GET | `/v1/orgs/{org}/pulls/open-history` | browser | plain | holds [M64](#m64) |
 | GET | `/v1/orgs/{org}/pulls/summary` | browser | plain | partly measured [P2](#p2) |
 | GET | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` | browser | plain | not measured |

@@ -229,7 +229,7 @@ column RAM with the physical RAM of the host and the RAM in use measured there, 
 the free space of the volume the VMs write to, and the disk sums in the total row. The hub only publishes the switch:
 it serves `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch, and off the web shows the table
 as before. No route is behind it."""
-PULLS_ONE_PAGE ="pulls_one_page"
+PULLS_ONE_PAGE = "pulls_one_page"
 """The one complete page "Pull Requests" of an organization (ADR-1516 section 9, the owner's order of 2026-12-21): in
 the web client `/o/:org/pulls` shows every view of the open pull requests and the workgroup pages lead there, and the
 hub takes the query `person` of `GET /v1/workgroups/{wg}/pr-links`, which keeps only the links of that responsible
