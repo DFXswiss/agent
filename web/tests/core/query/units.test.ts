@@ -747,6 +747,9 @@ describe('the hub part in the list key and the counters', () => {
       query: { where: { field: 'label', op: '=', value: LABEL }, order: [], reader },
     });
     expect(titled.rows).toEqual([]);
+    // a list with a further page binds "Load more" with a query as without one
+    listPage(t.store, { wg: t.wg, state: null, rows, nextBefore: 'p2', first: true });
+    expect(overview(t.store.getState(), { ...base, query: { where: null, order: [], reader } }).binding).toBe(t.wg);
     expect(clientFiltered({ search: '', query: { where: null, order: [], reader } })).toBe(false);
     expect(
       clientFiltered({ search: '', query: { where: { field: 'number', op: '=', value: 1 }, order: [], reader } }),
