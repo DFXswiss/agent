@@ -95,12 +95,15 @@ jobs:
       # volume seed on four shared cores took 560 s through the proxy and 376 s without it, #1625). Its data directory,
       # with the WAL in it, lies in memory (a tmpfs of the container), as in platform-runner.yml: no durability setting
       # changes, a COMMIT still flushes its WAL, to memory instead of the runner's disk, whose I/O stalls made plain
-      # COMMITs of the release suites of staging 15b1ccc3 take up to 1,088 ms.
+      # COMMITs of the release suites of staging 15b1ccc3 take up to 1,088 ms. Size: 6 GB of the runner's 16 GB, as the
+      # shards of platform-runner.yml; the lanes' volume seed was not measured on a work VM, so the step "The test
+      # database's tmpfs" prints its use after the shard, and a full tmpfs ends a statement with "No space left on
+      # device", never with a hidden pass.
       - name: Start PostgreSQL 16
         working-directory: .
         run: |
           docker run --detach --name postgres --network host --env POSTGRES_PASSWORD=postgres \
-            --tmpfs /var/lib/postgresql/data:rw,mode=0700 postgres:16 \
+            --tmpfs /var/lib/postgresql/data:rw,mode=0700,size=6g postgres:16 \
             -c port=55432 -c listen_addresses=127.0.0.1
           for _ in $(seq 100); do
             docker exec postgres pg_isready -h 127.0.0.1 -p 55432 -U postgres && exit 0
@@ -133,6 +136,12 @@ jobs:
         run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
       - run: npx playwright install --with-deps chromium
       - run: node e2e/shards/run.ts "${{ matrix.shard }}"
+      # observability only: how full the test database's tmpfs is after the shard, also after a failed one, so a full
+      # tmpfs (the server's "No space left on device") is visible as such
+      - name: The test database's tmpfs
+        if: ${{ !cancelled() }}
+        working-directory: .
+        run: docker exec postgres df -h /var/lib/postgresql/data
       # also after failed tests: the job `merge` reports what the merged data says
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

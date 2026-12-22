@@ -94,8 +94,13 @@ jobs:
         # memory. What such a run no longer measures is the cost of that flush on a real disk; production's own
         # measurement (ADR-1191) stays the proof there. The step "The disks of the test database" prints where the data
         # lies and the sync latency of the runner's disks.
+        # Size: 6 GB of the runner's 16 GB. A tmpfs takes memory only for what is written; the shard's tests drop each
+        # database after the test, and 154 tests of three shard files on one worker held 113 MB of databases and 64 MB of
+        # WAL (work VM, PostgreSQL 16), with at most max_wal_size (1 GB) of WAL beside them: four workers stay far below
+        # 6 GB. A tmpfs that fills ends the statement with the server's "No space left on device", never with a hidden
+        # pass, and the step "The test database's tmpfs" prints its use after the tests.
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,mode=0700
+          --tmpfs /var/lib/postgresql/data:rw,mode=0700,size=6g
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
@@ -172,6 +177,10 @@ jobs:
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
           --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 4
           -m "not linux and not live and not timing" $TARGETS
+      # observability only: how full the test database's tmpfs is after the tests, also after failed ones
+      - name: The test database's tmpfs
+        if: always()
+        run: docker exec "${{ job.services.postgres.id }}" df -h /var/lib/postgresql/data
       # the measured seconds per test file, also of a shard that ran out of time, on the public run page
       - name: Seconds per test file
         if: always()
@@ -227,8 +236,15 @@ jobs:
         # flushes its WAL, to memory. Such a run no longer measures the cost of that flush on a real disk; production's
         # own measurement (ADR-1191) stays the proof there. The step "The disks of the test database" prints where the
         # data lies and the sync latency of the runner's disks.
+        # Size: 10 GB of the runner's 16 GB, above the kernel's default of half the memory. The volume tests seed
+        # production volume one at a time: test_subscription_summary_program_timing.py grew its data directory past
+        # 4.45 GB (1.03 GB of it WAL) on a work VM before that VM's disk of 4.4 GB free ran out, so its peak is above
+        # that; 10 GB leaves room for it and about 6 GB for the test process and the server. A tmpfs takes memory only
+        # for what is written; one that fills ends the statement with "No space left on device", never with a hidden
+        # pass, and the step "Swap during the tests" prints its use after the tests (beside the swap, which the
+        # tmpfs's pages would use under memory pressure).
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,mode=0700
+          --tmpfs /var/lib/postgresql/data:rw,mode=0700,size=10g
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
@@ -309,6 +325,7 @@ jobs:
         run: |
           swapon --show
           grep -E '^(pswpin|pswpout) ' /proc/vmstat
+          docker exec "${{ job.services.postgres.id }}" df -h /var/lib/postgresql/data
       # the measured seconds per test file, also of a part that ran out of time: tests/platform/timing_seconds.json
       - name: Seconds per test file
         if: always()
