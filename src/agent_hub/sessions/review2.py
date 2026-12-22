@@ -8,7 +8,8 @@ gates take it (`agent_runner.github.review2_decision`) and decide nothing of the
 names nothing, and the device then refuses every merge into such a base (`review_unreadable`), as it would without a
 decision.
 
-The decision is a fact of the hub's release - the shipped policy and the acceptance artifact -, the same for every
+The decision is a fact of the hub's release - the shipped policy, the acceptance artifact and the minimum runner
+version (`agent_hub.device.runner_version.MINIMUM`) -, the same for every
 device and every request: it is decided once per process (`_DECIDED`, keyed by the inputs, so a test that hands the
 hub another policy, acceptance or minimum runner version gets its own decision), and no request parses the policy again
 or runs a statement for it.
