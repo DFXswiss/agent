@@ -477,6 +477,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # (ADR-1937 section 4.5, migration 20261221213000_github_delivery_raw) - and the totals of an
     # organization's accounts and access are replaced by the job's steps, never deleted (ADR-1811, migration
     # 20261219165512_org_access_totals)
+    # the migrations' own record carries no flag: the writer reads it, nothing else
+    assert WRITER["schema_version"] == {"SELECT"}
     for table in EXPECTED:
         assert _privileges(owner, migrated_db.writer_role, table) == WRITER[table], table
 
@@ -601,11 +603,18 @@ def test_every_table_has_one_file_and_every_file_reads() -> None:
         ("event.json", {**GOOD, "append_only": False}, "only true"),
         ("event.json", {**GOOD, "archive_indexes": ["(id)"]}, "only for an archived table"),
         ("event.json", {**GOOD, "notes": {"colums": ["x"]}}, "notes: per key"),
+        # the writer's rights the flags fix (section 1.4)
+        ("event.json", {**GOOD, "keep": True}, "a kept or owner-written table is only read"),
+        ("event.json", {**GOOD, "append_only": True, "owner_written": True}, "a kept or owner-written table"),
+        ("event.json", {**GOOD, "writer": ["SELECT", "INSERT", "UPDATE"], "append_only": True}, "reads and appends"),
     ],
 )
 def test_a_table_file_out_of_form_is_refused(tmp_path: Path, name: str, data: object, message: str) -> None:
-    with pytest.raises((schema_tables.TableFileError, ValueError), match=message):
+    """Every refusal names the file and what is out of form."""
+    with pytest.raises(schema_tables.TableFileError) as refused:
         schema_tables.read_table(_write(tmp_path, name, data))
+    assert str(refused.value).startswith(name), refused.value
+    assert message in str(refused.value), refused.value
 
 
 def test_a_good_table_file_reads_with_every_aspect(tmp_path: Path) -> None:

@@ -24,6 +24,11 @@
     ],
     "append_only": [
       "ADR-063 addendum of 2026-12-15, migration 20261215135608_audit_anchor"
+    ],
+    "owner_written": [
+      "[AO] tables only the owner role writes (`agent-hub audit prune-reads --apply`, ADR-063 addendum of 2026-12-15; the",
+      "placeholders of removed event contents only through the owner's function `hub.prune_event_contents`, migration",
+      "20261215135002_event_contents_cleanup): the writer may read them, nothing else."
     ]
   }
 }

@@ -83,7 +83,9 @@ def _pairs(value: Any, where: str) -> tuple[tuple[str, str], ...]:
 
 def _check_form(file: str, data: Mapping[str, Any]) -> None:
     """One form per fact: no empty list (a key is left out instead), a flag only as `true`, an archive's indexes only
-    on an archived table."""
+    on an archived table, and the writer's rights the flags fix (section 1.4): a table kept by its triggers or written
+    by the owner only is read by the writer and nothing else; an [AO] table the writer writes is read and appended to,
+    nothing else."""
     empty = sorted(key for key in (*LISTS, *PAIRS, "closed", "notes") if key in data and not data[key])
     if empty:
         raise TableFileError(f"{file}: {empty} empty (leave such a key out)")
@@ -92,6 +94,11 @@ def _check_form(file: str, data: Mapping[str, Any]) -> None:
             raise TableFileError(f"{file} {flag}: only true (absent is false)")
     if "archive_indexes" in data and "archived" not in data:
         raise TableFileError(f"{file} archive_indexes: only for an archived table")
+    writer = set(data["writer"])
+    if ("keep" in data or "owner_written" in data) and writer != {"SELECT"}:
+        raise TableFileError(f'{file} writer: a kept or owner-written table is only read by the writer, ["SELECT"]')
+    if "append_only" in data and "owner_written" not in data and writer != {"SELECT", "INSERT"}:
+        raise TableFileError(f'{file} writer: the writer only reads and appends to an [AO] table, ["SELECT", "INSERT"]')
 
 
 def read_table(path: Path) -> Table:
@@ -99,7 +106,10 @@ def read_table(path: Path) -> Table:
     name = path.name.removesuffix(".json")
     if not path.name.endswith(".json") or NAME.fullmatch(name) is None:
         raise TableFileError(f"{path.name}: not <table>.json")
-    data = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise TableFileError(f"{path.name}: {error}") from None
     if not isinstance(data, dict):
         raise TableFileError(f"{path.name}: not an object")
     unknown = sorted(set(data) - KEYS)
