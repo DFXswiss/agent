@@ -36,9 +36,10 @@ Every step below fails closed: the pull request shows why it waits ("Auto-merge:
    Note its identity ID (`agent-platform` lists it with the organization's GitHub accounts).
 3. **Let it merge into `develop` only.**
    In the repository's rulesets, allow the merge account to merge pull requests
-   into `develop` under the rules that already gate it (the required check `agent/approval` of ADR-871 once section 8 step 4 adds it, the A38 guard's
-   status; a repository in `a38.guard_removed` of the approval policy runs no guard, and auto-merge takes the gate's
-   `agent/approval` from the App `check_app_id` there, ADR-871 second addendum of 2026-12-11).
+   into `develop` under the rules its rulesets hold (pull request, no deletion, no force push; no required status
+   check, by the owner's order of 2026-12-21, the ADR-1921 correction).
+   Auto-merge itself takes the A38 guard's status, or, in a repository in `a38.guard_removed` of the approval policy,
+   which runs no guard, the gate's `agent/approval` from the App `check_app_id` (ADR-871 second addendum of 2026-12-11).
    The merge method follows the rulesets: the device reads the methods a base allows and the hub orders a merge commit when allowed, else a squash (DFXswiss/agent: a squash).
    Keep `staging` and `main` merged by people: the merge account must not be able to bypass their rules.
    A
@@ -127,6 +128,11 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
 - `bugfix`: at least one changed test of the class `tests` and one changed file beside the tests; that the test fails without the fix is judged by both reviews.
 - `feature_off`: every named switch exists, no value of `stg` or `prd` in `src/agent_hub/features.json` changes against the merge base, and every named switch is off for `stg` and `prd` at the head.
 - A pull request that switches a feature on (or off) for staging or production is in no class: a person merges it.
+- DFXswiss/app (ADR-1276 addendum of 2026-12-21, a constant of the hub, never a file of the repository): a switch is a camelCase name of `src/config/feature-flags.ts`.
+  The values of `stg` and `prd` are `src/config/features/stg.json` and `prd.json`, which must read as objects of booleans without a repeated key and name the same switches.
+  `feature-flags.ts` may change only inside its list `FEATURE_FLAG_NAMES`, and no other file `src/config/feature-flags*` (or below `src/config/feature-flags/`) and nothing below `src/config/features/` but its `.json` files may change, since the build would resolve such a file in their place; these rules hold without case (a macOS build reads `Prd.json` as `prd.json`).
+  Neither declared class changes a file of `scripts/`, a `.env*` file or a file at the top of the repository other than Markdown (the build and its configuration, `config-overrides.js` among them), and a bug fix changes no file of `src/config/features/` and not `feature-flags.ts`.
+  Every other repository keeps `src/agent_hub/features.json`.
 - The hub builds the facts of every candidate again at least every 5 minutes and after each new review comment, so a waiting pull request is decided without a new push once its text declares the class and both reviews of its head confirm it.
 - The hub builds the class of every candidate's head itself (ADR-1316 P5, ADR-1276 addendum of 2026-12-16), also for a pull request set `on` or of a task with the mode; the device reads no class any more.
 - The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the authoring session marks it ready itself once both reviews name its head (ADR-1905).

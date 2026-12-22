@@ -19,6 +19,7 @@ from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.encoding import b64u_decode, canonical
 from agent_hub.crypto.ids import uuid7
+from agent_hub.requests import purposes
 from agent_hub.requests import store as requests_store
 from agent_hub.subscriptions import store
 from agent_hub.usage import polling
@@ -552,6 +553,83 @@ def test_an_admins_request_stays_with_a_device_of_the_organizations_key(desk: An
     with studio.hub.pool.connection() as connection, connection.transaction():
         root = root_public()
         assert requests_store.active_for_device(connection, UUID(device.id), studio.hub.clock(), root) == []
+
+
+LOGIN_FEATURES = ["github.ways", "subscriptions", "subscriptions.parallel"]
+
+
+def _login_devices(caller: Actor, org: str, purpose: str = "subscription_login") -> Json:
+    answer = caller.browser.get("/v1/me/devices", params={"purpose": purpose, "org": org})
+    assert answer.status_code == 200, answer.text
+    return dict(answer.json())
+
+
+def _without_own_access(studio: Studio, user: Actor) -> None:
+    """The user's own access to the organization's workgroups ends (it reads them by inheritance only, ADR-058)."""
+    studio.execute("UPDATE hub.wg_access SET revoked_seq = 1 WHERE user_id = %s AND revoked_seq IS NULL", user.id)
+    with studio.hub.pool.connection() as connection:
+        own = {item.org_id for item in eligibility.eligible_devices(connection, user.id)}
+    assert UUID(studio.org) not in own
+
+
+def test_an_admitted_admin_and_an_admin_without_own_access_get_the_devices_of_the_key(desk: Any) -> None:
+    """ADR-1892: for a login of the organization's subscription (`GET /v1/me/devices?purpose=subscription_login&org=`)
+    every active admin gets the devices that hold the organization's key - an admin the organization admitted without
+    its consent (no own `CK` in it, ADR-060) and the scene's admin without own access to the workgroups -, and
+    the login request to the preferred device is admitted. Their own `CK` eligibility stays as it was (the plain list
+    names no device of the organization for the admitted admin), a former admin and another purpose get nothing, and a
+    device that holds no wrap of the current epoch is no row."""
+    studio = _studio(desk)
+    scene, device = studio.scene, studio.scene.device
+    admitted = studio.promote(scene.writer)
+    _first_key(studio, admitted)
+    record_id = _created(studio)
+    studio.execute(  # admitted, never accepted (ADR-060): the projection of an `admit` entry
+        "UPDATE hub.org_member SET consented = false WHERE org_id = %s AND principal_id = %s", studio.org, admitted.id
+    )
+    studio.execute("UPDATE hub.device SET features = %s WHERE id = %s", LOGIN_FEATURES, device.id)
+    _online(studio, device)
+    _without_own_access(studio, scene.admin)
+    with studio.hub.pool.connection() as connection:
+        assert UUID(studio.org) not in {item.org_id for item in eligibility.eligible_devices(connection, admitted.id)}
+    for admin in (admitted, scene.admin):
+        found = _login_devices(admin, studio.org)
+        assert found["preferred"] == device.id
+        assert {row["device_id"] for row in found["devices"]} == {device.id, scene.other_device.id}
+        assert {row["org_id"] for row in found["devices"]} == {studio.org}
+        [row] = [row for row in found["devices"] if row["device_id"] == device.id]
+        assert (row["online"], row["can"], row["wg_ids"]) == (True, purposes.can(LOGIN_FEATURES), [scene.wg])
+        envelope = desk.request(admin, device, "claude.login", body={"mode": "automatic", "subscription_id": record_id})
+        sent = admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+        assert sent.status_code == 200, sent.text
+    # no widening of the admitted admin's own `CK`, and the company account's purposes keep it
+    plain = admitted.browser.get("/v1/me/devices").json()["devices"]
+    assert [row for row in plain if row["org_id"] == studio.org] == []
+    assert _login_devices(admitted, studio.org, "request") == {"devices": [], "preferred": None}
+    # a device without a wrap of the current epoch is no row (`ORG_KEY_HOLDER`)
+    studio.execute(
+        "DELETE FROM hub.key_wrap WHERE scope = 'cred' AND scope_id = %s AND recipient_id = %s",
+        studio.org,
+        scene.other_device.id,
+    )
+    assert [row["device_id"] for row in _login_devices(admitted, studio.org)["devices"]] == [device.id]
+    # a former admin gets nothing for the organization
+    studio.execute(
+        "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s", studio.org, admitted.id
+    )
+    assert _login_devices(admitted, studio.org) == {"devices": [], "preferred": None}
+
+
+@switched_off
+def test_switched_off_an_admin_keeps_the_devices_of_its_own_ck(desk: Any) -> None:
+    """With the switch `org_subscriptions` off no request names an organization's subscription: the scene's admin
+    (no own access to the workgroup) gets no device of the organization for a login."""
+    studio = _studio(desk)
+    studio.created_company()  # the organization's key of epoch 1 with its device wraps
+    studio.execute("UPDATE hub.device SET features = %s WHERE id = %s", LOGIN_FEATURES, studio.scene.device.id)
+    _online(studio, studio.scene.device)
+    _without_own_access(studio, studio.scene.admin)
+    assert _login_devices(studio.scene.admin, studio.org) == {"devices": [], "preferred": None}
 
 
 def test_a_transfer_item_the_client_cannot_move_ends_failed(desk: Any) -> None:

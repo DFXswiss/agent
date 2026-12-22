@@ -127,6 +127,7 @@ For a change of the web client each of these is a defect:
   landing page does not open with its summary of at most six figures (C14).
   The open pull request overview `/o/:org/pulls` (the one entry "Pull Requests" since the owner's decision of 2026-12-19, ADR-1516 section 5) has no exception to C2 or C3: the owner's decision of 2026-12-18 withdrew it ([ADR-1516](docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 4).
   Its one exception to C14 is the owner's order of 2026-12-19: its chart "Open pull requests over time" stands at the very top, and the summary follows it directly (ADR-796 section 10, ADR-1516 section 8); that is no defect.
+  While the feature `pulls_one_page` is on, the owner's order of 2026-12-21 makes `/o/:org/pulls` the one complete page of the pull requests, a page that shows everything with `data-calm-page="full-list"` and its long lists windowed (ADR-796 section 11, ADR-1516 section 9); that is no defect.
 - A full list is not on a sub-page of its own: it has no route below its landing page, no back link, no search or
   sort, does not use the shared `WindowedList`, or loses its state on reload (C4).
 - Filters are not in the pattern: more than three visible controls, hidden filters without the one "More filters"
@@ -271,6 +272,7 @@ A change that gives a runner device of the platform - by its role: the code, ins
 to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)).
 So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file.
 Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; fixes of the functions that devices of an organization have under the recorded exception of ADR-538 §6 until D-538-1 (no extension, E-78);
+that exception no longer covers subscriptions (E-95: only the central executor measures and renews them and, among devices, reads an organization's key);
 and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward.
 
 ## Runner devices are plain, interchangeable VM hosts (E-78)
@@ -453,7 +455,9 @@ Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZ
 This is a rule of the owner ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a device whose running runner is below the runner version the hub release expects gets no work from the hub.
 Each of these is a defect of a change:
 
-- The change makes the hub need something of the runner of its own release that an older runner does not carry out (an order, a field, an answer, a hint) without raising `agent_runner.sync.ws.RUNNER_VERSION` and `agent_hub.device.runner_version.MINIMUM` together.
+- The change gives the runner something an older runner does not carry out (an order, a field, an answer, a hint) without raising `agent_runner.sync.ws.RUNNER_VERSION` and recording its reason and kind in `agent_hub.device.runner_version.RAISES`.
+- The change raises `agent_hub.device.runner_version.MINIMUM` for anything but VM operation - running, stopping, sizing or connecting a Lima VM ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)); a business rule the runner would need belongs on the hub instead.
+- The change gives the runner a new order of VM operation that an older runner would carry out wrong (the case of `work_max_cpus`, ADR-1836) without raising `MINIMUM` to that runner version, recorded with the kind `vm` in `RAISES`.
 - The change adds a path that gives a device work (a session, a VM, a child, a move, a handed operation or request) without the candidates of `agent_hub.scheduler.load` or another check of the minimum.
 - The change places work on a device below the minimum as a fallback or last resort, or stops running work there because of the rule.
 - The change keeps the minimum anywhere else - in a setting of a device or an environment, behind a feature switch, or as a second number - or lets the runner decide with it (E-76).

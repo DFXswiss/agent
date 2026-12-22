@@ -59,9 +59,11 @@ import {
   clientFiltered,
   loadOverview,
   loadOverviewMore,
+  type OverviewQueryPart,
   readableWorkgroups,
   selectOverview,
 } from '../../../core/tasks/overview';
+import { QueryLocked } from './QueryBar';
 import { sendErrorCode } from '../../../core/tasks/send';
 import {
   BUILTIN_COLUMNS,
@@ -174,6 +176,8 @@ export interface TableViewProps {
   readonly workgroupOptions: readonly { readonly id: string; readonly label: string }[];
   readonly githubOrg: string;
   readonly githubRepo: string;
+  /** The browser's part of a query of the query language (ADR-906 section 6, WM-11; null or absent: none). */
+  readonly query?: OverviewQueryPart | null;
   /** The dashboard's label filter (tasks with every one of these labels), shown and set in the labels column. */
   readonly labelFilter: readonly string[];
   readonly onLabelFilter: (labels: readonly string[]) => void;
@@ -1048,8 +1052,9 @@ export function TableView(props: TableViewProps) {
       githubOrg,
       githubRepo,
       columns: JSON.parse(filtersKey) as ColumnFilter[],
+      query: props.query ?? null,
     }),
-    [org, listWgs, listKey, search, githubOrg, githubRepo, filtersKey],
+    [org, listWgs, listKey, search, githubOrg, githubRepo, filtersKey, props.query],
   );
   const view = useStore(
     useMemo(() => selectOverview(query), [query]),
@@ -1343,6 +1348,7 @@ export function TableView(props: TableViewProps) {
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="table" aria-busy={view.busy || scan.loading}>
       <ColumnChooser available={available} config={config} names={names} onConfig={onConfig} />
+      <QueryLocked count={view.locked ?? 0} />
       {(notUnique || editingUnique) && scannedAll === false && (
         <p role="status" className="text-amber-800" data-testid="table.not-unique-unknown">
           {t('tasks.not-unique-unknown')}

@@ -71,8 +71,10 @@ import { withNameHint } from './name-hint';
 import { LIMIT, LIMIT_MAX, type ListPage, readHubPage } from './pages';
 import { type DeviceRetirement, isDeviceRetirement } from './retirement';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from './runner-version';
+import { type DeviceStartFailures, isDeviceStartFailures } from './start-failures';
 
 export type { DeviceRunnerVersion } from './runner-version';
+export type { DeviceStartFailures } from './start-failures';
 
 export const DEVICE_PROFILE = 'device.profile';
 /** Device labels are 1–100 characters after trimming (`contracts/events/objects.json`, `body_device_profile`). */
@@ -144,6 +146,9 @@ export interface HubDevice extends CapacityFigures {
   readonly retired?: DeviceRetirement | null;
   /** KONZEPT E-89: the runner version the hub judged (absent from an older hub, and dropped when malformed). */
   readonly runner_version?: DeviceRunnerVersion;
+  /** Rule E-78 point 6: the start failures the hub counted and whether they take the device out of the placement
+   *  (absent from an older hub, and dropped when malformed). */
+  readonly start_failures?: DeviceStartFailures;
 }
 
 /** The runner version of a hub row when it is below the minimum (the card's badge), else null. */
@@ -167,15 +172,25 @@ const isDeviceServes = (value: unknown): value is DeviceServes =>
   count(value.sessions) &&
   count(value.vms);
 
-/** The row with its proposal and its runner version checked: a malformed `name_hint` or `runner_version` is dropped,
- *  never the row. */
+/** The row with its proposal, its runner version and its start failures checked: a malformed `name_hint`,
+ *  `runner_version` or `start_failures` is dropped, never the row. */
 function hubDevice(row: HubDevice): HubDevice {
   const {
     name_hint: hint,
     runner_version: version,
+    start_failures: failures,
     ...rest
-  } = row as HubDevice & { readonly name_hint?: unknown; readonly runner_version?: unknown };
-  return { ...rest, ...withNameHint(hint), ...(isDeviceRunnerVersion(version) && { runner_version: version }) };
+  } = row as HubDevice & {
+    readonly name_hint?: unknown;
+    readonly runner_version?: unknown;
+    readonly start_failures?: unknown;
+  };
+  return {
+    ...rest,
+    ...withNameHint(hint),
+    ...(isDeviceRunnerVersion(version) && { runner_version: version }),
+    ...(isDeviceStartFailures(failures) && { start_failures: failures }),
+  };
 }
 
 const isHubDevice = (value: unknown): value is HubDevice =>
