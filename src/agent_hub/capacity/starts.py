@@ -17,9 +17,10 @@ nothing changed, and the runner polls the same ticket with the same action again
 it only ends the caller's own ticket.
 
 Without the placement lock (`_unjudged`, ADR-1191): only a judgement may give a grant, so only a judgement takes the
-placement lock. A `close`, and a `poll` that renews a live grant, waits out its retry time or waits for the release of
-its task, never counts a device and never sets a target (it only voids one): it takes the task and session rows
-(`SKIP LOCKED`, as above) and its own ticket, and answers without the global audit lock. The release mark it reads
+placement lock. A `close` takes neither that lock nor a row (above). A `poll` that renews a live grant, waits out its
+retry time or waits for the release of its task never counts a device and never sets a target (it only voids one): it
+takes the task and session rows (`SKIP LOCKED`, as above) and its own ticket, and answers without the global audit
+lock. The release mark it reads
 is serialized by the session row it holds, as in the judged path, and a grant is still only written under the
 placement lock, so the one open grant of a device and the order of its tickets hold. A new ticket and a ticket the
 unlocked read finds due (no live grant, no release asked, its retry time passed) go to the judged path at once,
