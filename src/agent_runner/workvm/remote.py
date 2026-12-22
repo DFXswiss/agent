@@ -508,13 +508,24 @@ class RemoteServer:
                 if kind != OPEN:
                     return
                 queue = inputs[call] = asyncio.Queue()
-                task = asyncio.ensure_future(self._call(header, queue, put))
+                task = asyncio.ensure_future(self._answered(header, queue, put))
                 tasks.add(task)
                 task.add_done_callback(tasks.discard)
                 task.add_done_callback(functools.partial(_forget, inputs, call))
         finally:
             for task in list(tasks):
                 task.cancel()
+
+    async def _answered(
+        self,
+        header: dict[str, Any],
+        queue: asyncio.Queue[tuple[bytes, bool]],
+        put: Callable[[bytes], Awaitable[None]],
+    ) -> None:
+        """`_call` as a task of one stream: a stream that ends while it answers ends only this answer (the call itself
+        runs on as a task of the server, and the source's repetition under the same ID gets its kept answer)."""
+        with contextlib.suppress(Exception):
+            await self._call(header, queue, put)
 
     async def _call(
         self,
