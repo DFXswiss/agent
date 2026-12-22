@@ -2636,6 +2636,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   `GET /v1/platform/github-budgets` (`owners`) and `POST /v1/platform/github-hooks` (`store.ROTATES` and the insert, `owner` and `app` hooks in turn).
 - Volume: 450 hooks (8 active `owner` hooks, an `app` hook), 975,000 rows of the feed spread over them, 200 owners' words of 5 devices.
 - Two runs: the feed 4.2 / 4.2 / 3.0 and 4.0 / 4.1 / 3.0; the report 4.0 / 4.0 / 3.3 and 6.5 / 6.9 / 3.8; the view 3.0 / 3.1 / 2.0 and 5.6 / 6.7 / 2.3; a new hook 4.2 / 4.2 / 3.5 and 4.4 / 4.4 / 3.6; no statement of these routes at 10 ms.
+- Again after #2092 took `develop` 716f24dd (with #1914's report and fold), head 9d31e139, the same test: the feed 4.7 / 5.0 / 3.3, the report 5.2 / 5.5 / 3.6, the view 2.7 / 2.8 / 2.1, a new hook 4.3 / 4.4 / 3.5.
 - Plans at that volume (`EXPLAIN ANALYZE` on the owner's connection): `FEED_HOOKS` 0.10 ms, one `github_delivery_hook` index read per active `owner` hook; `owners` 0.24 to 0.26 ms, `github_hook_owner` per owner and `github_delivery_hook` per hook; `ACTIVE_HOOKS` 0.02 ms over the 450 hooks.
 - Measured: 2026-12-22 by #2092 at the hub (`agent_hub.http.timing`) in `tests/platform/hub/monitoring/test_github_webhooks_kinds_timing.py` on a work VM with 1 core and PostgreSQL 16.
 - #2092 named it M69 until it took `develop` 791c104e (#1957 had taken M69 first), then M70 until it took `develop` 716f24dd (#1914 had taken M70 first); the ID is M71.
