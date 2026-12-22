@@ -16,14 +16,13 @@ Today nothing waits for a person or an approval after the merge.
 Planned: a two-key gate for all
 environments (owner decision 2026-12-12).
 
-**Production is released only after two approvals:** exactly two valid approvals from whitelisted keys, with no
-requirement of two different devices or two persons (owner decision of 2026-12-14,
-[ADR-758 correction](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys)).
+**Production is released only after one approval:** one valid approval of the release commit from an allowlisted key, from any device and any person (owner decision of 2026-12-21, [ADR-758 correction](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)).
+From 2026-12-14 to 2026-12-21 two valid approvals were required; the owner will introduce two approvals again later.
 A merge into `main` is not the release of production.
 The release timer of the production host is off; an operator
-releases a commit of `main` by hand with the steps of §0, and only after the two approvals of that commit.
+releases a commit of `main` by hand with the steps of §0, and only after the approval of that commit.
 Open: no
-tool for the two approvals exists yet.
+tool for the approval exists yet.
 
 A commit reaches `staging` and `main` only through
 the release pull requests `develop` -> `staging` and `staging` -> `main`, which only the release automation opens
@@ -42,7 +41,7 @@ runs, to the devices of that environment.
 In DEV and STG the host's timer runs these steps in this order for the head commit of the environment's branch.
 In
 production the timer is off: an operator runs the same steps by hand for the release commit, and starts only after
-two valid approvals of that commit from whitelisted keys (open: no tool for these approvals yet).
+one valid approval of that commit from an allowlisted key (open: no tool for this approval yet).
 The
 running hub serves until step 4.
 A step that turns red ends the release (step 5 first decides its way back, below).
@@ -50,7 +49,7 @@ In DEV and STG a commit that is at fault is marked on the host and not
 tried again - the next head of the branch is the next attempt; a red plan (step 2) is marked only when it repeats,
 and a failure of the host (step 3) marks nothing: the timer tries the same commit again on its next run.
 In
-production the operator decides the next attempt, and every attempt needs the two approvals of its commit.
+production the operator decides the next attempt, and every attempt needs the approval of its commit.
 2026-12-14: release production only from a commit that carries #1224, whose `agent-hub migrate` records the drop of #1133 without running it; no step by hand, and never insert its row before the release ([hub-storage.md §8](hub-storage.md#8-the-drop-of-1133-and-production-no-operator-step)).
 
 - #: 1
@@ -116,7 +115,7 @@ In DEV and STG, `commit` equals the
 head of the environment's branch (`git rev-parse origin/develop` for DEV, `origin/staging` for STG) once the timer has
 released it; another commit means the release is still running or turned red and the hub runs the commit before
 (§0).
-In production, `commit` equals the commit of `main` an operator released after its two approvals; it may
+In production, `commit` equals the commit of `main` an operator released after its approval; it may
 be behind `origin/main`.
 `"unknown"` means the image was built without the commit: a fault of the image
 build, not of the hub - the hub serves normally, and the image build of the stack must pass the commit.
@@ -281,7 +280,8 @@ finishes it on that device alone).
 ### 1.2 A release that raises the runner version
 
 The hub gives no work to a device whose runner is below the runner version it expects ([KONZEPT E-89](../KONZEPT.md#e-89), [ADR-1299](../adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)).
-A release whose commit raises `RUNNER_VERSION` (`src/agent_runner/sync/ws.py`, the first one is #1299) therefore releases its runners before its hub, an exception to "update the hub before the runners" ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+A release whose commit raises `MINIMUM` (`src/agent_hub/device/runner_version.py`, the first one is #1299; since [ADR-1932](../adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md) only for VM operation) therefore releases its runners before its hub, an exception to "update the hub before the runners" ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+A release that raises only `RUNNER_VERSION` keeps the usual order: its hub accepts the older runners.
 An older hub ignores the header `Agent-Runner-Version`, so the new runners run under it as before, and when the new hub starts only the devices that did not get the runner are held back.
 The release command lives with the hub stack in the operator's infrastructure repository, not here, and its phases put the hub before the runners (§1): it does not choose this order by itself.
 The order an operator follows:
@@ -303,6 +303,8 @@ Together with #1284, which needs its hub with or before its runners: #1284 first
 
 `runner_update.py <phase> --commit <sha>` as root, phases `adopt` (§2.1), `plan`, `preflight`, `prepare`, `switch`,
 `images`, `cleanup` or `all`.
+The central executor on the hub host is updated with the same script and the same phases, with the runner devices: on Linux it reads the executor's systemd unit instead of a LaunchDaemon, and builds no image there ([central-executor.md §12](central-executor.md#12-update-with-every-release), which also names the steps by hand until the release command lists the hub host).
+Its setting `LOGIN_CONTAINER_IMAGE=sha256:<64 hex>` (`--set`, any other form is `conf_invalid`) names the login container image of a release that changes the login extra's Playwright version; only the hub host reads it, a Mac ignores it.
 Every `agent-runner` command (among them `doctor`, `status` and the drain) and every
 program from the daemon's `PATH` (`pg_ctl`, `claude`) that a step runs as the runner account runs with the daemon's
 environment as launchd builds it for the LaunchDaemon: the account's `HOME`, `USER`, `LOGNAME` and `SHELL` from the account database, the plist's
@@ -310,12 +312,17 @@ environment as launchd builds it for the LaunchDaemon: the account's `HOME`, `US
 The installers write no `HOME` into the plist, and none is needed there: without
 it in a step's environment Lima's `limactl` stops and `doctor` reports `lima_missing` and `vz_unavailable` on a
 healthy device; an account the database does not know is red `account_unknown`.
+Every command of a step, as root or as the runner account, runs in `/`, never in the working directory the release command started the script in: the runner account cannot read the administrator's home, and Python fails there in its import machinery (`PermissionError`, the plan of 2026-12-21).
 `plan` fetches the commit into `<base>/repo.git` and runs its `components.py` as the runner account; the
 other phases act on that plan: `prepare` is `not_needed` when nothing changes, `switch` is `unchanged` (no drain, no
 restart) when the runner does not change - green only while the running daemon runs, else exit 3
 `current_not_running` -, `images` builds only the images whose bundle changed and records each in
 `<base>/components.json` (`{"golden": <sha>, "workvm": <sha>}`; a failed build records nothing, so the next release
 builds it again).
+A work image build the runner refuses with `workvm_image_exists` (an image of the same source tag was built the same day) counts as built when `workvm image list` of the release, with the release's templates, says that the ready work image carries the release's source tag (`state=current`).
+The release then prints `release.images.workvm state=current build=exists image=<name>`, records the release in `components.json` and goes on green, cleanup included.
+Any other refusal, and `workvm_image_exists` while the ready image is of other sources, missing or unreadable, stays red `image_workvm_failed`.
+The golden has no such refusal on the release's path: a build without `--tag` takes the next free version.
 A release builds from the release's own `images/golden.yaml` and `images/workvm.yaml`, whatever the
 daemon's settings name; an image built or activated by hand ([golden-image-release.md](golden-image-release.md)) makes
 the record wrong - remove its entry, and the next release builds it.
@@ -363,6 +370,7 @@ drain left behind.
 Every line is
 `release.<phase> … seconds=<n>`, the last `release.green …` or `release.red phase=… reason=… exit=…`; the same lines go
 to `/var/log/agent-runner-release.log`, and a step goes on to its end when the caller's SSH connection drops.
+The red line keeps that form; where a reason has a cause to show, it stands on its own lines right before it (`release.images.<name>.output <line>`, `release.plan.output <cause>`, §4).
 
 Settings: a device keeps none of its own, and none is read from or written on it (KONZEPT E-50).
 The base directory
@@ -463,6 +471,7 @@ The daily backup and the organization exports
   - Action: nothing changed; make the directory readable for root or remove it (a stripped device has none, runner-installation.md §7) and release again
 - Line: `reason=plan_failed` (exit 1)
   - Meaning: `components.py` of the release gave no decision
+  - Cause: the line `release.plan.output <cause>` right before it: the last non-empty line of its stderr (of its stdout when stderr has none; for a traceback the exception), the credentials of a URL shown as `***@`, as one line of printable ASCII of at most 400 characters; `exit=<code>` when it wrote nothing, `answer_unreadable <exception class>` when its answer was no decision
   - Action: nothing changed; run `git -C <base>/repo.git show <sha>:scripts/release/components.py | <python3.12> - --repo <base>/repo.git --to <sha> --base runner=<current>` as the runner account for the error
 - Line: `reason=busy` (exit 1)
   - Meaning: another run on the device still goes on
@@ -532,8 +541,10 @@ The daily backup and the organization exports
   - Meaning: a build failed
     The lines `release.images.<golden|workvm>.output <line>` before it are the last 40 lines of the build's own output (stdout, then stderr, each line cut to 400 characters); they name the error also of a build refused before its first Lima step.
     A line `release.host state=red reason=<reason>` before it names a host part that failed as well.
+    An `output` line `runner.error code=workvm_image_exists` here means that an instance of the image's name exists but the ready work image is not the one of the release's sources (a refusal with a ready image of those sources is green, `build=exists`).
   - Action: the runner keeps the ready golden; `image.log`, [golden-image-release.md](golden-image-release.md)
     Read the `output` lines first: `image.log` is written only for a failed Lima step.
+    For `workvm_image_exists`, `agent-runner workvm image list` as the runner account names the ready image and the source tag.
 - Line: `reason=workvm_volume_unreadable` (exit 1)
   - Meaning: the release script could not read whether the volume of the slot homes is mounted at `/var/agent-workvm`: `stat` of it or of `/var` failed with an error other than a missing path, which is never taken for a device without work VMs
   - Action: find as root why `stat` of `/var/agent-workvm` fails (its rights, its volume, the disk), repair it and release again

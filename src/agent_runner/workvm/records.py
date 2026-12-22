@@ -116,16 +116,19 @@ ENDED_LIMIT = 500
 
 
 async def ended_since(
-    db: Any, since: datetime, scopes: Sequence[str], limit: int = ENDED_LIMIT
+    db: Any, since: datetime, excluded: Sequence[str] = (), limit: int = ENDED_LIMIT
 ) -> tuple[list[WorkVm], datetime | None]:
-    """The work VMs of `scopes` deleted after `since`, oldest first, at most `limit` (ADR-1836 section 4: the one
-    sample of a test VM that ended between two sampling rounds), and the deletion time of the last one returned when
-    the list was cut there (None when it holds every such VM): the next call goes on from that time."""
+    """The work VMs deleted after `since` of every scope but `excluded`, oldest first, at most `limit`
+    (the one sample of state `deleted` of a work VM that ended, `agent_runner.metrics.workvm._ended`), and the deletion
+    time of the last one returned when the list was cut there (None when it holds every such VM): the next call goes on
+    from that time. A row is `deleted` only once its instance is confirmed gone: Lima deleted it or its slot account
+    was retired (`WorkVms._remove`), or it was never cloned (`WorkVms._give_back`); a failed deletion stays `deleting`
+    or `stopped` and is never returned."""
     query = (
-        f"SELECT {COLUMNS}, deleted_at AS ended_at FROM runner.workvm WHERE state = 'deleted' AND scope = ANY(%s)"
+        f"SELECT {COLUMNS}, deleted_at AS ended_at FROM runner.workvm WHERE state = 'deleted' AND scope <> ALL(%s)"
         " AND deleted_at > %s ORDER BY deleted_at, id LIMIT %s"
     )
-    rows = await _rows(db, query, (list(scopes), since, limit + 1))
+    rows = await _rows(db, query, (list(excluded), since, limit + 1))
     cut = len(rows) > limit
     rows = rows[:limit]
     last = rows[-1]["ended_at"] if cut and rows else None

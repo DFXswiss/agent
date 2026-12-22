@@ -52,7 +52,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.credentials.eligibility import is_eligible
+from agent_hub.credentials.eligibility import eligible_owners
 from agent_hub.credentials.records import (
     IDENTITY_COLUMNS,
     SUBSCRIPTION,
@@ -402,11 +402,15 @@ def shared_for(
     """The further subscriptions the device may be asked to use (ADR-788): the rule of `shared.released_in` over the
     organizations the device serves - the operator's pool only with `platform`, the verified platform state, which the
     caller gives for a platform device only - each with `orgs`, the organizations among them whose sessions may use it,
-    and only those whose owner's `CK` the device holds; ordered by record ID. The runner uses one for a session only
-    when `orgs` names the session's organization and the sealed `use` allows it as well."""
+    and only those whose owner's credential key the device holds (a user's `CK`, or an organization's key for a
+    subscription the organization owns, ADR-1892; `eligibility.eligible_owners`, one statement for every owner);
+    ordered by record ID. The runner uses one for a session only when `orgs` names the session's organization and the
+    sealed `use` allows it as well."""
+    releases = released_in(connection, orgs, platform)
+    holding = eligible_owners(connection, device, [release.owner for release in releases])
     found = [
         {"subscription_id": str(release.id), "owner_id": str(release.owner), "orgs": release.orgs()}
-        for release in released_in(connection, orgs, platform)
-        if is_eligible(connection, device, release.owner)
+        for release in releases
+        if release.owner in holding
     ]
     return sorted(found, key=lambda row: row["subscription_id"])

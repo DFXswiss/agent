@@ -19,7 +19,7 @@ def expire(context: Any) -> int:
     """One pass; the number of requests closed."""
     now = context.clock()
     with transaction(context.pool) as connection:
-        closed = expire_due(connection, now) + fail_ineligible(connection, now)
+        closed = expire_due(connection, now) + fail_ineligible(connection, now, context.config.platform_root_key)
         drop_ended_pictures(connection, now)
         return closed
 

@@ -272,6 +272,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: wg:read (fix: wg:write)
 - Route: `/o/:org/pulls/all`, `/o/:org/pulls/people` and `/o/:org/pulls/obligations`
   - Screen: none: the default workgroup's addresses of before are replaced by the same page of the default workgroup (`/o/:org/w/:wg/pulls/all`, `/people`, `/obligations`), query and fragment kept (ADR-1516 section 6)
+  - One page: while the feature `pulls_one_page` is on, these addresses and the four routes of `/o/:org/w/:wg/pulls` above lead to `/o/:org/pulls?wg=<wg>` instead, query kept, with the fragment of their section (`#list`, `#people`, `#obligations`; the landing page none), ADR-1516 section 9
   - Right: wg:read
 - Route: `/o/:org/repos`, `/o/:org/repos/all` and `/o/:org/repos/:owner/:name`
   - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository's pull requests with the user's own ignore list (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
@@ -285,7 +286,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - each repository a link to its open pull requests, and a link to the pull request pages of the workgroups; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
     - the filter "Responsible person" (default "All") of the calm filter bar on both pages, the choice in the address (`?person=`), its counts the hub's for that person (ADR-1516 section 6)
   - Chart: the open pull requests over time at the top of the landing page, below the heading (ADR-1516 section 8), the page's one exception to the calm pages (C6, C14; ADR-796 section 10); it follows the filter "Responsible person" through the address
-  - Right: org:member
+  - One page: while the feature `pulls_one_page` is on, `/o/:org/pulls` is the one complete page of the pull requests instead (ADR-1516 section 9, ADR-796 section 11, `OnePullsPage.tsx`), a page that shows everything (`data-calm-page="full-list"`)
+    - top to bottom: the heading; the filter "Responsible person" of the whole page, its choices with each person's open and old pull requests (`#people`) and one sentence what it filters; the chart; the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
+    - then every repository of the setting with "Open on GitHub, repositories of the setting" and one sentence why it may differ from the workgroup's "Open, linked to tasks"
+    - then the whole list (`#list`) with search, filters, orders, "Load more" and "Load all"; the merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
+    - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md); `/o/:org/pulls/repos` leads to `#repos`, query kept
+  - Right: org:member (the workgroup's parts: wg:read; link, fix: wg:write)
 - Route: `/o/:org/pulls/repos/:owner/:name`
   - Screen: the open pull requests of one repository of the setting, exactly the ones its count counts, a full-list sub-page in the shared shell (C4): search, three orders, the filter "Responsible person" of the filter bar (C5), the shared windowed list with "Load more" for the next page of 50 (`?pages=`, at most 20) and the way back; live and every 20 s while visible (ADR-1516 sections 5 and 6)
     - an order other than the newest number first reads every page before it shows a row
@@ -1385,8 +1391,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
   quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `working`, HOT-52: an operation
-  waits for the GitHub account's quota) names its time the same way ("Waiting for GitHub quota – continues at 00:34")
-  and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
+  waits for the GitHub account's quota) names the time of its next check ("Waiting for GitHub quota – checks again at
+  00:34"; ADR-1051 addendum of 2026-12-21: the operation may be held again then) and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
   `urgency_hold` (category `blocked`, ADR-1148; only while the switch `urgency_quota_pause` of `src/agent_hub/features.json` is on) names no time, because the task continues when its organization's free subscription quota is back at the threshold of its urgency and the pause has lasted at least 15 minutes.
@@ -2193,6 +2199,21 @@ The stored situation choice and grouping remain unchanged while board mode suppr
 them, and apply again after another mode is chosen.
 The board and list cards share the bounded `WindowedList`.
 
+**The query field** (work package WM-11a, [ADR-906](../adr/906-work-management.md) §6) stands under the filter card while the hub has work management on, and nowhere while it is off.
+Its text is a query of the query language and stays in the address's fragment (`#query=`), as the search text does (D-796-4): it names sealed names and title words, and a browser never sends the fragment; "Reset" of the filter card clears it with every other filter, and a saved view keeps none.
+While the field or one of its controls has the focus, it offers what may stand at the caret (`query.suggestion`): a field, an operator the field takes, a code, a name of the organization's sealed profiles or a function of the field's kind, at most 20 at once.
+After `IN` it offers only the list's `(` and the functions that give a list, inside the list the values of the field; at rest the page shows no options (ADR-796, C3 and C8).
+Applying the query (Enter or "Apply query") and Escape close the options, so nothing covers a refusal; the next input or move of the caret opens them again.
+"Apply query" sends the hub part as the list key's filter `query`, with the reader's zone, to the list and to the counters, and the browser evaluates the rest over the loaded rows in the bounded scan of the title search; an order of the query orders the loaded rows.
+The browser evaluates its part for the day the hub answered for: the reader's zone, or UTC once the hub refused that zone and the page read again without it.
+A text that is no query applies nothing, and the field says why, with the character or the field it concerns (`query.problem`); on a phone the field has a row of its own above its buttons.
+Rows a lock passed over - a field the query reads that the browser cannot open - are counted above the list and the table (`query.locked`), because they may belong to the result.
+Below the field stand the saved filters of the organization (`filter.profile`): the reader's own ones and those other members share, by name, in the shared `Picker`.
+Choosing one applies its query; "Save query as filter" saves the applied query under a name, private or shared with the organization.
+It is offered only for a query without a refusal whose keys the hub has resolved (anything else is refused `query_invalid`, as by the agent tool); the reader's own applied filter can be renamed, shared or made private and deleted after a confirmation, a named alert dialog.
+A name is 1-100 characters on one line, and one person's filters never share a name in the rule of case of the query language.
+The query in the header search follows with WM-11b.
+
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
 Below the task header, `ContextNotice` reads `context_restore`/`context_reason` of the task's current main session
@@ -2225,18 +2246,23 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
 - Field: `interrupted_at` (the hub sends it null once the session ended)
   - Shown (en / de): warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}.
     The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", without an action (rule E-78 point 6: it moves by itself, also when pinned to the failed device)
-- Field: `failover_of` without `cut: true` and without `model_outdated: true`
-  - Shown (en / de): muted line "Continued after a device failure or a runner below the minimum version (from the last saved checkpoint)" / "Nach einem Geräteausfall oder einem Runner unter der Mindestversion fortgesetzt (Stand des letzten gesicherten Checkpoints)": the device failed, or it runs a runner below the minimum version (KONZEPT E-89)
+- Field: `failover_of` without `cut: true`, without `model_outdated: true` and without `runner_not_updated: true`
+  - Shown (en / de): muted line "Continued after a device failure or a runner below the minimum version (from the last saved checkpoint)" / "Nach einem Geräteausfall oder einem Runner unter der Mindestversion fortgesetzt (Stand des letzten gesicherten Checkpoints)": the device failed
+  - A runner below the minimum version is named only for a session moved before contracts/changes/RUNNER-NOT-UPDATED.md; a later move shows its own line (below)
 - Field: `failover_of` with `cut: true` (ADR-631 §6 step 4)
   - Shown (en / de): no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it
+- Field: `failover_of` with `runner_not_updated: true` (contracts/changes/RUNNER-NOT-UPDATED.md)
+  - Shown (en / de): no device failure line: muted line (`task.runner-not-updated`) "Continued after a release on an updated device – the previous device was not updated in time; no device failed" / "Nach einem Release auf einem aktualisierten Gerät fortgesetzt – das vorige Gerät wurde nicht rechtzeitig aktualisiert; kein Gerät ist ausgefallen"
+  - Sessions tab: the ended session `stopped` with `runner_not_updated` gets its own line (`sessions.runner-not-updated`)
 - Field: `failover_of` with `model_outdated: true` (ADR-641 §2 as amended 2026-12-12)
   - Shown (en / de): no device failure line: muted line (`task.model-outdated`) "Continued on a device that runs the chosen model – the previous device could not run it, so its start there was ended" / "Auf einem Gerät fortgesetzt, das das gewählte Modell ausführt – das vorige Gerät konnte es nicht ausführen, darum wurde der Start dort beendet"
 
 The Sessions tab marks a session `stopped` with `device_failed` "Cancelled because the device failed or runs a runner
 below the minimum version" / "Abgebrochen, weil das Gerät ausgefallen ist oder mit einem Runner unter der
 Mindestversion läuft"; the error catalog has `device_failed` (session end reason, scheduling reason, operation error
-code), naming both triggers: the device failed or runs a runner below the minimum version (KONZEPT E-89, which reuses the
-code, so an older guest needs no new text).
+code).
+As a session end reason `device_failed` names a failed device; a runner below the minimum version is named by it only for sessions moved before contracts/changes/RUNNER-NOT-UPDATED.md and by the operation error code.
+A later move off such a device ends the session with its own reason `runner_not_updated` and its own line.
 
 **A move off a device short of room** (ADR-631 §9, and for a task whose work VM start is stuck ADR-953 decision 4; always, no gate since ADR-1284; the hub writes the row at the move's end).
 No step before a move: the person is not asked.
@@ -3351,6 +3377,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   commits.
   Read from the same operation events as the feedback, no further hub request.
 - **Where.**
+  While the feature `pulls_one_page` is on, every view named here stands on the one page `/o/:org/pulls` with its workgroup tabs (ADR-1516 section 9), and the workgroup's addresses lead there.
   The workgroup view `/o/:org/w/:wg/pulls` with a workgroup bar (the default workgroup's is linked from the landing page `/o/:org/pulls` of the one entry "Pull Requests", ADR-1516 section 5),
   which lists the open pull requests of the workgroup (`GET /v1/workgroups/{wg}/pr-links?state=open`, PR-LIST-OPEN; the
   task tab lists all links of its task); its "Who worked on a pull request?" answers a pasted address first with who
@@ -3924,6 +3951,12 @@ all still shown, in these places:
   It stays last in every order, is read again with every refresh of the overview, and on a phone is a card of its own with exactly these three lines.
   While not every listed device reported a figure, the hub's two counts stand below its sum ("reported by 8 of 9 devices", `cpus_devices` or `memory_devices` of `devices`); a sum no device reported is a dash, and an older hub that sends no `hardware_total` shows no total row.
   A click on a column orders the rows (a number with the most first, a second click turns it).
+  While the hub has the switch `fleet_device_hardware` on (`src/agent_hub/features.json`, contracts/changes/FLEET-HARDWARE.md), the column "RAM" ("RAM") stands in place of "Capacity" ("Kapazität"), which showed the VM memory budget.
+  It shows the physical RAM of the host: the hub's `mem_share` of the newest device sample as the bar, and `mem_used_bytes` of `mem_limit_bytes` below it ("17 GiB of 32 GiB in use"), measured on the host as macOS counts it (ADR-953).
+  The column "Disk" ("Speicherplatz") after "CPU" shows the hub's `disk_share` of the volume the VMs write to as the bar and the hub's `disk_free_bytes` below it ("90 GiB free"), the size in the bar's title.
+  A device without such a share shows a dash in either column, never a full disk; both columns order the rows by the hub's share, as the sort choices "RAM" and "Disk" do.
+  The RAM and the disk of a device that is offline or whose sample is old are greyed with "(last report)", like the CPU of the table with or without the switch and the bars of the full list.
+  The total row then adds the hub's free space of the disks of their size (`disk_free_bytes` of `disk_total_bytes` of `hardware_total`), with "reported by {n} of {m} devices" from `disk_devices` while not every listed device reported it; the hub counts only online devices with a fresh sample there.
   "Show all {n}" leads to the full list, {n} the hub's number of devices (`summary.devices`), never the length of the list the hub may cut.
   The card of the rows names no number beside its title: its rows are the loaded devices after the filters.
   Below `md`, where every row is a stacked card, the landing page shows the first five rows of the chosen order (`PHONE_ROWS`; ten cards made the page 2 969 px high, over C2), and "Show all {n}" appears once there are more than five devices, so every device stays reachable.

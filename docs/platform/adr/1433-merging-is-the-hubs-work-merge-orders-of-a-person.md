@@ -4,6 +4,8 @@ Status: Accepted (2026-12-16, rule of the owner).
 Extends [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge per task and pull request) and [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (auto-merge only for changes that alter nothing in production); it weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md).
 Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only).
 Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): an admin's hosted orchestrator sets and ends a merge order for its admin; every other session still never does.
+Superseded in part by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21, the owner's decision): "sessions never merge" and the refusal of every session's `github.merge` (check H3d) are withdrawn; a session's `github.merge` is the hub's merge request of its task owner, and the hub's executor alone merges.
+The merge orders, and that only a person sets them, stay as decided here.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no (ADR-695 recorded the deviation of automatic merges)

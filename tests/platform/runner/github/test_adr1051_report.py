@@ -166,7 +166,8 @@ def test_the_answer_is_kept_and_the_scheduler_goes_by_it() -> None:
     assert (budget.shared.remaining, budget.shared.sessions, budget.shared.until) == (900, 4, NOW + 60)
     assert budget.shared.floors == {"read": 1500, "background": 4000}
     assert budget.shared.following == {"read": 3000, "background": 6000}
-    assert budget.hold("read", SESSION, NOW) == 2600.0  # 900 left, the hub's read floor is 1 500
+    # 900 left, the hub's read floor is 1 500: held until the view runs out, then the next view decides
+    assert budget.hold("read", SESSION, NOW) == 60.0
     assert budget.hold("write", SESSION, NOW) is None
     assert ctx.log.getvalue() == ""
 

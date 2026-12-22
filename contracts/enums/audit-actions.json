@@ -62,6 +62,10 @@
       "group": "agent"
     },
     {
+      "action": "agent.takeover",
+      "group": "agent"
+    },
+    {
       "action": "agent.register",
       "group": "agent"
     },
@@ -287,6 +291,14 @@
     },
     {
       "action": "credential.rotate",
+      "group": "credential"
+    },
+    {
+      "action": "subscription.transfer_start",
+      "group": "credential"
+    },
+    {
+      "action": "subscription.transfer_item",
       "group": "credential"
     },
     {
@@ -746,6 +758,18 @@
       "group": "read"
     },
     {
+      "action": "read.org.subscriptions",
+      "group": "read"
+    },
+    {
+      "action": "read.org.subscription_transfers",
+      "group": "read"
+    },
+    {
+      "action": "read.org.subscription_transfer",
+      "group": "read"
+    },
+    {
       "action": "read.device_request",
       "group": "read"
     },
@@ -1078,6 +1102,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.core_pull",
+      "group": "read"
+    },
+    {
       "action": "read.device.attachment.chunk",
       "group": "read"
     },
@@ -1259,6 +1287,10 @@
     },
     {
       "action": "github.installation",
+      "group": "credential"
+    },
+    {
+      "action": "github.head_read_installation",
       "group": "credential"
     },
     {

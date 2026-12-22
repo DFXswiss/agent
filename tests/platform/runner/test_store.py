@@ -662,8 +662,11 @@ TABLES = {
         "due",
         "kept_at",
         "ended_at",
+        "version",
     ],
     "central_kept_params": ["operation_id", "session_id", "type", "items", "kept_at"],
+    # the migration of ADR-538 P4 part 6: the operations a central executor ended without running them
+    "central_ended": ["operation_id", "session_id", "error_code", "ended_at"],
     # 0035 (KOR-51, ADR-094 section 3): the rights profiles of the device's sessions
     "profile_state": ["id", "section", "received_at"],
     "session_profile": ["session_id", "profile", "created_at"],

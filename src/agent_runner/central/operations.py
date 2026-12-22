@@ -33,18 +33,23 @@ the next one, and the entry is tried again with the next round.
 
 **What this part does not do yet** (named in the pull request; each is a later part of P4):
 
-- It executes nothing: the pre-check of each type (`PRECHECKS`) and the execution of a handed-over operation with its
-  result event are the next part. Until a type has a pre-check here, its pre-check is answered `rejected` with
-  `upstream_error` (`UNSUPPORTED`), so no session's pre-check waits for an answer that never comes.
+- It pre-checks no type yet (`PRECHECKS`): until a type has a pre-check here, its pre-check is answered `rejected`
+  with `upstream_error` (`UNSUPPORTED`), so no session's pre-check waits for an answer that never comes. The execution
+  of an operation the hub routed to this executor is `agent_runner.central.execution` (part 6), which runs no type yet
+  either and ends each such operation visibly with its result event and step.
 - The archive channel (D-538-6) is not built: an item that names an upward transfer (`transfer`) is answered `rejected`
   with `upstream_error` (`NO_CHANNEL`), and `deliver` refuses a result or git metadata answer above the relay's bound
   with `size_exceeded` instead of the chunked form.
 - The items of a pre-check (`Kept.keep_params`) are kept `KEEP_S` from the moment they came, the time the hub's relay
   keeps them too; the protocol asks only that they last for the execution. An operation registered so late that its
-  execution starts more than 30 minutes after its pre-check finds them gone (`params_lost` once the execution part is
-  built): a declared deviation until the execution part, which sees the registration, keeps them until the execution
-  ended.
-- It is not wired yet: nothing calls `run`. A later part - the execution above - adds its reconcile step.
+  execution starts more than 30 minutes after its pre-check finds them gone and is failed `params_lost`, retryable
+  (`agent_runner.central.execution`): a declared deviation until the execution of a type, which sees the
+  registration, keeps them until the execution ended.
+
+**Wiring.** The reconcile step `central_operations` (`agent_runner.central.reconcile`) runs one round of this protocol
+and then of the execution (`agent_runner.central.execution.run`) - only while this installation acts as a central
+executor (`executor_for`, `role.acting`: a valid central certificate its own verified platform log confirms) and the
+hub lists the protocol (`takes`). Everywhere else the step makes no call and writes nothing.
 
 **What it keeps** (`Kept`): its copies and the items of its pre-checks are rows of this installation's store
 (`runner.central_kept_copy`, `runner.central_kept_params`, runner migration `20261216230556_central_kept`), so a
@@ -254,7 +259,8 @@ class Copy:
     """This executor's own copy of a result and of its git metadata answer, sealed to its own device key, with the
     device and boot key it goes to and whether its post is still due (module docstring). `ended_at` is the first round
     that found its operation no longer listed in `central.operations` (the hub's end of it, `KEEP_S`), None while the
-    hub lists it."""
+    hub lists it. `version` names the stored copy this value was read from or written as (`Kept.keep` counts it up
+    with every newer result of the operation), so a note of its post (`Kept.settle`) changes only that copy."""
 
     session: str
     type: str
@@ -264,18 +270,19 @@ class Copy:
     boot_key: str
     due: bool = True
     ended_at: float | None = None
+    version: int = 0
 
 
 COPY_COLUMNS = (
     "operation_id::text, session_id::text, type, result, gitstate, device_id::text, boot_key, due,"
-    " extract(epoch FROM ended_at)::float8"
+    " extract(epoch FROM ended_at)::float8, version"
 )
 
 
 def _copy_of(row: tuple[Any, ...]) -> tuple[str, Copy]:
-    operation, session_id, op_type, result, gitstate, device, boot_key, due, ended_at = row
+    operation, session_id, op_type, result, gitstate, device, boot_key, due, ended_at, version = row
     copy = Copy(session_id, op_type, bytes(result), None if gitstate is None else bytes(gitstate), device, boot_key)
-    copy.due, copy.ended_at = bool(due), ended_at
+    copy.due, copy.ended_at, copy.version = bool(due), ended_at, int(version)
     return operation, copy
 
 
@@ -309,15 +316,17 @@ class Kept:
         return None if row is None else Params(row[0], row[1], list(row[2]), row[3])
 
     async def keep(self, operation: str, copy: Copy, now: float) -> None:
-        """Keep the copies of a result as they are (due, open); a newer result of the operation replaces them."""
+        """Keep the copies of a result as they are (due, open); a newer result of the operation replaces them and gets
+        the next `version`, which `copy` takes."""
         async with session(self.pool) as conn:
-            await conn.execute(
+            cur = await conn.execute(
                 "INSERT INTO runner.central_kept_copy (operation_id, session_id, type, result, gitstate, device_id,"
-                " boot_key, due, kept_at, ended_at)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, to_timestamp(%s), NULL) ON CONFLICT (operation_id) DO UPDATE"
-                " SET session_id = EXCLUDED.session_id, type = EXCLUDED.type, result = EXCLUDED.result,"
+                " boot_key, due, kept_at, ended_at, version)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, to_timestamp(%s), NULL, 1) ON CONFLICT (operation_id)"
+                " DO UPDATE SET session_id = EXCLUDED.session_id, type = EXCLUDED.type, result = EXCLUDED.result,"
                 " gitstate = EXCLUDED.gitstate, device_id = EXCLUDED.device_id, boot_key = EXCLUDED.boot_key,"
-                " due = EXCLUDED.due, kept_at = EXCLUDED.kept_at, ended_at = NULL",
+                " due = EXCLUDED.due, kept_at = EXCLUDED.kept_at, ended_at = NULL,"
+                " version = runner.central_kept_copy.version + 1 RETURNING version",
                 (
                     operation,
                     copy.session,
@@ -330,6 +339,9 @@ class Kept:
                     now,
                 ),
             )
+            row = await cur.fetchone()
+        assert row is not None  # an upsert with RETURNING always answers its row
+        copy.version = int(row[0])
 
     async def copy(self, operation: str) -> Copy | None:
         """The copies of the operation's result, None when none are kept."""
@@ -349,10 +361,16 @@ class Kept:
             rows = await cur.fetchall()
         return [_copy_of(row) for row in rows]
 
-    async def settle(self, operation: str, due: bool) -> None:
-        """Note whether the post of the operation's copy is still due."""
+    async def settle(self, operation: str, copy: Copy, due: bool) -> bool:
+        """Note whether the post of `copy` is still due - only on the stored copy `copy` was read from or written as
+        (`Copy.version`): a newer result of the operation kept meanwhile is never marked by the post of an older one.
+        True when that copy was still stored."""
         async with session(self.pool) as conn:
-            await conn.execute("UPDATE runner.central_kept_copy SET due = %s WHERE operation_id = %s", (due, operation))
+            cur = await conn.execute(
+                "UPDATE runner.central_kept_copy SET due = %s WHERE operation_id = %s AND version = %s",
+                (due, operation, copy.version),
+            )
+        return cur.rowcount == 1
 
     async def mark(self, listed: frozenset[str], now: float) -> None:
         """Note the end of every copy's operation the hub no longer lists (`KEEP_S`): the first round that finds it
@@ -491,7 +509,7 @@ class Executor:
     async def _verdict(self, found: Check, items: list[dict[str, Any]]) -> Verdict:
         """Open and keep the items, then ask the type's pre-check (module docstring)."""
         try:
-            params, gitstate = self._opened(found, items)
+            params, gitstate = self.opened(found, items)
         except (CryptoError, handover.ItemRefused) as exc:
             self.log(f"check_refused operation={found.operation} code={exc.code}")
             return refused("params_invalid", PARAMS_INVALID)
@@ -505,9 +523,9 @@ class Executor:
             return refused("upstream_error", UNSUPPORTED)
         return await precheck(found, cast(Mapping[str, Any], params["params"]), gitstate)
 
-    def _opened(self, found: Check, items: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    def opened(self, found: Check, items: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any] | None]:
         """The body of the one `params` item and of the `gitstate` item if any (`handover.open_item`; `header_invalid`
-        for another set of items)."""
+        for another set of items): at the pre-check and again at the execution (`agent_runner.central.execution`)."""
         bodies: dict[str, dict[str, Any]] = {}
         for item in items:
             kind, body = handover.open_item(
@@ -577,11 +595,11 @@ class Executor:
             await self.relay.answer(operation, RESULT, sealed=to_boot[0], sig=to_boot[1])
         except (HubRefusal, HubTransportError) as exc:
             copy.due = what == "result"
-            await self.kept.settle(operation, copy.due)
+            await self.kept.settle(operation, copy, copy.due)
             self._failed(f"{what}_failed", operation, exc)
             return "post_failed"
         copy.due = False  # the copy stays until `KEEP_S` after the hub no longer lists its operation (`Kept.mark`)
-        await self.kept.settle(operation, False)
+        await self.kept.settle(operation, copy, False)
         self.log(f"{what}_delivered operation={operation} gitstate={down is not None}")
         return "delivered"
 
@@ -652,7 +670,7 @@ class Executor:
         copy = await self.kept.copy(found.operation)
         if copy is not None and copy.session == found.session and copy.due:
             copy.due = False  # the request supersedes the due post at once, also while its device is unknown here
-            await self.kept.settle(found.operation, False)
+            await self.kept.settle(found.operation, copy, False)
         device = self.devices(found.device)
         if device is None:
             self.log(f"redelivery_waiting operation={found.operation} reason=device_unknown")
@@ -694,7 +712,7 @@ class Executor:
         """One pass over the lists of the desired state, then the due posts. The end of a copy's operation is the hub's:
         only a whole list `central.operations` (shorter than `OPERATIONS_PAGE`) tells which operations ended."""
         now = self.wall()
-        listed = _operation_ids(desired)
+        listed = operation_ids(desired)
         if listed is not None:
             await self.kept.mark(listed, now)
         dropped = await self.kept.prune(now)
@@ -768,7 +786,7 @@ def routed(item: object) -> Routed | None:
     )
 
 
-def _operation_ids(desired: Mapping[str, Any] | None) -> frozenset[str] | None:
+def operation_ids(desired: Mapping[str, Any] | None) -> frozenset[str] | None:
     """The IDs of the operations the hub lists open for this executor in `central.operations`, or None when the list
     does not tell which ended: no list (an older hub) or a list of `OPERATIONS_PAGE` entries or more, which may be cut.
     An entry without a text ID is skipped."""
@@ -836,13 +854,3 @@ def executor_for(context: Any, desired: Mapping[str, Any] | None) -> Executor | 
         kept=Kept(context.pool),
         log=lambda text: _line(context, text),
     )
-
-
-async def run(context: Any, desired: Mapping[str, Any] | None) -> None:
-    """One round of the executor's part of the protocol while this installation acts as a central executor and the hub
-    lists the protocol (`takes`). It is not wired yet (module docstring): the execution part adds its reconcile step."""
-    if desired is None or not takes(desired):
-        return
-    found = executor_for(context, desired)
-    if found is not None:
-        await found.round(desired)

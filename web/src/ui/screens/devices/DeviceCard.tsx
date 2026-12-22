@@ -29,6 +29,7 @@ import { useI18n } from '../../i18n';
 import type { RowAttributes } from '../../lists/WindowedList';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
 import { RunnerBelow } from './RunnerBelow';
+import { StartFailing } from './StartFailing';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeSentence } from '../../calm/TimeSentence';
 import type { Tone } from '../../calm/tone';
@@ -263,6 +264,8 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           )}
           {/* KONZEPT E-89: the one badge of the device lists, also on the platform overview (`RunnerBelow.tsx`) */}
           {hub !== null && <RunnerBelow version={hub.runner_version} testId="devices.item.runner-below" />}
+          {/* rule E-78 point 6: the device's starts keep failing, the hub places no new session there (`StartFailing.tsx`) */}
+          {hub !== null && <StartFailing failures={hub.start_failures} testId="devices.item.start-failing" />}
         </div>
         {items.length > 0 && <RowMenu name={name} items={items} testId="devices.item.menu" />}
       </div>

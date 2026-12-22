@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import mergerequests, prmerge, relay
+from agent_platform import mergerequests, prmerge, relay, tasks
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
@@ -631,3 +631,105 @@ def test_the_hosted_orchestrator_may_run_it() -> None:
     """ADR-1528, ADR-1750: `pr merge` is no step of the person; the hub decides the merge by the agent that asks."""
     assert relay.refused_in_session(["pr", "merge", f"{REPO}#42"]) is False
     assert relay.refused_in_session(["pr", "merge", "--all", "--repo", REPO]) is False
+    assert relay.refused_in_session(["pr", "ready", f"{REPO}#42"]) is False
+
+
+def handed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """The prompts `pr ready` sends (`tasks.task_prompt`, whose sealing and route the task suites test)."""
+    sent: list[tuple[str, str]] = []
+
+    def prompt(account: Any, task: str, text: str) -> dict[str, Any]:
+        sent.append((task, text))
+        return {"task_id": task, "session_id": None, "url": f"https://agent.example/t/{task}"}
+
+    monkeypatch.setattr(tasks, "task_prompt", prompt)  # the module `prmerge` calls it through
+    return sent
+
+
+def test_a_draft_names_its_step_out_of_draft_and_is_never_asked(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of f3570ce (ADR-1905): `pr merge` of a fully reviewed draft no longer ends in a person's click - it names
+    the supported step out of draft, `pr ready`, and asks nothing; `--all` also only names it and takes no draft out
+    of draft."""
+    sent = handed(monkeypatch)
+    scene.keep(row(draft=True, task={"id": uuid7()}))
+    found = tool.run("pr", "merge", f"{REPO}#42", "--wg", scene.wg)[1]
+    assert (found["outcome"], [b["code"] for b in found["blockers"]]) == ("blocked", ["draft"])
+    assert found["remediation"] == [prmerge.ready_remedy(f"{REPO}#42")]
+    assert found["lines"][-1] == (
+        "  > the pull request's task takes it out of draft once both reviews name its head (ADR-1905): "
+        f"agent-platform pr ready {REPO}#42"
+    )
+    every = tool.run("pr", "merge", "--all", "--repo", REPO, "--wg", scene.wg)[1]
+    assert [b["code"] for b in every["blocked"][0]["blockers"]] == ["draft"]
+    assert (scene.posted(), sent) == ([], [])
+
+
+def test_pr_ready_hands_the_draft_to_its_task_s_session(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`pr ready` sends the pull request's task one instruction for exactly the head the hub keeps; it asks no merge
+    and calls no GitHub (the session's Ready rule decides, ADR-1298)."""
+    sent = handed(monkeypatch)
+    task = uuid7()
+    scene.keep(row(draft=True, task={"id": task}))
+    found = tool.run("pr", "ready", f"{REPO}#42")[1]
+    assert (found["outcome"], found["task_id"], found["head_sha"]) == ("handed", task, HEAD)
+    [(to, text)] = sent
+    assert to == task
+    assert f"head {HEAD}" in text
+    assert "github.update_pull_request with repo DFXswiss/agent, number 42 and draft false" in text
+    assert "draft hold" in text
+    assert scene.posted() == []
+    assert all(r.path.startswith("/v1/") for r in scene.hub.requests)
+
+
+def test_pr_ready_is_a_ready_order_only_that_checks_the_pinned_head_first(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Operator review of 24028e9 (ADR-1905): the hand-off reads the pull request and stops when its head is no longer
+    the pinned one before it requests anything, ends at reporting Ready or the refusal, and never tells the session to
+    ask for a merge; a merge needs its own authorized instruction and the task's instructions stay binding."""
+    sent = handed(monkeypatch)
+    scene.keep(row(draft=True, task={"id": uuid7()}))
+    tool.run("pr", "ready", f"{REPO}#42")
+    [(_, text)] = sent
+    check = text.index("First read the pull request (github.get_pull_request)")
+    stale = text.index(f"when its head is no longer {HEAD} or it is no longer a draft, change nothing")
+    ready = text.index("request github.update_pull_request")
+    assert check < stale < ready
+    assert "if it refuses, change nothing else and answer the refusal" in text
+    assert "Then answer whether the pull request is ready, and stop." in text
+    assert "This order asks for no merge: do not request github.merge for it" in text
+    assert "a merge needs its own authorized instruction, and your task's own instructions stay binding" in text
+    assert "ask for the merge" not in text
+    assert text.count("github.merge") == 1
+
+
+def test_a_session_is_pointed_at_its_own_merge_operation() -> None:
+    """Operator review of 24028e9: `mode_needs_instruction` names the path that works for a session now
+    (`github.merge`), never a later hub."""
+    text = prmerge.LOCAL_TEXTS["mode_needs_instruction"]
+    assert "github.merge" in text
+    assert "newer hub" not in text
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"draft": False}, "not_draft"),
+        ({"base": "main"}, "release_pull"),
+        ({"state": "closed"}, "not_open"),
+        ({"task": None}, "no_task"),
+    ],
+)
+def test_pr_ready_hands_nothing_it_may_not(
+    tool: Tool, scene: Scene, monkeypatch: pytest.MonkeyPatch, changes: dict[str, Any], code: str
+) -> None:
+    sent = handed(monkeypatch)
+    scene.keep(row(**{"draft": True, "task": {"id": uuid7()}, **changes}))
+    found = tool.run("pr", "ready", f"{REPO}#42")[1]
+    assert (found["outcome"], [b["code"] for b in found["blockers"]]) == ("blocked", [code])
+    assert sent == []
+    assert [b["code"] for b in tool.run("pr", "ready", "DFXswiss/other#1")[1]["blockers"]] == ["not_kept"]
