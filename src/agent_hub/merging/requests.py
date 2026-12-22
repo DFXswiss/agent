@@ -99,6 +99,7 @@ REASON_TEXTS: dict[str, str] = {
     "merge_verdicts_unread": "The workgroup's criteria ask for passed verdicts, which the hub cannot count.",
     "separate_duties_unread": "The workgroup asks for separate duties, which the hub cannot show for its merges.",
     "facts_unread": "The hub has no fresh checks or approvals of exactly this head.",
+    "facts_pending": "The hub had no fresh facts of this head within 30 minutes.",
     "checks_not_green": "Not every check of exactly this head is green.",
     "approvals_missing": "Fewer approving GitHub reviews of this head than the workgroup asks for.",
     "github_refused": "GitHub refused the merge.",

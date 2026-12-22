@@ -56,6 +56,14 @@ SPA_ROUTES = (
     "/o/{org}/t/{task}",
     "/o/{org}/t/{task}/pulls",
     "/o/{org}/t/{task}/children",
+    # the full lists of a task's watchers and work logs (WM-17, #1838); the web client hides them while the feature is
+    # off
+    "/o/{org}/t/{task}/watchers",
+    "/o/{org}/t/{task}/worklogs",
+    # the navigation of work management (ADR-906 section 10, WM-18): the topics, their full list and one open topic
+    "/o/{org}/topics",
+    "/o/{org}/topics/all",
+    "/o/{org}/topics/{topic}",
     "/o/{org}/s/{session}",
     "/o/{org}/whiteboard",
     "/o/{org}/w/{wg}/whiteboard",

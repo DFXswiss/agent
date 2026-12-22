@@ -6,6 +6,7 @@ on content in the guest apply the rule and limits the hub sends) and §6 (what a
 on the device, as section 7 lists.
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): the size limit of work VMs is `WORKVM_MAX_CPUS` instead of `WORKVM_MAX_SIZE`, the size of a new session VM comes from the hub with each placement (`vm_cpus`), and a request without cores has no default.
 Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): the split "the hub decides, the device carries out" holds for execution only; coordination the hub decides and carries out itself (sections 4 and 7; the branch keeper's round leaves the runner as a whole).
+Sharpened by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): the physical necessities of section 3 stay in the launcher of ADR-2020 or inside a VM, never in a further program on the macOS of a runner device.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-62](../KONZEPT.md#e-62), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no

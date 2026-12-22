@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -153,37 +154,42 @@ def test_a_next_page_is_named_by_githubs_link() -> None:
 
 
 def test_the_read_of_the_rule_modules(app: GitHubApp, github: GitHub) -> None:
-    read = hubfacts.AppRead(app)
+    """Each read through an `AppRead` of its own: one instance gives an answer again within `MEMO_S`
+    (`test_hubfacts_memo.py`), and each step here reads the same address with another answer, as a later pass does."""
+
+    def pass_read() -> hubfacts.AppRead:
+        return hubfacts.AppRead(app, lambda: datetime.fromtimestamp(NOW, UTC))
+
     github.token()
     files = "/repos/o/r/pulls/7/files"
     github.queue(files, answer([1, 2], link='<x?page=2>; rel="next"'), answer([3]))
-    assert run(read.items(files)) == [1, 2, 3]
+    assert run(pass_read().items(files)) == [1, 2, 3]
     runs = "/repos/o/r/commits/a/check-runs"
     github.queue(runs, answer({"check_runs": [{"id": 1}]}))
-    assert run(read.items(runs, key="check_runs", params={"filter": "all"})) == [{"id": 1}]
+    assert run(pass_read().items(runs, key="check_runs", params={"filter": "all"})) == [{"id": 1}]
     assert github.requests[-1].url.params["filter"] == "all"
     github.queue(files, answer([1], link='rel="next"'))
     with pytest.raises(GitHubAppError, match="invalid_answer"):  # more pages than allowed
-        run(read.items(files, max_pages=1))
+        run(pass_read().items(files, max_pages=1))
     github.queue(files, answer({"not": "a list"}))
     with pytest.raises(GitHubAppError, match="invalid_answer"):
-        run(read.items(files))
+        run(pass_read().items(files))
     contents = "/repos/o/r/contents/.github/pr-guard.json"
     text = base64.b64encode('{"a": "ä"}'.encode()).decode()
     github.queue(contents, answer({"content": text}))
-    assert run(read.file("o/r", ".github/pr-guard.json", "develop")) == '{"a": "ä"}'
+    assert run(pass_read().file("o/r", ".github/pr-guard.json", "develop")) == '{"a": "ä"}'
     assert github.requests[-1].url.params["ref"] == "develop"
     github.queue(contents, refusal(404, "Not Found"))
-    assert run(read.file("o/r", ".github/pr-guard.json", "develop")) is None
+    assert run(pass_read().file("o/r", ".github/pr-guard.json", "develop")) is None
     # GitHub wraps the base64 in lines, so it is decoded as the device decodes it (not strictly); a padding error,
     # text that is no UTF-8, a content that is no text and an answer that is no object do not read
     broken: Any
     for broken in ({"content": 5}, {"content": "a"}, {"content": base64.b64encode(b"\xff").decode()}, []):
         github.queue(contents, answer(broken, etag=None))
         with pytest.raises(GitHubAppError, match="invalid_answer"):
-            run(read.file("o/r", ".github/pr-guard.json", "develop"))
+            run(pass_read().file("o/r", ".github/pr-guard.json", "develop"))
     github.queue(contents, refusal(403, "Forbidden"))
     with pytest.raises(GitHubAppError, match="forbidden"):
-        run(read.file("o/r", ".github/pr-guard.json", "develop"))
+        run(pass_read().file("o/r", ".github/pr-guard.json", "develop"))
     github.queue(PULL, answer({"n": 1}, etag=None))
-    assert run(read.get(PULL)) == {"n": 1}
+    assert run(pass_read().get(PULL)) == {"n": 1}

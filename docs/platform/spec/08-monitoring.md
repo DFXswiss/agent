@@ -328,7 +328,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_session_starts` (session starts and resumes `running`, or `waiting` for their turn while a transitional brake holds them - by default none waits; HOT-42, 05-runner.md §6.1) / `agent_runner_device_session_start_wait_seconds_max` (how long the oldest start or resume that still waits has waited, 0 without one)
   - Type: gauge
   - Labels: `state` / –
-- Metric: `agent_runner_github_requests_total` (GitHub requests by type of work - the operation type, `keeper`, `outcomes`, `auto_merge`, `other`; `auto_merge_attempt` is gone since WP-29a, as no device carries out an attempt -, endpoint - method and path with names, numbers and SHAs replaced - and outcome:
+- Metric: `agent_runner_github_requests_total` (GitHub requests by type of work - the operation type, `keeper`, `outcomes`, `auto_merge`, `other`, `central_build` (the central builds' reads, since ADR-2032 S0); `auto_merge_attempt` is gone since WP-29a, as no device carries out an attempt -, endpoint - method and path with names, numbers and SHAs replaced - and outcome:
   `counted`, `not_modified` (a `304` GitHub does not count), `cached` (no request), `fresh` (a kept answer within its fresh window, no request), `coalesced` (the answer of the same read on its way, no request), `batched` (a read of the keeper's or the watch's round answered from the round's GraphQL query, endpoint `POST /graphql`, no request; ADR-809);
   HOT-52, ADR-370, ADR-798, ADR-809) / `agent_runner_github_session_requests_total` (counted requests per session; target of ADR-538, rule E-62: counted by the central executor that runs the GitHub operations and the keeper's reads, from step P4)
     Amended 2026-12-15 by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9): the keeper's reads and the outcome reads (`keeper`, `outcomes`) run on the hub with its own budget, so the central executor counts only the GitHub operations it runs.
@@ -341,6 +341,24 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   waits for checks that read again after an event or after their fallback time)
   - Type: counter
   - Labels: `endpoint` / `what`
+- Metric: `agent_runner_github_owner_requests_total` (the requests of a `GitHubClient` GitHub answered but a `304`, downloads and Git fetches included, by type of work and whether the hub's feed names the webhooks of the repository's owner live; not the anonymous Git fetch of an external build rule, the installer or `web.request`; ADR-2032 S0;
+  not figure F11 of `github-request-inventory.md`, which counts by the anchor's scope a device does not hold: `yes` also holds reads for repositories of hooked owners outside the scope, and `no` also holds reads for listed repositories whose owner has no live hook; the split by the scope is measured on the hub with S11)
+  - Type: counter
+  - Labels: `type`, `hooked` (`yes`, `no`, `unknown`: the request names no repository)
+- Metric: `agent_hub_github_requests_total` (every request of the hub to GitHub, by exit of `github-request-inventory/hub.md`, the job or other work it belongs to, the limit it is counted against, the endpoint with every name replaced, the outcome and the status of the answer;
+  kept in the hub process, hub textfile, ADR-2032 S0) / `agent_hub_github_request_count_failures_total` (requests that counter could not count)
+  - Resource: `app` (a request with the App's own JWT or below `/app`: the token exchange, `GET /app`, `GET /app/installations...`, `GET /repos/{r}/installation`), `graphql` (`POST /graphql`), `core` (every other request)
+  - Outcome: `counted` (every answer but a `304` and a rate-limit refusal, a `404` included; what the hub spent of a limit), `not_modified` (a `304`, not counted by GitHub),
+    `refused` (an answer of GitHub's rate limit, status `rate_limited`, which GitHub does not deduct), `no_answer` (a timeout, a cancellation such as the caller's `asyncio.timeout`, a failed connection or another error before an answer; the exception goes on unchanged)
+  - Status: `ok`, `not_modified`, `unauthorized`, `not_found`, `rate_limited`, `refused`, `server_error`, `timeout` (httpx's timeout or a cancellation), `unreachable`, `failed` (any other exception, a `KeyboardInterrupt` or `SystemExit` included)
+  - Type: counter
+  - Labels: `exit`, `caller`, `resource`, `endpoint`, `outcome`, `status` / –
+- Metric: `agent_hub_github_delivery_bytes_total` (bytes of the stored GitHub deliveries' bodies since the hub process started, by event; the bytes per delivery are this over `agent_hub_github_deliveries_total`; hub textfile, ADR-2032 S0, W4 of ADR-1937; Grafana rule `agent-hub-github-deliveries-fill-disk`)
+  - Type: counter
+  - Labels: `event`
+- Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
+  - Type: counter
+  - Labels: `type`, `endpoint`, `outcome`
 - Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `replay`; hub textfile, ADR-798 addendum 1) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
   - Type: counter / gauge
   - Labels: `event` / `reason` / –
@@ -807,6 +825,9 @@ The rules:
 - Rule: `agent-hub-data-volume-critical` (critical, ADR-111 addendum 2026-12-07)
   - Expression (sketch): `max by (server) (agent_hub_data_volume_used_ratio) > 0.9`
   - For: 5m
+- Rule: `agent-hub-github-deliveries-fill-disk` (warning, ADR-2032 S0, W4 of ADR-1937 section 4.8)
+  - Expression (sketch): `max by (server) (agent_hub_data_volume_free_bytes) / clamp_min(sum by (server) (rate(agent_hub_github_delivery_bytes_total[6h])) * 86400, 1) < 30` - the free disk lasts fewer than 30 days at the stored deliveries' bytes per day of the last six hours (the hub deletes no delivery); the operator sizes the disk (ADR-1937 section 4.8)
+  - For: 60m
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
   - For: 0m
@@ -1178,7 +1199,8 @@ The ranges are those of §6.3; the bars are the UTC hours the range's window tou
 
 **Measurement.**
 The figures are those of the runner capacity per person (§6.3): the core-seconds of the 5-minute rollups of the sessions and work VMs, each with the person and workgroup of `runner_usage_entity`, only of the workgroups the caller reads.
-The rollup pass keeps them per workgroup, UTC hour, person and kind in `runner_usage_hour`, per workgroup, hour and kind in `runner_usage_hour_kind` and per workgroup, UTC day and person in `runner_usage_person_day` (migration `20261215132200_runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FILL`).
+The rollup pass keeps them per workgroup, UTC hour, person and kind in `runner_usage_hour`, per workgroup, hour and kind in `runner_usage_hour_kind`,
+per workgroup, hour and person in `runner_usage_person_hour` (migration `20261222135242_runner_usage_person_hour`) and per workgroup, UTC day and person in `runner_usage_person_day` (migration `20261215132200_runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FILL`).
 It recomputes every hour a received sample or a newly recorded CI VM touches (`TOUCHED_HOURS`) and back-fills the history the same way in bounded, restartable steps behind `runner_usage_entity` (`hours_before`).
 The hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`, in `numeric`.
 The cores of a raw sample are one expression for every reader (`agent_hub.monitoring.rollup.cores`): the runner's host value `cpu_ratio`, else the busy share measured inside the guest (`cpu_busy_ratio`) times the configured vCPUs (`cpus`).
@@ -1200,7 +1222,7 @@ Nothing is estimated, and the runner sends nothing new.
 
 **The answer.**
 Per hour everybody's core-seconds, one line per kind (always all three), and the people: a bar has at most four parts, one colour each, so the answer names every person with use while there are at most four, else the three who used most and the hub's sum of the others (`people_rest`, per hour everybody's hour less the three shown), with the number of people (`people_count`).
-Who used most is read from the day sums `runner_usage_person_day` for the whole UTC days of the window and from `runner_usage_hour` for the hours of the days at its edges; the lines of the kinds and the hours from `runner_usage_hour_kind`, the lines of the people shown from `runner_usage_hour` by its index on the person.
+Who used most is read from the day sums `runner_usage_person_day` for the whole UTC days of the window and from `runner_usage_hour` for the hours of the days at its edges; the lines of the kinds and the hours from `runner_usage_hour_kind`, the lines of the people shown from `runner_usage_person_hour` (one row per hour and person, not per kind) by its index on the person.
 So a request reads a bounded number of rows per hour, whatever the number of people.
 
 **The bound of 100 ms.**

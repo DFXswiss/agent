@@ -458,6 +458,36 @@ def test_a_running_light_check_keeps_no_vm_when_its_pull_request_becomes_an_unla
     assert link.ops("check")[-1]["key"].endswith("/lint#1")
 
 
+def test_a_check_waiting_for_room_names_its_reason_again_when_its_label_comes_back(tmp_path: Path) -> None:
+    """Regression of 2026-12-22: a light check of a labelled draft waits for room and says so; the label is removed -
+    it is paused and its wait ends (`Controller._unwait`); the label set again with still no room - its status names
+    the reason again, since the new wait began, instead of falling back to a plain "queued"."""
+    control, link, github, _clock, _logs, _orders = _mixed(tmp_path)
+    wall = [WALL]
+    control.wall = lambda: wall[0]
+    link.fits = {4: False}
+    labelled = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    github.open = labelled
+    _tick(control)
+    _tick(control)
+    room = "queued: no room for a 4-core CI VM on this device"
+    assert _statuses(github, "agent/lint")[-1] == ("pending", f"{room} since 13:46 UTC")
+    run = control.heads[(REPO, 7)].runs[0]
+    assert run.wait_since == WALL
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _tick(control)
+    assert _statuses(github, "agent/lint")[-1] == ("pending", PAUSED)
+    paused = control.heads[(REPO, 7)].runs[0]  # the same run, read again (its fields as they are now)
+    assert paused is run
+    assert (paused.waiting, paused.wait_since, paused.wait_at) == (None, None, None)
+    wall[0] = WALL + 3600.0
+    github.open = labelled
+    _tick(control)
+    assert _started(link) == []
+    assert _statuses(github, "agent/lint")[-1] == ("pending", f"{room} since 14:46 UTC")
+    assert run.wait_since == WALL + 3600.0
+
+
 def test_a_light_check_a_command_names_runs_on_an_unlabelled_draft(tmp_path: Path) -> None:
     """Review 2 of #889, finding 2.7: a command naming a light check on a draft without the label `ci` starts it - it
     is not paused for ever - and it is not stopped while the pull request stays such a draft."""

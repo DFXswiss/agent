@@ -18,9 +18,12 @@ election of before holds).
 from __future__ import annotations
 
 import threading
+from collections.abc import Collection
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
+from agent_hub.central import store as central_store
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, HubConfig
 from agent_hub.features import MULTI_AGENT, OFF, Switches
 
@@ -79,3 +82,25 @@ def family_ignored(family: str | None) -> bool:
     (`agent_hub.usage.outbox.handle_quota`, nothing stored) and of the models area's (`agent_hub.models.outbox.
     quota_read`, no limit ended and no decision left), so the two cannot drift apart."""
     return family is not None and not features().enabled(MULTI_AGENT)
+
+
+def family_refused(family: str | None, device: UUID, central: Collection[UUID]) -> bool:
+    """A `quota` item of the second program's login (`family`) from a device that is no central executor taking the
+    measurement (`central`, `agent_hub.central.store.measuring`) is refused like a device that does not poll the owner
+    (`403 forbidden`): only a central executor reads that login's quota, never a device that provides VMs (rule E-62;
+    decision of 2026-12-22, variant B, ADR-1027). Without a central executor no device reads it. The one predicate of
+    the usage area's handler (`agent_hub.usage.outbox.handle_quota`, nothing stored) and of the models area's
+    (`agent_hub.models.outbox.quota_read`, no limit ended and no decision left), so the two cannot drift apart."""
+    return family is not None and device not in central
+
+
+def measuring(item: Any) -> list[UUID]:
+    """The central executors that take the measurement for one outbox item (`agent_hub.central.store.measuring` under
+    the bound root key), read once per item: the first handler of the item's chain reads them and keeps them on the
+    item context (`agent_hub.outbox.base.ItemContext.measuring`), every later one takes that list (rule E-87: the usage
+    area's `handle_quota` and the models area's `quota_read` judge `family_refused` with the same list, read once)."""
+    found: list[UUID] | None = getattr(item, "measuring", None)
+    if found is None:
+        found = central_store.measuring(item.connection, root_key())
+        item.measuring = found
+    return found

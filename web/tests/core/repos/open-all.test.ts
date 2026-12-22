@@ -1,0 +1,147 @@
+// U-WEB-core-open-all (ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md): the read of every open pull request
+// of the overview repositories - the query of only the filters that are set, the answer as the hub gives it (state,
+// blockers, task, person, who acts next, the total and the next page), every malformed answer refused, and the pages a
+// "Load more" or "Load all" asked for read one after the other.
+import { describe, expect, it } from 'vitest';
+import { loadOpenAll, openAllQuery, readOpenAll } from '../../../src/core/repos/openAll';
+import { taskWorld } from '../tasks/world';
+
+const ROW = {
+  id: '01900000-0000-7000-8000-000000000010',
+  repo: 'Example-Org/App',
+  number: 42,
+  title: 'Add the export',
+  author: 'example-user',
+  draft: false,
+  base: 'develop',
+  release: false,
+  created_at: '2026-12-20T08:00:00.000Z',
+  updated_at: '2026-12-22T09:00:00.000Z',
+  changed_at: '2026-12-22T09:05:00.000Z',
+  state: 'review',
+  blockers: ['checks_running', 'review2_missing'],
+  task: { id: '01900000-0000-7000-8000-000000000020', number: 17 },
+  task_hidden: false,
+  person_id: '01900000-0000-7000-8000-000000000001',
+  next: 'person',
+};
+
+describe('the query of one page', () => {
+  it('names only the filters that are set and leaves the default kind and order out', () => {
+    expect(openAllQuery({ kind: 'feature' }, null).toString()).toBe('');
+    expect(
+      openAllQuery({ kind: 'feature', repo: '', state: '', age: '', person: null, sort: 'newest' }, null).toString(),
+    ).toBe('');
+    expect(
+      openAllQuery(
+        { kind: 'release', repo: 'Example-Org/App', state: 'ready', age: 'week', person: 'none', sort: 'state' },
+        'after-id',
+      ).toString(),
+    ).toBe('kind=release&repo=Example-Org%2FApp&state=ready&age=week&person=none&sort=state&after=after-id');
+    expect(openAllQuery({ kind: 'feature', person: '' }, null).toString()).toBe('');
+  });
+});
+
+describe('the answer of the hub', () => {
+  it('reads a page with every field of a row and the next page while there is more', async () => {
+    const t = await taskWorld();
+    const targets: string[] = [];
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
+      targets.push(target);
+      return {
+        total: 3,
+        uncounted: 1,
+        pulls: [ROW, { ...ROW, task: null, person_id: null }],
+        more: true,
+        next: ROW.id,
+      };
+    });
+    const page = await loadOpenAll(t.context, t.org, { kind: 'feature', state: 'review' }, null);
+    expect(targets).toEqual([`/v1/orgs/${t.org}/pulls/open-all?state=review`]);
+    expect(page.total).toBe(3);
+    expect(page.uncounted).toBe(1);
+    expect(page.next).toBe(ROW.id);
+    expect(page.pulls[0]).toEqual({
+      id: ROW.id,
+      repo: 'Example-Org/App',
+      number: 42,
+      title: 'Add the export',
+      author: 'example-user',
+      draft: false,
+      base: 'develop',
+      release: false,
+      createdAt: ROW.created_at,
+      updatedAt: ROW.updated_at,
+      changedAt: ROW.changed_at,
+      state: 'review',
+      blockers: ['checks_running', 'review2_missing'],
+      task: { id: ROW.task.id, number: 17 },
+      taskHidden: false,
+      personId: ROW.person_id,
+      next: 'person',
+    });
+    expect(page.pulls[1]!.task).toBeNull();
+    await loadOpenAll(t.context, t.org, { kind: 'feature' }, null);
+    expect(targets[1]).toBe(`/v1/orgs/${t.org}/pulls/open-all`);
+  });
+
+  it('refuses every answer of another form', async () => {
+    const t = await taskWorld();
+    const answers: unknown[] = [
+      null,
+      { total: -1, uncounted: 0, pulls: [], more: false, next: null },
+      { total: 0, uncounted: 0.5, pulls: [], more: false, next: null },
+      { total: 0, uncounted: 0, pulls: {}, more: false, next: null },
+      { total: 0, uncounted: 0, pulls: [], more: 'no', next: null },
+      { total: 0, uncounted: 0, pulls: [], more: false, next: 7 },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, state: 'merged' }], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, blockers: ['weather'] }], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, blockers: 'draft' }], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, next: 'someone' }], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, task: { id: 7, number: 1 } }], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, task: 'task' }], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, task: { id: ROW.id, number: -2 } }], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, person_id: 3 }], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, task_hidden: 'no' }], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, number: 'one' }], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, draft: null }], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, release: null }], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, changed_at: null }], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [7], more: false, next: null },
+    ];
+    let index = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => answers[index]);
+    for (index = 0; index < answers.length; index += 1) {
+      await expect(loadOpenAll(t.context, t.org, { kind: 'feature' }, null), String(index)).rejects.toThrow();
+    }
+  });
+});
+
+describe('the pages a list asked for', () => {
+  it('reads them one after the other, each after the last row of the one before, and stops at the last', async () => {
+    const t = await taskWorld();
+    const afters: (string | null)[] = [];
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
+      const after = new URL(target, 'https://hub.example').searchParams.get('after');
+      afters.push(after);
+      const page = after === null ? 1 : Number(after.slice(-1)) + 1;
+      const id = `01900000-0000-7000-8000-00000000000${page}`;
+      return {
+        total: 3,
+        uncounted: 0,
+        pulls: [{ ...ROW, id, number: page }],
+        more: page < 3,
+        next: page < 3 ? id : null,
+      };
+    });
+    const two = await readOpenAll(t.context, t.org, { kind: 'release' }, 2);
+    expect(two.pulls.map((pull) => pull.number)).toEqual([1, 2]);
+    expect(two.next).toBe('01900000-0000-7000-8000-000000000002');
+    expect(two.pages).toBe(2);
+    expect(afters).toEqual([null, '01900000-0000-7000-8000-000000000001']);
+    const all = await readOpenAll(t.context, t.org, { kind: 'release' }, 40);
+    expect(all.pulls.map((pull) => pull.number)).toEqual([1, 2, 3]);
+    expect(all.next).toBeNull();
+    expect(all.total).toBe(3);
+  });
+});

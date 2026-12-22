@@ -636,6 +636,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
+        # the stored decision of a pull request (E-93, ADR-1869 part 1, 20261222132748_e93_pull_decision): a pass that
+        # changes nothing but its times keeps nothing
+        "core_pull_decision": (
+            Kept(ORG, ("repo_id", "number"), bumped=("assessed_at", "facts_built_at", "source_changed_at")),
+        ),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only
@@ -763,6 +768,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
+        "org_access_totals": (
+            "3c",
+            "the totals of an organization's members, passkeys, agents, sessions and devices, counted from those tables"
+            " and replaced only by the job's own steps (orgs.access_totals, ADR-1811); never deleted, not exported",
+        ),
         "metric_latest": (
             "3c",
             "the key, device, session and state of the newest sample of each entity, replaced only by a newer sample;"
@@ -808,6 +818,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the sums of runner_usage_hour per workgroup, UTC hour and kind, replaced only by their recomputation"
             " (monitoring.rollup.HOUR_KINDS_FILL)",
+        ),
+        "runner_usage_person_hour": (
+            "3c",
+            "the sums of runner_usage_hour per workgroup, UTC hour and person, replaced only by their recomputation"
+            " (monitoring.rollup.PERSON_HOURS_FILL)",
         ),
         "runner_usage_person_day": (
             "3c",
