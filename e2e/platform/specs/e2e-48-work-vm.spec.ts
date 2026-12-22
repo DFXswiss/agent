@@ -79,7 +79,8 @@ test('@E2E-48 @needs-vm @needs-workvm the session gets a work VM, runs and fixes
   await platformDevice(orchestrator);
   await orchestrator.call('POST', '/runners/workvm', { enable: true, pool_size: 1 });
   await poolReady(orchestrator);
-  // the warm pool: one started work VM waits for the first request (its cold start is measured below)
+  // the warm pool: one entry is started only to measure its cold start (below); no work VM request takes it, since
+  // its entries have 4 cores and a work VM has exactly 1 (ADR-2054)
   await expect
     .poll(
       async () =>
