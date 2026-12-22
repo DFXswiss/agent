@@ -2277,6 +2277,13 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("kind", T),
         ("core_seconds", N),
     ],
+    # the same sums per workgroup, UTC hour and person (20261222135242_runner_usage_person_hour)
+    "runner_usage_person_hour": [
+        ("wg_id", U),
+        ("ts", TS),
+        ("owner_id", U),
+        ("core_seconds", N),
+    ],
     # the same sums per workgroup, UTC day and person (20261215132200_runner_usage_hour)
     "runner_usage_person_day": [
         ("wg_id", U),
@@ -3420,6 +3427,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "runner_usage_day": ("wg_id", "day", "owner_id", "entity_kind"),  # migration 20261215032233_runner_usage
     "runner_usage_hour": ("wg_id", "ts", "owner_id", "kind"),  # migration 20261215132200_runner_usage_hour
     "runner_usage_hour_kind": ("wg_id", "ts", "kind"),  # migration 20261215132200_runner_usage_hour
+    "runner_usage_person_hour": ("wg_id", "ts", "owner_id"),  # migration 20261222135242_runner_usage_person_hour
     "runner_usage_person_day": ("wg_id", "day", "owner_id"),  # migration 20261215132200_runner_usage_hour
     "ci_vm": ("vm_id", "session_id"),  # migration 20261215132200_runner_usage_hour
     "test_vm": ("vm_id", "session_id"),  # ADR-1836, migration 20261219183000_test_vm
@@ -4437,6 +4445,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "runner_usage_day",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "runner_usage_hour",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "runner_usage_hour_kind",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
+            "runner_usage_person_hour",  # derived, never deleted (E-66, 20261222135242_runner_usage_person_hour)
             "runner_usage_person_day",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "test_vm",  # derived, never deleted (E-66, ADR-1836, migration 20261219183000_test_vm)

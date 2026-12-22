@@ -108,6 +108,7 @@ def test_the_hours_hold_exactly_the_two_hour_sums_and_the_route_adds_up(watch: W
     assert watch.desk.rows(
         "SELECT wg_id, ts, kind, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
     ) == watch.desk.rows("SELECT * FROM hub.runner_usage_hour_kind ORDER BY 1, 2, 3")
+    assert_person_hours(watch)
     # every person's day holds the sum of its hours
     assert watch.desk.rows(
         "SELECT wg_id, (ts AT TIME ZONE 'UTC')::date, owner_id, sum(core_seconds) FROM hub.runner_usage_hour"
@@ -137,6 +138,19 @@ def test_the_hours_hold_exactly_the_two_hour_sums_and_the_route_adds_up(watch: W
         window.end,
     )[0]
     assert admin["total"] == pytest.approx(expected)
+
+
+def assert_person_hours(watch: Watch) -> None:
+    """Every person's hour of `runner_usage_person_hour` holds the sum of the person's rows of the hour over the kinds
+    (`rollup.PERSON_HOURS_FILL` of the pass, `PERSON_HOURS_RANGE` of the back-fill), one row per key of the hours."""
+    found = watch.desk.rows("SELECT * FROM hub.runner_usage_person_hour ORDER BY 1, 2, 3")
+    assert found
+    assert (
+        watch.desk.rows(
+            "SELECT wg_id, ts, owner_id, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+        )
+        == found
+    )
 
 
 KINDS_SQL = "SELECT kind, sum(core_seconds) > 0 FROM hub.runner_usage_hour GROUP BY 1 ORDER BY 1"
@@ -169,6 +183,7 @@ def assert_moved_to_ci(watch: Watch) -> None:
     assert watch.desk.rows(
         "SELECT wg_id, ts, kind, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
     ) == watch.desk.rows("SELECT * FROM hub.runner_usage_hour_kind ORDER BY 1, 2, 3")
+    assert_person_hours(watch)
 
 
 def test_a_ci_vm_known_late_moves_to_ci_on_the_next_pass_without_a_new_sample(watch: Watch) -> None:
@@ -305,6 +320,7 @@ def test_a_test_vm_known_late_moves_to_its_kind_and_counts_once(watch: Watch) ->
     assert watch.desk.rows(
         "SELECT wg_id, ts, kind, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
     ) == watch.desk.rows("SELECT * FROM hub.runner_usage_hour_kind ORDER BY 1, 2, 3")
+    assert_person_hours(watch)
 
 
 def test_a_work_vm_with_the_id_of_a_test_vm_of_another_session_stays_a_work_vm(watch: Watch) -> None:
@@ -356,7 +372,8 @@ def test_a_rollup_stored_before_the_rule_keeps_its_value(watch: Watch) -> None:
 
 
 def hour_rows(watch: Watch, wg: str, user: str, at: Any, core: float, *, kind: str = "session") -> None:
-    """A row of `runner_usage_hour` and its rows of the kind and the person's day, as the rollup pass writes them."""
+    """A row of `runner_usage_hour` and its rows of the kind, the person's hour and the person's day, as the rollup pass
+    writes them."""
     watch.desk.execute(
         "INSERT INTO hub.runner_usage_hour (wg_id, ts, owner_id, kind, core_seconds) VALUES (%s, %s, %s, %s, %s)",
         wg,
@@ -372,6 +389,15 @@ def hour_rows(watch: Watch, wg: str, user: str, at: Any, core: float, *, kind: s
         wg,
         at,
         kind,
+        core,
+    )
+    watch.desk.execute(
+        "INSERT INTO hub.runner_usage_person_hour (wg_id, ts, owner_id, core_seconds) VALUES (%s, %s, %s, %s)"
+        " ON CONFLICT (wg_id, ts, owner_id) DO UPDATE SET core_seconds = hub.runner_usage_person_hour.core_seconds"
+        " + EXCLUDED.core_seconds",
+        wg,
+        at,
+        user,
         core,
     )
     watch.desk.execute(

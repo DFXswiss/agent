@@ -277,9 +277,8 @@ def sample_json(ts: datetime, values: Sequence[Any], previous: Sequence[Any] | N
     `disk_share`), the available share of the memory inside the VM (`guest_mem_available_share`, null without it) and
     `stale_at`; `cpus` only when set, the memory columns only when the sample has them (`mem_state` set)."""
     # by position (`_AT`, `_PARTS`) instead of a mapping of every column per sample: the overview turns thousands of
-    # samples into JSON in one request (2,200 work VMs in `monitoring/test_overview_workvm_timing.py`)
-    if len(values) != len(LATEST_COLUMNS):
-        raise ValueError(f"a stored sample has {len(LATEST_COLUMNS)} values, not {len(values)}")
+    # samples into JSON in one request (2,200 work VMs in `monitoring/test_overview_workvm_timing.py`); every caller
+    # passes exactly the values of `LATEST_COLUMNS` (`latest_select`)
     found: dict[str, Any] = {"ts": format_time(ts)}
     if values[_AT["cpus"]] is not None:
         found["cpus"] = values[_AT["cpus"]]

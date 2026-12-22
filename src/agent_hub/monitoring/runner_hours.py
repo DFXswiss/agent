@@ -32,7 +32,8 @@ sums in `numeric`, the client sums nothing.
 or a kind holds over it: who used how much in the window (`TOTALS`: the whole UTC days from `runner_usage_person_day`,
 the hours of the days at its edges from `runner_usage_hour`), then the lines (`LINES`: the kinds and the hours from
 `runner_usage_hour_kind`, one row per workgroup, hour and kind, and the hours of the at most `SERIES` people shown from
-`runner_usage_hour` by its index `runner_usage_hour_owner`), each line as one row with its hours as arrays.
+`runner_usage_person_hour`, one row per workgroup, hour and person, by its index `runner_usage_person_hour_owner`), each
+line as one row with its hours as arrays.
 """
 
 from __future__ import annotations
@@ -75,7 +76,7 @@ line."""
 LINES = (
     "WITH k AS (SELECT r.ts, r.kind, sum(r.core_seconds) AS core FROM hub.runner_usage_hour_kind r"
     " WHERE r.wg_id = ANY(%(wgs)s::uuid[]) AND r.ts >= %(from)s AND r.ts < %(until)s GROUP BY 1, 2),"
-    " p AS (SELECT r.ts, r.owner_id, sum(r.core_seconds) AS core FROM hub.runner_usage_hour r"
+    " p AS (SELECT r.ts, r.owner_id, sum(r.core_seconds) AS core FROM hub.runner_usage_person_hour r"
     " WHERE r.owner_id = ANY(%(shown)s::uuid[]) AND r.wg_id = ANY(%(wgs)s::uuid[]) AND r.ts >= %(from)s"
     " AND r.ts < %(until)s GROUP BY 1, 2),"
     " h AS (SELECT ts, sum(core) AS core FROM k GROUP BY ts),"
