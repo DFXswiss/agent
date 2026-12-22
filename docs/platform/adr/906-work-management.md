@@ -478,7 +478,7 @@ the contract changes `contracts/changes/WM-03.md`).
   `409 conflict`, `follow_running`; every other write of a sub-task lands and leaves its topic to the job, so no
   request of a sub-task takes the trees' lock after the sub-task's row while a step moves it.
   The follow is the repair of a call of ADR-1191 and runs whatever the feature switch says (ADR-1191 section 6); only
-  its read route, the agent tool's `task follow` and the line of the task page belong to the feature.
+  its read route, the agent tool's `task subtasks-follow` and the line of the task page belong to the feature.
   A writer that does not name the task in the setting `hub.subtask_follow` - the previous hub code, a session of the
   owner - still moves the sub-tasks in its update through the trigger `task_subtask_topic`.
   A move under another epic changes the epic every sub-task derives when its row is read: the request records that

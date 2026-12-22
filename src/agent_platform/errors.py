@@ -657,7 +657,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "use `--text` instead."
     ),
     ("invalid_argument", "follow_wait"): (
-        "`task follow --wait` takes 0 to 600 seconds; nothing was asked. Run it again with a wait in that range."
+        "`task subtasks-follow --wait` takes 0 to 600 seconds; nothing was asked. Run it again with a wait in that "
+        "range."
     ),
     ("invalid_argument", "mention_arguments"): (
         "`task mention` names one to twenty members and takes exactly one of `--event` (a text you wrote already) "

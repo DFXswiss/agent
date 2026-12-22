@@ -428,7 +428,7 @@ def _race(desk: Desk, first: Callable[[Any], None], second: Callable[[], Any]) -
     def run() -> None:
         try:
             out["result"] = second()
-        except BaseException as error:  # pragma: no cover - only when the second writer fails
+        except BaseException as error:
             out["error"] = error
 
     with desk.hub.pool.connection() as connection:
@@ -442,7 +442,7 @@ def _race(desk: Desk, first: Callable[[Any], None], second: Callable[[], Any]) -
                 time.sleep(0.02)
         thread.join(30)
     assert not thread.is_alive()
-    if "error" in out:  # pragma: no cover - only when the second writer fails
+    if "error" in out:
         raise out["error"]
     return out["result"]
 

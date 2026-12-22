@@ -1307,6 +1307,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: – (agent only until the web package WM-17 builds them on the task page: watch a task and stop watching it, the list of its watchers with the hub's total, add another person as a watcher; the creator, each assignee and each mentioned person watch by themselves; work management, behind its switch; ADR-906 §9, work package WM-16a)
   - Command: `task watch --task`, `task unwatch --task`, `task watchers --task --limit --before --add`
   - State: done
+- Action: task-subtasks-follow
+  - Screen: screens/task (the calm line under the heading of a task's children while its sub-tasks follow a move to another topic: how many are still to go, or how many stayed behind and why; inventory V39)
+  - Command: `task subtasks-follow --task --wait`
+  - State: done
 - Action: task-mentions
   - Screen: – (agent only until the web package WM-17 builds the mention picker: name to the hub whom a text of a task mentions – a prompt sent with the command, or a prompt or whiteboard entry written before –, so that the person watches the task and is notified; work management, behind its switch; ADR-906 §9, work package WM-16a)
   - Command: `task mention --task --user --text|--event`
@@ -1642,6 +1646,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-watchers
 - Route: `POST /v1/tasks/{task}/watchers`
   - Actions: task-watchers
+- Route: `GET /v1/tasks/{task}/follow`
+  - Actions: task-subtasks-follow
 - Route: `POST /v1/tasks/{task}/mentions`
   - Actions: task-mentions
 - Route: `GET /v1/tasks/{task}/worklogs`

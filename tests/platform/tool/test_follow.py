@@ -1,5 +1,6 @@
-"""The agent tool's `task follow` (ADR-906 section 2; inventory V39): the follow of a moved task's sub-tasks as the hub
-answers it, the wait while it runs, and every answer of the hub that does not fit refused instead of shown. The account
+"""The agent tool's `task subtasks-follow` (ADR-906 section 2; inventory V39): the follow of a moved task's sub-tasks
+as the hub answers it, the wait while it runs, and every answer of the hub that does not fit refused instead of shown.
+The account
 is a stand-in that answers the hub's routes (`/v1/config` with the feature, the task's follow) and the task's link is
 the one `agent_platform.weblinks.of_task` gives, taken as given here."""
 
@@ -162,7 +163,7 @@ def test_the_command_is_one_of_work_management() -> None:
 
     tree = Tree()
     follow.register(tree)  # type: ignore[arg-type]
-    work, writes = tree.found["task follow"]
+    work, writes = tree.found["task subtasks-follow"]
     assert (writes, tree.arguments) == (False, ["--task", "--wait"])
     hub = Hub({"task_id": TASK, "follow": None})
     assert work(hub, Args(), None)["follow"] is None
