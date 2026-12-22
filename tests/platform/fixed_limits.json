@@ -1326,7 +1326,8 @@
    "LIMITS": "resource",
    "MAX_BRIDGE_WAITING": "rate",
    "MAX_DIALED": "rate",
-   "MAX_TUNNELS": "rate"
+   "MAX_TUNNELS": "rate",
+   "SOCKET_PATH_MAX": "external"
   },
   "src/agent_runner/login/full_login.py": {
    "MAX_EXPIRY_MS": "integer",

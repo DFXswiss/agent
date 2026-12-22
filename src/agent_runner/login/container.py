@@ -767,8 +767,9 @@ class ContainerSandbox(ProcessSandbox):
 
 
 SOCKET_PATH_MAX = 103
-"""The longest socket path bound here, in bytes: a Unix socket address holds 108 bytes on Linux and 104 on macOS, the
-terminating zero included."""
+"""The longest socket path bound here, in bytes: the size of `sun_path` on macOS (104 bytes) less its terminating zero,
+a fixed property of the operating system's socket address and no tunable limit; macOS is the stricter of the two
+platforms (Linux: 108 bytes)."""
 
 
 def _private_dir(path: Path) -> bool:
