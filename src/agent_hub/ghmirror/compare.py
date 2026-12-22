@@ -121,7 +121,8 @@ def review_cause(row: Sequence[Any]) -> tuple[str, tuple[str, ...]]:
     if row[8] is None:
         return "not_projected", ()
     names = ("run", "head_sha", "result", "defects", "model", "blocks_merge", "author")
-    differ = tuple(name for index, name in enumerate(names) if row[1 + index] != row[9 + index])
+    ours = (*row[9:15], row[15] or GHOST)
+    differ = tuple(name for index, name in enumerate(names) if row[1 + index] != ours[index])
     if row[16]:
         return "ended", differ
     return ("projection", differ) if differ else ("equal", ())

@@ -16,7 +16,9 @@ and 4.2). Pure functions, no database.
   request's, the digest of its text, and the A38 review record the hub's parser reads from it
   (`agent_hub.pulls.a38_reviews.read_comment_once`, with `agent_hub.pulls.store.blocks_merge_of`), so no second parser
   exists.
-- **`label`** (`LabelFact`) `created`, `edited` and `deleted`.
+- **`label`** (`LabelFact`) `created`, `edited` and `deleted`. A label object carries no time, so its order is the
+  order of the deliveries (`agent_hub.ghmirror.store`): `created` keeps a label only when the mirror holds none of that
+  ID (`Facts.labels`, as a label a pull request names), `edited` replaces it (`Facts.label`), and `deleted` is final.
 
 Every other event, and an action of these events that `ACTIONS` does not name, is skipped and counted by its name
 (`Facts.skipped`): its body stays stored, and a later version of the projector projects it from there. The repository
@@ -279,6 +281,9 @@ class Facts:
     pull: PullFact | None = None
     pull_event: PullEventFact | None = None
     labels: tuple[LabelFact, ...] = ()
+    """Labels kept when they are new: those a pull request names and the one a `label` `created` names."""
+    label: LabelFact | None = None
+    """The label a `label` `edited` or `deleted` changes."""
     comment: CommentFact | None = None
     skipped: str | None = None
     """The name a skipped delivery is counted by: the event, or `<event>.<action>` for an action not projected."""
@@ -455,5 +460,5 @@ def read(event: str, payload: Mapping[str, Any]) -> Facts:
         return Facts(repo=found, pull=pull, pull_event=pull_event, labels=labels)
     if event == "issue_comment":
         return Facts(repo=found, comment=_comment(action, payload, found))
-    entry = label(_obj(payload.get("label")), found.id, deleted=action == "deleted")
-    return Facts(repo=found, labels=(_need(entry, "label"),))
+    entry = _need(label(_obj(payload.get("label")), found.id, deleted=action == "deleted"), "label")
+    return Facts(repo=found, labels=(entry,)) if action == "created" else Facts(repo=found, label=entry)

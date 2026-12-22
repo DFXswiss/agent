@@ -10,8 +10,10 @@ key or a unique index (`STATEMENTS`):
   (`END_REVIEW`);
 - a pull request event is inserted once (`ADD_EVENT`, the unique index `gh_pull_event_once` makes a second hook's
   copy nothing);
-- the labels a pull request names are inserted when they are new (`ADD_LABELS`, one statement for all of them); a
-  `label` delivery is read and written like a repository, in the order of the deliveries, since a label has no time.
+- the labels a pull request or a `label` `created` names are inserted when they are new (`ADD_LABELS`, one statement
+  for all of them); a `label` `edited` or `deleted` is read and written like a repository (`FIND_LABEL`,
+  `WRITE_LABEL`), in the order of the deliveries, since a label object carries no time: of two renames of one label
+  delivered out of order the later delivery wins, which only the import of S3c and the anchor of S7 correct.
 
 **Order rules** (`decide`): a row marked deleted is final; a delivery that deletes wins over every other one; else the
 newer `as_of` wins and an older one changes nothing; at the same `as_of` the same digest is the same fact (two hooks,
@@ -264,14 +266,13 @@ def _pull(connection: Any, applied: Applied, pull: PullFact, seq: int, now: date
     _settle(connection, applied, Subject("pull", pull.id, pull.repository_id), decision, (seq, now))
 
 
-def _labels(connection: Any, labels: tuple[LabelFact, ...], repository_id: int, seq: int, now: datetime) -> None:
-    """The labels a pull request names, inserted when new (their changes come with `label` deliveries)."""
-    if not labels:
-        return
+def _labels(connection: Any, labels: tuple[LabelFact, ...], seq: int, now: datetime) -> None:
+    """The labels a pull request or a `label` `created` names, inserted when new (their changes come with `label`
+    `edited` and `deleted`)."""
     connection.execute(
         ADD_LABELS,
         (
-            repository_id,
+            labels[0].repository_id,
             seq,
             now,
             [entry.id for entry in labels],
@@ -351,9 +352,10 @@ def apply(connection: Any, found: Facts, seq: int, now: datetime) -> Applied:
         _repo(connection, applied, found.repo, seq, now)
     if found.pull is not None:
         _pull(connection, applied, found.pull, seq, now)
-        _labels(connection, found.labels, found.pull.repository_id, seq, now)
-    elif found.labels:
-        _label(connection, applied, found.labels[0], seq, now)
+    if found.labels:
+        _labels(connection, found.labels, seq, now)
+    if found.label is not None:
+        _label(connection, applied, found.label, seq, now)
     if found.pull_event is not None:
         event = found.pull_event
         connection.execute(

@@ -1,0 +1,77 @@
+"""What an operator sees of the mirror (ADR-2032 S3a, `agent_hub.ghmirror.figures`): the projector's position, its
+lag, its outcomes by name, the open reasons and the comparison's differences, in the hub's textfile only while the
+switch `github_mirror` is on."""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import timedelta
+from pathlib import Path
+
+from agent_doubles.github import webhooks as gh
+from agent_hub.config import HubConfig
+from agent_hub.features import GITHUB_MIRROR, Switches
+from agent_hub.ghmirror import figures
+from agent_hub.scheduler import settings
+from agent_hub.storage import textfile
+from tests.platform.hub.conftest import FIXED_NOW
+from tests.platform.hub.ghmirror.support import Connection, Sent, deliver, double, pull, stored, stored_body
+
+NOW = FIXED_NOW
+
+
+def test_the_figures_name_the_position_the_lag_the_outcomes_the_reasons_and_the_differences(
+    writer: Connection,
+) -> None:
+    empty = figures.measure(writer, NOW)
+    assert empty == figures.Figures(0, 0, 0.0, (), (), (), (), ())
+    one_way = Sent("pull_request", gh.pull_request(double(), pull(labels=["a"]), "labeled", 3000))
+    other = Sent("pull_request", gh.pull_request(double(), pull(labels=["b"]), "labeled", 3000))
+    stored_body(writer, "pull_request", b"not json", NOW)
+    deliver(writer, [one_way, other, Sent("check_run", gh.event_payload("check_run", double()))], NOW)
+    stored(writer, one_way, NOW + timedelta(seconds=10))
+    writer.execute(
+        "INSERT INTO hub.gh_compare (id, subject, cause, fields, since) VALUES"
+        " (gen_random_uuid(), 'pull', 'mirror_behind', '{draft}', now()), (gen_random_uuid(), 'pull', 'equal', '{}',"
+        " now())"
+    )
+    writer.execute("INSERT INTO hub.gh_count (day, outcome, name, count) VALUES (%s, 'pull', 'mirror_behind', 1)",
+                   (NOW.date(),))
+    found = figures.measure(writer, NOW + timedelta(seconds=40))
+    assert (found.position, found.behind, found.lag_seconds) == (4, 1, 30.0)
+    assert found.deliveries == (
+        ("projected", "pull_request", 2),
+        ("skipped", "check_run", 1),
+        ("unreadable", "pull_request", 1),
+    )
+    assert found.ties == (("gh_pull", 1),)
+    assert found.reasons == (("delivery", "unreadable", 1), ("pull", "tie", 1))
+    assert found.differences == (("pull", "mirror_behind", 1),)
+    assert found.found == (("pull", "mirror_behind", 1),)
+    shown = found.as_dict()
+    assert shown["behind"] == 1 and shown["ties"] == [{"table": "gh_pull", "count": 1}]
+    assert shown["differences_found"] == [{"subject": "pull", "cause": "mirror_behind", "count": 1}]
+    lines = figures.lines(found)
+    assert "agent_hub_github_mirror_lag_seconds 30.0" in lines
+    assert 'agent_hub_github_mirror_deliveries_total{outcome="skipped",name="check_run"} 1' in lines
+    assert 'agent_hub_github_mirror_reasons_open{kind="pull",cause="tie"} 1' in lines
+    assert 'agent_hub_github_mirror_differences{subject="pull",cause="mirror_behind"} 1' in lines
+    assert 'agent_hub_github_mirror_differences_total{subject="pull",cause="mirror_behind"} 1' in lines
+    assert 'agent_hub_github_mirror_ties_total{table="gh_pull"} 1' in lines
+    assert figures.lines(None) == []
+
+
+def test_the_textfile_names_the_mirror_only_while_its_switch_is_on(
+    writer: Connection, hub_config: HubConfig, tmp_path: Path
+) -> None:
+    settings.unbind()
+    assert figures.measured(writer, NOW) is None
+    try:
+        for on in (False, True):
+            features = Switches("local", frozenset({GITHUB_MIRROR}) if on else frozenset())
+            settings.bind(dataclasses.replace(hub_config, features=features))
+            target = textfile.write(writer, tmp_path, NOW.timestamp())
+            text = target.read_text(encoding="utf-8")
+            assert ("agent_hub_github_mirror_position 0" in text) is on
+    finally:
+        settings.unbind()
