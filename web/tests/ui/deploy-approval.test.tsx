@@ -307,6 +307,15 @@ describe('the approval page', () => {
     await waitFor(() => expect(screen.getAllByTestId('deploy.key')).toHaveLength(12));
     expect(screen.getAllByTestId('deploy.key')[0]).toHaveAttribute('data-state', 'signed');
     expect(screen.getByTestId('deploy.count')).toHaveAttribute('data-count', '1');
+    // no key signs a text that is not shown above it: the warning and every line of the request precede each button
+    expect(screen.getByTestId('deploy.warning')).toBeVisible();
+    const what = screen.getByTestId('deploy.lines.what');
+    const when = screen.getByTestId('deploy.lines.when');
+    expect(what).toHaveTextContent(`commit${COMMIT}`);
+    expect(when).toHaveTextContent('nonce');
+    for (const button of screen.getAllByTestId('deploy.sign.key')) {
+      expect(when.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
     const last = screen.getAllByTestId('deploy.sign.key').at(-1)!;
     expect(last).toHaveTextContent('Sign with approval key 12');
     fireEvent.click(last);

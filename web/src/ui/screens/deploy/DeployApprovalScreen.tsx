@@ -263,9 +263,7 @@ function Approval({
       data={{ 'data-status': load.kind }}
     >
       <div className="flex w-full min-w-0 max-w-2xl flex-col gap-4">
-        <p className="m-0 text-sm font-medium text-amber-900" role="note" data-testid="deploy.warning">
-          {t('deploy.warning')}
-        </p>
+        <Warning />
         {load.kind === 'loading' && <LoadingLine />}
         {load.kind === 'failed' && <FailedLine code={load.code} onRetry={reread} />}
         {load.kind === 'ready' && (
@@ -423,6 +421,9 @@ function AllKeys({
       intro={
         ready !== null && (
           <>
+            {/* every line of the request above the keys that sign it (ADR-849 section 2, "Blind signing") */}
+            <Warning />
+            <RequestCard view={ready.view} />
             <SigningHead view={ready.view} />
             {notice !== null && <NoticeLine notice={notice} />}
             {kept !== null && offered(ready.view) && (
@@ -580,6 +581,73 @@ function KeyList({ items, allTo }: { readonly items: readonly KeyItem[]; readonl
   );
 }
 
+/** The request as the target's device signed it, every line unabridged, with the compare link and an image's digest
+ *  and warning (ADR-849 section 2, "Blind signing"): on the page and above the keys of its sub-page, so no key signs
+ *  a text that is not shown above it. */
+function RequestCard({ view }: { readonly view: ApprovalView }) {
+  const { t } = useI18n();
+  const request = view.proposal?.request ?? null;
+  const secret = view.target.secret!;
+  const compare = request === null ? null : compareUrl(request);
+  const images = request === null ? [] : request.artifacts.flatMap((item) => imageOf(item) ?? []);
+  return (
+    <section className={CARD_SECTION} aria-label={t('deploy.request')} data-testid="deploy.request">
+      <h2 className={CARD_TITLE}>{t('deploy.request')}</h2>
+      <p className="m-0 text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="deploy.label">
+        {t('deploy.target', { label: secret.label })}
+      </p>
+      {request === null && view.proposal?.text != null && (
+        <pre className={`${VALUE} m-0 whitespace-pre-wrap`} data-testid="deploy.raw">
+          {view.proposal.text}
+        </pre>
+      )}
+      {request !== null && (
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className="flex min-w-0 flex-col gap-2" data-testid="deploy.lines.what">
+            {request.lines
+              .filter(([name]) => !LATER.includes(name))
+              .map(([name, value], index) => (
+                <Line key={`${name} ${index}`} name={name} value={value} />
+              ))}
+          </div>
+          {compare !== null ? (
+            <a className={LINK} href={compare} target="_blank" rel="noreferrer" data-testid="deploy.compare">
+              {t('deploy.compare')}
+            </a>
+          ) : (
+            <a className={LINK} href={commitUrl(request)} target="_blank" rel="noreferrer" data-testid="deploy.commit">
+              {t('deploy.commit')}
+            </a>
+          )}
+          {images.map((image) => (
+            <div key={image.digest} className="flex min-w-0 flex-col gap-1" data-testid="deploy.image">
+              <Line name={t('deploy.image.digest')} value={image.digest} />
+              <p className="m-0 text-xs text-amber-900">{t('deploy.image.warning')}</p>
+            </div>
+          ))}
+          <div className="flex min-w-0 flex-col gap-2" data-testid="deploy.lines.when">
+            {request.lines
+              .filter(([name]) => LATER.includes(name))
+              .map(([name, value]) => (
+                <Line key={name} name={name} value={value} />
+              ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The production warning above the request (ADR-849 section 7). */
+function Warning() {
+  const { t } = useI18n();
+  return (
+    <p className="m-0 text-sm font-medium text-amber-900" role="note" data-testid="deploy.warning">
+      {t('deploy.warning')}
+    </p>
+  );
+}
+
 function Ready({
   load,
   busy,
@@ -599,10 +667,6 @@ function Ready({
 }) {
   const { t } = useI18n();
   const { view, keys } = load;
-  const request = view.proposal?.request ?? null;
-  const secret = view.target.secret!;
-  const compare = request === null ? null : compareUrl(request);
-  const images = request === null ? [] : request.artifacts.flatMap((item) => imageOf(item) ?? []);
   const open = offered(view);
   const unsigned = unsignedKeys(keys, view);
   // one of the person's keys signed already: the page offers the next one at once
@@ -616,56 +680,7 @@ function Ready({
   );
   return (
     <>
-      <section className={CARD_SECTION} aria-label={t('deploy.request')} data-testid="deploy.request">
-        <h2 className={CARD_TITLE}>{t('deploy.request')}</h2>
-        <p className="m-0 text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="deploy.label">
-          {t('deploy.target', { label: secret.label })}
-        </p>
-        {request === null && view.proposal?.text != null && (
-          <pre className={`${VALUE} m-0 whitespace-pre-wrap`} data-testid="deploy.raw">
-            {view.proposal.text}
-          </pre>
-        )}
-        {request !== null && (
-          <div className="flex min-w-0 flex-col gap-2">
-            <div className="flex min-w-0 flex-col gap-2" data-testid="deploy.lines.what">
-              {request.lines
-                .filter(([name]) => !LATER.includes(name))
-                .map(([name, value], index) => (
-                  <Line key={`${name} ${index}`} name={name} value={value} />
-                ))}
-            </div>
-            {compare !== null ? (
-              <a className={LINK} href={compare} target="_blank" rel="noreferrer" data-testid="deploy.compare">
-                {t('deploy.compare')}
-              </a>
-            ) : (
-              <a
-                className={LINK}
-                href={commitUrl(request)}
-                target="_blank"
-                rel="noreferrer"
-                data-testid="deploy.commit"
-              >
-                {t('deploy.commit')}
-              </a>
-            )}
-            {images.map((image) => (
-              <div key={image.digest} className="flex min-w-0 flex-col gap-1" data-testid="deploy.image">
-                <Line name={t('deploy.image.digest')} value={image.digest} />
-                <p className="m-0 text-xs text-amber-900">{t('deploy.image.warning')}</p>
-              </div>
-            ))}
-            <div className="flex min-w-0 flex-col gap-2" data-testid="deploy.lines.when">
-              {request.lines
-                .filter(([name]) => LATER.includes(name))
-                .map(([name, value]) => (
-                  <Line key={name} name={name} value={value} />
-                ))}
-            </div>
-          </div>
-        )}
-      </section>
+      <RequestCard view={view} />
 
       <section className={CARD_SECTION} aria-label={t('deploy.status')} data-testid="deploy.status">
         <h2 className={CARD_TITLE}>{t('deploy.status')}</h2>
