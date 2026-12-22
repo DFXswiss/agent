@@ -780,6 +780,8 @@
    "limit": "external"
   },
   "src/agent_hub/github_budgets/store.py": {
+   "FOLD_MAX_REPORTS": "rate",
+   "FOLD_MAX_WEIGHT": "rate",
    "limit": "external",
    "limit_word": "external"
   },

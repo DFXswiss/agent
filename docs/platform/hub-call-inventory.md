@@ -1950,6 +1950,15 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   - with the delete first, six runs, fold pass 38.49 / 61.15 / 63.62, 38.75 / 44.35 / 58.57, 38.85 / 67.32 / 182.38, 38.06 / 56.59 / 65.97, 37.05 / 47.27 / 53.50, 37.78 / 51.20 / 58.62, audit lock held at most 26.19, 17.31, 155.94, 17.97, 18.28, 22.63;
   - the third of these runs failed on one pass whose COMMIT took 143.7 ms, with no other statement over 100 ms and no checkpoint logged during the passes; the other five held every pass and statement within 100 ms;
   - report (one run): 28.13 / 43.07 / 59.74.
+- With a quarter of the work per pass (`store.FOLD_MAX_REPORTS` 8, `store.FOLD_MAX_WEIGHT` 250, ADR-1914 section 2b) and the COMMIT of each pass measured on its own, six fold runs and two report runs, same VM, median / p99 / slowest in ms:
+  - run 1 failed: two consecutive passes took 149.9 and 231.1 ms, their COMMITs 113.8 and 194.0 ms (the guard's figures); fold pass 37.32 / 60.90 / 231.07, COMMIT 0.79 / 24.81 / 194.51, audit lock held 11.83 / 35.56 / 205.24;
+  - run 2 passed: fold pass 37.00 / 48.21 / 66.15, COMMIT 0.65 / 2.20 / 3.17, audit lock held 11.63 / 16.07 / 26.34;
+  - run 3 passed: fold pass 36.84 / 47.99 / 56.28, COMMIT 0.64 / 2.10 / 3.35, audit lock held 11.54 / 15.07 / 18.32;
+  - run 4 failed on a statement of another job, `DELETE FROM hub.browser_watch WHERE until <= %s` of the task `live.leases` (100.8 ms); the fold's own: pass 37.36 / 47.80 / 66.30, COMMIT 0.76 / 2.90 / 31.83, audit lock held 11.96 / 20.37 / 42.38;
+  - run 5 passed: fold pass 36.13 / 45.75 / 49.67, COMMIT 0.60 / 2.20 / 3.10, audit lock held 11.42 / 15.76 / 21.02;
+  - run 6 passed: fold pass 36.70 / 48.12 / 70.48, COMMIT 0.70 / 2.12 / 2.54, audit lock held 11.75 / 15.47 / 16.02;
+  - report: 24.88 / 35.75 / 52.77 and 25.86 / 34.67 / 35.78, both passed.
+  - The test folds one report at the contract's maximum per pass, which the lower bounds do not shrink (a pass always takes one report), so its COMMIT carries the same WAL as before; the median COMMIT is under 1 ms, and the failing COMMITs of run 1 are stalls of the WAL flush on the work VM's disk, not a growth of the work.
 - `POST /v1/device/outbox` (open in ADR-1191 sections 5 and 6) with one `session_wait` of `cause: github_quota` that names a new end: #1914 adds the counter upsert `defects.COUNT` and one append of the audit row `github.quota_wait` (`defects.session_wait`).
 - Measured in `tests/platform/hub/outbox/test_session_wait_timing.py` with 300,000 audit rows, 100 pushes each after a warm one, median / p99 / slowest in ms on 2ea9666, two runs: with the defect 8.17 / 15.26 / 18.40 and 7.83 / 13.16 / 18.87; before (develop's handler, the defect left out) 6.80 / 8.47 / 8.62 and 6.47 / 10.50 / 13.60; none over 100 ms.
 

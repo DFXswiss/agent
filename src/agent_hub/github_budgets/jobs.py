@@ -6,9 +6,10 @@
   pass (`Meter.restore`), so no hold is lost to a database that did not answer once.
 - `github_budgets.fold` (every `FOLD_SECONDS`): folds the executors' reports kept by `POST /v1/device/github-budgets`
   into the hours, the changes of the limit, the breakdown and the defect signal (`store.fold`, ADR-1914 section 2b),
-  at most `store.FOLD_WEIGHT` of work per pass in one transaction, so the request does only what ADR-1051 did and each
-  pass stays within 100 ms (ADR-1191), and deletes the reports it folded in that transaction (the owner's exception to
-  E-66 of 2026-12-22, ADR-1914 gap G6). A failed pass folds and deletes nothing; the next one takes the same reports.
+  at most `store.FOLD_MAX_WEIGHT` of work and `store.FOLD_MAX_REPORTS` reports per pass in one transaction, so the
+  request does only what ADR-1051 did and each pass stays within 100 ms (ADR-1191), and deletes the reports it folded
+  in that transaction (the owner's exception to E-66 of 2026-12-22, ADR-1914 gap G6). A failed pass folds and deletes
+  nothing; the next one takes the same reports.
 """
 
 from __future__ import annotations

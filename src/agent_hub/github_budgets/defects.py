@@ -59,7 +59,7 @@ COUNTS = (
     " longest_s = GREATEST(w.longest_s, EXCLUDED.longest_s), last_at = GREATEST(w.last_at, EXCLUDED.last_at)"
 )
 """`COUNT` for every lane of a pass in one statement, its keys sorted (ADR-1191: a pass folds up to
-`store.FOLD_WEIGHT` of reports), a lane named twice added up first, with the first and last time of its holds."""
+`store.FOLD_MAX_WEIGHT` of reports), a lane named twice added up first, with the first and last time of its holds."""
 TOTALS = "SELECT identity, resource, lane, waits FROM hub.github_quota_wait ORDER BY identity, resource, lane"
 
 

@@ -386,12 +386,15 @@ FOLDED = "DELETE FROM hub.github_budget_report WHERE id = ANY(%s::bigint[])"
 """The reports a pass folded, deleted in the transaction that wrote what they held into the hours, the changes of the
 limit, the breakdown and the defects: the owner's explicit exception to E-66 of 2026-12-22 for exactly these rows
 (ADR-1914 gap G6, KONZEPT part D). A failed pass deletes nothing, so the next pass folds the same reports."""
-FOLD_REPORTS = 32
-"""The reports one pass of `fold` reads at most."""
-FOLD_WEIGHT = 1000
-"""The work one pass of `fold` takes at most, counted as budgets, held lanes, labels and session counts (`_weight`):
-a report at the contract's maximum weighs 856 (64 budgets, 192 held lanes, 400 labels, 200 session counts), so a pass
-folds at least one report and stays within 100 ms (ADR-1191, hub-call-inventory.md M65)."""
+FOLD_MAX_REPORTS = 8
+"""The reports one pass of `fold` reads at most: a quarter of the 32 before, so a pass deletes and writes little and
+its commit and its hold of the audit lock stay short (ADR-1191, ADR-1914 section 2b, hub-call-inventory.md M65)."""
+FOLD_MAX_WEIGHT = 250
+"""The work one pass of `fold` takes at most, counted as budgets, held lanes, labels and session counts (`_weight`): a
+quarter of the 1,000 before. A report of production's shape weighs about 63 (12 budgets, 3 held lanes, 36 labels, 12
+session counts), so a pass takes three of them; a busier one (one report at the contract's maximum weighs 856: 64
+budgets, 192 held lanes, 400 labels, 200 session counts) is folded alone, since a pass always takes one report. The
+fold keeps up at one pass a second: ADR-1914 section 2b."""
 
 
 def _kept(item: Item) -> list[Any]:
@@ -517,18 +520,18 @@ def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) 
 
 def fold(connection: Any) -> int:
     """One pass of the job `github_budgets.fold` (ADR-1914 section 2b): the oldest reports not folded yet, at most
-    `FOLD_REPORTS` and `FOLD_WEIGHT` (always at least one), each gathered as of its receipt - its words and counts for
-    the hour and the changes of the limit, its breakdown for the hour, its holds for the defect signal (counter and
-    audit rows, actor the reporting device) -, deleted (`FOLDED`, the owner's exception to E-66 for exactly these rows)
-    and then written by `_Pass.write` in one statement per kind with the audit rows last, all in one transaction, so
-    the global audit lock stays the last lock of the pass (ADR-1452); the reports it folded."""
+    `FOLD_MAX_REPORTS` and `FOLD_MAX_WEIGHT` (always at least one), each gathered as of its receipt - its words and
+    counts for the hour and the changes of the limit, its breakdown for the hour, its holds for the defect signal
+    (counter and audit rows, actor the reporting device) -, deleted (`FOLDED`, the owner's exception to E-66 for exactly
+    these rows) and then written by `_Pass.write` in one statement per kind with the audit rows last, all in one
+    transaction, so the global audit lock stays the last lock of the pass (ADR-1452); the reports it folded."""
     taken: list[int] = []
     weight = 0
     gathered = _Pass()
-    for report, device, received, budgets in connection.execute(FOLD_ROWS, (FOLD_REPORTS,)).fetchall():
+    for report, device, received, budgets in connection.execute(FOLD_ROWS, (FOLD_MAX_REPORTS,)).fetchall():
         items = [_item(kept) for kept in budgets]
         weight += _weight(items)
-        if taken and weight > FOLD_WEIGHT:
+        if taken and weight > FOLD_MAX_WEIGHT:
             break
         words = [
             _Word(

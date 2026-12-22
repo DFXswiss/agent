@@ -107,9 +107,9 @@ def test_a_failed_pass_neither_folds_nor_deletes_its_reports(watch: Watch, monke
 def test_a_pass_folds_within_its_weight_each_report_as_of_its_receipt(
     watch: Watch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One pass takes at most `store.FOLD_WEIGHT` of work (always one report at least), and each report goes into the
-    hour of its receipt, however late the pass runs."""
-    monkeypatch.setattr(store, "FOLD_WEIGHT", 2)
+    """One pass takes at most `store.FOLD_MAX_WEIGHT` of work (always one report at least), and each report goes into
+    the hour of its receipt, however late the pass runs."""
+    monkeypatch.setattr(store, "FOLD_MAX_WEIGHT", 2)
     _hour(watch, 0)
     test_github_budgets.report(watch, watch.shared, item(watch, 4000, counted={"read": 1}))
     test_github_budgets.report(watch, watch.shared, item(watch, 3900, counted={"read": 2}))
@@ -119,6 +119,22 @@ def test_a_pass_folds_within_its_weight_each_report_as_of_its_receipt(
     test_github_budgets.report(watch, watch.shared, item(watch, 5000, identity="account:8"))
     assert [jobs.fold_reports(watch.hub) for _ in range(4)] == [2, 2, 1, 0]
     assert _hours(watch) == [(6750, 3900, 3, 0), (6750, 6000, 4, 0)]
+
+
+def test_a_pass_takes_at_most_its_reports_and_its_weight(watch: Watch) -> None:
+    """The shipped bounds of a pass (ADR-1914 section 2b, a quarter of the earlier ones): small reports go
+    `FOLD_MAX_REPORTS` to a pass; reports of a weight near `FOLD_MAX_WEIGHT` go one or two to a pass, one at least."""
+    assert (store.FOLD_MAX_REPORTS, store.FOLD_MAX_WEIGHT) == (8, 250)
+    _hour(watch, 0)
+    for remaining in range(4000, 3991, -1):  # nine reports of one budget each, weight 1
+        test_github_budgets.report(watch, watch.shared, item(watch, remaining, counted={"read": 1}))
+    assert [jobs.fold_reports(watch.hub) for _ in range(3)] == [8, 1, 0]
+    labels = [{"kind": "keeper", "endpoint": f"GET /e{n}", "outcome": "counted", "count": 1} for n in range(200)]
+    for _ in range(3):  # weight 201 each: one to a pass, the second would pass the weight
+        heavy = {**item(watch, 3000, counted={"read": 1}), "calls": labels}
+        assert test_github_budgets.report(watch, watch.shared, heavy).status_code == 200
+    assert [jobs.fold_reports(watch.hub) for _ in range(4)] == [1, 1, 1, 0]
+    assert watch.desk.rows("SELECT count(*) FROM hub.github_budget_report") == [(0,)]
 
 
 def test_a_fold_and_a_meter_pass_with_holds_on_one_hour_both_commit(watch: Watch) -> None:
