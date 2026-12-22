@@ -22,6 +22,7 @@ They also end at the restore for the copy triggers: `NARROWED_BY` (decision B) c
 from __future__ import annotations
 
 import hashlib
+import re
 import shutil
 from pathlib import Path
 from typing import Any
@@ -71,6 +72,19 @@ def _directory(target: Path, *, drop: bool, restore: bool, without: tuple[str, .
 
 def _count(directory: Path) -> int:
     return len(load_migrations(directory))
+
+
+DISK_SERIES = "20261219200000_disk_series"
+"""The disk columns of the metric archives (#1865); it requires `NARROWED_BY`, so the paths here end before it."""
+
+
+def disk_series_columns() -> set[tuple[str, str]]:
+    """`(archive, column)` of every column `DISK_SERIES` adds to an archive."""
+    text = (MIGRATIONS / f"{DISK_SERIES}.sql").read_text(encoding="utf-8")
+    found: set[tuple[str, str]] = set()
+    for block in re.findall(r"ALTER TABLE hub\.(\w+_removed)\b(.*?);", text, re.S):
+        found |= {(block[0], column) for column in re.findall(r"ADD COLUMN (\w+)", block[1])}
+    return found
 
 
 def catalog(connection: Connection, db: HubDatabase) -> dict[str, list[tuple[Any, ...]]]:
@@ -382,6 +396,10 @@ def test_a_fresh_database_runs_drop_and_restore_and_has_the_archives(
         # adds `received_through` to the rollups and their archive
         added = [row for row in found["columns"] if row[0] == "metric_rollup_removed" and row[2] == "received_through"]
         assert len(added) == 1
+        # and the disk columns `DISK_SERIES` adds after the narrowing, which it requires
+        disk = [row for row in found["columns"] if (row[0], row[2]) in disk_series_columns()]
+        assert len(disk) == len(disk_series_columns())
+        added += disk
         assert [row for row in found["columns"] if row not in added] == reference["columns"]
         for part in ("indexes", "rights"):
             assert found[part] == reference[part], part

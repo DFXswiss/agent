@@ -307,6 +307,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - #2078: slowest 19.0, 21.8 and 19.6 ms, medians 3.5, 3.5 and 3.7 ms; 0 of 120 pushes over 100 ms.
 - An earlier head of #2078 that decided again for the refused session right after the push measured medians of about 10 ms and one run with a request of 97.3 ms at the hub (115.7 ms at the client), so #2078 moves that decision to the periodic review.
 - The cell of the metrics item holds on 1 core at the test's volume and at production's; the other cells of this entry are unchanged and not measured on 4 cores or in CI, so the call stays a violation until a run of CI decides.
+- #1865 (DISK-SERIES) writes 14 more columns of every sample (`handlers_metrics.COLUMNS`); `tests/platform/hub/outbox/test_metrics_push_timing.py` (3,000 work VMs with 20 samples each), 1-core work VM, PostgreSQL 16, 2026-12-22:
+  without disk reads in the pushed samples, develop bbd0895 and #1865 in turn twice: develop first push 41.5 and 44.4 ms, 10 pushes slowest 40.2 and 42.7 ms; #1865 first push 52.2 and 53.6 ms, slowest 47.4 and 48.6 ms.
+  Since #1865 every pushed sample carries the disk reads a runner sends (both statuses and the guest's root and task volume), two runs: first pushes 48.4 to 63.6 ms, every push at most 68.6 ms; 0 over 100 ms.
 
 ### V3
 
@@ -1595,6 +1598,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The repeated fleet work of concurrent reads is already shared (one computation and one encoded answer for every admin read that arrives while it runs, #1832).
 - What each request still does alone is its authentication, nonce, right and read log, which stay per request.
 - These results do not close V43: the original phases breach, and the unpinned controls breach once each.
+- #1865 (DISK-SERIES) leaves the disk reads out of the fleet (`read.FLEET_COLUMNS`: its `sample_select`, `fragment_sql` and `sample_json` with `disk` false), so the call reads and answers what it did before; an earlier head that wrote them measured on 1 core, develop bbd0895 and it in turn, warm 81.4 to 103.5 against 84.3 to 115.4 ms, over the bound on both.
 - #1909 adds `disk_free_bytes` to every device and three disk sums to `hardware_total`, computed in Python from the device samples the call already reads.
 - Owner decision of 2026-12-21 on the timing of #1909: "es gibt keine messpflicht, es gibt nur die pflicht code so zu bauen dass man davon ausgehen kann die erwartungen zu erfüllen".
 - So #1909 is judged by its code, not by a measurement: it adds no statement and no read, only work on values the call already holds in memory.
@@ -2035,6 +2039,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   19 statements per request (24 in the cold one), their sum median 89.1 ms (at most 109.5 ms), Python and the rest median 13.3 ms (at most 16.8 ms).
   The slowest statement is the visible sessions (`SELECT s.id, s.task_id, ... count(*) OVER ()`), 82.5 ms slowest, 70.2 ms median; the next the device rows (`SELECT d.id, d.kind, d.state, ...`) at most 10.7 ms.
 - So V57 still holds at 20,001 visible sessions after #2025: the visible sessions' statement counts every visible session and probes its newest transition for the order before it keeps the 2,000 of `SESSIONS_MAX`, so it grows with the visible sessions (at most 9.3 ms at 1,201, 82.5 ms at 20,001).
+- #1865 (DISK-SERIES): every sample of the test's scene carries the disk reads, and the overview leaves them out of its answer (`read.latest_samples` reads `read.FLEET_COLUMNS`); the series and the live frames serve them.
+  An earlier head that answered them reached 102.7 ms once (a cold request).
+  With them left out, the scene of #2025 and its driver in a 1-core work VM with PostgreSQL 16, 2026-12-22, develop bbd0895 (samples without disk) and #1865 in turn twice: develop cold 69.7 and 73.4 ms, warm at most 66.5 and 69.8 ms; #1865 cold 80.4 and 93.7 ms (the wider rows of the scene), warm at most 64.7 and 68.8 ms; 0 of 84 over 100 ms.
 - Earlier figures of #1891 without ended sessions (head 4c818de, two runs): develop at most 163.7 ms, 21 of 21 over; the repair of two statements at most 88.9 ms; the work VM read alone, before the split, reached 105.1 ms.
 - The record of M17: 20 warm requests, median 29.1 ms, slowest 32.3 ms with the rollups done (before #1415: median 25.2 ms, slowest 31.1 ms); median 24.9 ms, slowest 32.0 ms while the pass has never run; volume and source as M32 (since #1734 [V34](#v34)), measured by #1415.
 
@@ -2064,6 +2071,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - So on a disk with fast flushes the call's work besides its durable `COMMIT` stays far below the bound, and the time of that `COMMIT` is the flush of the write-ahead log; the flush times of the work VM of f46ee71 were not recorded, so the cause of the 109.3 ms is not proven, and this measurement repairs nothing: the call stays a violation.
 - Production: no figure; the log store the platform reads holds no `hub.statement` line of the hub, and no timing test of CI calls the route.
 - Repair: none.
+- The disk series of #1865 (DISK-SERIES: `guest_root_used_bytes` and the other peaks from the rollups' `_max`, the low watermarks from `_min`, `disk_coverage` from `disk_probed` and `disk_missing`), at the hub (`HubTime`) for one work VM with 7 hours of raw samples and 91 days of 5-minute rollups carrying its disk, 21 requests per metric and range, 1-core work VM, PostgreSQL 16, 2026-12-22:
+  `6h` (raw) at most 5.7 ms, `7d` 8.4 ms, `30d` 9.0 ms, `90d` 18.2 ms; `cpu_ratio` beside them at most 15.3 ms; the series statement at most 12.9 ms; 0 over 100 ms. A local scene, not a test of the repository.
 - The record of M16: 20 warm requests over 6 hours at step 60 s from the raw samples, median 9.3 ms, slowest 13.1 ms (before #1415: median 9.3 ms, slowest 11.2 ms); volume and source as M32 (since #1734 [V34](#v34)), measured by #1415.
 
 ### V59
