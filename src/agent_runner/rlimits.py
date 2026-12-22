@@ -38,14 +38,17 @@ own `LimitNOFILE` (`service.unit_text`), and a test process never bounds itself.
   `files.FLOOR`) becomes the hard limit as well.
 - processes: `runner_process_need` counts what the largest build-out the runner allows runs under its account at once:
   `RUNNER_OWN_PROCESSES` for the daemon and what it keeps besides its helpers (the workers of `contexts.offload`, the
-  login programs), `HELPER_PROCESSES` for the helpers it starts and waits for (the bound of the runner's own spawner of
-  pull request #2019, ML-01), the store - its own processes (`STORE_OWN_PROCESSES`) and one backend per connection of
-  the daemon's pool plus `STORE_EXTRA_CONNECTIONS` (`store.pool.server_connections`) - and `PROCESSES_PER_VM` for every
-  VM the host may ever run (`files.max_vms`, the count ceiling of the admission). `runner_process_limit` takes
-  `PROCESS_FACTOR` times that, at least `PROCESS_FLOOR`, rounded up to `PROCESS_STEP`, at most `PROCESS_CEILING`. On an
-  own device the runner runs as the owner (`run --account-shared`, written by `install.daemons.runner_plist`), whose
-  desktop session shares the count: `OWNER_SESSION_PROCESSES` more, at most `SHARED_PROCESS_CEILING`. The ceiling wins
-  where the computed need passes it (from about 128 GiB of memory): the count of VMs is the admission's bound in VMs of
+  login programs), `HELPER_PROCESSES` for the helpers it starts and waits for (the bound of 256 running helpers that
+  pull request #2019, ML-01, gives the runner's spawner: this change merges after #2019, and until #2019 is on the
+  base the helpers are bounded only by this module's process limit), the store - its own processes
+  (`STORE_OWN_PROCESSES`) and one backend per connection of the daemon's pool plus `STORE_EXTRA_CONNECTIONS`
+  (`store.pool.server_connections`) - and `PROCESSES_PER_VM` for every VM the host may ever run (`files.max_vms`, the
+  count ceiling of the admission). `runner_process_limit` takes `PROCESS_FACTOR` times that, at least
+  `PROCESS_FLOOR`, rounded up to `PROCESS_STEP`, at most `PROCESS_CEILING`.
+  On an own device the runner runs as the owner (`run --account-shared`, written by `install.daemons.runner_plist`),
+  whose desktop session shares the count: `OWNER_SESSION_PROCESSES` more, at most `SHARED_PROCESS_CEILING`.
+  The ceiling wins where the computed need passes it (from about 128 GiB of memory): the count of VMs is the
+  admission's bound in VMs of
   2 GiB, which a device does not reach (2026-12-01: 54 VMs on 512 GiB), and a work VM's host agent runs under its
   slot's account. The ceiling keeps the runner's account below macOS's own per-account maximum, so root, the operator's
   login and the slots always keep processes. At the limit the runner's next start of a process fails with `EAGAIN`:
@@ -82,8 +85,9 @@ from agent_runner import files
 RUNNER_OWN_PROCESSES = 64
 """The daemon and what it keeps besides its helpers: the workers of `contexts.offload`, the login programs."""
 HELPER_PROCESSES = 256
-"""The helpers the runner starts and waits for: the bound of its spawner (`spawner.RUNNING_LIMIT`, pull request
-#2019)."""
+"""The helpers the runner starts and waits for: the bound of 256 running helpers that pull request #2019 (ML-01) gives
+the runner's spawner; this change merges after #2019, and until #2019 is on the base the helpers are bounded only by
+the process limit of this module."""
 STORE_OWN_PROCESSES = 16
 """The store's server and its own processes: checkpointer, background and WAL writers, the autovacuum launcher and its
 three workers, the logical replication launcher, the archiver."""
