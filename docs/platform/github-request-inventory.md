@@ -814,10 +814,12 @@ Amended on 2026-12-22: the queries that yield each figure once S0 (#2065) is rel
 - F1 and F3: the queries above; they need no change of S0.
 - F2: `sum by (type, endpoint, outcome) (increase(agent_ci_github_requests_total[1h]))` of the CI controller's textfile; it needs the update of the CI controller on its device.
 - F4: `sum by (caller, status) (increase(agent_hub_github_requests_total{resource="graphql", outcome="counted"}[1h]))` - the hub's GraphQL requests per job, which is all S0 measures: a query's points are named only in its body when it asks `rateLimit { cost }`, which the reader's queries do not, so the points stay the estimate of section 6 until S7 changes those queries.
+  `outcome="counted"` leaves out a `304` (`not_modified`) and an answer of GitHub's rate limit (`refused`), which GitHub does not deduct, so F4 and F5 need no filter of the status.
+  The runner's `agent_runner_github_requests_total` and the CI controller's `agent_ci_github_requests_total` keep their outcome set: there a rate-limit refusal is `counted` as before, so their `counted` is an upper bound by the refusals.
 - F5: `sum by (exit, caller, endpoint) (increase(agent_hub_github_requests_total{resource="core", outcome="counted"}[1h]))` - the hub's REST requests with an installation token per job and endpoint (the App's own limit is `resource="app"`: the token exchanges, `GET /app...`, `GET /repos/{r}/installation`);
   the merge facts are built in the pass of `job pulls.read` (`hubfacts.build_due`), so its REST reads are F5's requests, not a count of builds.
 - F6: the query above.
-- F7: `sum by (event) (increase(agent_hub_github_delivery_bytes_total[1d]))` (the bodies' bytes as GitHub sent them, in the hub process since its start; the query above reads the same from the table).
+- F7: `sum by (event) (increase(agent_hub_github_delivery_bytes_total[1d]))` (the bodies' bytes as GitHub sent them, in the hub process since its start; the query above reads the same from the table); the bytes per delivery are that over `increase(agent_hub_github_deliveries_total[1d])`, the existing count of the stored deliveries per event.
 - F11: `sum by (hooked) (increase(agent_runner_github_owner_requests_total{type="keeper"}[1h]))`, `hooked` `yes` or `no` by whether the hub's feed names the owner's webhooks live; it needs the runner's update on the central executors.
 - The central builds: `sum by (endpoint, outcome) (increase(agent_runner_github_requests_total{type="central_build"}[1h]))`, after the runner's update.
 - F8, F9 and F10: unchanged; S0 adds nothing to them, their queries above stand.

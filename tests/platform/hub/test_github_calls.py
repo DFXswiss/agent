@@ -81,8 +81,8 @@ def test_the_resource_is_the_limit_github_counts_against(
         (302, {}, "ok", "counted"),
         (304, {}, "not_modified", "not_modified"),  # the only answer GitHub does not count
         (401, {}, "unauthorized", "counted"),
-        (403, {"x-ratelimit-remaining": "0"}, "rate_limited", "counted"),
-        (429, {"retry-after": "30"}, "rate_limited", "counted"),
+        (403, {"x-ratelimit-remaining": "0"}, "rate_limited", "refused"),  # GitHub does not deduct it
+        (429, {"retry-after": "30"}, "rate_limited", "refused"),
         (403, {"x-ratelimit-remaining": "12"}, "refused", "counted"),
         (429, {}, "refused", "counted"),
         (404, {}, "not_found", "counted"),  # GitHub counts a 404 against the quota
@@ -116,6 +116,11 @@ def test_the_caller_is_the_work_of_the_context(job: None) -> None:
         assert caller() == "request GET /v1/orgs/{org}/pulls"
     finally:
         timing.CURRENT.reset(token)
+    token = timing.CURRENT.set(timing.Owner("", "pulls", kind="signal"))
+    try:
+        assert caller() == "signal pulls"  # every kind of timing.OWNER_KINDS names itself
+    finally:
+        timing.CURRENT.reset(token)
     token = timing.CURRENT.set(None)
     try:
         assert caller() == github_calls.NO_CALLER
@@ -143,7 +148,7 @@ def test_the_counter_writes_every_label_set_and_escapes_the_values(job: None) ->
     lines = calls.lines()
     assert lines[:2] == [
         f"# HELP {github_calls.NAME} Requests the hub sent to GitHub, by exit, caller, resource, endpoint, outcome"
-        " (counted, not_modified, no_answer) and status (ADR-2032 S0).",
+        " (counted, not_modified, refused, no_answer) and status (ADR-2032 S0).",
         f"# TYPE {github_calls.NAME} counter",
     ]
     assert lines[2:4] == [
@@ -366,3 +371,15 @@ def test_a_sync_send_ended_by_a_base_exception_is_counted_and_the_very_same_exce
     assert calls.snapshot() == {
         ("merge_writer", "job pulls.read", "core", "GET /repos/{r}/pulls/*", "no_answer", "failed"): 1
     }
+
+
+def test_a_rate_limit_refusal_is_no_counted_request(job: None) -> None:
+    """Review 2 of #2065: GitHub does not deduct a request it refuses for its limit, so `outcome="counted"` stays what
+    the hub spent."""
+    calls = Calls()
+    limited = httpx.Response(403, headers={"x-ratelimit-remaining": "0"})
+    with counted(
+        httpx.Client(transport=httpx.MockTransport(lambda _r: limited)), github_calls.READER, calls=calls
+    ) as c:
+        assert c.post("https://api.github.test/graphql", headers={"Authorization": TOKEN}).status_code == 403
+    assert calls.snapshot() == {("reader", "job pulls.read", "graphql", "POST /graphql", "refused", "rate_limited"): 1}

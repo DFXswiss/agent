@@ -44,12 +44,13 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_urgency_holds_total` | counter | `urgency` (every hold so far; the rows are never deleted) |
 | `agent_hub_github_requests_total` | counter | `exit`, `caller`, `resource`, `endpoint`, `outcome`, `status` |
 | `agent_hub_github_request_count_failures_total` | counter | - (requests the counter above could not count) |
-| `agent_hub_github_delivery_bytes_total`, `_stored_total` | counter | `event` (the stored deliveries' bodies) |
+| `agent_hub_github_delivery_bytes_total` | counter | `event` (bytes of the stored deliveries' bodies) |
 
-The last three are kept in the hub process (`agent_hub.github_calls`, `agent_hub.webhooks.sizes`, ADR-2032 package
-S0): cumulative since its start, no statement. The alert rule `agent-hub-github-deliveries-fill-disk` fires while the
-free bytes of the data volume would last fewer than 30 days at the stored deliveries' bytes per day of the last six
-hours (W4 of ADR-1937).
+The last three are kept in the hub process (`agent_hub.github_calls`, `agent_hub.webhooks.sizes`, ADR-2032 package S0):
+cumulative since its start, no statement; the bytes per delivery are `agent_hub_github_delivery_bytes_total` over
+`agent_hub_github_deliveries_total`, which counts the stored deliveries per event already. The alert rule
+`agent-hub-github-deliveries-fill-disk` fires while the free bytes of the data volume would last fewer than 30 days at
+the stored deliveries' bytes per day of the last six hours (W4 of ADR-1937).
 
 The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above 100 ms
 for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).

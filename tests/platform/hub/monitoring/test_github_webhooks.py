@@ -295,15 +295,15 @@ def test_the_textfile_job_writes_the_delivery_figures(watch: Watch, tmp_path: An
     delivery = gh.deliver("ping", gh.ping("dfx-org", 70), secret_of(hook))
     assert send(watch, delivery).status_code == 200
     # ADR-2032 S0 (W4 of ADR-1937): the stored body's bytes count in memory after the commit, a replay adds nothing
-    assert sizes.SIZES.of("ping") == (before[0] + len(delivery.body), before[1] + 1)
+    assert sizes.SIZES.of("ping") == before + len(delivery.body)
     assert send(watch, delivery, checked=False).status_code == 409
-    assert sizes.SIZES.of("ping") == (before[0] + len(delivery.body), before[1] + 1)
+    assert sizes.SIZES.of("ping") == before + len(delivery.body)
     with watch.hub.pool.connection() as connection:
         written = textfile.write(connection, tmp_path, watch.now().timestamp())
     text = written.read_text(encoding="utf-8")
     assert 'agent_hub_github_deliveries_total{event="ping"} 1' in text
-    assert f'agent_hub_github_delivery_bytes_total{{event="ping"}} {sizes.SIZES.of("ping")[0]}' in text
-    assert f'agent_hub_github_delivery_stored_total{{event="ping"}} {sizes.SIZES.of("ping")[1]}' in text
+    assert f'agent_hub_github_delivery_bytes_total{{event="ping"}} {sizes.SIZES.of("ping")}' in text
+    assert "agent_hub_github_delivery_stored_total" not in text  # the stored deliveries are deliveries_total
     assert "# TYPE agent_hub_github_requests_total counter" in text
 
 

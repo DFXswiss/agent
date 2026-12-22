@@ -28,11 +28,11 @@ inside `counted` and is not one of the named clients of other services, and on a
 The labels:
 
 - `exit`: the table above.
-- `caller`: the work the request belongs to, from the statement owner of `agent_hub.http.timing` (`CURRENT`): `job
-  <name>` for a periodic job (`job pulls.read`, `job merging.execute`, `job release.facts`, `job glance.stages`, ...),
-  `thread <name>` or `task <name>` for other work of the process, `request <METHOD> <template>` for a request of the
-  Agent API - which never sends to GitHub (ADR-1191), so such a line is a defect to look at - and `none` without an
-  owner.
+- `caller`: the work the request belongs to, from the statement owner of `agent_hub.http.timing` (`CURRENT`):
+  `<kind> <name>` for work of the process of every kind of `timing.OWNER_KINDS` - `job <name>` for a periodic job
+  (`job pulls.read`, `job merging.execute`, `job release.facts`, `job glance.stages`, ...), `signal <area>`, `thread
+  <name>` and `task <name>` -, `request <METHOD> <template>` for a request of the Agent API - which never sends to
+  GitHub (ADR-1191), so such a line is a defect to look at - and `none` without an owner.
 - `resource`: the limit GitHub counts the request against (`resource_of`): `app` for a request with the App's own
   JWT (the token exchange `POST /app/installations/*/access_tokens`, `GET /app`, `GET /app/installations...`, `GET
   /repos/{r}/installation`) and for every path below `/app`, which spend the App's own limit; else `graphql` for `POST
@@ -40,10 +40,11 @@ The labels:
 - `endpoint`: the method and the path with every name, number and SHA replaced (`endpoint_of`, the rule of the
   runner's `agent_runner.github.quota.endpoint_of`): a small, fixed set that never carries a name.
 - `outcome`: whether GitHub counted the request against the quota, in the words of the runner's
-  `agent_runner_github_requests_total`: `counted` (every answer GitHub gave but a `304`, a `404` and a refusal
-  included), `not_modified` (a `304` to a conditional request, which GitHub does not count) and `no_answer` (a timeout,
-  a cancellation, a connection that failed or any other error before an answer: whether GitHub counted it is not
-  known, so it is kept apart from both).
+  `agent_runner_github_requests_total` where they apply: `counted` (every answer GitHub gave but the two below, a `404`
+  and any other refusal included), `not_modified` (a `304` to a conditional request, which GitHub does not count),
+  `refused` (an answer of GitHub's rate limit - status `rate_limited` -, which GitHub does not deduct) and `no_answer`
+  (a timeout, a cancellation, a connection that failed or any other error before an answer: whether GitHub counted it
+  is not known, so it is kept apart from the others). So `outcome="counted"` alone is what the hub spent of a limit.
 - `status`: the answer itself: `ok` (any `2xx` or `3xx` but `304`), `not_modified` (`304`), `unauthorized` (`401`),
   `not_found` (`404`), `rate_limited` (a `403` or `429` naming GitHub's rate limit), `refused` (any other `4xx`),
   `server_error` (`5xx`), and without an answer `timeout` (httpx's timeout, or a cancellation of the waiting call such
@@ -56,7 +57,7 @@ statement, nothing in any request path. The job `storage.textfile` writes them e
 never reaches the request: it is counted itself (`failures`) and the request goes on. At most `MAX_KEYS` label sets
 are kept, the overflow line included: once `MAX_KEYS - 1` label sets exist, every new one counts under the one label
 set whose labels are all `OVERFLOW`. The labels are bounded by themselves except `caller` and `endpoint`: 5 exits, 3
-resources, 3 outcomes and 10 statuses, the jobs of the hub as callers and the endpoints of `WORDS`; `MAX_KEYS` bounds
+resources, 4 outcomes and 10 statuses, the jobs of the hub as callers and the endpoints of `WORDS`; `MAX_KEYS` bounds
 the product in any case.
 
 GraphQL points are not counted: GitHub names a query's cost only in its body when the query asks `rateLimit { cost }`,
@@ -91,8 +92,8 @@ EXITS = (READER, DFX_APP, INSTALLATION, MERGE_WRITER, RELEASE_FACTS)
 CORE, GRAPHQL, APP = "core", "graphql", "app"
 RESOURCES = (CORE, GRAPHQL, APP)
 """The limit a request is counted against (module docstring, `resource`)."""
-COUNTED, NOT_MODIFIED, NO_ANSWER = "counted", "not_modified", "no_answer"
-OUTCOMES = (COUNTED, NOT_MODIFIED, NO_ANSWER)
+COUNTED, NOT_MODIFIED, REFUSED, NO_ANSWER = "counted", "not_modified", "refused", "no_answer"
+OUTCOMES = (COUNTED, NOT_MODIFIED, REFUSED, NO_ANSWER)
 """Whether GitHub counted a request against the quota (module docstring)."""
 NO_ANSWER_STATUSES = ("timeout", "unreachable", "failed")
 STATUSES = (
@@ -115,11 +116,13 @@ WORDS = frozenset(
     {
         "access_tokens",
         "actions",
+        "activity",
         "annotations",
         "app",
         "approve",
         "blobs",
         "branches",
+        "cancel",
         "check-runs",
         "check-suites",
         "collaborators",
@@ -128,6 +131,7 @@ WORDS = frozenset(
         "compare",
         "contents",
         "dispatches",
+        "events",
         "files",
         "git",
         "graphql",
@@ -154,6 +158,7 @@ WORDS = frozenset(
         "runs",
         "status",
         "statuses",
+        "timeline",
         "trees",
         "user",
         "workflows",
@@ -219,6 +224,8 @@ def outcome_of(status: str) -> str:
     """Whether GitHub counted a request with the `status` label `status` (module docstring, `outcome`)."""
     if status == "not_modified":
         return NOT_MODIFIED
+    if status == "rate_limited":
+        return REFUSED
     return NO_ANSWER if status in NO_ANSWER_STATUSES else COUNTED
 
 
@@ -276,7 +283,7 @@ class Calls:
         ]
         return [
             f"# HELP {NAME} Requests the hub sent to GitHub, by exit, caller, resource, endpoint, outcome (counted,"
-            " not_modified, no_answer) and status (ADR-2032 S0).",
+            " not_modified, refused, no_answer) and status (ADR-2032 S0).",
             f"# TYPE {NAME} counter",
             *rows,
             f"# HELP {FAILURES_NAME} Requests to GitHub the hub's counter could not count (the request went on).",

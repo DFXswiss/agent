@@ -248,12 +248,23 @@ def test_the_central_builds_count_in_the_daemon_s_meter_as_their_own_type_of_wor
     def answer(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"commit": {"sha": "a" * 40}})
 
+    assert buildrun.live_of(context) is settings.cache.live  # the daemon's live owners, read where they are kept
+    settings.cache.set_live(["hooked"], NOW + 60)  # the hub's feed names this owner's webhooks live
     reads = buildrun.AppReads(
-        app_id=1, key=b"", transport=httpx.MockTransport(answer), wall=lambda: NOW, token="t", meter=settings.meter
+        app_id=1,
+        key=b"",
+        transport=httpx.MockTransport(answer),
+        wall=lambda: NOW,
+        token="t",
+        meter=settings.meter,
+        live=buildrun.live_of(context),
     )
-    assert asyncio.run(reads.head("o/n", "main")) == "a" * 40
-    assert settings.meter.calls == {(buildrun.KIND, "GET /repos/{r}/branches/*", "counted"): 1}
-    assert settings.meter.owners == {(buildrun.KIND, "no"): 1}
+    assert asyncio.run(reads.head("Hooked/n", "main")) == "a" * 40
+    assert asyncio.run(reads.head("fork-owner/n", "main")) == "a" * 40
+    assert settings.meter.calls == {(buildrun.KIND, "GET /repos/{r}/branches/*", "counted"): 2}
+    # Review 2 of #2065: a hooked owner's build reads count `yes`, not always `no`
+    assert settings.meter.owners == {(buildrun.KIND, "yes"): 1, (buildrun.KIND, "no"): 1}
+    assert settings.cache.entries == {}  # the daemon's kept answers stay apart: the build keeps its own
     assert quota.CALLER.get() == ("other", None)  # the type of work ends with the client
 
 

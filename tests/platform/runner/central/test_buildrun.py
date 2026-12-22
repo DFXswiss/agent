@@ -293,7 +293,9 @@ class GitHub:
 
 def test_the_reads_take_a_token_narrowed_to_the_repository(tmp_path: Path) -> None:
     github = GitHub()
-    reads = buildrun.AppReads(app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle), meter=quota.Meter())
+    reads = buildrun.AppReads(
+        app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle), meter=quota.Meter(), live={}
+    )
 
     async def every() -> tuple[Any, ...]:
         head = await reads.head(REPO, "release/1")
@@ -312,7 +314,9 @@ def test_the_failures_of_the_reads(tmp_path: Path) -> None:
     github = GitHub()
     github.answers[f"/repos/{REPO}/branches/release%2F1"] = httpx.Response(200, json={"commit": {}})
     github.answers[f"/repos/{REPO}/tarball/{HEAD}"] = httpx.Response(503, json={})
-    reads = buildrun.AppReads(app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle), meter=quota.Meter())
+    reads = buildrun.AppReads(
+        app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle), meter=quota.Meter(), live={}
+    )
     assert asyncio.run(reads.head(REPO, "release/1")) is None
     with pytest.raises(builds.Refused, match="server_error"):
         asyncio.run(reads.tarball(REPO, HEAD, tmp_path / "head", 1024))
@@ -320,7 +324,9 @@ def test_the_failures_of_the_reads(tmp_path: Path) -> None:
     with pytest.raises(builds.Refused, match="forbidden"):
         asyncio.run(reads.head(REPO, "release/1"))
     github.answers[f"/repos/{REPO}/installation"] = httpx.Response(200, json={"id": "seven"})
-    fresh = buildrun.AppReads(app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle), meter=quota.Meter())
+    fresh = buildrun.AppReads(
+        app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle), meter=quota.Meter(), live={}
+    )
     with pytest.raises(builds.Refused, match="invalid_response"):
         asyncio.run(fresh.compare(REPO, HEAD, "b" * 40))
 
@@ -329,7 +335,9 @@ def test_the_reads_of_a_recipe_file() -> None:
     github = GitHub()
     path = f"/repos/{REPO}/contents/images/lnurl/build.conf"
     github.answers[path] = httpx.Response(200, json={"type": "file", "encoding": "base64", "content": "UkVQTz0x\n"})
-    reads = buildrun.AppReads(app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle), meter=quota.Meter())
+    reads = buildrun.AppReads(
+        app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle), meter=quota.Meter(), live={}
+    )
     assert asyncio.run(reads.contents(REPO, HEAD, "images/lnurl/build.conf")) == b"REPO=1"
     github.answers[path] = httpx.Response(200, json={"type": "dir"})
     assert asyncio.run(reads.contents(REPO, HEAD, "images/lnurl/build.conf")) is None

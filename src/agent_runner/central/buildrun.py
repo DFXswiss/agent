@@ -74,6 +74,12 @@ def meter_of(context: Any) -> quota.Meter:
     return settings_for(context).meter
 
 
+def live_of(context: Any) -> dict[str, float]:
+    """The owners whose webhooks the hub's feed names live, as the daemon keeps them (`quota.ResponseCache.live` of its
+    `GitHubSettings.cache`, `AppReads.live`): read, never written here."""
+    return settings_for(context).cache.live
+
+
 def configured(context: Any) -> bool:
     """The setting and the archive channel are there (module docstring)."""
     config = getattr(context, "config", None)
@@ -102,6 +108,10 @@ class AppReads:
     """The daemon's meter (`meter_of`, ADR-2032 S0), required: the build's requests count there with the type of work
     `KIND` and reach the runner's textfile (`agent_runner_github_requests_total{type="central_build"}`); before, each
     client counted into a meter of its own that nobody read."""
+    live: dict[str, float] = field(kw_only=True)
+    """The daemon's live owners (`live_of`), required: the build's client answers whether a repository's owner is
+    hooked from them (`quota.ResponseCache.hooked`, `agent_runner_github_owner_requests_total`), while its kept answers
+    stay its own (a response cache of its own, as before)."""
 
     @contextlib.asynccontextmanager
     async def _client(self, token: str) -> AsyncIterator[GitHubClient]:
@@ -117,6 +127,7 @@ class AppReads:
                 gate=RateGate(),
                 transport=self.transport,
                 meter=self.meter,
+                cache=quota.ResponseCache(live=self.live),  # the daemon's live owners, the build's own answers
             ) as client:
                 yield client
         finally:
@@ -242,7 +253,9 @@ def socket_access(context: Any, rule: Mapping[str, Any]) -> builds.Access:
     registry = publish.Publisher(
         host=str(rule["registry"]), token_host=str(named["token_host"]), credential=lambda: (username, token)
     )
-    reads = AppReads(app_id=int(named["app_id"]), key=found.app_key.encode(), meter=meter_of(context))
+    reads = AppReads(
+        app_id=int(named["app_id"]), key=found.app_key.encode(), meter=meter_of(context), live=live_of(context)
+    )
     return builds.Access(reads=reads, registry=registry, key=signing.load_key(found.signing_key))
 
 
@@ -257,7 +270,9 @@ def records_of(context: Any, build: str) -> tuple[Any, Any]:
     def reads(rule: Mapping[str, Any]) -> builds.Reads:
         refuse_external(rule)
         app = buildseams.record(context, "github_app", str(rule["app"]), build)
-        return AppReads(app_id=int(app["app_id"]), key=str(app["secret"]).encode(), meter=meter_of(context))
+        return AppReads(
+            app_id=int(app["app_id"]), key=str(app["secret"]).encode(), meter=meter_of(context), live=live_of(context)
+        )
 
     def registry(rule: Mapping[str, Any]) -> builds.Registry:
         refuse_external(rule)

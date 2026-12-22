@@ -189,6 +189,85 @@ def test_the_finder_takes_a_counted_client_and_lets_another_service_s_client_pas
     assert sending(ast.parse("import httpx\nhttpx.get('u')"), other_service=True)[1] == ["2: httpx.get"]
 
 
+API_PREFIXES = ("/repos/", "/app/", "/installation/", "/graphql")
+"""How a path of GitHub's API the hub sends begins (`path_templates`)."""
+FILE_PATH_AFTER = "contents"
+"""The segments after `contents/` are a file's path, a name (`REVIEW.md`), not a fixed segment of the endpoint."""
+
+
+def path_templates(tree: ast.AST) -> list[str]:
+    """Every path of GitHub's API a module writes as a literal or an f-string, each placeholder as `{}`; a pattern (a
+    regular expression) is no path."""
+    found = []
+    inside = {id(part) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) for part in node.values}
+    for node in ast.walk(tree):
+        if id(node) in inside:  # a piece of an f-string, taken with its f-string
+            continue
+        if isinstance(node, ast.JoinedStr):
+            text = "".join(str(part.value) if isinstance(part, ast.Constant) else "{}" for part in node.values)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            text = node.value
+        else:
+            continue
+        if text.startswith(API_PREFIXES) and not any(mark in text for mark in "[]^+ \n"):
+            found.append(text.split("?", 1)[0])
+    return found
+
+
+def fixed_segments(template: str) -> list[str]:
+    """The segments of a path template that name the endpoint: no placeholder, not the repository (`/repos/{}` or
+    `/repos/{}/{}`), not a file's path after `contents`."""
+    parts = template.strip("/").split("/")
+    if parts[0] == "repos":
+        one = parts[1:2] == ["{}"] and parts[2:3] != ["{}"]  # the repository as one placeholder (`{repo}`)
+        parts = parts[2:] if one else parts[3:]
+    if FILE_PATH_AFTER in parts:
+        parts = parts[: parts.index(FILE_PATH_AFTER) + 1]
+    return [part for part in parts if part and "{}" not in part]
+
+
+def rendered(template: str) -> str:
+    """A path of `template` with a value for each placeholder: `o/n` for a repository written as one placeholder."""
+    if template.startswith("/repos/{}/") and not template.startswith("/repos/{}/{}"):
+        template = "/repos/o/n/" + template[len("/repos/{}/") :]
+    return template.replace("{}", "x1")
+
+
+def test_every_fixed_segment_of_a_hub_path_stays_in_its_endpoint_label() -> None:
+    """Review 2 of #2065: a fixed segment outside `github_calls.WORDS` would become `*` in the label, so a new caller
+    with an unknown segment fails here instead of being counted under a blurred endpoint."""
+    lost = []
+    templates = 0
+    for name, tree in _modules():
+        for template in path_templates(tree):
+            templates += 1
+            label = github_calls.endpoint_of("GET", rendered(template))
+            kept = label.split(" ", 1)[1].split("/")
+            lost += [f"{name}: {template} loses {part}" for part in fixed_segments(template) if part not in kept]
+    assert templates > 20  # the scan sees the hub's paths
+    assert lost == []
+
+
+@pytest.mark.parametrize(
+    ("template", "segments"),
+    [
+        ("/repos/{}/activity", ["activity"]),
+        ("/repos/{}/{}/issues/{}/timeline", ["issues", "timeline"]),
+        ("/repos/{}/contents/REVIEW.md", ["contents"]),
+        ("/app/installations/{}/access_tokens", ["app", "installations", "access_tokens"]),
+        ("/graphql", ["graphql"]),
+    ],
+)
+def test_the_fixed_segments_of_a_template(template: str, segments: list[str]) -> None:
+    assert fixed_segments(template) == segments
+
+
+def test_the_path_finder_takes_literals_and_f_strings_and_leaves_patterns() -> None:
+    source = 'a = "/repos/o/n/pulls"\nb = f"/repos/{repo}/activity?x=1"\nc = r"/repos/[^/]+/x"\nd = "/v1/tasks"'
+    assert path_templates(ast.parse(source)) == ["/repos/o/n/pulls", "/repos/{}/activity"]
+    assert fixed_segments("/repos/o/n/pulls") == ["pulls"]
+
+
 def test_the_live_writer_of_e6_has_no_client_of_its_own() -> None:
     tree = ast.parse((HUB / "prflow" / "live.py").read_text(encoding="utf-8"))
     assert sending(tree) == (set(), [])
