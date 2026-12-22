@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -48,6 +48,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import history, store, summary
 from agent_hub.subscriptions import verdict as verdict_rule
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_program_limits import FAMILY, _pinned
@@ -130,6 +131,15 @@ def _estate(keys: Keys, owner: psycopg.Connection[Any]) -> None:
     with keys.hub.pool.connection() as connection, connection.transaction():
         connection.execute(_WRITER_READING, values)
     session = _pinned(keys, "subscription")
+    # only the bulk loads run as marked fixture setup (`tests/platform/hub/statement_budget.py`): the records, the
+    # reading, the hub's quota request and the pinned session above are hub work and stay unmarked
+    with statement_budget.fixture_setup("estate"):
+        _bulk(keys, owner, session, values, clock)
+
+
+def _bulk(keys: Keys, owner: psycopg.Connection[Any], session: str, values: dict[str, Any], clock: datetime) -> None:
+    """The test's own bulk loads of `_estate`: the session volume and the records, readings and samples around it."""
+    writer = keys.bill.meter.scene.writer
     # the history under the writer's keys of both programs
     volume(keys.hub, owner, session, sorted({limits.own_key(writer.id), limits.own_key(writer.id, FAMILY)}))
     with keys.hub.pool.connection() as connection, connection.transaction():
@@ -170,14 +180,21 @@ def _get(actor: Any, path: str, **params: str) -> Any:
     return response.json()
 
 
-@pytest.mark.timing
-@pytest.mark.timeout(900)
-def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms_at_production_volume(
-    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
-) -> None:
+@pytest.fixture
+def estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+    """`_estate` before the test's call; only its bulk loads (`_bulk`) run as marked fixture setup
+    (`tests/platform/hub/statement_budget.py`): they are the test's own SQL, reported with the test, not hub work."""
     _estate(keys, owner)
     # the seed's checkpoints and autovacuum before the first timed call
     quiet(migrated_db, *SEEDED, "hub.subscription_quota", "hub.subscription_sample")
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+@pytest.mark.usefixtures("estate")
+def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms_at_production_volume(
+    keys: Keys,
+) -> None:
     writer = keys.bill.meter.scene.writer
     start = bucket_start(keys.hub.clock())
     course = {

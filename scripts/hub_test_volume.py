@@ -158,6 +158,8 @@ COUNTS: dict[str, int] = {
     "pull_overview": 50,
     "children": 500,
     "deploy_signatures": 20,
+    "watchers": 200,
+    "worklogs": 250,
     "topics": 60,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
@@ -188,7 +190,11 @@ hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows 
 `children`: the children of the big task, made an epic (work management, WM-08): the hub's bound of children per parent,
 so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/children` all, in more than one page.
 `deploy_signatures`: the signature entries of the one open request of the volume deploy target (ADR-849 section 7), each
-verified by the approval page, below the hub's 30 signatures per person and hour."""
+verified by the approval page, below the hub's 30 signatures per person and hour.
+`watchers`: the open watches of the big task (work management, WM-17), the hub's bound per task, by the founder and the
+members (as many as there are), so the detail column shows five and `/o/:org/t/:task/watchers` all.
+`worklogs`: the work logs of the big task (WM-17), every tenth voided, more than one page of the hub's list (200), so
+the detail column shows the newest five and `/o/:org/t/:task/worklogs` all, in more than one page."""
 READ_CORE_SECONDS = 60.0
 """How often the core repository of `core_pulls` is marked read again (`Seeder.read_core`), the reader's interval."""
 FLEET_ONLINE = 3
@@ -607,9 +613,8 @@ class Seeder:
         lap("core pulls")
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
-        self.children(tasks[0], tasks[100 : 100 + counts["children"]])
-        topic = self.topics(founder, org, counts["topics"])
-        lap("children and topics")
+        topic = self.work_management(founder, org, tasks, [founder.id, *(member.id for member in members)], counts)
+        lap("children, watchers, work logs and topics")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -1539,6 +1544,15 @@ class Seeder:
         store("status", {"deployed": ""}, {"sig": status_sig, "text": status, "v": 1}, recipients, None)
         return {"deploy_target": target, "deploy_request": request}
 
+    def work_management(
+        self, founder: Actor, org: Org, tasks: Sequence[str], people: Sequence[str], counts: dict[str, int]
+    ) -> str:
+        """The data of work management: the children of the big task (WM-08), its watchers and work logs (WM-17) and
+        the topics of the organization (WM-18). Returns the first topic by name (`topics`)."""
+        self.children(tasks[0], tasks[100 : 100 + counts["children"]])
+        self.watchers(org, tasks[0], people[: counts["watchers"]], counts)
+        return self.topics(founder, org, counts["topics"])
+
     def children(self, parent: str, children: Sequence[str]) -> None:
         """`parent` an epic and `children` its stories (work management, WM-08; `children` of `COUNTS`): rows written
         directly like the tasks themselves, through the hub's triggers, which check the tree (`task_tree`: one level
@@ -1548,6 +1562,44 @@ class Seeder:
             cursor.executemany(
                 "UPDATE hub.task SET issue_type = 'story', parent_id = %s WHERE id = %s",
                 [(parent, child) for child in children],
+            )
+
+    def watchers(self, org: Org, task: str, people: Sequence[str], counts: dict[str, int]) -> None:
+        """The open watches of `task` by `people` and the work logs of its first person, every tenth voided (work
+        management, WM-17; `watchers` and `worklogs` of `COUNTS`): rows without content, inserted directly like the
+        tasks themselves; a watch the hub already holds (the creator's) is kept as it is."""
+        start = now() - timedelta(days=2)
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.task_watcher (id, task_id, org_id, user_id, since, source)"
+                " VALUES (%s, %s, %s, %s, %s, 'manual') ON CONFLICT DO NOTHING",
+                [
+                    (str(uuid7()), task, org.id, person, start + timedelta(seconds=index))
+                    for index, person in enumerate(people)
+                ],
+            )
+            rows: list[tuple[Any, ...]] = []
+            for index in range(counts["worklogs"]):
+                at = start + timedelta(minutes=index)
+                voided = index % 10 == 9
+                rows.append(
+                    (
+                        str(uuid7()),
+                        org.id,
+                        task,
+                        people[0],
+                        at,
+                        1800,
+                        at,
+                        people[0],
+                        at if voided else None,
+                        people[0] if voided else None,
+                    )
+                )
+            cursor.executemany(
+                "INSERT INTO hub.work_log (id, org_id, task_id, user_id, started_at, seconds, created_at, created_by,"
+                " voided_at, voided_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                rows,
             )
 
     def core_pulls(self, org: Org, task: str, count: int) -> None:

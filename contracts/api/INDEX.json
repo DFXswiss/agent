@@ -567,6 +567,25 @@
       "owner": "CTR-01"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/access",
+      "name": "org-access",
+      "section": "4.3",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-access.request.json",
+      "response": "api/org-access.response.json",
+      "read_resource": "org.access",
+      "streaming": false,
+      "owner": "ADR-1811"
+    },
+    {
       "method": "POST",
       "path": "/v1/orgs/{org}/log",
       "name": "org-log-append",
