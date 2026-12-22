@@ -150,6 +150,16 @@ class SameRequest(BaseModel):
     places: list[Place] = Field(min_length=2, max_length=same.PLACES_MAX)
 
 
+class WatchPull(BaseModel):
+    """`pull` of an item of `POST /v1/device/pr-watch`: the link's pull request of a core repository in the clear
+    (`agent_hub.contexts.watch`, "The state from the hub's reader"; ADR-1137 section 6)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    repo: Annotated[str, StringConstraints(pattern=f"^{core_repos.REPO_RE.pattern}$")]
+    number: int = Field(ge=1, le=MAX_EPOCH)
+    text_mark: Annotated[str, StringConstraints(pattern="^[0-9a-f]{64}$")] | None = None
+
+
 class WatchItem(BaseModel):
     """One item of `POST /v1/device/pr-watch` (`agent_hub.contexts.watch`)."""
 
@@ -164,6 +174,7 @@ class WatchItem(BaseModel):
     auto_merge: ReportModel | None = None
     reason: watch.DeviceReason | None = None
     text: list[watch.TextCode] | None = Field(default=None, max_length=len(watch.TEXT_CODES))
+    pull: WatchPull | None = None
 
 
 class WatchRequest(BaseModel):
@@ -405,11 +416,13 @@ async def get_device_pr_link(
 
 @router.get("/v1/device/pr-watch", auth="device", right="device:wg", read_resource="device.pr_watch")
 async def get_pr_watch(context: Context, principal: ActiveDevice) -> dict[str, Any]:
-    now, switches = context.clock(), context.config.features
+    now, switches, core_org = context.clock(), context.config.features, context.config.core_repos_org
     return await _device_work(
         context,
         principal,
-        lambda connection, view, device: watch.assigned(connection, view, device, now=now, switches=switches),
+        lambda connection, view, device: watch.assigned(
+            connection, view, device, now=now, switches=switches, core_org=core_org
+        ),
         read=True,
     )
 
@@ -430,9 +443,12 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             None if item.auto_merge is None else item.auto_merge.report(),
             item.reason,
             None if item.text is None else tuple(item.text),
+            None if item.pull is None else (item.pull.repo, item.pull.number),
+            None if item.pull is None else item.pull.text_mark,
         )
         for item in body.items
     ]
+    core_org = context.config.core_repos_org
     counted: list[str] = []
     for index, item in enumerate(items):
         if (item.state == "conflict") != (item.conflict_key is not None):
@@ -445,7 +461,15 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
         context,
         principal,
         lambda connection, view, device: watch.report(
-            connection, view, device, items, now=now, online_seconds=online, effects=effects, counted=counted
+            connection,
+            view,
+            device,
+            items,
+            now=now,
+            online_seconds=online,
+            effects=effects,
+            counted=counted,
+            core_org=core_org,
         ),
     )
     effects.flush()
