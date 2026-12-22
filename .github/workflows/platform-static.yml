@@ -75,7 +75,11 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main') && 3 || 2 }}
+    # The limits fit the default CI budget of CONTRIBUTING.md, 10 runner-minutes per push (test_ci_budget.py):
+    # 5 on main, whose push starts only `check` (5) besides; 3 on develop and staging, whose pushes spend the other
+    # 7 minutes on `check` and the release workflows; 2 on a feature dispatch and in the merge queue (Python only);
+    # 9 only for a manual `extended` dispatch. The web part makes a release-branch run take about 2-3 minutes.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.extended && 9 || github.ref == 'refs/heads/main' && 5 || (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging') && 3 || 2 }}
     steps:
       - name: The event, branch and head are the ones this job may run for
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
