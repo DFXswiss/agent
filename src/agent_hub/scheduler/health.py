@@ -58,6 +58,8 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.models.limits import RUNNER_REFUSED_TIME
+
 Connection = psycopg.Connection[Any]
 START_CAUSES = (
     "vm_start_failed",
@@ -103,7 +105,7 @@ DEVICE_ACCESS = (
     " WHERE n.device_id = {session}.device_id AND n.kind IS NULL"
     " AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(n.candidates) c WHERE (c->>'eligible')::boolean)"
     " AND EXISTS (SELECT 1 FROM jsonb_array_elements(n.candidates) c JOIN hub.access_limit l"
-    " ON l.access_key = CASE c->>'key' WHEN 'own' THEN 'own:' || {session}.owner_id::text ELSE c->>'key' END"
+    " ON l.access_key = c->>'key'"
     " AND l.kind = 'runner_refused' AND l.device_id = n.device_id AND l.reason = ANY(%(device_refusals)s)"
     " AND l.at <= n.decided_at AND l.at >= n.decided_at - %(refused_for)s AND l.until > n.decided_at"
     " AND (l.ended_at IS NULL OR l.ended_at > n.decided_at)"
@@ -112,14 +114,12 @@ DEVICE_ACCESS = (
 """SQL over a session row `{session}`: the session's newest access decision was made on its device, named no access,
 held no eligible subscription and excluded one because the device's runner refused it for a reason of the device
 (`DEVICE_REFUSALS`): a `runner_refused` limit of that access on that device, with such a reason, that held when the
-decision was made (the own subscription's candidate `own` is kept under `own:<owner>`,
-`agent_hub.models.limits.own_key`). Read by the unique index `(session_id, seq)` of `hub.access_decision` and
-`access_limit_key` between the decision and `REFUSED_FOR` before it - every refusal holds that long
-(`agent_hub.models.limits.refuse`), so the read stays within the refusals of that time, however long the key's history
-is."""
-REFUSED_FOR = timedelta(seconds=300)
-"""How long a refusal of the runner holds (`agent_hub.models.limits.RUNNER_REFUSED_TIME`, compared by a test: the
-models area imports the scheduler, so it is not imported here)."""
+decision was made. Only the organization's further subscriptions are candidates of that kind: the owner's own record
+the runner refuses is never a logged candidate (`agent_hub.models.access`, its own step ends `unusable`), and point 2a
+of the placement keeps such a session off the device (`agent_hub.scheduler.reach._OWN_REFUSED`). Read by the unique
+index `(session_id, seq)` of `hub.access_decision` and `access_limit_key` between the decision and
+`agent_hub.models.limits.RUNNER_REFUSED_TIME` before it - every refusal holds that long (`limits.refuse`), so the read
+stays within the refusals of that time, however long the key's history is."""
 
 FAILURES_SQL = (
     "SELECT device_id::text, count(*) FROM ("
@@ -151,7 +151,7 @@ def params(now: datetime) -> dict[str, Any]:
         "start_causes": list(START_CAUSES),
         "access_causes": list(ACCESS_CAUSES),
         "device_refusals": list(DEVICE_REFUSALS),
-        "refused_for": REFUSED_FOR,
+        "refused_for": RUNNER_REFUSED_TIME,
         "start_since": now - timedelta(seconds=START_WINDOW_SECONDS),
     }
 
@@ -203,7 +203,7 @@ def avoided(connection: Connection, session_id: UUID | str) -> str | None:
             "start_causes": list(START_CAUSES),
             "access_causes": list(ACCESS_CAUSES),
             "device_refusals": list(DEVICE_REFUSALS),
-            "refused_for": REFUSED_FOR,
+            "refused_for": RUNNER_REFUSED_TIME,
         },
     ).fetchone()
     return None if row is None else str(row[0])
@@ -216,6 +216,6 @@ def device_access(connection: Connection, session_id: UUID | str) -> bool:
     row = connection.execute(
         "SELECT 1 FROM hub.session s WHERE s.id = %(session)s AND s.device_id IS NOT NULL AND "
         + DEVICE_ACCESS.format(session="s"),
-        {"session": session_id, "device_refusals": list(DEVICE_REFUSALS), "refused_for": REFUSED_FOR},
+        {"session": session_id, "device_refusals": list(DEVICE_REFUSALS), "refused_for": RUNNER_REFUSED_TIME},
     ).fetchone()
     return row is not None

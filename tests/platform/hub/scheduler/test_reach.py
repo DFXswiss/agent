@@ -443,22 +443,19 @@ def test_the_reach_is_not_judged_for_a_single_candidate_or_without_an_owner(two:
 # --- a start without a model access because of its device (hub database) ---
 
 
-def no_access(
-    desk: Desk, session: str, device: str, reasons: list[str | None], *, refusal: str = "unreadable", own: bool = False
-) -> None:
-    """The session's newest access decision on `device`: no access, with one candidate per reason (None: eligible) -
-    a further subscription each, or with `own` the owner's own subscription (`own`, its limits under `own:<owner>`).
-    A `runner_refused` candidate's refusal is kept as `limits.refuse` keeps it, with the runner's reason `refusal`."""
-    owner = str(desk.rows("SELECT owner_id FROM hub.session WHERE id = %s", session)[0][0])
+def no_access(desk: Desk, session: str, device: str, reasons: list[str | None], *, refusal: str = "unreadable") -> None:
+    """The session's newest access decision on `device`: no access, with one further subscription as candidate per
+    reason (None: eligible; the owner's own record is never a logged candidate the runner refused). A `runner_refused`
+    candidate's refusal is kept as `limits.refuse` keeps it, with the runner's reason `refusal`."""
     candidates = []
     for reason in reasons:
-        key = "own" if own else str(uuid7())
+        key = str(uuid7())
         if reason == "runner_refused":
-            refuse(desk, limits.own_key(owner) if own else key, device, version=1, reason=refusal)
+            refuse(desk, key, device, version=1, reason=refusal)
         candidates.append(
             {
                 "key": key,
-                "source": "own" if own else "shared",
+                "source": "shared",
                 "eligible": reason is None,
                 "reason": reason,
                 "free": None,
@@ -482,7 +479,7 @@ def no_access(
 
 
 def failed_without_access(
-    desk: Desk, reasons: list[str | None], cause: str, *, refusal: str = "unreadable", own: bool = False
+    desk: Desk, reasons: list[str | None], cause: str, *, refusal: str = "unreadable"
 ) -> tuple[str, str]:
     """A new task whose main session fails at its start without a model access (`cause`) after the decision `reasons`
     (`no_access`); the session and its device."""
@@ -490,7 +487,7 @@ def failed_without_access(
     device = str(desk.session(session)["device_id"])
     actor = device_actor(desk, device)
     desk.walk(session, "vm_assigning", "vm_ready", device=actor)
-    no_access(desk, session, device, reasons, refusal=refusal, own=own)
+    no_access(desk, session, device, reasons, refusal=refusal)
     desk.transition(session, "failed", cause, device=actor)
     return session, device
 
@@ -501,14 +498,13 @@ def attempts(desk: Desk, session: str) -> list[tuple[object, ...]]:
 
 @pytest.mark.parametrize("cause", health.ACCESS_CAUSES)
 @pytest.mark.parametrize("refusal", health.DEVICE_REFUSALS)
-@pytest.mark.parametrize("own", [False, True], ids=["released", "own"])
 def test_a_start_without_access_because_of_its_device_counts_and_goes_elsewhere(
-    two: Desk, cause: str, refusal: str, own: bool
+    two: Desk, cause: str, refusal: str
 ) -> None:
-    """The device's runner refused the record for a reason of the device (a further subscription, or the owner's own
-    one, logged as the candidate `own`): the start counts for the device, the platform starts the session again
-    although the owner holds no model credential, and the attempt is placed on the other device."""
-    first, device = failed_without_access(two, ["not_eligible", "runner_refused"], cause, refusal=refusal, own=own)
+    """The device's runner refused the organization's subscription for a reason of the device: the start counts for
+    the device, the platform starts the session again although the owner holds no model credential, and the attempt is
+    placed on the other device."""
+    first, device = failed_without_access(two, ["not_eligible", "runner_refused"], cause, refusal=refusal)
     assert counts(two) == {device: 1}
     attempt = attempt_of(two, first)
     with two.hub.pool.connection() as connection:
@@ -541,16 +537,13 @@ def test_a_start_without_access_for_a_reason_of_its_own_neither_counts_nor_moves
 
 
 @pytest.mark.parametrize("refusal", NOT_THE_DEVICE)
-@pytest.mark.parametrize("own", [False, True], ids=["released", "own"])
 def test_a_start_the_runner_refused_for_a_reason_any_device_gives_neither_counts_nor_moves(
-    two: Desk, refusal: str, own: bool
+    two: Desk, refusal: str
 ) -> None:
     """Review 2 of #1992 at 65f84c2b: the runner refused the order for a reason that is no fault of the device (an
     expired token, a model the record does not serve, a task that read production logs): no start failure of the
     device."""
-    first, _device = failed_without_access(
-        two, ["runner_refused"], "model_access_unavailable", refusal=refusal, own=own
-    )
+    first, _device = failed_without_access(two, ["runner_refused"], "model_access_unavailable", refusal=refusal)
     assert counts(two) == {}
     assert attempts(two, first) == []
     with two.hub.pool.connection() as connection:
@@ -629,7 +622,5 @@ def test_the_state_of_the_device_lists_follows_the_threshold() -> None:
 
 
 def test_the_refusal_time_is_a_timedelta() -> None:
-    """`refuse` above writes the end the hub writes (`limits.refuse`), and the start failures read the refusals within
-    that time before a decision (`health.REFUSED_FOR`)."""
+    """`refuse` above writes the end the hub writes (`limits.refuse`)."""
     assert isinstance(limits.RUNNER_REFUSED_TIME, timedelta)
-    assert health.REFUSED_FOR == limits.RUNNER_REFUSED_TIME
