@@ -39,7 +39,25 @@ Own clients that do not go through the daemon's shared `GitHubSettings` (its rat
 - **Central builds**: `central/buildrun.py`, `AppReads._client` builds a `GitHubClient` with a fresh `RateGate()` per client and no response cache.
 - **CI setup**: `ci/setup.py`, `AppApi._request` uses a plain `httpx.AsyncClient`; it is an operator command and has no timer.
 - **Git subprocess**: `central/external.py`, `Git.run` runs `git ls-remote` and `git fetch --depth 1`, anonymous over https, to the source remote of an external image rule.
+- **Scanner download**: `ci/build.py`, `_tool` writes a `curl` line into the build command of an external image rule; it runs in the build VM, anonymous, against github.com's release host.
+- **Program install**: `ci/install.py`, `_build` runs `pip install` of the requirement `_source` forms, `git+https://github.com/DFXswiss/agent@<commit>`, anonymous git over https.
+- **Image build**: `images/provision/install.sh`, `fetch` runs `curl` for every pinned URL of `images/versions.json`; two of its keys name github.com (rows B-095 and B-096).
 - No other module of `src/agent_runner` runs `git` against GitHub.
+
+The second search for downloads ran the patterns `curl`, `wget`, `pip install`, `git+https`, `git clone`, `git fetch`, `urlopen`, `releases/download`, `codeload` and `raw.githubusercontent` over `src/agent_runner` (without `github/client.py` and `install/`) and over `images/`.
+
+- `ci/build.py` lines 74 and 152: row B-093.
+- `ci/install.py` lines 200 and 990, and the docstring of `ci/controller.py` line 875: row B-094.
+- `central/external.py` (`git ls-remote`, `git fetch`): row B-089.
+- `ci/github.py` (codeload of a tarball): row B-059.
+- `github/checkout.py`, `github/bundle.py`, `github/gitwire.py`: session operations, in the sibling document.
+- `ci/definition.py` (an example command), `sync/http.py` (a comment): no request.
+- `login/profile.py` (`pip install` of a browser library from the package index): no GitHub host.
+- `vm/golden.py`, `vm/pool.py` (`curl` of the guest's own health route): no GitHub host.
+- `images/provision/install.sh` line 131 (`install_runtime`) and line 252: rows B-095 and B-096.
+- `images/provision/install.sh` and `images/workvm/provision.sh`, the other `fetch` calls: package registries and vendor download hosts, no GitHub host.
+- `images/workvm/*.sh` probes (`attack-probes.sh`, `egress-check.sh`, `continuous-probe.sh`, `host-rehearsal.sh`): trace and speed-test hosts, no GitHub host.
+- `images/harness/RULES.md`: text only.
 
 ### Grep patterns
 
@@ -90,8 +108,6 @@ No request to GitHub:
 | `contexts/checkpoint.py`, `contexts/restore.py` | hub routes |
 | `ci/links.py`, `ci/central_build.py` | hub routes |
 | `ci/publish.py` | an OCI registry, not the GitHub API |
-| `ci/build.py` | a constant URL of pinned scanner release archives |
-| `ci/install.py` | `SOURCE_URL` for a pip install |
 | `ci/repos.py` | configuration only |
 | `central/buildseams.py`, `central/archive.py` | the archive channel between devices |
 | `central/minted.py`, `central/renewals.py`, `central/session.py` | hub routes |
@@ -214,6 +230,10 @@ The identity of a row is named by a letter.
 | B-090 | src/agent_runner/skills/fetch.py | `pin` | REST | `GET {r}/commits/{ref}` | start of a session with an organization skill source | 1 per start, retried after 5 s and 20 s | read, `other`, core, O | the commit the skill set is pinned to | at session start |
 | B-091 | src/agent_runner/skills/fetch.py | `_take` | REST | `GET {r}/git/trees/{sha}?recursive=1` | B-090 named a commit not kept on disk | once per repository, SHA and manifest | read, `other`, core, O | the skill files of the commit | immutable per SHA |
 | B-092 | src/agent_runner/skills/fetch.py | `blob` | REST | `GET {r}/git/blobs/{sha}` | as B-091 | per planned file, `BLOB_PARALLEL` 8 at once | read, `other`, core, O | the content of each skill file | immutable per SHA |
+| B-093 | src/agent_runner/ci/build.py | `_tool` | web | `curl` of `https://github.com/{owner}/{tool}/releases/download/v{version}/...` | build of an external image rule, in the build VM | 2 pinned scanner archives per build | anonymous, no API budget | the two scanners of the image, checked by SHA-256 | pinned by version and digest |
+| B-094 | src/agent_runner/ci/install.py | `_build` | git | `pip install` of `git+https://github.com/DFXswiss/agent@{commit}` (from `_source`) | operator command `install --source <commit>` | once per install of a program environment | anonymous, no API budget | the platform's own code at the commit | pinned by commit |
+| B-095 | images/provision/install.sh | `install_runtime` | web | `curl` (through `fetch`) of a `<KEY>_tarball_url` on github.com releases | build of the golden image | once per image build, kept in the build cache | anonymous, no API budget | the pinned release archive of a further agent program | pinned by version and digest |
+| B-096 | images/provision/install.sh | `fetch` | web | `curl` of a tag's source archive on github.com (line 252) | build of the golden image | once per image build, kept in the build cache | anonymous, no API budget | the pinned source of the speech tool the image builds | pinned by tag and digest |
 
 Notes:
 
@@ -371,6 +391,9 @@ T is 30 at `TICK_S` alone and at most 240 with events.
 | B-079, B-080 | per check state change |
 | B-084 to B-089 | per build step |
 | B-090 to B-092 | per session start with a skill source, tree and blobs once per commit |
+| B-093 | 2 per external image build |
+| B-094 | 1 git transfer per install of a program environment |
+| B-095, B-096 | 1 each per golden image build |
 
 ### Measured numbers in the docs
 
@@ -451,6 +474,9 @@ The packages are those of [runner-coordination-inventory.md](../runner-coordinat
 | B-083 (`ci/setup.py`) | P11a | listed |
 | B-084 to B-089 (`central/*`) | credential | the step `central_builds`, not a GitHub caller in that document's table |
 | B-090 to B-092 (`skills/fetch.py`) | `execution:session` | stays on the device |
+| B-093 (`ci/build.py`) | `execution:CI` | the build command of a CI VM |
+| B-094 (`ci/install.py`) | none by module | an operator command, not a GitHub caller in that document's table |
+| B-095, B-096 (`images/provision/install.sh`) | none | the image build is outside that inventory |
 
 The CI job queue is P11b and sends no GitHub request of its own in this part.
 P1 and P2 are done and have no rows here.
@@ -496,14 +522,15 @@ The verdict codes:
 - `c-content`: a content transfer, which stays.
 - `c-token`: a token or identity exchange, which stays.
 - `write`: a write at GitHub, which stays and is confirmed by its own delivery.
-- `none`: sends nothing at this commit.
+
+A verdict never rests on the position of a switch: the rows of the approval gate carry the verdict they have while the gate sends requests.
 
 | ID | Verdict | Fact comes from | Read that remains | Package |
 |---|---|---|---|---|
-| B-001 | `a + c-event` | `pull_request` every action for the pull, `push`, `create`, `delete` for the tips | the hub's batched merge-state read per pair of head and base commit | S11 |
+| B-001 | `a + c-event` | `pull_request` every action for the pull, `push` for the branch tips | the hub's batched merge-state read per pair of head and base commit | S11 |
 | B-002 | `c-event` | the hub's mirror of the merge state | one batched read per pair of head and base commit after a `push` | S11 |
 | B-003 | `a + c-event` | `pull_request` every action | the hub's merge-state read per pair of head and base commit | S11 |
-| B-004 | `a` | `push`, `create`, `delete` | none | S11 |
+| B-004 | `a` | `push`, the only event that carries a branch head | none | S11 |
 | B-005 | `a + c-key` | the commit lists of `push` to the base and to the head | the kept compare per pair of commits, by the rule of note V-1 | S11 |
 | B-006 | `c-content` | no delivery, the commit object names the tree of the merge | the read, only for a pull the mirror shows as conflicting or behind | - |
 | B-007 | `c-content` | no delivery, the tree lists the files of the merge | the read, only for a pull the mirror shows as conflicting or behind | - |
@@ -535,20 +562,20 @@ The verdict codes:
 | B-033 | `a` | `pull_request` `closed` with the head and the base | none | S11 |
 | B-034 | `a + c-event` | `repository` for the default branch, `push` that names the override path | one read of the override per such `push`, the parsed rule kept | S11 |
 | B-035 | `a + c-key + c-event` | `issue_comment`, `pull_request`, `push` that names `REVIEW.md` | kept files, commit, compares, parsed rules; the import parses the comments of every open pull request once | S11 |
-| B-036 | `none` | with the gate's switch on: `pull_request` every action | none while the gate's switch is off | S11 |
-| B-037 | `none` | with the gate's switch on: `pull_request` (the head of each open pull) | none while the gate's switch is off | S11 |
-| B-038 | `none` | with the gate's switch on: `pull_request` and the hub's merge state | none while the gate's switch is off | S11 |
+| B-036 | `a` | `pull_request` every action | none | S11 |
+| B-037 | `a` | `pull_request` (the head of each open pull) | none | S11 |
+| B-038 | `a + c-event` | `pull_request` every action | the hub's merge-state read per pair of head and base commit | S11 |
 | B-039 | `a (conditional)` | `check_run`, `check_suite`, `status` | stays until the comparison of S4 shows V1 of webhook-facts.md holds | S11 |
-| B-040 | `none` | with the gate's switch on: the rules kept after `repository_ruleset` | none while the gate's switch is off | S11 |
+| B-040 | `c-event` | `repository_ruleset`, `branch_protection_rule`, `branch_protection_configuration` | one read of the hub after each such event, kept | S6 |
 | B-041 | `a (conditional)` | `status` with its `sender` | stays until the comparison of S4 shows the sender equals the creator (F9) | S11 |
-| B-042 | `none` | with the gate's switch on: the kept file list per head and base | none while the gate's switch is off | S11 |
-| B-043 | `none` | with the gate's switch on: the facts of B-035 and `pull_request_review_thread` | none while the gate's switch is off | S11 |
-| B-044 | `none` | with the gate's switch on: the facts of B-035 and kept trees per commit | none while the gate's switch is off | S11 |
-| B-045 | `none` | no delivery carries an Actions variable | none while the gate's switch is off | S11 |
-| B-046 | `none` | with the gate's switch on: a write confirmed by `check_run` | none while the gate's switch is off | S11 |
-| B-047 | `none` | with the gate's switch on: `workflow_run` `requested` with its status | none while the gate's switch is off | S11 |
-| B-048 | `none` | with the gate's switch on: a write confirmed by `workflow_run` | none while the gate's switch is off | S11 |
-| B-049 | `b` | `installation` with its `events` and `permissions` | one read of the hub per App per hour | S5 |
+| B-042 | `c-key` | the hub's kept file list per head and base | one read per head and base, kept | S6 |
+| B-043 | `a + c-key + c-event` | the facts of B-035, `pull_request_review`, `pull_request_review_thread` | the kept reads of B-035 | S11 |
+| B-044 | `a + c-key + c-event` | the facts of B-035 and B-043 | the kept reads of B-035, and the kept trees and blobs per commit | S11 |
+| B-045 | `c-event` | no delivery carries or announces an Actions variable | one read of the hub per judgment, kept at most 300 seconds | S6 |
+| B-046 | `write` | `check_run` `created` confirms it | the write | - |
+| B-047 | `a` | `workflow_run` `requested` with its status and `head_sha` | none | S11 |
+| B-048 | `write` | `workflow_run` confirms it | the write | - |
+| B-049 | `b` | `installation` carries the App's events and permissions of an installation | one read per hour stays with the hub | S5 |
 | B-050 | `c-token` | no delivery, a token is issued | one exchange per token lifetime | - |
 | B-051 | `b` | `installation`, `installation_repositories` | one reconciliation read of the hub per hour | S5 |
 | B-052 | `c-token` | no delivery, the identity of a token | one read per daemon start | - |
@@ -556,7 +583,7 @@ The verdict codes:
 | B-054 | `a` | `pull_request` every action (state, head, base, draft, labels, title) | none | S10 |
 | B-055 | `a` | `pull_request` every action | none | S10 |
 | B-056 | `a` | `issue_comment` `created`, the command parsed at projection | the import parses the comments of every open pull request once | S10 |
-| B-057 | `b` | kept until `member`, `team`, `membership` or `organization` | one read per author, again at most hourly | S10 |
+| B-057 | `b` | kept until a `member`, `team`, `membership` or `organization` event, at most 300 seconds | one read per author when the kept answer has run out | S10 |
 | B-058 | `c-event` | `push` to the base that names `.agent/ci.json` | one read per such `push`, the parsed definition kept | S10 |
 | B-059 | `c-content` | no delivery, the code the checks run on | one tarball per accepted head | - |
 | B-060 | `a` | `issue_comment`, the A38 review record parsed at projection | the import parses the comments of every open pull request once | S10 |
@@ -580,11 +607,11 @@ The verdict codes:
 | B-078 | `write` | `pull_request` `opened` confirms it | the write | - |
 | B-079 | `write` | `status` confirms it | the write | - |
 | B-080 | `write` | `check_run` `created` and `completed` confirm it | the write | - |
-| B-081 | `b` | `installation` with its `events` | one read of the hub per App per hour | S5 |
+| B-081 | `b` | `installation` carries the App's events and permissions of an installation | one read per hour stays with the hub | S5 |
 | B-082 | `c-token` | no delivery, a token is issued | one exchange per token lifetime | - |
 | B-083 | `c-token + b` | no delivery for the manifest exchange, `installation` for the installations | the operator's setup calls, once per setup | - |
 | B-084 | `c-token` | no delivery, a token is issued | one exchange per build step | - |
-| B-085 | `a` | `push`, `create`, `delete` for the branch head | none | S8 |
+| B-085 | `a` | `push` for the branch head | none | S8 |
 | B-086 | `a + c-key` | the commit lists of `push` to the branch | the kept compare per pair of commits, by the rule of note V-1 | S8 |
 | B-087 | `c-content` | no delivery, the recipe files of the build | the read, 2 files per fetch step | - |
 | B-088 | `c-content` | no delivery, the head archive of the build | one tarball per build | - |
@@ -592,6 +619,10 @@ The verdict codes:
 | B-090 | `c-token` | no delivery proves that the owner's own token reads the commit | one read per session start with a skill source | - |
 | B-091 | `c-content` | no delivery, the tree of the skill set | one read per commit not kept on disk | - |
 | B-092 | `c-content` | no delivery, the skill files | one read per file of a commit not kept on disk | - |
+| B-093 | `c-content` | no delivery, two pinned release archives | the download, 2 per external image build | - |
+| B-094 | `c-content` | no delivery, the platform's own source at a commit | the git transfer, once per install | - |
+| B-095 | `c-content` | no delivery, a pinned release archive | the download, once per golden image build | - |
+| B-096 | `c-content` | no delivery, a pinned source archive | the download, once per golden image build | - |
 
 Notes on the verdicts:
 
@@ -611,13 +642,16 @@ Notes on the verdicts:
 - B-023 and B-025: an attempt must ask GitHub today (`UNFRESH_KINDS`); the verdict takes the mirror as that fresh source once its comparison passed, and the merge call itself refuses a moved head.
 - B-024: no rule names `pulls/{n}/commits`; the list is fixed per head, so `c-key`, beside the reviews and comments from deliveries.
 - B-030, B-034 and B-067: `GET {r}` is read only for the default branch, which the `repository` event carries, so that part is `a`.
-- B-036 to B-038, B-040 and B-042 to B-048: the approval gate sends nothing while it is switched off (note V-5), so `none`, also for its two writes.
+- B-036 to B-038, B-040 and B-042 to B-048: the approval gate sends nothing while it is switched off (note V-5), but each row carries the verdict it has while the gate sends requests.
+- B-040 and B-042: their only change is a kept read by event or by key at the hub, so S6 like B-012 and B-019.
+- B-044: the guard's assessment reads trees and blobs only for facts of the head, so `c-key` and not `c-content`.
 - B-039: `checks_of` and `app_runs_of` read check runs and check suites that other Apps created, so `a (conditional)` on V1 of webhook-facts.md; the read stays until the comparison of S4 shows it holds.
 - B-041: `statuses_of` keeps the `creator` of each status and the merge gate trusts it (`status.creator == login`), while the `status` payload has `sender` and no `creator`, so `a (conditional)` on F9.
 - B-025: `merge._decide` uses both `statuses_of` and `app_runs_of`, so its `a` part is conditional as B-039 and B-041.
-- B-039 and B-041 are helpers the gate shares with the auto-merge attempt, so they are not `none`.
-- B-045: an Actions variable is carried by no delivery and fits no rule; it would need a kept read by event once the gate sends requests.
-- B-053: a `POST`, but it is a token revocation, so rule 15 and `c-token`, not `write`.
+- B-039 and B-041 are helpers the gate shares with the auto-merge attempt.
+- B-045: an Actions variable is carried by no delivery and no event announces its change, so no rule fits; the nearest is `c-event` with a kept answer of at most 300 seconds.
+- B-053: a `POST`, but it is a token revocation, so it follows the rule for token exchanges and identity and is `c-token`, not `write`.
+- B-093 to B-096: downloads from GitHub's web and release hosts, anonymous and outside every API budget, so `c-content` and no package.
 - B-062: the guard's check of a comment also reads the head commit and compares for covering heads, so `c-key` beside the facts from deliveries.
 - B-069: contents at a commit, not at a branch head, so immutable per key and `c-key` instead of `c-event`.
 - B-075: a blob, but read only for the fact of its requirement lines and immutable per blob, so `c-key` instead of `c-content`.
@@ -627,21 +661,43 @@ Notes on the verdicts:
 
 ### Counts
 
-- `a`: 18 rows.
+- `a`: 21 rows.
 - `a (conditional)`: 2 rows.
-- `a + c-event`: 6 rows.
+- `a + c-event`: 7 rows.
 - `a + c-key`: 6 rows.
-- `a + c-key + c-event`: 1 row.
+- `a + c-key + c-event`: 3 rows.
 - `a (conditional) + c-event + c-key`: 1 row.
-- `c-event`: 6 rows.
-- `c-key`: 7 rows.
-- `c-content`: 11 rows.
+- `c-event`: 8 rows.
+- `c-key`: 8 rows.
+- `c-content`: 15 rows.
 - `c-token`: 6 rows.
 - `c-token + b`: 1 row.
 - `b`: 4 rows.
-- `write`: 12 rows.
-- `none`: 11 rows.
-- All: 92 rows.
+- `write`: 14 rows.
+- All: 96 rows.
+
+### Rows per package
+
+- S5: B-049, B-051, B-081 (3 rows).
+- S6: B-012, B-014, B-018 to B-020, B-040, B-042, B-045 (8 rows).
+- S8: B-085, B-086 (2 rows).
+- S10: B-054 to B-058, B-060 to B-065, B-067 to B-070, B-072 to B-077 (21 rows).
+- S11: B-001 to B-005, B-010, B-011, B-021 to B-025, B-028, B-030, B-032 to B-039, B-041, B-043, B-044, B-047 (26 rows).
+- `-`: B-006 to B-009, B-013, B-015 to B-017, B-026, B-027, B-029, B-031, B-046, B-048, B-050, B-052, B-053, B-059, B-066, B-071, B-078 to B-080, B-082 to B-084, B-087 to B-096 (36 rows).
+
+### Rows by kind for the saving
+
+Every row is in exactly one group.
+
+- (i) The keeper's and the watch's GraphQL batches: B-001, B-002 (2 rows).
+- (ii) The other reads of the background rounds (keeper, watch, moved target, outcomes, obligations, auto-merge facts): B-003 to B-005, B-010 to B-012, B-014, B-018 to B-022, B-028, B-030, B-032 to B-035 (18 rows).
+- (iii) The device's auto-merge attempt: B-023 to B-025, B-039, B-041 (5 rows).
+- (iv) The approval gate: B-036 to B-038, B-040, B-042 to B-045, B-047 (9 rows).
+- (v) The CI controller's poll reads: B-054 to B-058, B-060 to B-065, B-067 to B-070, B-072 to B-077 (21 rows).
+- (vi) Content and transfers: B-006 to B-009, B-013, B-059, B-093 to B-096 (10 rows).
+- (vii) Tokens and identity: B-049 to B-053, B-081 to B-083 (8 rows).
+- (viii) Writes: B-015 to B-017, B-026, B-027, B-029, B-031, B-046, B-048, B-066, B-071, B-078 to B-080 (14 rows).
+- (ix) Central builds and skills: B-084 to B-092 (9 rows).
 
 ### Per loop after the plan
 
@@ -657,7 +713,7 @@ Notes on the verdicts:
 - Obligations: the reads per merged pull end; the hub keeps the files, commit and compares per head of the review facts.
 - App events read: the device's hourly `GET /app` ends; the hub keeps 1 read per App per hour.
 - CI poll, open pulls: 60 polls per hour per repository end; nothing remains.
-- CI poll, orders: the poll ends; 1 permission read per command author remains, again at most hourly.
+- CI poll, orders: the poll ends; 1 permission read per command author remains, kept until a membership event and at most 300 seconds.
 - CI poll, definition and archive: the definition is read once per `push` that names it; 1 tarball per accepted head remains.
 - CI poll, Review 1 hold: the comment reads end; the kept commit and compares per head remain for the guard's count.
 - CI poll, migrations: the reads per poll end; 1 read per `push` that names a series path and 1 file list per head and base remain.
