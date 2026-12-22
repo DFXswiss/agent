@@ -4,7 +4,7 @@
 The hub writes every text and decides who gets it; this device writes no text and judges nothing. It fetches the hub's
 notices for the sessions it runs, hands each one's text unchanged to its session and reports what happened.
 
-- **Fetch** (`fetch`, on the hint `notice_now` and with the conflict watch's tick, `events.TICK_S`, for a lost hint, `run`):
+- **Fetch** (`fetch`, on the hint `notice_now` and with the watch's tick `events.TICK_S` for a lost hint, `run`):
   `GET /v1/device/notices` answers `{notices: [...]}`, each `{id, kind, session_id, prompt_id, text, line, covers}`
   (`notice_of`), only of sessions this device runs. A malformed notice, or a hub without the route (an older one), hands
   nothing.

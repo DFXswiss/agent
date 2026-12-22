@@ -663,7 +663,8 @@ covers that.
   - Risk: high
   - Verdict: removed
   - Kind: local-state, schedule, admit, policy-check
-  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `notify` (937), `_notice_vm` (917), `_hand_over` (1084), `notice_of` (1054), `prompt_id` (400), `_settled` (1296), `_late` (1346), `findings_told` (1226), `_untold_merge` (1380), `seen` (383), `quiet_heads` (1241), `TEXTS` (240), `NAMED_MAX` (202); the hand-over of an obligation's instruction (`notify`) moved to `src/agent_runner/contexts/obligations.py` (CT-44)
+  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `notify` (937), `_notice_vm` (917), `_hand_over` (1084), `notice_of` (1054), `prompt_id` (400), `_settled` (1296), `_late` (1346), `findings_told` (1226), `_untold_merge` (1380), `seen` (383), `quiet_heads` (1241), `TEXTS` (240), `NAMED_MAX` (202);
+    the hand-over of an obligation's instruction (`notify`) moved to `src/agent_runner/contexts/obligations.py` (CT-44)
   - Decides: what a session is told and when: one notice per base tip, older conflict notices dropped, findings told once, a suspended session resumed (a VM start) for a notice, which rounds are skipped from memory (`Seen`, `quiet_heads`).
   - Package: WP-28
 - ID: GA-45
@@ -1973,7 +1974,8 @@ covers that.
   - Risk: medium
   - Verdict: removed
   - Kind: admit, schedule, measure-decide, local-state
-  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `keep` (1128-1149), `_interrupted` (679), `_switch` (696), `_marker` (670), `_github_waiting` (1372), `_keep` (1399-1400), `_settled` (1341), `ACTIVE` (203); the hand-over of an obligation's instruction (`ACTIVE`, `_vm`) moved to `src/agent_runner/contexts/obligations.py` (CT-44)
+  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `keep` (1128-1149), `_interrupted` (679), `_switch` (696), `_marker` (670), `_github_waiting` (1372), `_keep` (1399-1400), `_settled` (1341), `ACTIVE` (203);
+    the hand-over of an obligation's instruction (`ACTIVE`, `_vm`) moved to `src/agent_runner/contexts/obligations.py` (CT-44)
   - Decides: act only for `idle` / `suspended` sessions, give way to any person's prompt, never while a credit or model pause holds the session, skip while the account's budget is low or pipeline operations wait for GitHub.
   - Package: WP-28
 - ID: GA-44
@@ -2181,28 +2183,38 @@ covers that.
   - Verdict: moves
   - Kind: choose, local-state, threshold, fallback
   - Where: `src/agent_runner/github/watch.py` `LOCAL`, `LOCAL_MAX`, `local_links`, `assignment`, `run_once` (577-668, 1804-1849)
-  - Decides: that besides the hub's assignment the device watches up to 200 pull requests its own journal shows a task brought its base into with `github.merge_base`, never reported to the hub (a local link has no row there, `_one`); that without an answer of the hub no link is watched this tick (`assignment` answers None). Since ADR-1316 P9a (#1965) no link is a keeper candidate any more: the keeper and its merge into the branch are gone.
+  - Decides: that besides the hub's assignment the device watches up to 200 pull requests its own journal shows a task brought its base into with `github.merge_base`, never reported to the hub (a local link has no row there, `_one`);
+    that without an answer of the hub no link is watched this tick (`assignment` answers None).
+    Since ADR-1316 P9a (#1965) no link is a keeper candidate any more: the keeper and its merge into the branch are gone.
   - Package: WP-28
 - ID: GB-45
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide, local-state, fallback, admit
   - Where: `src/agent_runner/github/watch.py` `_mergeable`, `_unconfirmed`, `_confirmed`, `_ended`, `_link_round`, `_github_round` (739-773, 1090-1093, 1190-1271)
-  - Decides: the state reported for a link read at GitHub (`conflict`, `clean`, `checking`, `merged`, `closed`); that GitHub's `mergeable` false is a conflict only once GitHub reported it in two rounds of the watch in a row on the same base tip and head, with no merge of the device (`_confirmed`, watch.py:761; a round that reads no conflict forgets the first report), and null is `checking`; that a low quota skips the link; that a link the hub's reader covers is not read here (P3). The keeper's own three-way merge (`_paths`, files of the conflict, the "too large to compute" case) is gone with ADR-1316 P9a (#1965).
+  - Decides: the state reported for a link read at GitHub (`conflict`, `clean`, `checking`, `merged`, `closed`);
+    that GitHub's `mergeable` false is a conflict only once GitHub reported it in two rounds of the watch in a row on the same base tip and head, with no merge of the device (`_confirmed`, watch.py:761; a round that reads no conflict forgets the first report), and null is `checking`;
+    that a low quota skips the link; that a link the hub's reader covers is not read here (P3).
+    The keeper's own three-way merge (`_paths`, files of the conflict, the "too large to compute" case) is gone with ADR-1316 P9a (#1965).
   - Package: WP-28
 - ID: GB-46
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, local-state, measure-decide
   - Where: `src/agent_runner/github/watch.py` `ROW`, `_row`, `_conflict_row`, `KNOWS`, `_knows`, `_clean_since` (776-833, 922-946, 1078-1087)
-  - Decides: whether a conflict is told (again): a conflict row of the tip and head is the current one; a conflict row on the tip made after the pull request was last read `clean` is the same conflict on a new head - only its head moves, it is not told again (`_conflict_row`, watch.py:794); a row of the tip made before that clean read, or of another outcome (an older runner's keeper wrote it), is replaced by a new conflict with a new notice ID; a session in a turn that took a notice of the conflict for an older tip and the same head is not asked again (`_knows`). The keeper's decisions (`_held`: a keeper notice not handed yet goes first, a merge in progress is left alone) are gone with ADR-1316 P9a (#1965).
+  - Decides: whether a conflict is told (again): a conflict row of the tip and head is the current one;
+    a conflict row on the tip made after the pull request was last read `clean` is the same conflict on a new head - only its head moves, it is not told again (`_conflict_row`, watch.py:794);
+    a row of the tip made before that clean read, or of another outcome (an older runner's keeper wrote it), is replaced by a new conflict with a new notice ID;
+    a session in a turn that took a notice of the conflict for an older tip and the same head is not asked again (`_knows`).
+    The keeper's decisions (`_held`: a keeper notice not handed yet goes first, a merge in progress is left alone) are gone with ADR-1316 P9a (#1965).
   - Package: WP-28
 - ID: GB-47
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, admit, threshold, retry-policy, choose
   - Where: `src/agent_runner/github/watch.py` `_waits`, `_ready`, `_hand`, `_accepted`, `REHAND_S`, `_lost`, `_deliver`, `_hand_row`, `relayed` (674-733, 903-919, 949-954, 977-1058, 1496-1525)
-  - Decides: that the watch hands the notice itself in every live state (the keeper that handed it before is gone with ADR-1316 P9a, #1965), that a suspended session is resumed for it (a VM start), that a person's prompt goes first, that a pause holds it, that a working session gets it held by the guest, that a notice untaken for 600 s is handed again, and that an ended session's notice goes sealed to the hub.
+  - Decides: that the watch hands the notice itself in every live state (the keeper that handed it before is gone with ADR-1316 P9a, #1965),
+    that a suspended session is resumed for it (a VM start), that a person's prompt goes first, that a pause holds it, that a working session gets it held by the guest, that a notice untaken for 600 s is handed again, and that an ended session's notice goes sealed to the hub.
   - Package: WP-28
 - ID: GU-02
   - Risk: medium
@@ -3556,7 +3568,9 @@ covers that.
   - Verdict: moves
   - Kind: fallback, threshold
   - Where: `src/agent_runner/github/watch.py` `NOTICE`, `_notice`, `_sealed`, `report`, `_unread`, `run_once` (848-889, 1462-1478, 1763-1778, 1804-1849)
-  - Decides: that the notice of a conflict is one fixed text (`NOTICE`, watch.py:848) bound only to the pull request, its branch, its base and the base tip, naming no files and no fork (`github.merge_base` names the files), so one prompt ID carries one text; that a sealed notice is built once per conflict, row and person; that 8 links are read at a time; and that an unreadable link is reported `checking`. The short form without files of a notice too long to seal (`_seal`) is gone with ADR-1316 P9a (#1965): the text never holds files.
+  - Decides: that the notice of a conflict is one fixed text (`NOTICE`, watch.py:848) bound only to the pull request, its branch, its base and the base tip, naming no files and no fork (`github.merge_base` names the files), so one prompt ID carries one text;
+    that a sealed notice is built once per conflict, row and person; that 8 links are read at a time; and that an unreadable link is reported `checking`.
+    The short form without files of a notice too long to seal (`_seal`) is gone with ADR-1316 P9a (#1965): the text never holds files.
   - Package: WP-28
 - ID: GU-13
   - Risk: low

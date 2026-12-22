@@ -601,7 +601,9 @@
 - where: `src/agent_runner/github/watch.py` `LOCAL`, `LOCAL_MAX`, `local_links`, `assignment`, `run_once` (577-668, 1804-1849)
 - names: `agent_runner.github.watch:local_links`, `agent_runner.github.watch:LOCAL`, `agent_runner.github.watch:LOCAL_MAX`, `agent_runner.github.watch:assignment`, `agent_runner.github.watch:run_once`, `agent_runner.github.watch:Memory`
 - kind: choose, local-state, threshold, fallback
-- decides: that besides the hub's assignment the device watches up to 200 pull requests its own journal shows a task brought its base into with `github.merge_base`, never reported to the hub (a local link has no row there, `_one`); that without an answer of the hub no link is watched this tick (`assignment` answers None). Since ADR-1316 P9a (#1965) no link is a keeper candidate any more: the keeper and its merge into the branch are gone.
+- decides: that besides the hub's assignment the device watches up to 200 pull requests its own journal shows a task brought its base into with `github.merge_base`, never reported to the hub (a local link has no row there, `_one`);
+  that without an answer of the hub no link is watched this tick (`assignment` answers None).
+  Since ADR-1316 P9a (#1965) no link is a keeper candidate any more: the keeper and its merge into the branch are gone.
 - inputs: this device's `runner.operation` rows, its newest workgroup key epoch, the hub's assignment.
 - hub knows today: the assigned links and their state (`src/agent_hub/contexts/watch.py`); nothing of the local ones.
 - two devices differ: a continued pull request is watched only while the task's session is on the device that ran `github.merge_base`; after a move nobody watches it.
@@ -614,7 +616,10 @@
 - where: `src/agent_runner/github/watch.py` `_mergeable`, `_unconfirmed`, `_confirmed`, `_ended`, `_link_round`, `_github_round` (739-773, 1090-1093, 1190-1271)
 - names: `agent_runner.github.watch:_mergeable`, `agent_runner.github.watch:_unconfirmed`, `agent_runner.github.watch:UNCONFIRMED_ATTRIBUTE`, `agent_runner.github.watch:_confirmed`, `agent_runner.github.watch:_ended`, `agent_runner.github.watch:_link_round`, `agent_runner.github.watch:_github_round`
 - kind: measure-decide, local-state, fallback, admit
-- decides: the state reported for a link read at GitHub (`conflict`, `clean`, `checking`, `merged`, `closed`); that GitHub's `mergeable` false is a conflict only once GitHub reported it in two rounds of the watch in a row on the same base tip and head, with no merge of the device (`_confirmed`, watch.py:761; a round that reads no conflict forgets the first report), and null is `checking`; that a low quota skips the link; that a link the hub's reader covers is not read here (P3). The keeper's own three-way merge (`_paths`, files of the conflict, the "too large to compute" case) is gone with ADR-1316 P9a (#1965).
+- decides: the state reported for a link read at GitHub (`conflict`, `clean`, `checking`, `merged`, `closed`);
+  that GitHub's `mergeable` false is a conflict only once GitHub reported it in two rounds of the watch in a row on the same base tip and head, with no merge of the device (`_confirmed`, watch.py:761; a round that reads no conflict forgets the first report), and null is `checking`;
+  that a low quota skips the link; that a link the hub's reader covers is not read here (P3).
+  The keeper's own three-way merge (`_paths`, files of the conflict, the "too large to compute" case) is gone with ADR-1316 P9a (#1965).
 - inputs: GitHub's `mergeable`, an in-memory map of this daemon (`_unconfirmed`), the account's quota view (GB-28).
 - hub knows today: the outcome (state and conflict key per link).
 - two devices differ: the in-memory confirmation is lost at a restart or a move, so a conflict is told a round later or reported `checking` longer.
@@ -630,7 +635,11 @@
 - where: `src/agent_runner/github/watch.py` `ROW`, `_row`, `_conflict_row`, `KNOWS`, `_knows`, `_clean_since` (776-833, 922-946, 1078-1087)
 - names: `agent_runner.github.watch:_conflict_row`, `agent_runner.github.watch:_row`, `agent_runner.github.watch:_clean_since`, `agent_runner.github.watch:_knows`, `agent_runner.github.watch:KNOWS`, `agent_runner.github.watch:ROW`
 - kind: policy-check, local-state, measure-decide
-- decides: whether a conflict is told (again): a conflict row of the tip and head is the current one; a conflict row on the tip made after the pull request was last read `clean` is the same conflict on a new head - only its head moves, it is not told again (`_conflict_row`, watch.py:794); a row of the tip made before that clean read, or of another outcome (an older runner's keeper wrote it), is replaced by a new conflict with a new notice ID; a session in a turn that took a notice of the conflict for an older tip and the same head is not asked again (`_knows`). The keeper's decisions (`_held`: a keeper notice not handed yet goes first, a merge in progress is left alone) are gone with ADR-1316 P9a (#1965).
+- decides: whether a conflict is told (again): a conflict row of the tip and head is the current one;
+  a conflict row on the tip made after the pull request was last read `clean` is the same conflict on a new head - only its head moves, it is not told again (`_conflict_row`, watch.py:794);
+  a row of the tip made before that clean read, or of another outcome (an older runner's keeper wrote it), is replaced by a new conflict with a new notice ID;
+  a session in a turn that took a notice of the conflict for an older tip and the same head is not asked again (`_knows`).
+  The keeper's decisions (`_held`: a keeper notice not handed yet goes first, a merge in progress is left alone) are gone with ADR-1316 P9a (#1965).
 - inputs: rows `runner.branch_keeper` (since P9a only the watch's conflict rows) and `runner.platform_prompt` of this device, `Memory.clean_at`, the hub's kept state and `checked_at` (the hub's clock compared with the device's row times).
 - hub knows today: `told_key`, state and time per link; not the device's rows.
 - two devices differ: after a move the new device has no rows and tells a known conflict again, or - with clocks apart - takes a row for older than the clean read.
@@ -641,9 +650,11 @@
 
 ### GB-47  Who tells a conflict, when, and again
 - where: `src/agent_runner/github/watch.py` `_waits`, `_ready`, `_hand`, `_accepted`, `REHAND_S`, `_lost`, `_deliver`, `_hand_row`, `relayed` (674-733, 903-919, 949-954, 977-1058, 1496-1525)
-- names: `agent_runner.github.watch:_deliver`, `agent_runner.github.watch:_hand_row`, `agent_runner.github.watch:_hand`, `agent_runner.github.watch:_ready`, `agent_runner.github.watch:_waits`, `agent_runner.github.watch:_lost`, `agent_runner.github.watch:relayed`, `agent_runner.github.watch:HELD`, `agent_runner.github.watch:ACTIVE`, `agent_runner.github.watch:REHAND_S`, `agent_runner.github.watch:_accepted`
+- names: `agent_runner.github.watch:_deliver`, `agent_runner.github.watch:_hand_row`, `agent_runner.github.watch:_hand`, `agent_runner.github.watch:_ready`, `agent_runner.github.watch:_waits`, `agent_runner.github.watch:_lost`,
+  `agent_runner.github.watch:relayed`, `agent_runner.github.watch:HELD`, `agent_runner.github.watch:ACTIVE`, `agent_runner.github.watch:REHAND_S`, `agent_runner.github.watch:_accepted`
 - kind: schedule, admit, threshold, retry-policy, choose
-- decides: that the watch hands the notice itself in every live state (the keeper that handed it before is gone with ADR-1316 P9a, #1965), that a suspended session is resumed for it (a VM start), that a person's prompt goes first, that a pause holds it, that a working session gets it held by the guest, that a notice untaken for 600 s is handed again, and that an ended session's notice goes sealed to the hub.
+- decides: that the watch hands the notice itself in every live state (the keeper that handed it before is gone with ADR-1316 P9a, #1965),
+  that a suspended session is resumed for it (a VM start), that a person's prompt goes first, that a pause holds it, that a working session gets it held by the guest, that a notice untaken for 600 s is handed again, and that an ended session's notice goes sealed to the hub.
 - inputs: session state, prompt queue, deliverer lock, pause state, protected branches of the workgroup settings, the device's clock.
 - hub knows today: `told_session_id` and the sealed notice of an ended session; the hub decides the start of a new session (`src/agent_hub/contexts/watch.py`).
 - two devices differ: versions differ in when a session is woken or interrupted for a conflict and when a VM is resumed for it.
@@ -670,7 +681,9 @@
 - where: `src/agent_runner/github/watch.py` `NOTICE`, `_notice`, `_sealed`, `report`, `_unread`, `run_once` (848-889, 1462-1478, 1763-1778, 1804-1849)
 - names: `agent_runner.github.watch:NOTICE`, `agent_runner.github.watch:_notice`, `agent_runner.github.watch:_sealed`, `agent_runner.github.watch:report`, `agent_runner.github.watch:_unread`, `agent_runner.github.watch:PARALLEL`, `agent_runner.github.watch:PAGE`
 - kind: fallback, threshold
-- decides: that the notice of a conflict is one fixed text (`NOTICE`, watch.py:848) bound only to the pull request, its branch, its base and the base tip, naming no files and no fork (`github.merge_base` names the files), so one prompt ID carries one text; that a sealed notice is built once per conflict, row and person; that 8 links are read at a time; and that an unreadable link is reported `checking`. The short form without files of a notice too long to seal (`_seal`) is gone with ADR-1316 P9a (#1965): the text never holds files.
+- decides: that the notice of a conflict is one fixed text (`NOTICE`, watch.py:848) bound only to the pull request, its branch, its base and the base tip, naming no files and no fork (`github.merge_base` names the files), so one prompt ID carries one text;
+  that a sealed notice is built once per conflict, row and person; that 8 links are read at a time; and that an unreadable link is reported `checking`.
+  The short form without files of a notice too long to seal (`_seal`) is gone with ADR-1316 P9a (#1965): the text never holds files.
 - inputs: the pull request, its branch, its base and the base tip; the round's links.
 - hub knows today: the sealed notice and the reported state.
 - two devices differ: the same conflict carries a different text depending on which device hands it (the guest refuses one prompt ID with two texts).

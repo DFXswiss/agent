@@ -2230,14 +2230,14 @@ numbers gets no row), the merge commit, the conflicting paths (since ADR-681 a `
 account's GitHub App may not write for lack of `workflows` names the path `.github/workflows/`), when the notice was handed over and, since migration
 `0061_keeper_findings`, the migration note of a `findings` row whose notice reached the session (`findings`); since
 ADR-608 the central conflict watch (`github.watch`) writes `conflict` rows too, also for pull requests the device did
-not open (the links the hub assigns, and those the task continues with `github.merge_base`). Since ADR-1316 P9a (pull
-request #1965) the branch keeper is gone and only the watch (task `github_pr_watch`, every `events.TICK_S`) writes the
-table, `conflict` rows without paths: a conflict row of the tip made after the pull request was last read `clean` is
-the same conflict on a new head (only `head_sha` moves); a row of the tip made before that read, or of another outcome
-an older runner's keeper wrote, is replaced by the new conflict (new head, `created_at`, `merge_sha`, `conflicts` and
-`notified_at` cleared); the watch clears `notified_at` of a conflict row whose notice the session's agent will not take
-any more (the session ended, or the notice was withdrawn). The columns of the keeper's outcomes stay for the rows an
-older runner wrote; and the cause
+not open (the links the hub assigns, and those the task continues with `github.merge_base`);
+since ADR-1316 P9a (pull request #1965) the branch keeper is gone and only the watch (task `github_pr_watch`, every
+`events.TICK_S`) writes the table, `conflict` rows without paths: a conflict row of the tip made after the pull request
+was last read `clean` is the same conflict on a new head (only `head_sha` moves); a row of the tip made before that
+read, or of another outcome an older runner's keeper wrote, is replaced by the new conflict (new head, `created_at`,
+`merge_sha`, `conflicts` and `notified_at` cleared); the watch clears `notified_at` of a conflict row whose notice the
+session's agent will not take any more (the session ended, or the notice was withdrawn), and the columns of the
+keeper's outcomes stay for the rows an older runner wrote; and the cause
 `branch` of `platform_prompt` (also the answer of `github.moved_target`, ADR-497); ADR-497 (migration
 `0059_moved_target`): `moved_target` - per main session the last turn end checked for a moved target branch as its
 reason (the ID of its last assistant message), whether that check is final, the answers in a row, the pull requests

@@ -680,7 +680,8 @@
 - hub knows today: the obligation, the session it names and whether the instruction reached it (`instructed`); not why a round did not hand it.
 - two devices differ: versions differ in when a session is woken for the instruction.
 - verdict: moves
-- why: at the base 647f014 these were the branch keeper's hand-over (`keeper._vm`, `keeper.notify`; GA-39, GA-42); ADR-1316 P9a (#1965) removed the keeper and kept only this hand-over for the obligation's instruction. The hub should order "hand this instruction to this session now" (as GB-47 for a conflict); checking that the session's VM runs and delivering stay on the device.
+- why: at the base 647f014 these were the branch keeper's hand-over (`keeper._vm`, `keeper.notify`; GA-39, GA-42); ADR-1316 P9a (#1965) removed the keeper and kept only this hand-over for the obligation's instruction.
+  The hub should order "hand this instruction to this session now" (as GB-47 for a conflict); checking that the session's VM runs and delivering stay on the device.
 - adr538: none (the timing of a notice, as GB-47)
 - risk: medium
 
