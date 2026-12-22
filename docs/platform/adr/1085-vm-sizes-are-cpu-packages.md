@@ -546,7 +546,7 @@ A 120 GiB disk follows only from the cores of a check, not from what a check wri
    subtract the same measured growth.
 4. A job that ends `failed` or `timed_out` while its VM's root file system or task volume has no block available ends
    with the reason `disk_full` on the check's status, its `ci.check` event, the `ci.job` audit row and the `test.run`
-   result (`agent_runner.workvm.diskfull`): never silently.
+   result (`agent_runner.workvm.jobs.disk_full`): never silently.
 5. The measured maximum of the disk the test and CI VMs wrote must confirm the size: the read of the hub's
    `hub.metric_sample.disk_used_bytes` of the VMs `hub.test_vm` names, per purpose and cores.
    A larger measured value raises `run_disk_gib` in the catalogue, in that one place, with the measured figure and its

@@ -22,7 +22,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import diskfit
 from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
-from agent_runner.workvm import browser_helper, diskfull, jobs, records, sync
+from agent_runner.workvm import browser_helper, jobs, records, sync
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import Deps, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -302,7 +302,7 @@ class FakeHelper:
             return await self.world.browser(vm, argv, stdin=stdin)
         if argv[0] == "tail":  # the CPU probe of the monitoring (CPU-HEALTH)
             return self.world.proc_answer
-        if tuple(argv) == diskfull.ARGV:  # the look at the free disk after a job that did not pass
+        if tuple(argv) == jobs.DF_ARGV:  # the look at the free disk after a job that did not pass
             self.world.df_calls += 1
             return self.world.df_answer
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
@@ -630,9 +630,9 @@ class World:
     proc_answer: ShellResult = field(default_factory=lambda: ShellResult(0, PROC_TEXT, False))
     """What the CPU probe (`cpu.WORKVM_ARGV`) prints in every fake VM (CPU-HEALTH)."""
     df_answer: ShellResult = field(default_factory=lambda: ShellResult(0, b"Avail\n8589934592\n4294967296\n", False))
-    """What the look at the free disk (`diskfull.ARGV`) prints in every fake VM: both file systems have room."""
+    """What the look at the free disk (`jobs.DF_ARGV`) prints in every fake VM: both file systems have room."""
     df_calls: int = 0
-    """How often a fake VM was asked for its free disk (`diskfull.ARGV`)."""
+    """How often a fake VM was asked for its free disk (`jobs.DF_ARGV`)."""
     reported: list[dict[str, Any]] | None = None
     """The `job_memory` items handed to `Deps.report_memory`; None: no reporter (the default of `Deps`)."""
     packfile: bytes | None = None

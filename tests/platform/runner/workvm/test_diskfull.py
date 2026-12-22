@@ -1,4 +1,4 @@
-"""The full disk of a test or CI VM named at the job's end (`agent_runner.workvm.diskfull`, ADR-1085 addendum of
+"""The full disk of a test or CI VM named at the job's end (`agent_runner.workvm.jobs.disk_full`, ADR-1085 addendum of
 2026-12-22)."""
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from agent_runner.ci.controller import describe
-from agent_runner.workvm import diskfull
+from agent_runner.workvm import jobs
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 
 
@@ -25,13 +25,13 @@ from agent_runner.workvm.jobs import ShellResult, WorkVmError
     ],
 )
 def test_full_is_a_file_system_without_an_available_byte(stdout: bytes, full: bool) -> None:
-    assert diskfull.full(stdout) is full
+    assert jobs.full_disk(stdout) is full
 
 
 def test_the_vm_is_asked_for_its_root_and_its_task_volume() -> None:
-    assert diskfull.ARGV == ("df", "--output=avail", "-B1", "/", "/workspace")
-    assert diskfull.REASON == "disk_full"
-    assert frozenset({"failed", "timed_out"}) == diskfull.ENDS
+    assert jobs.DF_ARGV == ("df", "--output=avail", "-B1", "/", "/workspace")
+    assert jobs.DISK_FULL == "disk_full"
+    assert frozenset({"failed", "timed_out"}) == jobs.DISK_FULL_ENDS
 
 
 def test_a_vm_that_does_not_answer_or_fails_the_command_gives_no_reason() -> None:
@@ -42,15 +42,15 @@ def test_a_vm_that_does_not_answer_or_fails_the_command_gives_no_reason() -> Non
         raise WorkVmError("workvm_unreachable")
 
     async def full(argv: Any, **kwargs: Any) -> ShellResult:
-        assert tuple(argv) == diskfull.ARGV
+        assert tuple(argv) == jobs.DF_ARGV
         assert (kwargs["stdin"], kwargs["timeout"], kwargs["limit"]) == (None, 10.0, 4096)
         return ShellResult(0, b"Avail\n0\n8\n", False)
 
     async def body() -> tuple[bool, bool, bool]:
         return (
-            await diskfull.disk_full(refused),
-            await diskfull.disk_full(silent),
-            await diskfull.disk_full(full),
+            await jobs.disk_full(refused),
+            await jobs.disk_full(silent),
+            await jobs.disk_full(full),
         )
 
     assert asyncio.run(body()) == (False, False, True)

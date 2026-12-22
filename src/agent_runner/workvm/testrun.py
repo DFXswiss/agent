@@ -111,7 +111,7 @@ from agent_runner.subagents.guest_features import (
     without_lifetime,
 )
 from agent_runner.vaultuse import vm as vault_vm
-from agent_runner.workvm import diskfull, jobmemory, jobs, lifetime, records, resources, sync
+from agent_runner.workvm import jobmemory, jobs, lifetime, records, resources, sync
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     OLD_HELPER,
@@ -500,7 +500,7 @@ class TestRuns:
         guest before `RUN_DISK` gets the reason null for `disk_full` the same way (`without_disk_full`, ADR-1085
         addendum of 2026-12-22)."""
         db = self.workvms.deps.db
-        if result.get("reason") == diskfull.REASON and not await current_guest(db, session.vm_id, RUN_DISK):
+        if result.get("reason") == jobs.DISK_FULL and not await current_guest(db, session.vm_id, RUN_DISK):
             result = without_disk_full({"result": result})["result"]
         if "lifetime" not in result and result.get("reason") != lifetime.REASON:
             return result
@@ -582,9 +582,9 @@ class TestRuns:
         await self._follow(vm, shell, job_id, run=run, active=active, outcome=outcome, timeout=timeout)
         if timeout < run.timeout and outcome.state == "timed_out" and outcome.reason is None:
             outcome.reason = lifetime.REASON  # the lifetime, not the requested limit, ended it
-        # a run that failed on its VM's full disk says so (`diskfull`, ADR-1085 addendum of 2026-12-22)
-        if outcome.state in diskfull.ENDS and outcome.reason is None and await diskfull.disk_full(shell):
-            outcome.reason = diskfull.REASON
+        # a run that failed on its VM's full disk says so (`jobs.disk_full`, ADR-1085 addendum of 2026-12-22)
+        if outcome.state in jobs.DISK_FULL_ENDS and outcome.reason is None and await jobs.disk_full(shell):
+            outcome.reason = jobs.DISK_FULL
 
     async def _follow(
         self,

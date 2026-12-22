@@ -319,7 +319,7 @@ from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
 from agent_runner.install.release import COMMIT_RE
 from agent_runner.metrics.textfile import Metric, render
-from agent_runner.workvm.diskfull import REASON as DISK_FULL
+from agent_runner.workvm.jobs import DISK_FULL
 
 TICK_S = 10.0
 ARCHIVE_KEEP_S = 6 * 3600.0

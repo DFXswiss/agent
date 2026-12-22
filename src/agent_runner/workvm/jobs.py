@@ -290,3 +290,40 @@ def parse_list(result: ShellResult) -> list[dict[str, Any]]:
             }
         )
     return jobs
+
+
+# -- a job that ended on a full disk (ADR-1085 addendum of 2026-12-22, contracts/changes/ADR-1085-run-disk.md) ---------
+
+DISK_FULL = "disk_full"
+"""The reason of a test run or CI check that ended on its VM's full disk. The disk of a test or CI VM is a real cap
+(`vm_size.run_disk_gib`, `manager.clone_gib`): a job that writes more than it holds fails, and such an end is never
+silent - once a job ended `failed` or `timed_out` without a reason, its runner asks the VM before the VM goes whether a
+file system the job writes to has no block left (`DF_ARGV`); if one has none, the end gets this reason on the check's
+status, its `ci.check` event, the `ci.job` audit row and the `test.run` result. The VM measures and the runner only
+reads the answer (rule E-76): full is exactly no available byte, as `df` reports it. A VM that does not answer, or an
+answer that is no list of numbers, gives no reason."""
+DISK_FULL_ENDS = frozenset({"failed", "timed_out"})
+"""The ends of a job its VM's full disk may have caused: a command that failed, or one that hung on a write until its
+limit. A passed job, a cancelled one and an end the platform already named (a reason) are left as they are."""
+DF_ARGV = ("df", "--output=avail", "-B1", "/", "/workspace")
+"""The bytes the VM's root file system and its task volume below `/workspace` (`workvm-job crypt`) still have
+available, one number per line below a header."""
+
+
+def full_disk(stdout: bytes) -> bool:
+    """Whether the answer of `DF_ARGV` names a file system without an available byte; False for an answer that is not
+    one header and one number per file system (nothing is inferred from it)."""
+    lines = stdout.decode("utf-8", "replace").split()
+    if len(lines) != len(DF_ARGV) - 2 or not all(line.isdigit() for line in lines[1:]):
+        return False
+    return any(int(line) == 0 for line in lines[1:])
+
+
+async def disk_full(shell: Shell) -> bool:
+    """Whether the VM behind `shell` has a full file system now (`full_disk` of its `DF_ARGV` answer); False when it
+    does not answer."""
+    try:
+        result = await shell(list(DF_ARGV), stdin=None, timeout=10.0, limit=4096)
+    except WorkVmError:
+        return False
+    return result.returncode == 0 and full_disk(result.stdout)

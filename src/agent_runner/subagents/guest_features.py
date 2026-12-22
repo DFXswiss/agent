@@ -189,7 +189,7 @@ def without_lifetime(answer: Mapping[str, Any]) -> dict[str, Any]:
 
 
 DISK_FULL_REASON = "disk_full"
-"""The reason of a `test.run` that ended on its VM's full disk (`workvm.diskfull.REASON`, ADR-1085 addendum of
+"""The reason of a `test.run` that ended on its VM's full disk (`workvm.jobs.DISK_FULL`, ADR-1085 addendum of
 2026-12-22)."""
 
 

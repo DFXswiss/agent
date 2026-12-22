@@ -209,11 +209,15 @@ def test_a_ci_check_its_controller_can_never_hold_ends_at_once(scene: Moves) -> 
         session,
         scene.now(),
     )
-    scene.desk.online(scene.room, NEW_MINI)
+    # a device whose most for one VM is below the disk of a CI VM (the class's `run_disk_gib`, 15 GiB)
+    scene.desk.online(scene.room, {**NEW_MINI, disk.ROOM: 10 * GIB, disk.MAX: 10 * GIB})
     controller = scene.fleet.client(scene.room)
     answer = controller.post(PATH, json=sized(session, 1, 8, kind="ci")).json()
-    assert (answer["state"], answer["max_mib"]) == ("impossible", 60 * GIB)
-    assert controller.post(PATH, json=sized(session, 2, 2, kind="ci")).json() == {"state": "grant"}
+    assert (answer["state"], answer["need_mib"], answer["max_mib"]) == ("impossible", 15 * GIB, 10 * GIB)
+    # ADR-1085 addendum of 2026-12-22: on the new mini (60 GiB at most) a CI check of 8 cores fits, since its disk is
+    # the cap, not the 120 GiB of its cores
+    scene.desk.online(scene.room, NEW_MINI)
+    assert controller.post(PATH, json=sized(session, 2, 8, kind="ci")).json() == {"state": "grant"}
 
 
 def test_a_main_session_no_device_can_ever_hold_ends_at_once(scene: Moves) -> None:
