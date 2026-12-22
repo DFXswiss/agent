@@ -408,12 +408,6 @@ _RATE_LIMITED = (
 """The session's own judged `429` of `keys` within `DEFER` (index `access_observation_session`)."""
 
 
-def pooled(key: str) -> bool:
-    """The access key names a subscription of the organization - a further subscription's record or a token file -,
-    the only candidates `rate_limited` can exclude (`agent_hub.models.access.candidates`)."""
-    return bool(RECORD_RE.fullmatch(key)) or key.startswith(OPERATOR)
-
-
 def rate_limited(connection: Connection, session: UUID, keys: Iterable[str], now: datetime) -> dict[str, datetime]:
     """Until when each of `keys` refused a request of `session` with a `429` lately: `DEFER` after the newest such
     refusal (P1 of 2026-12-22, `agent_hub.models.access.candidates`). A subscription of the organization takes the

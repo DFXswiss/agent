@@ -290,6 +290,11 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
     At production's row counts (2,580,000 rows of `metric_sample`, 303,000 of `metric_latest`; scratch, 1 core) the timing test's three cases with 4 rounds of 250 work VMs per push, on f6ee3c9 (the final lock), two runs: first push 33.7-70.9 ms, median 36.6-41.0 ms, slowest 39.4-43.5 ms, 0 over.
     The owner read took at most 6.3 ms, the read of known work VMs 1.3 ms, the lock 0.5 ms, the sample insert 15.9 ms, the newest upsert 3.8 ms.
     Earlier steps: the waiting lock (5ee7db2) first push up to 87.2 ms; 512 work VMs a push: slowest 93.8 ms, owner read 48.7 ms (one run).
+- #2078 (P1 of 2026-12-22) leaves the `access_observation` push as it was: a `429` of a subscription of the organization still decides nobody again in the push; the refused session leaves the subscription at the periodic review (`limits.rate_limited`, `occasions.review`).
+- Its figures in `tests/platform/hub/models/test_rate_limited_timing.py` (500,000 observations of 20,000 sessions, 1,000 candidate keys; 20 pushes of a `429` per run, the hub's own measure; three runs per source on one 1-core work VM with PostgreSQL 16, 2026-12-22).
+  - Base develop 24887cfa: slowest 24.3, 20.0 and 17.1 ms, medians 3.7, 3.2 and 3.4 ms.
+  - #2078: slowest 19.0, 21.8 and 19.6 ms, medians 3.5, 3.5 and 3.7 ms; 0 of 120 pushes over 100 ms.
+- An earlier head of #2078 that decided again for the refused session right after the push measured medians of about 10 ms and one run with a request of 97.3 ms at the hub (115.7 ms at the client), so #2078 moves that decision to the periodic review.
 - The cell of the metrics item holds on 1 core at the test's volume and at production's; the other cells of this entry are unchanged and not measured on 4 cores or in CI, so the call stays a violation until a run of CI decides.
 
 ### V3

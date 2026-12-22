@@ -174,9 +174,10 @@ refused the order, `limits.refuse`), and `rate_limited` (the access refused a re
 within `limits.DEFER`, `limits.rate_limited`; P1 of 2026-12-22: a deferral keeps every session on a crowded
 subscription and the answers of the others end every streak, so the refused session's continuation ran into the same
 refusal until a person wrote - it now takes the next candidate by the figure, or waits until the mark ends, staggered
-by `spread`; the hub decides again for it right after the push of the `429`, `agent_hub.models.outbox`). The
-runner's refusal also bars the owner's own record (`own_step`, and the second program's record in `program_step`)
-and DFX access (`platform_step`) on that device while it holds. A deferral holds for new
+by `spread`; the periodic review moves it within `occasions.REVIEW_SECONDS`, `agent_hub.models.occasions.review`,
+so the push of the `429` does no more than before, ADR-1191). The runner's refusal also bars the owner's own record
+(`own_step`, and the second program's record in `program_step`) and DFX access (`platform_step`) on that device while
+it holds. A deferral holds for new
 placements only: the session that runs on a deferred subscription keeps it (`KEPT`), and a start whose candidates are
 all deferred waits until the first deferral ends (`WAITED`, `deferral`), as on a used-up one. A record on probation
 (`limits.probation`: a reading or an answered request ended its block, and no answered request on it was made after

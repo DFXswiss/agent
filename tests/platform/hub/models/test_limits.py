@@ -18,7 +18,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.models import access, limits, quotas
+from agent_hub.models import access, limits, occasions, quotas
 from agent_hub.models.access import FILE, SHARED, Order
 from agent_hub.models.limits import Limit
 from agent_hub.outbox import bodies
@@ -138,9 +138,11 @@ def test_a_streak_uses_a_subscription_up_and_a_central_decision_moves_its_sessio
     assert order == placed == Order("subscription", SHARED, first)
     _wait(keys, 60)
     # one `429` defers the subscription for new placements for 300 s; the other session on it stays, and the refused
-    # session itself leaves it for the next by the figure (P1 of 2026-12-22, `limits.rate_limited`)
+    # session itself leaves it for the next by the figure at the periodic review (P1 of 2026-12-22,
+    # `limits.rate_limited`)
     assert _observe(keys, session, "429") == ("ok", None)
     deferred = _now(keys) + timedelta(seconds=300)
+    assert occasions.review(keys.hub) >= 1
     assert _held(keys, first) == [("deferred", deferred, None)]
     other, order = _placed(keys, keys.issuer)
     assert order == Order("subscription", SHARED, second)
@@ -213,9 +215,10 @@ def test_a_long_retry_after_uses_the_subscription_up_at_once_and_moves_its_sessi
     assert order == placed == Order("subscription", SHARED, first)
     _wait(keys, 60)
     # a short wait (within the streak window): only the deferral, as for a 429 without a wait - the other session
-    # stays, the refused one itself takes the next (P1 of 2026-12-22, `limits.rate_limited`)
+    # stays, the refused one itself takes the next at the periodic review (P1 of 2026-12-22, `limits.rate_limited`)
     assert _observe(keys, session, "429", retry_after=37) == ("ok", None)
     deferred = _now(keys) + timedelta(seconds=300)
+    assert occasions.review(keys.hub) >= 1
     assert _held(keys, first) == [("deferred", deferred, None)]
     assert (_current(keys, stayer)[3], _current(keys, session)[3]) == (first, second)
     # exactly the window is no longer wait either

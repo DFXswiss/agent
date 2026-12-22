@@ -6,9 +6,10 @@ while its five-hour window was at 68 to 79 %. A `429` of a subscription of the o
 placements and keeps every session on it (`access.KEPT`), and the answered requests of the other sessions on it end
 every streak (`limits._OPEN`), so nothing moved a refused session: the runner continued its turn on the same
 subscription, was refused again, and the task stood until a person wrote. Now the refused session itself leaves the
-subscription for `limits.DEFER` (`limits.rate_limited`, `access.RATE_LIMITED`): it takes the next eligible candidate
-by the selection figure at once, and with none it waits until that mark ends, staggered by its own offset
-(`access.spread`), and is placed again without a person. The ranking itself is unchanged, and no other session moves."""
+subscription for `limits.DEFER` (`limits.rate_limited`, `access.RATE_LIMITED`): at the hub's next periodic review
+(`occasions.review`, every `occasions.REVIEW_SECONDS`) it takes the next eligible candidate by the selection figure,
+and with none it waits until that mark ends, staggered by its own offset (`access.spread`), and is placed again
+without a person. The ranking itself is unchanged, and no other session moves."""
 
 from __future__ import annotations
 
@@ -33,12 +34,15 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.unbind()
 
 
-def _refused(keys: Keys, session: str) -> datetime:
+def _refused(keys: Keys, session: str, *, review: bool = True) -> datetime:
     """The session's gateway observed a `429` on its current order now; the push is answered (the push itself takes
-    the hub's clock on, `Outbox.push`). The time it was observed."""
+    the hub's clock on, `Outbox.push`) and, with `review`, the hub's periodic review runs (`occasions.review`, every
+    `occasions.REVIEW_SECONDS`), which moves the refused session. The time it was observed."""
     seq, at = _current(keys, session)[0], _now(keys)
     body = {"session_id": session, "seq": seq, "status": "429", "at": format_time(at)}
     assert keys.status("access_observation", body, keys.device) == ("ok", None)
+    if review:
+        assert occasions.review(keys.hub) >= 1
     return at
 
 
@@ -59,8 +63,12 @@ def test_a_refused_session_leaves_its_subscription_for_the_next_by_the_figure(ke
     assert {_on(keys, session) for session in sessions} == {("subscription", SHARED, best, None)}
     keys.hub.clock.advance(limits.GRACE.total_seconds() + 1)  # past the grace of the placement
     refused, other = sessions[0], sessions[1:]
-    at = _refused(keys, refused)
-    # the refused session runs on the next one by the figure at once - not on the third, not waiting
+    # the push itself decides nobody again (it stays as fast as before, ADR-1191) ...
+    at = _refused(keys, refused, review=False)
+    assert _on(keys, refused) == ("subscription", SHARED, best, None)
+    # ... the next periodic review moves the refused session to the next one by the figure - not to the third, not
+    # waiting
+    assert occasions.review(keys.hub) >= 1
     assert _on(keys, refused) == ("subscription", SHARED, next_, None)
     found = _candidates(keys, refused)
     assert (found[best]["reason"], found[best]["eligible"]) == (access.RATE_LIMITED, False)
@@ -91,7 +99,8 @@ def test_sessions_refused_at_the_same_moment_wait_staggered_and_resume_without_a
     # used up until `limits.PROBE` (in production the answers of the other sessions on it end every streak)
     sessions = [_placed(keys)[0] for _ in range(limits.STREAK - 1)]
     keys.hub.clock.advance(limits.GRACE.total_seconds() + 1)
-    at = {session: _refused(keys, session) for session in sessions}
+    at = {session: _refused(keys, session, review=False) for session in sessions}
+    assert occasions.review(keys.hub) >= 1
     assert max(at.values()) - min(at.values()) < timedelta(seconds=5)  # refused at about the same moment
     waits = {}
     for session in sessions:
