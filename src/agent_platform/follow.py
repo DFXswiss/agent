@@ -3,8 +3,8 @@ subtasks-follow`.
 
 A move of a task to another topic answers once the task is moved; its sub-tasks follow in a job of the hub.
 `task subtasks-follow` (`GET /v1/tasks/{task}/follow`) shows that follow: `running`, `done` or `failed` with its
-reason, when the task was moved and when the follow ended, how often a step failed, and the sub-tasks of the task -
-all of them and those still without its topic. `--wait SECONDS` (0 to `WAIT_MAX`) asks again every `POLL_SECONDS`
+reason, when the task was moved and when the follow ended, how many steps failed in a row, and the sub-tasks of the
+task - all of them and those still without its topic. `--wait SECONDS` (0 to `WAIT_MAX`) asks again every `POLL_SECONDS`
 while the follow runs, until it ended or the seconds passed (`timed_out`: it still runs then). A task whose sub-tasks
 never followed it answers `follow` null.
 

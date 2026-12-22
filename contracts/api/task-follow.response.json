@@ -65,7 +65,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 5,
-          "description": "the failed steps of the job in a row; at five the follow ends failed (attempts_exhausted)"
+          "description": "the failed steps of the job in a row (0 again after a step that moved sub-tasks, and once the follow is done); at five the follow ends failed (attempts_exhausted)"
         },
         "reason": {
           "anyOf": [

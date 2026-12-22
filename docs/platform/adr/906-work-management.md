@@ -470,8 +470,8 @@ the contract changes `contracts/changes/WM-03.md`).
   workflow, `key_number`, `sprint_id`) and sends its frame.
   Until a sub-task's step ran, readers see it in its old topic; `GET /v1/tasks/{task}/follow` says `running`, `done`
   or `failed` with the counts of the parent's sub-tasks, which are tasks of the parent's workgroup (invariant 2).
-  A transient failure of a step is taken again after a pause, at most five times, then the follow ends `failed`
-  (`attempts_exhausted`); key numbers another task took meanwhile end it `failed` (`keys_exhausted`); the sub-tasks
+  A transient failure of a step is taken again after a pause, at most five times in a row (a step that moves
+  sub-tasks starts the count again), then the follow ends `failed` (`attempts_exhausted`); key numbers another task took meanwhile end it `failed` (`keys_exhausted`); the sub-tasks
   left stay in their topic, and the next move of the parent starts a new follow.
   A second move of the parent replaces the follow (the job takes the parent's topic as it is at each step, under
   `TREE_LOCK`), and while a follow runs a write that would change a sub-task's topic - its type or its parent - is

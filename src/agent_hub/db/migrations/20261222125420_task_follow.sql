@@ -11,7 +11,7 @@
 -- `hub.task_follow` holds the follow of a parent, one row per parent, written in the request's transaction (so a crash
 -- between the request and the job loses nothing): `running` until the job has given every sub-task the parent's topic
 -- (`done`), or `failed` with its `reason` after the job could not (`keys_exhausted`: the new topic has no key number
--- left for them; `attempts_exhausted`: the job's step failed `attempts` times, five at most). `topic_id` is the topic the
+-- left for them; `attempts_exhausted`: the job's step failed five times in a row). `topic_id` is the topic the
 -- parent was moved to, `requested_by` the person who moved it (the actor of the sub-tasks' audit rows),
 -- `requested_at` the time of the move, `next_at` when the job takes it next, `finished_at` when it ended. `frames` says
 -- that the sub-tasks' frames are still to be sent: a move of the parent under another epic changes the epic every
