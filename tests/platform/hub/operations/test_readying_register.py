@@ -787,7 +787,7 @@ def test_a_compensation_the_job_recorded_from_githubs_answer_is_told_only_once_i
     now = ops.hub.clock()
     newer = "b" * 40
     org, _ = _readied(ops, repo, now, "claimed", "done")
-    key, detail = ready_job.compensation(REPO, 7, HEAD, newer)
+    key, detail = ready_job.compensation(REPO, 7, HEAD)
     ops.desk.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
         " VALUES (%s, %s, %s, 7, %s, 'draft_hold', %s, 'hub', %s, %s)",

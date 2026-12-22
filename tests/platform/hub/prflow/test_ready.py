@@ -227,7 +227,7 @@ def test_a_compensation_sets_the_newer_head_back_to_draft_through_the_lifecycle_
 ) -> None:
     """A `draft_hold` intent of the mode `hub` for a head out of draft is written as the coordinator role's
     `draft_hold` (`convertPullRequestToDraft`); missing facts of the new head never keep it ready. A head the reader
-    still shows a draft waits (`deferred`, Review 1 of 5e62e4d); one that moved on to another head is `stale`."""
+    still shows a draft waits (`deferred`, Review 1 of 5e62e4d); a closed pull request is `stale`."""
     repo = _seed(owner, head=NEXT)
     owner.execute("UPDATE hub.core_pull SET draft = false WHERE repo_id = %s", (repo,))
     _change(owner, repo, "true", clock() - timedelta(seconds=1))  # a draft change before the intent changes nothing
@@ -242,7 +242,7 @@ def test_a_compensation_sets_the_newer_head_back_to_draft_through_the_lifecycle_
     again = _intent(owner, repo, "draft_hold", clock(), head=NEXT, mode="hub")
     assert ready.run_pass(hub_pool, clock(), orgs) == {"deferred": 1}
     assert again not in _runs(owner)
-    owner.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false WHERE repo_id = %s", ("c" * 40, repo))
+    owner.execute("UPDATE hub.core_pull SET draft = false, state = 'closed' WHERE repo_id = %s", (repo,))
     assert ready.run_pass(hub_pool, clock(), orgs) == {"stale": 1}
     assert _runs(owner)[again] == "stale"
 
@@ -257,7 +257,7 @@ def _race(owner: psycopg.Connection[Any], repo: UUID, at: datetime) -> tuple[str
             "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
             (uuid4(), ORG, readied, outcome, ran),
         )
-    key, detail = ready.compensation(REPO, 7, HEAD, NEXT)
+    key, detail = ready.compensation(REPO, 7, HEAD)
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
         " VALUES (%s, %s, %s, 7, %s, 'draft_hold', %s, 'hub', %s, %s)",
@@ -277,6 +277,7 @@ def _change(owner: psycopg.Connection[Any], repo: UUID, to: str, at: datetime) -
 
 CASES = {
     "races_own_ready_after_record": "done",
+    "reader_catches_up_after_its_reconciliation": "done",
     "draft_at_record": "stale",
     "ready_again_after_a_draft": "stale",
     "a_ready_later_than_the_claim": "stale",
@@ -291,18 +292,21 @@ CASES = {
 def test_a_compensation_never_undoes_a_ready_of_a_person_or_a_reviewed_head(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, case: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 1 of c1d150c and of 5e62e4d: a `draft_hold` of the mode `hub` waits up to `store.LIVE_WINDOW`. The reader
-    records the newer head leaving draft through the hub's own Ready at its own time, after the compensation was
-    recorded: that change - the first to false within `readying.CLAIM_WINDOW` after the readied Ready's write - is the
-    race's own and is written back to draft (`done`). A change to true, or one to false later than that window (a
-    person or a session took it back to draft and marked it ready again), or the new head's own clean reviews make it
-    `stale`; facts of another head, or reviews that are not clean, still set the unreviewed head back to draft."""
+    """Review 1 of c1d150c, 5e62e4d and ed870a6: a `draft_hold` of the mode `hub` waits up to `store.LIVE_WINDOW`. The
+    reader records the newer head leaving draft through the hub's own Ready at its own read time, after the compensation
+    was recorded and as late as its reconciliation (300 s): that change - the first to false after the readied Ready's
+    claim, without an upper bound - is the race's own and is written back to draft (`done`). A change to true, also one
+    a later Ready follows (a person or a session took it back to draft and marked it ready again), or the new head's
+    own clean reviews make it `stale`; facts of another head, or reviews that are not clean, still set the unreviewed
+    head back to draft."""
     repo = _seed(owner, head=NEXT)
     owner.execute("UPDATE hub.core_pull SET draft = false WHERE repo_id = %s", (repo,))
     key, ended = _race(owner, repo, clock())
     Fixed.found = dataclasses.replace(CLEAN, review2="defects")
     if case == "races_own_ready_after_record":
         _change(owner, repo, "false", ended + timedelta(seconds=5))  # the reader catches up through its own write
+    elif case == "reader_catches_up_after_its_reconciliation":
+        _change(owner, repo, "false", ended + timedelta(seconds=300))  # far beyond `readying.CLAIM_WINDOW`
     elif case == "draft_at_record":
         _change(owner, repo, "true", ended)
     elif case == "ready_again_after_a_draft":
@@ -310,6 +314,8 @@ def test_a_compensation_never_undoes_a_ready_of_a_person_or_a_reviewed_head(
         _change(owner, repo, "true", ended + timedelta(seconds=20))
         _change(owner, repo, "false", ended + timedelta(seconds=30))
     elif case == "a_ready_later_than_the_claim":
+        _change(owner, repo, "false", ended + timedelta(seconds=5))
+        _change(owner, repo, "true", ended + readying.CLAIM_WINDOW)  # a later Ready needs a draft first
         _change(owner, repo, "false", ended + readying.CLAIM_WINDOW + timedelta(seconds=1))
     elif case == "own_reviews":
         Fixed.found = CLEAN
@@ -325,6 +331,26 @@ def test_a_compensation_never_undoes_a_ready_of_a_person_or_a_reviewed_head(
     assert ready.run_pass(hub_pool, ended, orgs) == {outcome: 1}
     assert _runs(owner)[key] == outcome
     assert [write.kind for write in lifecycle.written] == (["draft_hold"] if outcome == "done" else [])
+
+
+def test_a_second_push_after_the_race_is_set_back_to_draft_at_the_readers_current_head(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Review 1 of ed870a6: the hub's Ready of `HEAD` reached `NEXT`, and before the compensation runs a second push
+    brings `LATER`. `LATER` is as unreviewed as `NEXT`, so the compensation follows the reader's current head: it waits
+    while the reader shows `NEXT` a draft, and is written against `LATER` once the reader shows it out of draft - never
+    `stale` for another head. The task's later Ready of `LATER` needs a change to true first (case above)."""
+    later_head = "c" * 40
+    repo = _seed(owner, head=NEXT)
+    key, ended = _race(owner, repo, clock())
+    Fixed.found = dataclasses.replace(CLEAN, review2="missing")
+    orgs, lifecycle = writers()
+    assert ready.run_pass(hub_pool, ended, orgs) == {"deferred": 1}  # the reader shows NEXT still a draft
+    owner.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false WHERE repo_id = %s", (later_head, repo))
+    _change(owner, repo, "false", ended + timedelta(seconds=40))  # the race's own, read late
+    assert ready.run_pass(hub_pool, ended, orgs) == {"done": 1}
+    assert [(write.kind, write.head_sha) for write in lifecycle.written] == [("draft_hold", later_head)]
+    assert _runs(owner)[key] == "done"
 
 
 @pytest.mark.parametrize("answered", [NEXT, HEAD, None])
@@ -351,7 +377,7 @@ def test_a_ready_github_answers_for_another_head_is_compensated_by_the_job_once(
     if answered != NEXT:
         assert reverts == []
         return
-    expected, detail = ready.compensation(REPO, 7, HEAD, NEXT)
+    expected, detail = ready.compensation(REPO, 7, HEAD)
     assert reverts == [(NEXT, "hub", expected, detail, ended)]
     Fixed.found = dataclasses.replace(CLEAN, review2="missing")  # no clean reviews of the newer head
     again, lifecycle = writers()

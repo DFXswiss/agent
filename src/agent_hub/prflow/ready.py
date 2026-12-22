@@ -95,22 +95,26 @@ NODE = "SELECT node_id FROM hub.core_pull WHERE repo_id = %s AND number = %s"
 """GitHub's node ID of the pull request as the central reader keeps it (`agent_hub.pulls.graphql.Pull.node_id`, E-93;
 the primary key of the reader's row)."""
 DRAFT_SINCE = (
-    "WITH w AS (SELECT min(r.ran_at) AS start, max(r.ran_at) AS ended FROM hub.core_pull_intent i"
-    " JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
-    " WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.head_sha = %(readied)s AND i.kind = 'ready'"
-    " AND i.mode = 'hub'),"
-    " own AS (SELECT c.id FROM hub.core_pull_change c, w WHERE c.repo_id = %(repo)s AND c.number = %(number)s"
-    " AND c.kind = 'draft' AND c.to_value = 'false' AND c.at >= w.start AND c.at <= w.ended + %(window)s"
+    "WITH ready AS MATERIALIZED (SELECT i.org_id, i.key FROM hub.core_pull_intent i"
+    " WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.head_sha = %(readied)s AND i.recorded_at <= %(since)s"
+    " AND i.kind = 'ready' AND i.mode = 'hub' ORDER BY i.recorded_at DESC LIMIT 1),"
+    " w AS MATERIALIZED (SELECT min(r.ran_at) AS start FROM hub.core_pull_intent_run r"
+    " WHERE r.org_id = (SELECT ready.org_id FROM ready) AND r.key = (SELECT ready.key FROM ready)),"
+    " own AS MATERIALIZED (SELECT c.id FROM hub.core_pull_change c WHERE c.repo_id = %(repo)s"
+    " AND c.number = %(number)s AND c.kind = 'draft' AND c.at >= (SELECT w.start FROM w) AND c.to_value = 'false'"
     " ORDER BY c.at, c.id LIMIT 1)"
     " SELECT EXISTS (SELECT 1 FROM hub.core_pull_change d WHERE d.repo_id = %(repo)s AND d.number = %(number)s"
     " AND d.kind = 'draft' AND d.at >= %(since)s"
     " AND (d.to_value = 'true' OR d.id IS DISTINCT FROM (SELECT own.id FROM own)))"
 )
 """A draft change of the pull request the reader saw at or after a compensation was recorded (`since`) that is not the
-race's own (Review 1 of 5e62e4d): the reader records the newer head leaving draft through the hub's Ready at its own
-time, after the compensation was recorded, so the first draft change to false between the readied Ready's claim and
-`readying.CLAIM_WINDOW` after its write (`own`; `readied` the compensation's `detail.readied_head`) is ignored; any
-change to true, and any other change to false, counts (`core_pull_intent_pull`, the run's key,
+race's own (Review 1 of 5e62e4d and of ed870a6): the reader records the newer head leaving draft through the hub's
+Ready at its own read time, after the compensation was recorded and as late as its reconciliation, so the first draft
+change to false at or after the claim of the readied Ready (`own`; the newest hub Ready of `readied`, the
+compensation's `detail.readied_head`, recorded before it - an older Ready of the same head never moves the start) is
+the race's own and is ignored, without an upper bound - any later Ready of a person or a session needs a change to true
+first, which counts, as does any other change to false. Every bound is an index condition (scalar subqueries, so a
+generic plan never reads the pull request's older draft history; `core_pull_intent_pull`, the run's key,
 `core_pull_change_cycle`)."""
 
 
@@ -140,15 +144,15 @@ def _refusal_of(connection: Any, pull: store.Pull, own: int | None = None) -> st
 
 
 def _allowed_now(pull: store.Pull | None, row: Sequence[Any]) -> bool:
-    """The reader's row still allows the write: the intent's organization, open at exactly its head, a draft for a
-    `ready` and none for its compensation (`REVERT`)."""
-    return (
-        pull is not None
-        and pull.org_id == row[0]
-        and pull.view.state == "open"
-        and pull.view.head_sha == str(row[3])
-        and pull.view.draft == (row[4] == READY)
-    )
+    """The reader's row still allows the write: the intent's organization and open; for a `ready` a draft at exactly
+    its head; for its compensation (`REVERT`, Review 1 of ed870a6) out of draft at any head other than the readied one
+    - a second push after the race (B, then C) leaves C as unreviewed as B, so the compensation follows the reader's
+    current head."""
+    if pull is None or pull.org_id != row[0] or pull.view.state != "open":
+        return False
+    if row[4] == READY:
+        return pull.view.head_sha == str(row[3]) and pull.view.draft
+    return not pull.view.draft and pull.view.head_sha != _readied_head(row)
 
 
 def _readied_head(row: Sequence[Any]) -> str:
@@ -158,33 +162,35 @@ def _readied_head(row: Sequence[Any]) -> str:
     return found if isinstance(found, str) else ""
 
 
-def _behind(pull: store.Pull | None, row: Sequence[Any]) -> bool:
+def _behind(connection: Any, pull: store.Pull | None, row: Sequence[Any]) -> bool:
     """The reader has not caught up with a compensation's race yet (Review 1 of 5e62e4d): its row of the intent's
-    organization is open and still shows the readied head, or the answered head still a draft (the delivery of the
-    push came before the one of the Ready). The intent waits (`DEFERRED`), at most `store.LIVE_WINDOW` (`_PENDING`)."""
+    organization is open and still shows the readied head, or a newer head still a draft (the delivery of the push came
+    before the one of the Ready) while it saw no draft change since the compensation other than the race's own (a draft
+    a person or a session made is `stale` instead, `_changed`). The intent waits (`DEFERRED`), at most
+    `store.LIVE_WINDOW` (`_PENDING`)."""
     if pull is None or row[4] != REVERT or pull.org_id != row[0] or pull.view.state != "open":
         return False
-    head = pull.view.head_sha
-    return head == _readied_head(row) or (head == str(row[3]) and pull.view.draft)
+    if pull.view.head_sha == _readied_head(row):
+        return True
+    return pull.view.draft and not _changed(connection, row)
+
+
+def _changed(connection: Any, row: Sequence[Any]) -> bool:
+    """The reader saw a draft change since the compensation was recorded that is not the race's own (`DRAFT_SINCE`)."""
+    params = {"repo": row[1], "number": int(row[2]), "readied": _readied_head(row), "since": row[7]}
+    return bool(connection.execute(DRAFT_SINCE, params).fetchone()[0])
 
 
 def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | None:
-    """The revalidation of a compensation (`REVERT`, Review 1 of c1d150c and of 5e62e4d): `stale` when the reader saw a
-    draft change of the pull request at or after the intent was recorded other than the race's own (`DRAFT_SINCE`: a
-    person or a session took it back to draft, or marked it ready again, while the intent waited up to
-    `store.LIVE_WINDOW`) or when the new head got its own clean reviews (`readying.refusal_of` is None: it may stay
-    ready); `DEFERRED` when the assessor failed; else None (written back to draft). Facts that are missing or not of
-    the head never keep an unreviewed head ready."""
+    """The revalidation of a compensation (`REVERT`, Review 1 of c1d150c, 5e62e4d and ed870a6) against the reader's
+    current head: `stale` when the reader saw a draft change of the pull request at or after the intent was recorded
+    other than the race's own (`DRAFT_SINCE`: a person or a session took it back to draft, or marked it ready again,
+    while the intent waited up to `store.LIVE_WINDOW`) or when the current head got its own clean reviews
+    (`readying.refusal_of` is None: it may stay ready); `DEFERRED` when the assessor failed; else None (written back to
+    draft). Facts that are missing or not of the head never keep an unreviewed head ready."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` imports this package
 
-    params = {
-        "repo": row[1],
-        "number": int(row[2]),
-        "readied": _readied_head(row),
-        "window": readying.CLAIM_WINDOW,
-        "since": row[7],
-    }
-    if connection.execute(DRAFT_SINCE, params).fetchone()[0]:
+    if _changed(connection, row):
         return "stale"
     try:
         with connection.transaction():  # a savepoint: a failed statement of the assessor never ends the claim
@@ -216,7 +222,7 @@ def _prepared(pool: Any, row: Sequence[Any], writers: live.OrgWriters) -> str | 
     row or the hub's facts no longer allow the write (the claim records why)."""
     with transaction(pool) as connection:
         pull = store.read_pull(connection, cast(UUID, row[1]), int(row[2]))
-        if _behind(pull, row):
+        if _behind(connection, pull, row):
             return live.DEFERRED
         if pull is None or not _allowed_now(pull, row):
             return None
@@ -234,7 +240,7 @@ def _claim(
     if not locked or not locked[0] or connection.execute(live._RAN, (org, key)).fetchone() is not None:
         return None, None
     pull = store.read_pull(connection, cast(UUID, row[1]), int(row[2]))
-    if _behind(pull, row):
+    if _behind(connection, pull, row):
         return live.DEFERRED, None
     if pull is None or not _allowed_now(pull, row):
         found = live.FOREIGN if pull is not None and pull.org_id != org else "stale"
@@ -248,8 +254,10 @@ def _claim(
         return "stale", None
     connection.execute(live._RUN, (uuid7(), org, key, live.CLAIMED, now))
     detail = {**(row[6] if isinstance(row[6], dict) else {}), "node_id": node}
+    # a Ready writes its own head; a compensation the reader's current head (`_allowed_now`)
+    head = str(row[3]) if row[4] == READY else pull.view.head_sha
     write = live.Write(
-        pull.full_name, int(row[2]), pull.view.head_ref, str(row[3]), str(row[4]), detail, org=org, base=pull.view.base
+        pull.full_name, int(row[2]), pull.view.head_ref, head, str(row[4]), detail, org=org, base=pull.view.base
     )
     return live.CLAIMED, write
 
@@ -267,10 +275,12 @@ def _written(writers: live.OrgWriters, write: live.Write) -> tuple[str, str | No
     return "done", answered if isinstance(answered, str) else None
 
 
-def compensation(full_name: str, number: int, readied: str, answered: str) -> tuple[str, dict[str, str]]:
-    """The key and detail of the compensation of a Ready that reached `answered` instead of `readied`: the same key
-    `readying.revert` records (both heads, so it is recorded once by whichever finds it first)."""
-    key = plan.intent_key(full_name, number, answered, REVERT, f"revert:{readied}")
+def compensation(full_name: str, number: int, readied: str) -> tuple[str, dict[str, str]]:
+    """The key and detail of the compensation of the hub's Ready of `readied` that reached another head: one per
+    readied head whatever head it reached or the reader shows later (Review 1 of ed870a6: a second push follows the
+    reader's current head, `_allowed_now`), the same key `readying.revert` records, so it is recorded once by whichever
+    finds it first."""
+    key = plan.intent_key(full_name, number, readied, REVERT, "revert")
     return key, {"origin": "revert", "readied_head": readied}
 
 
@@ -279,7 +289,7 @@ def _reverted(connection: Any, row: Sequence[Any], write: live.Write, answered: 
     write; the mutation takes no expected head, ADR-1298): one `draft_hold` intent of the mode `hub` for exactly the
     answered head, in the outcome's transaction, for every pull request the hub readied - auto-merge's link or not.
     The next pass writes it back to draft after `_reviewed`. Whether it was new."""
-    key, detail = compensation(write.repo, write.number, write.head_sha, answered)
+    key, detail = compensation(write.repo, write.number, write.head_sha)
     added = connection.execute(
         store._RECORD,
         (uuid7(), row[0], row[1], int(row[2]), answered, REVERT, key, MODE, json.dumps(detail, sort_keys=True), at),

@@ -29,6 +29,10 @@ Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percenti
 - the assessor's statement of the hub's facts (`prflow.facts._FACTS`), which H3e, auto-merge's report and the job run,
   and the assessor as a whole (`FactsAssessor.assess`).
 
+Every statement above, and `readying.revert`, is measured once more with `plan_cache_mode = force_generic_plan`
+(prepared, its generic plan; Review 1 of ed870a6), with `OLD_HISTORY` older draft changes and hub Ready intents of the
+measured pull request, and asserted below `BOUND_S` in every run as well.
+
 `readying.decide`, `readying.ordered`, `readying.failed` and `readying.revert` as a whole and the registration route
 (`ROUTE`) - an update that wants no Ready (the comparison), one accepted and one refused by H3e - are measured and
 printed, the route not asserted (the registration route's own deferral, `test_dispatch_volume.py`); the hub's
@@ -149,6 +153,10 @@ STATES = 200_000
 """Auto-merge states of links (`hub.auto_merge_state`) beside the measured pull request's."""
 OWN_CHANGES = 200
 """Draft and head changes of the measured pull request #7, one every ten minutes back from now (about 33 hours)."""
+OLD_HISTORY = 2_000
+"""Older history of the measured pull request #7 (Review 1 of ed870a6): that many draft changes to false and that many
+run hub Ready intents, one in ten of them of `HEAD`, all older than two days by the hub's clock - what a generic plan
+would read whole if a bound were only a filter."""
 SINCE_HOURS = 24
 """How far back the measured compensation statements look (the hub's run, the intent's record): they walk the
 measured pull request's changes of that day."""
@@ -160,6 +168,7 @@ def feed(ops: Ops, repo: UUID) -> None:
     mergeability - over a week, `OWN_CHANGES` draft and head changes of #7, `STATES` auto-merge states of links and
     one of each link of #7, so `SEEN_READY`, `DRAFT_SINCE`, `MARK` and `NODE` are measured on full tables."""
     execute = ops.desk.execute
+    clock = ops.hub.clock()  # the hub's time, which every bound of the measured statements counts from
     execute("UPDATE hub.core_pull SET node_id = 'PR_measured' WHERE repo_id = %s AND number = 7", repo)
     execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
@@ -184,6 +193,26 @@ def feed(ops: Ops, repo: UUID) -> None:
         " CASE WHEN n %% 2 = 0 THEN 'true' ELSE 'false' END, CASE WHEN n %% 2 = 0 THEN 'false' ELSE 'true' END,"
         " 'read' FROM generate_series(1, %s) AS n",
         ops.desk.org, repo, OWN_CHANGES,
+    )  # fmt: skip
+    execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " SELECT md5('old-' || n)::uuid, %s, %s, 7, %s::timestamptz - interval '2 days' - make_interval(mins => n),"
+        " 'draft', 'true', 'false', 'read' FROM generate_series(1, %s) AS n",
+        ops.desk.org, repo, clock, OLD_HISTORY,
+    )  # fmt: skip
+    execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " SELECT md5('old-int-' || n)::uuid, %s, %s, 7,"
+        " CASE WHEN n %% 10 = 0 THEN %s ELSE md5('old-head-' || n) || 'abcdefab' END, 'ready',"
+        " md5('old-key-' || n) || md5('old-key2-' || n), 'hub', '{}'::jsonb,"
+        " %s::timestamptz - interval '2 days' - make_interval(mins => n) FROM generate_series(1, %s) AS n",
+        ops.desk.org, repo, HEAD, clock, OLD_HISTORY,
+    )  # fmt: skip
+    execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        " SELECT md5('old-run-' || n)::uuid, %s, md5('old-key-' || n) || md5('old-key2-' || n), 'done',"
+        " %s::timestamptz - interval '2 days' - make_interval(mins => n) FROM generate_series(1, %s) AS n",
+        ops.desk.org, clock, OLD_HISTORY,
     )  # fmt: skip
     execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, refusals, updated_at)"
@@ -255,6 +284,25 @@ def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[str, str, UUID, str]:
     return task, session, repo, wg
 
 
+def generic_plans(connection: Any, statements: dict[str, tuple[str, Any]], repo: UUID, at: Any) -> list[str]:
+    """Every statement and `readying.revert` once more with their generic plans (Review 1 of ed870a6): the hub's
+    statements run prepared, and PostgreSQL may switch a prepared statement to its generic plan, which knows no
+    parameter value, so no bound of the pull request's history may be a mere filter (`OLD_HISTORY`). The runs over the
+    bound."""
+    over: list[str] = []
+    connection.execute("SET plan_cache_mode = force_generic_plan")
+    try:
+        for name, (statement, params) in statements.items():
+            generic: Callable[[], Any] = functools.partial(connection.execute, statement, params, prepare=True)
+            found = figures(f"generic statement {name}", timed(generic))
+            over += [f"generic {name}: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
+        found = figures("generic readying.revert", timed(lambda: readying.revert(connection, repo, 7, HEAD, now=at)))
+        over += [f"generic revert: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
+    finally:
+        connection.execute("RESET plan_cache_mode")
+    return over
+
+
 @pytest.mark.timing
 def test_the_hubs_ready_holds_the_bound_at_production_volume(
     ops: Ops, seeded: tuple[str, str, UUID, str], monkeypatch: pytest.MonkeyPatch
@@ -274,18 +322,21 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             "COORDINATED": (readying.COORDINATED, (UUID(ops.desk.org), REPO)),
             "PENDING": (ready_job._PENDING, (ops.hub.clock() - pull_store.LIVE_WINDOW,) * 2 + (UUID(int=0), 50)),
             "FACTS": (prflow_facts._FACTS, (repo, 7)),
-            "READIED_BEFORE": (readying.READIED_BEFORE, (repo, 7, "c" * 40)),
+            "READIED_BEFORE": (
+                readying.READIED_BEFORE,
+                (repo, 7, "c" * 40, ops.hub.clock() - 2 * pull_store.LIVE_WINDOW),
+            ),
             "SEEN_READY": (
                 readying.SEEN_READY,
                 {"repo": repo, "number": 7, "start": since, "until": since + readying.CLAIM_WINDOW},
             ),
             "REVERT_RECORDED": (
                 readying.REVERT_RECORDED,
-                (UUID(ops.desk.org), ready_job.compensation(REPO, 7, HEAD, "c" * 40)[0]),
+                (UUID(ops.desk.org), ready_job.compensation(REPO, 7, HEAD)[0]),
             ),
             "DRAFT_SINCE": (
                 ready_job.DRAFT_SINCE,
-                {"repo": repo, "number": 7, "readied": HEAD, "window": readying.CLAIM_WINDOW, "since": since},
+                {"repo": repo, "number": 7, "readied": HEAD, "since": since},
             ),
             "NODE": (ready_job.NODE, (repo, 7)),
         }
@@ -298,6 +349,7 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
                 run: Callable[[], Any] = functools.partial(connection.execute, statement, params)
                 found = figures(f"statement {name}", timed(run))
                 over += [f"{name}: run {i + 1} took {ms:.2f} ms" for i, ms in enumerate(found["all_ms"]) if ms >= 100]
+            over += generic_plans(connection, statements, repo, ops.hub.clock())
             device = ops.device.id
             found = figures("statement features_of", timed(lambda: features_of(connection, device)))
             over += [f"features_of: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]

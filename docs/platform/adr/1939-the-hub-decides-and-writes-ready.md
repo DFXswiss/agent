@@ -87,17 +87,21 @@ The Ready is therefore answered with the head GitHub marked (`prflow.live._READY
 `pullRequest { headRefOid isDraft }`: the write's own answer, no read of GitHub of its own, E-93), and
 `prflow.live.GitHubWriter` returns it.
 When that head is another one than the intent's, the job records, in the transaction of the Ready's outcome, one
-`draft_hold` intent of the mode `hub` for exactly the answered head, keyed by both heads
-(`prflow.ready.compensation`), so it is recorded once - for every pull request the hub readied, whether or not a link
-of auto-merge watches it.
-`prflow.ready` writes it through the same `pull.lifecycle` writer (`convertPullRequestToDraft`), after the same
-revalidation (open, at that head, out of draft); the new head needs its own Review 1 and Review 2.
-While the reader is behind - its row still shows the readied head, or the answered head still a draft because the
-push's delivery came before the Ready's - the compensation waits (`deferred`, `prflow.ready._behind`), at most
-`store.LIVE_WINDOW`; it is `stale` only for a closed pull request, another head, or the cases below.
-The reader records the newer head leaving draft through the hub's own Ready at its own time, after the compensation
-was recorded; that change - the first to false between the readied Ready's claim and `readying.CLAIM_WINDOW` after its
-write - is the race's own and never cancels the compensation (`prflow.ready.DRAFT_SINCE`).
+`draft_hold` intent of the mode `hub` for the answered head, keyed by the readied head (`prflow.ready.compensation`),
+so it is recorded once - for every pull request the hub readied, whether or not a link of auto-merge watches it.
+`prflow.ready` writes it through the same `pull.lifecycle` writer (`convertPullRequestToDraft`) against the reader's
+current head: any open head out of draft other than the readied one, so a second push after the race (B, then C)
+leaves C no more ready than B; the new head needs its own Review 1 and Review 2.
+While the reader is behind - its row still shows the readied head, or a newer head still a draft because the push's
+delivery came before the Ready's - the compensation waits (`deferred`, `prflow.ready._behind`), at most
+`store.LIVE_WINDOW`; it is `stale` only for a closed pull request, a draft a person or a session made, or the cases
+below.
+The reader records the newer head leaving draft through the hub's own Ready at its own read time, after the
+compensation was recorded and as late as its reconciliation; that change - the first to false at or after the claim
+of the readied Ready, without an upper bound - is the race's own and never cancels the compensation
+(`prflow.ready.DRAFT_SINCE`): any later Ready of a person or a session needs a change to true first, which counts.
+Every bound of these statements is an index condition, so also a generic plan of a prepared statement never reads a
+pull request's older history.
 Where a link of auto-merge watches the pull request, the task is told once (`not_ready` with the reason
 `ready_reverted`, audited `pr.auto_merge`; `automerge.store._reverted`), and only once the compensation's own run is
 `done`: while it has no outcome auto-merge keeps looking, and one that ended without its write (`stale`,
@@ -121,6 +125,7 @@ than `readying.CLAIM_WINDOW` after the end of the hub's write, records nothing.
 Remaining case of the fallback: a reader that lags more than `CLAIM_WINDOW` behind the write (a slow delivery, a
 reconciliation of 300 s) makes the race look like a person's Ready, and the fallback records nothing; it applies only to
 a Ready whose answer named no head and to a link of auto-merge.
+The `CLAIM_WINDOW` heuristic is the fallback's alone.
 The intent may wait up to `store.LIVE_WINDOW`; right before the write the job records it `stale` when the reader saw a
 draft change of the pull request at or after the intent was recorded other than the race's own (a change to true, or
 another change to false), or when the new head got its own clean reviews
@@ -195,10 +200,12 @@ There is no feature switch for the removal.
 - The session's result of `draft` false still shows the draft: the hub writes it moments later.
 - Until a writer of the coordinator role is registered for an organization (`prflow.live.WRITER`), the hub writes no
   Ready there: every Ready is refused or told `ready_writer_unavailable`, and a person marks the pull request ready.
-- A push in the moment of the hub's Ready leaves the newer head ready only until the job's next pass sets it back to
-  draft (section 2), for every pull request the hub readied: GitHub's answer to the Ready names the head it marked.
-  Only an answer without that head falls back to the reader and to auto-merge's link, with the reader-lag case named
-  in section 2.
+- A push in the moment of the hub's Ready leaves the newer head ready only until the reader has caught up and the
+  job's next pass sets it back to draft (section 2), for every pull request the hub readied and also after a second
+  push: GitHub's answer to the Ready names the head it marked, and a reader however far behind (within
+  `store.LIVE_WINDOW`) only delays it.
+  Only an answer without that head falls back to the reader and to auto-merge's link; there a reader more than
+  `readying.CLAIM_WINDOW` behind the write leaves the newer head ready (section 2).
 - A failed Ready is told through auto-merge's answer to the device that watches the link; a pull request no link of auto-merge watches is not told (its session reads the pull request).
 - ADR-1191 section 6 at a volume like production's (`tests/platform/hub/operations/test_readying_volume.py`, figures
   in the pull request): every new statement - the task's own pull request, the mark of its links, the newest

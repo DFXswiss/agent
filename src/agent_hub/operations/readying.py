@@ -245,17 +245,20 @@ READIED_BEFORE = (
     "SELECT i.head_sha, min(r.ran_at), max(r.ran_at), bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed')"
     " FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
     " WHERE i.repo_id = %s AND i.number = %s AND i.kind = 'ready' AND i.mode = 'hub' AND i.head_sha <> %s"
-    " GROUP BY i.key, i.head_sha ORDER BY max(r.ran_at) DESC LIMIT 1"
+    " AND i.recorded_at >= %s GROUP BY i.key, i.head_sha ORDER BY max(r.ran_at) DESC LIMIT 1"
 )
-"""The newest hub Ready run for another head of the pull request than `head_sha` (`core_pull_intent_pull`, the run's
-unique key): its head, the time of its claim (the start of the write), the time of its newest row (the end of the write
-for an outcome), whether it was written and whether it has an outcome at all (a claim alone is a write in flight)."""
+"""The newest hub Ready run for another head of the pull request than `head_sha`, recorded within twice
+`store.LIVE_WINDOW` (an older one ran before the fallback's own bound; Review 1 of ed870a6: a bound of the index, so a
+generic plan never reads the pull request's whole history; `core_pull_intent_hub` or `core_pull_intent_pull`, the
+run's unique key): its head, the time of its claim (the start of the write), the time of its newest row (the end of the
+write for an outcome), whether it was written and whether it has an outcome at all (a claim alone is a write in
+flight)."""
 REVERT_RECORDED = (
     "SELECT count(DISTINCT i.id), bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed')"
     " FROM hub.core_pull_intent i LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
     " WHERE i.org_id = %s AND i.key = %s"
 )
-"""The compensation of exactly that Ready and head (`core_pull_intent_key`, the run's key): whether it is recorded - by
+"""The compensation of exactly that Ready (`core_pull_intent_key`, the run's key): whether it is recorded - by
 the job from GitHub's answer (`prflow.ready._reverted`) or by an earlier fallback -, whether it was written (`done`) and
 whether it has an outcome at all (Review 1 of 5e62e4d: the task is told only of a compensation that happened)."""
 SEEN_READY = (
@@ -273,7 +276,10 @@ head the hub readied left draft; a later push is a person's or a session's own),
 `CLAIM_WINDOW` after the end of the hub's write (`until`). `hub.core_pull_change` names no actor; with the reader's
 deliveries the race's own change to false comes right after the newer head. A reader that lags more than
 `CLAIM_WINDOW` behind the write (a slow delivery, a reconciliation of 300 s) makes the race look like a person's Ready:
-this fallback then records nothing (ADR-1939 section 2); the job's own path from GitHub's answer has no such case."""
+this fallback - only for a Ready whose answer named no head - then records nothing (ADR-1939 section 2). The `until`
+heuristic is this fallback's alone: the job's own path from GitHub's answer takes the first change to false after the
+Ready's claim as the race's own without any upper bound (`prflow.ready.DRAFT_SINCE`), so a lagging reader never ends
+it."""
 REVERT: Final[Literal["draft_hold"]] = "draft_hold"
 """The kind of the compensation intent (`revert`), which `prflow.live.GitHubWriter` writes as
 `convertPullRequestToDraft` through `pull.lifecycle`, as its own `draft_hold`."""
@@ -298,8 +304,9 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
       Review 1 of 5e62e4d: the task is told only what happened).
     - `OPEN`: the Ready is still in flight (claimed without an outcome), the reader's row does not show `head_sha` yet,
       or still shows the draft (the delivery of the push came before the one of the Ready), or the compensation is
-      recorded - by the job, or now: one `draft_hold` intent of the mode `hub` for exactly `head_sha`, keyed by both
-      heads (`prflow.ready.compensation`, so once) - and has no outcome yet: looked at again on the next report.
+      recorded - by the job, or now: one `draft_hold` intent of the mode `hub` for `head_sha`, keyed by the readied
+      head (`prflow.ready.compensation`, so once, whatever head a later push brought) - and has no outcome yet: looked
+      at again on the next report.
 
     At most five indexed statements, only for a link whose state marks another head readied than its current one."""
     from agent_hub.prflow import ready as ready_job  # noqa: PLC0415 - `prflow.ready` imports this module lazily
@@ -307,7 +314,9 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
     pull = pull_store.read_pull(connection, repo_id, number)
     if pull is None or pull.view.state != "open":
         return SETTLED
-    readied = connection.execute(READIED_BEFORE, (repo_id, number, head_sha)).fetchone()
+    readied = connection.execute(
+        READIED_BEFORE, (repo_id, number, head_sha, now - 2 * pull_store.LIVE_WINDOW)
+    ).fetchone()
     if readied is None:
         return SETTLED
     head, start, ran, done, ended = str(readied[0]), readied[1], readied[2], bool(readied[3]), bool(readied[4])
@@ -316,7 +325,7 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
         return SETTLED if ended else waiting
     if pull.view.head_sha != head_sha:
         return waiting
-    key, detail = ready_job.compensation(pull.full_name, number, head, head_sha)
+    key, detail = ready_job.compensation(pull.full_name, number, head)
     recorded = connection.execute(REVERT_RECORDED, (pull.org_id, key)).fetchone()
     if recorded is not None and recorded[0]:
         if recorded[1]:
