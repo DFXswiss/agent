@@ -1648,6 +1648,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
     ],
     "github_delivery_relay": [("id", SI), ("seq", BI), ("relayed_at", TS)],
+    # every start and orderly stop of the hub process (agent_hub.health.restarts, migration 20261222203500_hub_start)
+    "hub_start": [
+        ("id", U),
+        ("kind", T),
+        ("at", TS),
+        ("version", T),
+        ("commit_sha", T),
+        ("clean", BOOL),
+        ("oom_kill", BI),
+    ],
     # the GitHub budgets the central executors report and the words for the webhook alarms (ADR-1051, migration
     # 20261212160512_github_budgets)
     "github_budget_word": [
@@ -3564,6 +3574,8 @@ APPEND_ONLY = (
     # every accepted GitHub delivery, stored once and kept (E-66, ADR-1937 W1, migration
     # 20261221213000_github_delivery_raw)
     "github_delivery_raw",
+    # every start and orderly stop of the hub process (agent_hub.health.restarts, migration 20261222203500_hub_start)
+    "hub_start",
     # every wake, delivery, escalation and clearing of the hub's supervision of a task (ADR-1490, migration
     # 20261217164326_task_supervision)
     "task_supervision",
