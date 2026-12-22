@@ -28,7 +28,7 @@ CAPACITY = {
 }
 GIB = 1024
 SIZE = 228 * GIB + 225
-"""An M6's APFS container of 228.225 GiB in MiB (the inventory of 2026-12-22)."""
+"""An M6's APFS container of 228.22 GiB in MiB (the inventory of 2026-12-22)."""
 INTERVAL_S = 15
 
 
@@ -143,14 +143,14 @@ def test_the_hub_s_reservations_count_against_the_disk_share(scene: Scene, hub: 
     before = hub.clock()
     client.heartbeat(measured(0, 0, **figures(100 * GIB, 20 * GIB, before)))
     assert wait_for(lambda: len(history(hub, device)) == 1)
-    assert history(hub, device)[0][1:] == (350, "disk", 1000, 1000, 350)  # 80 GiB of 228.225
+    assert history(hub, device)[0][1:] == (350, "disk", 1000, 1000, 350)  # 80 GiB of 228.22
     created = hub.clock.advance(INTERVAL_S)
     desk.vm(scene.device, "running")  # 20 GiB, created now
     # measured a second after the VM's creation: the measurement does not hold it yet, the hub reserves it
     soon = hub.clock.advance(1)
     client.heartbeat(measured(0, 0, **figures(100 * GIB, 20 * GIB, soon)))
     assert wait_for(lambda: len(history(hub, device)) == 2)
-    assert history(hub, device)[1][1:] == (262, "disk", 1000, 1000, 262)  # 60 GiB of 228.225
+    assert history(hub, device)[1][1:] == (262, "disk", 1000, 1000, 262)  # 60 GiB of 228.22
     assert served(scene, device)["free"] == 0.262
     # measured 100 s after the creation (beyond `SKEW`): the VM's 20 GiB are in the measured growth, no reservation
     later = hub.clock.advance((created + timedelta(seconds=100) - soon).total_seconds())

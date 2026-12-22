@@ -203,7 +203,7 @@ def test_the_free_figure_answers_within_100_ms_at_production_volume(
             ((free, binding),) = connection.execute(
                 "SELECT free_milli, free_binding FROM hub.device WHERE id = %s", (UUID(scene.device.id),)
             ).fetchall()
-            # 20 GiB of the device's room less its reservations (its session VM, its work starts) of 228.225 GiB
+            # 20 GiB of the device's room less its reservations (its session VM, its work starts) of 228.22 GiB
             assert binding == "disk"
             assert 0 <= free < 20 * GIB * 1000 // SIZE
     browser = scene.writer.browser

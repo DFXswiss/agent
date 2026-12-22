@@ -27,7 +27,7 @@ from agent_hub.stream.ws import OPTIONAL_CAPACITY_KEYS
 ROOT = Path(__file__).parents[4]
 GIB = 1024
 SIZE = 228 * GIB + 225
-"""The APFS container of an M6 of the inventory of 2026-12-22 (228.225 GiB), in MiB."""
+"""The APFS container of an M6 of the inventory of 2026-12-22 (228.22 GiB, 233,697 MiB), in MiB."""
 
 
 def disk(free_gib: int, growth_gib: int, size: int | None = SIZE) -> dict[str, int]:
