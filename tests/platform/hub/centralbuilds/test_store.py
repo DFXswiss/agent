@@ -579,6 +579,32 @@ def test_the_device_with_the_lowest_load_is_chosen(
         connection.rollback()
 
 
+def test_with_a_free_figure_on_every_build_device_the_freer_one_is_chosen_not_the_lower_score(
+    desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ML-22 (ADR-2020 D-2020-15): while every eligible build device carries a free figure - `load.candidates` gives it
+    only with the switch `placement_free_figure` on - the higher figure orders the builds' devices of equal occupancy
+    instead of the lower score (`core.free_key`); one device without a figure keeps the score for the whole
+    decision."""
+    second: Actor = desk.fleet.platform_device()[0]
+    features(desk, second, store.DEVICE_FEATURE)
+    room = Capacity(vm_memory_budget_mib=16384, vm_slots_free=1)
+    busy = Load(score=80, measured_at=desk.hub.clock())
+    idle = Load(score=10, measured_at=desk.hub.clock())
+    freer = Candidate(device_id=runner.id, online=True, capacity=room, load=busy, free_milli=900)
+    bound = Candidate(device_id=second.id, online=True, capacity=room, load=idle, free_milli=100)
+    found: list[Candidate] = []
+    monkeypatch.setattr(load, "candidates", lambda connection, wg, now, seconds: found)
+    with desk.hub.pool.connection() as connection:
+        _fixed_task(connection)
+        view = store.RuleView(item())
+        found[:] = [bound, freer]
+        assert store.device_for(connection, view, desk.hub.clock(), ONLINE_SECONDS) == runner.id
+        found[:] = [bound, replace(freer, free_milli=None)]  # the switch off, or a device without a figure
+        assert store.device_for(connection, view, desk.hub.clock(), ONLINE_SECONDS) == second.id
+        connection.rollback()
+
+
 def test_losses_and_the_removal_of_a_rule(
     desk: Desk,
     executor: Actor,
