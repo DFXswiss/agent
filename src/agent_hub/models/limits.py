@@ -395,6 +395,35 @@ def refusals_in(held: dict[str, list[Limit]], *, model: str | None) -> dict[str,
     return found
 
 
+RATE_LIMITED = "rate_limited"
+"""The reason a candidate is excluded for one session only after the session's own `429` on it (`rate_limited`)."""
+COUNTS_FOR_SESSION = (DEFERRED, COUNTED, IGNORED)
+"""The effects of a `429` that exclude its access for the session that got it (`rate_limited`): every judged one - a
+deferral, a counted one and one the limit of the untrusted guest ignored for everybody else -, never one within
+`GRACE` (the request may have carried the access before) or one that is no fact about the record of now (`none`)."""
+_RATE_LIMITED = (
+    "SELECT access_key, max(at) FROM hub.access_observation WHERE session_id = %(session)s AND at > %(since)s"
+    " AND access_key = ANY(%(keys)s) AND status = '429' AND effect = ANY(%(effects)s) GROUP BY access_key"
+)
+"""The session's own judged `429` of `keys` within `DEFER` (index `access_observation_session`)."""
+
+
+def rate_limited(connection: Connection, session: UUID, keys: Iterable[str], now: datetime) -> dict[str, datetime]:
+    """Until when each of `keys` refused a request of `session` with a `429` lately: `DEFER` after the newest such
+    refusal (P1 of 2026-12-22, `agent_hub.models.access.candidates`). A subscription of the organization takes the
+    `429` of one session as a deferral for new placements only and keeps every session on it (the limit of the
+    untrusted guest, `access.KEPT`), and an answered request of any other session on it ends a streak; so under a
+    burst refusal of a crowded subscription nothing moved the refused session, and the runner's continuation of its
+    turn was refused on the same subscription again and again. This mark concerns the refused session alone - the
+    guest's word costs only its own session -, so it needs no limit of the untrusted guest: it holds for any
+    subscription the session was refused on, also after it acted on another within `ONE_ACT`."""
+    wanted = sorted(set(keys))
+    if not wanted:
+        return {}
+    values = {"session": session, "since": now - DEFER, "keys": wanted, "effects": list(COUNTS_FOR_SESSION)}
+    return {str(key): at + DEFER for key, at in connection.execute(_RATE_LIMITED, values).fetchall()}
+
+
 _RENEWED_MARKS = (
     "UPDATE hub.access_limit SET ended_at = GREATEST(at, %s), ended_by = %s WHERE access_key = %s"
     " AND kind = 'exhausted' AND ended_at IS NULL AND (until IS NULL OR until > %s)"

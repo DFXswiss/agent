@@ -5,7 +5,8 @@ every state, drafts, release pull requests, linked to tasks of three persons, by
 ended ones each (14,000 of closed history), beside 3,000 closed tasks of the persons.
 
 Measured, `ROUNDS` times each: every page of the feature list in each of the four orders (the "Load all" of the page),
-the release list, each state, each age, each person and `none`, and each repository - every single request through the
+the release list, each state, each age of the page's age filter (`24h`, `3d`, `7d`) alone and with each person and
+`none`, each person and `none`, and each repository - every single request through the
 hub app as a member's signed request, from the client's call to its answer. Every request and every statement of the
 route the hub records (`agent_hub.http.timing`) must hold the bound - no percentile and no second round (ADR-1191
 section 2). The test prints the figures a pull request names: the requests, the slowest request at the client and at the
@@ -91,6 +92,16 @@ def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -
     return people
 
 
+def by_age(measured: list[tuple[dict[str, str], list[float]]]) -> str:
+    """The slowest request at the client per age of the page's age filter, alone and with a person (the figures of
+    the hub call inventory)."""
+    found: dict[str, list[float]] = {}
+    for query, times in measured:
+        if "age" in query:
+            found.setdefault(query["age"] + (" with a person" if "person" in query else " alone"), []).extend(times)
+    return "; ".join(f"age {label}: slowest {max(times):.1f} ms" for label, times in sorted(found.items()))
+
+
 @pytest.mark.timing
 def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -121,7 +132,10 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     queries: list[dict[str, str]] = [{"sort": sort} for sort in every.SORTS]
     queries += [{"kind": "release"}]
     queries += [{"state": state} for state in every.STATES]
-    queries += [{"age": age} for age in every.AGES]
+    # the page's age filter at the top (`pulls_age_filter` on, the test hub's state; ADR-1516 section 11): each age
+    # alone and with each person and `none`
+    queries += [{"age": age} for age in every.PAGE_AGES]
+    queries += [{"age": age, "person": person} for age in every.PAGE_AGES for person in (*people.values(), "none")]
     queries += [{"person": person} for person in (*people.values(), "none")]
     queries += [{"repo": repo} for repo in SETTING]
     # the warm-up, not measured: the lists agree with their totals and with the counts of the overview
@@ -136,10 +150,8 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
         assert len(rows) == found, query
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
-    took: list[float] = []
-    for _ in range(ROUNDS):
-        for query in queries:
-            took += pages(query)[2]
+    measured = [(query, pages(query)[2]) for _ in range(ROUNDS) for query in queries]
+    took = [ms for _query, times in measured for ms in times]
     snapshot = figures.snapshot()
     statements = [kept for kept in snapshot.statements if kept.owner == ROUTE]
     longest = max(statements, key=lambda kept: kept.largest)
@@ -151,6 +163,7 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
         f" {sum(kept.count for kept in statements)} statements, the longest {longest.largest * 1000:.1f} ms"
         f" ({longest.shape.text!r})"
     )
+    print(by_age(measured))
     assert snapshot.failures == 0
     assert max(took) <= BOUND_MS, f"a request took {max(took):.1f} ms ({sorted(took)[-10:]})"
     assert hub * 1000 <= BOUND_MS, f"a request took {hub * 1000:.1f} ms at the hub"

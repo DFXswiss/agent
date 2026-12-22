@@ -11,8 +11,8 @@ obligation, which facts are read and who is instructed (E-76: this device measur
   its base in the approval policy, then Review 1 and Review 2 of that head - two words, never a comment. A base whose
   rule asks no A38 reviews is reported as it is (both words `none`); the hub decides what that means.
 - **Instruction** (`instruct`): while the hub answers `instruct` with a session (`session_id`), the device hands that
-  session the platform's instruction (`text`, sender line `speaker.PLATFORM_OBLIGATION`) through the branch keeper's
-  way of handing a notice (`keeper.notify`: a suspended session is resumed, a person's waiting prompt goes first), with
+  session the platform's instruction (`text`, sender line `speaker.PLATFORM_OBLIGATION`) as a notice of the platform
+  (`notify`, the former branch keeper's way: a suspended session is resumed, a person's waiting prompt goes first), with
   a stable prompt ID per obligation (`prompt_id`), and names the obligation `instructed` in its next report. A session
   that cannot take it now gets it in a later round, while the hub still orders it.
 - **Core pull requests** (`remember_core`, `item_fields`): the hub keeps the pull requests of the core repositories
@@ -28,17 +28,32 @@ restart its first report carries `unread` facts and the hub asks again for what 
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_runner.billing import pause as credit
+from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import approval_policy, keeper, ops, review_rule
+from agent_runner.errors import RunnerError
+from agent_runner.github import approval_policy, ops, review_rule
 from agent_runner.github.client import GitHubClient
-from agent_runner.prompts import speaker
+from agent_runner.guestlink.errors import GuestError
+from agent_runner.prompts import queue, speaker
+from agent_runner.prompts.deliver import HOLD_S
+from agent_runner.prompts.resume import RESUMED, vm_running
+from agent_runner.sessions import records
+from agent_runner.sessions.env import SessionEnv
 
 LINE = speaker.check(speaker.PLATFORM_OBLIGATION)
+CAUSE = "branch"
+"""The cause of the instruction's stored platform prompt (`acting.continue_turn`): a notice about the task's branches,
+as the conflict watch's."""
+ACTIVE = frozenset({"idle", "suspended"})
+"""The states in which a session takes the instruction (resumed when suspended); in a turn it waits for a later
+round."""
 UNREAD = review_rule.report(review_rule.UNREAD_FACTS)
 """The facts of a merged item the device has not read (module docstring, "Facts")."""
 EXEMPT = {"review1": review_rule.NONE, "review2": review_rule.NONE}
@@ -200,8 +215,76 @@ async def instruct(env: Any, deliverer_of: Callable[[], Any], pulls: Sequence[An
         if deliverer is None:
             continue
         body = text(pull.repo, pull.number, owed, kept(env).facts.get(pull.operation_id))
-        if await keeper.notify(deliverer, owed.session, prompt_id(owed.id), body, line=LINE):
+        if await notify(deliverer, owed.session, prompt_id(owed.id), body):
             owed.instruct, owed.instructed = False, True
             handed += 1
             env.line(f"obligation_instructed operation_id={pull.operation_id} session_id={owed.session}")
     return handed
+
+
+# -- handing the instruction over ------------------------------------------------------------------------------------
+
+
+async def _waits(deliverer: Any, session_id: str) -> bool:
+    """A prompt of a person comes first: one waits for the session - wanted by the deliverer, routed to it, or stored
+    for its task and not routed yet (its routing follows within `HOLD_S`) -, or the session is no longer live on this
+    device in `ACTIVE`."""
+    env: SessionEnv = deliverer.env
+    if session_id in deliverer.wanted:
+        return True
+    async with env.transaction() as conn:
+        session = await records.get(conn, session_id)
+        rows = await queue.open_rows(conn, session_id)
+        coming = session is not None and await queue.unrouted_recent(conn, session.task_id, HOLD_S)
+    return session is None or session.state not in ACTIVE or bool(rows) or coming
+
+
+async def _vm(deliverer: Any, session_id: str) -> Any:
+    """The running VM of the session when the instruction may be handed over now - resumed for it when it was
+    suspended -, else None: a session not `idle` or `suspended`, one a credit or model pause holds, or a person's
+    waiting prompt (the delivery resumes the session for it and hands it over first; the instruction follows in a later
+    round)."""
+    env: SessionEnv = deliverer.env
+    async with env.transaction() as conn:
+        session = await records.get(conn, session_id)
+    if session is None or session.state not in ACTIVE or credit.deferred(env, session):
+        return None
+    if await _waits(deliverer, session_id):
+        return None
+    # the resume (a VM start) runs without the session's lock: an instruction never waits for it
+    if session.state == "suspended" and await deliverer.resumer.resume(session) != RESUMED:
+        return None
+    async with env.transaction() as conn:
+        current = await records.get(conn, session_id)
+    return None if current is None else await vm_running(env, current)
+
+
+async def notify(deliverer: Any, session_id: str, notice_id: str, body: str) -> bool:
+    """Hand the instruction to the session (module docstring, "Instruction") with the sender line `LINE`, stored with
+    the person of the session's last turn (`acting.continue_turn`, cause `CAUSE`), under the deliverer's lock of the
+    session only while nobody waits for it - never waiting for the lock -; False when it must wait for a later round.
+    This was the branch keeper's way of handing a notice (`keeper.notify`), which left the runner with ADR-1316 P9a."""
+    env: SessionEnv = deliverer.env
+    row = await _vm(deliverer, session_id)
+    if row is None:
+        return False
+    lock: asyncio.Lock = deliverer.lock(session_id)
+    if lock.locked() or await _waits(deliverer, session_id):
+        return False
+    # checked again with no await before the acquire: a delivery that took or queued for the lock meanwhile comes first
+    if lock.locked() or session_id in deliverer.wanted:
+        return False
+    try:
+        async with lock:
+            if await _waits(deliverer, session_id):
+                return False
+            async with env.transaction() as conn:
+                await acting.continue_turn(env.context, conn, session_id=session_id, prompt_id=notice_id, cause=CAUSE)
+            async with await env.client(row) as guest:
+                await speaker.register(
+                    env, guest, vm_id=row.id, session_id=session_id, prompt_id=notice_id, text=body, line=LINE
+                )
+    except (GuestError, RunnerError) as exc:
+        env.log(f"runner.contexts obligation_notice_failed session_id={session_id} code={exc.code}")
+        return False
+    return True

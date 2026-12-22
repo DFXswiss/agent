@@ -633,6 +633,10 @@ class AppGitHub:
     app_id: int | None = None
     """The App's numeric ID as `GET /app` named it (`app_slug`); the configuration's `app.app_id` comes first."""
     cache: quota.ResponseCache = field(default_factory=quota.ResponseCache)
+    meter: quota.Meter = field(default_factory=quota.Meter)
+    """The controller's one meter (ADR-2032 S0): every client counts its requests here by type of work, endpoint and
+    outcome, and the controller's textfile shows them (`controller.Metrics.requests`,
+    `agent_ci_github_requests_total`); before, each client counted into a meter of its own that nobody read."""
     events: list[str] | None = None
     """The webhook events of the App as `GET /app` named them last (`app_slug`), None before the first read."""
     slug: str | None = None
@@ -660,6 +664,7 @@ class AppGitHub:
             transport=self.transport,
             cache=self.cache,
             cache_key=key,
+            meter=self.meter,
         )
 
     def _jwt(self) -> str:

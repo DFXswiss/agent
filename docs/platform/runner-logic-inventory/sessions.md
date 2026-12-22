@@ -652,8 +652,9 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - names: agent_runner.operations.pipeline:Pipeline._check, agent_runner.operations.checks:check, agent_runner.operations.checks:effective, agent_runner.operations.checks:TYPES, agent_runner.operations.checks:TRAILER_RE, agent_runner.operations.checks:PROTECTED_FIELD, agent_runner.operations.rules:protected, agent_runner.operations.rules:COMMIT_LIMITS,
   agent_runner.operations.rules:PULL_REQUEST_LIMITS, agent_runner.operations.rules:SECRET_PATTERNS, agent_runner.subagents.target_checks:instruct_check, agent_runner.subagents.target_checks:stop_check
 - kind: policy-check, threshold, fallback
-- decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, a subagent's model against the device's model catalog, the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
-- inputs: the plaintext parameters (the hub cannot read them), the workgroup settings stored on this device, the device's model catalog, local operation rows, constants of the installed code.
+- decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
+  A subagent's model against the device's model catalog left the device on 2026-12-22 (ADR-1882 amendment of that day): the hub's check H4b alone decides it, the device checks the model ID's form only.
+- inputs: the plaintext parameters (the hub cannot read them), the workgroup settings stored on this device, local operation rows, constants of the installed code.
 - hub knows today: only `local_check` `passed`/`rejected` with the error code; the hub runs its own checks H1-H5 on metadata (`src/agent_hub/operations/register.py`, `src/agent_hub/operations/limits.py`).
 - two devices differ: two releases accept different parameters, sizes or secret patterns; a device with older workgroup settings allows a repository or branch another refuses.
   This is a rights difference between devices.
@@ -703,11 +704,11 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: medium
 
 ### SE-44  Waiting for GitHub's quota, and background work gives way
-- where: `src/agent_runner/operations/pipeline.py` `Pipeline._noted_check` (597-627), `_quota_wait` (653), `_attempts` (1153-1166), `github_waiting` (823)
-- names: agent_runner.operations.pipeline:Pipeline._noted_check, agent_runner.operations.pipeline:Pipeline._quota_wait, agent_runner.operations.pipeline:Pipeline._quota_until, agent_runner.operations.pipeline:Pipeline.github_waiting, agent_runner.operations.pipeline:QUOTA_HOLD_S, agent_runner.operations.pipeline:QUOTA_MARGIN_S, agent_runner.operations.pipeline:QUOTA_MIN_WAIT_S,
+- where: `src/agent_runner/operations/pipeline.py` `Pipeline._noted_check` (597-627), `_quota_wait` (653), `_attempts` (1153-1166); `github_waiting` (823) was removed by ADR-1316 work package P9a (pull request #1965), its only caller was the branch keeper
+- names: agent_runner.operations.pipeline:Pipeline._noted_check, agent_runner.operations.pipeline:Pipeline._quota_wait, agent_runner.operations.pipeline:Pipeline._quota_until, agent_runner.operations.pipeline:QUOTA_HOLD_S, agent_runner.operations.pipeline:QUOTA_MARGIN_S, agent_runner.operations.pipeline:QUOTA_MIN_WAIT_S,
   agent_runner.operations.pipeline:UNAVAILABLE_RECHECK_S, agent_runner.operations.pipeline:TRANSIENT_CODES, agent_runner.operations.pipeline:GITHUB_WAITS
 - kind: retry-policy, schedule, threshold, local-state
-- decides: that an operation waits up to 2 hours for the quota's reset (not counted as an attempt), is checked again 30 s after GitHub failed, and that the branch keeper leaves GitHub alone meanwhile.
+- decides: that an operation waits up to 2 hours for the quota's reset (not counted as an attempt) and is checked again 30 s after GitHub failed; until ADR-1316 P9a also that the branch keeper left GitHub alone meanwhile.
 - inputs: the quota note of this device's GitHub client, the device wall clock, a map in the daemon's memory.
 - hub knows today: the earliest end of a session's quota wait (`session_wait`, when the hub takes it); not the rule.
 - two devices differ: two devices using the same GitHub account each wait and retry by their own view of one shared quota; after a daemon restart the map is empty.
@@ -992,7 +993,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 **Which items belong to the two running tasks**
 
 - Pull request #818 (the hub chooses the subscription of a session): SE-10, SE-28, SE-37, SE-53; SE-21 falls away with it.
-  The device's model catalog (`AGENT_RUNNER_MODEL_CATALOG`) is also read by the formal check of `subagent.request` (SE-40), so that check must switch to the hub's choice in the same step.
+  The device's model catalog (`AGENT_RUNNER_MODEL_CATALOG`) was also read by the formal check of `subagent.request` (SE-40); since the ADR-1882 amendment of 2026-12-22 that check reads it no more, the hub's check H4b decides the model.
 - Pull request #819 (one load score per device): SE-01, SE-02, SE-03, SE-04, SE-05, SE-08, SE-35, SE-52; SE-09 and SE-39 re-place sessions on the device and must use the same decision.
 
 **The device chooses a VM in five places**

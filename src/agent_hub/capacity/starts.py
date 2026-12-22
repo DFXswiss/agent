@@ -33,8 +33,9 @@ The disk decides like the RAM (contracts/changes/WORK-DISK.md, `agent_hub.capaci
 gets no grant while the disk of the VM does not fit there now (the ticket waits with the reason `disk` and holds
 neither the device's one grant nor its turn), a target of a move must hold the disk now, and a start that no device can
 ever hold ends at once with the state `impossible` and a message that names the disk - the ticket is closed, so no
-poll waits for it. A start of a session that cannot leave its device (a CI check, a subagent, a session without the
-move of `capacity.move`) is impossible as soon as its device can never hold the disk; a main session that may move is
+poll waits for it. A start the hub does not place off its caller's device today (a CI check, a subagent, a session
+without the move of `capacity.move`; "Room elsewhere" below) is impossible as soon as that device can never hold the
+disk; a main session that may move is
 impossible only while no other candidate of its task could ever hold it. Each ticket without a grant keeps the reason
 of its latest judgement (`REASONS`), which the device monitoring counts (`waiting`).
 
@@ -48,6 +49,23 @@ Every wait for the disk or for a move has an end (`BACKSTOP`): a ticket that wai
 `impossible` and the reason `wait`, also while another device could hold it later or while its task's release is
 answered `busy` again and again; after a `busy` the hub asks no new release for `BUSY_HOLD`. The answer is final for
 the ticket only: the session decides whether it asks again, for the same or a smaller size.
+
+The one-core rule of every work VM (ADR-2054, the switch `work_vm_one_core_all`): while it is on, a
+ticket of the kind `work` above `agent_hub.sessions.work_cap.start_cap` ends at once with `impossible` and the reason
+`cap`, whatever the device asks; the kind `ci` is judged as before.
+
+Room elsewhere (ADR-2020 D-2020-14, ML-18 of docs/platform/runner-host-inventory.md): every judgement that gives no
+grant records on the ticket whether another eligible device of the task passed the tests a grant there would need
+(`_room_elsewhere`): it offers the size and holds no open grant (`_offering`), is eligible and not strained by the
+scheduler's judgement, its disk fits now with what the hub granted there since it measured (`disk.judge` with the
+candidate's reservations), and its RAM covers the start with everything booked there (`room.has_room` with
+`room.booked_mib`, at most `WEIGHED` devices read per judgement, shared with the move). A judgement that asks a move
+records true (its target passed the same tests). `hub.work_start.room_elsewhere` keeps true once it was true
+(migration `20261222190010_work_start_room_elsewhere`): it is the measure of the binding that ML-18 ends - a ticket of
+the kind `work` that waited more than 60 s, or got no grant, while it was true waited only because the start is bound
+to its session's device. That binding is today's state, not a rule (D-2020-14): the caller's own device is still the
+only device a work VM starts on, a subagent's and a CI check's included (`pinned`), and a main session reaches another
+device only by the move of its task (`_move`), until the placement of a work VM on another device follows #1776.
 """
 
 from __future__ import annotations
@@ -63,8 +81,10 @@ from agent_hub.capacity import disk, marks, rebalance, room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, announced
 from agent_hub.errors import HubError, busy
+from agent_hub.features import Switches
 from agent_hub.scheduler import load, occupancy
 from agent_hub.scheduler.core import Candidate, judge
+from agent_hub.sessions import work_cap
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import CLASSES, memory_mib, offered_sql
@@ -105,6 +125,11 @@ the job, and `marks.busy` tells from the hub's own data whether a task is busy b
 the device itself answered `busy` to the session's last release (`hub.session.release_outcome`)."""
 Verdict = tuple[str, str | None]
 """The state of a judged ticket and the reason it has no grant (None with a grant)."""
+Judgement = tuple[str, str | None, bool | None]
+"""A `Verdict` and whether another eligible device had room for the start (module docstring, "Room elsewhere"); None
+with a grant, which records nothing."""
+Eligible = tuple[tuple[int, Candidate, Any], ...]
+"""The eligible candidates of a judgement in the scheduler's order (`agent_hub.scheduler.core.Judged.eligible`)."""
 WEIGHED = 4
 """The targets of a move one admission weighs with their bookings at most, the least occupied first, among those with
 room by their reported RAM (ADR-1191: each costs a few statements, so the call stays within 100 ms however many devices
@@ -135,10 +160,11 @@ def _admit(
     cooling: bool,
     refused: bool,
     turn: bool,
-) -> Verdict:
+) -> Judgement:
     """`grant` on the caller's device, `moving` when the task's release to a better device was asked, `impossible`
     when no device the start may use can ever hold its disk, else `waiting`, each with the reason it has no grant
-    (`REASONS`). The caller's own device is the fallback whatever its reported RAM strain: its runner frees room at the
+    (`REASONS`) and, without a grant, whether another eligible device had room for it (module docstring, "Room
+    elsewhere"). The caller's own device is the fallback whatever its reported RAM strain: its runner frees room at the
     start (idle VMs give way, ADR-364), and its physical check with `refuse` decides (13-work-vm.md section 2). Its
     disk is judged first (`agent_hub.capacity.disk`): a start whose disk does not fit there now gets no grant there, so
     it never takes the device's one grant only to refuse it. `source`: the caller's device as `dispatch` read it, whose
@@ -149,6 +175,21 @@ def _admit(
     reserved = disk.reservations(db, [caller], now).get(caller, disk.NONE)
     local_disk = disk.judge(source.capacity, disk_need, reserved=reserved)
     free = caller in _offering(db, [caller], req.cpus, now)
+    # the bookings of the devices weighed in this judgement (`room.booked_mib`), shared by the move and the record of
+    # room elsewhere: at most `WEIGHED` devices are read, however both use them (ADR-1191)
+    bookings: dict[str, int] = {}
+
+    def judged(verdict: Verdict, eligible: Eligible | None = None) -> Judgement:
+        """`verdict` with the record of room elsewhere when it gives no grant; `eligible`: the candidates this
+        judgement ranked already, else read now without taking a turn of the scheduler (it decides nothing)."""
+        state, reason = verdict
+        if state in ("grant", GRANT_YIELD):
+            return state, reason, None
+        if eligible is None:
+            eligible = _eligible(
+                db, task, caller, cpus=req.cpus, now=now, online=online, disk_need=disk_need, locked=False
+            )[2]
+        return state, reason, _room_elsewhere(db, caller, eligible, need=need, now=now, bookings=bookings)
 
     def stay() -> Verdict:
         """The judgement on the caller's own device (the reason with the most to say first): a grant with the order to
@@ -164,19 +205,61 @@ def _admit(
         return (GRANT_YIELD if local_disk == disk.YIELD else "grant"), None
 
     if pinned:
-        # A CI check runs on its controller and a subagent's work VM starts on its session's device: only the caller's
-        # device is judged, without the filters of a session placement - and a disk it can never hold ends the start.
-        return (IMPOSSIBLE, DISK) if local_disk == disk.NEVER else stay()
+        # Today's state, not a rule (module docstring, "Room elsewhere"): a CI check runs on its controller and a
+        # subagent's work VM starts on its session's device, so only the caller's device is judged for the grant - and
+        # a disk it can never hold ends the start. Without a grant the other devices are judged for the record.
+        return judged((IMPOSSIBLE, DISK) if local_disk == disk.NEVER else stay())
     if cooling or _answered_busy(db, req.session_id, now):
         # a session moved a moment ago stays until its cooldown ends (ADR-631), one whose release the device answered
         # `busy` a moment ago is not asked again yet (`BUSY_HOLD`); then it may move again, and the backstop bounds it
-        return stay()
+        return judged(stay())
     # the workgroup's devices are read once: the plan of a move (`room.plan`) takes the same rows, read in this
     # transaction with nothing written since (ADR-1191: each read of them costs a statement over every device)
+    read, candidates, eligible = _eligible(
+        db, task, caller, cpus=req.cpus, now=now, online=online, disk_need=disk_need, locked=True
+    )
+    if _move(
+        db,
+        task,
+        req=req,
+        now=now,
+        source=source,
+        eligible=eligible,
+        # the caller keeps its place only where its disk fits now: where it would need its warm agent pool, a target
+        # with headroom is weighed first, and the pool gives its disk only when no move is to be had (`stay`)
+        stays=local_disk == disk.FITS,
+        need=need,
+        online=online,
+        effects=effects,
+        read=read,
+        bookings=bookings,
+    ):
+        return "moving", MOVING, True  # its target passed the tests of room elsewhere
+    if local_disk == disk.NEVER and not _ever_elsewhere(db, caller, candidates, req.cpus, disk_need):
+        return judged((IMPOSSIBLE, DISK), eligible)
+    return judged(stay(), eligible)
+
+
+def _eligible(
+    db: room.Connection,
+    task: TaskRow,
+    caller: str,
+    *,
+    cpus: int,
+    now: datetime,
+    online: int,
+    disk_need: int,
+    locked: bool,
+) -> tuple[list[Candidate], list[Candidate], Eligible]:
+    """The workgroup's candidates as read (`load.candidates`), those of the task (its owner, program and model), and,
+    in the scheduler's order, the eligible ones a start could go to: the caller, and every other device that offers the
+    size and holds no open grant (`_offering`), is not strained and whose disk fits now. `locked`: the judgement may
+    give a grant or ask a move and takes its turn of the scheduler (`load.refreshed`); false for the record of room
+    elsewhere alone, which decides nothing."""
     read = load.candidates(db, task.wg_id, now, online)
     found = load.inputs(db, task.wg_id, now, online, owner=task.owner_id, task=task.id, read=read)
     candidates = load.with_model(db, found.candidates, load.task_model(db, task.id))
-    allowed = _offering(db, [item.device_id for item in candidates if item.device_id != caller], req.cpus, now)
+    allowed = _offering(db, [item.device_id for item in candidates if item.device_id != caller], cpus, now)
     available = [
         item
         for item in candidates
@@ -187,26 +270,27 @@ def _admit(
             and disk.judge(item.capacity, disk_need, reserved=item.reserved) == disk.FITS
         )
     ]
-    ranked = judge(load.refreshed(db, available), now, strain=True)
-    if _move(
-        db,
-        task,
-        req=req,
-        now=now,
-        source=source,
-        eligible=ranked.eligible,
-        # the caller keeps its place only where its disk fits now: where it would need its warm agent pool, a target
-        # with headroom is weighed first, and the pool gives its disk only when no move is to be had (`stay`)
-        stays=local_disk == disk.FITS,
-        need=need,
-        online=online,
-        effects=effects,
-        read=read,
-    ):
-        return "moving", MOVING
-    if local_disk == disk.NEVER and not _ever_elsewhere(db, caller, candidates, req.cpus, disk_need):
-        return IMPOSSIBLE, DISK
-    return stay()
+    return read, candidates, judge(load.refreshed(db, available, locked=locked), now, strain=True).eligible
+
+
+def _room_elsewhere(
+    db: room.Connection, caller: str, eligible: Eligible, *, need: int, now: datetime, bookings: dict[str, int]
+) -> bool:
+    """Whether a device of `eligible` other than the caller has room for the start (module docstring, "Room
+    elsewhere"): its reported RAM covers the start (a test in memory), then with everything booked there. The bookings
+    are read for at most `WEIGHED` devices per judgement, together with those the move read (`bookings`, filled in
+    here); once that many are read, a device not yet read is passed and the devices read already are still judged, and
+    when none of them has room the answer is false (ADR-1191: a bounded number of statements)."""
+    for _, item, _fit in eligible:
+        if item.device_id == caller or not room.has_room(item, need, 0):
+            continue
+        if item.device_id not in bookings:
+            if len(bookings) >= WEIGHED:
+                continue
+            bookings[item.device_id] = room.booked_mib(db, item.device_id, now)
+        if room.has_room(item, need, bookings[item.device_id]):
+            return True
+    return False
 
 
 def _move(
@@ -222,10 +306,12 @@ def _move(
     online: int,
     effects: Effects,
     read: list[Candidate],
+    bookings: dict[str, int],
 ) -> bool:
     """Whether the task's release to a target of `eligible` was asked; `stays`: the caller's own device holds the
     start's disk now, so it comes first where it ranks; `read`: the workgroup's candidates `_admit` read, which the
-    plan of the move takes instead of reading them again.
+    plan of the move takes instead of reading them again; `bookings`: the bookings read in this judgement, filled in
+    here (`_room_elsewhere` reads none of them again).
 
     ADR-1452: the order `judge` returns (the smallest occupancy first, the load score only between equal devices).
     A target without room by its reported RAM is passed in memory. The bookings of a device are read only once it is
@@ -233,7 +319,6 @@ def _move(
     one per candidate of the workgroup); without any target of a move, or once that many targets had no room after
     their bookings, the search ends and the start stays where it is."""
     plan = None
-    weighed = 0
     for _, item, _fit in eligible:
         if item.device_id == source.device_id:
             if stays:
@@ -249,11 +334,10 @@ def _move(
         placement, candidate = matches[0]
         if not room.has_room(item, need, 0) or not room.has_room(candidate, plan.need_mib + need, 0):
             continue  # no room even before its bookings (a test in memory, no statement): the next target
-        if weighed == WEIGHED:
+        if len(bookings) >= WEIGHED:
             return False  # that many targets had room only before their bookings: the start stays here, and the
             # next judgement of this ticket (it waits again after a `refuse`) or the rebalance job weighs again
-        weighed += 1
-        booked = room.booked_mib(db, item.device_id, now)
+        booked = bookings[item.device_id] = room.booked_mib(db, item.device_id, now)
         if not room.has_room(item, need, booked) or not room.has_room(candidate, plan.need_mib + need, booked):
             continue
         chosen = replace(plan, candidates=(placement,), judged=(candidate,), need_mib=plan.need_mib + need)
@@ -454,12 +538,25 @@ def _unjudged_locked(
 
 
 def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended tickets have separate outcomes
-    db: room.Connection, device: UUID, req: Request, now: datetime, online: int, *, effects: Effects
+    db: room.Connection,
+    device: UUID,
+    req: Request,
+    now: datetime,
+    online: int,
+    *,
+    effects: Effects,
+    switches: Switches | None = None,
 ) -> dict[str, Any]:
     task_id, vm_class = _owner(db, device, req)
     key = (req.session_id, req.ticket, device, req.kind)
     if req.action == "close":
         return _close(db, key, now)  # only ends the caller's own ticket: no placement lock (module docstring)
+    cap = work_cap.start_cap(switches, req.kind)
+    if cap is not None and req.cpus > cap:
+        # ADR-2054 (module docstring, "The one-core rule"): a constant comparison before any row of the task or
+        # session is taken; the caller's own open ticket of the size, one from before the switch, ends as a close
+        _close(db, key, now)
+        return work_cap.start_refused(req.cpus, cap)
     unjudged = _unjudged(db, device, req, now, task_id=task_id, vm_class=vm_class)
     if unjudged is not None:
         return unjudged
@@ -526,7 +623,7 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
         (seq, device, now, now - RETRY, now, DISK),
     ).fetchone()
     source = room.device(db, device, now)
-    result, reason = _admit(
+    result, reason, elsewhere = _admit(
         db,
         task,
         source,
@@ -542,17 +639,19 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
         turn=ahead is not None,
     )
     if result == IMPOSSIBLE:
-        return _end(db, seq, reason, impossible(source_max(db, device), disk_need, req.cpus), now)
+        answer = impossible(source_max(db, device), disk_need, req.cpus)
+        return _end(db, seq, reason, answer, now, elsewhere=elsewhere)
     granted = result in ("grant", GRANT_YIELD)
     if not granted and reason in BOUNDED and now - created >= BACKSTOP:
-        return _end(db, seq, reason, waited(source_max(db, device), disk_need, req.cpus, now - created, reason), now)
+        answer = waited(source_max(db, device), disk_need, req.cpus, now - created, reason)
+        return _end(db, seq, reason, answer, now, elsewhere=elsewhere)
     # a grant reserves the disk its clone takes, the larger of its class disk and the work image's clone base, as it was
     # admitted (`disk.clone_mib`): `diskroom.reservations` counts it - also once the ticket closed - until the next
     # measurement holds it (release review of #1895); a ticket without a grant keeps its class disk
     reserve = disk.clone_mib(source.capacity, disk_need) if granted else disk_need
     db.execute(
-        "UPDATE hub.work_start SET target=%s,granted_at=%s,retry_at=%s,reason=%s,yield_pool=%s,disk_mib=%s"
-        " WHERE seq=%s",
+        "UPDATE hub.work_start SET target=%s,granted_at=%s,retry_at=%s,reason=%s,yield_pool=%s,disk_mib=%s,"
+        f"{ELSEWHERE_SQL} WHERE seq=%s",
         (
             device if granted else None,
             now if granted else None,
@@ -560,15 +659,34 @@ def dispatch(  # noqa: PLR0911, PLR0912 - terminal, leased, waiting and ended ti
             reason,
             result == GRANT_YIELD,
             reserve,
+            elsewhere,
+            elsewhere,
             seq,
         ),
     )
     return {"state": result}
 
 
-def _end(db: room.Connection, seq: int, reason: str | None, answer: dict[str, Any], now: datetime) -> dict[str, Any]:
-    """A final answer: the ticket is closed, so no poll waits for it and the monitoring no longer counts it."""
-    db.execute("UPDATE hub.work_start SET closed_at=%s,reason=%s WHERE seq=%s", (now, reason, seq))
+ELSEWHERE_SQL = "room_elsewhere=COALESCE(room_elsewhere OR %s::boolean, room_elsewhere, %s::boolean)"
+"""The record of room elsewhere (module docstring), its judgement given twice: true once true, false only while it
+was never true, unchanged by a grant (None)."""
+
+
+def _end(
+    db: room.Connection,
+    seq: int,
+    reason: str | None,
+    answer: dict[str, Any],
+    now: datetime,
+    *,
+    elsewhere: bool | None = None,
+) -> dict[str, Any]:
+    """A final answer: the ticket is closed, so no poll waits for it and the monitoring no longer counts it; a judgement
+    that ended it records room elsewhere (`elsewhere`, module docstring), the end of a held move changes none."""
+    db.execute(
+        f"UPDATE hub.work_start SET closed_at=%s,reason=%s,{ELSEWHERE_SQL} WHERE seq=%s",
+        (now, reason, elsewhere, elsewhere, seq),
+    )
     return answer
 
 
