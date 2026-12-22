@@ -394,8 +394,7 @@ def test_a_start_that_fails_gives_its_place_back(bound: list[str], tmp_path: Pat
 
 
 def test_the_places_and_waits_of_a_closed_event_loop_no_longer_count(bound: list[str]) -> None:
-    """A loop that ended without reaping its process holds no place; a wait it left behind (a cancelled start) is
-    passed over when a place becomes free."""
+    """A loop that ended without reaping its process holds no place; a wait that is cancelled leaves no entry behind."""
 
     async def held_and_left() -> object | None:
         return await spawner.RUNNING.hold_async(0)
@@ -407,10 +406,68 @@ def test_the_places_and_waits_of_a_closed_event_loop_no_longer_count(bound: list
         assert spawner.RUNNING.hold(0)
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(spawner.RUNNING.hold_async(20.0), 0.05)
+        assert spawner.RUNNING._waiting == []  # red before: the cancelled wait stayed listed
 
     asyncio.run(cancelled_wait())
-    spawner.RUNNING.unhold()  # the left wait's loop is closed: nothing is called on it
+    spawner.RUNNING.unhold()
     assert spawner.RUNNING.count() == 0
+
+
+class _ClosedMeanwhile:
+    """A waiting loop that closed between a check and the wakeup: `call_soon_threadsafe` raises as asyncio's does."""
+
+    def is_closed(self) -> bool:
+        return False
+
+    def call_soon_threadsafe(self, *_args: object) -> None:
+        raise RuntimeError("Event loop is closed")
+
+
+def test_a_loop_closed_meanwhile_stops_no_wakeup_and_never_raises_into_the_freeing_run(
+    bound: list[str], no_fork: list[str]
+) -> None:
+    """A wait of a loop that closed while it was still listed: the `run` that frees the place returns its own result
+    (red before: `RuntimeError('Event loop is closed')` out of its `finally`), and the waits listed after it are still
+    woken (red before: the wakeups stopped at the closed loop)."""
+    spawner.RUNNING_WAIT_S = 20.0  # the fixture's monkeypatch restores it
+    gone = _ClosedMeanwhile()
+
+    async def scenario() -> tuple[int, bool]:
+        freeing = asyncio.ensure_future(asyncio.to_thread(spawner.run, [SH, "-c", "sleep 0.3; exit 5"]))
+        while spawner.RUNNING.count() == 0:
+            await asyncio.sleep(0.01)
+        with spawner.RUNNING._condition:
+            spawner.RUNNING._waiting.append((gone, asyncio.get_running_loop().create_future()))  # type: ignore[arg-type]
+        waiting = asyncio.ensure_future(spawner.RUNNING.hold_async(20.0))
+        while len(spawner.RUNNING._waiting) < 2:
+            await asyncio.sleep(0.01)
+        done = await freeing
+        token = await waiting
+        assert token is not None
+        spawner.RUNNING.unhold_async(asyncio.get_running_loop(), token)
+        return done.returncode, spawner.RUNNING._waiting == []
+
+    assert asyncio.run(scenario()) == (5, True)
+    assert spawner.RUNNING.count() == 0
+    assert no_fork == [SH]
+
+
+def test_a_start_without_streams_inherits_them_like_create_subprocess_exec(
+    capfd: pytest.CaptureFixture[str], no_fork: list[str]
+) -> None:
+    """A stream the caller names not is inherited, as `asyncio.create_subprocess_exec` does (red before: `start` called
+    `subprocess_exec`, whose defaults are pipes nobody reads, so the child's line never reached the descriptor)."""
+
+    async def scenario() -> tuple[bool, int]:
+        process = await spawner.start([SH, "-c", "echo inherited-out; echo inherited-err >&2"])
+        missing = (process.stdin, process.stdout, process.stderr) == (None, None, None)
+        return missing, await process.wait()
+
+    assert asyncio.run(scenario()) == (True, 0)
+    captured = capfd.readouterr()
+    assert "inherited-out" in captured.out
+    assert "inherited-err" in captured.err
+    assert no_fork == [SH]
 
 
 def test_the_refusal_line_goes_to_the_standard_error(capsys: pytest.CaptureFixture[str]) -> None:

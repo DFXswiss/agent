@@ -250,9 +250,16 @@ class Running:
             try:
                 await asyncio.wait_for(freed, max(0.0, deadline - loop.time()))
             except TimeoutError:
-                with self._condition, contextlib.suppress(ValueError):
-                    self._waiting.remove((loop, freed))
+                self._forget(loop, freed)
                 return None
+            except BaseException:  # cancelled (or its loop ends): the wait leaves no entry behind
+                self._forget(loop, freed)
+                raise
+
+    def _forget(self, loop: asyncio.AbstractEventLoop, freed: asyncio.Future[None]) -> None:
+        """Take a wait that ended out of `_waiting` (`_freed` may have taken it already)."""
+        with self._condition, contextlib.suppress(ValueError):
+            self._waiting.remove((loop, freed))
 
     def unhold_async(self, loop: asyncio.AbstractEventLoop, token: object) -> None:
         with self._condition:
@@ -260,12 +267,14 @@ class Running:
         self._freed()
 
     def _freed(self) -> None:
-        """A place became free: every waiting thread and event loop looks again."""
+        """A place became free: every waiting thread and event loop looks again. A loop that closed meanwhile (also
+        between a check and the call) is passed over: it never stops the wakeups of the others and never raises into
+        the caller that freed the place (`run`'s `finally`, a callback of a loop)."""
         with self._condition:
             self._condition.notify_all()
             waiting, self._waiting = self._waiting, []
         for loop, freed in waiting:
-            if not loop.is_closed():
+            with contextlib.suppress(RuntimeError):  # `Event loop is closed`
                 loop.call_soon_threadsafe(_wake, freed)
 
 
@@ -361,6 +370,8 @@ async def start(argv: Sequence[str], **options: Any) -> asyncio.subprocess.Proce
             prepare_pool(), functools.partial(prepare, command, options, START_OPTIONS)
         )
         limit = options.pop("limit", STREAM_LIMIT_BYTES)
+        for name in STREAMS:  # `create_subprocess_exec`'s defaults: inherited, where `subprocess_exec` makes pipes
+            options.setdefault(name, None)
         transport, protocol = await loop.subprocess_exec(
             lambda: _Counted(limit, loop, token), *command, executable=program, close_fds=False, **options
         )
