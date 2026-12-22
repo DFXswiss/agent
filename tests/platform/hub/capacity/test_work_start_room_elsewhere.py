@@ -92,9 +92,9 @@ def test_without_another_device_with_room_the_record_is_false(scene: Moves) -> N
     assert figure(scene, started) == 0
 
 
-def test_the_record_stays_true_once_true_and_a_grant_at_once_records_nothing(scene: Moves) -> None:
+def test_the_record_stays_true_once_true(scene: Moves) -> None:
     """True at the first judgement; the other device leaves, the start is judged again (false then) and finally granted
-    after more than 60 s: the ticket keeps true and counts in the figure. A start granted at once records nothing."""
+    after more than 60 s: the ticket keeps true and counts in the figure."""
     started = scene.now()
     task, session = scene.task(state="working")
     sub = child(scene, task, session)
@@ -113,6 +113,41 @@ def test_the_record_stays_true_once_true_and_a_grant_at_once_records_nothing(sce
     assert figure(scene, started) == 1
     assert client.post(PATH, json=sized(sub, 1, 1, action="close")).json() == {"state": "closed"}
     assert elsewhere(scene, sub) == [True]
+
+
+TIGHT = {**ROOMY, "vm_memory_budget_mib": 16384, "vm_memory_used_mib": 8192, "memory_free_mib": 1700}
+"""A device with the disk and without the capacity warning (1700 MiB is more than a tenth of its budget) whose free RAM
+cannot hold a work VM of one core (2048 MiB): no room by its reported RAM."""
+
+
+def test_a_device_without_the_ram_for_the_start_is_passed_without_reading_its_bookings(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other device passes size, strain and disk but its reported RAM cannot hold the start: the record is false
+    and no booking of it is read (the test in memory comes first). With the RAM free again the same start records
+    true."""
+    task, session = scene.task(state="working")
+    sub = child(scene, task, session)
+    scene.desk.online(scene.short, MINI_FULL)
+    scene.desk.online(scene.room, TIGHT)
+    reads: list[str] = []
+    booked_mib = room.booked_mib
+
+    def counted(*args: Any, **options: Any) -> int:
+        reads.append(str(args[1]))
+        return booked_mib(*args, **options)
+
+    monkeypatch.setattr(room, "booked_mib", counted)
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(sub, 1, 1)).json() == {"state": "waiting"}
+    assert elsewhere(scene, sub) == [False]
+    assert reads == []
+    scene.desk.hub.clock.advance(4)
+    scene.desk.online(scene.short, MINI_FULL)
+    scene.desk.online(scene.room, ROOMY)
+    assert client.post(PATH, json=sized(sub, 1, 1)).json() == {"state": "waiting"}
+    assert elsewhere(scene, sub) == [True]
+    assert reads == [scene.room.id]
 
 
 def test_a_start_granted_at_once_records_nothing(scene: Moves) -> None:
