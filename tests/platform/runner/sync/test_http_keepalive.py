@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import socket
 import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -266,7 +267,54 @@ def test_a_failure_on_a_new_connection_is_not_repeated() -> None:
                 await client.aclose()
         assert raised.value.reused is False
         assert raised.value.cause == "RemoteProtocolError"
+        assert raised.value.sent is True  # the hub had the request: it may have carried it out
         assert len(server.requests) == 1
+
+    run(body)
+
+
+def test_a_repeat_that_fails_before_it_went_out_keeps_the_first_attempt_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #2099: the first attempt failed on a reused connection after it went out (`_StaleConnection`), the
+    repeat failed before it went out (the hub restarting); the error was the repeat's, `sent` False, and a budget
+    report that the hub may have counted gave its counts back. Red on the state before."""
+    attempts: list[bool] = []
+
+    async def send(*_args: Any) -> Any:
+        attempts.append(True)
+        if len(attempts) == 1:
+            raise http._StaleConnection("hub_unreachable", reused=True, cause="ReadError", sent=True)
+        raise HubTransportError("hub_unreachable", reused=None, cause="ConnectError", sent=False)
+
+    async def body() -> None:
+        client = _client("http://hub.test", Ed25519PrivateKey.generate())
+        monkeypatch.setattr(client, "_send", send)  # the transport attempt, replaced for this one client
+        try:
+            with pytest.raises(HubTransportError) as raised:
+                await client.request("POST", "/v1/device/github-budgets", {"budgets": []})
+        finally:
+            await client.aclose()
+        assert len(attempts) == 2
+        assert (raised.value.cause, raised.value.sent) == ("ConnectError", True)
+
+    run(body)
+
+
+def test_a_hub_that_takes_no_connection_never_had_the_request() -> None:
+    """`sent` tells a report whether the hub can have counted it (`github.budgets.exchange`): a refused connection
+    never sent the request."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]  # closed again: nothing listens there
+
+    async def body() -> None:
+        client = _client(f"http://127.0.0.1:{port}", Ed25519PrivateKey.generate())
+        try:
+            with pytest.raises(HubTransportError) as raised:
+                await client.request("POST", "/v1/device/github-budgets", {"budgets": []})
+        finally:
+            await client.aclose()
+        assert (raised.value.reason, raised.value.sent) == ("hub_unreachable", False)
+        assert raised.value.cause == "ConnectError"
 
     run(body)
 
