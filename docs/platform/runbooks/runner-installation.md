@@ -41,6 +41,11 @@ the recorded exception of ADR-538 §6 until D-538-1).
 `agent-runner doctor` reports in `hardware_only` (§4) what of
 them is left on a device.
 
+**On macOS only a minimal VM launcher** ([KONZEPT E-96](../KONZEPT.md#e-96), [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), 2026-12-22).
+What this runbook installs on macOS - the runner daemon, its PostgreSQL, Python, Node.js, the maintenance daemon, the profiler and their sudo rules - is today's state that ADR-2020 removes, never the target.
+The target installation is the launcher alone, which starts, stops and deletes Lima VMs on the hub's order; the work packages of [runner-host-inventory.md](../runner-host-inventory.md) move everything else, and ML-12 rewrites this runbook for the launcher.
+Install nothing beyond what this runbook already installs, and keep every device as it is until its package.
+
 ## 1. Prerequisites
 
 - macOS on Apple silicon, Lima ≥ 2.3 with the `vz` VM type, PostgreSQL binaries (the runner manages its own loopback

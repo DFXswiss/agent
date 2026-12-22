@@ -15,6 +15,10 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 
 ## 1. Host daemon `agent-runner`
 
+**Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes** ([KONZEPT E-96](../KONZEPT.md#e-96), 2026-12-22): this section describes the runner as it runs on the macOS of a runner device today.
+The target is the launcher of ADR-2020 section 3 as the only program of the platform on macOS; every other function of this host daemon moves to the hub or into a Lima VM by the work packages of [runner-host-inventory.md](../runner-host-inventory.md).
+Nothing of this section is extended on macOS; fixes until its package are allowed.
+
 ### 1.1 Process and platform
 
 - Python 3.12, one asyncio process, dependencies: `httpx`, `websockets`, `psycopg[binary]` 3, `cryptography` ≥ 50;
@@ -458,6 +462,8 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   `footprint` gives the comparable figure.)
 
 ### 1.4 Files and store
+
+Today's state that ADR-2020 removes: the runner's own PostgreSQL cluster on macOS goes with the runner (D-2020-3), and what a VM needs while the hub is unreachable it keeps inside itself (D-2020-4).
 
 - `$AGENT_RUNNER_HOME/device.json` and `keys/device.key` (0600, `O_EXCL`, refuse symlinks; pattern of
   `agent_cli.keys.create_key`), `pg/` (own PostgreSQL cluster managed like `agent_cli.pg`: `127.0.0.1` only, own
@@ -1479,6 +1485,8 @@ stays as it is, and a start of the workgroup restarts it (§3.3 step 4).
 
 ### 3.7 Work VM slots (ADR-059 addendum 4)
 
+Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes: the slot accounts on macOS go (hard limit L6); every VM runs as the launcher's one account, and the boundary that replaces them is open decision O-2020-2.
+
 Work VMs (13-work-vm.md) run in slots, one macOS account with its own Lima home and pinned SSH port each (13 §6.1).
 The slot assignment of `agent_runner/workvm/manager.py` is the only mechanism that hands out and frees slots; a slot
 counts only while its VM is needed, and **the free resources, not a fixed number, decide how many run**:
@@ -1524,8 +1532,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   The workgroup pool refill
   uses only room nobody holds (`Capacity.slots_free_now`).
   Run and browser VMs are not yielding.
-  A work VM never runs
-  on another device than its session (ADR-059 decision 11): a request that does not fit waits; the hub places new
+  Today a work VM never runs
+  on another device than its session (ADR-059 decision 11): an open deviation, never a rule, since the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22, ended by ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md); a request that does not fit waits; the hub places new
   sessions on the eligible device with the lowest reported load score (ADR-819 §4) - the reported capacity only says
   whether a device has room for the session at all.
 
@@ -5808,6 +5816,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   before; a parent device a platform operator closed for new sessions (ADR-075 addendum 11) counts as offline among
   the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
+  The preference for the parent's device, the fallback to it and a child that stays with its parent are today's state, open deviations of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
   A child placed on another device is reached through the hub (a child on another
   device, below).
   Its sandbox is new and its own on any VM (own Unix user and workspace; its instructions, results,
