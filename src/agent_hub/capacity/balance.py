@@ -261,8 +261,13 @@ def run(context: Any) -> int:
             if count >= BALANCE_PER_ROUND:
                 break
             effects = Effects()
-            with transaction(context.pool) as connection:
-                count += consider(connection, devices, source, pair, context.clock(), online=online, effects=effects)
+            try:
+                with transaction(context.pool) as connection:
+                    count += consider(
+                        connection, devices, source, pair, context.clock(), online=online, effects=effects
+                    )
+            except marks.AuditHeld:  # the audit lock is held (`rebalance._locked`): the step ends, the next round tries
+                return asked + count
             effects.flush()
         asked += count
     return asked

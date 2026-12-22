@@ -68,7 +68,6 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import marks, rebalance, room
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
@@ -352,9 +351,11 @@ def record(
     """The audit row `task.queue_wait` (module docstring): every `moving`; any other outcome once per task and outcome
     within `marks.MOVE_COOLDOWN` (read under the audit lock, which every writer of the row holds), except the `held`
     written with a flag `move_after_turn` this rule set (`force`: the row marks the flag, `marks.QUEUE_FLAG_SQL`).
-    Whether it was written."""
+    Whether it was written. That read takes the audit lock without waiting (`marks.audit_lock`: `marks.AuditHeld`
+    while another transaction holds it, only on the job's path - `moving` and `force` come from steps that hold it or
+    append without that read)."""
     if outcome != MOVING and not force:
-        connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        marks.audit_lock(connection)
         found = connection.execute(RECORDED_SQL, (task.id, outcome, now - marks.MOVE_COOLDOWN)).fetchone()
         if bool(cast(tuple[bool], found)[0]):
             return False
@@ -379,7 +380,8 @@ def record(
 
 def run(context: Any) -> int:
     """One round of the rule (module docstring), in its own transactions after the job's clearing of overdue marks;
-    the number of releases asked."""
+    the number of releases asked. The pass ends at the first step that finds the audit lock held (`marks.AuditHeld`:
+    that step is rolled back and records nothing); the next round judges the stuck starts again."""
     online = context.config.device_online_seconds
     with transaction(context.pool) as connection:
         now = context.clock()
@@ -387,7 +389,10 @@ def run(context: Any) -> int:
     asked = 0
     for item in found:
         effects = Effects()
-        with transaction(context.pool) as connection:
-            asked += consider(connection, item, context.clock(), online=online, effects=effects) == MOVING
+        try:
+            with transaction(context.pool) as connection:
+                asked += consider(connection, item, context.clock(), online=online, effects=effects) == MOVING
+        except marks.AuditHeld:
+            return asked
         effects.flush()
     return asked

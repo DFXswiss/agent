@@ -43,6 +43,13 @@
   always runs; the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone. Protocol compatibility instead (ADR-1284
   decision 6): a move of ADR-631 goes only from and to devices whose runner announced `capacity.move`
   (`room.for_moves`); a device without it is never asked to release by this module, as before.
+- **No wait for the audit lock** (ADR-1191, rule E-87; ML-14 of ADR-2020): every step of the job takes the global
+  audit lock only with a try that answers at once (`marks.audit_lock`) - `_locked` (the releases of ADR-631, ADR-953
+  and the balancing moves), `marks.expire` and the once-per-cooldown read of `stuck.record`. Every audited write of the
+  hub holds that lock until its commit, so a waiting take lasted as long as the slowest holder (150 ms to 2.1 s in
+  production on 2026-12-22). While another transaction holds it, the step is rolled back (`marks.AuditHeld`) and the
+  pass of that step ends; the job runs again `INTERVAL_SECONDS` later and asks then. The prompt path and the end of
+  a turn are unchanged: they hold the lock as writers of the chain anyway.
 """
 
 from __future__ import annotations
@@ -54,7 +61,6 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import marks, room
 from agent_hub.db.pool import transaction
 from agent_hub.sessions.effects import Effects
@@ -106,9 +112,11 @@ def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID]
     the task is open, the session still runs on the device without a mark, the task is not bound to its device, and -
     between turns - it did not move within the cooldown, unless it waits for its move after a turn (`move_after_turn`:
     the end of that turn asks without the cooldown, and so does the round that finds it between turns - but not a flag
-    the queue rule of ADR-953 set, `marks.QUEUE_FLAG_SQL`: its own after-turn path moves it); None otherwise."""
+    the queue rule of ADR-953 set, `marks.QUEUE_FLAG_SQL`: its own after-turn path moves it); None otherwise. The audit
+    lock is taken without waiting: `marks.AuditHeld` while another transaction holds it (module docstring, "No wait
+    for the audit lock")."""
     task_id, session_id = pair
-    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    marks.audit_lock(connection)
     task = connection.execute(_TASK + f" {ROW_LOCK} SKIP LOCKED", (task_id,)).fetchone()
     session = connection.execute(
         f"SELECT s.state, s.device_id, {marks.OPEN_SQL}, t.moved_at, t.move_after_turn, {marks.QUEUE_FLAG_SQL}"
@@ -212,14 +220,39 @@ def consider(
 
 
 def expire_overdue(context: Any) -> None:
-    """The first step of every round: clear the marks nobody answered in time (`marks.overdue`, `marks.expire`)."""
+    """The first step of every round: clear the marks nobody answered in time (`marks.overdue`, `marks.expire`). The
+    step ends while another transaction holds the audit lock (`marks.AuditHeld`); the next round clears the rest."""
     with transaction(context.pool) as connection:
         stale = marks.overdue(connection, context.clock())
     for session_id in stale:
         effects = Effects()
-        with transaction(context.pool) as connection:
-            marks.expire(connection, session_id, context.clock(), effects)
+        try:
+            with transaction(context.pool) as connection:
+                marks.expire(connection, session_id, context.clock(), effects)
+        except marks.AuditHeld:
+            return
         effects.flush()
+
+
+def _ask_short(context: Any, short: list[room.Device], listed: dict[str, list[tuple[UUID, UUID]]]) -> int:
+    """The releases of ADR-631 on the short devices (module docstring, the job); the number asked. The pass ends at
+    the first step that finds the audit lock held (`marks.AuditHeld`: that step is rolled back and asks nothing)."""
+    online = context.config.device_online_seconds
+    asked = 0
+    for device in short:
+        count = 0
+        for pair in listed[device.device_id]:
+            if count >= REBALANCE_PER_ROUND:
+                break
+            effects = Effects()
+            try:
+                with transaction(context.pool) as connection:
+                    count += consider(connection, device, pair, context.clock(), online=online, effects=effects)
+            except marks.AuditHeld:
+                return asked + count
+            effects.flush()
+        asked += count
+    return asked
 
 
 def run(context: Any) -> int:
@@ -235,17 +268,7 @@ def run(context: Any) -> int:
         now = context.clock()
         short = [item for item in room.devices(connection, now, online).values() if room.is_short(item)]
         listed = {item.device_id: candidates(connection, item.device_id) for item in short}
-    asked = 0
-    for device in short:
-        count = 0
-        for pair in listed[device.device_id]:
-            if count >= REBALANCE_PER_ROUND:
-                break
-            effects = Effects()
-            with transaction(context.pool) as connection:
-                count += consider(connection, device, pair, context.clock(), online=online, effects=effects)
-            effects.flush()
-        asked += count
+    asked = _ask_short(context, short, listed)
     # ADR-1452: then the balancing moves of idle work, after every move for room (`agent_hub.capacity.balance`)
     from agent_hub.capacity import balance  # noqa: PLC0415 - balance builds on this module's locks and checks
 
