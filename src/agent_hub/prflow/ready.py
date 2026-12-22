@@ -59,7 +59,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -189,18 +189,51 @@ RUN_TIMES = "SELECT min(ran_at), max(ran_at) FROM hub.core_pull_intent_run WHERE
 """The claim and the newest row of one Ready's runs (the run's unique key)."""
 
 
+def _unsure(row: Sequence[Any]) -> bool:
+    """A compensation of a Ready whose answer or outcome does not say whether it reached a newer head
+    (`detail.unclear`)."""
+    detail = row[6]
+    return isinstance(detail, dict) and detail.get("unclear") is True
+
+
+def _claimed_at(connection: Any, row: Sequence[Any]) -> tuple[datetime, datetime] | None:
+    """The claim and the newest run row of the readied Ready of a compensation (`RUN_TIMES`); None without a run."""
+    times = connection.execute(RUN_TIMES, (row[0], _readied_head(row, "readied_key"))).fetchone()
+    return None if times is None or times[0] is None else (times[0], times[1])
+
+
 def _seen(connection: Any, row: Sequence[Any], seen_ready: Callable[..., bool]) -> bool:
     """For a compensation of a Ready whose outcome does not say whether it wrote (`detail.unclear`, Review 1 of
     72ab7f8): the reader saw the readied head leave draft before a newer head, or someone else's Ready after it
     (`readying.seen_ready`) - then the Ready wrote at the readied head, or never, and a newer head is a later push of
     the task's own. A compensation of a Ready that named the newer head asks nothing (False)."""
-    detail = row[6]
-    if not (isinstance(detail, dict) and detail.get("unclear") is True):
+    if not _unsure(row):
         return False
-    times = connection.execute(RUN_TIMES, (row[0], _readied_head(row, "readied_key"))).fetchone()
-    if times is None or times[0] is None:
+    times = _claimed_at(connection, row)
+    if times is None:
         return False
     return seen_ready(connection, row[1], int(row[2]), times[0], times[1], bounded=False)
+
+
+def _hub_wrote(connection: Any, row: Sequence[Any], ready_hold: object) -> str | None:
+    """The positive evidence an unclear compensation needs before it writes back (Review 1 of f98a351, ADR-1939 section
+    2): the kept fact of the current head (`hubfacts.READY_HOLD`, its `ready`, from the timeline the fact build already
+    reads - no read of GitHub, E-93) names the coordinator role's App as who took the pull request out of draft last,
+    at or after the readied Ready's claim. `DEFERRED` while the fact does not read (a build before it, a timeline that
+    did not read: the intent waits, at most `store.LIVE_WINDOW`); `stale` when a person, another bot or app, or an
+    event before the claim took it out of draft - the hub's Ready never wrote, so it never undoes that Ready; None with
+    the evidence."""
+    ready = ready_hold.get("ready", "missing") if isinstance(ready_hold, Mapping) else "missing"
+    if ready == "missing" or ready is None:
+        return live.DEFERRED
+    if not isinstance(ready, Mapping) or ready.get("by") != "hub" or not isinstance(ready.get("at"), str):
+        return "stale"
+    times = _claimed_at(connection, row)
+    try:
+        at = datetime.fromisoformat(str(ready["at"]).replace("Z", "+00:00"))
+    except ValueError:
+        return "stale"
+    return None if times is not None and at.tzinfo is not None and at >= times[0] else "stale"
 
 
 def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | None:
@@ -220,7 +253,16 @@ def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | No
     except Exception:
         LOG.exception("prflow.ready assessor repo=%s number=%d failed", pull.repo_id, pull.view.number)
         return live.DEFERRED
-    if assessment is not None and assessment.head_sha == pull.view.head_sha and readying.refusal_of(assessment) is None:
+    current = assessment is not None and assessment.head_sha == pull.view.head_sha
+    if _unsure(row):
+        # an unclear Ready writes back only on positive evidence of the hub's own write (Review 1 of f98a351): the
+        # facts of exactly the current head, built after its change, else it waits (`store.LIVE_WINDOW`)
+        if not current or assessment is None:
+            return live.DEFERRED
+        found = _hub_wrote(connection, row, assessment.ready_hold)
+        if found is not None:
+            return found
+    if current and assessment is not None and readying.refusal_of(assessment) is None:
         return "stale"
     return None
 

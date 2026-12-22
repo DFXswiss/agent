@@ -212,12 +212,32 @@ def test_the_hold_of_the_ready_rule_reads_the_timeline_as_adr_1905() -> None:
     assert state(None) == "unavailable"
     # ADR-1905 section 1: the account the operation acts as is the platform's own, its draft events hold nothing
     own = _event("convert_to_draft", actor_id=4242)
-    assert draft_hold.ready_hold([own, ready]) == {"state": "held", "holder": 4242, "else": "none"}
+    by_person = {"by": "person", "at": "2026-12-21T10:00:00Z"}
+    assert draft_hold.ready_hold([own, ready]) == {"state": "held", "holder": 4242, "else": "none", "ready": by_person}
     assert state([own, ready], 4242) == "none"  # the session set its own pull request back to draft
     assert state([own, held], 4242) == "held"  # a person's hold behind it still holds
     assert state([own, ready], 7) == "held"  # another account's request: a person's hold
     assert state([held, own], 4242) == "held"  # a person's hold newer than the session's own event
     assert state([_event("ready_for_review", actor_id=4242), held], 4242) == "held"  # its own Ready ends nothing
+
+
+def test_the_kept_fact_names_who_took_the_pull_request_out_of_draft_last() -> None:
+    """Review 1 of f98a351: `draft_hold.ready_hold` keeps, from the timeline the fact build already reads, who made the
+    newest `ready_for_review` (`ready`): `hub` for the coordinator role's App (`dfx-agent[bot]`, ADR-1759), `person`
+    for a user, `other` for any other bot or app, with its time; None when the timeline names none or the entry does
+    not read - the evidence the job's compensation of an unclear Ready needs (`prflow.ready._hub_wrote`)."""
+    from agent_hub.automerge.rules import draft_hold  # noqa: PLC0415
+
+    hub = {**_event("ready_for_review", "Bot"), "actor": {"type": "Bot", "login": "dfx-agent[bot]", "id": 9}}
+    other = _event("ready_for_review", "Bot")
+    person = {**_event("ready_for_review"), "created_at": "2026-12-21T11:00:00Z"}
+    at = "2026-12-21T10:00:00Z"
+    assert draft_hold.ready_hold([hub, person])["ready"] == {"by": "hub", "at": at}
+    assert draft_hold.ready_hold([person, hub])["ready"] == {"by": "person", "at": "2026-12-21T11:00:00Z"}
+    assert draft_hold.ready_hold([_event("convert_to_draft"), other])["ready"] == {"by": "other", "at": at}
+    assert draft_hold.ready_hold([_event("convert_to_draft")])["ready"] is None
+    assert draft_hold.ready_hold([{"event": "ready_for_review", "actor": None}])["ready"] is None
+    assert draft_hold.ready_hold(None)["ready"] is None
 
 
 def test_the_owning_roles_are_h3ds() -> None:

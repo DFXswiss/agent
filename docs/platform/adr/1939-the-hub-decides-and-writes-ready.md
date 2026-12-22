@@ -126,10 +126,17 @@ GitHub may have carried such a Ready out, so it is never settled for its outcome
 The job records a compensation for its own Ready answered without the head, `failed` or `refused:github_5xx`, in the
 outcome's transaction (`detail.unclear`, keyed per Ready; the fallback finds that key as well and records none of its
 own), for every pull request whether or not a link of auto-merge watches it: it waits while the reader shows the
-readied head, is written back to draft only for a newer head the reader shows out of draft by the race, and is
-`stale` when the reader saw the readied head leave draft before the newer head (the Ready wrote there and the push
-came later) or a change back to draft after it (`readying.seen_ready` without the fallback's `CLAIM_WINDOW` bound, so
-a lagging reader never ends it).
+readied head, and is `stale` when the reader saw the readied head leave draft before the newer head (the Ready wrote
+there and the push came later) or a change back to draft after it (`readying.seen_ready` without the fallback's
+`CLAIM_WINDOW` bound, so a lagging reader never ends it).
+It writes a newer head back to draft only on positive evidence that the hub's own write made it ready: the kept fact
+of exactly the current head (`hubfacts.READY_HOLD`, its `ready`, from the timeline the fact build already reads - no
+read of GitHub of its own, E-93) names the coordinator role's App (`draft_hold.HUB_WRITERS`) as who took the pull
+request out of draft last, at or after the readied Ready's claim (`prflow.ready._hub_wrote`).
+While the facts of the current head do not name it yet it waits (at most `store.LIVE_WINDOW`); when they name a
+person, another bot or app, or an event before the claim, it is `stale`: an unclear Ready that never wrote never
+undoes a person's or a session's Ready of a newer head, which the reader's change rows alone cannot tell from the
+race read late.
 The job owns its claims: it holds the advisory lock of a Ready's key for the whole write (`prflow.ready._held_write`,
 session-level on a connection idle outside every transaction, with the server's TCP keepalives so a backend whose
 client is gone ends, and its lock with it, within `readying.CLAIM_WINDOW`; an error of the unlock is logged and never

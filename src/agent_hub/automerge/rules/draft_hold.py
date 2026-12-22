@@ -19,6 +19,7 @@ from typing import Any
 
 from agent_hub.automerge.rules.guard_copy import _utc
 from agent_hub.automerge.rules.guard_reviews import RateLimited
+from agent_hub.automerge.rules.visual_copy import APP_LOGINS
 
 
 class TimelineUnavailable(Exception):
@@ -118,7 +119,32 @@ READY_KINDS = frozenset({"ready_for_review", "convert_to_draft"})
 
 
 HOLD_STATES = frozenset({"none", "held", "unavailable"})
-UNREAD: dict[str, Any] = {"state": "unavailable", "holder": None, "else": "unavailable"}
+UNREAD: dict[str, Any] = {"state": "unavailable", "holder": None, "else": "unavailable", "ready": None}
+HUB_WRITERS = APP_LOGINS
+"""The logins of the coordinator role's writer of every organization: the one App of DFX Agent (ADR-1759), whose
+`ready_for_review` is the hub's own Ready (`prflow.live.GitHubWriter`, ADR-1939)."""
+
+
+def _newest_ready(events: list[Any]) -> dict[str, Any] | None:
+    """Who took the pull request out of draft last (Review 1 of f98a351): the newest `ready_for_review` of the timeline
+    (newest first) with its time and its actor - `hub` for the coordinator role's App (`HUB_WRITERS`), `person` for a
+    user, `other` for any other bot or app - or None when the timeline names none or the entry does not read."""
+    for event in events:
+        if not isinstance(event, Mapping) or event.get("event") != "ready_for_review":
+            continue
+        actor, at = event.get("actor"), event.get("created_at")
+        if not isinstance(actor, Mapping) or not isinstance(at, str):
+            return None
+        login, kind = actor.get("login"), actor.get("type")
+        by = (
+            "hub"
+            if isinstance(login, str) and login.lower() in HUB_WRITERS
+            else "person"
+            if kind == "User"
+            else "other"
+        )
+        return {"by": by, "at": at}
+    return None
 
 
 def _walk(events: list[Any], skip: int | None) -> tuple[str, int | None]:
@@ -158,7 +184,9 @@ def ready_hold(events: Iterable[Any] | None) -> dict[str, Any]:
     a session that set its own pull request back to draft takes it out again. The hub learns that account only with
     the session's request (`readying.ReadyFacts.actor`), so the fact keeps both readings: `state` with every person's
     event, `holder` the account of the event that decided it, and `else` the reading without that account's events
-    (`hold_for`)."""
+    (`hold_for`). `ready` names who took the pull request out of draft last (`_newest_ready`), the evidence the hub's
+    compensation of an unclear Ready needs (`prflow.ready._reviewed`, Review 1 of f98a351); the walk reads the same
+    timeline, no read of its own."""
     if events is None:
         return dict(UNREAD)
     try:
@@ -167,7 +195,7 @@ def ready_hold(events: Iterable[Any] | None) -> dict[str, Any]:
         return dict(UNREAD)
     state, holder = _walk(found, None)
     other = _walk(found, holder)[0] if holder is not None else state
-    return {"state": state, "holder": holder, "else": other}
+    return {"state": state, "holder": holder, "else": other, "ready": _newest_ready(found)}
 
 
 def hold_for(fact: object, own: int | None = None) -> str | None:
