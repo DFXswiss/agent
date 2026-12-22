@@ -24,6 +24,7 @@ import pytest
 from agent_hub.credentials import records
 from agent_hub.models import limits
 from agent_hub.subscriptions import accounts
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, placed, report, slowest, slowest_sent, status
 from tests.platform.hub.credentials.support import Desk, Json
@@ -55,20 +56,30 @@ def _open(desk: Desk, key: str) -> int:
     return int(count)
 
 
+@pytest.fixture
+def volume(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, bound: None) -> None:
+    """The volume of `placed` and the namings of `_NAMINGS`, before the test's call; only the bulk loads (those of
+    `placed` and `_NAMINGS`) run as marked fixture setup (`tests/platform/hub/statement_budget.py`): they are the test's
+    own SQL, reported with the test, not hub work."""
+    placed(desk, owner)
+    with (
+        statement_budget.fixture_setup("volume"),
+        desk.hub.pool.connection() as connection,
+        connection.transaction(),
+    ):
+        connection.execute(_NAMINGS)
+    quiet(migrated_db, *SEEDED)
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_route_that_stores_the_own_subscription_answers_within_100_ms_at_production_volume(
-    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, bound: None
-) -> None:
+@pytest.mark.usefixtures("volume")
+def test_the_route_that_stores_the_own_subscription_answers_within_100_ms_at_production_volume(desk: Desk) -> None:
     """Every call stores the next version of the writer's own subscription with an `account_ref`: a login of another
     account each time, which ends the open mark of the own key made before the call (outside the measure), then the
     same login again each time, which keeps it - and the decision after the commit decides again for the owner's two
-    live sessions (`placed`)."""
+    live sessions (`placed`, the fixture `volume`)."""
     writer = desk.scene.writer
-    placed(desk, owner)
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute(_NAMINGS)
-    quiet(migrated_db, *SEEDED)
     [(record_id, version)] = desk.world.rows(
         "SELECT id::text, version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary", writer.id, KIND
     )
@@ -123,18 +134,13 @@ def test_the_route_that_stores_the_own_subscription_answers_within_100_ms_at_pro
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_rotation_of_the_owners_records_answers_within_100_ms_at_production_volume(
-    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, bound: None
-) -> None:
+@pytest.mark.usefixtures("volume")
+def test_the_rotation_of_the_owners_records_answers_within_100_ms_at_production_volume(desk: Desk) -> None:
     """`POST /v1/me/credentials/rotate` of every record of the writer, over the volume of the route above, with the
     naming of each record made since its last version: since #1496 the rotation keeps the upload naming of the primary
     record current and leaves the namings of further records as they are (`records._NAMED_SINCE`), which this case
-    also measures on its own. Each call rotates to the next epoch."""
+    also measures on its own. Each call rotates to the next epoch (the volume: the fixture `volume`)."""
     writer = desk.scene.writer
-    placed(desk, owner)
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute(_NAMINGS)
-    quiet(migrated_db, *SEEDED)
     [(epoch,)] = desk.world.rows(
         "SELECT max(epoch) FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = %s", writer.id
     )
