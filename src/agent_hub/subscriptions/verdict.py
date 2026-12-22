@@ -18,11 +18,12 @@ A record is `verified` when every check below passes, else `unverifiable`:
    organization has no such reader. A record an **organization** owns (`owner_kind = org`, ADR-1892) has no identity
    of its own as a writer: its writers are the readers of the organization's own `cred` scope by the organization's
    verified log, the same rule (`cred_readers` of that log, `agent_hub.wraps.rules.org_cred_readers` with `admins`) -
-   its active admins, their agents no log revokes, and its active devices assigned to one of its workgroups without
-   the excluded platform devices (KM-35 as amended by ADR-1892) - each with the signing key that log names for it. A
-   member that is no admin, a former admin, a revoked agent, a device outside its workgroups and anybody of another
-   organization is none. Like that rule and the stored wraps of admins (`store_wraps`), this does not read the switch
-   `org_subscriptions`: the switch governs who creates and manages such records, not whether a stored one verifies;
+   its active admins, their agents that log does not revoke, and its active devices assigned to one of its workgroups
+   without the excluded platform devices (KM-35 as amended by ADR-1892) - each with the signing key that log names for
+   it. A member that is no admin, a former admin, a revoked agent, a device outside its workgroups and anybody of
+   another organization is none. Like that rule and the stored wraps of admins (`store_wraps`), this does not read
+   the switch `org_subscriptions`: the switch governs who creates and manages such records, not whether a stored one
+   verifies;
 3. the stored signature verifies under that key (`agent_hub.crypto.credential.verify_credential`);
 4. the record's epoch is an epoch of the owner's `CK` the hub holds (`hub.scope_epoch`, scope `cred`; for an
    organization the epochs of its credential key).

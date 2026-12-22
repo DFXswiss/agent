@@ -10,7 +10,9 @@ CI VMs of the past in `hub.ci_vm` and `COUNTERS` other rows of `hub.reservation_
 
 Measured at the hub as ADR-1191 section 2 says (`HubTime`: from the request handed to the application to the last
 byte handed to the transport): the first request after the estate was written and analysed (`cold`), `TRIES`
-requests one after another (`warm`) and `PARALLEL` clients at once, `ROUNDS` requests each (`concurrent`). Each
+requests one after another (`warm`), `PARALLEL` clients at once, `ROUNDS` requests each (`concurrent`), and the same
+clients again while the devices' metrics items arrive at `LOAD_FACTOR` times the runners' rate (`mutation`, `Mutation`):
+the read after it shows the newest sample of every device and VM written, with the statements of a warm request. Each
 statement of the route is measured by the hub's own timing (`agent_hub.http.timing.TIMINGS`, per statement shape and
 owner); the statement budget of the test run (`tests/platform/hub/statement_budget.py`) fails the test on any one over
 100 ms as well. Printed: per phase the slowest request and the number over the bound, per statement shape its count
@@ -18,18 +20,31 @@ and slowest run, and the statements of one request. The bound holds for the slow
 
 from __future__ import annotations
 
+import inspect
+import multiprocessing
+import os
 import threading
 import time
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
 import pytest
+import uvicorn
+from cryptography.hazmat.primitives import serialization
 
+from agent_core.signing import format_time as signing_time
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.http import timing
 from agent_hub.scheduler.load import OCCUPYING
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.monitoring import fleet_clients
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.quiet import quiet
@@ -124,6 +139,26 @@ ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts, device_id =
   session_id = EXCLUDED.session_id, state = EXCLUDED.state WHERE hub.metric_latest.ts < EXCLUDED.ts
 """
 """The newest sample of every entity of the estate, as the outbox handler keeps it (`handlers_metrics.LATEST`)."""
+LOAD_FACTOR = 4
+"""The mutation phase replays the runners' metrics at this multiple of their real rate: each device's runner sends one
+`metrics` item every `STEP` seconds with the samples of the device and of every VM on it, which the outbox handler
+stores in one transaction; here the items of the estate's devices arrive one after another, round-robin, every
+`STEP / devices / LOAD_FACTOR` seconds (80 items and about 680 samples a second at 302 devices)."""
+_MUTATE = """
+INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, cpu_ratio, mem_used_bytes,
+  mem_limit_bytes, disk_used_bytes, disk_limit_bytes, net_rx_bytes, net_tx_bytes, uptime_seconds, reachable, state,
+  cpus)
+SELECT l.entity_kind, l.entity_id, %(ts)s, l.device_id, l.session_id, 0.75, 3 * 2^30, 8 * 2^30, 2^30, 20 * 2^30,
+  %(counter)s, %(counter)s, 3600, true, l.state, CASE WHEN l.entity_kind = 'device' THEN NULL ELSE 2 END
+FROM hub.metric_latest l
+WHERE l.device_id = %(device)s AND l.entity_kind IN ('device', 'vm', 'workvm') AND l.ts > %(window)s
+"""
+_MUTATE_LATEST = """
+UPDATE hub.metric_latest SET ts = %(ts)s
+WHERE device_id = %(device)s AND entity_kind IN ('device', 'vm', 'workvm') AND ts > %(window)s AND ts < %(ts)s
+"""
+"""The newest sample of each entity of the item, as the outbox handler keeps it in the samples' transaction
+(`handlers_metrics.LATEST`)."""
 WORK_FIRST = 0x10000000
 CI_FIRST = 0x20000000
 OLD_FIRST = 0x30000000
@@ -194,10 +229,251 @@ def _route_statements() -> dict[str, tuple[int, float]]:
     return found
 
 
+def _statement_count() -> int:
+    """The statements the route ran so far (the hub's own timing)."""
+    return sum(count for count, _ in _route_statements().values())
+
+
 def _get(browser: Any) -> dict[str, Any]:
     response = browser.get(ROUTE)
     assert response.status_code == 200, response.text
     return dict(response.json())
+
+
+def _clients(browser: Any) -> float:
+    """`PARALLEL` clients at once, `ROUNDS` requests each, each checking every request and answer against the contract
+    inside its call, as every other client of the hub's tests does; the wall time of all of them."""
+    failures: list[BaseException] = []
+
+    def client() -> None:
+        try:
+            for _ in range(ROUNDS):
+                _get(browser)
+        except BaseException as exc:  # reported below
+            failures.append(exc)
+
+    threads = [threading.Thread(target=client, name=f"fleet-client-{n}") for n in range(PARALLEL)]
+    began = time.perf_counter()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(120)
+    assert not failures, failures
+    return time.perf_counter() - began
+
+
+class Mutation:
+    """The mutation load (`LOAD_FACTOR`): while it is entered, a writer of its own stores the devices' metrics items
+    one after another, each a new newest sample of the device and of every VM on it sampled within the window, in one
+    transaction, as the outbox handler stores them."""
+
+    def __init__(self, owner: psycopg.Connection[Any], url: str, now: datetime, first: int = 0) -> None:
+        self.url, self.now = url, now
+        self.items = first
+        """The items written so far, counted on from `first` (the items of an earlier mutation phase), so each phase's
+        samples are newer than the one's before."""
+        self.window = now - timedelta(minutes=15)
+        self.entities: dict[str, list[tuple[str, str]]] = {}
+        for device, kind, entity in owner.execute(
+            "SELECT device_id::text, entity_kind, entity_id FROM hub.metric_latest"
+            " WHERE entity_kind IN ('device', 'vm', 'workvm') AND ts > %s ORDER BY device_id, entity_kind, entity_id",
+            (self.window,),
+        ).fetchall():
+            self.entities.setdefault(str(device), []).append((str(kind), str(entity)))
+        self.pause = STEP / len(self.entities) / LOAD_FACTOR
+        self.written: dict[str, datetime] = {}
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self.write, name="fleet-writer")
+
+    def write(self) -> None:
+        devices = list(self.entities)
+        with psycopg.connect(self.url, autocommit=True) as connection:
+            for _ in range(10 * len(devices)):
+                if self.stop.is_set():
+                    return
+                began = time.perf_counter()
+                item = self.items
+                device = devices[item % len(devices)]
+                # newer than every sample of the estate (the newest is 1 s old) and in the order written
+                ts = self.now - timedelta(microseconds=900_000 - 100 * item)
+                values = {"device": device, "window": self.window, "ts": ts, "counter": 10**9 + item}
+                with connection.transaction():
+                    connection.execute(_MUTATE, values)
+                    connection.execute(_MUTATE_LATEST, values)
+                self.written[device] = ts
+                self.items += 1
+                time.sleep(max(self.pause - (time.perf_counter() - began), 0))
+
+    def __enter__(self) -> Mutation:
+        self.thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.stop.set()
+        self.thread.join(60)
+        assert self.written, "the writer stored no item while the clients read"
+
+    def samples(self) -> int:
+        return sum(len(self.entities[device]) for device in self.written)
+
+    def shown(self, answer: dict[str, Any]) -> None:
+        """No stale answer: every device and VM of a device written shows the sample of its last item."""
+        shown = {("device", item["device_id"]): item["latest"]["ts"] for item in answer["devices"]}
+        for item in answer["vms"]:
+            kind = "vm" if item["vm_id"].startswith("vm-") else "workvm"
+            shown[kind, item["vm_id"]] = item["latest"]["ts"]
+        expected = {key: format_time(ts) for device, ts in self.written.items() for key in self.entities[device]}
+        assert {key: shown[key] for key in expected} == expected
+
+
+class GilProbe:
+    """The contention of the hub process's interpreter lock, measured, not inferred: a thread of the hub's process asks
+    to sleep 1 ms again and again and records how much later than that it runs again (`take` per phase). A thread of
+    the hub that needs the lock after a statement or between two steps of a request waits as long."""
+
+    def __init__(self) -> None:
+        self.delays: list[float] = []
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self.run, name="fleet-gil-probe", daemon=True)
+
+    def run(self) -> None:
+        while not self.stop.is_set():
+            began = time.perf_counter()
+            time.sleep(0.001)
+            self.delays.append(time.perf_counter() - began - 0.001)
+
+    def take(self) -> list[float]:
+        found, self.delays = self.delays, []
+        return found
+
+
+@contextmanager
+def served(app: Any) -> Iterator[str]:
+    """The hub's app (the same object, its `HubTime` in place) behind a real socket of its own server, for clients in
+    other processes; its lifespan already runs under the test client."""
+    server = uvicorn.Server(
+        uvicorn.Config(app, host="127.0.0.1", port=0, lifespan="off", log_level="warning", access_log=False)
+    )
+    thread = threading.Thread(target=server.run, name="fleet-server", daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 30
+    while not server.started:
+        assert time.monotonic() < deadline, "the hub's server did not start"
+        time.sleep(0.01)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        thread.join(30)
+
+
+def _processes(spec: fleet_clients.Spec) -> tuple[float, list[fleet_clients.Report]]:
+    """`PARALLEL` client processes at once (`fleet_clients.run`), `ROUNDS` requests each, each request and answer
+    checked in full inside its call; the wall time and each client's report."""
+    context = multiprocessing.get_context("spawn")
+    ready = [context.Event() for _ in range(PARALLEL)]
+    start, results = context.Event(), context.Queue()
+    processes = [
+        context.Process(target=fleet_clients.run, args=(spec, ready[n], start, results)) for n in range(PARALLEL)
+    ]
+    for process in processes:
+        process.start()
+    for event in ready:
+        assert event.wait(120), "a client process did not get ready"
+    began = time.perf_counter()
+    start.set()
+    found = [results.get(timeout=300) for _ in processes]
+    wall = time.perf_counter() - began
+    for process in processes:
+        process.join(60)
+    failures = [report.failure for report in found if report.failure is not None]
+    assert not failures, failures
+    return wall, found
+
+
+def _client_lines(name: str, wall: float, reports: list[fleet_clients.Report]) -> list[str]:
+    """What the client processes of a phase measured: their CPUs, each request's time and CPU at the client."""
+    seconds = [value for report in reports for value in report.seconds]
+    cpu = [value for report in reports for value in report.cpu]
+    masks = sorted({tuple(report.cpus) for report in reports})
+    return [
+        f"fleet clients {name}: wall {wall * 1000:.0f} ms, {len(seconds)} requests, CPUs of the client processes"
+        f" {masks} (hub process {sorted(os.sched_getaffinity(0))}); at the clients slowest {max(seconds) * 1000:.1f}"
+        f" ms; client CPU per request (signing, receiving, contract check, decoding) at most"
+        f" {max(cpu) * 1000:.1f} ms, {sum(cpu) / len(cpu) * 1000:.1f} ms on average"
+    ]
+
+
+def _spec(hub: Any, user: Any, url: str) -> fleet_clients.Spec:
+    """The client processes' key: a session key of the same platform admin, as the test client's own."""
+    key = hub.keys.session(uuid.UUID(str(user.id)))
+    private = inspect.getclosurevars(key.sign).nonlocals["private"]
+    signer = hub.config.signer()
+    return fleet_clients.Spec(
+        url=url,
+        host=hub.config.public.host,
+        route=ROUTE,
+        rounds=ROUNDS,
+        key_id=key.key_id,
+        private_pem=private.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+        ),
+        hub_key=signer.public_key,
+        hub_key_id=signer.key_id,
+        agent_time=signing_time(int(hub.clock().timestamp())),
+    )
+
+
+@dataclass
+class Phases:
+    """Every request of each phase at the hub (`HubTime`), the lock delays of the hub process (`GilProbe`) and the
+    statistics of the hub's pool (`psycopg_pool` `pop_stats`) while it ran."""
+
+    hub_time: Any
+    probe: GilProbe
+    pool: Any
+    requests: dict[str, list[float]] = field(default_factory=dict)
+    locks: dict[str, list[float]] = field(default_factory=dict)
+    pools: dict[str, dict[str, int]] = field(default_factory=dict)
+
+    def run(self, name: str, action: Any) -> Any:
+        self.probe.take()
+        self.pool.pop_stats()
+        start = len(self.hub_time.seconds)
+        found = action()
+        self.requests[name] = self.hub_time.seconds[start:]
+        self.locks[name] = self.probe.take()
+        self.pools[name] = self.pool.pop_stats()
+        return found
+
+    def lines(self) -> list[str]:
+        found = []
+        for name, delays in self.locks.items():
+            ordered = sorted(delays) or [0.0]
+            found.append(
+                f"fleet lock {name}: {len(delays)} probes, the hub process waited for its lock at most"
+                f" {ordered[-1] * 1000:.1f} ms, {sum(delay > 0.01 for delay in delays)} times over 10 ms,"
+                f" {sum(delays) * 1000:.0f} ms in all"
+            )
+        for name, stats in self.pools.items():
+            shown = {
+                key: stats.get(key, 0) for key in ("requests_num", "requests_queued", "requests_wait_ms", "pool_max")
+            }
+            found.append(f"fleet pool {name}: {shown}")
+        return found
+
+
+def _after_mutation(browser: Any, mutation: Mutation, per_warm: int) -> dict[str, Any]:
+    """The read after a mutation phase: the newest sample of every device and VM written, with the statements of a
+    warm request (no extra read)."""
+    counted = _statement_count()
+    answer = _get(browser)
+    after = _statement_count() - counted
+    mutation.shown(answer)
+    assert after == per_warm, (after, per_warm)
+    _complete(answer)
+    return answer
 
 
 @pytest.mark.timing
@@ -222,46 +498,55 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     before = _route_statements()
+    probe = GilProbe()
+    probe.thread.start()
+    phases = Phases(hub_time, probe, hub.pool)
 
-    def timed(count: int) -> list[float]:
-        start = len(hub_time.seconds)
+    def timed(count: int) -> None:
         for _ in range(count):
             _get(browser)
-        return hub_time.seconds[start:]
 
-    cold = timed(1)
-    after_one = _route_statements()
-    per_request = sum(count for count, _ in after_one.values()) - sum(count for count, _ in before.values())
-    warm = timed(TRIES)
-    start = len(hub_time.seconds)
-    failures: list[BaseException] = []
-
-    def client() -> None:
-        try:
-            for _ in range(ROUNDS):
-                _get(browser)
-        except BaseException as exc:  # reported below
-            failures.append(exc)
-
-    threads = [threading.Thread(target=client, name=f"fleet-client-{n}") for n in range(PARALLEL)]
-    began = time.perf_counter()
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(120)
-    wall = time.perf_counter() - began
-    assert not failures, failures
-    concurrent = hub_time.seconds[start:]
-    assert len(concurrent) == PARALLEL * ROUNDS
-    answer = _get(browser)
+    phases.run("cold", lambda: timed(1))
+    after_cold = _statement_count()
+    per_request = after_cold - sum(count for count, _ in before.values())
+    phases.run("warm", lambda: timed(TRIES))
+    # every warm request runs the same statements (the first one also stores its first read in the read log)
+    per_warm, rest = divmod(_statement_count() - after_cold, TRIES)
+    assert rest == 0
+    # the original benchmark: the clients in the hub's own process, each checking every answer inside its call
+    wall = phases.run("concurrent", lambda: _clients(browser))
+    mutation = Mutation(owner, migrated_db.owner_url, hub.clock())
+    with mutation:
+        phases.run("mutation", lambda: _clients(browser))
+    _after_mutation(browser, mutation, per_warm)
+    # the same clients in processes of their own over a socket, as browsers are: same requests, checks and load
+    with served(hub.app) as url:
+        spec = _spec(hub, scene.writer, url)
+        process_wall, process_reports = phases.run("concurrent (processes)", lambda: _processes(spec))
+        separate = Mutation(owner, migrated_db.owner_url, hub.clock(), first=mutation.items)
+        with separate:
+            loaded_wall, loaded_reports = phases.run("mutation (processes)", lambda: _processes(spec))
+    answer = _after_mutation(browser, separate, per_warm)
+    probe.stop.set()
     statements = _route_statements()
-    phases = {"cold": cold, "warm": warm, "concurrent": concurrent}
-    lines = _figures(phases, statements, wall, per_request)
+    lines = _figures(phases.requests, statements, wall, per_request)
+    lines.extend(_client_lines("concurrent (processes)", process_wall, process_reports))
+    lines.extend(_client_lines("mutation (processes)", loaded_wall, loaded_reports))
+    lines.extend(
+        f"fleet {name}: {len(load.written)} devices' items written, {load.samples()} newest samples,"
+        f" one item every {load.pause * 1000:.1f} ms"
+        for name, load in (("mutation", mutation), ("mutation (processes)", separate))
+    )
+    lines.append(f"fleet statements of a warm request: {per_warm}")
+    lines.extend(phases.lines())
     print("\n".join(lines))
-    _complete(answer)
+    assert all(
+        len(phases.requests[name]) == PARALLEL * ROUNDS for name in phases.requests if name not in ("cold", "warm")
+    )
+    # `_after_mutation` checked this answer with `_complete` (the estate, every VM once, the groups)
     assert set(hidden).isdisjoint(device["device_id"] for device in answer["devices"])
     slowest_statement = max((largest for _, largest in statements.values()), default=0.0)
-    over = sum(value > BOUND for found in phases.values() for value in found)
+    over = sum(value > BOUND for found in phases.requests.values() for value in found)
     assert (over, slowest_statement <= BOUND) == (0, True), "\n".join(lines)
 
 
@@ -295,4 +580,5 @@ def _complete(answer: dict[str, Any]) -> None:
     assert "idle" in OCCUPYING  # the resting sessions of the estate occupy their agent VMs
     # ADR-1836: the active CI VMs count apart from the agent and ordinary work VMs (`active_test_vms`)
     assert (summary["active_vms"], summary["active_test_vms"]["ci"]) == (AGENT_VMS + WORK_VMS, CI_VMS)
+    assert summary["active_test_vms"] == {"ci": CI_VMS, "test_run": 0}
     assert summary["active_sessions"] == 2 * AGENT_VMS
