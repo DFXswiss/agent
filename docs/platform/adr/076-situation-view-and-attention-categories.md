@@ -253,6 +253,8 @@ The rule (`agent_hub.attention.derive` rule 3a, `agent_hub.attention.store`):
 - Cut-off: the rule takes no question asked before the instant the migration `20261214195512_open_questions` stored for every task that had a record then (`hub.task_attention.asked_since`), except the question the record still shows.
   So the deploy re-opens no question that the earlier rule had already closed, sends no new `task.attention` for it and turns no failed task from `blocked` to a question; a task created later has no cut-off.
 - Cost: the open question is read through the partial index `operation_task_asked` (the succeeded questions and approvals of a task), and the typed turns through the partial index `session_transition_typed`, so a refresh reads only a task's questions and typed turns, never all of its operations or transitions.
+  Whether the task has an open link of a session or a running operation, and its main session's newest `working` transition, are each asked as one row in the order of an index that leads with the key (the partial indexes `pr_link_task_open` and `operation_task_running` of migration `20261222232441_attention_inputs_open`, and the transitions' primary key).
+  A correlated lookup is planned from the column's distinct values, not from the task, so an `EXISTS` scanned all 1,000,000 links of another task (120.2 ms on develop 57db10d, ADR-1191); an ordered lookup reads at most one index entry.
 
 `task wait` of the agent tool names `agent_state` and `next_action` as `task show` does.
 A task that no longer works (`idle`, `waiting`, `failed`, `closed`) and whose record waits for a person's answer (`next_action` `answer` or `approve`) has settled at once, without the grace it waits for the final message of a turn.
