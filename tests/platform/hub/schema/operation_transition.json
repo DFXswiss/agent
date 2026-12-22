@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["seq", "integer"],
+    ["state", "text"],
+    ["error_code", "text"],
+    ["at", "timestamp with time zone"],
+    ["by_id", "uuid"]
+  ],
+  "primary_key": ["operation_id", "seq"],
+  "plaintext_allowed": [
+    "error_code"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true
+}

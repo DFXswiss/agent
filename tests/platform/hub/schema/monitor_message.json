@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["task_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["channel", "text"],
+    ["event", "text"],
+    ["text", "text"],
+    ["session_id", "uuid"],
+    ["ordered_at", "timestamp with time zone"],
+    ["outcome", "text"],
+    ["outcome_at", "timestamp with time zone"],
+    ["outcome_by", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the restart prompts and dead-man messages of monitors (ADR-1495, 20261217171500_monitor_message): the hub's fixed",
+      "texts with a task number and times only"
+    ],
+    "writer": [
+      "never deleted (E-66, migration 20261217171500_monitor_message)"
+    ]
+  }
+}

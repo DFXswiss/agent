@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["workflow_id", "uuid"],
+    ["org_id", "uuid"],
+    ["category", "text"],
+    ["position", "integer"],
+    ["category_default", "boolean"],
+    ["archived_at", "timestamp with time zone"],
+    ["archived_by", "uuid"],
+    ["move_to", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

@@ -66,6 +66,8 @@ def test_a_new_session_with_its_first_prompt(world: World, fleet: Fleet) -> None
             "vm_class": "M6",
             # the program the task is pinned to (ADR-1027 owner decision 6): the runner names it to the guest
             "agent_program": "claude-code",
+            # the hub's order to rest at the unit's lifetime between turns instead of failing (task 01a29fc0)
+            "rest_at_limit": True,
             # the access order the hub made when it placed the session (ADR-818 section 5): the owner has no access -
             # of the access kind the task is pinned to (its workgroup's default, ADR-1027), and no other is tried
             "access": {
@@ -382,6 +384,10 @@ def test_the_main_session_of_a_hosted_orchestrator_says_a_suspend_keeps_it(world
     found = {item["session_id"]: item for item in state(fleet, desk.scene.device)["sessions"]}
     assert found[main]["orchestrator_kept"] is True
     assert "orchestrator_kept" not in found[other_main]
+    # the hub's order to rest at the unit's lifetime (task 01a29fc0): every main session with a lifetime, not the
+    # orchestrator's, which has none
+    assert "rest_at_limit" not in found[main]
+    assert found[other_main]["rest_at_limit"] is True
 
 
 def test_a_session_of_a_test_workgroup_asks_for_a_vm_of_its_own(world: World, fleet: Fleet) -> None:

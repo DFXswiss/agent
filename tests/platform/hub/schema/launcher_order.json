@@ -1,0 +1,33 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["device_id", "uuid"],
+    ["kind", "text"],
+    ["spec", "jsonb"],
+    ["boot", "bytea"],
+    ["state", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["expires_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["fault", "text"],
+    ["tail", "text"]
+  ],
+  "indexes": [
+    "(device_id, created_at) WHERE (state = 'queued'::text)",
+    "(expires_at) WHERE (state = 'queued'::text)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the hub's order queue per device for the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03,",
+      "migration 20261222201830_launcher_orders)"
+    ],
+    "indexes": [
+      "ADR-2020 section 4 (ML-03), migration 20261222201830_launcher_orders: a device's queued orders in their order",
+      "and the overdue ones of the job launcher.expire, each one probe"
+    ],
+    "writer": [
+      "ended, never deleted (E-66, migration 20261222201830_launcher_orders)"
+    ]
+  }
+}

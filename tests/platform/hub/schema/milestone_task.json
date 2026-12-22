@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["milestone_id", "uuid"],
+    ["task_id", "uuid"],
+    ["added_at", "timestamp with time zone"],
+    ["added_by", "uuid"],
+    ["session_id", "uuid"],
+    ["ended_at", "timestamp with time zone"],
+    ["ended_by", "uuid"]
+  ],
+  "indexes": [
+    "(milestone_id, task_id) WHERE (ended_at IS NULL)",
+    "(task_id) WHERE (ended_at IS NULL)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}
