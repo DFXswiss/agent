@@ -2141,6 +2141,9 @@
   "src/agent_hub/workitems/task_fields.py": {
    "CHILDREN_MAX": "open"
   },
+  "src/agent_hub/workitems/follow.py": {
+   "ATTEMPTS_MAX": "retry"
+  },
   "src/agent_runner/github/budgets.py": {
    "MAX_APPS": "answer",
    "MAX_BUDGETS": "answer",
@@ -2753,6 +2756,11 @@
   },
   "contracts/api/task-transitions.response.json": {
    "/properties/transitions/maxItems": "open"
+  },
+  "contracts/api/task-follow.response.json": {
+   "/$defs/follow/properties/attempts/maximum": "retry",
+   "/$defs/follow/properties/pending/maximum": "open",
+   "/$defs/follow/properties/subtasks/maximum": "open"
   },
   "contracts/api/workgroup-logs.response.json": {
    "/properties/queries/items/properties/attempt/maximum": "retry",

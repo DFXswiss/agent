@@ -1,6 +1,8 @@
 """U-HUB-fields-subtasks-volume (ADR-1191, rule E-87; inventory V39): `PUT /v1/tasks/{task}/fields` on a parent whose
 sub-tasks follow it answers within 100 ms, and so does every statement behind it, at every number of sub-tasks up to
-the most a parent holds (`agent_hub.workitems.task_fields.CHILDREN_MAX`).
+the most a parent holds (`agent_hub.workitems.task_fields.CHILDREN_MAX`); a move to another topic leaves the sub-tasks
+to the job `workitems.follow` (owner decision of 2026-12-22), whose state `GET /v1/tasks/{task}/follow` reads and whose
+steps hold no lock a request waits for beyond the bound.
 
 **The scene.** One topic `A` with `TASKS` tasks (copies of a captured task, grown in SQL; the triggers number and rank
 each), a second topic `B`, keys started in both (a move ends the keys of the old topic and gives keys of the new one,
@@ -19,12 +21,18 @@ answer). Every single request and statement is judged: none may take longer than
 
 **The cells**, each `FIRST` requests on the fresh hub and then `WARM` warm ones, for each count of `COUNTS`:
 
-- `topic`: the story to topic `B` and back (its sub-tasks follow: `task_subtask_topic`, keys, workflow status, audit
-  rows `parent_moved`, frames);
+- `topic`: the story to topic `B` and back (the request records the follow of its sub-tasks; the served hub runs no
+  job, so this is the request alone);
+- `topic-job`: the same while the job runs beside it without a pause on the test's own pool, so every request may wait
+  for a step's lock of the trees (the steps move the sub-tasks to the story's topic as it is then);
+- `follow`: `GET /v1/tasks/{task}/follow`, the state of the follow;
 - `parent`: the story to the second epic and back (every sub-task's epic changes: frames);
 - `status`: the story completed and reopened (`todo`);
 - `sprint`: the story into the sprint and back, its sub-tasks following (`agent_hub.workplan.task_fields`); from
   `CAPACITY` tasks on the unit does not fit and the request is refused (`413`), which is the measured request then.
+
+Besides, per count the job's steps: the story moved once, then every step of `agent_hub.workitems.follow.step` until
+the follow is done, each step's time and the statements it owned (`STEP_ROUNDS` moves).
 
 Marked `volume`: it runs alone, by hand (`make platform-volume` or `-m volume`, CONTRIBUTING "Heavy test suites").
 `AGENT_HUB_V39_TASKS`, `AGENT_HUB_V39_WARM` and `AGENT_HUB_V39_COUNTS` change the scene and the cells for a shorter
@@ -52,10 +60,12 @@ from agent_hub import signals
 from agent_hub.app import create_app
 from agent_hub.cli import HubServer
 from agent_hub.config import load_config
-from agent_hub.db.pool import open_pool
+from agent_hub.db.pool import open_pool, transaction
 from agent_hub.http import limits, timing
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import LIVE
 from agent_hub.stream.service import service_of
+from agent_hub.workitems import follow
 from agent_hub.workitems.task_fields import CHILDREN_MAX
 from agent_hub.workplan.store import CAPACITY
 from tests.platform.hub.conftest import HubDatabase, HubHarness, hub_environ
@@ -106,6 +116,8 @@ class Cell:
     name: str
     count: int
     status: int
+    method: str = "PUT"
+    route: str = ROUTE
     first: list[float] = field(default_factory=list)
     warm: list[float] = field(default_factory=list)
     statements: list[int] = field(default_factory=list)
@@ -118,12 +130,13 @@ class Cell:
 
     def add(self, found: timing.Snapshot, first: bool) -> None:
         self.failures += found.failures
-        routes = [r for r in found.routes if (r.method, r.route) == ("PUT", ROUTE)]
+        routes = [r for r in found.routes if (r.method, r.route) == (self.method, self.route)]
         assert [r.count for r in routes] == [1], f"{self.name}: not one request of the route recorded: {routes}"
         seconds = routes[0].largest
         (self.first if first else self.warm).append(seconds)
         self.requests_over += routes[0].over
-        owned = [s for s in found.statements if s.owner in (f"PUT {ROUTE}", f"PUT {ROUTE} (late)")]
+        named = f"{self.method} {self.route}"
+        owned = [s for s in found.statements if s.owner in (named, f"{named} (late)")]
         self.statements.append(sum(s.count for s in owned))
         self.statement_ms.append(sum(s.seconds for s in owned) * 1000)
         for statement in owned:
@@ -254,12 +267,21 @@ def served(harness: HubHarness, database: HubDatabase) -> Iterator[str]:
         pool.close()
 
 
-def cells(scene: Scene, count: int) -> list[tuple[str, int, list[dict[str, Any]]]]:
-    """`(name, status, bodies)` of the cells of one story: the bodies are sent in turn."""
+FOLLOW_ROUTE = "/v1/tasks/{task}/follow"
+STEP_ROUNDS = int(os.environ.get("AGENT_HUB_V39_STEP_ROUNDS", "5"))
+"""The moves of a story whose job steps are measured, per count."""
+
+
+def cells(scene: Scene, count: int) -> list[tuple[str, int, list[dict[str, Any]] | None]]:
+    """`(name, status, bodies)` of the cells of one story: the bodies are sent in turn (None: the read of the
+    follow)."""
     there = {"sprint_id": scene.sprint}
     fits = count + 1 <= CAPACITY
+    moves = [{"topic_id": scene.topic_b}, {"topic_id": scene.topic_a}]
     return [
-        ("topic", 200, [{"topic_id": scene.topic_b}, {"topic_id": scene.topic_a}]),
+        ("topic", 200, moves),
+        ("topic-job", 200, moves),
+        ("follow", 200, None),
         ("parent", 200, [{"parent_id": scene.epics[1]}, {"parent_id": scene.epics[0]}]),
         ("status", 200, [{"status": "completed"}, {"status": "todo"}]),
         ("sprint", 200, [there, {"sprint_id": None}]) if fits else ("sprint", 413, [there]),
@@ -273,42 +295,151 @@ def measure(
     name: str,
     count: int,
     status: int,
-    bodies: list[dict[str, Any]],
+    bodies: list[dict[str, Any]] | None,
     monkeypatch: Any,
 ) -> Cell:
-    cell = Cell(name, count, status)
+    cell = Cell(name, count, status) if bodies is not None else Cell(name, count, status, "GET", FOLLOW_ROUTE)
     for index in range(FIRST + WARM):
         figures = timing.Timings()
         monkeypatch.setattr(timing, "TIMINGS", figures)
-        response = client.put(f"/v1/tasks/{story}/fields", json=bodies[index % len(bodies)])
+        if bodies is None:
+            response = client.get(f"/v1/tasks/{story}/follow")
+        else:
+            response = client.put(f"/v1/tasks/{story}/fields", json=bodies[index % len(bodies)])
         assert response.status_code == status, f"{name}/{count}: {response.status_code} {response.text[:300]}"
         cell.add(figures.snapshot(), index < FIRST)
-    # the story back where the cell found it, for the next cell (not measured)
-    for index in range(FIRST + WARM, -(-(FIRST + WARM) // len(bodies)) * len(bodies)):
-        assert client.put(f"/v1/tasks/{story}/fields", json=bodies[index % len(bodies)]).status_code == status
+    # the story back where the cell found it, for the next cell (not measured; a read changes nothing)
+    sent = bodies or []
+    for index in range(FIRST + WARM, -(-(FIRST + WARM) // max(len(sent), 1)) * len(sent)):
+        assert client.put(f"/v1/tasks/{story}/fields", json=sent[index % len(sent)]).status_code == status
     return cell
 
 
+@contextlib.contextmanager
+def job_beside(database: HubDatabase, clock: Any) -> Iterator[list[int]]:
+    """The job `workitems.follow` without a pause on a pool of its own while the block runs; the counts it moved."""
+    pool = open_pool(parse_connection_string(database.writer_url), max_size=2)
+    context = type("Context", (), {"pool": pool, "clock": staticmethod(clock)})()
+    moved: list[int] = []
+    stop = threading.Event()
+
+    def run() -> None:
+        while not stop.is_set():
+            moved.append(follow.run(context))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    try:
+        yield moved
+    finally:
+        stop.set()
+        thread.join(60)
+        pool.close()
+
+
+@dataclass
+class Steps:
+    """The figures of the job's steps for one count: per step its time, its statements and the longest of them."""
+
+    count: int
+    seconds: list[float] = field(default_factory=list)
+    statements: list[int] = field(default_factory=list)
+    longest_statement: float = 0.0
+    statements_over: int = 0
+
+    def line(self) -> str:
+        ordered = sorted(self.seconds)
+        p99 = ordered[min(len(ordered) - 1, int(len(ordered) * 0.99))]
+        return (
+            f"job steps with {self.count} sub-tasks: {len(ordered)} steps, median"
+            f" {statistics.median(ordered) * 1000:.1f}, p99 {p99 * 1000:.1f}, slowest {max(ordered) * 1000:.1f} ms;"
+            f" {sum(1 for s in ordered if s > BOUND)} over 100 ms; statements per step"
+            f" {statistics.median(self.statements):.0f} (median); longest statement"
+            f" {self.longest_statement * 1000:.1f} ms, {self.statements_over} over 100 ms"
+        )
+
+    def document(self) -> dict[str, Any]:
+        ordered = sorted(self.seconds)
+        return {
+            "subtasks": self.count,
+            "steps": len(ordered),
+            "median_ms": round(statistics.median(ordered) * 1000, 1),
+            "p99_ms": round(ordered[min(len(ordered) - 1, int(len(ordered) * 0.99))] * 1000, 1),
+            "slowest_ms": round(max(ordered) * 1000, 1),
+            "steps_over": sum(1 for s in ordered if s > BOUND),
+            "statements_median": statistics.median(self.statements),
+            "longest_statement_ms": round(self.longest_statement * 1000, 1),
+            "statements_over": self.statements_over,
+        }
+
+
+def measure_steps(
+    client: httpx.Client, database: HubDatabase, scene: Scene, *, count: int, clock: Any, monkeypatch: Any
+) -> Steps:
+    """The story moved `STEP_ROUNDS` times, each time followed by every step of the job until the follow is done."""
+    found = Steps(count)
+    story = scene.stories[count]
+    pool = open_pool(parse_connection_string(database.writer_url), max_size=1)
+    try:
+        for index in range(STEP_ROUNDS):
+            target = scene.topic_b if index % 2 == 0 else scene.topic_a
+            assert client.put(f"/v1/tasks/{story}/fields", json={"topic_id": target}).status_code == 200
+            while True:
+                figures = timing.Timings()
+                monkeypatch.setattr(timing, "TIMINGS", figures)
+                with pool.connection() as connection:
+                    due = follow.due(connection, clock())
+                if due is None:
+                    break
+                started = time.perf_counter()
+                with timing.attributed("workitems.follow"), transaction(pool) as connection:
+                    moved = follow.step(connection, due, clock(), Effects())
+                found.seconds.append(time.perf_counter() - started)
+                owned = [s for s in figures.snapshot().statements if s.owner == "workitems.follow"]
+                found.statements.append(sum(s.count for s in owned))
+                for statement in owned:
+                    found.statements_over += statement.over
+                    found.longest_statement = max(found.longest_statement, statement.largest)
+                if moved is None:
+                    break
+    finally:
+        pool.close()
+    return found
+
+
 def run_cells(
-    desk: Desk, database: HubDatabase, scene: Scene, monkeypatch: Any, report: Callable[[Cell], None]
-) -> list[Cell]:
+    desk: Desk, database: HubDatabase, scene: Scene, monkeypatch: Any, report: Callable[[Any], None]
+) -> tuple[list[Cell], list[Steps]]:
     found = []
+    steps = []
     auth = desk.scene.writer.browser.auth
     for count in COUNTS:
         for name, status, bodies in cells(scene, count):
             with served(desk.hub, database) as origin, httpx.Client(base_url=origin, auth=auth, timeout=60) as client:
-                cell = measure(
-                    client,
-                    scene.stories[count],
-                    name=name,
-                    count=count,
-                    status=status,
-                    bodies=bodies,
-                    monkeypatch=monkeypatch,
+                beside: contextlib.AbstractContextManager[list[int]] = (
+                    job_beside(database, desk.hub.clock) if name == "topic-job" else contextlib.nullcontext([])
                 )
+                with beside as moved:
+                    cell = measure(
+                        client,
+                        scene.stories[count],
+                        name=name,
+                        count=count,
+                        status=status,
+                        bodies=bodies,
+                        monkeypatch=monkeypatch,
+                    )
+                if name == "topic-job":
+                    print(f"topic-job with {count} sub-tasks: the job moved {sum(moved)} sub-tasks meanwhile")
             report(cell)
             found.append(cell)
-    return found
+        with served(desk.hub, database) as origin, httpx.Client(base_url=origin, auth=auth, timeout=60) as client:
+            measured = measure_steps(
+                client, database, scene, count=count, clock=desk.hub.clock, monkeypatch=monkeypatch
+            )
+        report(measured)
+        steps.append(measured)
+    return found, steps
 
 
 def test_a_parent_with_its_sub_tasks_answers_within_100_ms(
@@ -324,12 +455,19 @@ def test_a_parent_with_its_sub_tasks_answers_within_100_ms(
     with psycopg.connect(migrated_db.writer_url) as connection:
         version = connection.execute("SHOW server_version").fetchone()
     print(f"PostgreSQL {version[0] if version else '?'}; {os.cpu_count()} CPUs")
-    found = run_cells(desk, migrated_db, scene, monkeypatch, lambda cell: print(cell.line(), flush=True))
-    document = {"tasks": TASKS, "first": FIRST, "warm": WARM, "cells": [cell.document() for cell in found]}
+    found, steps = run_cells(desk, migrated_db, scene, monkeypatch, lambda cell: print(cell.line(), flush=True))
+    document = {
+        "tasks": TASKS,
+        "first": FIRST,
+        "warm": WARM,
+        "cells": [cell.document() for cell in found],
+        "steps": [each.document() for each in steps],
+    }
     print("v39-report-json: " + json.dumps(document))
     target = os.environ.get("AGENT_HUB_V39_REPORT")
     if target:
         with open(target, "w", encoding="utf-8") as handle:
             json.dump(document, handle, indent=1)
     broken = [cell.line() for cell in found if cell.broken]
+    broken += [each.line() for each in steps if each.statements_over]
     assert not broken, "requests or statements over 100 ms:\n" + "\n".join(broken)

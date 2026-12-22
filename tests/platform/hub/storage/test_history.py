@@ -103,9 +103,6 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
             assert kept.events == "UPDATE", name
             assert kept.watched, name
             assert f" FOR EACH ROW {kept.changed_condition()} EXECUTE " in definition, definition
-        elif kept.followed:
-            # only the rows `hub.task_subtask_topic()` keeps itself are skipped (V39)
-            assert f" FOR EACH ROW {kept.changed_condition()} EXECUTE " in definition, definition
         else:
             assert " WHEN " not in definition, definition
             assert kept.changed_condition() == "", name
@@ -119,9 +116,6 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
     assert history.trigger_names()["credential"] == ("credential_history_rules", "credential_history")
     # only the credential records run before the change (their cascade children name their owner through them)
     assert {table for table, found in HISTORY.items() for kept in found if kept.timing != "AFTER"} == {"credential"}
-    # only the triggers whose rows `hub.task_subtask_topic()` keeps itself skip them, every one of the tasks' (V39)
-    assert {table for table, found in HISTORY.items() for kept in found if kept.followed} == {"task", "task_key"}
-    assert all(kept.followed for table in ("task", "task_key") for kept in HISTORY[table])
 
 
 def test_every_table_is_kept_exempt_or_append_only(owner: Connection) -> None:

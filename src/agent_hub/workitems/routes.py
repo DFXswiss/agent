@@ -8,6 +8,8 @@ belongs to the feature `work_management`: while it is off in the hub's environme
 - `POST /v1/orgs/{org}/topics/{topic}/keys/start` (`org:admin`): the start of a topic's keys, with the adoption of an
   existing number list.
 - `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (`org:member`): the task a key names, for a caller who reads it.
+- `GET /v1/tasks/{task}/follow` (`task:read`): the state of the sub-tasks that follow the task to another topic after
+  the request (`agent_hub.workitems.follow`, inventory V39).
 
 A task's type, parent and colour are written by `PUT /v1/tasks/{task}/fields` (`agent_hub.workitems.task_fields`),
 never here. The writes and reads live in `agent_hub.workitems.store`; a write runs in one transaction. Unknown,
@@ -29,7 +31,7 @@ from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.workgroups.routes import path_id
-from agent_hub.workitems import store
+from agent_hub.workitems import follow, store
 
 router = HubRouter()
 NUMBER_MAX = store.KEY_NUMBER_MAX
@@ -230,3 +232,14 @@ async def resolve_key(
     return await asyncio.to_thread(
         _read, context, store.resolve_key, _user(principal), path_id(org), path_id(topic), _number(number)
     )
+
+
+@router.get(
+    "/v1/tasks/{task}/follow",
+    auth="browser",
+    right="task:read",
+    read_resource="task.follow",
+    feature=WORK_MANAGEMENT,
+)
+async def get_follow(context: Context, principal: CurrentPrincipal, task: str) -> dict[str, Any]:
+    return await asyncio.to_thread(_read, context, follow.read, _user(principal), path_id(task))

@@ -1,0 +1,320 @@
+"""The sub-tasks that follow their parent to another topic, after the request (ADR-906 section 2; ADR-1191, rule E-87;
+inventory V39; owner decision of 2026-12-22).
+
+A move of a task to another topic takes its sub-tasks with it. `PUT /v1/tasks/{task}/fields` answers first: it writes
+the parent and records the follow in its own transaction (`defer` before its update, `record` after it, one row of
+`hub.task_follow` per parent, migration `20261222125420_task_follow`), so a crash between the request and the job loses
+nothing. The job `workitems.follow` (`run`) gives the sub-tasks the parent's topic in steps, each with its audit row as
+the request wrote it before; `read` answers its state to a reader of the parent (`GET /v1/tasks/{task}/follow`).
+
+**A step** (`step`), in one transaction, in the order of `agent_hub.workitems.store.LOCK_ORDER`: `TREE_LOCK` of the
+parent's workgroup, `KEY_LOCK` of its organization, the follow's row, then at most `BATCH` sub-tasks whose topic is not
+the parent's (their rows in the order of their IDs, `agent_hub.sessions.taskstate.lock_tasks`), their update - each row
+runs its triggers as the request's update ran them: the tree, the key it ends and the one it gets, the status of the new
+topic's workflow, the sprint it leaves, the history -, one append of their audit rows `task.fields` (`topic_id`, `cause`
+`parent_moved` and every other value the triggers changed, under the person who moved the parent, in the order of the
+sub-tasks' creation), and their frames after the commit. The topic is the parent's as the step reads it under
+`TREE_LOCK`, which every change of a topic takes (the trigger `task_tree`): a step never moves a sub-task to a topic its
+parent left. A step that finds no sub-task left ends the follow (`done`). A step is idempotent - a sub-task that has the
+parent's topic is never moved again - and a step rolled back by a crash is done again by the next pass.
+
+**Failures.** A step that fails is rolled back whole. A deadlock, a serialization failure, a lock or statement timeout
+and a lost connection are transient: the follow is taken again after a pause (`backoff`), at most `ATTEMPTS_MAX` times
+in a row, then it ends `failed` with the reason `attempts_exhausted`. A topic whose key numbers ran out ends it at once,
+`failed` with `keys_exhausted` (the request refuses a move whose sub-tasks do not fit, `room`, so only numbers another
+task took meanwhile run out). A failed follow leaves the remaining sub-tasks in their topic; a new move of the parent
+starts a new follow.
+
+**Bounds** (ADR-1191 section 3: a job holds no lock a call waits for beyond the bound). A step moves at most `BATCH`
+sub-tasks, so it holds the workgroup's lock of its trees for the time of `BATCH` rows; a pass makes at most
+`PASS_STEPS` steps; the job runs every `INTERVAL_SECONDS`. The job runs whatever the feature `work_management` says:
+it finishes a write the hub already answered (ADR-1191 section 6: a repair is never behind a feature switch), and its
+rows exist only after a move of a parent with sub-tasks.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.chain import append_audits
+from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
+from agent_hub.sessions import rows
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import Actor, TaskRow, audit_row, lock_tasks
+from agent_hub.tasks.links import readable_task
+from agent_hub.workitems import store
+
+LOG = logging.getLogger("agent_hub.workitems")
+Connection = psycopg.Connection[Any]
+
+BATCH = 50
+"""The sub-tasks one step moves at most: the time the step holds the workgroup's lock of its trees."""
+PASS_STEPS = 20
+"""The steps of one pass: at most 1000 sub-tasks, two parents of `CHILDREN_MAX`."""
+INTERVAL_SECONDS = 1.0
+"""The time between two passes: the sub-tasks of a move start to follow within a second."""
+ATTEMPTS_MAX = 5
+"""The failed steps of a follow in a row after which it ends `failed` (`attempts_exhausted`); the CHECK of
+`hub.task_follow.attempts` holds the same value."""
+BACKOFF_SECONDS = (1, 2, 4, 8)
+"""The pause after the first, second, ... failed step of a follow."""
+SETTING = "hub.subtask_follow"
+"""The setting that names the task whose move the trigger `task_subtask_topic` leaves to this job."""
+RUNNING, DONE, FAILED = "running", "done", "failed"
+KEYS_EXHAUSTED, ATTEMPTS_EXHAUSTED = store.KEYS_EXHAUSTED, "attempts_exhausted"
+PARENT_MOVED = "parent_moved"
+"""`cause` of the audit row of a sub-task that followed its parent to another topic."""
+FOLLOWED = ("status", "status_id", "resolution_id", "key_number", "sprint_id")
+VALUES = (
+    "t.status, t.status_id, t.resolution_id,"
+    " (SELECT k.number FROM hub.task_key k WHERE k.task_id = t.id AND k.ended_at IS NULL), t.sprint_id"
+)
+"""The values of `FOLLOWED` of a task `t`, in their order: what the triggers change with a move."""
+_SUBTASK = "t.parent_id = %s AND hub.task_level(t.issue_type, t.type_id) = 'subtask'"
+_PENDING = f"SELECT t.id FROM hub.task t WHERE {_SUBTASK} AND t.topic_id IS DISTINCT FROM %s ORDER BY t.id LIMIT %s"
+"""The next sub-tasks of a step: those whose topic is not the parent's, in the order of their IDs."""
+_TRANSIENT = (
+    psycopg.errors.DeadlockDetected,
+    psycopg.errors.SerializationFailure,
+    psycopg.errors.LockNotAvailable,
+    psycopg.errors.QueryCanceled,
+    psycopg.OperationalError,
+)
+
+
+# --- the request ---
+
+
+def subtasks_off_topic(connection: Connection, task: UUID, topic: UUID | None) -> int:
+    """How many sub-tasks of `task` do not have `topic`: those a move to it leaves to the job."""
+    found = connection.execute(
+        f"SELECT count(*) FROM hub.task t WHERE {_SUBTASK} AND t.topic_id IS DISTINCT FROM %s", (task, topic)
+    ).fetchone()
+    return int(cast(tuple[int], found)[0])
+
+
+def defer(connection: Connection, task: UUID) -> None:
+    """The trigger `task_subtask_topic` leaves the sub-tasks of the move of `task` in this transaction to the job."""
+    connection.execute("SELECT set_config(%s, %s, true)", (SETTING, str(task)))
+
+
+def room(connection: Connection, topic: UUID | None, count: int) -> None:
+    """A move that leaves `count` sub-tasks to the job is refused like the move of the triggers before it (`409
+    conflict`, `keys_exhausted`) when `topic` has keys and fewer than `count` numbers left after the request's own
+    task got its number. The caller holds `KEY_LOCK` (`store.LOCK_ORDER`, step 2), so nothing numbers meanwhile."""
+    if topic is None or count == 0:
+        return
+    found = connection.execute("SELECT last FROM hub.topic_key_counter WHERE topic_id = %s", (topic,)).fetchone()
+    if found is not None and int(found[0]) + count > store.KEY_NUMBER_MAX:
+        raise HubError("conflict", detail={"reason": KEYS_EXHAUSTED})
+
+
+def record(connection: Connection, task: TaskRow, topic: UUID | None, actor: Actor, now: datetime) -> None:
+    """The follow of the request's move of `task` to `topic` (module docstring): a new `running` follow, in place of
+    the parent's earlier one, which a running job step cannot hold now (the request holds `TREE_LOCK`); the setting
+    is cleared, so no later update of the transaction leaves sub-tasks behind."""
+    connection.execute(
+        "INSERT INTO hub.task_follow (task_id, org_id, wg_id, topic_id, requested_by, requested_at, state, attempts,"
+        " next_at, finished_at, reason) VALUES (%s, %s, %s, %s, %s, %s, 'running', 0, %s, NULL, NULL)"
+        " ON CONFLICT (task_id) DO UPDATE SET topic_id = EXCLUDED.topic_id, requested_by = EXCLUDED.requested_by,"
+        " requested_at = EXCLUDED.requested_at, state = 'running', attempts = 0, next_at = EXCLUDED.next_at,"
+        " finished_at = NULL, reason = NULL",
+        (task.id, task.org_id, task.wg_id, topic, actor.id, now, now),
+    )
+    connection.execute("SELECT set_config(%s, '', true)", (SETTING,))
+
+
+def running(connection: Connection, task: UUID) -> bool:
+    """Whether the sub-tasks of `task` are still following it."""
+    found = connection.execute(
+        "SELECT 1 FROM hub.task_follow WHERE task_id = %s AND state = 'running'", (task,)
+    ).fetchone()
+    return found is not None
+
+
+# --- the job ---
+
+
+@dataclass(frozen=True)
+class Follow:
+    """A follow the job takes: the parent, its place and who moved it."""
+
+    task_id: UUID
+    org_id: UUID
+    wg_id: UUID
+    requested_by: UUID
+    attempts: int
+
+
+def due(connection: Connection, now: datetime) -> Follow | None:
+    """The running follow whose turn it is (the oldest `next_at`), None when none is."""
+    found = connection.execute(
+        "SELECT task_id, org_id, wg_id, requested_by, attempts FROM hub.task_follow"
+        " WHERE state = 'running' AND next_at <= %s ORDER BY next_at, task_id LIMIT 1",
+        (now,),
+    ).fetchone()
+    return None if found is None else Follow(*found)
+
+
+def step(connection: Connection, follow: Follow, now: datetime, effects: Effects) -> int | None:
+    """One step of `follow` (module docstring): the number of sub-tasks it moved, None when the follow ended (or
+    another pass ended it meanwhile)."""
+    store.lock_tree(connection, follow.wg_id)
+    store.lock_keys(connection, follow.org_id)
+    held = connection.execute(
+        "SELECT 1 FROM hub.task_follow WHERE task_id = %s AND state = 'running' FOR UPDATE", (follow.task_id,)
+    ).fetchone()
+    if held is None:
+        return None
+    parent = connection.execute("SELECT topic_id FROM hub.task WHERE id = %s", (follow.task_id,)).fetchone()
+    topic = cast(UUID | None, cast(tuple[Any], parent)[0])
+    batch = [row[0] for row in connection.execute(_PENDING, (follow.task_id, topic, BATCH)).fetchall()]
+    if not batch:
+        connection.execute(
+            "UPDATE hub.task_follow SET state = 'done', finished_at = %s WHERE task_id = %s", (now, follow.task_id)
+        )
+        return None
+    lock_tasks(connection, batch)
+    before = _values(connection, batch)
+    connection.execute("UPDATE hub.task SET topic_id = %s WHERE id = ANY(%s::uuid[])", (topic, batch))
+    moved = connection.execute(
+        f"SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, {VALUES} FROM hub.task t"
+        " WHERE t.id = ANY(%s::uuid[]) ORDER BY t.created_at, t.id",
+        (batch,),
+    ).fetchall()
+    actor = Actor("user", follow.requested_by)
+    head = {"topic_id": None if topic is None else str(topic), "cause": PARENT_MOVED}
+    append_audits(
+        connection,
+        [
+            audit_row(
+                actor,
+                "task.fields",
+                TaskRow(*row[:6]),
+                now,
+                detail={**head, **changed(before.get(row[0]), tuple(row[6:]))},
+            )
+            for row in moved
+        ],
+    )
+    framed = rows.tasks_json(connection, batch)
+    for row in moved:
+        effects.org_frame(row[1], "task", framed.get(row[0]) or {})
+    return len(batch)
+
+
+def _values(connection: Connection, tasks: list[UUID]) -> dict[UUID, tuple[Any, ...]]:
+    found = connection.execute(f"SELECT t.id, {VALUES} FROM hub.task t WHERE t.id = ANY(%s::uuid[])", (tasks,))
+    return {row[0]: tuple(row[1:]) for row in found.fetchall()}
+
+
+def changed(before: tuple[Any, ...] | None, after: tuple[Any, ...]) -> dict[str, Any]:
+    """Each value of `FOLLOWED` - the status code, `status_id`, `resolution_id`, `key_number`, `sprint_id` - that
+    differs between `before` and `after`, with its new value (IDs as text)."""
+    return {
+        name: value if name in ("status", "key_number") or value is None else str(value)
+        for name, old, value in zip(FOLLOWED, before or (None,) * len(FOLLOWED), after, strict=True)
+        if old != value
+    }
+
+
+def backoff(attempts: int) -> timedelta:
+    """The pause before the next step of a follow that failed `attempts` times in a row."""
+    return timedelta(seconds=BACKOFF_SECONDS[min(attempts, len(BACKOFF_SECONDS)) - 1])
+
+
+def failed(connection: Connection, follow: Follow, now: datetime, reason: str | None) -> None:
+    """A step of `follow` failed (`reason`: a final reason, None for a transient failure): the follow is taken again
+    after its pause, or ends `failed` with its reason."""
+    attempts = follow.attempts + 1
+    if reason is None and attempts < ATTEMPTS_MAX:
+        connection.execute(
+            "UPDATE hub.task_follow SET attempts = %s, next_at = %s WHERE task_id = %s AND state = 'running'",
+            (attempts, now + backoff(attempts), follow.task_id),
+        )
+        return
+    connection.execute(
+        "UPDATE hub.task_follow SET state = 'failed', attempts = %s, finished_at = %s, reason = %s"
+        " WHERE task_id = %s AND state = 'running'",
+        (min(attempts, ATTEMPTS_MAX), now, reason or ATTEMPTS_EXHAUSTED, follow.task_id),
+    )
+
+
+def _reason(error: Exception) -> str | None:
+    """The final reason of a failed step, None for a transient failure."""
+    if isinstance(error, psycopg.errors.CheckViolation) and error.diag.constraint_name == "task_key_exhausted":
+        return KEYS_EXHAUSTED
+    return None
+
+
+def run(context: Any) -> int:
+    """One pass of the job `workitems.follow` (module docstring): the number of sub-tasks it moved (logged when there
+    were some)."""
+    total = 0
+    for _ in range(PASS_STEPS):
+        with context.pool.connection() as connection:
+            follow = due(connection, context.clock())
+        if follow is None:
+            break
+        effects = Effects()
+        try:
+            with transaction(context.pool) as connection:
+                count = step(connection, follow, context.clock(), effects)
+        except Exception as error:
+            reason = _reason(error)
+            if reason is None and not isinstance(error, _TRANSIENT):
+                # no failure a step expects: logged without its text, and counted like a transient one
+                LOG.error("workitems.follow: a step failed with %s", type(error).__name__)
+            with transaction(context.pool) as connection:
+                failed(connection, follow, context.clock(), reason)
+            continue
+        effects.flush()
+        total += count or 0
+    if total:
+        LOG.info("workitems.follow moved=%d", total)
+    return total
+
+
+# --- the read ---
+
+
+def answer(connection: Connection, task: UUID) -> dict[str, Any] | None:
+    """The follow of `task` as `GET /v1/tasks/{task}/follow` answers it, None when its sub-tasks never followed it
+    after the request: the state, the topic it was moved to, when, how often a step failed, why it ended `failed`, and
+    the sub-tasks of the parent - all of them (`subtasks`) and those without the parent's topic (`pending`). A tree
+    lives in one workgroup, so every sub-task counted is one the reader of the parent reads (invariant 2)."""
+    found = connection.execute(
+        "SELECT f.state, f.topic_id, f.requested_at, f.finished_at, f.attempts, f.reason,"
+        f" (SELECT count(*) FROM hub.task t WHERE {_SUBTASK}),"
+        f" (SELECT count(*) FROM hub.task t WHERE {_SUBTASK} AND t.topic_id IS DISTINCT FROM p.topic_id)"
+        " FROM hub.task_follow f JOIN hub.task p ON p.id = f.task_id WHERE f.task_id = %s",
+        (task, task, task),
+    ).fetchone()
+    if found is None:
+        return None
+    state, topic, requested, finished, attempts, reason, subtasks, pending = found
+    return {
+        "state": state,
+        "topic_id": None if topic is None else str(topic),
+        "requested_at": format_time(requested),
+        "finished_at": None if finished is None else format_time(finished),
+        "attempts": attempts,
+        "reason": reason,
+        "subtasks": subtasks,
+        "pending": pending,
+    }
+
+
+def read(connection: Connection, user: UUID, task: UUID) -> dict[str, Any]:
+    """`GET /v1/tasks/{task}/follow` for a reader of the task (`404 not_found` for anyone else, also for an unknown
+    task)."""
+    row = readable_task(connection, user, task)
+    return {"task_id": str(row.id), "follow": answer(connection, row.id)}
