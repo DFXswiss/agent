@@ -7,8 +7,8 @@
 //   (`code`: `legacy` for a link without a body, else the crypto code); such a link shows "details unavailable".
 // - `lists`: the loaded links of a workgroup (`listKey(wg, null)`) or of one task (`listKey(wg, task)`), newest
 //   first, with the cursor of the next page and the load state; the workgroup's list also keeps the hub's figures over
-//   every open link (`counts`, PR-AGE-RESPONSIBLE) and the old ones per responsible person (`stalePeople`,
-//   PR-STALE-BY-PERSON).
+//   every open pull request, its counted link only (`counts`, PR-AGE-RESPONSIBLE, PR-LINK-SAME) and the old ones per
+//   responsible person (`stalePeople`, PR-STALE-BY-PERSON).
 // - `status`: per workgroup and pull request (`statusKey`): `checking` while a device request runs, `ready` with the
 //   checked `pull_state` and the local time of the read, or `failed` with the code of the whole request. A status that
 //   is not `ready` keeps the last checked state (`last`), so what was learnt from it (the head branch of the fix
@@ -102,8 +102,8 @@ export interface StalePerson {
   readonly count: number;
 }
 
-/** The hub's figures over every open link of a workgroup (PR-AGE-RESPONSIBLE, the first page of the open list), not
- *  only the loaded ones. */
+/** The hub's figures over every open pull request of a workgroup, its counted link only (PR-AGE-RESPONSIBLE,
+ *  PR-LINK-SAME, the first page of the open list), not only the loaded ones. */
 export interface PullCounts {
   readonly open: number;
   readonly conflict: number;

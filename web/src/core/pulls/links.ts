@@ -2,9 +2,9 @@
 //
 // - `loadLinks`: `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=` (newest first, `LIST_LIMIT` per page, the
 //   next page with the answer's `next_cursor`) into the `pulls` slice; failures are recorded in the list, never
-//   thrown. The workgroup's list asks only for the open links (`state=open`, contracts/changes/PR-LIST-OPEN.md); a
-//   task's list holds all of its links. Only the newest read of a list writes it: a read that a later one of the same
-//   list overtook (a page that reads anew while an older read still opens its rows) writes neither its answer nor its
+//   thrown. The workgroup's list asks only for the open links (`state=open`, contracts/changes/PR-LIST-OPEN.md; the
+//   hub answers the counted link of each pull request, PR-LINK-SAME); a task's list holds all of its links. Only the
+//   newest read of a list writes it: a read that a later one of the same list overtook (a page that reads anew while an older read still opens its rows) writes neither its answer nor its
 //   failure, so a list never goes back to an older state of the hub. Every row carries the merge state the platform keeps (`watch`, ADR-608),
 //   which the row shows at once (`core/pulls/view.ts`). Which tasks have links, and how many, the hub says on the task row (`pr_links`, `pr_open`,
 //   contracts/changes/PR-LINKS.md): the situation view loads a task's own list only when its row names links (or its
@@ -300,8 +300,8 @@ export async function openLink(
 }
 
 /** The query of a list page: a task's own links (all of them), or the workgroup's open links (`state=open`,
- *  PR-LIST-OPEN: the hub lists only those it keeps as open, so the view reads one page instead of every link the
- *  workgroup ever had), or with `obligations` the workgroup's links whose merge obligation is open
+ *  PR-LIST-OPEN: the hub lists only those it keeps as open, the counted link of each pull request (PR-LINK-SAME), so
+ *  the view reads one page instead of every link the workgroup ever had), or with `obligations` the workgroup's links whose merge obligation is open
  *  (`state=obligation`, ADR-1153: merged, review or fix pending). */
 function listQuery(
   task: string | null,

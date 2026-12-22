@@ -4,7 +4,7 @@ A link is the opaque tag of a pull request under one key epoch of the workgroup;
 session that registers the pull request again stores a second link, and the hub, which cannot read a tag, counted both.
 An updated runner names the other tags itself (`aliases`); this command is the way for the links stored before.
 
-It pages through the workgroup's open list (`GET /v1/workgroups/{wg}/pr-links?state=open`, `pulls.wg_links`), opens
+It pages through the workgroup's open list (`GET /v1/workgroups/{wg}/pr-links?state=open`, `pulls.raw_pages`), opens
 each row with the user's key of its epoch (`pulls.open_row`; a locked, unavailable or unverified row is counted in
 `unopened` and left alone) and groups the rows by repository (lower case) and number. For every pull request with more
 than one open link it computes the tag under every epoch of the workgroup the user holds a key of, as `pr show` looks a
