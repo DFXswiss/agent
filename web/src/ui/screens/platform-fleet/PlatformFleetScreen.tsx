@@ -1095,6 +1095,13 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
                       ci: units.number(work.waiting_for_vm.ci),
                       session: units.number(work.waiting_for_vm.session),
                     }),
+                // the listed devices without a fresh queue: their waiting starts are not in the counts above, so the
+                // line names them instead of reading as a complete count (never shown as zero)
+                work === null || work.queues_unknown === 0
+                  ? null
+                  : work.queues_unknown === 1
+                    ? t('platform-fleet.summary.queues-unknown.one')
+                    : t('platform-fleet.summary.queues-unknown.many', { count: units.number(work.queues_unknown) }),
               )}
             />
           )}
@@ -1767,6 +1774,14 @@ function VmRow({ item }: RowProps<VmItem>) {
               <Metric label={t('platform-fleet.vm.cpus-max')} testId="platform-fleet.vm.cpus-max">
                 {orNone(vm.assignment.cpus_max, units.number)}
               </Metric>
+              {/* the time of the report the values above come from (the VM's newest sample when the hub sent none) */}
+              <Metric label={t('platform-fleet.vm.reported')} testId="platform-fleet.vm.reported">
+                {vm.assignment.reported_at === null ? (
+                  t('platform-fleet.vm.unknown')
+                ) : (
+                  <TimeLabel at={Date.parse(vm.assignment.reported_at)} testId="platform-fleet.vm.reported.time" />
+                )}
+              </Metric>
             </>
           )}
           {vm.task_id !== null && (
@@ -2006,6 +2021,22 @@ function VmRoom({ device }: { readonly device: FleetDevice }) {
                       .map(([reason, found]) => `${t(`platform-fleet.queue.reason.${reason}`)}: ${units.number(found)}`)
                       .join(', '),
                   })}`}
+              </span>
+            )}
+            {/* the queue's two times as the hub sends them: since when its oldest start waits, and its report */}
+            {queue !== null && queue.oldest_since !== null && (
+              <span className="block text-xs text-gray-600" data-testid="platform-fleet.device.room.queued.oldest">
+                {t('platform-fleet.room.queued.oldest')}{' '}
+                <TimeLabel at={Date.parse(queue.oldest_since)} testId="platform-fleet.device.room.queued.oldest.time" />
+              </span>
+            )}
+            {queue !== null && (
+              <span className="block text-xs text-gray-600" data-testid="platform-fleet.device.room.queued.reported">
+                {t('platform-fleet.room.queued.reported')}{' '}
+                <TimeLabel
+                  at={Date.parse(queue.reported_at)}
+                  testId="platform-fleet.device.room.queued.reported.time"
+                />
               </span>
             )}
           </Metric>
