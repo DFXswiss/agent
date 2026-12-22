@@ -311,7 +311,7 @@ def _unflagged(ops: Ops, repo: str) -> bool:
         stored = pulls_store.stored_pulls(connection, cast(Any, SimpleNamespace(id=UUID(repo))))[NUMBER]
     if stored.unflagged:
         # the reconciliation reads it once more, whatever GitHub lists (checked before any listed field)
-        assert pulls_reader._differs(stored, cast(Any, None), None, ())
+        assert pulls_reader._differs(stored, cast(Any, None), None, (), lambda _base: None)
     return stored.unflagged
 
 

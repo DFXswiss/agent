@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from agent_hub.coordinator import machine, texts
+from agent_hub.coordinator import machine, store, texts
 from agent_hub.coordinator.machine import Facts, Order, Review, State, decide
 from agent_hub.supervision.rules import DELIVERY_BOUND
 
@@ -277,6 +277,76 @@ def test_review_2_names_review_1_the_label_and_the_report() -> None:
     fixing = step(found, State())
     assert fixing.order is not None
     assert (fixing.order.kind, fixing.order.run, fixing.order.comment_id) == ("fix_review", 2, 52)
+
+
+def test_the_review_2_job_names_the_base_and_so_the_model() -> None:
+    """Second live test of the mode (2026-12-21): the job `review_2` named no model, because its order lacked the base
+    by which the text finds the policy's model (`texts.review2_model`); every Review 2 job of a head now names it."""
+    ordered = step(facts(review1=clean(1), base="develop"), State())
+    assert ordered.order is not None
+    assert (ordered.order.kind, ordered.order.base) == ("review_2", "develop")
+    assert Order.of(ordered.order.json()).base == "develop"
+    again = step(facts(review1=clean(1), base="develop"), delivered(ordered), machine.REVIEW_WAIT * 2)
+    assert again.order is not None
+    assert (again.order.kind, again.order.base, again.tries) == ("review_2", "develop", 2)  # the second start too
+    unknown = step(facts(review1=clean(1)), State()).order
+    assert unknown is not None
+    assert unknown.base is None  # no base known: the job asks for an explicit model as before
+    model = texts.review2_model("DFXswiss/agent", "develop")
+    assert model is not None  # the shipped policy names the model of Review 2 for develop
+    text = texts.text(ordered.order, "DFXswiss/agent", 7)
+    assert f'Request subagent.request with the model_id "{model}"' in text
+    assert "an explicit model_id" not in text
+
+
+def test_only_a_review_2_of_the_policy_s_model_counts() -> None:
+    """Second live test of the mode (2026-12-21): a Review 2 of another model than the base's moved the machine on.
+    Of the head's comments (`store._REVIEWS`, the newest of each run first) the newest Review 2 counts only with the
+    model the policy requires, and no older one stands in for it, as the guard and auto-merge choose it (ADR-1153
+    decision 3; Review 1 of #1947 on c8a6164); an invalid record still counts as the run's result (it starts the run
+    again), Review 1 names no model, and without a model of the policy every Review 2 counts as before."""
+    rows = [
+        (1, machine.NO_DEFECT, 11, NOW, None),
+        (2, machine.NO_DEFECT, 23, NOW, "claude-opus-5-5"),
+        (2, machine.DEFECTS, 22, NOW - timedelta(minutes=1), "claude-fable-5-2"),
+        (2, machine.NO_DEFECT, 21, NOW - timedelta(minutes=2), None),
+    ]
+    found = store.reviews_of(rows, "claude-fable-5-2")
+    assert found[1].comment_id == 11
+    assert 2 not in found  # the newest names another model: the older one of the model does not stand in
+    newest = store.reviews_of(rows[2:], "claude-fable-5-2")[2]  # the newest Review 2 is of the model: it counts
+    assert (newest.comment_id, newest.result) == (22, machine.DEFECTS)
+    assert store.reviews_of(rows, None)[2].comment_id == 23  # no model of the policy: the newest counts
+    invalid = [(2, machine.INVALID, 31, NOW, None), *rows[1:]]
+    assert store.reviews_of(invalid, "claude-fable-5-2")[2].result == machine.INVALID
+    # a valid Review 2 row stored before the column names no model: no Review 2 of the head (fail closed), while
+    # without a model of the policy it still counts
+    before = [(1, machine.NO_DEFECT, 11, NOW, None), (2, machine.NO_DEFECT, 21, NOW, None)]
+    assert 2 not in store.reviews_of(before, "claude-fable-5-2")
+    assert store.reviews_of(before, None)[2].comment_id == 21
+
+
+def test_a_review_2_whose_model_was_not_read_holds_the_machine() -> None:
+    """Review 1 of #1947 on e087fb9: a valid Review 2 row written before its model was read (`model_read` false) counts
+    as no Review 2 of the policy's model, but its model is unknown, not another one: the machine orders no Review 2 on
+    it and waits until the reader read the pull request once more (`store.review2_unread`)."""
+    model = "claude-fable-5-2"
+    unread = [(1, machine.NO_DEFECT, 11, NOW, None, True), (2, machine.NO_DEFECT, 21, NOW, None, False)]
+    assert store.review2_unread(unread, model)
+    assert not store.review2_unread(unread, None)  # no model of the policy: the row counts as before
+    read = [unread[0], (2, machine.NO_DEFECT, 21, NOW, None, True)]
+    assert not store.review2_unread(read, model)  # read, and the lanes name no model alike: no Review 2, ordered
+    older = [*unread, (2, machine.NO_DEFECT, 22, NOW - timedelta(minutes=1), model, True)]
+    assert store.review2_unread(older, model)  # the newest decides: an older one of the model does not stand in
+    newer = [unread[0], (2, machine.NO_DEFECT, 22, NOW, model, True), (2, machine.NO_DEFECT, 21, NOW, None, False)]
+    assert not store.review2_unread(newer, model)  # the newest is read and of the model
+    invalid = [unread[0], (2, machine.INVALID, 23, NOW, None, False)]
+    assert not store.review2_unread(invalid, model)
+    held = step(facts(review1=clean(1), base="develop", review2_unread=True), State())
+    assert (held.step, held.order) == (machine.OBSERVE, None)  # no job on unread data
+    ordered = step(facts(review1=clean(1), base="develop"), held)
+    assert ordered.order is not None
+    assert ordered.order.kind == "review_2"  # read: the model is another one, Review 2 is ordered
 
 
 def test_clean_reviews_wait_for_the_checks_and_close_once() -> None:

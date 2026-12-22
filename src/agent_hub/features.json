@@ -281,6 +281,14 @@
         "local": false
       }
     },
+    "run_vm_lifetime": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "warm_vm_pool": {
       "environments": {
         "dev": false,

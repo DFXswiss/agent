@@ -5387,7 +5387,7 @@ covers that.
 - Module: `src/agent_runner/github/device_flow.py`
   - Items: GA-25, GA-26, GA-27, GA-28
 - Module: `src/agent_runner/github/dispatch.py`
-  - Items: none - GitHub reads and the dispatch of `github.workflow_dispatch` (ADR-1259): the branch's open pull requests, its workflow file against the default branch (fact `workflow`) and its tip are facts; whether the branch is the task's and the workflow may run is the hub's decision (H4c); the executor carries out only the hub's tag (`decision_missing` otherwise)
+  - Items: none - GitHub reads and the dispatch of `github.workflow_dispatch` (ADR-1259): the branch's open pull requests, whether its workflow file is one the default branch held (fact `workflow`) and its tip are facts; whether the branch is the task's and the workflow may run is the hub's decision (H4c); the executor carries out only the hub's tag (`decision_missing` otherwise)
 - Module: `src/agent_runner/github/dispatch_facts.py`
   - Items: none - the form of the facts of `github.workflow_dispatch` for the hub (the link tags of `crypto.pr_link_tag`, the fact `workflow`) and of the hub's answer (its tag, or the reason of its refusal and that reason's sentence), and the check that the executor got the hub's decision (ADR-1259 section 3, rule E-76); it admits nothing by a rule of its own and has no default
 - Module: `src/agent_runner/github/events.py`
@@ -6498,6 +6498,8 @@ covers that.
   - Items: WV-47
 - Module: `src/agent_runner/workvm/journal.py`
   - Items: WV-40, WV-41
+- Module: `src/agent_runner/workvm/lifetime.py`
+  - Items: none - applies the hub's hard lifetime of a test or CI VM and its windows (`run_vm_lifetime` of the device state, ADR-1849) on the host's clock and has no value of its own; a value it cannot read refuses the run or check visibly (`decision_missing run_vm_lifetime`)
 - Module: `src/agent_runner/workvm/manager.py`
   - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`
