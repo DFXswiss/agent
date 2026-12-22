@@ -1688,7 +1688,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-73
   - Ref: [E-73](../KONZEPT.md#e-73)
   - Rule (short): The hub, not the device, chooses for every session which subscription - and in general which model access - it runs on, and decides everything that follows: the move when a subscription is used up, blocked, withdrawn or no longer released, the waits and pauses, the consequences of the quota readings and the reasons people see.
-    Among the subscriptions a session may use - its owner's own, the organization's and the operator's - the one with the highest product of the share left of its 5-hour window and of its week wins (ADR-818 amendment 2026-12-16); a partial reading counts as unmeasured.
+    Among the subscriptions a session may use - its owner's own, the organization's and the operator's - the one with the highest product of the share left of its 5-hour window and of its week wins (ADR-818 amendment 2026-12-16).
+    A window a readable reading does not report counts as whole (ADR-818 amendment 2026-12-21).
     A runner device only carries the decision out and contains no choice, ranking, estimate or fallback order; every decision is logged centrally and visible on the session.
     The first built part of E-76 (a device decides nothing).
   - Status: gebaut
@@ -1844,8 +1845,18 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): The hub subscribes to every webhook event GitHub offers the platform without cost, accepts every delivery of them and stores each one completely, unchanged and in the clear in the Agent database, for every repository.
     Accepting and storing comes first; using the stored deliveries is a later step that never decides whether a delivery is accepted or stored.
     Only a delivery signed for an active hook is accepted, no stored delivery is deleted, and every call stays within 100 ms.
+  - Status: teils
+  - Where: [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (concept of step 1, packages W1 to W4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen).
+    W1 is built (#1964): every event accepted and stored whole and in the clear in `hub.github_delivery_raw`, the readers fed after the commit by the job `webhooks.relay`.
+    W2 to W4 and the body limit of section 4.6 are open.
   - Status: offen
   - Where: [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) (concept of step 1, packages W1 to W4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-95
+  - Ref: [E-95](../KONZEPT.md#e-95)
+  - Rule (short): Every subscription, of a person or of an organization, is measured and renewed only by the central executor on the hub host; once one measures, no other device does, and among devices only central executors read an organization's key.
+    No interim: no transfer back to a person and no runner device with an organization's key.
+  - Status: offen
+  - Where: [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md) section 6 and [ADR-538](../adr/538-a-runner-is-only-hardware.md) (amendments of 2026-12-21); activation in [central-executor.md](../runbooks/central-executor.md) section 13; the gap in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

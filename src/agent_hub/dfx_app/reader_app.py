@@ -197,3 +197,45 @@ class ReaderApp(GitHubApp):
             while len(self.etags) > ETAGS_MAX:
                 self.etags.popitem(last=False)
         return RestAnswer(answer.data, answer.link)
+
+
+_BRANCH_RE = re.compile(r"/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/branches/[^/?#]+")
+"""The one read of `HeadReaderApp`: a branch of a repository (`GET /repos/{owner}/{name}/branches/{branch}`)."""
+
+
+class HeadReaderApp(ReaderApp):
+    """The central builds' branch head read through the head read installation the organization authorized
+    (`DfxAppProvider.head_client`, the one operation `heads.read`, ADR-1778 section 9). It reads nothing but
+    `GET /repos/{owner}/{name}/branches/{branch}` without parameters, sends no GraphQL and maps every refusal as
+    `ReaderApp` does; the provider decides the organization, the installation, its account and its repositories."""
+
+    @property
+    def provider(self) -> DfxAppProvider:
+        return self._provider
+
+    def covers(self, repo: str) -> bool:
+        """Whether the verified head read installation reaches `repo`, from memory (no request)."""
+        return self._provider.head_read_covers(repo)
+
+    def installation(self) -> tuple[int, int] | None:
+        """The verified head read installation and its account's ID, from memory (no request)."""
+        return self._provider.head_read_installation()
+
+    async def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> GraphQLAnswer:
+        raise GitHubAppError("forbidden", message="dfx_app graphql_refused")
+
+    async def rest(self, path: str, params: Mapping[str, str | int] | None = None, *, keep: bool = True) -> RestAnswer:
+        if params or _BRANCH_RE.fullmatch(path) is None:
+            raise GitHubAppError("forbidden", message="dfx_app path_refused")
+        return await super().rest(path, None, keep=keep)
+
+    async def _call(self, repo: str, use: Callable[[Any], _T]) -> _T:
+        def run() -> _T:
+            client = self._provider.head_client(repo, tenant=self._provider.tenant)
+            return use(client)
+
+        try:
+            await asyncio.sleep(0)
+            return run()
+        except DfxAppError as error:
+            raise _mapped(error) from None

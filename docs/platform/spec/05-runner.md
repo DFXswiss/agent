@@ -2732,6 +2732,7 @@ Deltas of different subscriptions are not merged.
   meaning no agent ran (`capacity_exhausted`, `model_outdated`, `device_failed`;
   `agent_hub.sessions.derive.ran_no_agent_sql`, as for `resume_from`), so a start that failed otherwise before its
   restore may let the hub offer the checkpoint once more - two failures from it still retire it for good.
+  A session the hub ended `runner_not_updated` before it worked is skipped the same way (`derive.NO_AGENT_REASONS`).
   The `failed` transition of such a start names the checkpoint it had restored
   (`restored_object`, only to a hub whose device state sends `restore_reports`), and the hub then does not offer it as
   `context` but names it in `context_refused {object_id}`; the runner takes the emergency path at once, without
@@ -3751,7 +3752,8 @@ Log: `runner.central channel_reported`.
 
 Not moved by step P2: the quotas of the operator's token files (§10.8), the platform key's spend and the DFX key
 issuer (§10.9) stay on the devices that hold those files until step P3; devices of an organization hand nothing over
-and are candidates of the election as before (D-538-1).
+and are candidates of the election only for an owner no central executor is eligible for (D-538-1, amended by
+the owner's order of 2026-12-21, "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderes").
 
 ### 10.6a What a subscription needs (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben")
 

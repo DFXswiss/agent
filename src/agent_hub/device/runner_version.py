@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
@@ -140,12 +141,22 @@ def device_below(connection: Connection, device_id: object) -> bool:
     return row is None or not row[0]
 
 
-def record(connection: Connection, device_id: object, reported: Reported) -> None:
+def record(connection: Connection, device_id: object, reported: Reported, now: datetime | None = None) -> None:
     """Store the version the device's runner reported on this connection (also None: an older runner replaced a newer
-    one); no write when it did not change."""
+    one), and since when it is below `MINIMUM` (`runner_below_since`, migration
+    `20261221172355_device_runner_below_since`): the hub time `now` of the first connection judged below, kept across
+    reconnects while the runner stays below - also after an update to another version still below -, cleared once it
+    meets the minimum (`agent_hub.failover.outdated.GRACE` counts from it). The live channel always names `now`; a
+    caller without a clock (the test doubles, which report the minimum) may leave it out. No write when nothing
+    changed."""
+    below_since = (now or datetime.now(UTC)) if below(reported.version) else None
     connection.execute(
-        "UPDATE hub.device SET runner_version = %s WHERE id = %s AND runner_version IS DISTINCT FROM %s",
-        (reported.version, device_id, reported.version),
+        "UPDATE hub.device SET runner_version = %s,"
+        " runner_below_since = CASE WHEN %s::timestamptz IS NULL THEN NULL"
+        " ELSE COALESCE(runner_below_since, %s::timestamptz) END"
+        " WHERE id = %s AND (runner_version IS DISTINCT FROM %s"
+        " OR (runner_below_since IS NULL) IS DISTINCT FROM (%s::timestamptz IS NULL))",
+        (reported.version, below_since, below_since, device_id, reported.version, below_since),
     )
 
 

@@ -19,6 +19,13 @@
         "issues": "read"
       }
     },
+    "heads.read": {
+      "role": "reader",
+      "permissions": {
+        "metadata": "read",
+        "contents": "read"
+      }
+    },
     "merge": {
       "role": "writer",
       "graphql": true,
