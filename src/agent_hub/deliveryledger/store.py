@@ -342,9 +342,9 @@ END_WALK = (
     " walk_cursor = NULL, walk_top_at = NULL, walk_started_at = NULL, walk_missing = 0, walk_floor = NULL,"
     " accepted_at = GREATEST(accepted_at, %(accepted)s), listed_at = %(now)s, error = NULL, error_at = NULL,"
     " import_reason = CASE WHEN %(reason)s::text IS NOT NULL THEN %(reason)s"
-    " WHEN import_at < %(consumed)s THEN NULL ELSE import_reason END,"
+    " WHEN import_at <= %(consumed)s THEN NULL ELSE import_reason END,"
     " import_at = CASE WHEN %(reason)s::text IS NOT NULL THEN %(now)s"
-    " WHEN import_at < %(consumed)s THEN NULL ELSE import_at END, updated_at = %(now)s"
+    " WHEN import_at <= %(consumed)s THEN NULL ELSE import_at END, updated_at = %(now)s"
     " WHERE hook = %(hook)s"
 )
 

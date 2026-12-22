@@ -121,6 +121,8 @@ def test_no_next_cursor(link: str | None) -> None:
         (401, b"{}", "unauthorized"),
         (403, b"{}", "rate_limited"),
         (429, b"{}", "rate_limited"),
+        (400, b"{}", "cursor_refused"),
+        (422, b"{}", "cursor_refused"),
         (500, b"[]", "invalid_answer"),
         (200, b"{}", "invalid_answer"),
         (200, b"not json", "invalid_answer"),
@@ -189,16 +191,16 @@ def test_the_one_app_of_dfx_agent_is_listed_while_its_provider_is_verified(monke
     assert [hook.hook for hook in both] == ["app:4242", "app:6080269"]
 
 
-def test_an_organization_hook_joins_the_app_hooks_by_its_own_key(
-    no_provider: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_an_owner_hook_joins_the_app_hooks_by_its_own_key(no_provider: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """The seam of O-3: what `organization_hooks` names is listed beside the App hooks, and never replaces one."""
     org = sources.ProviderHook.__new__(sources.ProviderHook)
     clash = sources.ProviderHook.__new__(sources.ProviderHook)
-    monkeypatch.setattr(sources.ProviderHook, "hook", property(lambda self: "app:4242" if self is clash else "org:x/1"))
+    monkeypatch.setattr(
+        sources.ProviderHook, "hook", property(lambda self: "app:4242" if self is clash else "owner:x/1")
+    )
     monkeypatch.setattr(sources, "organization_hooks", lambda config: [org, clash])
     found = sources.of(installation.config())
-    assert [hook.hook for hook in found] == ["app:4242", "org:x/1"]
+    assert [hook.hook for hook in found] == ["app:4242", "owner:x/1"]
     assert isinstance(found[0], github_access.AppHookDeliveries)
     assert found[1] is org
 
@@ -220,6 +222,79 @@ def test_the_provider_lists_and_redelivers_with_the_app_jwt() -> None:
         ("POST", "/app/hook/deliveries/7/attempts"),
     ]
     assert all(call.authorization.startswith("Bearer ey") for call in listed)
+
+
+def test_the_provider_keeps_a_rate_limit_of_the_ledger_to_the_ledger() -> None:
+    """Finding 6 of Review 1: the ledger reads the guard's budget, and a rate limit answer to its own request holds
+    only the ledger - the guard the token mints use stays open and keeps its reading."""
+    double = GitHub()
+    now = double.clock[0]
+    reset = str(int(now) + 600)
+    double.answers[("GET", listing.DELIVERIES_PATH)] = (
+        200,
+        [],
+        {"x-ratelimit-remaining": "3000", "x-ratelimit-reset": reset},
+    )
+    made = provider(double, installation.key())
+    hook = sources.ProviderHook(made)
+    assert hook.budget(now) is None  # no reading yet
+    hook.page(None)
+    assert hook.budget(now) == 3000
+    assert hook.budget(now + 600) is None  # the window of the reading has passed
+    double.answers[("POST", listing.attempts_path(3))] = (
+        403,
+        {"message": "API rate limit exceeded"},
+        {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset},
+    )
+    with pytest.raises(listing.Failed) as failed:
+        hook.redeliver(3)
+    assert failed.value.code == "rate_limited"
+    assert made.guard.admits(now)  # never held for the ledger
+    assert made.guard.remaining == 3000  # the ledger's rate limit answer is not the guard's reading
+    assert hook.budget(now) == 0
+    sent = len(double.calls)
+    with pytest.raises(listing.Failed) as failed:
+        hook.page(None)
+    assert failed.value.code == "throttled"
+    assert len(double.calls) == sent  # nothing sent while the ledger is held
+    double.clock[0] = now + 601
+    assert hook.budget(double.clock[0]) is None
+    made.guard.hold(double.clock[0] + 60)
+    assert hook.budget(double.clock[0]) == 0  # the guard's own hold holds the ledger too
+
+
+def test_the_reader_app_keeps_its_own_reading_and_hold() -> None:
+    answers: list[httpx.Response] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return answers.pop(0)
+
+    clock = [1_800_000_000.0]
+    reader = github_access.AppHookDeliveries(
+        github_access.Installation("org", installation.credentials(), "http://127.0.0.1:9"),
+        transport=httpx.MockTransport(answer),
+        clock=lambda: clock[0],
+    )
+    assert reader.budget(clock[0]) is None
+    answers.append(httpx.Response(200, json=[], headers={"x-ratelimit-remaining": "x", "x-ratelimit-reset": "1"}))
+    reader.page(None)
+    assert reader.budget(clock[0]) is None  # no number: no reading
+    reset = str(int(clock[0]) + 600)
+    answers.append(httpx.Response(200, json=[], headers={"x-ratelimit-remaining": "2700", "x-ratelimit-reset": reset}))
+    reader.page("v1_1")
+    assert reader.budget(clock[0]) == 2700
+    assert reader.budget(clock[0] + 600) is None
+    answers.append(httpx.Response(429, json={}, headers={"retry-after": "60"}))
+    assert reader.redeliver(1) == 429
+    assert reader.budget(clock[0]) == 0
+    with pytest.raises(listing.Failed) as failed:
+        reader.page(None)
+    assert failed.value.code == "throttled"
+    assert answers == []
+    clock[0] += 61
+    answers.append(httpx.Response(202, json={}))
+    assert reader.redeliver(1) == 202
+    reader.close()
 
 
 def test_a_failure_of_the_provider_is_a_listing_failure(monkeypatch: pytest.MonkeyPatch) -> None:

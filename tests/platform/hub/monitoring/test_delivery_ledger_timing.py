@@ -1,13 +1,18 @@
 """U-HUB-delivery-ledger-timing (timing, ADR-1191, ADR-2032 S1): `GET /v1/platform/github-mirror` and every statement
 of the job `deliveryledger.compare` stay below 100 ms on each call, on a real PostgreSQL, at the volume of a webhook
-whose secret was wrong for GitHub's whole three days.
+whose secret was wrong for GitHub's whole three days, beside 49 more hooks with open gaps of their own.
 
 The volume: 200 000 stored deliveries (`hub.github_delivery_raw`, more than a day at the measured peak of 6 417 an
 hour); 50 compared hooks; on the measured hook 250 000 open `signature` gaps (three days of refused deliveries at about
-one a second), 2 000 open `failed` gaps, 100 of them asked; and 500 000 closed gaps of every hook. Each route call is
-measured as ADR-1191 section 2 says, by the timer around the hub app's whole stack (`Timer` of the auto-fix timing
-test); each statement by the wall clock around it, in its own transaction, as the job runs it. Every one of the `CALLS`
-measured calls stays below 100 ms; the 99th percentile and the median are printed as an aid for reports.
+one a second), 2 000 open `failed` gaps, 100 of them asked; on each of the 49 other hooks 2 000 open `failed` gaps,
+100 of them asked, whose deliveries are stored (98 000 open gaps a statement that read every hook's open gaps would
+meet); and 500 000 closed gaps of every hook. Each route call is measured as ADR-1191 section 2 says, by the timer
+around the hub app's whole stack (`Timer` of the auto-fix timing test); each statement by the wall clock around it, in
+its own transaction, as the job runs it. Every one of the `CALLS` measured calls stays below 100 ms; the 99th
+percentile and the median are printed as an aid for reports. Before the measurement each gap statement's plan is
+asserted (`test_every_gap_statement_reads_only_the_hook_s_own_rows`): every scan of `hub.gh_delivery_gap` is an index
+scan of the named index with a condition on `hook` (or on the primary key `id` of a row found so), never a sequential
+scan, so its cost does not grow with the other hooks' gaps.
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ from __future__ import annotations
 import gc
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from typing import Any
 
@@ -37,22 +42,28 @@ INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, o
   digest, received_at)
 SELECT g, 'raw-' || g, %(hook_id)s, 'push', NULL, 'dfx-org', 'dfx-org/agent', '{}'::jsonb, '{"a":1}'::bytea, 7,
   sha256(g::text::bytea), %(now)s - make_interval(secs => %(raw)s - g) FROM generate_series(1, %(raw)s) g;
-INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, through_at, compared_at, open_failed,
+INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_through, compared_at, open_failed,
   open_signature)
-SELECT 'app:' || g, 'app', %(now)s, %(now)s, %(now)s, %(now)s, 0, 0 FROM generate_series(1, %(hooks)s - 1) g;
-INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, through_at, compared_at, accepted_at, open_failed,
-  open_signature)
+SELECT 'app:' || g, 'app', %(now)s, %(now)s, %(now)s, %(now)s, %(failed)s, 0 FROM generate_series(1, %(hooks)s - 1) g;
+INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_through, compared_at, accepted_at,
+  open_failed, open_signature)
 VALUES (%(measured)s, 'app', %(now)s, %(now)s, %(now)s, %(now)s, %(now)s, %(failed)s, %(signature)s);
-INSERT INTO hub.gh_delivery_gap (hook, delivery_id, attempt_id, event, status_code, reason, delivered_at, listed_at,
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, attempt_id, event, http_status, reason, delivered_at, listed_at,
   asks, asked_at, closed_at, closed_by)
 SELECT 'app:' || (g %% %(hooks)s), 'closed-' || g, g, 'push', 502, 'failed', %(now)s - interval '10 days',
   %(now)s - interval '10 days', 1, %(now)s - interval '10 days', %(now)s - interval '9 days', 'expired'
   FROM generate_series(1, %(closed)s) g;
-INSERT INTO hub.gh_delivery_gap (hook, delivery_id, attempt_id, event, status_code, reason, delivered_at, listed_at)
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, attempt_id, event, http_status, reason, delivered_at, listed_at,
+  asks, asked_at)
+SELECT 'app:' || h, 'raw-' || (%(raw)s - g), 4000000 + h * 10000 + g, 'push', 0, 'failed',
+  %(now)s - make_interval(secs => g), %(now)s - make_interval(secs => g), CASE WHEN g <= %(asked)s THEN 1 ELSE 0 END,
+  CASE WHEN g <= %(asked)s THEN %(now)s - interval '1 hour' END
+  FROM generate_series(1, %(hooks)s - 1) h, generate_series(1, %(failed)s) g;
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, attempt_id, event, http_status, reason, delivered_at, listed_at)
 SELECT %(measured)s, 'sig-' || g, 2000000 + g, 'push', 401, 'signature',
   %(now)s - interval '4 days' + make_interval(secs => g), %(now)s - interval '4 days' + make_interval(secs => g)
   FROM generate_series(1, %(signature)s) g;
-INSERT INTO hub.gh_delivery_gap (hook, delivery_id, attempt_id, event, status_code, reason, delivered_at, listed_at,
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, attempt_id, event, http_status, reason, delivered_at, listed_at,
   asks, asked_at)
 SELECT %(measured)s, 'raw-' || (%(raw)s - g), 3000000 + g, 'push', 0, 'failed', %(now)s - make_interval(secs => g),
   %(now)s - make_interval(secs => g), CASE WHEN g <= %(asked)s THEN 1 ELSE 0 END,
@@ -146,6 +157,81 @@ def test_the_operator_route_stays_below_100_ms(
     _report({"GET /v1/platform/github-mirror": timer.seen[start:]})
 
 
+def _nodes(plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    yield plan
+    for child in plan.get("Plans", []):
+        yield from _nodes(child)
+
+
+def _gap_scans(connection: Any, sql: str, params: Any) -> list[tuple[str, str, str]]:
+    """`(node type, index, condition)` of every scan of `hub.gh_delivery_gap` in the plan of `sql`."""
+    [[found]] = connection.execute("EXPLAIN (FORMAT JSON) " + sql, params).fetchall()
+    return [
+        (node["Node Type"], node.get("Index Name", ""), node.get("Index Cond", ""))
+        for node in _nodes(found[0]["Plan"])
+        if node.get("Relation Name") == "gh_delivery_gap"
+    ]
+
+
+def _plans(now: Any) -> dict[str, tuple[str, Any, str | None]]:
+    """Each gap statement of `store` with parameters of the measurement and the index its rows are found by (None for
+    a statement that reads no gap but by its unique key or inserts)."""
+    window = now - timedelta(seconds=ledger.WINDOW_SECONDS)
+    reask = now - timedelta(seconds=ledger.REASK_SECONDS)
+    due = {"hook": HOOK, "before": now, "window": window, "max": 3, "reask": reask, "n": 2}
+    return {
+        "CLOSE_STORED": (store.CLOSE_STORED, {"hook": HOOK, "now": now, "n": store.BATCH}, "gh_delivery_gap_asked"),
+        "DUE failed": (store.DUE, {**due, "reason": "failed"}, "gh_delivery_gap_failed"),
+        "DUE signature": (store.DUE, {**due, "reason": "signature"}, "gh_delivery_gap_signature"),
+        "CLOSE_EXPIRED failed": (
+            store.CLOSE_EXPIRED,
+            {"hook": HOOK, "reason": "failed", "window": window, "now": now, "n": store.BATCH},
+            "gh_delivery_gap_failed",
+        ),
+        "CLOSE_EXPIRED signature": (
+            store.CLOSE_EXPIRED,
+            {"hook": HOOK, "reason": "signature", "window": window, "now": now, "n": store.BATCH},
+            "gh_delivery_gap_signature",
+        ),
+        "CLOSE_EXHAUSTED": (
+            store.CLOSE_EXHAUSTED,
+            {"hook": HOOK, "max": 3, "reask": reask, "now": now, "n": store.BATCH},
+            "gh_delivery_gap_asked",
+        ),
+        "CLOSE_FOR_IMPORT": (
+            store.CLOSE_FOR_IMPORT,
+            {"hook": HOOK, "since": now - timedelta(days=1), "now": now, "n": store.BATCH},
+            "gh_delivery_gap_listed",
+        ),
+        "CLOSE_SIGNATURE_FOR_IMPORT": (
+            store.CLOSE_SIGNATURE_FOR_IMPORT,
+            {"hook": HOOK, "before": now, "now": now, "n": store.BATCH},
+            "gh_delivery_gap_signature",
+        ),
+        "ASKED_ONE": (store.ASKED_ONE, (now, HOOK, "raw-1"), "gh_delivery_gap_hook_delivery_id_key"),
+        "CLOSE_GONE": (store.CLOSE_GONE, (now, HOOK, "raw-1"), "gh_delivery_gap_hook_delivery_id_key"),
+    }
+
+
+@pytest.mark.timing
+def test_every_gap_statement_reads_only_the_hook_s_own_rows(
+    watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Finding 9 of Review 1: no statement of a pass reads the open gaps of every hook."""
+    _seed(watch, owner)
+    quiet(migrated_db, *SEEDED)
+    with watch.hub.app.state.hub.pool.connection() as connection:
+        for name, (sql, params, index) in _plans(watch.hub.clock()).items():
+            scans = _gap_scans(connection, sql, params)
+            assert scans, name
+            assert all(kind in ("Index Scan", "Index Only Scan") for kind, _, _ in scans), (name, scans)
+            assert any(found == index and "hook" in cond for _, found, cond in scans), (name, scans)
+            others = [(found, cond) for _, found, cond in scans if found != index]
+            assert all(found == "gh_delivery_gap_pkey" and "id" in cond for found, cond in others), (name, scans)
+        newest = _gap_scans(connection, store.NEWEST_GAPS, (store.MAX_GAPS + 1,))
+        assert [found for _, found, _ in newest] == ["gh_delivery_gap_open"]  # the route's newest gaps of all hooks
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_job_stays_below_100_ms(
     watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase
@@ -158,6 +244,8 @@ def test_every_statement_of_the_job_stays_below_100_ms(
     reask = now - timedelta(seconds=ledger.REASK_SECONDS)
     pages = iter(range(0, 10_000_000, listing.PER_PAGE))
     listed = [f"raw-{RAW - n}" for n in range(listing.PER_PAGE // 2)] + [f"none-{n}" for n in range(50)]
+    holder = uuid.uuid4()
+    hooks = frozenset({HOOK, *(f"app:{n}" for n in range(1, HOOKS))})
 
     def run(work: Callable[[Any], Any]) -> Callable[[], Any]:
         def call() -> Any:
@@ -166,12 +254,14 @@ def test_every_statement_of_the_job_stays_below_100_ms(
 
         return call
 
-    def claim_release(connection: Any) -> None:
-        assert store.claim(connection, HOOK, "app", now) is not None
-        store.release(connection, HOOK, now)
+    def claim_hold_release(connection: Any) -> None:
+        until = now + timedelta(seconds=ledger.LEASE_SECONDS)
+        assert store.claim(connection, HOOK, "app", holder=holder, until=until, now=now) is not None
+        assert store.hold(connection, HOOK, holder, now)
+        store.release(connection, HOOK, holder, now)
 
     statements: dict[str, Callable[[], Any]] = {
-        "claim and release (CLAIM)": run(claim_release),
+        "claim, hold and release (CLAIM, HOLD)": run(claim_hold_release),
         "stored_of (100 listed IDs)": run(lambda c: store.stored_of(c, listed)),
         "open_gaps (one page of 100)": run(lambda c: store.open_gaps(c, HOOK, _attempts(next(pages)), now)),
         "close_stored (CLOSE_STORED)": run(lambda c: store.close_stored(c, HOOK, now)),
@@ -192,10 +282,14 @@ def test_every_statement_of_the_job_stays_below_100_ms(
                 limit=ledger.REDELIVER_PER_PASS,
             )
         ),
-        "asked_one": run(lambda c: store.asked_one(c, HOOK, f"raw-{RAW - 1}", now)),
+        "asked_one (ASKED_ONE)": run(lambda c: store.asked_one(c, HOOK, f"raw-{RAW - 1}", now)),
+        "close_gone (CLOSE_GONE)": run(lambda c: store.close_gone(c, HOOK, f"raw-{RAW - 2}", now)),
         "close_exhausted (CLOSE_EXHAUSTED)": run(lambda c: store.close_exhausted(c, HOOK, 3, reask, now)),
         "close_for_import (CLOSE_FOR_IMPORT)": run(
             lambda c: store.close_for_import(c, HOOK, now - timedelta(days=1), now)
+        ),
+        "close_signature_for_import (CLOSE_SIGNATURE_FOR_IMPORT)": run(
+            lambda c: store.close_signature_for_import(c, HOOK, now, now)
         ),
         "close_expired signature (CLOSE_EXPIRED)": run(
             lambda c: store.close_expired(c, HOOK, "signature", window, now)
@@ -204,13 +298,16 @@ def test_every_statement_of_the_job_stays_below_100_ms(
         "count_open": run(lambda c: store.count_open(c, HOOK, ["failed"], ["failed"], now)),
         "save_walk": run(
             lambda c: store.save_walk(
-                c, HOOK, cursor="v1_1", top_at=now, started_at=now, missing=1, accepted_at=now, now=now
+                c, HOOK, cursor="v1_1", top_at=now, started_at=now, missing=1, floor=now, accepted_at=now, now=now
             )
         ),
         "end_walk": run(
-            lambda c: store.end_walk(c, HOOK, through_at=now, accepted_at=now, import_reason=None, now=now)
+            lambda c: store.end_walk(
+                c, HOOK, through_at=now, accepted_at=now, import_reason=None, consumed=now, now=now
+            )
         ),
         "failed": run(lambda c: store.failed(c, HOOK, "rate_limited", now)),
-        "health and ledger.lines (textfile)": run(lambda c: ledger.lines(c, now)),
+        "newest_delivery (a first walk's floor)": run(store.newest_delivery),
+        "health and ledger.lines (textfile)": run(lambda c: ledger.lines(c, now, hooks)),
     }
     _report(_measure(statements))

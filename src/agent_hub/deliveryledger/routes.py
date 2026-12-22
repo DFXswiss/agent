@@ -13,7 +13,8 @@ out), each with GitHub's recorded answer of the route (`http_status`). A hook is
 within `ledger.COMPARED_SECONDS` (signal 1 of the plan's section 5.1), no list request failed since, no gap is open and
 no import was asked for within `ledger.IMPORT_SECONDS`; the reasons are `not_compared`, `list_failed`, `missing` (open
 `failed` gaps), `signature` (open `signature` gaps: the hook's secret is wrong) and `import`. The other signals of
-section 5.1 (the projector, the lag by event time, the echo of own writes) come with later packages and are not part of it.
+section 5.1 (the projector, the lag by event time, the echo of own writes) come with later packages and are not part
+of it.
 """
 
 from __future__ import annotations

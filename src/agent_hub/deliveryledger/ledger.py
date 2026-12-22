@@ -33,10 +33,11 @@ last statements together:
    `stored`; the time from its listing to its arrival is the measure of the plan's section 8. A gap GitHub can no
    longer send (outside the three days, or `MAX_ASKS` accepted asks without arrival after `REASK_SECONDS`) closes
    `expired`.
-4. **The import.** A walk that found more than `MAX_MISSING` `failed` gaps, whose floor is older than GitHub's three
-   days (the hub was down for longer), or that saw an accepted delivery while more than `MAX_MISSING` `signature` gaps
-   are open (the backlog of a wrong secret), records `import_reason` (`missing`, `window`) on the hook: the owner's open
-   state is to be imported again instead (plan section 5.2), which is package S3's import. The `failed` gaps of that
+4. **The import.** A walk that found more than `MAX_MISSING` `failed` gaps, that follows a complete walk older than
+   GitHub's three days (the hub compared nothing for longer), or that saw an accepted delivery while more than
+   `MAX_MISSING` `signature` gaps are open (the backlog of a wrong secret), records `import_reason` (`missing`,
+   `window`) on the hook: the owner's open state is to be imported again instead (plan section 5.2), which is package
+   S3's import. The `failed` gaps of that
    walk and the `signature` gaps sent before the accepted delivery close `import` and are not asked for. Until S3 the
    reader's reconciliation of ADR-1137 keeps the listed repositories current: the hook shows the reason `import` for
    `IMPORT_SECONDS`, twice the reader's slowest period, and the walk that ends after them clears the record.
@@ -49,9 +50,10 @@ Requests: one list request per page and one per redelivery, all with the App's J
 installation's `core`), counted per call site by `agent_hub.github_calls` (`caller` `job deliveryledger.compare`,
 endpoints `GET /app/hook/deliveries` and `POST /app/hook/deliveries/*/attempts`). For a hook listing `r` attempts an
 hour, a pass reads `ceil(r * (PASS_SECONDS + RECENT_SECONDS) / 360 000)` pages and the sweep of each
-`SWEEP_SECONDS` `ceil(r * (PASS_SECONDS + SWEEP_REACH_SECONDS) / 360 000)`: 120 an hour up to 4 000 attempts an hour
-(one page a pass, eleven a sweep, 108 + 12 x 11 = 240), at most `WALK_PAGES` a pass (1 440 an hour) while a walk
-catches up; redeliveries add at most `REDELIVER_PER_PASS` a pass (240 an hour) while gaps are due.
+`SWEEP_SECONDS` `ceil(r * (PASS_SECONDS + SWEEP_REACH_SECONDS) / 360 000)`: 120 an hour up to 375 attempts an hour,
+240 at 4 000 (one page a pass, eleven a sweep: 108 + 12 x 11), 432 at the measured peak of 6 417 (216 + 12 x 18), at
+most `WALK_PAGES` a pass (1 440 an hour) while a walk catches up; redeliveries add at most `REDELIVER_PER_PASS` a pass
+(240 an hour) while gaps are due.
 
 A list request that fails records its code on the hook (`store.failed`; `hook_missing` when the App has no webhook)
 and ends the walk of the pass; the walk resumes where it stood. Every count of the pass goes to `STATS`, which the
@@ -384,7 +386,7 @@ def _end(run: _Pass, claimed: store.Claimed, walk: _Walk, *, window: datetime) -
     backlog = walk.accepted_at is not None and claimed.open_signature + walk.signature > MAX_MISSING
     if walk.missing > MAX_MISSING or backlog:
         reason = "missing"
-    elif walk.floor is not None and walk.floor < window:
+    elif claimed.compared_at is not None and claimed.compared_at < window:
         reason = "window"
     now = run.now_of()
     with run.write() as connection:
