@@ -208,6 +208,7 @@ describe('the query field of the task overview (WM-11)', () => {
     fireEvent.focusIn(option);
     expect(screen.getByTestId('query.suggestions')).toBeInTheDocument();
     expect(fireEvent.mouseDown(option)).toBe(false);
+    fireEvent.mouseUp(option);
     // leaving the field and its controls closes them
     fireEvent.focusOut(option, { relatedTarget: document.body });
     expect(screen.queryByTestId('query.suggestions')).toBeNull();
@@ -222,7 +223,13 @@ describe('the query field of the task overview (WM-11)', () => {
     await waitFor(() => expect(screen.getAllByTestId('query.suggestion').map((n) => n.textContent)).toContain('todo'));
     fireEvent.click(screen.getAllByTestId('query.suggestion').find((node) => node.textContent === 'todo')!);
     expect(input().value).toBe('status = todo');
-    fireEvent.select(input(), { target: { selectionStart: 0 } });
+    // the caret moved to the start (Home): what may stand there, the fields
+    act(() => input().focus());
+    input().setSelectionRange(0, 0);
+    fireEvent.keyUp(input(), { key: 'Home' });
+    await waitFor(() =>
+      expect(screen.getAllByTestId('query.suggestion').map((n) => n.textContent)).toContain('status'),
+    );
     // a text that is no query: the parser's refusal with its character, the resolver's with its field
     apply('title ~');
     await waitFor(() => expect(screen.getByTestId('query.problem')).toHaveTextContent('character 8'));

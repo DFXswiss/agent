@@ -316,8 +316,9 @@ describe('the completion of the query field', () => {
     }
     // a field of IDs takes the list functions that give IDs, as the resolver does (`function_form` checks the kind)
     expect(options('topic IN ')).toEqual(['(', 'openSprints()', 'futureSprints()', 'closedSprints()']);
-    // what the completion offers is what the parser takes: no value right after IN
+    // what the completion offers is what the parser takes: no value right after IN, nothing after an IN of no field
     expect(options('status IN t')).toEqual([]);
+    expect(options('( IN ')).toEqual([]);
     // a bracket that opens a group, not a list, still stands before a clause
     expect(options('status = todo AND (')).toContain('status');
     expect(options('NOT (')).toContain('status');
