@@ -22,7 +22,8 @@ repairs the state, and the repair clears it. The check reads only what it needs:
 added bytes of each raise file the tree freezes, fetched in one batch; the order and every other raise file compare by
 their blob ids. `scripts/light_consistency.py platform` runs it in the light check of every pull request and release
 head, before the tests: there the checkout is shallow, so it fetches develop's history without file contents first
-(`--fetch`). Without git history to compare with it exits 2 and says what is missing; a finding exits 1.
+(`--fetch`). Without git history to compare with it exits 2 and says what is missing; a finding, and raises it cannot
+read (a malformed `RAISES`, a raise file that is no JSON), exit 1.
 
     python scripts/runner_raises.py            # check this tree
     python scripts/runner_raises.py --fetch    # fetch origin/develop's history first (the light check)
@@ -278,9 +279,12 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
                 fetch.insert(2, "--unshallow")
             git(root, *fetch[1:])
         findings = run_check(root)
-    except (Missing, OSError, ValueError) as exc:
+    except Missing as exc:
         print(f"runner_raises: {exc}")
         return 2
+    except (OSError, ValueError) as exc:  # a malformed RAISES, a raise file that is no JSON, an unreadable blob
+        print(f"runner_raises: the raises cannot be read: {type(exc).__name__}: {exc}")
+        return 1
     for line in findings:
         print(line)
     if findings:

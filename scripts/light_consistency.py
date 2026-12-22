@@ -57,8 +57,9 @@ WEB = ROOT / "web"
 PYTEST_WORKERS = "4"
 UI_TESTS = ("tests/ui/open-pulls.test.tsx", "tests/ui/release-keys.test.tsx")
 """A fixed pair. Both tests import the shared router and harness, so any web change can affect either one."""
-RAISE_GUARD = ("scripts/runner_raises.py", "--fetch")
-"""The guard of the runner raises that `platform` runs before its tests (`raise_guard`)."""
+RAISE_GUARD = ("scripts/runner_raises.py",)
+"""The guard of the runner raises that `platform` runs before its tests (`raise_guard`); in GitHub Actions with
+`--fetch`, never on a laptop or in a work VM, whose clone it would turn into a partial one."""
 INSTALL = 'python3 -m pip install -e ".[platform,platform-test]"'
 """The install step of the job `check` (`tests/platform/test_light_consistency.py` keeps both equal)."""
 
@@ -232,11 +233,15 @@ def main(argv: list[str]) -> int:
 
 def raise_guard() -> int:
     """The runner raises against the base and develop's history (`scripts/runner_raises.py`, ADR-1299 amendment of
-    2026-12-22), with develop's history fetched first: the checkout of the job is shallow. Its findings fail the run
+    2026-12-22). In GitHub Actions it fetches develop's history first (`--fetch`): the checkout of the job is shallow;
+    elsewhere it checks the clone as it is and fetches nothing. Its findings and a malformed raise (exit 1) fail the run
     everywhere; a run outside GitHub Actions without git history (exit 2) says so and goes on with the tests, while in
     the job that is a failure too."""
-    done = subprocess.run([sys.executable, "-I", *RAISE_GUARD], cwd=ROOT, check=False)
-    if done.returncode == 2 and os.environ.get("GITHUB_ACTIONS") != "true":
+    actions = os.environ.get("GITHUB_ACTIONS") == "true"
+    done = subprocess.run(
+        [sys.executable, "-I", *RAISE_GUARD, *(["--fetch"] if actions else [])], cwd=ROOT, check=False
+    )
+    if done.returncode == 2 and not actions:
         print("runner raises not checked: no git history of origin/develop here", file=sys.stderr)
         return 0
     return done.returncode

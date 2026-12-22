@@ -372,6 +372,7 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
 
     monkeypatch.setattr(TOOL.subprocess, "run", run)
     monkeypatch.setattr(TOOL, "unfit", lambda root: [])
+    monkeypatch.setenv("GITHUB_ACTIONS", "")
     assert TOOL.main([suite]) == 3
     expected = TOOL.command(suite, LISTED[suite])
     guard = [([sys.executable, "-I", *TOOL.RAISE_GUARD], ROOT, False)] if suite == "platform" else []
@@ -394,15 +395,21 @@ def test_the_platform_run_takes_the_raise_guard(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: tuple[str, int, int, int]
 ) -> None:
     actions, guard, tests, code = case
+    guards: list[list[str]] = []
 
     def run(command: list[str], *, cwd: Path, check: bool) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(command, guard if TOOL.RAISE_GUARD[0] in command else tests)
+        if TOOL.RAISE_GUARD[0] in command:
+            guards.append(command)
+            return subprocess.CompletedProcess(command, guard)
+        return subprocess.CompletedProcess(command, tests)
 
     monkeypatch.setenv("GITHUB_ACTIONS", actions)
     monkeypatch.setattr(TOOL.subprocess, "run", run)
     monkeypatch.setattr(TOOL, "unfit", lambda root: [])
     assert TOOL.main(["platform"]) == code
     assert ("runner raises not checked" in capsys.readouterr().err) == (not actions and guard == 2)
+    # only the job fetches develop's history; a laptop's or a work VM's clone is checked as it is
+    assert guards == [[sys.executable, "-I", *TOOL.RAISE_GUARD, *(["--fetch"] if actions else [])]]
 
 
 @pytest.mark.parametrize(

@@ -84,7 +84,7 @@ def test_every_runner_version_names_its_reason_and_kind() -> None:
     assert runner_version.version_of(runner_version.raise_files()) == runner_ws.RUNNER_VERSION
     for version, found in runner_version.RAISES.items():
         assert found.kind in KINDS, version
-        assert found.adr.startswith("ADR-"), version
+        assert runner_version.RAISE_NAME.fullmatch(f"{found.adr}.json"), version  # ADR-<n> or a frozen PR-<n>
         assert found.reason.strip(), version
 
 

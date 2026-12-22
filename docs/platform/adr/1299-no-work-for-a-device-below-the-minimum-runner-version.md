@@ -132,7 +132,7 @@ Nine open pull requests each raised `RUNNER_VERSION` to the next number in `runn
   A slip that reached develop fails every change until one repairs the state.
   It reads only the base's `runner_version.py` and the added bytes of the raises a tree freezes, in one batched fetch, and compares every other raise file by its blob id.
 - `MINIMUM` stays a frozen number that points into `RAISES`, with every rule of ADR-1932.
-- A raise of the kind `vm` that the minimum must follow is merged as a file first; the pull request that raises `MINIMUM` freezes it.
+- A raise of the kind `vm` that the minimum must follow is merged as a file by an earlier pull request first; a later pull request freezes it and raises `MINIMUM`.
   It moves that file and every raise file merged before it into `RAISES` under their numbers in merge order, taken from the history of develop, with the file's name as the decision record.
   In the same change it deletes those files and moves `FROZEN_VERSION` on, so the runner version stays the same.
 - Number constants of the hub that name a runner version (`agent_hub.automerge.rules.policy.REVIEW2_MODELS_RUNNER`) point into the frozen raises (`tests/platform/test_runner_raises.py`).

@@ -15,6 +15,7 @@ import json
 import runpy
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -256,6 +257,27 @@ def test_main_checks_the_tree_against_develop(repo: Path, capsys: pytest.Capture
     write(repo, OLD, {FILE_A: A})
     assert GUARD.main([], root=repo) == 1
     assert "the runner version fell from 13 to 12" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("break_it", "message"),
+    [
+        (lambda root: (root / GUARD.HUB_FILE).write_text("RAISES = 1\n", encoding="utf-8"), "holds no RAISES"),
+        (lambda root: (root / GUARD.HUB_DIR / FILE_V).write_text("no json", encoding="utf-8"), "JSONDecodeError"),
+        (lambda root: (root / GUARD.HUB_FILE).unlink(), "FileNotFoundError"),
+    ],
+)
+def test_raises_that_cannot_be_read_are_a_finding_not_missing_history(
+    repo: Path, capsys: pytest.CaptureFixture[str], break_it: Callable[[Path], object], message: str
+) -> None:
+    """A malformed `RAISES`, a raise file that is no JSON or a missing source exits 1: a laptop's light run forgives
+    only missing history (exit 2), never a broken raise."""
+    write(repo, OLD, {FILE_A: A, FILE_V: V})
+    break_it(repo)
+    assert GUARD.main([], root=repo) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("runner_raises: the raises cannot be read: ")
+    assert message in out
 
 
 def test_main_without_history_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

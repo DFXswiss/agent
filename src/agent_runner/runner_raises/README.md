@@ -8,3 +8,4 @@ The runner version of a release is 11 plus the number of these files, so two pul
 A raise name is never reused: a new file takes neither a name develop ever added nor a decision record or name of `RAISES`.
 The one exception is a restore: a file that brings back the bytes develop last added under its name, which no frozen raise holds, repairs a slip.
 A file is never removed or renamed; only the pull request that raises the hub's `MINIMUM` freezes files into `RAISES` (`agent_hub.device.runner_version`).
+A raise the minimum must follow is merged as a file by an earlier pull request; a later pull request freezes it and raises `MINIMUM`.
