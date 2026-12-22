@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import psycopg
@@ -169,6 +170,28 @@ def test_a_general_pool_that_does_not_open_closes_the_device_pool(
     with pytest.raises(PoolTimeout):
         open_pool(parse_connection_string(migrated_db.writer_url), max_size=1, general_size=1)
     assert opened[0].closed
+
+
+def test_the_warm_up_passes_a_locked_table_without_waiting(
+    migrated_db: HubDatabase, owner: psycopg.Connection[Any]
+) -> None:
+    """A table held `ACCESS EXCLUSIVE` (as by `VACUUM FULL`) does not hold the warm-up: the connection opens and is
+    lent at once, idle and with the hub's `lock_timeout`, and the table is left cold (`WARM_LOCK_TIMEOUT`)."""
+    with owner.transaction():
+        owner.execute("LOCK TABLE hub.principal IN ACCESS EXCLUSIVE MODE")
+        begun = time.perf_counter()
+        pool = pool_module._open(
+            parse_connection_string(migrated_db.writer_url), min_size=1, max_size=1, timeout=5.0, name="t", warm=True
+        )
+        try:
+            opened = time.perf_counter() - begun
+            with timing.attributed("test.job"), pool.connection(timeout=1.0) as connection:
+                assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+                setting = connection.execute("SELECT current_setting('lock_timeout')").fetchone()
+        finally:
+            pool.close()
+    assert opened < 2.0
+    assert setting == ("0",)
 
 
 def test_a_served_general_lane_that_does_not_open_closes_the_device_lane(

@@ -33,7 +33,7 @@ the borrower's thread and counts under the borrower's owner, not under this one.
 
 
 GENERAL_POOL_MAX = 10
-"""The connections of the served hub's general pool (`open_pool` with `general_size`): the connections the hub process
+"""The connections of the served hub's general pool (`open_served_pool`): the connections the hub process
 opens beyond its device pool, at most 10 per hub deployment (owner decision of 2026-12-18 on #1697; the database allows
 100 connections, 3 of them reserved, and the hub used 12)."""
 
@@ -105,17 +105,29 @@ def configure(connection: psycopg.Connection[Any]) -> None:
     _session(connection, SESSION)
 
 
+WARM_LOCK_TIMEOUT: LiteralString = "10ms"
+"""The longest the warm-up waits for the lock of one table (`WARM`)."""
+
+
 WARM: LiteralString = (
     "DO $warm$ DECLARE t regclass; BEGIN"
+    " PERFORM set_config('lock_timeout', '" + WARM_LOCK_TIMEOUT + "', true);"
     " FOR t IN SELECT c.oid::regclass FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
     " WHERE n.nspname = 'hub' AND c.relkind IN ('r', 'p') ORDER BY c.oid"
-    " LOOP EXECUTE format('EXPLAIN SELECT * FROM %s', t); END LOOP; END $warm$"
+    " LOOP BEGIN EXECUTE format('EXPLAIN SELECT * FROM %s', t);"
+    " EXCEPTION WHEN lock_not_available THEN NULL; END; END LOOP; END $warm$"
 )
 """Plan one read of every table of the schema `hub` (V1 of docs/platform/hub-call-inventory.md, ADR-1191): planning
 opens each table and all of its indexes, so the backend's relation and catalog caches hold the hub's schema before the
 connection is lent. A fresh backend otherwise built them in its first requests, 6 to 12 ms of statement time per
 request, and eight requests that each met a fresh backend on one CPU went over 100 ms. `EXPLAIN` without `ANALYZE`
-reads no row and takes no lock beyond the planner's `AccessShareLock`, which ends with the block."""
+reads no row and takes no lock beyond the planner's `AccessShareLock`, which ends with the block.
+
+The warm-up never waits for a lock longer than `WARM_LOCK_TIMEOUT` per table (ADR-1191 section 7): it runs in the pool's
+worker threads, which also return every lent connection, so a wait behind an `ACCESS EXCLUSIVE` lock (for example
+`VACUUM FULL` of `agent-hub storage-reclaim`) would stop the device lane. A table whose lock is not granted in time is
+left cold: its first statement on this connection builds its caches as without the warm-up. `lock_timeout` is set for
+the block's own transaction only (`set_config` with `is_local`), so the connection keeps the hub's settings."""
 
 
 def configure_warm(connection: psycopg.Connection[Any]) -> None:
@@ -169,7 +181,7 @@ def open_pool(
     """An open pool for `dsn` (the writer's connection string); waits until `min_size` connections exist. Its
     connections time the commands they send themselves (`TimedConnection`) and their cursors every statement. With
     `general_size` it lends only to the device calls and gets a general pool of at most that many connections for every
-    other borrower (`HubPool`): the served hub (`agent_hub.app`, `GENERAL_POOL_MAX`)."""
+    other borrower (`HubPool`), as the served hub's pools have (`open_served_pool`), opened cold as needed."""
     pool = _open(dsn, min_size=min_size, max_size=max_size, timeout=timeout, name=name)
     if general_size > 0:
         try:
