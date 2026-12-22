@@ -734,8 +734,9 @@ TABLES = {
         # 0074_mac_erase_confirmed: when the erase's source confirmed it
         "confirmed_at",
     ],
-    # 0053 (KOR-75, ADR-098 sections 3 and 4): the modes of the device's tasks, their drivers and the rate budget
-    "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver"],
+    # 0053 (KOR-75, ADR-098 sections 3 and 4): the modes of the device's tasks, their drivers and the rate budget;
+    # `turns` from 20261221181125_task_mode_turns (#1948)
+    "task_mode": ["task_id", "mode", "version", "chosen_by", "way", "changed_at", "driver", "turns"],
     "mode_driver": ["task_id", "mode", "step", "counters", "next_at", "updated_at", "wake_ref"],
     "mode_rate": ["identity", "window_start", "used"],
     # 0081_task_wipe (ADR-776): the closed tasks whose traces the device has not wiped yet
