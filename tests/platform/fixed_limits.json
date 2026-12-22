@@ -79,6 +79,10 @@
   "src/agent_hub/health/subscriptions.py": {
    "MAX_TOKEN_CHARS": "size"
   },
+  "src/agent_hub/health/restarts.py": {
+   "MAX_EVENTS_BYTES": "size",
+   "WINDOW_LIMIT": "page"
+  },
   "src/agent_hub/centralbuilds/store.py": {
    "PUBLISHED_LIMIT": "page",
    "limit": "external"
