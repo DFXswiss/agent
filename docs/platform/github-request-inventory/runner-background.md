@@ -204,7 +204,7 @@ The identity of a row is named by a letter.
 | B-064 | src/agent_runner/ci/github.py | `gate_due` | REST | `GET {r}/issues/{n}/comments`, for a draft `GET {r}/issues/{n}/events` | after B-063 said not started | per ungated head per poll | read, `ci`, core, C | the label `ci` after the comment, and which comment | one poll |
 | B-065 | src/agent_runner/ci/github.py | `_gate_runs` | REST | `GET {r}/actions/workflows/ci-after-review-1.yml/runs?event&created&page` | `gate_due` | up to `COMMENT_PAGES` 10 pages per call | read, `ci`, core, C | whether the comment's gate run ended or never came | within `GATE_RUN_CREATED_S` 600 s |
 | B-066 | src/agent_runner/ci/github.py | `AppGitHub.dispatch_gate` | REST | `POST {r}/actions/workflows/ci-after-review-1.yml/dispatches` WRITE | gate due | once per pull and head (ledger `gated`) | write, `ci`, core, C | starts the gate of the light checks | not applicable |
-| B-067 | src/agent_runner/ci/github.py | `AppGitHub.light_workflows` | REST | `GET {r}` and `GET {r}/contents/.github/pr-guard.json?ref={default}` | `Controller._light_of` | at most once per `poll_seconds` per repository | read, `ci`, core, C | which light workflows the controller dispatches itself | per default-branch tip |
+| B-067 | src/agent_runner/ci/github.py | `AppGitHub.light_workflows` | REST | `GET {r}/contents/.github/pr-guard.json` without `ref` (the default branch; until 2026-12-22 `GET {r}` first, note 15) | `Controller._light_of` | at most once per `poll_seconds` per repository | read, `ci`, core, C | which light workflows the controller dispatches itself | per default-branch tip |
 | B-068 | src/agent_runner/ci/github.py | `AppGitHub.light_started` | REST | `GET {r}/actions/workflows/{w}/runs?head_sha&created&per_page=1` | `Controller._light` | per listed workflow per ungated head per poll | read, `ci`, core, C | whether the workflow has a run since Review 1 | one poll |
 | B-069 | src/agent_runner/ci/github.py | `AppGitHub.workflow_inputs` | REST | `GET {r}/contents/.github/workflows/{w}?ref={sha}` | `_light`, before a dispatch | per workflow per head | read, `ci`, core, C | the inputs the workflow declares | immutable per SHA |
 | B-070 | src/agent_runner/ci/github.py | `AppGitHub.head_of` | REST | `GET {r}/pulls/{n}` | right before each light dispatch | 1 per dispatch | read, `ci`, core, C | the head has not moved | seconds |
@@ -255,6 +255,8 @@ Notes:
 13. A candidate with unchanged base tip and head costs only B-004 (1 or 2 ref reads), and those come from the batch when B-001 answered.
 14. The device-side auto-merge code (B-022 to B-031) is live at this commit: `agent_hub/contexts/watch.py` still sets `auto_merge` on assignment items.
     Whether the hub still orders attempts in production was not measured.
+15. 2026-12-22 (#2069): `AppGitHub.light_workflows` reads `.github/pr-guard.json` without `ref`, so GitHub answers the file of the default branch; the `GET {r}` that named the default branch before is gone.
+    That read changed with every push and was counted on almost every poll; the file's read stays conditional (`304` while unchanged), so B-067 is one request per read instead of two.
 
 ## 3. Timers and constants
 
@@ -384,7 +386,7 @@ T is 30 at `TICK_S` alone and at most 240 with events.
 | B-056 | 60 x repositories, `304` while no new comment |
 | B-058 | up to 60 x pulls not yet followed (note 5) |
 | B-060 to B-065, B-068 | up to 60 x heads that wait for Review 1 or are not gated |
-| B-067 | 60 x 2 x repositories |
+| B-067 | 60 x repositories (until 2026-12-22: 60 x 2 x repositories, note 15) |
 | B-072, B-073 | 60 x (bases x 1 to 2 plus bases x series directories) per repository |
 | B-074 to B-076 | once per head, and once per poll and base for `released.txt` |
 | B-077 | 60 x release rules without an open pull |
@@ -642,6 +644,7 @@ Notes on the verdicts:
 - B-023 and B-025: an attempt must ask GitHub today (`UNFRESH_KINDS`); the verdict takes the mirror as that fresh source once its comparison passed, and the merge call itself refuses a moved head.
 - B-024: no rule names `pulls/{n}/commits`; the list is fixed per head, so `c-key`, beside the reviews and comments from deliveries.
 - B-030, B-034 and B-067: `GET {r}` is read only for the default branch, which the `repository` event carries, so that part is `a`.
+  2026-12-22: B-067 no longer reads `GET {r}` (note 15); its file read without `ref` stays `c-event`.
 - B-036 to B-038, B-040 and B-042 to B-048: the approval gate sends nothing while it is switched off (note V-5), but each row carries the verdict it has while the gate sends requests.
 - B-040 and B-042: their only change is a kept read by event or by key at the hub, so S6 like B-012 and B-019.
 - B-044: the guard's assessment reads trees and blobs only for facts of the head, so `c-key` and not `c-content`.

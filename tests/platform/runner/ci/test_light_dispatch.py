@@ -326,14 +326,12 @@ class Repo:
         prefix = f"/repos/{REPO}"
         if path.endswith("/access_tokens"):
             return httpx.Response(201, json={"token": "t", "expires_at": "2099-01-15T09:00:00Z"})
-        if path == prefix:
-            return httpx.Response(200, json={"default_branch": "main"})
         if path == f"{prefix}/issues/9/comments":
             return httpx.Response(200, json=self.comments)
         if path == f"{prefix}/pulls/9":
             return httpx.Response(200, json={"user": {"id": AUTHOR}, "head": {"sha": self.head}})
         if path.startswith(f"{prefix}/contents/"):
-            # without `ref` GitHub reads the default branch, as `GET /repos/{repo}` names it here
+            # without `ref` GitHub reads the default branch, `main` in this double
             text = self.files.get((path[len(f"{prefix}/contents/") :], query.get("ref", "main")))
             if text is None:
                 return httpx.Response(404, json={"message": "Not Found"})
