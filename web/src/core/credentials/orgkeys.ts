@@ -45,7 +45,10 @@ export const adminOrg = (store: Store, org: string): VerifiedLog | null => admin
 /** The organization's verified log of an admin with the decertified platform devices it holds (`excludedFor`): null
  *  for a non-admin, and - failing closed, as `deviceKeys` does - while the log holds a platform device and no platform
  *  log is verified, since a decertified device would then count as a reader of the organization's key. */
-function trusted(store: Store, org: string): { readonly log: VerifiedLog; readonly excluded: readonly string[] } | null {
+function trusted(
+  store: Store,
+  org: string,
+): { readonly log: VerifiedLog; readonly excluded: readonly string[] } | null {
   const log = adminOrg(store, org);
   if (log === null) return null;
   try {
