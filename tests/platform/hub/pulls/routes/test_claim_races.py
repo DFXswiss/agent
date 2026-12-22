@@ -227,7 +227,8 @@ def test_writes_of_another_repository_or_task_never_wait(desk: Desk, seed: Seed)
     assert [claimed(desk, *pull) for pull in ((repo, 1), (elsewhere, 1), (elsewhere, 2))] == [True, True, False]
     # the close saw the committed `created` link: repo#1's working row is of an open task, which takes it (`working`)
     with desk.hub.pool.connection() as connection:
-        stored = connection.execute(
+        row = connection.execute(
             "SELECT responsible_task FROM hub.core_pull WHERE repo_id = %s AND number = 1", (repo,)
-        ).fetchone()[0]
-    assert str(stored) == str(task)
+        ).fetchone()
+    assert row is not None
+    assert str(row[0]) == str(task)

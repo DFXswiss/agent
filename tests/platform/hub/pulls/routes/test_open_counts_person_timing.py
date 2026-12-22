@@ -88,12 +88,14 @@ def maintain(desk: Desk, tasks: dict[str, str]) -> dict[str, list[float]]:
             took.setdefault(name, []).append((time.perf_counter() - started) * 1000)
 
     with desk.hub.pool.connection() as connection:
-        repo_1, repo_20 = (
-            connection.execute(
-                "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s", (org, f"example-org/repo-{n}")
-            ).fetchone()[0]
-            for n in (1, 20)
-        )
+        repos = {
+            str(name): repo_id
+            for repo_id, name in connection.execute(
+                "SELECT id, full_name FROM hub.core_repo WHERE org_id = %s AND full_name = ANY(%s)",
+                (org, ["example-org/repo-1", "example-org/repo-20"]),
+            ).fetchall()
+        }
+    repo_1, repo_20 = repos["example-org/repo-1"], repos["example-org/repo-20"]
     for number in range(1, 2 * WRITES, 2):
         # a working link of the other person's task on one of its own pull requests (odd numbers): no answer changes
         timed(
