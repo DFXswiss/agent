@@ -79,7 +79,10 @@
           "$ref": "#/$defs/count"
         }
       },
-      "required": ["passkeys", "agents"],
+      "required": [
+        "passkeys",
+        "agents"
+      ],
       "additionalProperties": false
     },
     "session": {
@@ -92,7 +95,10 @@
           "$ref": "#/$defs/maybe_time"
         }
       },
-      "required": ["started_at", "expires_at"],
+      "required": [
+        "started_at",
+        "expires_at"
+      ],
       "additionalProperties": false
     },
     "passkey": {
@@ -137,7 +143,11 @@
         },
         "kind": {
           "type": "string",
-          "enum": ["local", "remote", "hosted"]
+          "enum": [
+            "local",
+            "remote",
+            "hosted"
+          ]
         },
         "created_at": {
           "$ref": "#/$defs/maybe_time"
@@ -166,7 +176,10 @@
         },
         "role": {
           "type": "string",
-          "enum": ["admin", "member"]
+          "enum": [
+            "admin",
+            "member"
+          ]
         },
         "own": {
           "type": "boolean"
@@ -186,7 +199,10 @@
           "uniqueItems": true,
           "items": {
             "type": "string",
-            "enum": ["registered_at", "times"]
+            "enum": [
+              "registered_at",
+              "times"
+            ]
           }
         },
         "counts": {
@@ -207,7 +223,12 @@
                   "$ref": "#/$defs/count"
                 }
               },
-              "required": ["passkeys", "agents", "permanent", "sessions"],
+              "required": [
+                "passkeys",
+                "agents",
+                "permanent",
+                "sessions"
+              ],
               "additionalProperties": false
             },
             {
@@ -279,7 +300,11 @@
               "$ref": "#/$defs/count"
             }
           },
-          "required": ["total", "admins", "members"],
+          "required": [
+            "total",
+            "admins",
+            "members"
+          ],
           "additionalProperties": false
         },
         "access": {
@@ -299,7 +324,12 @@
               "$ref": "#/$defs/count"
             }
           },
-          "required": ["permanent", "passkeys", "agents", "sessions"],
+          "required": [
+            "permanent",
+            "passkeys",
+            "agents",
+            "sessions"
+          ],
           "additionalProperties": false
         },
         "inactive": {
@@ -316,11 +346,20 @@
               "$ref": "#/$defs/count"
             }
           },
-          "required": ["org", "platform"],
+          "required": [
+            "org",
+            "platform"
+          ],
           "additionalProperties": false
         }
       },
-      "required": ["as_of", "accounts", "access", "inactive", "devices"],
+      "required": [
+        "as_of",
+        "accounts",
+        "access",
+        "inactive",
+        "devices"
+      ],
       "additionalProperties": false
     }
   }

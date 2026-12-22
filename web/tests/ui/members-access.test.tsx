@@ -1,8 +1,9 @@
 // U-WEB-ui-members-access (ADR-1811): "Konten und Zugänge" on the members page, in jsdom against the org world of
 // tests/core/org/world.ts with the hub's answer of `GET /v1/orgs/{org}/access` simulated: the summary of five figures
-// with its detail closed until asked for, the columns of the member table, a person's details on request, the
+// with its detail closed until asked for, the column of the member table, a person's details on request, the
 // restricted times, singular and plural in English and German, the loading, failure, counting and cut-list states,
-// the reads on entry and after a change of the log, and nothing at all for a member who is no admin.
+// the reads on entry and after a change of the log, no read while the page is hidden, the switch to another
+// organization (loading, never the earlier organization's figures) and nothing at all for a member who is no admin.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
