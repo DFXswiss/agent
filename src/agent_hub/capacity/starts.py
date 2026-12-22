@@ -384,13 +384,20 @@ def _admit_run(
             now=now,
         )
         return ("placed", None), runplace.answer(attempt)
-    if not any(
-        disk.judge(item.capacity, disk.need_mib(req.cpus, sized[item.device_id])) != disk.NEVER
+    # a device held back after it refused or lost this ticket is judged again once the hold is over (never for good):
+    # it counts for whether the run can ever fit, so a refusal never turns a ticket `impossible` (ADR-1776 section 2)
+    judged = {**sized, **{device: cls for device, cls in held.items() if cls in wanted}}
+    ever = {
+        item.device_id
         for item in candidates
-        if item.device_id in sized
-    ):
+        if item.device_id in judged
+        and disk.judge(item.capacity, disk.need_mib(req.cpus, judged[item.device_id])) != disk.NEVER
+    }
+    if not ever:
         return (IMPOSSIBLE, DISK), None
-    return ("waiting", BUSY if fits_somewhere else DISK), None
+    # only a held device can ever take it: the run waits `refused` for the hold, not bounded by the backstop
+    held_only = not fits_somewhere and ever <= set(held)
+    return ("waiting", REFUSED if held_only else BUSY if fits_somewhere else DISK), None
 
 
 def run_classes(cpus: int, declared: Declared | None) -> tuple[str, ...]:

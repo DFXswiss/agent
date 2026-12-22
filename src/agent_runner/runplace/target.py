@@ -95,6 +95,8 @@ class Target:
     """Seconds between two looks of a waiting step (a broken stream joined again, the cancel watch)."""
     tasks: dict[str, asyncio.Task[None]] = field(default_factory=dict)
     stops: dict[str, str] = field(default_factory=dict)
+    carried: set[str] = field(default_factory=set)
+    """The attempts whose carry ended under this daemon and the hub still lists (`follow`): each is carried once."""
     kept: set[str] = field(default_factory=set)
     """The attempts whose sealed result this device keeps (`runner.placed_result`): never carried out again."""
     resumed: asyncio.Future[None] | None = None
@@ -105,9 +107,13 @@ class Target:
         """Start a task for every attempt the hub newly lists, stop every one it no longer lists; the first pass of the
         daemon also offers the results it kept before a restart (`resume`). An attempt listed `running` that this daemon
         does not carry (it ran under this daemon before a restart) is never taken up again: the hub's lease ends it
-        `lost`, and the run never starts twice (module docstring, step 3)."""
+        `lost`, and the run never starts twice (module docstring, step 3). An attempt this daemon carried to its end is
+        never carried again while the hub still lists it (`carried`): a carry that failed after the hub's `go`, or a
+        setup the lifetime cut after the start already counted, is left to the hub's lease, never taken up again with a
+        new VM."""
         if self.resumed is None:
             self.resumed = asyncio.ensure_future(self.resume())
+        self.carried &= {str(order["placement_id"]) for order in orders}  # the hub no longer lists the others
         listed = {
             str(order["placement_id"]): order
             for order in orders
@@ -117,10 +123,11 @@ class Target:
         for placement, task in list(self.tasks.items()):
             if task.done():
                 self.tasks.pop(placement)
+                self.carried.add(placement)
             elif placement not in listed:
                 self.stops[placement] = "withdrawn"
         for placement, order in listed.items():
-            if placement not in self.tasks and placement not in self.stops:
+            if placement not in self.tasks and placement not in self.stops and placement not in self.carried:
                 self.tasks[placement] = asyncio.ensure_future(self.carry(order))
 
     # -- one attempt ---------------------------------------------------------------------------------------------

@@ -513,6 +513,35 @@ def test_a_restarted_target_never_takes_up_an_attempt_that_runs(tmp_path: Path) 
     assert asyncio.run(body()) == [OWN]
 
 
+def test_an_attempt_whose_carry_ended_is_never_carried_again_while_the_hub_lists_it(tmp_path: Path) -> None:
+    """Review 2 of #1776: a carry that ended while the hub still lists its attempt `running` (it failed after the hub's
+    `go`, or the lifetime cut its setup after the start already counted) is never taken up again with a new VM - not
+    on any later pass while the hub lists it; the hub's lease ends it `lost`. Once the hub no longer lists it, nothing
+    of it stays (`carried`)."""
+    made, _logs = make(tmp_path, Hub([{"state": "running"}]))
+    carries: list[str] = []
+
+    async def carry(order: Mapping[str, Any]) -> None:
+        carries.append(str(order["placement_id"]))
+
+    made.carry = carry  # type: ignore[method-assign]
+
+    async def body() -> None:
+        made.resumed = asyncio.get_running_loop().create_future()  # no kept results in this scene
+        made.resumed.set_result(None)
+        made.follow([{**ORDER, "state": "accepted"}])  # carried once
+        await asyncio.sleep(0)
+        for _ in range(6):  # the carry ended; the hub still lists the attempt, now `running`
+            made.follow([{**ORDER, "state": "running"}])
+            await asyncio.sleep(0)
+        assert made.carried == {PLACEMENT}
+        made.follow([])  # the lease ended it: the hub no longer lists it
+        assert made.carried == set()
+
+    asyncio.run(body())
+    assert carries == [PLACEMENT]
+
+
 def test_an_end_the_hub_did_not_confirm_is_reported_again_before_each_offer(tmp_path: Path) -> None:
     """The hub was away when the target reported `ended`: the report goes again before every offer of the
     result until the hub answers it, so the source learns the end and takes the result instead of `vm_lost`."""

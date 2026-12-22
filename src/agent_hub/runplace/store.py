@@ -166,15 +166,17 @@ verified membership log, which every device of its workgroups holds) - each judg
 
 def eligible_targets(
     connection: Connection, source: str, devices: Iterable[str], work_start: int, now: datetime, *, org: UUID
-) -> tuple[dict[str, str], bool]:
+) -> tuple[dict[str, str], dict[str, str]]:
     """`device -> vm_class` of the devices of `devices` and the source a run of the ticket `work_start` may be placed
     on - the source among them, judged like every other (rule E-92: the same path on one device or two): devices that
     take part in placed runs of `org` (`PARTICIPANT_SQL`), of a known class, that announced `run.placed`, without an
     attempt of this ticket that ended `refused` or `lost` within `REFUSAL_HOLD` (a device that refused the start is not
     asked for it again at once; after the hold it is judged like every other, so no refusal bars a device for good).
     Empty while the source itself is no such device - its runner could neither seal to a target nor open a result; the
-    ticket then waits `ineligible` and confers no local permission. With it, whether a device was left out only by that
-    hold (the ticket then waits `refused`, which the backstop does not bound, until the hold is over). One statement."""
+    ticket then waits `ineligible` and confers no local permission. With it, `device -> vm_class` of the devices left
+    out only by that hold: while there are any the ticket waits `refused`, which the backstop does not bound, until the
+    hold is over, and they still count for whether the run can ever fit (`starts._admit_run`, `impossible`). One
+    statement."""
     wanted = sorted({str(item) for item in devices} | {source})
     rows = connection.execute(
         "SELECT d.id::text, d.vm_class, EXISTS (SELECT 1 FROM hub.run_placement p WHERE p.work_start = %s"
@@ -183,8 +185,8 @@ def eligible_targets(
         (work_start, now - REFUSAL_HOLD, wanted, org, RUN_PLACED),
     ).fetchall()
     if source not in {str(row[0]) for row in rows}:
-        return {}, False
-    held = any(row[2] for row in rows if row[1] is not None)
+        return {}, {}
+    held = {str(row[0]): str(row[1]) for row in rows if row[1] is not None and row[2]}
     return {str(row[0]): str(row[1]) for row in rows if row[1] is not None and not row[2]}, held
 
 

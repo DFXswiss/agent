@@ -291,6 +291,29 @@ def test_a_refusal_holds_the_device_back_only_for_a_while(scene: Moves) -> None:
     assert poll(scene, session, op).json()["state"] == "placed"
 
 
+def test_a_refusal_never_makes_a_run_impossible_beside_a_device_that_can_never_hold_it(scene: Moves) -> None:
+    """Review 2 of #1776: `A` can never hold an 8-core run's disk (its largest VM is 60 GiB), `B` can. `B` refuses the
+    attempt: while `B` is held back the ticket waits `refused` - never `impossible`, since `B` is judged again after the
+    hold - and it is placed on `B` once the hold is over."""
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.short, FULL)
+    assert disk.need_mib(8, "M6") > FULL[disk.MAX]
+    op = operation(scene, session)
+    answer = poll(scene, session, op, cpus=8).json()
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
+    refused = scene.fleet.client(scene.room).post(
+        REPORT, json={"placement_id": answer["placement_id"], "event": "refused", "reason": "lifetime"}
+    )
+    assert refused.json() == {"state": "refused", "go": False}
+    scene.desk.hub.clock.advance(4)
+    assert poll(scene, session, op, cpus=8).json() == {"state": "unplaced", "reason": "refused"}
+    scene.desk.hub.clock.advance(int(store.REFUSAL_HOLD.total_seconds()) + 1)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, ROOMY)
+    again = poll(scene, session, op, cpus=8).json()
+    assert (again["state"], again["device_id"]) == ("placed", scene.room.id)
+
+
 def test_the_ticket_is_bound_to_its_operation(scene: Moves) -> None:
     """Another type, another session's operation or an ended one is `404`; the same ticket with another operation,
     another ticket of the operation with other cores, and a close with another operation are `409`."""
