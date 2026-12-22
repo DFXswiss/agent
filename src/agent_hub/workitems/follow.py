@@ -23,7 +23,10 @@ parent's topic is never moved again - and a step rolled back by a crash is done 
 
 **Failures.** A step that fails is rolled back whole. A deadlock, a serialization failure, a lock or statement timeout
 and a lost connection are transient: the follow is taken again after a pause (`backoff`), at most `ATTEMPTS_MAX` times
-in a row, then it ends `failed` with the reason `attempts_exhausted`. A topic whose key numbers ran out ends it at once,
+in a row, then it ends `failed` with the reason `attempts_exhausted`; a step that moves sub-tasks, or the end of the
+follow, sets the failed steps in a row (`attempts`) back to 0, and a failure counts only against the follow it was a
+step of, never against a new one a move of the parent started meanwhile. A topic whose key numbers ran out ends it at
+once,
 `failed` with `keys_exhausted` (the request refuses a move whose sub-tasks do not fit, `room`, so only numbers another
 task took meanwhile run out). A failed follow leaves the remaining sub-tasks in their topic; a new move of the parent
 starts a new follow.
@@ -170,19 +173,21 @@ def running(connection: Connection, task: UUID) -> bool:
 
 @dataclass(frozen=True)
 class Follow:
-    """A follow the job takes: the parent, its place and who moved it."""
+    """A follow the job takes, as `due` read it before any lock: the parent and its place, which never change for a
+    task, and `requested_at`, the identity of that follow (a new move of the parent replaces the row with a later
+    one). Who moved the parent and the failed steps in a row are read under the row's lock (`step`, `failed`), never
+    from here: a move that commits between `due` and the lock replaces both."""
 
     task_id: UUID
     org_id: UUID
     wg_id: UUID
-    requested_by: UUID
-    attempts: int
+    requested_at: datetime
 
 
 def due(connection: Connection, now: datetime) -> Follow | None:
     """The running follow whose turn it is (the oldest `next_at`), None when none is."""
     found = connection.execute(
-        "SELECT task_id, org_id, wg_id, requested_by, attempts FROM hub.task_follow"
+        "SELECT task_id, org_id, wg_id, requested_at FROM hub.task_follow"
         " WHERE state = 'running' AND next_at <= %s ORDER BY next_at, task_id LIMIT 1",
         (now,),
     ).fetchone()
@@ -191,24 +196,35 @@ def due(connection: Connection, now: datetime) -> Follow | None:
 
 def step(connection: Connection, follow: Follow, now: datetime, effects: Effects) -> int | None:
     """One step of `follow` (module docstring): the number of sub-tasks it moved, 0 when none is left to move but
-    their frames are owed (`frame`), None when the follow ended (or another pass ended it meanwhile)."""
+    their frames are owed (`frame`), None when the follow ended (or another pass ended it meanwhile, or it is not due
+    any more). Everything it acts on is read under its locks: the follow as it is now - who moved the parent last,
+    whether frames are owed, the failed steps in a row -, the parent's topic, the sub-tasks; a move that committed
+    after `due` read the follow is the one the step carries out, under that move's person. A step that moves
+    sub-tasks or ends the follow is a step that did not fail: the failed steps in a row are 0 again."""
     store.lock_tree(connection, follow.wg_id)
     store.lock_keys(connection, follow.org_id)
     held = connection.execute(
-        "SELECT frames FROM hub.task_follow WHERE task_id = %s AND state = 'running' FOR UPDATE", (follow.task_id,)
+        "SELECT frames, requested_by, attempts FROM hub.task_follow"
+        " WHERE task_id = %s AND state = 'running' AND next_at <= %s FOR UPDATE",
+        (follow.task_id, now),
     ).fetchone()
     if held is None:
         return None
+    frames, requested_by, attempts = held
     parent = connection.execute("SELECT topic_id FROM hub.task WHERE id = %s", (follow.task_id,)).fetchone()
     topic = cast(UUID | None, cast(tuple[Any], parent)[0])
     batch = [row[0] for row in connection.execute(_PENDING, (follow.task_id, topic, BATCH)).fetchall()]
     if not batch:
-        if held[0]:
+        if frames:
+            # not yet a success: the frames may still fail (`frame`), and their failures count in a row
             return 0
         connection.execute(
-            "UPDATE hub.task_follow SET state = 'done', finished_at = %s WHERE task_id = %s", (now, follow.task_id)
+            "UPDATE hub.task_follow SET state = 'done', attempts = 0, finished_at = %s WHERE task_id = %s",
+            (now, follow.task_id),
         )
         return None
+    if attempts:
+        connection.execute("UPDATE hub.task_follow SET attempts = 0 WHERE task_id = %s", (follow.task_id,))
     lock_tasks(connection, batch)
     before = _values(connection, batch)
     connection.execute("UPDATE hub.task SET topic_id = %s WHERE id = ANY(%s::uuid[])", (topic, batch))
@@ -217,7 +233,7 @@ def step(connection: Connection, follow: Follow, now: datetime, effects: Effects
         " WHERE t.id = ANY(%s::uuid[]) ORDER BY t.created_at, t.id",
         (batch,),
     ).fetchall()
-    actor = Actor("user", follow.requested_by)
+    actor = Actor("user", requested_by)
     head = {"topic_id": None if topic is None else str(topic), "cause": PARENT_MOVED}
     append_audits(
         connection,
@@ -263,7 +279,7 @@ def frame(context: Any, follow: Follow) -> None:
 def ended(connection: Connection, follow: Follow, now: datetime) -> None:
     """The end of `follow` once its frames are sent: only while it owes them and nothing is left to move."""
     connection.execute(
-        "UPDATE hub.task_follow f SET state = 'done', frames = false, finished_at = %s"
+        "UPDATE hub.task_follow f SET state = 'done', frames = false, attempts = 0, finished_at = %s"
         " WHERE f.task_id = %s AND f.state = 'running' AND f.frames AND NOT EXISTS ("
         f" SELECT 1 FROM hub.task t JOIN hub.task p ON p.id = f.task_id WHERE {_SUBTASK.replace('%s', 'f.task_id')}"
         " AND t.topic_id IS DISTINCT FROM p.topic_id)",
@@ -293,18 +309,27 @@ def backoff(attempts: int) -> timedelta:
 
 def failed(connection: Connection, follow: Follow, now: datetime, reason: str | None) -> None:
     """A step of `follow` failed (`reason`: a final reason, None for a transient failure): the follow is taken again
-    after its pause, or ends `failed` with its reason."""
-    attempts = follow.attempts + 1
+    after its pause, or ends `failed` with its reason. Only the follow `due` read counts the failure (`requested_at`):
+    a move of the parent that replaced it meanwhile started a new follow, which this failure does not touch. The
+    failed steps in a row are read under the row's lock and raised in the statement itself."""
+    found = connection.execute(
+        "SELECT attempts FROM hub.task_follow WHERE task_id = %s AND state = 'running' AND requested_at = %s"
+        " FOR UPDATE",
+        (follow.task_id, follow.requested_at),
+    ).fetchone()
+    if found is None:
+        return
+    attempts = int(found[0]) + 1
     if reason is None and attempts < ATTEMPTS_MAX:
         connection.execute(
-            "UPDATE hub.task_follow SET attempts = %s, next_at = %s WHERE task_id = %s AND state = 'running'",
-            (attempts, now + backoff(attempts), follow.task_id),
+            "UPDATE hub.task_follow SET attempts = attempts + 1, next_at = %s WHERE task_id = %s",
+            (now + backoff(attempts), follow.task_id),
         )
         return
     connection.execute(
-        "UPDATE hub.task_follow SET state = 'failed', attempts = %s, finished_at = %s, reason = %s"
-        " WHERE task_id = %s AND state = 'running'",
-        (min(attempts, ATTEMPTS_MAX), now, reason or ATTEMPTS_EXHAUSTED, follow.task_id),
+        "UPDATE hub.task_follow SET state = 'failed', attempts = LEAST(attempts + 1, %s), finished_at = %s,"
+        " reason = %s WHERE task_id = %s",
+        (ATTEMPTS_MAX, now, reason or ATTEMPTS_EXHAUSTED, follow.task_id),
     )
 
 

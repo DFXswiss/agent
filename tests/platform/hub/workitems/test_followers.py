@@ -350,7 +350,37 @@ def test_a_failed_step_is_taken_again_after_its_pause(desk: Desk, monkeypatch: p
     assert _run(desk) == 2
     assert _topics(desk, subs) == {b}
     assert _run(desk) == 0
-    assert _state(desk, story) == ("done", 1, None, UUID(b))
+    # the step that moved them did not fail: the failed steps in a row are 0 again
+    assert _state(desk, story) == ("done", 0, None, UUID(b))
+
+
+def test_only_failures_in_a_row_end_the_follow(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every other step fails: a step that moves sub-tasks sets the count back, so scattered failures never add up to
+    five, and every sub-task follows."""
+    a, b = topic(desk), topic(desk)
+    monkeypatch.setattr(follow, "BATCH", 1)
+    story, subs = _story(desk, a, 6)
+    assert fields(desk, story, {"topic_id": b}).status_code == 200
+    calls: list[int] = []
+
+    def append(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) % 2:
+            raise psycopg.errors.DeadlockDetected("deadlock detected")
+        return append_audits(*args, **kwargs)
+
+    monkeypatch.setattr(follow, "append_audits", append)
+    for _ in range(12):
+        _run(desk)
+        assert cast(tuple[Any, ...], _state(desk, story))[:3] in {
+            ("running", 0, None),
+            ("running", 1, None),
+            ("done", 0, None),
+        }
+        desk.hub.clock.advance(8)
+    assert len(calls) >= 11
+    assert _state(desk, story) == ("done", 0, None, UUID(b))
+    assert _topics(desk, subs) == {b}
 
 
 @pytest.mark.parametrize(
@@ -476,6 +506,64 @@ def test_a_second_move_while_a_step_runs_waits_and_replaces_the_follow(desk: Des
         story,
     )
     assert (b,) in kept
+
+
+def _move_after_due(desk: Desk, monkeypatch: pytest.MonkeyPatch, story: str, topic_id: str, actor: Any) -> None:
+    """The job's next `due` reads the follow, then a move of the parent by `actor` commits, before the step takes its
+    locks (the move a step waits for at `TREE_LOCK`)."""
+    real = follow.due
+    moved: list[int] = []
+
+    def due(connection: Any, now: Any) -> Any:
+        found = real(connection, now)
+        if found is not None and not moved:
+            moved.append(1)
+            desk.hub.clock.advance(1)
+            answer = fields(desk, story, {"topic_id": topic_id}, actor)
+            assert answer.status_code == 200, answer.text
+        return found
+
+    monkeypatch.setattr(follow, "due", due)
+
+
+def test_a_move_after_the_job_read_the_follow_is_audited_under_its_person(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b, c = topic(desk), topic(desk), topic(desk)
+    story, subs = _story(desk, a, 2)
+    writer, admin = desk.scene.writer, desk.scene.admin
+    assert fields(desk, story, {"topic_id": b}).status_code == 200
+    _move_after_due(desk, monkeypatch, story, c, admin)
+    assert _run(desk) == 2
+    assert _topics(desk, subs) == {c}
+    assert desk.rows("SELECT requested_by FROM hub.task_follow WHERE task_id = %s", story) == [(UUID(admin.id),)]
+    actors = desk.rows(
+        "SELECT actor_id, detail ->> 'topic_id' FROM hub.audit WHERE task_id = ANY(%s::uuid[])"
+        " AND action = 'task.fields' AND detail ->> 'cause' = 'parent_moved'",
+        subs,
+    )
+    assert actors == [(UUID(admin.id), c)] * 2
+    assert UUID(writer.id) not in {actor for actor, _topic in actors}
+
+
+def test_a_failure_of_a_replaced_follow_does_not_count_against_the_new_one(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b, c = topic(desk), topic(desk), topic(desk)
+    story, subs = _story(desk, a, 2)
+    assert fields(desk, story, {"topic_id": b}).status_code == 200
+    # four failures in a row, then the job reads the follow, a new move replaces it, and the step fails once more
+    calls = _failing(monkeypatch, psycopg.errors.DeadlockDetected("deadlock detected"), 5)
+    for pause in (1, 2, 4, 8):
+        assert _run(desk) == 0
+        desk.hub.clock.advance(pause)
+    assert _state(desk, story) == ("running", 4, None, UUID(b))
+    _move_after_due(desk, monkeypatch, story, c, desk.scene.writer)
+    # the fifth failure was a step of the replaced follow: the new one is untouched and its next step moves them
+    assert _run(desk) == 2
+    assert len(calls) == 6
+    assert _state(desk, story) == ("done", 0, None, UUID(c))
+    assert _topics(desk, subs) == {c}
 
 
 def test_a_sub_task_s_topic_is_the_job_s_while_its_parent_follows(desk: Desk) -> None:
