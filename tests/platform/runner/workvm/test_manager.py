@@ -3294,7 +3294,7 @@ def test_an_image_build_keeps_the_disk_of_its_cores_and_a_ci_check_of_the_same_c
     cap_gib = vm_size.run_disk_gib(vm_size.DEFAULT_CLASS)
     cores_gib = vm_size.CLASSES[vm_size.DEFAULT_CLASS].size(4).disk_gib  # type: ignore[union-attr]
     assert (vm_size.DEFAULT_CLASS, cores_gib, cap_gib) == ("M6", 60, 15)
-    assert (built.scope, built.cpus, built.disk_gib) == ("ci", 4, cores_gib)  # sized by its scope: 15 GiB
+    assert (built.scope, built.cpus, built.disk_gib) == ("ci", 4, cores_gib)  # without `BUILD_DISK`: 15 GiB
     assert f'.disk="{cores_gib}GiB"' in world.sets[built.lima_name]
     assert (checked.scope, checked.cpus, checked.disk_gib) == ("ci", 4, cap_gib)
     assert f'.disk="{cap_gib}GiB"' in world.sets[checked.lima_name]

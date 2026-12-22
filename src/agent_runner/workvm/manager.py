@@ -1808,7 +1808,7 @@ class WorkVms:
                 self._measured(pooled, {"queue": 0.0})
                 return pooled
 
-        def build(slot: int) -> WorkVm:
+        def row_for(slot: int) -> WorkVm:
             return self._row(
                 session,
                 scope=scope,
@@ -1841,8 +1841,8 @@ class WorkVms:
 
         async def attempt() -> WorkVm | None:
             """A ready pool entry (`running`, `POOL_CPUS` only), else a free slot with RAM and disk: the row
-            `build(slot)` (`starting`). A ready pool entry gives its slot, RAM and disk back to a request that does not
-            fit otherwise, the oldest stopped VM its disk - neither while the volume of the slot homes is away: the
+            `row_for(slot)` (`starting`). A ready pool entry gives its slot, RAM and disk back to a request that does
+            not fit otherwise, the oldest stopped VM its disk - neither while the volume of the slot homes is away: the
             deletion would count as done while the disk stays out of sight (`volume_away`). Every try checks the hub's
             cap again (ADR-1836): a start that waited in the queue while the cap came takes nothing and fails with
             `vm_size_invalid` before it claims a slot."""
@@ -1863,7 +1863,7 @@ class WorkVms:
                         if fits and not disk and waiter.admit is not None:
                             waiter.admit.reason = DISK  # the admission let it through; the device's disk holds it back
                         if slot is not None and fits and disk:
-                            row = build(slot)
+                            row = row_for(slot)
                             waiter.workvm_id = row.id
                             inserted = await self._insert(row)
                             self._allocate(inserted.id, scope)  # its life starts here, after the queue (ADR-1849)

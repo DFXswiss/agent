@@ -15,8 +15,9 @@ Additive.
 
 - `api/device-work-start.request.json`: the optional `purpose` (`work`, `test_run`, `ci`, the purposes of ADR-1836).
   The hub's need of a `test_run` or `ci` start is the class's `run_disk_gib`, of every other start the disk of its
-  cores; without `purpose` every start is a `work` start, also of the kind `ci`: only an older runner sends none, and
-  it still clones the disk of its cores, which the hub (deployed first) must reserve.
+  cores; without `purpose` every start is a `work` start, also of the kind `ci`: an older runner sends none, and so
+  does an image build (point 7 of the ADR-1085 addendum of 2026-12-22); both clone the disk of their cores, which the
+  hub (deployed first) must reserve.
 - An older hub refuses the field (the request takes no other field): the hub first, as with every change of the
   device API.
 

@@ -130,9 +130,10 @@ class Request(BaseModel):
 
     @property
     def disk_purpose(self) -> str:
-        """The purpose that sizes the disk: the named purpose, else `work` for every kind. Only an older runner names
-        none, and it still clones the disk of its cores also for a `ci` start (the hub is deployed first), so a start
-        without `purpose` reserves that disk, never the capped `run_disk_gib`."""
+        """The purpose that sizes the disk: the named purpose, else `work` for every kind. An older runner names none
+        (the hub is deployed first), and so does an image build (ADR-1085 addendum of 2026-12-22, point 7); both clone
+        the disk of their cores also for a `ci` start, so a start without `purpose` reserves that disk, never the
+        capped `run_disk_gib`."""
         return self.purpose or "work"
 
 
