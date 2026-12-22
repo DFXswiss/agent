@@ -18,7 +18,9 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 - `write_pull`: one pull request in full, with its checks, its A38 reviews, the computed state (merge state, CI,
   reviews, class, `counted`, `merge_ready`, `release`) and its change rows; for a new pull request or a changed title
   also the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the repository's claim
-  lock taken before the row's (`tasks.lock_claims`), so it never waits for a task's close that waits for its row.
+  lock taken before the row's (`tasks.lock_claims`), so it never waits for a task's close that waits for its row;
+  each review row with whether a valid Review 2 record blocks the merge (`hub.core_review.blocks_merge`,
+  `blocks_merge_of`).
 
 The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
 CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
@@ -298,6 +300,10 @@ class Stored:
     """The policy's Review 2 model the stored runs were counted under (`hub.core_pull.review2_model`, written by
     `write_pull`): a reconciliation reads the pull request once more when the policy names another model for its base
     now (a release that changes the policy or accepts the preferred model's program, `reader._differs`)."""
+    unflagged: bool = False
+    """The open pull request's current head has a valid Review 2 row with defects whose `blocks_merge` is not written
+    (a row of a reader before hub migration `20261221221500_core_pull_order_review2`): the reconciliation reads it once
+    more (`reader._differs`), which writes the flag (`_write_reviews`, `mark_unlisted`)."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -319,14 +325,24 @@ class Stored:
         )
 
 
+_UNFLAGGED = (
+    "(p.state = 'open' AND EXISTS (SELECT 1 FROM hub.core_review v WHERE v.repo_id = p.repo_id"
+    " AND v.number = p.number AND v.head_sha = p.head_sha AND v.run = 2 AND v.result = 'defects'"
+    " AND v.blocks_merge IS NULL))"
+)
+"""`Stored.unflagged` of a row of `hub.core_pull` named `p` (by the index of `hub.core_review` on repository, number
+and time)."""
+
+
 def stored_pulls(connection: Any, repo: Repo) -> dict[int, Stored]:
     rows = connection.execute(
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
         " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
         " review2_result, review2_head_sha, class, merge_ready, EXISTS (SELECT 1 FROM hub.core_review v"
         " WHERE v.repo_id = p.repo_id AND v.number = p.number AND v.head_sha = p.head_sha AND v.run = 2"
-        " AND v.result <> 'invalid' AND NOT v.model_read), p.review2_count > 0, p.review2_model"
-        " FROM hub.core_pull p WHERE p.repo_id = %s",
+        " AND v.result <> 'invalid' AND NOT v.model_read), p.review2_count > 0, p.review2_model, "
+        + _UNFLAGGED
+        + " FROM hub.core_pull p WHERE p.repo_id = %s",
         (repo.id,),
     ).fetchall()
     found: dict[int, Stored] = {}
@@ -383,7 +399,9 @@ def _merge_state(pull: Pull, before: dict[str, Any] | None, now: datetime) -> tu
 
 
 def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[Any], now: datetime) -> bool:
-    """The A38 review comments of `pull` (`hub.core_review`); True when one is new or changed."""
+    """The A38 review comments of `pull` (`hub.core_review`), each with whether it blocks the merge
+    (`blocks_merge_of`, written in the same upsert, so a record that reads as Review 1 or invalid now clears its flag
+    with its run and result); True when one is new or changed (the flag alone shows on no read of section 7)."""
     rows = connection.execute(
         "SELECT comment_id, run, head_sha, result, defects, model FROM hub.core_review"
         " WHERE repo_id = %s AND number = %s",
@@ -396,10 +414,11 @@ def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[A
         # it at this read, which the reconciliation orders for it (`Stored.unmodelled`)
         connection.execute(
             "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
-            " model, model_read, author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s)"
+            " model, model_read, author, at, read_at, blocks_merge)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s, %s)"
             " ON CONFLICT (repo_id, comment_id) DO UPDATE SET run = EXCLUDED.run, head_sha = EXCLUDED.head_sha,"
             " result = EXCLUDED.result, defects = EXCLUDED.defects, model = EXCLUDED.model, model_read = true,"
-            " read_at = EXCLUDED.read_at",
+            " read_at = EXCLUDED.read_at, blocks_merge = EXCLUDED.blocks_merge",
             (
                 new_id(now),
                 repo.org_id,
@@ -414,6 +433,7 @@ def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[A
                 comment.author,
                 comment.at,
                 now,
+                blocks_merge_of(comment.body, review),
             ),
         )
         found = (review.run, review.head, review.result, review.defects, review.model)
@@ -615,6 +635,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     heavy = context.heavy if derived.release else frozenset()
     checks = _write_checks(connection, repo, pull.head_sha, pull.checks, heavy=heavy, now=now)
     reviews = _write_reviews(connection, repo, pull, reviewed, now)
+    mark_unlisted(connection, repo, pull.number, [comment.comment_id for comment, _review in reviewed])
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     return Written(answered or checks or reviews, mergeable_unanswered(pull))
 
@@ -625,3 +646,33 @@ _BUMPS = frozenset({"read_at", "written_by", "delivery_seq"})
 def mergeable_unanswered(pull: Pull) -> bool:
     """GitHub still computes the merge state of an open pull request."""
     return pull.state == "open" and pull.mergeable not in ("MERGEABLE", "CONFLICTING")
+
+
+def blocks_merge_of(body: str | None, review: a38_reviews.Review) -> bool | None:
+    """Whether a valid Review 2 record blocks the merge, as the guard reads its signal (the gate's own
+    `guard_copy._second_run_merge_signal`: true drafts, false clears); None for Review 1, an invalid record and a
+    record that gives no signal. The merge gate checks the model of a clearing record before its defects, so a record
+    with defects that does not block, of another model, is refused for its model (ADR-1882 decision 8 as amended on
+    2026-12-21, `agent_hub.openpulls.store.review2_due`)."""
+    from agent_hub.automerge.rules.guard_copy import _second_run_merge_signal  # noqa: PLC0415 - the gate's own reading
+
+    if review.run != 2 or review.result == "invalid":
+        return None
+    try:
+        payload = a38_reviews.parse_review_block(body or "")
+    except a38_reviews.ReviewError:
+        return None
+    return _second_run_merge_signal(payload)
+
+
+def mark_unlisted(connection: Any, repo: Repo, number: int, listed: Sequence[int]) -> None:
+    """After a write of the pull request, mark every valid Review 2 row with defects and no flag whose comment GitHub
+    no longer lists (`listed`: the review comments it listed) as blocking: no gate counts a comment it does not list,
+    and the reconciliation's read for a missing flag (`Stored.unflagged`) then ends, so each pull request is read at
+    most once for it. A blocking record orders no new Review 2 (`agent_hub.openpulls.store.review2_due`). One
+    statement by the index on repository and number; it writes only such rows."""
+    connection.execute(
+        "UPDATE hub.core_review SET blocks_merge = true WHERE repo_id = %s AND number = %s AND run = 2"
+        " AND result = 'defects' AND blocks_merge IS NULL AND NOT (comment_id = ANY(%s))",
+        (repo.id, number, list(listed)),
+    )

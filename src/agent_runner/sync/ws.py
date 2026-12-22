@@ -83,12 +83,11 @@ notices of the kind `supervision`, which a runner of version 4 drops; 6 since AD
 `work_max_cpus`, the cap of an ordinary work VM, which a runner of version 5 ignores; 7 since ADR-1882: the device state
 names `review2_models`, the hub's Review 2 model of each base, which a runner of version 6 ignores; 8 since the
 ADR-1417 addendum of 2026-12-21: the device state names the turn rules of a mode in `task_modes` and the hub answers
-the state of a core pull request, which a runner of version 7 ignores and reads from GitHub; 9 since ADR-1316 P9b: the
-runner hands the hub's moved-target rule to its guests and the hub's notices of the kind `moved_target`, and no longer
-checks the moved target branch itself, which a runner of version 8 still does - the hub lists that kind only to a
-runner of version 9 or later, so no session is answered twice; 10 since ADR-1316 P3: the conflict watch reports the
-hub's state of a covered core pull request (`pull`, `unbound`, `core_repos` of `GET /v1/device/pr-watch`), which a
-runner of version 9 ignores and reads from GitHub). The hub gives a
+the state of a core pull request, which a runner of version 7 ignores and reads from GitHub; 9 since the ADR-1892
+amendment of 2026-12-22: an active admin's click into the check for humans of an organization's login, its consents
+and its `vnc.open` of that login count, which a runner of version 8 drops; 10 since ADR-1316 P3: the conflict watch
+reports the hub's state of a covered core pull request (`pull`, `unbound`, `core_repos` of `GET /v1/device/pr-watch`),
+which a runner of version 9 ignores and reads from GitHub). The hub gives a
 device whose running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, never above
 this, and raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew
 7) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""

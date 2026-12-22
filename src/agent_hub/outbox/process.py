@@ -8,7 +8,10 @@
    earlier item of the same push) is `replayed`, another text is `409 origin_seq_conflict`; a resend whose receipt
    was pruned (ADR-030) is `replayed`. The next item must be position + 1; anything else is `409 origin_seq_gap` with
    `detail.expected` = stored position + 1. Both refusals end the push before any write, so a refused push changes
-   nothing.
+   nothing. Then the work VMs of the new `metrics` items without a newest row within the raw retention are locked
+   without waiting (`claim_workvms`, WORKVM-CAP):
+   the push ends before the first new item that names a work VM another push holds now, or that would take the push
+   over 256 work VMs; it is answered as after a reseal (`acked_through` = the item before, no later result).
 2. **Events first.** The `event` items among the new items are stored with **one** `append_events` call (their
    `origin_seq`s, the device as author) before any other effect, which keeps the lock order of `agent_hub.events.store`
    (org rows, scope heads, then the audit lock). If that call refuses, the events are stored one by one in savepoints
@@ -53,9 +56,10 @@ import pydantic
 from agent_hub.audit.chain import AuditRow, AuditRowInvalid, append_audit
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
+from agent_hub.monitoring.rollup import RAW_RETENTION
 from agent_hub.outbox import handlers_session
 from agent_hub.outbox.base import Connection, ItemContext, PushContext
-from agent_hub.outbox.bodies import EventBody, RawItem, parse
+from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, parse
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.transitions import TransitionRefused
@@ -227,6 +231,83 @@ def _content_refusal(error: HubError) -> str:
     return error.code
 
 
+WORKVM_CAP = METRICS_WORKVMS
+"""The most distinct work VM IDs the `metrics` items of one push may name (task 01a298c9, owner decision of
+2026-12-22): the push takes at most one lock per ID (`claim_workvms`), and the owner read of a `metrics` item probes
+each one (`handlers_metrics.NEWEST_WORKVM`). At most 256 locks a push, and with the hub's 10 device connections at
+most 2,560 of the database's shared lock table (64 per connection by default, 6,400 at 100 connections): the largest
+value measured within 100 ms with that room left (#1912, figures in docs/platform/hub-call-inventory.md, V2)."""
+CLAIM = (
+    "SELECT id FROM unnest(%s::text[]) AS id"
+    " WHERE NOT pg_try_advisory_xact_lock(hashtextextended('hub.workvm:' || id, 0))"
+)
+"""Try to lock each work VM ID a push may claim (none in `KNOWN`) without waiting (`claim_workvms`); returns the IDs
+another push holds now. A key two IDs share only makes one of their pushes end early."""
+
+
+def workvm_ids(item: RawItem) -> set[str]:
+    """The work VM IDs a `metrics` item names, read from its raw body (the item's own checks come later; anything that
+    is not a work VM ID of the contract's form is left out)."""
+    if item.item_kind != "metrics":
+        return set()
+    samples = item.body.get("samples")
+    if not isinstance(samples, list):
+        return set()
+    return {
+        entity
+        for sample in samples
+        if isinstance(sample, dict)
+        and sample.get("entity_kind") == "workvm"
+        and isinstance(entity := sample.get("entity_id"), str)
+        and entity.startswith("wvm-")
+        and len(entity) == 12
+    }
+
+
+KNOWN = (
+    "SELECT entity_id FROM hub.metric_latest WHERE entity_kind = 'workvm' AND entity_id = ANY(%s::text[]) AND ts >= %s"
+)
+"""The work VMs of a push with a newest row within the raw retention (`claim_workvms`), whose stored samples decide
+their owner: one read by the primary key for at most 256 IDs."""
+
+
+def claim_workvms(connection: Connection, now: datetime, planned: list[Planned]) -> list[Planned]:
+    """Before any other step of the push: lock the work VM IDs its new `metrics` items name that it may claim (below),
+    without waiting, in one statement. The push ends before the first new item that names an ID another push holds
+    now, so no push ever waits for another at a work VM (no deadlock, no lock wait), and a push that goes on sees in
+    its owner reads what an earlier push of another device committed (`handlers_metrics`). It also ends before the
+    first new item whose IDs would take it over `WORKVM_CAP`; the first new item is always taken, and one that alone
+    names more is refused by its body's model and locks nothing. A push that ends early is answered like one after a
+    reseal: `acked_through` names the item before, and the runner pushes the rest from there. Only the work VMs a push
+    may claim are locked: one with a newest row within the raw retention (`KNOWN`) has stored samples that decide its
+    owner - another device's push drops its samples in the checks without a write, the owner's own pushes run one
+    after the other (`device_stream`) - so it needs no lock, and a device that names another device's work VMs can
+    never hold that device's pushes back. Returns the items to process."""
+    ids: set[str] = set()
+    taken: list[tuple[Planned, set[str]]] = []
+    first = True
+    for entry in planned:
+        named: set[str] = set()
+        if not entry.resend:
+            named = workvm_ids(entry.item)
+            if len(named) > WORKVM_CAP:
+                named = set()  # the item itself is refused (`bodies.MetricsBody`): nothing of it is written
+            if not first and len(ids | named) > WORKVM_CAP:
+                break
+            ids |= named
+            first = False
+        taken.append((entry, named))
+    if ids:
+        ids -= {row[0] for row in connection.execute(KNOWN, (sorted(ids), now - RAW_RETENTION))}
+    held = {row[0] for row in connection.execute(CLAIM, (sorted(ids),))} if ids else set()
+    found: list[Planned] = []
+    for entry, named in taken:
+        if named & held:
+            break
+        found.append(entry)
+    return found
+
+
 def _poison(device: UUID, origin_seq: int, item_kind: str, error: Exception) -> str:
     """The code of a content refusal that is no `HubError` (`DATA_REFUSALS`), logged with the class of the refusal
     only: its text may carry a value of the item."""
@@ -349,6 +430,7 @@ def process(
     `agent_hub.outbox.handlers_audit`)."""
     last = _position(connection, device)
     planned = plan(connection, device, items, last)
+    planned = claim_workvms(connection, now, planned)
     push = PushContext(
         connection=connection,
         device=device,

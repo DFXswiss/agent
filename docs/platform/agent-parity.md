@@ -245,6 +245,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/subscriptions, the page "Refusals and limits" of one own subscription (`/subscriptions/limits/:subscription`, from its third level on the full list): every limit the hub made of it, newest first, with kind, time, status, model, record version, reason, until, what ended it and when, session, task and device (`GET /v1/subscriptions/{id}/limits`, SUB-LIMITS)
   - Command: `subscriptions limits --id --cursor`
   - State: done
+- Action: subscriptions-org
+  - Screen: screens/subscriptions, the section per organization "Waiting for your login or check as an admin of the organization" on the landing page and on `/subscriptions/all?waiting=1`: for every active admin the waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a)
+  - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
+  - State: done
 - Action: subscriptions-hours
   - Screen: screens/subscriptions, the bar chart "Token use per hour" below the chart "net free" (per hour of the range of that chart everybody's use of the subscriptions the page lists – every use of the own ones and of the workspace's by the sessions of the user's organizations –, one stacked part per line of the course – \"DFX Workspace\",
     \"View only\" – and provider and the user's own use of other subscriptions as a last part, the hub's `lines`; hours of the viewer's clock, also an hour without use; summed by the hub; SUB-HOURS, ADR-896; while the feature `workspace_usage` is on and an organization is active the page draws the whole workspace instead, the next row, ADR-896 §8)
@@ -510,9 +514,22 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/connect (an orchestrator of an account without a passkey confirms a remote pairing of a further one itself, KOR-62, ADR-432)
   - Command: `agents confirm --link --code`
   - State: done
+- Action: step-confirmations-list
+  - Screen: settings/confirmations (the person's open confirmations of steps of the person, ADR-1750 gap G1, feature `step_confirmation`)
+  - Command: `confirmations list`
+  - State: done
+- Action: step-confirmations-confirm
+  - Screen: settings/confirmations
+  - Command: (a fresh passkey assertion of the person: no agent confirms a step of the person, `agents.scope.EXCEPTIONS`)
+  - State: n/a
+- Action: step-confirmations-decline
+  - Screen: settings/confirmations
+  - Command: `confirmations decline --id`
+  - State: done
 - Action: agents-revoke
   - Screen: settings/agents
   - Command: `agents revoke --id --all` (ADR-082 section 4: the hub refuses the key, the agent is removed from every log with its R and the user's credential key rotated; revoking itself leaves every log first)
+    While the person's step confirmation decides (ADR-1750 gap G1), revoking all agents and revoking itself send the confirmed request first, write nothing before the decision and leave the clean-up to the user's other clients.
   - State: done
 - Action: agents-activity
   - Screen: settings/activity (the card "Security activity" at the end of the page "Account")
@@ -613,6 +630,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: members-list
   - Screen: screens/members (explicit and inherited access, ADR-058)
   - Command: `member list`
+  - State: done
+- Action: members-access
+  - Screen: screens/members (accounts and access for admins: passkeys, agent pairings, valid browser sessions; ADR-1811)
+  - Command: `member access --org`
   - State: done
 - Action: members-invite
   - Screen: screens/members
@@ -1299,7 +1320,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: open-pulls
   - Screen: screens/open-pulls (the landing page of the one entry "Pull Requests" and one repository's open pull requests; a calm page: the chart of the open pull requests over time, the hub's total and the repositories without a count, the first ten repositories of the setting and every one on its sub-page, a dash without a count; live; ADR-1516 sections 4, 5 and 8)
-  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`
+  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`, `api GET /v1/orgs/{org}/pulls/open-all`
   - State: done
 - Action: pull-overview-setting
   - Screen: screens/pull-overview (the organization's list of the repositories of that overview, one `owner/name` per line; an admin saves it, a member reads it; ADR-1516 section 1)
@@ -1310,19 +1331,19 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `repo ignore list --org`, `repo ignore add --org`, `repo ignore remove --org`
   - State: done
 - Action: task-watchers
-  - Screen: – (agent only until the web package WM-17 builds them on the task page: watch a task and stop watching it, the list of its watchers with the hub's total, add another person as a watcher; the creator, each assignee and each mentioned person watch by themselves; work management, behind its switch; ADR-906 §9, work package WM-16a)
+  - Screen: screens/task (the detail column of the tab "Details": "Watch" / "Stop watching", the hub's count and the first five watchers, "Add a watcher" for a writer; the full list `/o/:org/t/:task/watchers`; the creator, each assignee and each mentioned person watch by themselves; work management, behind its switch; ADR-906 §9, work packages WM-16a and WM-17)
   - Command: `task watch --task`, `task unwatch --task`, `task watchers --task --limit --before --add`
   - State: done
 - Action: task-mentions
-  - Screen: – (agent only until the web package WM-17 builds the mention picker: name to the hub whom a text of a task mentions – a prompt sent with the command, or a prompt or whiteboard entry written before –, so that the person watches the task and is notified; work management, behind its switch; ADR-906 §9, work package WM-16a)
+  - Screen: screens/task (the tab "Chat": "Mention a person" in the prompt; the page names them to the hub after it stored the prompt and says who was mentioned and skipped; `@<name>` in a prompt and in Markdown; behind the switch of work management; ADR-906 §9, WM-16a, WM-17; open gap: the web names a prompt's mentions only, not a whiteboard entry's, which `--event` can)
   - Command: `task mention --task --user --text|--event`
   - State: done
 - Action: notification-preferences
-  - Screen: – (agent only until the web package WM-17 builds the preferences page: the user's switch per notification kind of work management, stored with the settings on the hub; work management, behind its switch; ADR-906 §9, work package WM-16a)
+  - Screen: settings/work-notifications (the section "Notifications of tasks" on the page "Preferences": one switch per preference key of the hub's notification kinds, stored with the settings on the hub; work management, behind its switch; ADR-906 §9, work packages WM-16a and WM-17)
   - Command: `notifications settings --set`
   - State: done
 - Action: task-time
-  - Screen: – (agent only until the web package WM-17 builds time tracking on the task page: log work on a task with a sealed note, correct a log by one that replaces it, void a log, list the logs of a task with their notes, set the original and the remaining estimate, read the time of a task and the hub's sums over its children; work management, behind its switch; ADR-906 §9, work package WM-16b)
+  - Screen: screens/task (the tab "Details": estimates, time spent and sums with the children, "Change the estimates", "Log time" with a sealed note, the newest five logs with "Correct" and "Void"; the full list `/o/:org/t/:task/worklogs`; behind the switch of work management; ADR-906 §9, WM-16b, WM-17; open gap: the web logs only for the signed-in person, not for another as `--user` can)
   - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
   - State: done
 - Action: task-dates
@@ -1468,6 +1489,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: subscriptions-summary, subscriptions-history, subscriptions-preview, subscriptions-list
 - Route: `GET /v1/me/subscriptions/usage/hours`
   - Actions: subscriptions-hours
+- Route: `GET /v1/orgs/{org}/subscriptions`
+  - Actions: subscriptions-org
 - Route: `GET /v1/orgs/{org}/usage/hours`
   - Actions: subscriptions-workspace-hours
 - Route: `GET /v1/subscriptions/{id}`
@@ -1501,7 +1524,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `PUT /v1/vault/items/{id}/vm/sessions/{session}`
   - Actions: vault-confirm
 - Route: `POST /v1/me/recovery/begin`
-  - Actions: recovery-new
+  - Actions: recovery-new, step-confirmations-confirm
+- Route: `GET /v1/me/step-confirmations`
+  - Actions: step-confirmations-list
+- Route: `POST /v1/me/step-confirmations/{confirmation}/confirm`
+  - Actions: step-confirmations-confirm
+- Route: `POST /v1/me/step-confirmations/{confirmation}/decline`
+  - Actions: step-confirmations-decline
 - Route: `GET /v1/me/approval-passkeys`
   - Actions: release-keys-list
 - Route: `POST /v1/me/approval-passkeys/register/begin`
@@ -1706,6 +1735,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: open-pulls
 - Route: `GET /v1/orgs/{org}/pulls/open-history`
   - Actions: open-pulls
+- Route: `GET /v1/orgs/{org}/pulls/open-all`
+  - Actions: open-pulls
 - Route: `GET /v1/orgs/{org}/pull-overview`
   - Actions: pull-overview-setting
 - Route: `PUT /v1/orgs/{org}/pull-overview`
@@ -1754,6 +1785,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: members-invite-revoke
 - Route: `GET /v1/orgs/{org}/log`
   - Actions: org-list, members-list
+- Route: `GET /v1/orgs/{org}/access`
+  - Actions: members-access
 - Route: `GET /v1/orgs/{org}/support`
   - Actions: support-release-list
 - Route: `POST /v1/orgs/{org}/log`
@@ -1995,12 +2028,16 @@ Every request is audited with its agent for its user.
   - Hosted orchestrator: allowed, with the user's rights; among them task-fields (`task edit`: urgency, status, assignee, topic, title, description, labels, fields) and task-mode-on (way `tool`, chosen by the user)
   - Also: the auto-merge of a pull request, merge orders, the interval and bounds of a monitor, `pr show`, `pr list`, `repo ignore`, members, organizations, workgroups, devices, whiteboards, billing and the generic `api`
   - Reason: ADR-1528 §1 and §2
-- Actions: passkey-add, passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, recovery-new, credentials-rotate, the confirmation of a held message, session-orchestrator, the laptop bridge
-  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
-  - Reason: ADR-1528 §3: the person's passkey, the account's security and the person's approvals stay with the person
+- Actions: passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, credentials-rotate, the confirmation of a held message, the settings of those confirmations, session-orchestrator
+  - Hosted orchestrator: the agent tool runs the commands and the hub decides; while the feature `step_confirmation` is off the hub refuses the hosted orchestrator (`403 forbidden`)
+  - With the feature `step_confirmation` on: the hosted orchestrator and every local agent of an account with a passkey take each step only with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again)
+  - Reason: ADR-1750 gap G1, decision of 2026-12-19: one requirement for both sides; the person's passkey stays the person's
 - Actions: org-trust (`org catch-up --trust`)
-  - Hosted orchestrator: refused (`not_in_session`; hub `403 forbidden` for a log batch with a `trust` entry from an agent paired to a session); `org catch-up` without `--trust` runs
-  - Reason: ADR-1528 §3, ADR-082 §9.1: the person's confirmation of an organization is the account's security
+  - Hosted orchestrator: the command runs; the hub decides the log batch with a `trust` entry like the steps above (with the switch on the person's confirmation for both sides, off `403 forbidden` for an agent paired to a session)
+  - Reason: ADR-1750 gap G1, ADR-082 §9.1: the person's confirmation of an organization is the account's security
+- Actions: passkey-add, recovery-new, the laptop bridge
+  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
+  - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2)
 - Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
   - Reason: ADR-1528 §3: a check for humans is the person's (ADR-106 §1, E-39), and the provider's mailbox passwords are the owner's
@@ -2133,6 +2170,12 @@ persons.
   - Kind: person
 - Step: next:not_in_session
   - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it stays refused (ADR-1528 §3)
+  - Kind: built
+- Step: next:confirmation_required
+  - Way without a person: `agents revoke --id`, `credentials rotate`, `passkey remove --id` (an account of an agent alone has no passkey, so the hub admits its agent's step without a confirmation, ADR-1750 gap G1); `confirmations list` shows the open confirmations of an account with a passkey, whose person confirms them in the web client
+  - Kind: built
+- Step: next:confirmation_declined
+  - Way without a person: `confirmations list` (the person's decision stands until the confirmation expires; an account of an agent alone is never asked, ADR-1750 gap G1)
   - Kind: built
 - Step: next:remote.NEXT_WAITING
   - Way without a person: `agents confirm` (an account of an agent alone)

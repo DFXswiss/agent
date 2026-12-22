@@ -5,10 +5,16 @@ Every sample must describe the device itself, one of its VMs (`vm` row of the de
 refuses the whole item. A work VM sample (KOR-29) names the session the work VM belongs to (`session_id`), which must
 run on the device (`device:session`) or lie in a workgroup the device is assigned to and have registered a
 pull-request link (`session_of_workvm`: a CI VM of a pull request another device's session created, spec 16
-section 18.6); a sample of a work VM ID whose newest
-sample has another device or session is dropped (a device cannot write into the series of a foreign work VM, and an
-ID that two devices happen to draw - 32 random bits per device - costs only the samples of that work VM, never the
-whole item).
+section 18.6). Every work VM sample is checked with its own session, also when an earlier sample of the same work VM in
+the item named another one. A work VM stays with the device and session of its newest stored sample, or, while it has
+none, of its first sample in the item (body order); a sample of it that names another session, or whose newest stored
+sample has another device, is dropped - never stored under another session (a device cannot write into the series of
+a foreign work VM, and an ID that two devices happen to draw - 32 random bits per device - costs only the samples of
+that work VM, never the whole item). Two pushes that report the first samples of the same work VM at the same time do
+not both win: the second one ends before the item that names it while the first one holds its lock
+(`agent_hub.outbox.process.claim_workvms`), and on its next push reads the first one's samples and drops its own; the
+upsert of the newest row stays the claim behind that lock (`LATEST`), so a push that read the row before another
+push changed it drops that work VM's samples, newest row and test VM row.
 A sample whose key (`entity_kind`, `entity_id`, `ts`) is already stored is ignored (the same sample reported twice).
 The optional `cpus` of a VM or work VM sample (the configured vCPUs) is stored with it for the platform overview
 (`agent_hub.platform.fleet`), and so is the optional memory inside the VM with its light (`MEMORY_COLUMNS`,
@@ -35,15 +41,18 @@ a few milliseconds off each time, and every such sample kept a new version of th
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
+from psycopg import Cursor
 from psycopg.types.json import Jsonb
 
 from agent_hub.capacity.room import _readable_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring.read import MEMORY_COLUMNS
-from agent_hub.outbox.base import ItemContext, moment, session_on_device
+from agent_hub.outbox.base import ItemContext, moment, on_device
 from agent_hub.outbox.bodies import MetricSample, MetricsBody
 
 COLUMNS = (
@@ -69,17 +78,118 @@ COLUMNS = (
     "cpu_probe",
 )
 
-INSERT = (
-    f"INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, {', '.join(COLUMNS)})"
-    f" VALUES ({', '.join(['%s'] * (5 + len(COLUMNS)))}) ON CONFLICT DO NOTHING"
+KEY_TYPES = ("text", "text", "timestamptz", "uuid", "uuid")
+"""The types of `entity_kind`, `entity_id`, `ts`, `device_id` and `session_id` of `hub.metric_sample`."""
+COLUMN_TYPES = {
+    "cpu_ratio": "real",
+    "mem_used_bytes": "bigint",
+    "mem_limit_bytes": "bigint",
+    "disk_used_bytes": "bigint",
+    "disk_limit_bytes": "bigint",
+    "net_rx_bytes": "bigint",
+    "net_tx_bytes": "bigint",
+    "uptime_seconds": "bigint",
+    "reachable": "boolean",
+    "state": "text",
+    "free_vm_slots": "integer",
+    "free_mem_bytes": "bigint",
+    "cpus": "smallint",
+    "guest_mem_total_bytes": "bigint",
+    "guest_mem_available_bytes": "bigint",
+    "mem_reserve_bytes": "bigint",
+    "swap_total_bytes": "bigint",
+    "mem_psi_some_avg10": "real",
+    "mem_psi_some_avg60": "real",
+    "mem_psi_full_avg10": "real",
+    "mem_psi_full_avg60": "real",
+    "oom_kills": "bigint",
+    "mem_state": "text",
+    "mem_alarms": "text",
+    "cpu_busy_ratio": "real",
+    "cpu_job_busy_ratio": "real",
+    "cpu_psi_some_avg10": "real",
+    "cpu_psi_some_total_usec": "bigint",
+    "load1": "real",
+    "cpu_probe": "text",
+}
+"""The column type of each of `COLUMNS` in `hub.metric_sample`, the type its array is cast to in `INSERT`; `mem_alarms`
+(text[]) travels as its alarms joined by commas (`joined_alarms`), so a two-dimensional array is never needed."""
+_KEYS = ("entity_kind", "entity_id", "ts", "device_id", "session_id")
+_PICKED = ", ".join(
+    [*_KEYS, *(f"string_to_array(u.{name}, ',')" if name == "mem_alarms" else f"u.{name}" for name in COLUMNS)]
 )
+INSERT = (
+    f"INSERT INTO hub.metric_sample ({', '.join([*_KEYS, *COLUMNS])}) SELECT {_PICKED} FROM unnest("
+    + ", ".join(f"%s::{kind}[]" for kind in [*KEY_TYPES, *(COLUMN_TYPES[name] for name in COLUMNS)])
+    + f") WITH ORDINALITY AS u({', '.join([*_KEYS, *COLUMNS])}, n) ORDER BY n ON CONFLICT DO NOTHING"
+)
+"""Insert the kept samples of the item in one statement, one array per column, in body order (`ORDER BY n`): a sample
+whose key is already stored, or repeats an earlier sample of the item, is ignored (`ON CONFLICT DO NOTHING`)."""
+_NEWER = "CASE WHEN l.ts < EXCLUDED.ts THEN EXCLUDED.{0} ELSE l.{0} END"
 LATEST = (
     "INSERT INTO hub.metric_latest AS l (entity_kind, entity_id, ts, device_id, session_id, state)"
-    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts,"
-    " device_id = EXCLUDED.device_id, session_id = EXCLUDED.session_id, state = EXCLUDED.state WHERE l.ts < EXCLUDED.ts"
+    " SELECT u.entity_kind, u.entity_id, u.ts, u.device_id, u.session_id, u.state FROM unnest(%(kind)s::text[],"
+    " %(id)s::text[], %(ts)s::timestamptz[], %(device)s::uuid[], %(session)s::uuid[], %(state)s::text[])"
+    " WITH ORDINALITY AS u(entity_kind, entity_id, ts, device_id, session_id, state, n) ORDER BY n"
+    " ON CONFLICT (entity_kind, entity_id) DO UPDATE SET "
+    + ", ".join(f"{name} = {_NEWER.format(name)}" for name in ("ts", "device_id", "session_id", "state"))
+    + " WHERE CASE WHEN l.entity_kind = 'workvm' AND l.entity_id IN (SELECT unnest(%(fresh)s::text[]))"
+    " THEN (l.entity_id, l.xmin::text) IN (SELECT * FROM unnest(%(fresh)s::text[], %(seen)s::text[]))"
+    " ELSE l.ts < EXCLUDED.ts END"
+    " RETURNING l.entity_kind, l.entity_id"
 )
-"""Keep the newest sample of each entity of the item in `hub.metric_latest` (module docstring): an older sample, one
-reported twice or one that arrives after a newer one changes nothing."""
+"""Keep the newest sample of each entity of the item in `hub.metric_latest` (module docstring), one row per entity in
+the order of its key (`ORDER BY n` over the sorted rows): an older sample, one reported twice or one that arrives after
+a newer one changes nothing.
+
+It is also the claim of every fresh work VM of the item (`fresh`: one without a stored sample, which the item keeps):
+its row must still be the version `owners` read (`seen`: the row's `xmin`, NULL when there was none, which no row
+equals). The version, not the values: a claim whose samples are not newer than a stored row keeps the row's values,
+yet still writes a new version, so a second push loses also then. Both tests are uncorrelated subqueries over the
+parameter arrays, so PostgreSQL hashes them once per statement instead of scanning the arrays for every conflicting
+row. The push's lock of its work VMs (`agent_hub.outbox.process.claim_workvms`) keeps a second push from reaching
+this statement while another one holds the work VM; behind it, a push that read the row before it changed finds the
+row changed and gets the ID not back (`RETURNING`): its samples of that work VM are then dropped (`store`), as if it
+had read the winner's samples. Row locks only, taken in key order."""
+
+
+def joined_alarms(alarms: list[str] | None) -> str | None:
+    """`mem_alarms` for `INSERT`: None stays NULL, `[]` becomes '' (`string_to_array` gives the empty array back), every
+    alarm is a word of the contract without a comma (`MetricSample.mem_alarms`)."""
+    return None if alarms is None else ",".join(alarms)
+
+
+Seen = str | None
+"""The version (`xmin`) of the `metric_latest` row of a fresh work VM as `owners` read it, None for no row."""
+
+
+def store(
+    cursor: Cursor[Any], rows: list[tuple[Any, ...]], latest: list[tuple[Any, ...]], fresh: dict[str, Seen]
+) -> set[str]:
+    """Store the item's kept samples: first the newest of each entity (`LATEST`, `latest` sorted by key), which claims
+    the fresh work VMs (`fresh`), then the samples (`INSERT`, one array per column in row order) except those of a
+    fresh work VM whose claim another push won; two statements whatever the number of samples, nothing for an item
+    without a kept sample. Returns the work VMs whose claim was lost."""
+    if not rows:
+        return set()
+    claimed = sorted(fresh)
+    names = ("kind", "id", "ts", "device", "session", "state")
+    params: dict[str, Any] = dict(zip(names, map(list, zip(*latest, strict=True)), strict=True))
+    params |= {
+        "fresh": claimed,
+        "seen": [fresh[vm] for vm in claimed],
+    }
+    written = {(kind, entity) for kind, entity in cursor.execute(LATEST, params).fetchall()}
+    lost = {vm for vm in claimed if ("workvm", vm) not in written}
+    kept = [row for row in rows if not (row[0] == "workvm" and row[1] in lost)]
+    if kept:
+        arrays = [list(values) for values in zip(*kept, strict=True)]
+        alarms = 5 + COLUMNS.index("mem_alarms")
+        arrays[alarms] = [joined_alarms(value) for value in arrays[alarms]]
+        cursor.execute(INSERT, arrays)
+    return lost
+
+
 QUEUE = (
     "INSERT INTO hub.device_vm_queue (device_id, ts, counts, entries) VALUES (%s, %s, %s, %s)"
     " ON CONFLICT (device_id) DO UPDATE SET ts = EXCLUDED.ts, counts = EXCLUDED.counts, entries = EXCLUDED.entries"
@@ -94,6 +204,9 @@ TEST_VM = (
     " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (vm_id, session_id) DO NOTHING"
 )
 """Record a test VM once (migration `20261219183000_test_vm`): its key is the VM ID and the session."""
+CheckKey = tuple[str, str, str | None]
+"""What `check_entity` decides once per item: the entity kind and ID, and for a work VM the session its sample names
+(None for every other kind)."""
 SINCE_JITTER = timedelta(seconds=1)
 """How far a reported `since` may lie from the stored one and still be the same wait (module docstring)."""
 
@@ -130,44 +243,138 @@ def session_of_workvm(item: ItemContext, session_id: str) -> None:
     ).fetchone()
     if row is None:
         raise HubError("not_found")
-    if row[1] != item.device and not (item.view().reads_wg(row[0]) and row[2]):
+    workvm_session_allowed(item, row[1], row[0], row[2])
+
+
+def workvm_session_allowed(item: ItemContext, device: UUID | None, wg: UUID, linked: bool) -> None:
+    """The rule of `session_of_workvm` over the session's device, workgroup and pull-request link as read: the session
+    runs on the pushing device, or lies in a workgroup the device is assigned to and registered a link; else
+    `403 forbidden`. The device's view is read only for a session of another device."""
+    if device != item.device and not (item.view().reads_wg(wg) and linked):
         raise HubError("forbidden")
 
 
-def check_entity(item: ItemContext, sample: MetricSample) -> bool:
-    """The sampled entity belongs to the pushing device (module docstring); False: drop the samples of the entity."""
+VMS = "SELECT id, device_id FROM hub.vm WHERE id = ANY(%s::text[])"
+"""The device of each VM the item samples (`Owners`): one read by the primary key for at most 1000 IDs."""
+SESSIONS = (
+    "SELECT s.id, s.device_id, s.wg_id, EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id)"
+    " FROM hub.session s WHERE s.id = ANY(%s::uuid[])"
+)
+"""Device, workgroup and pull-request link of each session the item names (`Owners`), as `session_on_device` and
+`session_of_workvm` read them one by one: one read by the primary key and `pr_link_session` for at most 1000 IDs."""
+NEWEST_WORKVM = (
+    "SELECT e.id, n.device_id, n.session_id, l.xmin::text FROM unnest(%s::text[]) AS e(id)"
+    " LEFT JOIN LATERAL (SELECT m.device_id, m.session_id FROM hub.metric_sample m"
+    " WHERE m.entity_kind = 'workvm' AND m.entity_id = e.id ORDER BY m.ts DESC LIMIT 1) n ON true"
+    " LEFT JOIN hub.metric_latest l ON l.entity_kind = 'workvm' AND l.entity_id = e.id"
+)
+"""Per work VM the item samples (`Owners`): device and session of its newest stored sample (per ID a backward primary
+key probe with `LIMIT 1`), and the version (`xmin`) of its `metric_latest` row (by its primary key), which the claim of
+a work VM without a stored sample compares against (`LATEST`); one statement for at most 256 IDs (WORKVM-CAP)."""
+
+
+@dataclass(frozen=True)
+class Owners:
+    """What `check_entity` needs to know about the entities of one item, read in three bounded statements before the
+    item's checks (`owners`; task 01a298c9, ADR-1191).
+
+    Every read is by key, has no side effect and happens in the item's transaction before any of its writes; the checks
+    then run over the samples in their order with the rules of `session_on_device` (`on_device`) and `session_of_workvm`
+    (`workvm_session_allowed`), so the first sample that fails decides the error (`forbidden`, `not_found` or
+    `request_invalid` of its time), and the samples of a work VM of another device or session are dropped. An entity
+    missing from a map is one the read did not find."""
+
+    vms: dict[str, UUID]
+    sessions: dict[UUID, tuple[UUID | None, UUID, bool]]
+    newest: dict[str, tuple[UUID, UUID | None]]
+    seen: dict[str, Seen]
+    """The version of the `metric_latest` row of each work VM of the item without a stored sample (None for no row)."""
+
+
+def owners(item: ItemContext, body: MetricsBody) -> Owners:
+    """The `Owners` of the entities `handle` checks, at most the 1000 samples of the item (`MetricsBody`): every VM,
+    every session a sample is of or names, and the newest stored sample of every work VM; a kind the item does not
+    sample reads nothing."""
+    vms: set[str] = set()
+    sessions: set[UUID] = set()
+    workvms: set[str] = set()
+    seen: set[CheckKey] = set()
+    for sample in body.samples:
+        key = (sample.entity_kind, sample.entity_id, sample.session_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        if sample.entity_kind == "vm":
+            vms.add(sample.entity_id)
+        elif sample.entity_kind == "workvm":
+            assert sample.session_id is not None  # `MetricSample` requires it for a work VM
+            sessions.add(UUID(sample.session_id))
+            workvms.add(sample.entity_id)
+        elif sample.entity_kind == "session":
+            sessions.add(UUID(sample.entity_id))
+    connection = item.connection
+    found_vms = {row[0]: row[1] for row in connection.execute(VMS, (sorted(vms),))} if vms else {}
+    found_sessions = (
+        {row[0]: (row[1], row[2], row[3]) for row in connection.execute(SESSIONS, (sorted(sessions),))}
+        if sessions
+        else {}
+    )
+    newest: dict[str, tuple[UUID, UUID | None]] = {}
+    latest: dict[str, Seen] = {}
+    if workvms:
+        for vm, device, session, version in connection.execute(NEWEST_WORKVM, (sorted(workvms),)):
+            if device is not None:
+                newest[vm] = (device, session)
+            else:
+                latest[vm] = version
+    return Owners(found_vms, found_sessions, newest, latest)
+
+
+def check_entity(item: ItemContext, sample: MetricSample, known: Owners, claims: dict[str, tuple[UUID, str]]) -> bool:
+    """The sampled entity belongs to the pushing device (module docstring); False: drop the samples of the entity, for
+    a work VM those of the sample's session. Decided over `known` by the rules `session_on_device` and
+    `session_of_workvm` apply to the rows they read; `claims` holds the device and session each work VM of the item
+    stays with, set by its first checked sample."""
     if sample.entity_kind == "device":
         if sample.entity_id != str(item.device):
             raise HubError("forbidden")
     elif sample.entity_kind == "vm":
-        row = item.connection.execute("SELECT device_id FROM hub.vm WHERE id = %s", (sample.entity_id,)).fetchone()
-        if row is None:
+        device = known.vms.get(sample.entity_id)
+        if device is None:
             raise HubError("not_found")
-        if row[0] != item.device:
+        if device != item.device:
             raise HubError("forbidden")
     elif sample.entity_kind == "workvm":
         assert sample.session_id is not None  # `MetricSample` requires it for a work VM
-        session_of_workvm(item, sample.session_id)
-        row = item.connection.execute(
-            "SELECT device_id, session_id FROM hub.metric_sample WHERE entity_kind = 'workvm' AND entity_id = %s"
-            " ORDER BY ts DESC LIMIT 1",
-            (sample.entity_id,),
-        ).fetchone()
-        return row is None or (row[0] == item.device and str(row[1]) == sample.session_id)
+        session = known.sessions.get(UUID(sample.session_id))
+        if session is None:
+            raise HubError("not_found")
+        workvm_session_allowed(item, *session)
+        owner = claims.get(sample.entity_id)
+        if owner is None:
+            newest = known.newest.get(sample.entity_id)
+            owner = (item.device, sample.session_id) if newest is None else (newest[0], str(newest[1]))
+            claims[sample.entity_id] = owner
+        return owner == (item.device, sample.session_id)
     else:
-        session_on_device(item, sample.entity_id)
+        session = known.sessions.get(UUID(sample.entity_id))
+        if session is None:
+            raise HubError("not_found")
+        on_device(item, session[0])
     return True
 
 
 def handle(item: ItemContext, body: MetricsBody) -> None:
     """Insert the samples."""
-    checked: dict[tuple[str, str], bool] = {}
+    known = owners(item, body)
+    claims: dict[str, tuple[UUID, str]] = {}
+    checked: dict[CheckKey, bool] = {}
     rows = []
     for sample in body.samples:
-        key = (sample.entity_kind, sample.entity_id)
-        if key not in checked:
-            checked[key] = check_entity(item, sample)
-        if not checked[key]:
+        pair = (sample.entity_kind, sample.entity_id, sample.session_id)
+        if pair not in checked:
+            checked[pair] = check_entity(item, sample, known, claims)
+        if not checked[pair]:
             continue
         rows.append(
             (
@@ -185,24 +392,30 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
         if key not in newest or row[2] > newest[key][2]:
             newest[key] = row
     state = 5 + COLUMNS.index("state")
+    # a fresh work VM the item keeps: its claim is the upsert of its newest row (`LATEST`)
+    fresh = {entity: known.seen[entity] for kind, entity in newest if kind == "workvm" and entity in known.seen}
     with item.connection.cursor() as cursor:
-        cursor.executemany(INSERT, rows)
         # sorted by key: two items of one device in parallel lock the rows in the same order
-        cursor.executemany(LATEST, [(*row[:5], row[state]) for _, row in sorted(newest.items())])
+        lost = store(cursor, rows, [(*row[:5], row[state]) for _, row in sorted(newest.items())], fresh)
+        for decided in checked:
+            if decided[0] == "workvm" and decided[1] in lost:
+                checked[decided] = False  # a claim another push won: nothing else of the item under that work VM
         tested = test_vms(item, body, checked)
         if tested:
             cursor.executemany(TEST_VM, tested)
     store_queue(item, body)
 
 
-def test_vms(item: ItemContext, body: MetricsBody, checked: dict[tuple[str, str], bool]) -> list[tuple[Any, ...]]:
+def test_vms(item: ItemContext, body: MetricsBody, checked: dict[CheckKey, bool]) -> list[tuple[Any, ...]]:
     """The rows of `hub.test_vm` the item names (ADR-1836 section 4): one per work VM and session whose sample named
     the purpose `test_run` or `ci` and passed `check_entity`, with the first such sample's time; the table keeps the
     first row (`TEST_VM`), so a repeated, replayed or late sample adds nothing. A sample of the purpose `work`, or
     without one (an older runner), records nothing: no purpose is ever inferred from a size or a name."""
     found: dict[tuple[str, str], tuple[Any, ...]] = {}
     for sample in sorted(body.samples, key=lambda sample: moment(sample.ts)):
-        if sample.purpose not in TEST_PURPOSES or not checked.get((sample.entity_kind, sample.entity_id), False):
+        if sample.purpose not in TEST_PURPOSES or not checked.get(
+            (sample.entity_kind, sample.entity_id, sample.session_id), False
+        ):
             continue
         key = (sample.entity_id, str(sample.session_id))
         found.setdefault(

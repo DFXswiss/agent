@@ -515,15 +515,23 @@ async def put_device_subscription(
 )
 async def get_org_subscriptions(context: Context, principal: CurrentPrincipal, org: str) -> Response:
     """The organization's subscriptions with reading, state and need, as the owner's list shows its own
-    (`store.rows_for`), and whether its credential key waits for a rotation (`rotation_due`): every active admin reads
-    the same; anybody else `404 not_found`."""
+    (`store.rows_for`), whether its credential key waits for a rotation (`rotation_due`) and which of them wait for an
+    admin's login or check (`owner_requests`, the rule of the tile "Needs a decision", `summary.org_owner_keys`, so
+    the page lists exactly the cases the tile counts): every active admin reads the same; anybody else `404
+    not_found`."""
     user, found, now = user_id(principal), path_id(org), context.clock()
+    root = context.config.platform_root_key
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
         rows = store.rows_for(connection, found, now, orgowned.org_records(connection, found))
-        due = orgowned.rotation_due(connection, found, context.config.platform_root_key)
-        return {"subscriptions": rows, "rotation_due": due}
+        due = orgowned.rotation_due(connection, found, root)
+        asking = summary.org_owner_keys(connection, found, platform_state(connection, root), now)
+        return {
+            "subscriptions": rows,
+            "rotation_due": due,
+            "owner_requests": {"count": len(asking), "subscriptions": asking},
+        }
 
     return await _encoded(await _in_transaction(context, work))
 

@@ -93,9 +93,9 @@ RAISES: dict[int, Raise] = {
         "a runner of version 7 ignores the turn rules of task_modes and reads a core pull request from GitHub",
     ),
     9: Raise(
-        "ADR-1316",
+        "ADR-1892",
         RULE,
-        "a runner of version 8 checks the moved target branch itself and drops the notices of the kind moved_target",
+        "a runner of version 8 drops an organization admin's click, consents and screen of the organization's login",
     ),
     10: Raise(
         "ADR-1316",
