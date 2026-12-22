@@ -541,9 +541,9 @@ def test_a_start_that_hangs_is_avoided_and_counted(two: Desk) -> None:
     assert str(two.session(attempt)["device_id"]) == other(two, device).id
 
 
-def test_a_stalled_resume_of_a_session_that_worked_is_no_start_failure(two: Desk) -> None:
-    """A session that worked and then hung in its resume: its attempt keeps the order of ADR-819 and the device does
-    not count."""
+def test_a_stalled_resume_of_a_session_that_worked_is_avoided_but_no_start_failure(two: Desk) -> None:
+    """A session that worked and then hung in its resume on an online device (task 01a29cae, 2026-12-22): its attempt
+    goes to the other device while one is eligible, and the device does not count - it is no failed start."""
     task, first = two.started()
     device = str(two.session(first)["device_id"])
     actor = device_actor(two, device)
@@ -556,9 +556,15 @@ def test_a_stalled_resume_of_a_session_that_worked_is_no_start_failure(two: Desk
     two.online(two.scene.other_device)
     assert watchdog.run(two.hub.app.state.hub) == 1
     assert (two.session(first)["state"], two.session(first)["state_reason"]) == ("failed", "stalled")
+    attempt = attempt_of(two, first)
     with two.hub.pool.connection() as connection:
-        assert health.avoided(connection, attempt_of(two, first)) is None
+        assert health.avoided(connection, attempt) == device
     assert counts(two) == {}
+    two.hub.clock.advance(recovery.BACKOFF_SECONDS[0] + 1)
+    two.online(two.scene.device)
+    two.online(two.scene.other_device)
+    assert place(two) == 1
+    assert str(two.session(attempt)["device_id"]) == other(two, device).id
 
 
 def test_a_removed_device_has_no_count_in_the_textfile(two: Desk) -> None:

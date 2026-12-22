@@ -9,6 +9,8 @@
   "runner-below": "Veraltet",
   "runner-below.detail": "Runner {running}, Mindestversion {expected} – bekommt keine neuen Aufträge",
   "runner-below.unknown": "Runner-Version unbekannt, Mindestversion {expected} – bekommt keine neuen Aufträge",
+  "start-failing": "Starts scheitern",
+  "start-failing.detail": "{count} gescheiterte Starts in den letzten {minutes} Minuten – bekommt keine neuen Sessions, solange ein anderes Gerät sie übernehmen kann",
   "vms": "VMs Ihrer Workgroups ({count})",
   "values": "Messwerte",
   "host.source": "Auf dem Host von seinem Runner gemessen: Auslastung, Arbeitsspeicher, Speicherplatz, Netzwerk und Laufzeit des physischen Geräts. Die VMs unten haben ihre eigenen Werte.",
