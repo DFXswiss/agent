@@ -3338,7 +3338,8 @@ def test_a_ci_vm_of_the_pool_cores_is_cloned_fresh_and_a_test_run_takes_the_pool
     assert (run_vm.cpus, run_vm.disk_gib, run_vm.lima_name) == (4, cores_gib, entry.lima_name)  # the entry, uncapped
     # the assignment line of `_from_pool`, once; its `start_phases` line names `pooled=1` as well
     assigned = [line for line in world.logs if "runner.workvm created" in line and "pooled=1" in line]
-    assert len(assigned) == 1 and f"workvm_id={run_vm.id}" in assigned[0]
+    assert len(assigned) == 1
+    assert f"workvm_id={run_vm.id}" in assigned[0]
 
 
 def test_a_base_over_the_cap_books_its_disk_and_is_reported_once(world: World) -> None:
