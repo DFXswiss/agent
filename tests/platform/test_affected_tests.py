@@ -340,8 +340,9 @@ def test_the_whole_suite_gets_the_fewest_shards_its_measured_seconds_allow() -> 
     `tests/platform` as the shard plugin deals them out, a file the committed table lacks at the plugin's default,
     computed on every run (`whole_suite_shards`), so a new test file raises the count instead of crowding the shards.
     A pinned count went stale: on 14 December 388 files the table lacked put 28 shards at up to 672 worker-seconds, and
-    every shard of the manual run 49248094058 on develop ran out of its 9 minutes."""
-    files = SCRIPT._test_files(REPO_ROOT, [SCRIPT.TESTS])
+    every shard of the manual run 49248094058 on develop ran out of its 9 minutes. The files of the job `realhub` are
+    no shard's (`_shard_files`)."""
+    files = SCRIPT._shard_files(REPO_ROOT, [SCRIPT.TESTS])
     seconds = SCRIPT._seconds(REPO_ROOT)
     count = SCRIPT.whole_suite_shards(REPO_ROOT)
     assert count == SCRIPT.shard_count(files, seconds)
@@ -414,6 +415,31 @@ def test_the_timing_parts_of_this_repository_keep_their_budget() -> None:
         names = [path.removeprefix(f"{SCRIPT.TESTS}/") for path in part]
         load = sum(seconds.get(name, SCRIPT.SHARD_PLUGIN.DEFAULT_SECONDS) for name in names)
         assert load <= SCRIPT.TIMING_SECONDS or len(names) == 1, (part, load)
+
+
+def test_the_realhub_parts_of_this_repository_keep_their_budget() -> None:
+    """Every test file of tests/platform/tool/realhub runs in exactly one part of the job `realhub`, each part within
+    `REALHUB_SECONDS` of the shard table for its two workers (a file above it alone), and none of them in a shard: the
+    whole suite's shard count is the one of every other test file."""
+    root = SCRIPT.REPO_ROOT
+    every = SCRIPT._test_files(root, [SCRIPT.TESTS])
+    realhub = sorted(name for name in every if name.startswith(SCRIPT.SHARD_PLUGIN.REALHUB))
+    assert realhub
+    parts = SCRIPT.realhub_parts(root, [SCRIPT.TESTS])
+    assert sorted(path for part in parts for path in part) == [f"{SCRIPT.TESTS}/{name}" for name in realhub]
+    seconds = SCRIPT._seconds(root)
+    for part in parts:
+        names = [path.removeprefix(f"{SCRIPT.TESTS}/") for path in part]
+        load = sum(SCRIPT._measured(name, seconds) for name in names)
+        assert load <= SCRIPT.REALHUB_SECONDS or len(names) == 1, (part, load)
+    assert SCRIPT._shard_files(root, [SCRIPT.TESTS]) == [name for name in every if name not in realhub]
+    assert SCRIPT.whole_suite_shards(root) == SCRIPT.shard_count(SCRIPT._shard_files(root, [SCRIPT.TESTS]), seconds)
+
+
+def test_a_selection_without_realhub_files_has_no_realhub_part(tmp_path: Path) -> None:
+    (tmp_path / "tests/platform/tool").mkdir(parents=True)
+    (tmp_path / "tests/platform/tool/test_tool.py").write_text("def test_a(): ...\n")
+    assert SCRIPT.realhub_parts(tmp_path, ["tests/platform"]) == []
 
 
 GUARDED_TREE_CONFTEST = f"""

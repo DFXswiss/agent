@@ -47,6 +47,8 @@ jobs:
       guest_linux: ${{ steps.plan.outputs.guest_linux }}
       timing_count: ${{ steps.plan.outputs.timing_count }}
       timing_parts: ${{ steps.plan.outputs.timing_parts }}
+      realhub_count: ${{ steps.plan.outputs.realhub_count }}
+      realhub_parts: ${{ steps.plan.outputs.realhub_parts }}
     steps:
       # the suite's commit status (ADR-2111): GitHub lists no check run of a dispatched run in a pull request
       - name: Report the dispatched run as a commit status
@@ -296,13 +298,15 @@ jobs:
     # beside the PostgreSQL service on the four CPUs of a runner, and the hub's statement guard measured the wait for a
     # CPU as the statement's time: in the release suites of staging 15b1ccc3 (run 51161075853) the pool's reset
     # (`RESET ALL; SET ROLE NONE; ...`, no I/O, no lock) took 100 to 453 ms and `BEGIN` up to 128 ms there, at a CPU
-    # stall of 12 to 44 % and a load of 4 to 6. Here they run in parts of their own, two workers each, dealt out by
-    # their measured seconds (tests/platform/shard_seconds.json, scripts/pytest_shard.py), the same markers and the same
-    # coverage as a shard. Nothing else changes: no bound, no retry, no skipped test, and every statement is counted as
-    # before. About 1,390 s of tests in three parts of two workers: about 4 minutes of tests per part plus the setup,
-    # under the limit of 9 minutes.
+    # stall of 12 to 44 % and a load of 4 to 6. Here they run in the parts `plan` computes (`realhub_parts`,
+    # scripts/affected_tests.py realhub_parts): their files dealt out by their measured seconds in
+    # tests/platform/shard_seconds.json within REALHUB_SECONDS (180 worker-seconds: a shard's SHARD_SECONDS per worker
+    # times the part's two workers, so a part takes no longer than a shard), two workers each, the same markers and the
+    # same coverage as a shard; the shards leave these files out (`--ignore`, scripts/pytest_shard.py REALHUB). Nothing
+    # else changes: no bound, no retry, no skipped test, and every statement is counted as before.
     needs: [plan]
-    name: platform realhub ${{ matrix.part }}/3
+    if: ${{ needs.plan.outputs.realhub_count != '0' }}
+    name: platform realhub ${{ matrix.part }}/${{ needs.plan.outputs.realhub_count }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -311,7 +315,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        include: ${{ fromJSON(needs.plan.outputs.realhub_parts) }}
     services:
       # as the shards: the hub tests need a PostgreSQL server; throwaway, the password is a constant of this container
       postgres:
@@ -330,8 +334,9 @@ jobs:
           --health-retries 20
     env:
       AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
-      PYTEST_SHARD: ${{ matrix.part }}/3
+      # the report of the shard plugin without a shard (no PYTEST_SHARD): the seconds of this part's test files
       PYTEST_SHARD_REPORT: shard-times.json
+      REALHUB_TARGETS: ${{ matrix.targets }}
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.realhub${{ matrix.part }}
     steps:
@@ -369,11 +374,32 @@ jobs:
       - name: Drop the image's packages.microsoft.com apt sources
         run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
       - run: python -m playwright install --with-deps chromium
-      # two workers beside the PostgreSQL service on the four CPUs, the markers of a shard
-      - run: >-
-          coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
-          --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 2
-          -m "not linux and not live and not timing" tests/platform/tool/realhub
+      # Observability only, as in the shards and the job `timing`: the disk of the service's data directory and the sync
+      # latency of the OS disk and of `/mnt` (200 synchronous 8 kB writes each), the latency a commit's WAL flush waits
+      # for.
+      - name: The disks of the test database
+        run: |
+          echo "OS disk: $(findmnt --target "$RUNNER_TEMP" -no SOURCE,FSTYPE)"
+          echo "/mnt: $(findmnt --target /mnt -no SOURCE,FSTYPE,TARGET)"
+          docker inspect --format '{{ range .Mounts }}{{ .Source }} -> {{ .Destination }} {{ end }}' \
+            "${{ job.services.postgres.id }}"
+          for dir in "$RUNNER_TEMP" /mnt; do
+            seconds=$(sudo dd if=/dev/zero of="$dir/sync-probe" bs=8k count=200 oflag=dsync 2>&1 \
+              | awk -F', ' '/copied/ { print $(NF-1) + 0 }')
+            sudo rm -f "$dir/sync-probe"
+            awk -v dir="$dir" -v s="$seconds" 'BEGIN { printf "%s: 200 synchronous 8 kB writes in %.3f s, %.2f ms each\n", dir, s, s * 5 }'
+          done
+      # two workers beside the PostgreSQL service on the four CPUs, the markers of a shard, the files of this part; a
+      # part whose files hold only tests marked `timing` collects none (pytest exit code 5) and passes, as in `timing`
+      - name: The tests of tests/platform/tool/realhub
+        run: |
+          set +e
+          coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini \
+            --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 2 \
+            -m "not linux and not live and not timing" $REALHUB_TARGETS
+          code=$?
+          if [ "$code" -eq 5 ]; then exit 0; fi
+          exit "$code"
       # the measured seconds per test file, also of a part that ran out of time, on the public run page
       - name: Seconds per test file
         if: always()
@@ -617,9 +643,10 @@ jobs:
     env:
       COVER: ${{ needs.plan.outputs.cover }}
     steps:
-      - name: The plan, every shard, realhub, timing and the guest tests passed (a skip of the guest tests only where plan left them out)
+      - name: The plan, every shard, realhub, timing and the guest tests passed (a skip only where plan left them out)
         if: >-
-          needs.plan.result != 'success' || needs.runner.result != 'success' || needs.realhub.result != 'success'
+          needs.plan.result != 'success' || needs.runner.result != 'success'
+          || (needs.realhub.result != 'success' && (needs.realhub.result != 'skipped' || needs.plan.outputs.realhub_count != '0'))
           || (needs.timing.result != 'success' && (needs.timing.result != 'skipped' || needs.plan.outputs.timing_count != '0'))
           || (needs.guest-linux.result != 'success'
           && (needs.guest-linux.result != 'skipped' || needs.plan.outputs.guest_linux != 'false'))

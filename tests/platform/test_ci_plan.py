@@ -50,6 +50,8 @@ def test_everything_runs_outside_a_pull_request(tmp_path: Path) -> None:
         "guest_linux": "true",
         "timing_count": "0",  # a tree without a test marked `timing`
         "timing_parts": "[]",
+        "realhub_count": "0",  # and without tests/platform/tool/realhub
+        "realhub_parts": "[]",
     }
 
 
@@ -64,6 +66,41 @@ def test_the_timing_parts_name_the_files_of_their_tests(tmp_path: Path) -> None:
         "1",
         [{"part": 1, "targets": "tests/platform/hub/test_fast.py"}],
     )
+
+
+def test_the_realhub_parts_name_their_files_and_the_shards_leave_them_out(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`realhub_parts` is the matrix of the job `realhub`: the test files of `tests/platform/tool/realhub`, dealt out by
+    their measured seconds within `REALHUB_SECONDS` (a file above it alone in a part of its own, which the log of
+    `plan` names), `realhub_count` how many parts there are; the shards' count leaves those files out."""
+    bound = PLAN.affected_tests.REALHUB_SECONDS
+    assert bound == PLAN.affected_tests.SHARD_SECONDS * 2 / 4 == 180
+    root = tmp_path / "tests/platform"
+    (root / "tool/realhub").mkdir(parents=True)
+    files = {"tool/realhub/test_a.py": 100, "tool/realhub/test_b.py": 70, "tool/realhub/test_c.py": bound + 1}
+    for name in files:
+        (root / name).write_text("def test_x(): ...\n")
+    (root / "test_top.py").write_text("def test_y(): ...\n")
+    table = {"files": {**files, "test_top.py": 5}}
+    (root / "shard_seconds.json").write_text(json.dumps(table), encoding="utf-8")
+    push = {"EVENT": "push", "BASE_REF": ""}
+    assert PLAN.main(["platform"], push, tmp_path) == 0
+    out, err = capsys.readouterr()
+    found = dict(line.split("=", 1) for line in out.splitlines())
+    assert found["shards"] == "1"  # the 351 worker-seconds of the realhub files count for no shard
+    assert found["realhub_count"] == "2"
+    assert json.loads(found["realhub_parts"]) == [
+        {"part": 1, "targets": "tests/platform/tool/realhub/test_c.py"},
+        {"part": 2, "targets": "tests/platform/tool/realhub/test_a.py tests/platform/tool/realhub/test_b.py"},
+    ]
+    assert err == (
+        f"tests/platform/tool/realhub/test_c.py holds {bound + 1:g} measured worker-seconds, more than the {bound:g}"
+        " one part of the job realhub may hold: it runs in a part of its own; split it\n"
+    )
+    # the whole suite's shard count, too, counts only the shards' files
+    assert PLAN.affected_tests.whole_suite_shards(tmp_path) == 1
+    assert PLAN.affected_tests.realhub_parts(tmp_path, ["tests/platform/test_top.py"]) == []
 
 
 def test_a_pull_request_gets_its_selection(tmp_path: Path) -> None:
@@ -83,6 +120,8 @@ def test_a_pull_request_gets_its_selection(tmp_path: Path) -> None:
         "guest_linux": "false",
         "timing_count": "0",
         "timing_parts": "[]",
+        "realhub_count": "0",
+        "realhub_parts": "[]",
     }
     nothing = {**plan, "cover": []}
     assert PLAN.outputs(nothing, False, tmp_path)["cover"] == "none"
@@ -112,13 +151,14 @@ def test_the_command_reads_the_change_against_the_target_branch(
     assert PLAN.main(["platform"], env, root) == 0
     assert capsys.readouterr().out == (
         "targets=tests/platform/test_top.py\nshards=1\nshard_list=[1]\ncover=none\nguest_linux=false\n"
-        "timing_count=0\ntiming_parts=[]\n"
+        "timing_count=0\ntiming_parts=[]\nrealhub_count=0\nrealhub_parts=[]\n"
     )
     # every event but a pull request (a manual run, ADR-854) runs every suite in full, with the whole gate
     push = {"EVENT": "push", "BASE_REF": ""}
     assert PLAN.main(["platform"], push, root) == 0
     assert capsys.readouterr().out == (
         "targets=tests/platform\nshards=1\nshard_list=[1]\ncover=\nguest_linux=true\ntiming_count=0\ntiming_parts=[]\n"
+        "realhub_count=0\nrealhub_parts=[]\n"
     )
     # the whole suite in as many shards as its measured seconds need (scripts/affected_tests.py, SHARD_SECONDS),
     # computed on every run: test files a shard cannot hold any more raise the count without a change of the scripts

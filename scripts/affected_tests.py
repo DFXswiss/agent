@@ -45,7 +45,9 @@ the outputs of the job `plan` of `platform-runner.yml`): the platform targets an
 changed platform modules whose coverage is gated and whether the Linux guest tests run. The shards are the fewest among
 which the shard plugin's assignment by measured seconds (`tests/platform/shard_seconds.json`, a file it lacks at the
 plugin's default) keeps each within `SHARD_SECONDS`, at most `MAX_SHARDS`; also for the whole suite, whose count
-`whole_suite_shards` computes on every run instead of a constant. A manual run (`workflow_dispatch`, ADR-854) does
+`whole_suite_shards` computes on every run instead of a constant. The test files of `tests/platform/tool/realhub` are
+no shard's: they run in the parts of the job `realhub` (`realhub_parts`, two workers each within `REALHUB_SECONDS`),
+and the shards' count leaves them out. A manual run (`workflow_dispatch`, ADR-854) does
 not select: there every suite runs in full. The legacy suite (`test.yml`) and the web client (`platform-web.yml`)
 choose by the file list and the path filter of their own workflows.
 """
@@ -112,6 +114,17 @@ finished, 0.87 to 0.91 s per worker-second, and thirty-three ran out of their 9 
 tests (465 s for 96 %: about 1.0 s per worker-second), after 87 to 144 s of setup. 360 take at most 360 s at that rate,
 504 s with the longest setup seen, 7 % below the 9 minutes; on the 8 December fit (112 s + 0.313 s per worker-second)
 they take about 225 s."""
+SHARD_WORKERS = 4
+"""The xdist workers of a shard (`-n 4` in the job `runner` of `platform-runner.yml`), whose worker-seconds
+`SHARD_SECONDS` bounds."""
+REALHUB_WORKERS = 2
+"""The xdist workers of a part of the job `realhub` (`-n 2`): the tests of `tests/platform/tool/realhub` serve a hub,
+the agent tool and device doubles in one test process each, and four of them beside the PostgreSQL service on a
+runner's four CPUs made their hub statements wait for a CPU (the release suites of staging 15b1ccc3, run
+51161075853)."""
+REALHUB_SECONDS = SHARD_SECONDS * REALHUB_WORKERS / SHARD_WORKERS
+"""The measured worker-seconds of `tests/platform/shard_seconds.json` one part of the job `realhub` may hold: a shard's
+`SHARD_SECONDS` per worker times the part's `REALHUB_WORKERS`, so a part takes no longer than a shard (180)."""
 TIMING_SECONDS = 180.0
 """The measured seconds of `tests/platform/timing_seconds.json` one part of the job `timing` of `platform-runner.yml`
 may hold: its tests marked `timing`, one at a time (`-n 0`), under `coverage run` with their calls untraced. The table
@@ -545,6 +558,34 @@ def _test_files(root: Path, targets: list[str]) -> list[str]:
     return files
 
 
+def _realhub(name: str) -> bool:
+    """A test file of `tests/platform/tool/realhub` (`pytest_shard.REALHUB`), which runs in the job `realhub`."""
+    return name.startswith(cast(str, SHARD_PLUGIN.REALHUB))
+
+
+def _shard_files(root: Path, targets: list[str]) -> list[str]:
+    """The test files of `targets` the shards run: every one but those of the job `realhub` (`_realhub`), which the
+    shards `--ignore` and the shard plugin does not deal out."""
+    return [name for name in _test_files(root, targets) if not _realhub(name)]
+
+
+def realhub_parts(root: Path, targets: list[str]) -> list[list[str]]:
+    """The parts of the job `realhub` for `targets`: their test files of `tests/platform/tool/realhub` dealt out by
+    their measured seconds in `shard_seconds.json` as the shards deal theirs (`pytest_shard.assign`), in the fewest
+    parts that keep each within `REALHUB_SECONDS` (`shard_count`; a file above it alone runs in a part of its own),
+    each part's files as paths below the repository root; none without such a file."""
+    files = sorted({name for name in _test_files(root, targets) if _realhub(name)})
+    if not files:
+        return []
+    seconds = _seconds(root)
+    count = shard_count(files, seconds, REALHUB_SECONDS)
+    dealt = SHARD_PLUGIN.assign(files, count, seconds)
+    parts = [
+        sorted(f"{TESTS}/{name}" for name, part in dealt.items() if part == index) for index in range(1, count + 1)
+    ]
+    return [part for part in parts if part]
+
+
 def _measured(name: str, seconds: dict[str, float]) -> float:
     """The worker-seconds of a test file: its entry of the table, else the shard plugin's default (a new file)."""
     return seconds.get(name, cast(float, SHARD_PLUGIN.DEFAULT_SECONDS))
@@ -586,11 +627,17 @@ def budget_notes(targets: list[str], root: Path = REPO_ROOT) -> list[str]:
     """What the log of `plan` says about the shards of `targets` (`ci_plan.py platform`, on stderr): every test file
     that runs in a shard of its own because it alone holds more than `SHARD_SECONDS`, and a suite that needs more than
     `MAX_SHARDS`; nothing while every shard keeps the limit."""
-    files, seconds = _test_files(root, targets), _seconds(root)
+    files, seconds = _shard_files(root, targets), _seconds(root)
     notes = [
         f"{TESTS}/{name} holds {_measured(name, seconds):g} measured worker-seconds, more than the {SHARD_SECONDS:g} "
         "one shard may hold: it runs in a shard of its own and may run out of its 9 minutes; split it"
         for name in oversized(files, seconds)
+    ]
+    realhub = [name for name in _test_files(root, targets) if _realhub(name)]
+    notes += [
+        f"{TESTS}/{name} holds {_measured(name, seconds):g} measured worker-seconds, more than the "
+        f"{REALHUB_SECONDS:g} one part of the job realhub may hold: it runs in a part of its own; split it"
+        for name in oversized(realhub, seconds, REALHUB_SECONDS)
     ]
     if not fits(files, shard_count(files, seconds), seconds):
         notes.append(
@@ -609,8 +656,9 @@ def _seconds(root: Path) -> dict[str, float]:
 def whole_suite_shards(root: Path = REPO_ROOT) -> int:
     """The shards of the whole platform suite (a manual run of `platform-runner.yml`, and a change the selection cannot
     narrow): `shard_count` of every test file of `tests/platform` in the committed table of `root`, computed on every
-    run, so it grows with the suite (`MAX_SHARDS`)."""
-    return shard_count(_test_files(root, [TESTS]), _seconds(root))
+    run, so it grows with the suite (`MAX_SHARDS`); the files of the job `realhub` are not the shards'
+    (`_shard_files`)."""
+    return shard_count(_shard_files(root, [TESTS]), _seconds(root))
 
 
 def timing_files(root: Path, targets: list[str]) -> list[str]:
@@ -686,7 +734,7 @@ def plan(paths: list[str] | None, root: Path = REPO_ROOT) -> dict[str, object]:
     if paths is None:
         return {"targets": [TESTS], "shards": whole_suite_shards(root), "cover": [], "guest_linux": True}
     targets = affected(paths, root)
-    shards = shard_count(_test_files(root, targets), _seconds(root))
+    shards = shard_count(_shard_files(root, targets), _seconds(root))
     cover = [] if targets == [TESTS] else _cover(paths, root)
     used = dependents(paths, root)
     linux = "tests/platform/guest_linux"
