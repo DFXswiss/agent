@@ -1,5 +1,6 @@
-"""ML-20 (timing, rule E-87, ADR-1191 sections 2 and 6): every route of `agent_hub.ciplace` and the statements ML-20
-adds or changes, each single call measured at a volume above production's; every one answers within 100 ms.
+"""ML-20 (timing, rule E-87, ADR-1191 sections 2 and 6): every route of `agent_hub.ciplace`, every step of its job
+`ciplace.place` and the statements ML-20 adds or changes, each single call measured at a volume above production's;
+every one answers within 100 ms.
 
 The estate is the one of `tests/platform/hub/capacity/test_work_start_timing.py` (`DEVICES` devices of the scene's
 organization, all assigned to its workgroup, online, with room and a fresh load score, `TASKS` tasks, `SESSIONS` ended
@@ -14,15 +15,18 @@ Measured, `TRIES` calls each, at the hub (ADR-1191 section 2, `HubTime`; the tim
 contract check and is printed only):
 
 - `room`: whether a device has room (the candidates of the workgroup, read without the placement lock);
-- `place`: a new check placed in full (the placement lock, the candidates, their occupancy and the open placements);
+- `place`: a new check's request stored (`requested`, its own row only);
 - `place, repeated`: the same ticket again (its row, nothing written);
-- `poll`: the state of a placement;
+- `poll`: the state of a placement (a read);
 - `report running`, `report ended`: the target's reports;
-- `report refused`: the target refused the VM, the hub places it on the next device in the same transaction;
+- `report refused`: the target refused the VM (its row `requested` again);
 - `cancel`: the controller cancels a placed check;
-- `poll, lost targets` (defect 8 of Review 1): the worst case of `poll`, `POLL_MAX` placements of one device that went
-  offline an hour ago (`_lost`), every one past its bound; each request ends the running ones `vm_lost` and places at
-  most `REPLACE_MAX` placed one anew under the placement lock.
+- `poll, lost targets`: `POLL_MAX` placements of one device that went offline an hour ago (`_lost`), read only.
+
+The job, each step on its own (`jobs.step`, one transaction: the row lock, the placement lock tried, the candidates,
+their occupancy and the open placements) and each round's read of the due rows (`store.due`): `job place` (the
+`TRIES` new requests), `job refused` (the refused ones placed anew) and `job lost targets` (one round over the lost
+device's placements: the running ones `vm_lost`, the placed ones placed anew).
 
 The statements: `store.device_orders` of a device (`ci_placements` of its desired state) and the occupancy of every
 device (`occupancy.counts`, which counts the open placements since ML-20), each read by its index.
@@ -30,7 +34,6 @@ device (`occupancy.counts`, which counts the open placements since ML-20), each 
 
 from __future__ import annotations
 
-import itertools
 import time
 from collections.abc import Callable
 from datetime import timedelta
@@ -40,7 +43,7 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.ciplace import store
+from agent_hub.ciplace import jobs, store
 from agent_hub.scheduler import occupancy
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.capacity.test_work_start_timing import ROOMY, _estate
@@ -135,7 +138,7 @@ def _seeded(desk: Desk, fleet: Fleet, migrated_db: HubDatabase) -> tuple[list[st
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volume(
+def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volume(  # noqa: PLR0915 - every path in turn
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = Desk(org_device_scene(world))
@@ -169,12 +172,18 @@ def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volum
         body = {"session_id": mains[index], "ticket": f"{ticket:032x}", "cpus": 2, "epoch": 1, "order_sealed": ORDER}
         return post("", body)
 
+    def job(name: str) -> int:
+        return _job(hub, figures, name)
+
     rooms = at_hub("room", lambda index: post("/room", {"session_id": mains[index], "cpus": 2}))
     assert all(answer == {"room": True} for answer in rooms)
-    first = at_hub("place", lambda index: placed(index, 1000 + index))
-    assert all(answer["state"] == "placed" and answer["target_id"] in roomy for answer in first)
+    stored = at_hub("place", lambda index: placed(index, 1000 + index))
+    assert all(answer["state"] == "requested" and answer["target_id"] is None for answer in stored)
     again = at_hub("place, repeated", lambda index: placed(index, 1000 + index))
-    assert again == first
+    assert again == stored
+    assert job("job place") == TRIES
+    first = [post("/poll", {"ids": [answer["id"]]})["placements"][0] for answer in stored]
+    assert all(answer["state"] == "placed" and answer["target_id"] in roomy for answer in first)
     at_hub("poll", lambda index: post("/poll", {"ids": [first[index]["id"]]}))
     targets = {answer["id"]: roomy[answer["target_id"]] for answer in first}
     at_hub(
@@ -190,28 +199,53 @@ def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volum
         ),
     )
     assert all(answer["state"] == "ended" for answer in ended)
-    second = [placed(index, 2000 + index) for index in range(TRIES)]  # unmeasured: the checks the next paths use
+    # unmeasured: the checks the next paths use, placed by the job
+    requests = [placed(index, 2000 + index)["id"] for index in range(TRIES)]
+    assert job("job place") == TRIES
+    second = post("/poll", {"ids": requests})["placements"]
     refused = at_hub(
         "report refused",
         lambda index: post(
             "/report", {"id": second[index]["id"], "state": "refused"}, roomy[second[index]["target_id"]]
         ),
     )
-    assert all(answer["state"] == "placed" for answer in refused)
+    assert all(answer["state"] == "requested" for answer in refused)
+    assert job("job refused") == TRIES
+    assert all(item["state"] == "placed" for item in post("/poll", {"ids": requests})["placements"])
     cancelled = at_hub("cancel", lambda index: post("/cancel", {"id": second[index]["id"], "reason": "superseded"}))
     assert all(answer["state"] == "ended" for answer in cancelled)
     lost = _lost(hub, desk.wg, scene.device.id, mains, list(roomy))
     polled = at_hub("poll, lost targets", lambda _index: post("/poll", {"ids": lost}))
     assert all(len(answer["placements"]) == store.POLL_MAX for answer in polled)
-    moved = [sum(item["target_id"] in roomy for item in answer["placements"]) for answer in polled]
-    assert all(later - earlier <= store.REPLACE_MAX for earlier, later in itertools.pairwise(moved))
+    assert job("job lost targets") == store.DUE_MAX
+    after = post("/poll", {"ids": lost})["placements"]
+    assert sum(item["state"] == "gone" or item["target_id"] in roomy for item in after) == store.DUE_MAX
     _statements(hub, figures)
     _report(figures, client)
     assert all(max(found) < BOUND for found in figures.values()), figures
 
 
-LOST_RUNNING = 20
-"""Of the `POLL_MAX` placements of the worst poll, the running ones whose target is lost (the rest are placed)."""
+def _job(hub: Any, figures: dict[str, list[float]], name: str) -> int:
+    """One round of the job `ciplace.place`: its read of the due rows (`job due`) and each step (`name`) timed on its
+    own; the number of rows it stepped through."""
+    online = hub.app.state.hub.config.device_online_seconds
+    figures.setdefault("job due", [])
+    figures.setdefault(name, [])
+    with hub.pool.connection() as connection:
+        started = time.perf_counter()
+        due = store.due(connection, hub.clock(), online)
+        figures["job due"].append(time.perf_counter() - started)
+    for item in due:
+        started = time.perf_counter()
+        told = jobs.step(hub.pool, item.id, hub.clock, online, time.monotonic() + jobs.STEP_RETRY_SECONDS)
+        figures[name].append(time.perf_counter() - started)
+        assert told is not None, "no other transaction holds the audit lock here"
+    return len(due)
+
+
+LOST_RUNNING = 10
+"""Of the `POLL_MAX` placements of the lost device, the running ones (the rest are placed); the oldest by ID, so the
+job's round over the first `DUE_MAX` of them ends these `vm_lost` and places the next ones anew."""
 _LOST = """
 INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib, order_sealed,
   target_id, state, created_at, placed_at, started_at)
@@ -226,9 +260,9 @@ RETURNING id::text
 
 
 def _lost(hub: Any, wg: str, caller: str, mains: list[str], roomy: list[str]) -> list[str]:
-    """The worst case of `poll` (defect 8 of Review 1): `POLL_MAX` placements of the caller on one device of the estate
-    that went offline an hour ago - `LOST_RUNNING` running (each ends `vm_lost`, one conditional statement for all) and
-    the rest placed (each poll places at most `REPLACE_MAX` of them anew under the placement lock)."""
+    """`POLL_MAX` placements of the caller on one device of the estate that went offline an hour ago - `LOST_RUNNING`
+    running (the job ends each `vm_lost`) and the rest placed (the job places each anew under the placement lock); a
+    poll of all of them only reads."""
     with hub.pool.connection() as connection, connection.transaction():
         [(lost,)] = connection.execute(
             "SELECT id::text FROM hub.device WHERE id <> %s AND NOT id = ANY(%s::uuid[]) ORDER BY id LIMIT 1",

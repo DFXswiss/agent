@@ -2,72 +2,63 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-post.response.json",
   "title": "POST /v1/device/ci-placements response",
-  "description": "The placement on the first eligible device with room, or state no_room while none has room (nothing is written, the check stays on its controller's device); a repeated request of the same ticket answers its placement.",
-  "oneOf": [
-    {
-      "type": "object",
-      "properties": {
-        "id": {
-          "$ref": "../common.json#/$defs/uuid"
-        },
-        "state": {
-          "type": "string",
-          "enum": [
-            "placed",
-            "running",
-            "ended",
-            "gone"
-          ]
-        },
-        "reason": {
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,63}$"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "target_id": {
-          "$ref": "../common.json#/$defs/uuid"
-        },
-        "result_sealed": {
-          "anyOf": [
-            {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 32768,
-              "pattern": "^[A-Za-z0-9_-]+$"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "id",
-        "state",
-        "reason",
-        "target_id",
-        "result_sealed"
-      ],
-      "additionalProperties": false
+  "description": "The request stored in state requested (the job ciplace.place places it on the first eligible device with room, outside the request; target_id is null until then); a repeated request of the same ticket answers its row as it stands.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
     },
-    {
-      "type": "object",
-      "properties": {
-        "state": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "requested",
+        "placed",
+        "running",
+        "ended",
+        "gone"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
           "type": "string",
-          "const": "no_room"
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        {
+          "type": "null"
         }
-      },
-      "required": [
-        "state"
-      ],
-      "additionalProperties": false
+      ]
+    },
+    "target_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "result_sealed": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32768,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
-  ]
+  },
+  "required": [
+    "id",
+    "state",
+    "reason",
+    "target_id",
+    "result_sealed"
+  ],
+  "additionalProperties": false
 }

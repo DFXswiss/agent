@@ -21,33 +21,43 @@ placement by it like every other. The caller's own device is one candidate like 
 **Order** (ADR-1452): the smallest occupancy once it takes the check (the placed checks count, `occupancy.counts`),
 then the lowest load score, then the turn of the round - the order of every automatic placement of the hub.
 
-**Lifecycle** (`state`): `placed` (listed to the target in its desired state, `device_orders`), `running` (the target
-reported its VM ready), `ended` (the target reported the result) or `gone`:
+**Lifecycle** (`state`): `requested` (stored by `place`, not placed yet), `placed` (listed to the target in its desired
+state, `device_orders`), `running` (the target reported its VM ready), `ended` (the target reported the result) or
+`gone`. Every decision is the job's (`decide`, the job `ciplace.place`, `agent_hub.ciplace.jobs`), never a request's:
 
-- the target refused the VM before it existed (`refused`, ADR-1774 section 1.4): the hub places it on the next eligible
-  device at once, in the same transaction, and `gone` with the reason `refused` only when none has room;
-- the target of a `placed` check has been offline for `PLACED_LOST` (`poll`, counted from its `disconnected_at`, or its
-  last heartbeat when that is stale, never from the placement's age): placed anew the same way, at most one per poll,
-  else `gone` with `lost`; nothing ran there, so nothing runs twice;
+- a `requested` check is placed on the first eligible device (`placed`), or `gone` with `no_room` when none has room
+  (with `refused` when devices refused it before);
+- the target refused the VM before it existed (`report` `refused`, ADR-1774 section 1.4): the row is `requested` again
+  with the target among `refused`, and the job places it on the next eligible device;
+- the target of a `placed` check has been offline for `PLACED_LOST` (counted from its `disconnected_at`, or its last
+  heartbeat when that is stale, never from the placement's age): the job places it anew the same way, else `gone` with
+  `lost`; nothing ran there, so nothing runs twice;
 - the target of a `running` check has been offline for `RUNNING_LOST` (the CI area's own bound of a silent VM, spec 16
   section 18.1 step 5, counted the same way): `gone` with `vm_lost` - a check that ran is never started again by
   itself (D-14).
 
-Every change of `poll` is conditional on the state it read (`AND state = 'placed' AND target_id = <old>`, `AND state =
-'running'`): a report of the target that came in between is never overwritten.
+The job locks each row it decides (`FOR UPDATE SKIP LOCKED`) and reads it again under that lock, and every report and
+cancel locks the row too: a report of the target that came in between is never overwritten, and a row a request holds
+is left to the next round.
 
-A `gone` check that never ran goes back to its controller's device, which runs it there as before (the area's fallback,
-`agent_runner.ci.placed`); one that ran ends `error`. The controller cancels with `cancel`: a check that has not started
-ends `ended` at once, a running one is cancelled by its target, which reports the end.
+A `gone` check that never ran (`no_room`, `refused`, `lost`, `withdrawn`) goes back to its controller's device, which
+runs it there as before (the area's fallback, `agent_runner.ci.placed`); one that ran ends `error`. The controller
+cancels with `cancel`: a check that has not started (`requested` or `placed`) ends `ended` at once, a running one is
+cancelled by its target, which reports the end. The source withdraws a request the job did not place in time
+(`cancel` with `withdrawn`): only a `requested` row ends so (`gone`, `withdrawn`); a placed one stays placed.
 
 **No code at the hub** (E-67, ADR-631 addendum of 2026-12-12): the order is sealed under the workgroup key by the source
 and opened by the target only (04-crypto.md section 4.11e); it names the head and a short-lived download link of the
 head's archive at GitHub, from which the target fetches the code itself. The hub stores and serves ciphertext of at most
 `ORDER_MAX` and `RESULT_MAX` characters and opens nothing.
 
-**Time** (E-87, ADR-1191): every route is a handful of indexed statements; only a decision of a target takes the
-placement lock (`occupancy.lock`, the audit lock), as every automatic placement does. `room` decides nothing and takes
-no lock (`load.refreshed(locked=False)`).
+**Time** (E-87, ADR-1191, the owner's rule that every request and statement answers within 100 ms): no route takes the
+placement lock (`occupancy.lock`, the global audit lock) or waits for it. Every route is a handful of indexed
+statements on its own row; `room` decides nothing (`load.refreshed(locked=False)`), and the routes' write log rows do
+not wait for the audit lock either (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`). The decisions run in the job,
+one row per transaction: the row lock first, then the placement lock only tried (`audit.chain.try_audit_lock`), so no
+statement of the job waits for another transaction; while another holds the lock the step is rolled back and tried
+again within the round's bound, else left to the next round.
 """
 
 from __future__ import annotations
@@ -60,6 +70,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import try_audit_lock
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.scheduler import load, occupancy
@@ -83,13 +94,17 @@ time the target went offline (`offline_since`), never from the placement's age."
 RUNNING_LOST = timedelta(seconds=900)
 """A target offline this long holds a `running` check no longer: it ends `gone` with `vm_lost` (module docstring);
 counted from the time the target went offline (`offline_since`)."""
-REPLACE_MAX = 1
-"""The most placements one poll places anew (ADR-1191: each takes the placement lock and reads the candidates)."""
 POLL_MAX = 50
 """The most placements one poll of a source names."""
+DUE_MAX = 20
+"""The most rows one round of the job decides (`due`): each takes the placement lock and reads the candidates."""
 OPEN = ("placed", "running")
+"""The states of a placement on a target (its desired state, its occupancy)."""
 FINAL = ("ended", "gone")
+REQUESTED = "requested"
 REFUSED, LOST, VM_LOST, NO_ROOM, CANCELLED = "refused", "lost", "vm_lost", "no_room", "cancelled"
+WITHDRAWN = "withdrawn"
+"""The source's cancel of a request the job did not place in time (`cancel`): only a `requested` row ends so."""
 COLUMNS = (
     "id::text, source_id::text, session_id::text, wg_id::text, epoch, cpus, target_id::text, refused::text[], state,"
     " reason, cancel, result_sealed, created_at, placed_at, started_at"
@@ -106,18 +121,19 @@ class Placement:
     wg: str
     epoch: int
     cpus: int
-    target: str
+    target: str | None
     refused: tuple[str, ...]
     state: str
     reason: str | None
     cancel: str | None
     result_sealed: str | None
     created_at: datetime
-    placed_at: datetime
+    placed_at: datetime | None
     started_at: datetime | None
 
     def answer(self) -> dict[str, Any]:
-        """What the source reads: the state, the reason of a `gone` check, the target and the sealed result."""
+        """What the source reads: the state, the reason of a `gone` check, the target (null while `requested`) and the
+        sealed result."""
         return {
             "id": self.id,
             "state": self.state,
@@ -135,7 +151,7 @@ def _placement(row: Sequence[Any]) -> Placement:
         str(row[3]),
         int(row[4]),
         int(row[5]),
-        str(row[6]),
+        None if row[6] is None else str(row[6]),
         tuple(str(item) for item in row[7] or ()),
         str(row[8]),
         row[9],
@@ -242,76 +258,131 @@ def _memory(vm_class: str, cpus: int) -> int:
     return memory_mib(cpus, vm_class if vm_class in CLASSES else next(iter(CLASSES)))
 
 
-def place(
-    db: Connection,
-    source: UUID,
-    body: Mapping[str, Any],
-    now: datetime,
-    online_seconds: int,
-) -> tuple[dict[str, Any], str | None]:
-    """Place the check `body` names (`session_id`, `ticket`, `cpus`, `epoch`, `order_sealed`) on the first eligible
-    device: the answer and the target to tell, or `{state: no_room}` and None while none has room (nothing is written,
-    the source keeps the check). A repeated request of the same ticket answers its row and writes nothing."""
-    session, ticket, cpus = str(body["session_id"]), str(body["ticket"]), int(body["cpus"])
+def place(db: Connection, source: UUID, body: Mapping[str, Any], now: datetime) -> dict[str, Any]:
+    """Store the request of the check `body` names (`session_id`, `ticket`, `cpus`, `epoch`, `order_sealed`) as a row
+    `requested` and answer it; the job places it (`decide`), outside the request (module docstring, "Time"). A repeated
+    request of the same ticket answers its row as it stands and writes nothing (one row per source and ticket, also for
+    two requests at the same moment: `ON CONFLICT DO NOTHING`)."""
+    session, ticket = str(body["session_id"]), str(body["ticket"])
     wg, _task = _owned(db, source, session)
+    stored = db.execute(
+        "INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, order_sealed, state,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s)"
+        f" ON CONFLICT (source_id, ticket) DO NOTHING RETURNING {COLUMNS}",
+        (str(uuid7()), source, ticket, session, wg, int(body["epoch"]), int(body["cpus"]), body["order_sealed"], now),
+    ).fetchone()
+    if stored is not None:
+        return _placement(stored).answer()
     kept = db.execute(
         f"SELECT {COLUMNS} FROM hub.ci_placement WHERE source_id = %s AND ticket = %s", (source, ticket)
     ).fetchone()
-    if kept is not None:
-        found = _placement(kept)
-        if found.session != session:
-            raise HubError("request_invalid")
-        return found.answer(), None
-    occupancy.lock(db)  # a decision: the placement lock, as every automatic placement (module docstring, "Time")
-    targets = eligible(db, wg, cpus, now, online_seconds, locked=True)
-    if not targets:
-        return {"state": NO_ROOM}, None
-    target, vm_class = targets[0]
-    ident = str(uuid7())
-    db.execute(
-        "INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib, order_sealed,"
-        " target_id, state, created_at, placed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'placed', %s, %s)",
-        (
-            ident,
-            source,
-            ticket,
-            session,
-            wg,
-            int(body["epoch"]),
-            cpus,
-            _memory(vm_class, cpus),
-            body["order_sealed"],
-            target,
-            now,
-            now,
-        ),
-    )
-    return {"id": ident, "state": "placed", "reason": None, "target_id": target, "result_sealed": None}, target
+    assert kept is not None  # the insert met the row of this source and ticket, and the hub deletes none
+    found = _placement(kept)
+    if found.session != session:
+        raise HubError("request_invalid")
+    return found.answer()
 
 
-def _again(
-    db: Connection, found: Placement, refused: tuple[str, ...], reason: str, *, now: datetime, online: int
-) -> str | None:
-    """Place a check whose target gave it back before it ran on the next eligible device, leaving out `refused`; the
-    new target, or None when none has room - then the check is `gone` with `reason` and goes back to its source.
-    Conditional on the row still being `placed` on `found.target`: a report of that target that came meanwhile (its
-    `running`, `ended` or a cancel) is never overwritten, and then nothing changes and None is answered."""
-    occupancy.lock(db)
-    targets = eligible(db, found.wg, found.cpus, now, online, refused=refused, locked=True)
+@dataclass(frozen=True)
+class Due:
+    """One row the job decides this round (`due`): a request, or a placement whose target is offline."""
+
+    id: str
+    state: str
+
+
+def due(db: Connection, now: datetime, online_seconds: int) -> list[Due]:
+    """The rows the next round of the job decides, at most `DUE_MAX` (oldest request first): every `requested` row,
+    then the `placed` and `running` ones whose target is offline now (`offline_since`; whether the bound has passed is
+    decided under the row's lock, `decide`). Two indexed reads (`ci_placement_open`, `ci_placement_target` and the
+    primary key of `hub.device_presence`), never the ended rows."""
+    requested = [
+        Due(str(ident), REQUESTED)
+        for (ident,) in db.execute(
+            # the predicate of `ci_placement_open` named as it stands, so a generic plan uses that index as well
+            "SELECT id::text FROM hub.ci_placement WHERE state IN ('requested', 'placed', 'running')"
+            " AND state = 'requested' ORDER BY created_at, id LIMIT %s",
+            (DUE_MAX,),
+        ).fetchall()
+    ]
+    left = DUE_MAX - len(requested)
+    if left <= 0:
+        return requested
+    cut = now - timedelta(seconds=online_seconds)
+    offline = db.execute(
+        "SELECT p.id::text, p.state FROM hub.ci_placement p"
+        " LEFT JOIN hub.device_presence d ON d.device_id = p.target_id"
+        " WHERE p.state IN ('placed', 'running')"
+        " AND (d.device_id IS NULL OR d.disconnected_at IS NOT NULL OR d.last_heartbeat_at IS NULL"
+        " OR d.last_heartbeat_at <= %s)"
+        " ORDER BY p.placed_at, p.id LIMIT %s",
+        (cut, left),
+    ).fetchall()
+    return [*requested, *(Due(str(ident), str(state)) for ident, state in offline)]
+
+
+def _lost(db: Connection, found: Placement, now: datetime, online_seconds: int) -> tuple[tuple[str, ...], str] | None:
+    """For a placement (`placed` or `running`, its row locked): a `running` one whose target has been offline for
+    `RUNNING_LOST` is ended `gone` `vm_lost` here; a `placed` one whose target has been offline for `PLACED_LOST` is to
+    be placed anew, leaving out that target - its `refused` and reason `lost` are answered. None when nothing is to be
+    placed (the target online, the bound not passed, or the running check ended). The time counts from the target's
+    going offline (`offline_since`), never from the placement's age."""
+    target, placed_at = found.target, found.placed_at
+    assert target is not None  # the table's check of a placement
+    assert placed_at is not None
+    since = offline_since(db, [target], now, online_seconds)
+    if target in since and since[target] is None:
+        return None  # online again
+    gone_since = max(since.get(target) or placed_at, placed_at)
+    if found.state == "running":
+        if now - max(gone_since, found.started_at or gone_since) >= RUNNING_LOST:
+            db.execute(
+                "UPDATE hub.ci_placement SET state = 'gone', reason = %s, ended_at = %s WHERE id = %s",
+                (VM_LOST, now, found.id),
+            )
+        return None
+    if now - gone_since < PLACED_LOST:
+        return None
+    return (*found.refused, target), LOST
+
+
+def decide(db: Connection, ident: str, now: datetime, online_seconds: int) -> list[str]:
+    """One step of the job (module docstring, "Lifecycle" and "Time") in the caller's transaction: the row `ident`
+    locked without waiting (`FOR UPDATE SKIP LOCKED`: a row a request or another hub process holds is left to the next
+    round) and read again under that lock; a `requested` one placed or `gone`, a `placed` one whose target has been
+    offline for `PLACED_LOST` placed anew or `gone` `lost`, a `running` one whose target has been offline for
+    `RUNNING_LOST` `gone` `vm_lost`. Only a placement tries the placement lock (`try_audit_lock`, `AuditHeld` while
+    another transaction holds it: the caller rolls the step back). The devices to tell (`reconcile`)."""
+    row = db.execute(
+        f"SELECT {COLUMNS} FROM hub.ci_placement WHERE id = %s"
+        " AND state IN ('requested', 'placed', 'running') FOR UPDATE SKIP LOCKED",
+        (ident,),
+    ).fetchone()
+    if row is None:
+        return []
+    found = _placement(row)
+    refused, reason = found.refused, REFUSED if found.refused else NO_ROOM
+    if found.state != REQUESTED:
+        lost = _lost(db, found, now, online_seconds)
+        if lost is None:
+            return []
+        refused, reason = lost
+    try_audit_lock(db)  # a decision: the placement lock, only tried (module docstring, "Time")
+    targets = eligible(db, found.wg, found.cpus, now, online_seconds, refused=refused, locked=True)
     if not targets:
         db.execute(
             "UPDATE hub.ci_placement SET state = 'gone', reason = %s, refused = %s::uuid[], ended_at = %s"
-            " WHERE id = %s AND state = 'placed' AND target_id = %s",
-            (reason, list(refused), now, found.id, found.target),
+            " WHERE id = %s",
+            (reason, list(refused), now, ident),
         )
-        return None
+        return [] if found.target is None else [found.target]
     target, vm_class = targets[0]
-    moved = db.execute(
-        "UPDATE hub.ci_placement SET target_id = %s, memory_mib = %s, refused = %s::uuid[], placed_at = %s"
-        " WHERE id = %s AND state = 'placed' AND target_id = %s RETURNING 1",
-        (target, _memory(vm_class, found.cpus), list(refused), now, found.id, found.target),
-    ).fetchone()
-    return None if moved is None else target
+    db.execute(
+        "UPDATE hub.ci_placement SET state = 'placed', target_id = %s, memory_mib = %s, refused = %s::uuid[],"
+        " placed_at = %s WHERE id = %s",
+        (target, _memory(vm_class, found.cpus), list(refused), now, ident),
+    )
+    return [target] if found.target is None else [target, found.target]
 
 
 def offline_since(
@@ -337,65 +408,17 @@ def offline_since(
     return found
 
 
-def poll(
-    db: Connection, source: UUID, ids: Sequence[str], now: datetime, online_seconds: int
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """The placements `ids` of the source with their states, and the devices to tell (module docstring, "Lifecycle").
-    A placement whose target has been offline for `PLACED_LOST` (a `placed` one) or `RUNNING_LOST` (a `running` one),
-    counted from the time the target went offline (`offline_since`), is placed anew or ends - at most one placed anew
-    per request (`REPLACE_MAX`, ADR-1191: a placement takes the placement lock and reads the candidates; the next lost
-    one is placed anew by the next poll, a few seconds later). Every change is conditional on the state read, so a
-    report that came meanwhile is never overwritten. An ID that is not the source's is left out."""
-    rows = [
-        _placement(row)
+def poll(db: Connection, source: UUID, ids: Sequence[str]) -> list[dict[str, Any]]:
+    """The placements `ids` of the source with their states (module docstring, "Lifecycle"): one read by the primary
+    key, nothing decided or written - a lost target's check is placed anew or ends by the job (`decide`). An ID that is
+    not the source's is left out."""
+    return [
+        _placement(row).answer()
         for row in db.execute(
             f"SELECT {COLUMNS} FROM hub.ci_placement WHERE id = ANY(%s::uuid[]) AND source_id = %s ORDER BY id",
             (list(ids), source),
         ).fetchall()
     ]
-    open_ = [found for found in rows if found.state in OPEN]
-    if not open_:
-        return [found.answer() for found in rows], []
-    since = offline_since(db, (found.target for found in open_), now, online_seconds)
-    told: list[str] = []
-    changed: list[str] = []
-    lost_running: list[str] = []
-    replaced = 0
-    for found in open_:
-        if found.target in since and since[found.target] is None:
-            continue  # online
-        gone_since = max(since.get(found.target) or found.placed_at, found.placed_at)
-        if found.state == "placed" and now - gone_since >= PLACED_LOST and replaced < REPLACE_MAX:
-            replaced += 1
-            changed.append(found.id)
-            # the row first, then the placement lock - the order of `report` and `cancel`, so they never deadlock; a
-            # report or cancel that came since the read above wins (`_again` is conditional as well)
-            row = db.execute(f"SELECT {COLUMNS} FROM hub.ci_placement WHERE id = %s FOR UPDATE", (found.id,)).fetchone()
-            fresh = None if row is None else _placement(row)
-            if fresh is not None and fresh.state == "placed" and fresh.target == found.target:
-                target = _again(db, fresh, (*fresh.refused, fresh.target), LOST, now=now, online=online_seconds)
-                told.extend([] if target is None else [target])
-        elif found.state == "running" and now - max(gone_since, found.started_at or gone_since) >= RUNNING_LOST:
-            lost_running.append(found.id)
-    if lost_running:
-        db.execute(
-            "UPDATE hub.ci_placement SET state = 'gone', reason = %s, ended_at = %s"
-            " WHERE id = ANY(%s::uuid[]) AND state = 'running'",
-            (VM_LOST, now, lost_running),
-        )
-        changed.extend(lost_running)
-    current = {found.id: found for found in rows}
-    if changed:
-        current.update(
-            (found.id, found)
-            for found in (
-                _placement(row)
-                for row in db.execute(
-                    f"SELECT {COLUMNS} FROM hub.ci_placement WHERE id = ANY(%s::uuid[])", (changed,)
-                ).fetchall()
-            )
-        )
-    return [current[found.id].answer() for found in rows], told
 
 
 def _reread(db: Connection, ident: str) -> Placement:
@@ -405,9 +428,11 @@ def _reread(db: Connection, ident: str) -> Placement:
 
 
 def cancel(db: Connection, source: UUID, ident: str, reason: str, now: datetime) -> tuple[dict[str, Any], str | None]:
-    """The controller cancels its check: a `placed` one ends at once (nothing ran), a `running` one keeps running until
-    its target reports the end, which it cancels at its next read of the order; the target to tell, if any. `404
-    not_found` for a placement that is not the source's."""
+    """The controller cancels its check: a `requested` or `placed` one ends at once (nothing ran), a `running` one keeps
+    running until its target reports the end, which it cancels at its next read of the order; the target to tell, if
+    any. `withdrawn` (the source's own fallback, module docstring) ends only a `requested` row (`gone`) and changes
+    nothing else, so the source runs a check itself only once no placement of it can exist. Locks only its own row.
+    `404 not_found` for a placement that is not the source's."""
     row = db.execute(
         f"SELECT {COLUMNS} FROM hub.ci_placement WHERE id = %s AND source_id = %s FOR UPDATE", (ident, source)
     ).fetchone()
@@ -416,7 +441,15 @@ def cancel(db: Connection, source: UUID, ident: str, reason: str, now: datetime)
     found = _placement(row)
     if found.state in FINAL or found.cancel is not None:
         return found.answer(), None
-    if found.state == "placed":
+    if reason == WITHDRAWN:
+        if found.state != REQUESTED:
+            return found.answer(), None  # placed meanwhile: the source follows the placement
+        db.execute(
+            "UPDATE hub.ci_placement SET cancel = %s, state = 'gone', reason = %s, ended_at = %s WHERE id = %s",
+            (WITHDRAWN, WITHDRAWN, now, ident),
+        )
+        return _reread(db, ident).answer(), None
+    if found.state in (REQUESTED, "placed"):
         db.execute(
             "UPDATE hub.ci_placement SET cancel = %s, state = 'ended', reason = %s, ended_at = %s WHERE id = %s",
             (reason, CANCELLED, now, ident),
@@ -426,13 +459,12 @@ def cancel(db: Connection, source: UUID, ident: str, reason: str, now: datetime)
     return _reread(db, ident).answer(), found.target
 
 
-def report(
-    db: Connection, target: UUID, body: Mapping[str, Any], now: datetime, online_seconds: int
-) -> tuple[dict[str, Any], list[str]]:
+def report(db: Connection, target: UUID, body: Mapping[str, Any], now: datetime) -> tuple[dict[str, Any], list[str]]:
     """The target's report of a check placed on it: `running`, `ended` with the sealed result, or `refused` (its VM was
-    refused before it existed: placed anew, module docstring). A report that does not fit the placement's state - a
-    late or repeated one, or one of a device the check moved away from - changes nothing; the answer is the state and
-    the cancel the target reads, and the devices to tell. `404 not_found` for a check never placed on the caller."""
+    refused before it existed: the row is `requested` again with the caller among `refused`, and the job places it on
+    the next device, module docstring). A report that does not fit the placement's state - a late or repeated one, or
+    one of a device the check moved away from - changes nothing; the answer is the state and the cancel the target
+    reads, and the devices to tell. Locks only its own row. `404 not_found` for a check never placed on the caller."""
     ident, state = str(body["id"]), str(body["state"])
     row = db.execute(f"SELECT {COLUMNS} FROM hub.ci_placement WHERE id = %s FOR UPDATE", (ident,)).fetchone()
     if row is None:
@@ -452,8 +484,10 @@ def report(
             )
             told.append(found.source)
         elif state == REFUSED and found.state == "placed":
-            again = _again(db, found, (*found.refused, caller), REFUSED, now=now, online=online_seconds)
-            told.extend([found.source] if again is None else [again])
+            db.execute(
+                "UPDATE hub.ci_placement SET state = 'requested', target_id = NULL, refused = %s::uuid[] WHERE id = %s",
+                ([*found.refused, caller], ident),
+            )
     current = _reread(db, ident)
     return {"state": current.state, "cancel": current.cancel if current.target == caller else None}, told
 
@@ -482,14 +516,17 @@ def device_orders(db: Connection, device: UUID) -> list[dict[str, Any]]:
     ]
 
 
-def waited_with_room(db: Connection, since: datetime, bound: timedelta = timedelta(seconds=60)) -> int:
+def waited_with_room(
+    db: Connection, since: datetime, bound: timedelta = timedelta(seconds=60), *, now: datetime | None = None
+) -> int:
     """The acceptance figure of ML-20 after the release: the placements requested since `since` whose current target
     was chosen more than `bound` after the request - a check that waited for a device although one had room (a refused
-    or lost target placed anew counts with the time of its new placement). A request without room writes no row: the
-    hub answers `no_room` only while no eligible device has room (`place`), so the check that waits then waits for room
-    nowhere. Zero after the release is the acceptance."""
+    or lost target placed anew counts with the time of its new placement) - and, with `now`, the requests still not
+    placed `bound` after they came. A request the job found no room for ends `gone` with `no_room` (`decide`): it waited
+    for room nowhere and does not count. Zero after the release is the acceptance."""
     row = db.execute(
-        "SELECT count(*) FROM hub.ci_placement WHERE created_at >= %s AND placed_at - created_at > %s",
-        (since, bound),
+        "SELECT count(*) FROM hub.ci_placement WHERE created_at >= %s AND (placed_at - created_at > %s"
+        " OR (state = 'requested' AND created_at < %s))",
+        (since, bound, (now or since) - bound),
     ).fetchone()
     return 0 if row is None else int(row[0])

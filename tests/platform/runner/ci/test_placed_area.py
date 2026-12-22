@@ -1,8 +1,10 @@
 """A CI check on another device with room (ML-20, `agent_runner.ci.area` and `agent_runner.ci.placed`), every branch of
-the runner's side: the source's `capacity`, its hand-over to the hub (`Area._remote`) with each answer of the hub, its
-fallback to this device and `Area.close`; the target's `placed.carry` and `placed.step` with its CI VM downloading the
-head itself (D-2020-14). Real PostgreSQL, fake Lima and job helper (`tests/platform/runner/workvm/kit.py`); the hub is a
-scripted double of `placed.Placer` (source) and of the hub client (target)."""
+the runner's side: the source's `capacity`, its hand-over to the hub (`Area._remote`) with each answer of the hub - a
+stored request it polls until the hub's job placed it, withdrawn after `place_s` - its fallback to this device and
+`Area.close`; the target's `placed.carry` and `placed.step` with its CI VM downloading the head itself (D-2020-14), and
+a listed `running` check a restarted runner ends without a VM (D-14). Real PostgreSQL, fake Lima and job helper
+(`tests/platform/runner/workvm/kit.py`); the hub is a scripted double of `placed.Placer` (source) and of the hub client
+(target)."""
 
 from __future__ import annotations
 
@@ -113,6 +115,7 @@ class Placer:
         self.placed: list[dict[str, Any]] = []
         self.polled: list[str] = []
         self.cancels: list[tuple[str, str]] = []
+        self.cancel_answers = []
         self.results: dict[str, dict[str, Any]] = {}
 
     async def room(self, session_id: str, cpus: int) -> bool:
@@ -137,7 +140,10 @@ class Placer:
     async def cancel(self, ident: str, reason: str) -> bool:
         await asyncio.sleep(0)
         self.cancels.append((ident, reason))
-        return True
+        return self.cancel_answers.pop(0) if self.cancel_answers else True
+
+    cancel_answers: list[bool]
+    """Whether the hub answered each cancel in turn (False: the answer was lost), then True."""
 
     async def result(self, wg_id: str, ident: str, sealed: str) -> dict[str, Any] | None:
         await asyncio.sleep(0)
@@ -146,6 +152,8 @@ class Placer:
 
 
 PLACED = {"id": "p1", "state": "placed", "reason": None, "target_id": "t", "result_sealed": None}
+REQUESTED = {"id": "p1", "state": "requested", "reason": None, "target_id": None, "result_sealed": None}
+"""The hub's answer to `place`: the request stored, its job places it (`agent_hub.ciplace.jobs`)."""
 
 
 async def _no_audit(item: Mapping[str, Any]) -> None:
@@ -269,6 +277,66 @@ def test_a_placed_check_takes_the_opened_result(world: World, spool: Path) -> No
         key: RESULT[key] for key in ("state", "exit_code", "summary", "log", "reason", "workvm_id", "job_id")
     }
     assert (answer["duration_ms"], answer["ready_ms"]) == (1234, 56)
+    assert world.started == []
+
+
+def test_a_stored_request_is_polled_until_the_hub_s_job_placed_it(world: World, spool: Path) -> None:
+    """The hub stores the request (`requested`) and its job places it outside the request: the area polls until then
+    and follows the placement; nothing is withdrawn within `place_s`, nothing runs here."""
+    placer = Placer(
+        places=(REQUESTED,),
+        polls=(
+            {"state": "requested"},
+            {"state": "requested"},
+            {"state": "placed"},
+            {"state": "running"},
+            {"state": "ended", "result_sealed": SEALED},
+        ),
+    )
+    placer.results[SEALED] = RESULT
+    _check_id, answer = _source(world, spool, placer, _checked)
+    assert answer["state"] == "passed"
+    assert placer.cancels == []
+    assert world.started == []
+
+
+def test_a_request_not_placed_in_time_is_withdrawn_and_runs_here_only_after_the_hub_confirmed(
+    world: World, spool: Path
+) -> None:
+    """The bounded wait: still `requested` after `place_s`, the area withdraws it; the first answer to the withdrawal
+    is lost (the hub applied nothing), so it is asked again; the check runs here once, and only after the hub said
+    `gone` `withdrawn`."""
+    ticks = iter(range(10_000))
+
+    def confirmed(double: Placer) -> dict[str, Any]:
+        assert world.started == []  # nothing runs here while the request may still be placed
+        if len(double.cancels) >= 2:
+            return {"state": "gone", "reason": placed.WITHDRAWN}
+        return {"state": "requested"}
+
+    placer = Placer(places=(REQUESTED,), polls=(confirmed,))
+    placer.cancel_answers = [False]
+    _check_id, answer = _source(world, spool, placer, _checked, place_s=3.0, clock=lambda: float(next(ticks)))
+    assert answer["state"] == "passed"
+    assert placer.cancels == [("p1", placed.WITHDRAWN), ("p1", placed.WITHDRAWN)]
+    assert len(world.started) == 1  # here, once, after the confirmation
+    assert any(line.startswith("runner.ci placement_withdraw") for line in world.logs)
+    assert any(line.startswith("runner.ci placement_back") and "reason=withdrawn" in line for line in world.logs)
+
+
+def test_a_request_placed_while_it_is_withdrawn_is_followed_and_never_runs_here(world: World, spool: Path) -> None:
+    """The job placed the check just before the withdrawal reached the hub: the hub leaves a placed check as it is,
+    and the area follows it to its end; the check never runs on this device."""
+    ticks = iter(range(10_000))
+
+    def after_withdrawal(double: Placer) -> dict[str, Any]:
+        return {"state": "ended", "result_sealed": SEALED} if double.cancels else {"state": "requested"}
+
+    placer = Placer(places=(REQUESTED,), polls=(after_withdrawal,))
+    placer.results[SEALED] = RESULT
+    _check_id, answer = _source(world, spool, placer, _checked, place_s=3.0, clock=lambda: float(next(ticks)))
+    assert answer["state"] == "passed"
+    assert placer.cancels == [("p1", placed.WITHDRAWN)]
     assert world.started == []
 
 
@@ -605,6 +673,30 @@ def test_step_cancels_a_check_the_hub_no_longer_lists_before_it_forgets_it(world
     assert (tasks, checks, outcomes, dropped) == ({}, {}, {}, set())
     assert {report["state"] for report in reports} <= {"running"}  # no end of a check the hub forgot
     assert any(line.startswith("runner.ci placed_dropped") for line in world.logs)
+
+
+def test_a_restarted_runner_ends_a_listed_running_check_without_starting_a_vm(world: World) -> None:
+    """Defect 2 of Review 1 pass 2 (D-14, spec 16 section 18.1a): the hub lists a check `running` on this device, but
+    this runner restarted (a fresh `TargetState`, its VM gone with it). The check is reported ended with the sealed
+    result `error` `runner_restarted`, again every pass until the hub no longer lists it, and no VM starts: a check that
+    ran never runs again by itself."""
+
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> tuple[list[dict[str, Any]], list[str]]:
+        running = {**order("p0"), "state": "running"}
+        await placed.step(hub, _keys, [running], kept)
+        await placed.step(hub, _keys, [running], kept)  # listed still: the kept end again
+        assert kept.tasks == {}
+        assert kept.checks == {}
+        return list(hub.reports), list(kept.outcomes)
+
+    reports, outcomes = _target(world, body)
+    assert [report["state"] for report in reports] == ["ended", "ended"]
+    assert reports[0] == reports[1]
+    assert _opened(reports[0], "p0") == {**placed.ERROR_RESULT, "reason": "runner_restarted"}
+    assert outcomes == ["p0"]
+    assert world.started == []
+    assert world.browser.fetched == []
+    assert any(line.startswith("runner.ci placed_restarted placement=p0") for line in world.logs)
 
 
 def test_step_forgets_a_kept_end_the_hub_no_longer_lists(world: World) -> None:

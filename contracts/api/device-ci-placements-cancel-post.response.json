@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-cancel-post.response.json",
   "title": "POST /v1/device/ci-placements/cancel response",
-  "description": "The placement after the cancel: a placed check ended at once (reason cancelled), a running one keeps running until its target reports its end.",
+  "description": "The placement after the cancel: a requested or placed check ended at once (reason cancelled), a running one keeps running until its target reports its end; withdrawn ends only a requested one (gone with withdrawn) and leaves a placed one as it is.",
   "type": "object",
   "properties": {
     "id": {
@@ -11,6 +11,7 @@
     "state": {
       "type": "string",
       "enum": [
+        "requested",
         "placed",
         "running",
         "ended",
@@ -29,7 +30,14 @@
       ]
     },
     "target_id": {
-      "$ref": "../common.json#/$defs/uuid"
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "result_sealed": {
       "anyOf": [

@@ -4100,6 +4100,11 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("ci_handover", "(target_id) WHERE (state = ANY (ARRAY['booked'::text, 'running'::text]))"),
         # ML-20, migration 20261222190103_ci_placement: the open placements of a device (its desired state, occupancy)
         ("ci_placement", "(target_id) WHERE (state = ANY (ARRAY['placed'::text, 'running'::text]))"),
+        # the rows the job `ciplace.place` reads each round: the requests and the placements that have not ended
+        (
+            "ci_placement",
+            "(created_at, id) WHERE (state = ANY (ARRAY['requested'::text, 'placed'::text, 'running'::text]))",
+        ),
         ("context_object", "(org_id) WHERE ((kind = 'workspace'::text) AND (released_at IS NULL))"),
         ("audit", "(wg_id, seq DESC) WHERE (wg_id IS NOT NULL)"),
         ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
@@ -4311,6 +4316,9 @@ def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, def
         ("context_object", "state", ["uploading", "complete"]),
         ("context_object", "kind", ["context", "log", "workspace"]),  # workspace: ADR-631, 0105_handed_runs
         ("ci_handover", "state", ["booked", "running", "ended", "gone"]),  # ADR-631, migration 0105_handed_runs
+        # ML-20, migration 20261222190103_ci_placement: a request is stored, the job `ciplace.place` places it
+        ("ci_placement", "state", ["requested", "placed", "running", "ended", "gone"]),
+        ("ci_placement", "cancel", ["superseded", "closed", "stopped", "withdrawn"]),
         ("ci_handover", "cancel", ["superseded", "closed", "stopped"]),
         ("attachment_object", "state", ["uploading", "complete"]),
         ("vm", "state", ["pool", "assigning", "running", "stopping", "stopped", "deleted"]),

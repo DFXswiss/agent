@@ -174,6 +174,9 @@ from agent_runner.workvm.testrun import ANSWER_MARGIN, LOST_SECONDS, NOWHERE, TA
 POLL_S = 5.0
 LOST_S = LOST_SECONDS
 """A check ends `error` (`vm_lost`) only when its VM gave no answer at all for this long (HOT-45, like a test run)."""
+PLACE_S = 30.0
+"""How long a check handed to the hub may stay `requested` (the hub's job `ciplace.place` places it every 2 s) before
+the area withdraws it and, once the hub confirmed that, runs it here (ML-20, `_remote`)."""
 KEEP_S = 3600.0
 NUMBER_MAX = 2**31 - 1
 UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --strip-components=1 -f - -C "$1"'
@@ -577,6 +580,8 @@ class Area:
     placer: Any = None
     """The hub's placement of a check on another device with room (`agent_runner.ci.placed.Placer`, ML-20); None:
     every check runs on this device."""
+    place_s: float = PLACE_S
+    """How long a check handed to the hub may stay `requested` before the area withdraws it (`_remote`)."""
 
     def _anywhere(self) -> bool:
         """A check may go to another device: a placer, and the hub names `ci_placements` in the newest device state
@@ -900,10 +905,14 @@ class Area:
     async def _remote(self, found: Check, head: dict[str, Any] | None) -> None:
         """A check on another device (ML-20, `agent_runner.ci.placed`): handed to the hub and followed there; its record
         takes the placement's states and the opened result, so `result`, `cancel` and `report` answer as for a check of
-        this device. Without a placement (no device had room, or the hub was not reached), or when the placement came
-        back before it ran (`placed.BACK`), the check runs here as before, from the archive the controller holds. A
-        request to place whose answer was lost is asked again with the same ticket every `poll_s` until the hub answers
-        definitely (`placed.Placer.place` None): the check never runs here while a placement of it may exist."""
+        this device. The hub stores the request (`requested`) and its job places it; the area polls until it is placed.
+        A request still `requested` after `place_s` is withdrawn (`cancel` with `placed.WITHDRAWN`), asked again every
+        `poll_s` until the hub answers; the hub ends only a request it has not placed (`gone` with `withdrawn`), and a
+        check placed meanwhile is followed as placed. Without a placement (the hub refused the request, or the hub
+        found no device with room), or when the placement came back before it ran (`placed.BACK`: also the confirmed
+        withdrawal), the check runs here as before, from the archive the controller holds. A request whose answer was
+        lost is asked again with the same ticket every `poll_s` until the hub answers definitely (`placed.Placer.place`
+        None): the check never runs here while a placement of it may exist."""
         from agent_runner.ci import placed  # noqa: PLC0415 - the placement module imports this one
 
         order = {
@@ -934,12 +943,24 @@ class Area:
             return
         found.placement = ident
         self.log(f"runner.ci placed check_id={found.check_id} placement={ident}")
-        asked, heard = False, self.clock()
+        asked, withdrawn, heard = False, False, self.clock()
+        requested_since, state = heard, answer.get("state")
         while True:
             if found.cancel is not None and not asked:
                 asked = await self.placer.cancel(ident, found.cancel)
+            elif (
+                found.cancel is None
+                and state == placed.REQUESTED
+                and not withdrawn
+                and self.clock() - requested_since >= self.place_s
+            ):
+                # not placed in time: withdrawn at the hub; the check runs here only once the hub confirmed it
+                self.log(f"runner.ci placement_withdraw check_id={found.check_id} placement={ident}")
+                withdrawn = await self.placer.cancel(ident, placed.WITHDRAWN)
             current = await self.placer.poll(ident)
-            state = None if current is None else current.get("state")
+            before, state = state, None if current is None else current.get("state")
+            if state == placed.REQUESTED and before not in (placed.REQUESTED, None):
+                requested_since, withdrawn = self.clock(), False  # back from a target that refused it: anew
             if current is not None:
                 heard = self.clock()
             elif self.clock() - heard >= self.lost_s:
@@ -948,22 +969,33 @@ class Area:
                 found.end("error", reason="vm_lost")
                 self._closed(found)
                 return
-            if state == "running" and found.state == "queued":
-                found.state = "running"
-            elif state == "ended":
-                await self._take(found, current or {})
-                return
-            elif state == "gone":
-                reason = (current or {}).get("reason")
-                if found.state == "queued" and reason in placed.BACK and found.cancel is None:
-                    self.log(f"runner.ci placement_back check_id={found.check_id} reason={reason}")
-                    found.placement = None
-                    await self._local(found)
-                    return
-                found.end("error", reason=str(reason or "vm_lost"))
-                self._closed(found)
+            if current is not None and await self._followed(found, current):
                 return
             await self.workvms.deps.sleep(self.poll_s)
+
+    async def _followed(self, found: Check, current: Mapping[str, Any]) -> bool:
+        """The placement's state at the hub on the check's record (`_remote`); True once the check ended or runs here
+        after all."""
+        from agent_runner.ci import placed  # noqa: PLC0415 - the placement module imports this one
+
+        state = current.get("state")
+        if state == "running" and found.state == "queued":
+            found.state = "running"
+        elif state == "ended":
+            await self._take(found, current)
+            return True
+        elif state == "gone":
+            reason = current.get("reason")
+            if found.state == "queued" and reason in placed.BACK:
+                # nothing ran anywhere: here as before, or `cancelled` when the controller cancelled meanwhile
+                self.log(f"runner.ci placement_back check_id={found.check_id} reason={reason}")
+                found.placement = None
+                await self._local(found)
+                return True
+            found.end("error", reason=str(reason or "vm_lost"))
+            self._closed(found)
+            return True
+        return False
 
     async def _local(self, found: Check) -> None:
         """A check that runs here after all: as `_start` would (a cancel that came meanwhile ends it, nothing ran); from

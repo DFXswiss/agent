@@ -84,8 +84,9 @@ setting for subagents (ADR-1032 section 6) while the requesting device has not a
 (`agent_hub.operations.placement.device_for`), as for a task's model and `task.model`: an older runner would start the
 child on another model.
 
-`ci.checks`: the device has a CI area that runs checks (`ci/area.json` with a spool). A fact the hub keeps; since the
-ADR-631 addendum of 2026-12-12 no check is handed to another device, so no choice of the hub reads it.
+`ci.checks`: the device has a CI area that runs checks (`ci/area.json` with a spool). A fact the hub keeps; no choice of
+the hub reads it: since ML-20 (spec 16 section 18.1a) the hub places a CI check on another device with room only by
+`ci.placed_check` (`agent_hub.ciplace.store.FEATURE`).
 
 `telegram` (ADR-706): the runner has the Telegram bridge of the hosted orchestrator and handles `telegram.link`. The
 hub refuses a `telegram.link` to a device that has not announced it (`agent_hub.requests.store`, `409 peer_outdated`

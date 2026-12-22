@@ -2,7 +2,8 @@
 device without room hands it to the hub, which places it on a device with room, and that device runs it - gives the
 same result, the same head in the VM and the same command, each command exactly once.
 
-Real path, real PostgreSQL: the hub of the hub suites (its routes as the devices call them, `agent_hub.ciplace`), the
+Real path, real PostgreSQL: the hub of the hub suites (its routes as the devices call them and its job `ciplace.place`
+as the hub runs it, `agent_hub.ciplace`), the
 runners' CI areas with their own database (`agent_runner.ci.area`, `agent_runner.ci.placed`) and the fake Lima and job
 helper of the runner suites (`tests/platform/runner/workvm/kit.py`). The two runners share the fake Lima: what each
 device ran is told apart by the calls it made. The head's download from GitHub is the one double of the target: the
@@ -20,6 +21,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+from agent_hub.ciplace import jobs
 from agent_runner.ci import placed
 from agent_runner.ci.area import FETCH_SECONDS, Area
 from agent_runner.ci.github import ARCHIVE_MAX
@@ -180,6 +182,7 @@ def test_the_same_check_on_one_device_and_on_two_gives_the_same_result(  # noqa:
             check_id = (await source.handle("check", _request(owner, fetch=True)))["check_id"]
             seen: list[dict[str, Any]] = []
             for _ in range(400):
+                await asyncio.to_thread(jobs.run, scene.context)  # the hub's job places the stored request
                 state = await asyncio.to_thread(scene.state, scene.room)
                 orders = list(state.get("ci_placements") or [])
                 seen.extend(orders)

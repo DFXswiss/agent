@@ -9,13 +9,19 @@ Everything below exists only while the feature `ci_check_anywhere` is on.
 ## Hub routes (03-api.md section 6.1)
 
 - `POST /v1/device/ci-placements/room`: `api/device-ci-placements-room-post.request.json` -> `{room}`.
-- `POST /v1/device/ci-placements`: `api/device-ci-placements-post.request.json` -> the placement or `{state: no_room}`.
-- `POST /v1/device/ci-placements/poll`: `{ids}` -> `{placements}`.
-- `POST /v1/device/ci-placements/cancel`: `{id, reason}` -> the placement.
-- `POST /v1/device/ci-placements/report`: `{id, state, result_sealed?}` -> `{state, cancel}`.
+- `POST /v1/device/ci-placements`: `api/device-ci-placements-post.request.json` -> the request, stored `requested`
+  (`target_id` null); the hub's job `ciplace.place` places it outside the request.
+- `POST /v1/device/ci-placements/poll`: `{ids}` -> `{placements}`, states `requested`, `placed`, `running`, `ended`,
+  `gone` (`gone` with `no_room` when no device had room).
+- `POST /v1/device/ci-placements/cancel`: `{id, reason}` -> the placement; the reason `withdrawn` ends only a request
+  the job has not placed yet.
+- `POST /v1/device/ci-placements/report`: `{id, state, result_sealed?}` -> `{state, cancel}`; after `refused` the
+  check is `requested` again until the job places it on the next device.
 
 All with the right `device`; `403 forbidden` for a session the caller may not ask for, `404 not_found` for a placement
-that is not the caller's.
+that is not the caller's. No route takes or waits for the global audit lock; their write log rows wait for their place
+in the audit chain while another transaction holds it (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`, migration
+`20261222210500_audit_wait_ci_placement`).
 
 ## `ci_placements` of `GET /v1/device/state`
 
@@ -42,10 +48,13 @@ that is not the caller's.
 - The device a check is placed on passes the order's link into its CI VM, which downloads the head itself (the link
   on stdin, `area.FETCH_SCRIPT`); its runner downloads nothing and keeps no spool for it (D-2020-14).
 
-## Behaviour of `poll` (no change of a message)
+## Behaviour of the job `ciplace.place` (no change of a message)
 
-- The offline bounds (120 s placed, 900 s running) count from the time the target went offline, never from the
-  placement's age; one request places at most one check anew; every change is conditional on the state it read.
+- Every 2 s, at most 20 rows a round: the requests, then the placements whose target is offline. The offline bounds
+  (120 s placed, 900 s running) count from the time the target went offline, never from the placement's age. Each row
+  is decided in its own transaction under its row lock (`FOR UPDATE SKIP LOCKED`), the placement lock only tried.
+- The source polls a `requested` check for at most `place_s` (30 s), then withdraws it and runs the check itself only
+  once the hub confirmed the withdrawal (`gone` with `withdrawn`); a check placed meanwhile is followed as placed.
 
 ## Sealed parts
 

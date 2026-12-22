@@ -58,7 +58,9 @@ sent.
 `agent_hub.http.readlog` stores it in its own transaction, committed before the answer leaves, while the lock is
 held; its repeats are counted in its window and their `audit.repeat` row names it as `first_wait` like a read's. The
 check of the table admits such a row only with exactly that method and route, and a pass appends one only when it
-still names them (`_accepted`). Every other route's write log rows are appended as before.
+still names them (`_accepted`). The five routes of a placed CI check (ML-20, `CI_PLACEMENT_ROUTES`, migration
+`20261222210500_audit_wait_ci_placement`) take the same way for their write log rows; they write no row of their own
+(their record is `hub.ci_placement`). Every other route's write log rows are appended as before.
 
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.
@@ -107,8 +109,14 @@ ROUTE = ("PUT", "/v1/orgs/{org}/pull-overview")
 write log rows wait here (`deferrable_write`, module docstring)."""
 HEAD_READ_ROUTE = ("PUT", "/v1/github-identities/{id}/head-read-installation")
 """The route of `github.head_read_installation` (ADR-1778 section 9), which takes the same way as `ROUTE`."""
-ROUTES = (ROUTE, HEAD_READ_ROUTE)
-"""Exactly the write routes whose own row (`ORDERED`) and write log rows wait here, method and route template each."""
+CI_PLACEMENT_ROUTES = tuple(
+    ("POST", "/v1/device/ci-placements" + suffix) for suffix in ("", "/room", "/poll", "/cancel", "/report")
+)
+"""The five routes of a placed CI check (ML-20, `agent_hub.ciplace.routes`, migration
+`20261222210500_audit_wait_ci_placement`): no row of their own, only their write log rows wait here."""
+ROUTES = (ROUTE, HEAD_READ_ROUTE, *CI_PLACEMENT_ROUTES)
+"""Exactly the write routes whose write log rows wait here, method and route template each; the first two also write
+their own row (`ORDERED`)."""
 _ACTIONS = sorted(
     action for action in AUDIT_ACTIONS if action.startswith("read.") or action in (REPEAT_ACTION, *ORDERED, *WRITE_LOG)
 )

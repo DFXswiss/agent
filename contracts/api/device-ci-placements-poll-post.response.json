@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-poll-post.response.json",
   "title": "POST /v1/device/ci-placements/poll response",
-  "description": "The caller's placements with their states; a placed check whose target is offline for 120 s is placed anew (or gone with lost), a running one whose target is offline for 900 s is gone with vm_lost; result_sealed only with ended.",
+  "description": "The caller's placements with their states, read only: requested until the job ciplace.place placed it (target_id null), gone with no_room when no device had room; the job places a placed check whose target is offline for 120 s anew (or gone with lost) and ends a running one whose target is offline for 900 s (gone with vm_lost); result_sealed only with ended.",
   "type": "object",
   "properties": {
     "placements": {
@@ -16,6 +16,7 @@
           "state": {
             "type": "string",
             "enum": [
+              "requested",
               "placed",
               "running",
               "ended",
@@ -34,7 +35,14 @@
             ]
           },
           "target_id": {
-            "$ref": "../common.json#/$defs/uuid"
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "result_sealed": {
             "anyOf": [

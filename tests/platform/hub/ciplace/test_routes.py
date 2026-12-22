@@ -1,21 +1,24 @@
 """ML-20 (`agent_hub.ciplace`): the hub places a CI check on any eligible device with room, never bound to its
-controller's device; real PostgreSQL, the routes as a device calls them.
+controller's device; real PostgreSQL, the routes as a device calls them and the job `ciplace.place` as the hub runs it.
 
 The scene of the capacity suites (`tests/platform/hub/capacity/test_moves.Moves`): the session of the pull request runs
 on `S` (`scene.short`), whose CI controller asks; `R` (`scene.room`) and further devices of the workgroup may take the
-check. Every device announced `ci.placed_check`.
+check. Every device announced `ci.placed_check`. A request is stored `requested`; the job's round (`decided`) places it.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
-from agent_hub.ciplace import store
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.ciplace import jobs, store
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.tasks.support import Desk
@@ -60,6 +63,20 @@ def place(scene: Moves, session: str, ticket: int = 1, cpus: int = 2, caller: Ac
     return scene.fleet.client(caller or scene.short).post(BASE, json=body)
 
 
+def decided(scene: Moves) -> int:
+    """One round of the job `ciplace.place`; the number of rows it decided."""
+    return jobs.run(scene.context)
+
+
+def placed(scene: Moves, session: str, ticket: int = 1, cpus: int = 2) -> dict[str, Any]:
+    """The request stored (`requested`, no target yet), one round of the job, and the placement as the source polls
+    it."""
+    answer = place(scene, session, ticket, cpus).json()
+    assert (answer["state"], answer["target_id"], answer["result_sealed"]) == ("requested", None, None)
+    decided(scene)
+    return poll(scene, answer["id"])
+
+
 def poll(scene: Moves, ident: str) -> dict[str, Any]:
     response = scene.fleet.client(scene.short).post(BASE + "/poll", json={"ids": [ident]})
     assert response.status_code == 200, response.text
@@ -79,13 +96,14 @@ def orders(scene: Moves, device: Actor) -> list[dict[str, Any]]:
 
 
 def test_a_check_without_room_on_its_controller_runs_on_a_device_with_room(scene: Moves) -> None:
-    """The acceptance of ML-20 at the hub: `S` has no room, `R` has; the check is placed on `R` in the same call, `R`
-    reads it in its desired state with the sealed order only, and the result reaches `S` sealed as it came."""
+    """The acceptance of ML-20 at the hub: `S` has no room, `R` has; the request is stored, the job's next round places
+    it on `R`, `R` reads it in its desired state with the sealed order only, and the result reaches `S` sealed as it
+    came."""
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
     client = scene.fleet.client(scene.short)
     assert client.post(BASE + "/room", json={"session_id": session, "cpus": 2}).json() == {"room": True}
-    answer = place(scene, session).json()
+    answer = placed(scene, session)
     assert (answer["state"], answer["target_id"], answer["result_sealed"]) == ("placed", scene.room.id, None)
     [order] = orders(scene, scene.room)
     assert order == {
@@ -110,44 +128,45 @@ def test_a_check_without_room_on_its_controller_runs_on_a_device_with_room(scene
         "result_sealed": RESULT,
     }
     assert orders(scene, scene.room) == []
-    # E-66: the row is kept, and every change of its state is in the history
+    # E-66: the row is kept, and every change of its state is in the history (placed, running, ended)
     assert scene.desk.rows("SELECT state FROM hub.ci_placement WHERE id = %s", answer["id"]) == [("ended",)]
     kept = scene.desk.rows(
         "SELECT count(*) FROM hub.row_history WHERE table_name = 'ci_placement' AND row_key ->> 'id' = %s",
         answer["id"],
     )
-    assert kept == [(2,)]
+    assert kept == [(3,)]
     with scene.desk.hub.pool.connection() as connection:
-        assert store.waited_with_room(connection, scene.now() - store.PLACED_LOST) == 0
+        assert store.waited_with_room(connection, scene.now() - store.PLACED_LOST, now=scene.now()) == 0
 
 
 def test_the_controller_s_own_device_is_one_candidate_like_every_other(scene: Moves) -> None:
     """No device is preferred and none left out: with room only on `S`, the check goes to `S`."""
     session = linked(scene)
     scene.desk.online(scene.room, FULL)
-    answer = place(scene, session).json()
-    assert answer["target_id"] == scene.short.id
+    assert placed(scene, session)["target_id"] == scene.short.id
 
 
 def test_the_least_occupied_device_with_room_comes_first(scene: Moves) -> None:
     """ADR-1452: `S` runs the session (one unit), `R` nothing: `R` takes the check, and a second check goes to the
     device that is then least occupied."""
     session = linked(scene)
-    first = place(scene, session, 1).json()
-    assert first["target_id"] == scene.room.id
-    second = place(scene, session, 2).json()
-    assert second["target_id"] in {scene.short.id, scene.room.id}
+    assert placed(scene, session, 1)["target_id"] == scene.room.id
+    assert placed(scene, session, 2)["target_id"] in {scene.short.id, scene.room.id}
     assert scene.desk.rows("SELECT count(*) FROM hub.ci_placement") == [(2,)]
 
 
-def test_without_room_anywhere_nothing_is_written(scene: Moves) -> None:
+def test_without_room_anywhere_the_request_ends_no_room(scene: Moves) -> None:
+    """The job finds no device with room: the request ends `gone` with `no_room`, and its source runs the check."""
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, FULL)
     client = scene.fleet.client(scene.short)
     assert client.post(BASE + "/room", json={"session_id": session, "cpus": 2}).json() == {"room": False}
-    assert place(scene, session).json() == {"state": "no_room"}
-    assert scene.desk.rows("SELECT count(*) FROM hub.ci_placement") == [(0,)]
+    found = placed(scene, session)
+    assert (found["state"], found["reason"], found["target_id"]) == ("gone", "no_room", None)
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_placement") == [(1,)]
+    with scene.desk.hub.pool.connection() as connection:
+        assert store.waited_with_room(connection, scene.now() - store.PLACED_LOST, now=scene.now()) == 0
 
 
 def test_a_device_without_the_feature_is_no_target(scene: Moves) -> None:
@@ -156,7 +175,8 @@ def test_a_device_without_the_feature_is_no_target(scene: Moves) -> None:
     scene.desk.execute(
         "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", store.FEATURE, scene.room.id
     )
-    assert place(scene, session).json() == {"state": "no_room"}
+    found = placed(scene, session)
+    assert (found["state"], found["reason"]) == ("gone", "no_room")
 
 
 def test_only_a_device_of_the_workgroup_asks_for_a_linked_pull_request(scene: Moves) -> None:
@@ -166,33 +186,41 @@ def test_only_a_device_of_the_workgroup_asks_for_a_linked_pull_request(scene: Mo
     assert place(scene, session).status_code == 403
     response = scene.fleet.client(scene.short).post(BASE + "/room", json={"session_id": session, "cpus": 2})
     assert response.status_code == 403
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_placement") == [(0,)]
 
 
-def test_a_repeated_request_answers_its_placement(scene: Moves) -> None:
+def test_a_repeated_request_answers_its_row_as_it_stands(scene: Moves) -> None:
     session = linked(scene)
     first = place(scene, session).json()
-    assert place(scene, session).json() == first
+    assert place(scene, session).json() == first  # still requested
+    decided(scene)
+    again = place(scene, session).json()
+    assert again == poll(scene, first["id"])
+    assert again["state"] == "placed"
     assert scene.desk.rows("SELECT count(*) FROM hub.ci_placement") == [(1,)]
 
 
 def test_a_refused_vm_goes_to_the_next_device_and_back_to_its_source_when_none_is_left(scene: Moves) -> None:
-    """ADR-1774 section 1.4: the target refused the VM before it existed; the hub places it on the next device with
-    room, and when none is left the check is `gone` with `refused` and its controller runs it itself."""
+    """ADR-1774 section 1.4: the target refused the VM before it existed; the row is `requested` again, the job places
+    it on the next device with room, and when none is left the check is `gone` with `refused` and its controller runs
+    it itself."""
     third = scene.device(ROOM)
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
-    answer = place(scene, session).json()
+    answer = placed(scene, session)
     first = answer["target_id"]
     assert first in {scene.room.id, third.id}
     other = third if first == scene.room.id else scene.room
     first_actor = scene.room if first == scene.room.id else third
-    assert report(scene, first_actor, answer["id"], "refused").json() == {"state": "placed", "cancel": None}
+    assert report(scene, first_actor, answer["id"], "refused").json() == {"state": "requested", "cancel": None}
+    assert orders(scene, first_actor) == []
+    decided(scene)
     assert poll(scene, answer["id"])["target_id"] == other.id
     assert [item["id"] for item in orders(scene, other)] == [answer["id"]]
-    assert orders(scene, first_actor) == []
     # a late copy of the first refusal changes nothing
     assert report(scene, first_actor, answer["id"], "refused").json() == {"state": "placed", "cancel": None}
-    assert report(scene, other, answer["id"], "refused").json() == {"state": "gone", "cancel": None}
+    assert report(scene, other, answer["id"], "refused").json() == {"state": "requested", "cancel": None}
+    decided(scene)
     found = poll(scene, answer["id"])
     assert (found["state"], found["reason"]) == ("gone", "refused")
 
@@ -201,12 +229,14 @@ def test_a_lost_target_s_check_that_never_ran_is_placed_anew(scene: Moves) -> No
     third = scene.device(ROOM)
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
-    answer = place(scene, session).json()
+    answer = placed(scene, session)
     lost = scene.room if answer["target_id"] == scene.room.id else third
     scene.desk.offline(lost)
     scene.desk.hub.clock.advance(int(store.PLACED_LOST.total_seconds()))
     scene.desk.online(scene.short, FULL)
     scene.desk.online(third if lost is scene.room else scene.room, ROOM)  # the other device stayed online
+    assert poll(scene, answer["id"])["target_id"] == lost.id  # a poll reads only
+    assert decided(scene) == 1
     found = poll(scene, answer["id"])
     assert found["state"] == "placed"
     assert found["target_id"] not in {lost.id, scene.short.id}
@@ -215,10 +245,11 @@ def test_a_lost_target_s_check_that_never_ran_is_placed_anew(scene: Moves) -> No
 def test_a_running_check_whose_target_is_lost_ends_vm_lost(scene: Moves) -> None:
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
-    answer = place(scene, session).json()
+    answer = placed(scene, session)
     assert report(scene, scene.room, answer["id"], "running").status_code == 200
     scene.desk.offline(scene.room)
     scene.desk.hub.clock.advance(int(store.RUNNING_LOST.total_seconds()))
+    decided(scene)
     found = poll(scene, answer["id"])
     assert (found["state"], found["reason"]) == ("gone", "vm_lost")
 
@@ -226,10 +257,10 @@ def test_a_running_check_whose_target_is_lost_ends_vm_lost(scene: Moves) -> None
 def test_a_short_disconnect_of_an_old_placement_neither_places_it_anew_nor_ends_it(scene: Moves) -> None:
     """Defect 4 of Review 1: the bounds count from the time the target went offline (`disconnected_at`), never from the
     placement's age. A check placed ten minutes ago (or running for twenty) whose target dropped its connection ten
-    seconds ago stays where it is; only once the target stays away for the bound does the hub act."""
+    seconds ago stays where it is; only once the target stays away for the bound does the job act."""
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
-    answer = place(scene, session).json()
+    answer = placed(scene, session)
     assert answer["target_id"] == scene.room.id
     clock = scene.desk.hub.clock
 
@@ -241,16 +272,19 @@ def test_a_short_disconnect_of_an_old_placement_neither_places_it_anew_nor_ends_
 
     clock.advance(600)
     away_briefly()
+    decided(scene)
     found = poll(scene, answer["id"])
     assert (found["state"], found["target_id"]) == ("placed", scene.room.id)
     assert report(scene, scene.room, answer["id"], "running").json()["state"] == "running"
     clock.advance(1200)
     away_briefly()
+    decided(scene)
     found = poll(scene, answer["id"])
     assert (found["state"], found["target_id"]) == ("running", scene.room.id)
     # away for the bound, counted from the disconnect: the running check ends `vm_lost`
     clock.advance(int(store.RUNNING_LOST.total_seconds()) - 10)
     scene.desk.online(scene.short, FULL)
+    decided(scene)
     found = poll(scene, answer["id"])
     assert (found["state"], found["reason"]) == ("gone", "vm_lost")
 
@@ -259,7 +293,7 @@ def test_a_stale_heartbeat_counts_from_the_last_heartbeat(scene: Moves) -> None:
     """A target whose connection stayed open but whose heartbeat stopped is offline since its last heartbeat."""
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
-    answer = place(scene, session).json()
+    answer = placed(scene, session)
     clock = scene.desk.hub.clock
     clock.advance(int(store.PLACED_LOST.total_seconds()) - 5)  # the target's heartbeat is that old now
     scene.desk.online(scene.short, FULL)
@@ -269,24 +303,26 @@ def test_a_stale_heartbeat_counts_from_the_last_heartbeat(scene: Moves) -> None:
     room_since = since[scene.room.id]
     assert room_since is not None
     assert clock() - room_since >= store.PLACED_LOST - timedelta(seconds=5)
+    decided(scene)
     assert poll(scene, answer["id"])["target_id"] == scene.room.id  # not yet the bound
     clock.advance(5)
     scene.desk.online(scene.short, FULL)
+    decided(scene)
     found = poll(scene, answer["id"])
     assert (found["state"], found["reason"]) == ("gone", "lost")  # no other device has room: back to its source
 
 
 @pytest.mark.parametrize("state", ["placed", "running"])
-def test_a_report_that_comes_during_a_poll_is_never_overwritten(
+def test_a_report_that_comes_before_the_job_s_step_is_never_overwritten(
     scene: Moves, monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
-    """Defect 5 of Review 1: `poll` read the placement of a lost target; before it changes it, the target's report
-    commits (`running` for a placed check, `ended` for a running one). The report wins: `poll` neither places the
-    running check anew nor ends the ended one `vm_lost`."""
+    """Defect 5 of Review 1, in the job: the round read the placement of a lost target as due; before its step locks
+    the row, the target's report commits (`running` for a placed check, `ended` for a running one). The step reads the
+    row again under its lock and the report wins: the running check is not placed anew, the ended one not `vm_lost`."""
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
     third = scene.device(ROOM)  # room elsewhere, so a placed check could be placed anew
-    answer = place(scene, session).json()
+    answer = placed(scene, session)
     target = scene.room if answer["target_id"] == scene.room.id else third
     if state == "running":
         assert report(scene, target, answer["id"], "running").status_code == 200
@@ -297,61 +333,71 @@ def test_a_report_that_comes_during_a_poll_is_never_overwritten(
     for device in (scene.room, third):
         if device is not target:
             scene.desk.online(device, ROOM)
-    real = store.offline_since
+    real = store.due
     reported = "running" if state == "placed" else "ended"
 
-    def racing(db: Any, devices: Any, now: datetime, online_seconds: int) -> dict[str, datetime | None]:
-        found = real(db, devices, now, online_seconds)
+    def racing(db: Any, now: Any, online_seconds: int) -> list[store.Due]:
+        found = real(db, now, online_seconds)
+        assert [item.id for item in found] == [answer["id"]]
         body = {"id": answer["id"], "state": reported, "result_sealed": RESULT}
         with scene.desk.hub.pool.connection() as other:  # another request of the target, committed meanwhile
-            store.report(other, UUID(target.id), body, now, online_seconds)
+            store.report(other, UUID(target.id), body, now)
         return found
 
-    monkeypatch.setattr(store, "offline_since", racing)
+    monkeypatch.setattr(store, "due", racing)
+    decided(scene)
     found = poll(scene, answer["id"])
     assert (found["state"], found["target_id"]) == (reported, target.id)
     assert found["reason"] is None
 
 
-def test_one_poll_places_at_most_one_lost_check_anew(scene: Moves) -> None:
-    """Defect 8 of Review 1 (ADR-1191): a placement anew takes the placement lock and reads the candidates, so one
-    poll does it at most once (`REPLACE_MAX`); the next poll places the next one."""
+def test_one_round_decides_at_most_due_max_rows(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect 8 of Review 1 (ADR-1191), in the job: each step takes the placement lock and reads the candidates, so a
+    round decides at most `DUE_MAX` rows; the next round takes the rest."""
+    monkeypatch.setattr(store, "DUE_MAX", 1)
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
-    spare = [scene.device(ROOM), scene.device(ROOM)]
     first, second = place(scene, session, 1).json(), place(scene, session, 2).json()
-    lost = {first["target_id"], second["target_id"]}
-    devices = {device.id: device for device in (scene.room, *spare)}
-    for ident in lost:
-        scene.desk.offline(devices[ident])
-    scene.desk.hub.clock.advance(int(store.PLACED_LOST.total_seconds()))
+    assert decided(scene) == 1
+    states = sorted(poll(scene, ident)["state"] for ident in (first["id"], second["id"]))
+    assert states == ["placed", "requested"]
+    assert decided(scene) == 1
+    assert {poll(scene, ident)["state"] for ident in (first["id"], second["id"])} == {"placed"}
+
+
+def test_a_round_waits_for_no_audit_lock_another_transaction_holds(
+    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191: while another transaction holds the global audit lock, the job's step is only tried
+    (`try_audit_lock`): it is rolled back and skipped within the round's bound, the request stays `requested`, and the
+    next round after the holder let go places it."""
+    monkeypatch.setattr(jobs, "STEP_RETRY_SECONDS", 0.05)
+    session = linked(scene)
     scene.desk.online(scene.short, FULL)
-    for ident, device in devices.items():
-        if ident not in lost:
-            scene.desk.online(device, ROOM)
-    ids = [first["id"], second["id"]]
-
-    def polled() -> list[dict[str, Any]]:
-        response = scene.fleet.client(scene.short).post(BASE + "/poll", json={"ids": ids})
-        assert response.status_code == 200, response.text
-        return list(response.json()["placements"])
-
-    moved = [item for item in polled() if item["target_id"] not in lost]
-    assert len(moved) == 1
-    assert all(item["state"] == "placed" for item in moved)
-    again = polled()
-    assert all(item["target_id"] not in lost and item["state"] == "placed" for item in again)
-    assert store.REPLACE_MAX == 1
+    answer = place(scene, session).json()
+    skipped = jobs.SKIPPED
+    with psycopg.connect(migrated_db.writer_url, autocommit=True) as holder, holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert decided(scene) == 0
+        assert poll(scene, answer["id"])["state"] == "requested"  # the routes answer while the lock is held
+    assert skipped + 1 == jobs.SKIPPED
+    assert decided(scene) == 1
+    assert poll(scene, answer["id"])["target_id"] == scene.room.id
 
 
-def test_a_cancel_ends_a_placed_check_and_reaches_a_running_one(scene: Moves) -> None:
+def test_a_cancel_ends_a_requested_or_placed_check_and_reaches_a_running_one(scene: Moves) -> None:
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
     client = scene.fleet.client(scene.short)
-    first = place(scene, session, 1).json()
+    requested = place(scene, session, 3).json()
+    ended = client.post(BASE + "/cancel", json={"id": requested["id"], "reason": "closed"}).json()
+    assert (ended["state"], ended["reason"], ended["target_id"]) == ("ended", "cancelled", None)
+    decided(scene)
+    assert poll(scene, requested["id"])["state"] == "ended"  # the job leaves an ended request alone
+    first = placed(scene, session, 1)
     ended = client.post(BASE + "/cancel", json={"id": first["id"], "reason": "superseded"}).json()
     assert (ended["state"], ended["reason"]) == ("ended", "cancelled")
-    second = place(scene, session, 2).json()
+    second = placed(scene, session, 2)
     target = scene.room if second["target_id"] == scene.room.id else scene.short
     report(scene, target, second["id"], "running")
     running = client.post(BASE + "/cancel", json={"id": second["id"], "reason": "closed"}).json()
@@ -360,10 +406,27 @@ def test_a_cancel_ends_a_placed_check_and_reaches_a_running_one(scene: Moves) ->
     assert report(scene, target, second["id"], "running").json() == {"state": "running", "cancel": "closed"}
 
 
+def test_a_withdrawal_ends_only_a_request_the_job_has_not_placed(scene: Moves) -> None:
+    """The source's fallback (`withdrawn`): a request still `requested` ends `gone` with `withdrawn` and the job places
+    it no more; a placed check stays placed, so the source never runs a check a target may run."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    client = scene.fleet.client(scene.short)
+    waiting = place(scene, session, 1).json()
+    withdrawn = client.post(BASE + "/cancel", json={"id": waiting["id"], "reason": "withdrawn"}).json()
+    assert (withdrawn["state"], withdrawn["reason"]) == ("gone", "withdrawn")
+    assert decided(scene) == 0
+    assert poll(scene, waiting["id"])["state"] == "gone"
+    taken = placed(scene, session, 2)
+    kept = client.post(BASE + "/cancel", json={"id": taken["id"], "reason": "withdrawn"}).json()
+    assert kept == taken
+    assert [item["id"] for item in orders(scene, scene.room)] == [taken["id"]]
+
+
 def test_a_device_reads_and_reports_only_its_own_placements(scene: Moves) -> None:
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
-    answer = place(scene, session).json()
+    answer = placed(scene, session)
     stranger = scene.device(ROOM)
     assert report(scene, stranger, answer["id"], "running").status_code == 404
     response = scene.fleet.client(stranger).post(BASE + "/poll", json={"ids": [answer["id"]]})
@@ -378,7 +441,7 @@ def test_a_placed_check_counts_in_its_target_s_occupancy(scene: Moves) -> None:
 
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
-    answer = place(scene, session).json()
+    answer = placed(scene, session)
     with scene.desk.hub.pool.connection() as connection:
         before = occupancy.counts(connection, [scene.room.id], locked=False)
     report(scene, scene.room, answer["id"], "ended", RESULT)

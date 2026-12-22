@@ -16,8 +16,10 @@ transaction (`counts`):
 - every CI check the hub placed on the device that has not ended (`hub.ci_placement`, `placed` or `running`, ML-20,
   `agent_hub.ciplace`).
 
-Work VMs, test runs and the CI VMs of a session start on the session's device (ADR-059 decision 11, a required
-affinity): they are part of their session's unit and never placed by the hub on their own, so they count through it.
+Work VMs, test runs and the CI VMs a session starts itself start on the session's device (ADR-059 decision 11, a
+required affinity): they are part of their session's unit and never placed by the hub on their own, so they count
+through it. The one exception is a CI check the hub placed on another device with room (ML-20, spec 16 section 18.1a):
+it counts on its target through `hub.ci_placement` (above), not through its session.
 
 **Reserved work and herding.** A placement and the write of its device happen in one transaction; `counts` takes the
 global audit lock first (`LOCK` is `agent_hub.audit.chain.AUDIT_LOCK`, `pg_advisory_xact_lock`), so a second placement

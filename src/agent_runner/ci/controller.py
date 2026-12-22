@@ -144,7 +144,11 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   commits were each reviewed in their own pull request.
 - **queued**: started only while a CI VM of its cores (`cpus`) would start now (`capacity`, the device's admission):
   the controller takes a check only for capacity there is (spec 16 section 6.6); otherwise it waits
-  (`agent_ci_checks_deferred_total`). A check is never handed to another device (ADR-631, addendum of 2026-12-12).
+  (`agent_ci_checks_deferred_total`). Since ML-20 (spec 16 section 18.1a, `agent_runner.ci.placed`,
+  `agent_hub.ciplace`) a check whose device has no room may run on another device of the workgroup with room: while the
+  hub's switch `ci_check_anywhere` is on, `capacity` answers `elsewhere`, the controller names the head's download
+  link and the area hands the check to the hub, which places it; the target's CI VM downloads the head from GitHub
+  itself, so no copy of code passes the hub (ADR-631, addendum of 2026-12-12).
   A check that may start but does not is never a silent "queued": its status - and the aggregate's - names why and
   since when (`_wait`, `WAITS`, `agent_ci_checks_waiting_by_reason{reason}`): `no room for a 4-core CI VM on this
   device (memory) since 11:50 UTC` (`capacity` names what keeps the VM, `area.ROOM_REASONS`: `cpu`, `memory`, `disk`,

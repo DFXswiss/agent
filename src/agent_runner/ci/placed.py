@@ -10,12 +10,15 @@ pull request's workgroup with room, and that device runs it.
 device has room (`room`) when its own device has none, and answers `elsewhere`; the controller then names the head's
 short-lived download link (`agent_runner.ci.github.AppGitHub.archive_url`) with its `check`, and the area hands the
 check to the hub (`place`) instead of waiting. The order - the head, the check, the owner and the link - is sealed under
-the workgroup key; the hub stores ciphertext only. The area follows the placement (`poll`), maps it onto its own record
-of the check, so `result`, `cancel` and `report` answer the controller exactly as for a check of its own device, and
-opens the result. A check the hub could not place (`no_room`), or that went back before it ran (`gone` with `refused` or
-`lost`), runs on the controller's device as before, from the archive the controller already holds. A request to place
-whose answer was lost (the hub not reached, or a server error) is asked again with the same ticket, which the hub
-answers idempotently, until a definite answer: the check never runs here while a placement of it may exist at the hub.
+the workgroup key; the hub stores ciphertext only. The hub stores the request (`requested`) and its job places it
+outside the request; the area follows it (`poll`), maps it onto its own record of the check, so `result`, `cancel` and
+`report` answer the controller exactly as for a check of its own device, and opens the result. A request the hub did
+not place within `agent_runner.ci.area.PLACE_S` is withdrawn (`cancel` with `withdrawn`, which the hub applies only to
+a request it has not placed). A check the hub refused to take, or that went back before it ran (`gone` with
+`no_room`, `refused`, `lost` or the confirmed `withdrawn`), runs on the controller's device as before, from the archive
+the controller already holds. A request whose answer was lost (the hub not reached, or a server error) is asked again
+with the same ticket, which the hub answers idempotently, until a definite answer: the check never runs here while a
+placement of it may exist at the hub.
 
 **The target** (`device_step`, reconcile step 77): for each order of `ci_placements` the device opens the order with the
 workgroup key of its epoch, checks that its link points to GitHub's codeload host (`allowed`), and runs the check in a
@@ -27,7 +30,10 @@ reference and the masked failure tail of a red check). A VM the device refused b
 (ADR-1774 section 1.4): nothing ran, and the hub places the check on the next device. A cancel of the controller reaches
 it through the order and cancels the check like the controller's own cancel. An end is reported again every pass until
 the hub no longer lists the order; a check the hub no longer lists is cancelled in its area first (its VM is deleted)
-and then forgotten.
+and then forgotten. Only an order in state `placed` starts a VM: a listed `running` order this runner knows nothing of
+(it restarted while the check ran, its VM gone with it) is reported ended with a sealed result `error`
+`runner_restarted` without starting a VM, so a check that ran is never run again by itself (decision D-14, spec 16
+section 18.1a).
 
 **Sealing** (04-crypto.md section 4.11e): `MAGIC || epoch (4 bytes) || nonce (12) || AES-256-GCM(k, canonical JSON,
 aad)`, base64url without padding; `k = HKDF(WK_e, info = P || "ci-placement")`; `aad = P || "ci-placement" || 0x00 ||
@@ -67,8 +73,15 @@ LABEL = P + b"ci-placement\x00"
 ORDER, RESULT = "order", "result"
 _HEAD = len(MAGIC) + 4
 NO_ROOM = "no_room"
-BACK = frozenset({"refused", "lost"})
+REQUESTED = "requested"
+"""The state of a check the hub stored and has not placed yet (its job `ciplace.place` places it)."""
+WITHDRAWN = "withdrawn"
+"""The source's cancel of a request the hub did not place in time (`agent_runner.ci.area.PLACE_S`)."""
+BACK = frozenset({"refused", "lost", NO_ROOM, WITHDRAWN})
 """The reasons of a `gone` placement that never ran: the check goes back to its controller's device."""
+RUNNER_RESTARTED = "runner_restarted"
+"""The reason a target ends a listed `running` check it knows nothing of (its runner restarted, D-14): never run
+again by itself."""
 CODELOAD = "codeload.github.com"
 """The only host a target's CI VM downloads a head from (GitHub's archive host; the link comes from
 `AppGitHub.archive_url`)."""
@@ -193,9 +206,10 @@ class Placer:
     async def place(
         self, wg_id: str, session_id: str, key: str, cpus: int, order: Mapping[str, Any]
     ) -> dict[str, Any] | None:
-        """Hand the check to the hub: its placement, or `{state: no_room}` (also when the hub refused the request or
-        this device holds no key of the workgroup); None when the answer was lost - a placement of the ticket may
-        exist, so the caller asks again with the same ticket (the hub answers a known ticket with its row)."""
+        """Hand the check to the hub: its row (`requested` until the hub's job placed it), or `{state: no_room}` when
+        the hub refused the request or this device holds no key of the workgroup (nothing stored); None when the
+        answer was lost - a row of the ticket may exist, so the caller asks again with the same ticket (the hub answers
+        a known ticket with its row)."""
         found = await self.keys(wg_id, None)
         if found is None:
             return {"state": NO_ROOM}
@@ -314,6 +328,8 @@ ERROR_RESULT: dict[str, Any] = {
 """The result of a check whose order did not open or whose link is not GitHub's archive host (`allowed`): it ends
 `error` like a check whose archive did not reach its VM (`transfer_failed`; a download that fails inside the VM ends so
 by the area itself)."""
+RESTARTED_RESULT: dict[str, Any] = {**ERROR_RESULT, "reason": RUNNER_RESTARTED}
+"""The result of a listed `running` check this runner knows nothing of (`step`): `error` `runner_restarted`, no VM."""
 
 
 def open_order(workgroup_key: bytes, order: Mapping[str, Any]) -> dict[str, Any]:
@@ -420,8 +436,9 @@ async def _drop(kept: TargetState, ident: str) -> None:
 
 
 async def step(hub: Hub, keys: Keys, orders: Sequence[Mapping[str, Any]], kept: TargetState) -> None:
-    """One pass over the orders of `ci_placements` (module docstring, **The target**): start each new order, pass the
-    controller's cancel on, report a kept end again, and stop and forget a check the hub no longer lists."""
+    """One pass over the orders of `ci_placements` (module docstring, **The target**): start each new `placed` order,
+    end a `running` one this runner knows nothing of without a VM (`RESTARTED_RESULT`, D-14), pass the controller's
+    cancel on, report a kept end again, and stop and forget a check the hub no longer lists."""
     _settled(kept)
     listed = {str(order["id"]): order for order in orders}
     for ident in [ident for ident in {*kept.tasks, *kept.outcomes} if ident not in listed]:
@@ -433,8 +450,17 @@ async def step(hub: Hub, keys: Keys, orders: Sequence[Mapping[str, Any]], kept: 
             await kept.area.cancel({"check_id": found.check_id, "reason": cancel})
         if ident in kept.outcomes:
             await _report(hub, kept.outcomes[ident])  # again, until the hub no longer lists it
-        elif ident not in kept.tasks:
+        elif ident in kept.tasks:
+            continue
+        elif order.get("state") == "placed":
             kept.tasks[ident] = asyncio.ensure_future(carry(hub, keys, order, kept))
+        else:
+            # `running` at the hub, unknown here: this runner restarted while the check ran, and its VM went with it
+            # (the work VM reconciliation deletes what was left). Ended without a VM: a check that ran never runs
+            # again by itself (D-14, spec 16 section 18.1a point 3)
+            if kept.area is not None:
+                kept.area.log(f"runner.ci placed_restarted placement={ident}")
+            await _ended(hub, keys, order, RESTARTED_RESULT, kept)
 
 
 async def device_step(run: Any) -> None:
