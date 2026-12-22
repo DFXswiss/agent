@@ -700,7 +700,7 @@ class GitHubClient:
         except httpx.HTTPError as error:
             quota.unavailable()
             raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
-        if response.status_code != 304:  # GitHub counts it: by the owner's hook (ADR-2032 S0, F11)
+        if response.status_code != 304:  # GitHub counts it: by the owner's hook (ADR-2032 S0; a lower bound of F11)
             self._owned(quota.owner_of(self._relative(str(request.url)), request.content))
         return response.status_code, response.headers, b"".join(chunks)
 
@@ -1008,7 +1008,7 @@ class GitHubClient:
                 self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
                 self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
                 exhausted = self._note_limit(response.headers)
-                self._owned(quota.owner_of(self._relative(str(request.url)), b""))  # ADR-2032 S0, F11
+                self._owned(quota.owner_of(self._relative(str(request.url)), b""))  # by the owner's hook (ADR-2032 S0)
                 if response.status_code in REDIRECTS:
                     location = response.headers.get("location", "")
                     if not allowed(self.web_url, location):
@@ -1063,7 +1063,7 @@ class GitHubClient:
             response = await self._client.send(request, stream=True)
             try:
                 self.meter.count("POST git-upload-pack", "counted")
-                self._owned(repo.split("/", 1)[0].lower())  # the Git fetch by its owner's hook (ADR-2032 S0, F11)
+                self._owned(repo.split("/", 1)[0].lower())  # the Git fetch by its owner's hook (ADR-2032 S0)
                 if response.status_code in REDIRECTS:
                     raise GitHubError("invalid_response", status=response.status_code)
                 if not 200 <= response.status_code < 300:

@@ -433,6 +433,7 @@ T is 30 at `TICK_S` alone and at most 240 with events.
   Its requests are not in `agent_runner_github_requests_total`, because its client is built without the daemon's meter.
   Amended on 2026-12-22: S0 (#2065) gives all the controller's clients its one meter (`ci.github.AppGitHub.meter`, beside its one response cache `AppGitHub.cache`), which lasts as long as the controller, and its textfile writes `agent_ci_github_requests_total{type,endpoint,outcome}` with the runner's outcomes (`counted`, `not_modified`, `cached`, `fresh`, ...).
   The central builds count into the daemon's meter as `type="central_build"`, and every request of a `GitHubClient` GitHub answers but a `304` - tarball downloads and Git fetches included - also counts by whether its owner's webhooks are live (`agent_runner_github_owner_requests_total{type,hooked}`); the anonymous Git fetch of an external build rule, the installer and `web.request` stay outside.
+  That split by the owner's hook is not F11: `hooked="no"` is a lower bound of F11, which counts by the anchor's scope (below), and `hooked="yes"` still holds the reads for repositories of hooked owners outside it; the split by the scope is measured on the hub with S11.
 
 The hub's counts per lane, resource and identity for one hour:
 
