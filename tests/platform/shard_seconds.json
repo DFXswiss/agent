@@ -1264,6 +1264,7 @@
   "runner/crypto/test_method.py": 0.0,
   "runner/crypto/test_method_vectors.py": 6.4,
   "runner/crypto/test_opaque.py": 1.8,
+  "runner/crypto/test_parse_time.py": 1.8,
   "runner/crypto/test_platformkey.py": 0.0,
   "runner/crypto/test_primitives.py": 0.1,
   "runner/crypto/test_prnotice.py": 0.0,
