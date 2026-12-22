@@ -311,6 +311,17 @@ def test_a_long_working_directory_puts_the_box_where_its_sockets_fit(tmp_path: P
         elsewhere = container.box_path(long, "req1", runtime)
         assert elsewhere.parent == Path(tempfile.gettempdir())
         assert len(str(elsewhere / "mount" / container.CONTROL_SOCKET).encode()) <= container.SOCKET_PATH_MAX
+        # no runtime directory at all: the temporary directory
+        assert container.box_path(long, "req1", tmp_path / "missing").parent == Path(tempfile.gettempdir())
+        # a link to a private directory is no runtime directory either
+        runtime.chmod(0o700)
+        link = runtime.parent / (runtime.name + "-link")
+        link.symlink_to(runtime, target_is_directory=True)
+        try:
+            assert container.box_path(long, "req1", runtime).parent == runtime
+            assert container.box_path(long, "req1", link).parent == Path(tempfile.gettempdir())
+        finally:
+            link.unlink()
     finally:
         runtime.rmdir()
 
