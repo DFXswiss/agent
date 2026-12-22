@@ -550,8 +550,8 @@ class GitHubClient:
         token cannot read `GET /user` (`a38.poster_id`); None for any other token."""
         self.app_permissions: dict[str, str] = {}
         """The permissions that App's installation token holds (`app.Grant.permissions`: the scope's narrowed to what
-        the installation grants), so a caller sees a widening the installation does not grant (`keeper.act`); empty
-        for any other token."""
+        the installation grants), so a caller sees a widening the installation does not grant
+        (`push.workflows_between`); empty for any other token."""
         self.app_lacking: tuple[str, ...] = ()
         """What that token lacks of what its operation asked for (`app.Grant.lacking`, `name: level`), so a `403
         Resource not accessible by integration` names it (`reach.permission_refusal`); empty for any other token."""
@@ -671,8 +671,9 @@ class GitHubClient:
     def _admit(self, resource: str, method: str) -> str:
         """The budget scheduler's admission (`quota.Budget.hold`): a request its lane may not send now fails
         `rate_limited` for the scheduler's wait (until the reset, or below a floor of the hub until its view runs out,
-        `quota.Budget.recheck`), noted for the running step (the pipeline holds or waits it; the keeper
-        skips) and counted as a hold of its lane (`quota.Budget.waited`; not for a query with a REST fallback, `_held`).
+        `quota.Budget.recheck`), noted for the running step (the pipeline holds or waits it; the conflict
+        watch skips) and counted as a hold of its lane (`quota.Budget.waited`; not for a query with a REST fallback,
+        `_held`).
         The lane of the admitted request."""
         kind, session = quota.CALLER.get()
         lane = quota.lane_of(method, kind)

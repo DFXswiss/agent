@@ -239,7 +239,7 @@ From then on the question no longer counted as open, although nobody had answere
 
 The rule (`agent_hub.attention.derive` rule 3a, `agent_hub.attention.store`):
 - A question is open from the moment it `succeeded` until the next input of a person reaches the task: a prompt (an answer, `Approved.` or `Declined.`), or a turn a person typed into the session's pane (`typed_prompt`, [E-52](../KONZEPT.md#e-52)).
-- A turn the platform starts itself (`platform_prompt`: a subagent's finish, a branch keeper notice, a continuation) ends no question.
+- A turn the platform starts itself (`platform_prompt`: a subagent's finish, a conflict notice of the watch - a branch keeper notice until ADR-1316 P9a -, a continuation) ends no question.
 - The record shows the newest open question of any main session of the task, also of an earlier main session that failed or stopped, until a person answered.
 - While the main session works in the turn in which it asked, the record shows `working` as before; once that turn ended the question shows and stays through every later turn of the platform, so the record does not change on such a turn and nobody is notified again (section 5: one notice per question).
 - A second question asked in a later turn shows once that turn ended, as a new occasion with its own notice.

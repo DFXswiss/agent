@@ -154,7 +154,7 @@ from agent_hub.monitoring.read import (
 from agent_hub.monitoring.rollup import cores
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity
-from agent_hub.scheduler.load import LOAD_COLUMNS, OCCUPYING, load_json, online_after, stored_load
+from agent_hub.scheduler.load import LOAD_COLUMNS, LOAD_WIDTH, OCCUPYING, load_json, online_after, stored_load
 from agent_hub.sessions.work_cap import WORK_CAP_SCOPES
 
 Connection = psycopg.Connection[Any]
@@ -451,8 +451,9 @@ def require_admin(connection: Connection, user: UUID) -> None:
         raise HubError("forbidden")
 
 
-_DEVICE_SAMPLE = 19
-"""The first column of the sample in the device read (`_devices`): 15 device columns, the 4 of `LOAD_COLUMNS`."""
+_DEVICE_SAMPLE = 15 + LOAD_WIDTH
+"""The first column of the sample in the device read (`_devices`): 15 device columns, the `LOAD_WIDTH` of
+`LOAD_COLUMNS`."""
 
 
 def _devices(
@@ -506,7 +507,7 @@ def _devices(
                 "runner_version": runner_version.state_json(row[14]),
                 # the starts that failed there in the window and whether they take it out of the placement
                 "start_failures": health.state_json(failed.get(row[0], 0)),
-                **capacity.fields(load_json(stored_load(*row[_DEVICE_SAMPLE - 4 : _DEVICE_SAMPLE]), now)),
+                **capacity.fields(load_json(stored_load(*row[_DEVICE_SAMPLE - LOAD_WIDTH : _DEVICE_SAMPLE]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 "latest": sample,
                 "stale": is_stale(view(sample), now),

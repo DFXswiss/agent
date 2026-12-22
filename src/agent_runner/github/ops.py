@@ -195,7 +195,7 @@ READ_PULLS, READ_CONTENTS = "github.read_pulls", "github.read_contents"
 READ_REFS = "github.read_refs"
 """The types of the background readers (`app.WANTED`), each exactly what its path reads: the outcomes and the
 moved-target check (`GET /pulls/{n}`: pull requests),
-the keeper's watch of a pull request from a fork and the central conflict watch of every linked pull request
+the central conflict watch of a linked pull request the hub's reader does not cover
 (`github.watch`, ADR-608) (`GET /pulls/{n}` and a git ref: pull requests and contents), and an upstream's tip (a git
 ref: contents). No operation of these types exists, only clients opened for them (`on_repo`; `github.` opens the GitHub
 credential)."""
