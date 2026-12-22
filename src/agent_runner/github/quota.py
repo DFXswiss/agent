@@ -20,9 +20,12 @@ same read on its way, below) or `batched` (a read of a background round answered
 endpoint `POST /graphql`; `pullbatch`, ADR-809 section 3) - and the counted requests per session. The monitoring
 textfile shows them (`agent_runner_github_requests_total`, `agent_runner_github_session_requests_total`,
 `agent_runner_github_rate_remaining`, `agent_runner_github_rate_limit`,
-`agent_runner_github_rate_reset_timestamp_seconds`). Every request GitHub answered is also counted by its type of work
-and whether the owner of its repository has live webhooks (`Meter.owners`, `owner_of`, `ResponseCache.hooked`;
-`agent_runner_github_owner_requests_total`, ADR-2032 S0, figure F11).
+`agent_runner_github_rate_reset_timestamp_seconds`). Every request a `GitHubClient` sends that GitHub answers, but a
+`304` - `request`, the GraphQL reads, `web_form`, a `download` and a Git fetch (`upload_pack`) - is also counted by
+its type of work and whether the owner of its repository has live webhooks (`Meter.owners`, `owner_of`,
+`ResponseCache.hooked`; `agent_runner_github_owner_requests_total`, ADR-2032 S0, figure F11). Not there: a request
+without an answer, and what sends without a `GitHubClient` - the anonymous Git fetch of an external build rule's
+remotes (`central.external.Git`), the installer's downloads and a session's `web.request`.
 
 **Response cache** (`ResponseCache`, one per daemon, at most `CACHE_BYTES`, least recently used out first): the answers
 of `GET` requests by token and URL. An answer of an object named by its SHA (`git/blobs`, `git/trees`, `git/commits`,

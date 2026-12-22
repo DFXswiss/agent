@@ -341,7 +341,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   waits for checks that read again after an event or after their fallback time)
   - Type: counter
   - Labels: `endpoint` / `what`
-- Metric: `agent_runner_github_owner_requests_total` (requests GitHub answered, by type of work and whether the hub's feed names the webhooks of the repository's owner live; ADR-2032 S0, figure F11 of `github-request-inventory.md`)
+- Metric: `agent_runner_github_owner_requests_total` (the requests of a `GitHubClient` GitHub answered but a `304`, downloads and Git fetches included, by type of work and whether the hub's feed names the webhooks of the repository's owner live; not the anonymous Git fetch of an external build rule, the installer or `web.request`; ADR-2032 S0, figure F11 of `github-request-inventory.md`)
   - Type: counter
   - Labels: `type`, `hooked` (`yes`, `no`, `unknown`: the request names no repository)
 - Metric: `agent_hub_github_requests_total` (every request of the hub to GitHub, by exit of `github-request-inventory/hub.md`, the job or other work it belongs to, the endpoint with every name replaced, the outcome and the status of the answer; kept in the hub process, hub textfile, ADR-2032 S0) / `agent_hub_github_request_count_failures_total` (requests that counter could not count)

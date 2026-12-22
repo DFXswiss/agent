@@ -89,9 +89,10 @@ and `agent_runner_github_rate_reset_timestamp_seconds`; since ADR-798 A1
 while the webhooks were live: the slow fallback poll) and
 `agent_runner_github_webhook_total{what}` (`events` applied from the hub's feed, `woken_event` and `woken_poll`: waits
 for checks that read again after an event or after their fallback time); since ADR-2032 S0
-`agent_runner_github_owner_requests_total{type,hooked}` (requests GitHub answered, `hooked` `yes` or `no` by whether
-the hub's feed names the repository owner's webhooks live, `unknown` for a request that names no repository; the
-central builds count as `type` `central_build`).
+`agent_runner_github_owner_requests_total{type,hooked}` (the requests of a `GitHubClient` GitHub answered but a `304`,
+downloads and Git fetches included, `hooked` `yes` or `no` by whether the hub's feed names the repository owner's
+webhooks live, `unknown` for a request that names no repository; the central builds count as `type` `central_build`;
+not the anonymous Git fetch of an external build rule, the installer or `web.request`, `github.quota`).
 """
 
 from __future__ import annotations

@@ -133,28 +133,110 @@ def test_a_conditional_read_answered_not_modified_counts_no_owner() -> None:
     assert meter.owners == {("github.get_pull_request", "no"): 1}
 
 
-def _github_clients(tree: ast.AST) -> list[ast.Call]:
-    return [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "GitHubClient"
-    ]
+def meters(tree: ast.AST) -> list[str]:
+    """Per `GitHubClient(...)` of a module - also a qualified call such as `client.GitHubClient(...)` - what it counts
+    into: `shared` for `meter=<...>.meter` or `meter=meter` (a meter the daemon or the controller keeps and a textfile
+    shows), else what is wrong: `no meter` (the client makes one of its own) or `meter of its own` (a meter built in
+    the call, such as `meter=quota.Meter()`, which nobody reads)."""
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
+        if name != "GitHubClient":
+            continue
+        given = next((keyword.value for keyword in node.keywords if keyword.arg == "meter"), None)
+        if given is None:
+            found.append("no meter")
+        elif (isinstance(given, ast.Attribute) and given.attr == "meter") or (
+            isinstance(given, ast.Name) and given.id == "meter"
+        ):
+            found.append("shared")
+        else:
+            found.append("meter of its own")
+    return found
 
 
 def test_every_github_client_of_the_runner_counts_into_a_meter_a_textfile_shows() -> None:
-    """A `GitHubClient` without `meter=` counts into a meter of its own that nobody reads: the CI controller's and the
-    central builds' requests were in no figure before ADR-2032 S0."""
+    """A `GitHubClient` without a shared meter counts into a meter of its own that nobody reads: the CI controller's
+    and the central builds' requests were in no figure before ADR-2032 S0."""
     built: dict[str, list[str]] = {}
     for path in sorted((ROOT / "src" / "agent_runner").rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for call in _github_clients(tree):
-            names = [keyword.arg for keyword in call.keywords]
-            built.setdefault(path.relative_to(ROOT).as_posix(), []).append("meter" if "meter" in names else "none")
+        found = meters(ast.parse(path.read_text(encoding="utf-8")))
+        if found:
+            built[path.relative_to(ROOT).as_posix()] = found
     assert built == {
-        "src/agent_runner/central/buildrun.py": ["meter"],
-        "src/agent_runner/ci/github.py": ["meter"],
-        "src/agent_runner/github/client.py": ["meter"],
+        "src/agent_runner/central/buildrun.py": ["shared"],
+        "src/agent_runner/ci/github.py": ["shared"],
+        "src/agent_runner/github/client.py": ["shared"],
     }
+
+
+@pytest.mark.parametrize(
+    ("source", "found"),
+    [
+        ("GitHubClient(api_url=u)", ["no meter"]),
+        ("client.GitHubClient(api_url=u)", ["no meter"]),
+        ("github.client.GitHubClient(api_url=u, meter=quota.Meter())", ["meter of its own"]),
+        ("GitHubClient(meter=Meter())", ["meter of its own"]),
+        ("GitHubClient(meter=None)", ["meter of its own"]),
+        ("GitHubClient(meter=self.meter)", ["shared"]),
+        ("client.GitHubClient(meter=settings.meter)", ["shared"]),
+        ("GitHubClient(meter=meter)", ["shared"]),
+        ("OtherClient(api_url=u)", []),
+    ],
+)
+def test_the_finder_names_a_client_without_a_shared_meter(source: str, found: list[str]) -> None:
+    assert meters(ast.parse(source)) == found
+
+
+def _transfer(answer: Any, cache: quota.ResponseCache, meter: quota.Meter) -> GitHubClient:
+    async def sleep(_seconds: float) -> None:
+        return None
+
+    return GitHubClient(
+        api_url="https://api.example",
+        web_url="https://example",
+        token="double-token",  # not a secret: the mock answers every token alike
+        wall=lambda: NOW,
+        sleep=sleep,
+        gate=RateGate(),
+        transport=httpx.MockTransport(answer),
+        cache=cache,
+        meter=meter,
+    )
+
+
+def test_a_tarball_and_a_git_fetch_count_by_their_owner_s_hook() -> None:
+    """Review 1 of #2065: `download` and `upload_pack` send without `_send`; each answered request counts by its
+    owner's hook as well (`GitHubClient._owned`)."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/tarball/main"):
+            return httpx.Response(200, content=b"tar")
+        if request.url.path == "/Hooked/n.git/git-upload-pack":
+            return httpx.Response(200, content=b"pack")
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    cache, meter = quota.ResponseCache(), quota.Meter()
+    cache.set_live(["hooked"], NOW + 60)
+    chunks: list[bytes] = []
+
+    async def run() -> None:
+        async with _transfer(answer, cache, meter) as client:
+            caller = quota.CALLER.set(("github.checkout", None))
+            try:
+                assert await client.download("/repos/Hooked/n/tarball/main", chunks.append, max_bytes=100) == 3
+                assert await client.upload_pack("Hooked/n", b"0000", chunks.append) == 4
+                with pytest.raises(GitHubError):  # a refusal is an answer GitHub gave: it counts as well
+                    await client.upload_pack("fork-owner/n", b"0000", chunks.append)
+            finally:
+                quota.CALLER.reset(caller)
+            with pytest.raises(GitHubError):
+                await client.download("/repos/fork-owner/n/tarball/gone", chunks.append, max_bytes=100)
+
+    asyncio.run(run())
+    assert meter.owners == {("github.checkout", "yes"): 2, ("github.checkout", "no"): 1, ("other", "no"): 1}
 
 
 def test_the_central_builds_count_in_the_daemon_s_meter_as_their_own_type_of_work() -> None:
