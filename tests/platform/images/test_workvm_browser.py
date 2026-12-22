@@ -287,6 +287,12 @@ def test_the_screen_holds_the_whole_window() -> None:
     assert "const SCREEN = { width: VIEWPORT.width, height: 1024 };" in source
     assert "const screenSize = `${SCREEN.width}x${SCREEN.height}x24`;" in source
     assert "const BROWSER_ARGS = ['--disable-blink-features=AutomationControlled'];" in source
+    # both starts take the flags: headless (the test machine) and on the display (production, VNC)
+    assert "? ['--no-sandbox', ...BROWSER_ARGS]\n" in source
+    assert (
+        ": ['--no-sandbox', ...BROWSER_ARGS, '--window-position=0,0', "
+        "`--window-size=${VIEWPORT.width},${VIEWPORT.height}`],"
+    ) in source
 
 
 def test_select_and_click_in_a_frame_by_ref(helper: Helper, site: str) -> None:

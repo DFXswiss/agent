@@ -4351,7 +4351,8 @@ A widget the owner already solved blocks nothing on any page, so one answer of t
 sends the address itself; the browsers of the login sandboxes do not announce themselves as remote-controlled
 (`--disable-blink-features=AutomationControlled`), and one round of the check reads the page and its picture with one
 call (`observe`); a page that cannot be read in a round (it navigates) neither ends the check nor sends a picture,
-the next round looks again within the same 180 s.
+the next round looks again; a page that stays unreadable for `page_timeout` ends the login as `unknown_page`
+(`verify_unknown`), as the automation's wait for a page does.
 `mailbox.check {subscription_id}` checks the subscription's own mailbox.
 Hermetic tests only (login-CLI double
 + auth-page double + mail double); live tests of logins are forbidden.

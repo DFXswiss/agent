@@ -242,8 +242,8 @@ class HumanCheck:
     sent and the check keeps waiting (`verify_wait` starts again on every look).
 
     The runner log names how the check ended, with the kind of the page seen last and, for a challenge, what made it
-    one (`kind=… why=…`): `verify_passed` (the page left the check), `verify_timeout`, `verify_relayed`, or
-    `verify_frames_used`."""
+    one (`kind=… why=…`): `verify_passed` (the page left the check), `verify_timeout`, `verify_relayed`,
+    `verify_frames_used`, or `verify_unknown` (the page stayed unreadable for `page_timeout`: `unknown_page`)."""
 
     def __init__(
         self, flow: Flow, opts: LoginOptions, *, extended: bool, progress: automation.Progress, vnc: bool = False
@@ -329,6 +329,7 @@ class HumanCheck:
         deadline = loop.time() + self.opts.verify_wait
         await self.show(sandbox)
         seen = shown = page
+        unknown_since: float | None = None
         while True:
             follow = await self.flow.wait_follow_up(min(self.opts.verify_tick, max(deadline - loop.time(), 0.0)))
             # a click is scaled to the page the owner's picture was taken of: the newest check seen
@@ -341,11 +342,19 @@ class HumanCheck:
                 deadline = loop.time() + self.opts.verify_wait
             seen, picture = await self.look(sandbox)
             # a page that cannot be read now (it navigates, often right after the owner's answer) is no verdict: the
-            # next round looks again, within the same time (2026-12-22, as `automation.next_page` treats it)
+            # next round looks again; a page that stays unknown for `page_timeout` ends the login as `unknown_page`,
+            # as `automation.next_page` does (2026-12-22)
             if seen.kind not in ("challenge", "unknown"):  # the page left the check: the login goes on with it
                 _line(self.flow, f"verify_passed {_seen(seen)}")
                 await self.progress("verified")
                 return
+            if seen.kind == "unknown":
+                unknown_since = loop.time() if unknown_since is None else unknown_since
+                if loop.time() - unknown_since >= self.opts.page_timeout:
+                    _line(self.flow, f"verify_unknown frames={self.frames}")
+                    raise AutomationFailed("unknown_page")
+            else:
+                unknown_since = None
             if loop.time() >= deadline:
                 _line(self.flow, f"verify_timeout {_seen(seen)} frames={self.frames}")
                 raise AutomationFailed("human_check")

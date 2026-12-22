@@ -741,6 +741,24 @@ def test_a_look_the_sandbox_cannot_answer_is_an_unknown_page_and_the_check_goes_
     assert box.failed
 
 
+def test_a_page_that_stays_unreadable_ends_as_an_unknown_page_long_before_the_check_times_out() -> None:
+    """Review 1 of 2026-12-22: an unreadable round is no verdict, but a page that stays unreadable is bounded like
+    `automation.next_page` bounds it: after `page_timeout` the login ends `unknown_page`, not `human_check` after the
+    check's 180 s."""
+
+    class Unreadable(Scripted):
+        async def observe(self, script: str) -> tuple[str, Picture | None]:
+            raise SandboxError("navigating")
+
+    flow = Flow([])
+    opts = dataclasses.replace(FAST, page_timeout=0.05, verify_tick=0.01, verify_wait=180.0)
+    with pytest.raises(AutomationFailed, match="unknown_page") as failed:
+        check_human(flow, Unreadable([page("challenge")], picture=SHOT), opts=opts)
+    assert failed.value.answer == "unknown_page"
+    assert flow.lines[-1].startswith("runner.login verify_unknown frames=1")
+    assert [body["step"] for body in flow.sent if "step" in body] == ["verify"]  # no picture of an unreadable page
+
+
 @pytest.mark.parametrize(
     ("person", "extended", "automation", "found"),
     [

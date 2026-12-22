@@ -64,9 +64,8 @@ CLASSIFY = r"""(() => {
   const url = new URL(location.href);
   // the area the picture shows (`Page.captureScreenshot` of the CSS visual viewport): without the scrollbars, so a
   // click into the picture lands where it was given also on a page that scrolls
-  const port = window.visualViewport;
-  const view = port ? [port.width, port.height] : [document.documentElement.clientWidth || innerWidth,
-    document.documentElement.clientHeight || innerHeight];
+  // (every login sandbox is Chromium, which always has a visual viewport)
+  const view = [visualViewport.width, visualViewport.height];
   const out = { kind: 'unknown', url: location.href, view, code: null, boxes: [], marks };
   document.querySelectorAll('[data-agent-login]').forEach((el) => el.removeAttribute('data-agent-login'));
   const email = one('input[type=email], input[name=email], input[autocomplete=email], input[autocomplete=username]');
