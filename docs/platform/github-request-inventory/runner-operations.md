@@ -235,9 +235,9 @@ A write is marked **WRITE** in the endpoint column.
 | R-087 | src/agent_runner/github/commit.py | _tree | REST | **WRITE** `POST /repos/{r}/git/trees` | Same (`upload_tree`) | One, or two when the inline tree is refused. | write, calling type, core | The new tree. | A write. |
 | R-088 | src/agent_runner/github/commit.py | _create | REST | **WRITE** `POST /repos/{r}/git/commits` | `github.commit` executor | Once. | write, `github.commit`, core | `commit_sha`. | A write. |
 | R-089 | src/agent_runner/github/push.py | head | REST | `GET /repos/{r}/git/ref/heads/{branch}` | Push, rebase (fork and upstream), settle, retry of create_branch | Once per use; ETag only. | write, calling type, core | The current tip of a branch. | Now; it decides fast-forward and lease. |
-| R-090 | src/agent_runner/github/push.py | _fast_forward | REST | `GET /repos/{r}/compare/{current}...{sha}` | `github.push` executor when the branch is at another commit | Once; cached for good (two SHAs). | write, `github.push`, core | `ahead`, `identical` or not fast-forward. | None once the tip is known. |
+| R-090 | src/agent_runner/github/push.py | _fast_forward | REST | `GET /repos/{r}/compare/{current}...{sha}` | `github.push` executor when the branch is at another commit | Once; cached for good (two SHAs). | write, `github.push`, core | `ahead`, `identical` or not fast-forward; the listed commits for `brought` (note 18). | None once the tip is known. |
 | R-091 | src/agent_runner/github/push.py | push | REST | **WRITE** `POST /repos/{r}/git/refs` or `PATCH /repos/{r}/git/refs/heads/{b}` | `github.push` executor | One of the two, once. | write, `github.push`, core | Creates or moves the branch. | A write. |
-| R-092 | src/agent_runner/github/push.py | _commit | REST | `GET /repos/{r}/commits/{sha}` | Push (`brought`), rebase (`verified`) | One per brought commit, up to `MAX_BROUGHT`; cached. | write, calling type, core | GitHub's `verification` and the first parent. | Right after the write; then immutable. |
+| R-092 | src/agent_runner/github/push.py | _commit | REST | `GET /repos/{r}/commits/{sha}` | Push (`brought`) of a commit its compare R-090 did not list (a new branch), rebase (`verified`) | One per such brought commit, up to `MAX_BROUGHT`; cached (note 18). | write, calling type, core | GitHub's `verification` and the first parent. | Right after the write; then immutable. |
 | R-093 | src/agent_runner/github/push.py | list_commits | REST | `GET /repos/{r}/pulls/{n}/commits` (paginated) | `github.list_commits` executor | Per page of 100. | read, `github.list_commits`, core | SHAs and verification of the commits. | Seconds after a push. |
 | R-094 | src/agent_runner/github/rebase.py | rebase | REST | `GET /repos/{r}/compare/{tip}...{head}` | `github.rebase` executor | Once; cached (two SHAs). | write, `github.rebase`, core | Merge base, `behind_by`, the line of commits. | None; the pre-check fixed both ends. |
 | R-095 | src/agent_runner/github/rebase.py | _commit_tree | REST | `GET /repos/{r}/git/commits/{sha}` | Same | Once per SHA, cached. | write, `github.rebase`, core | The tip's tree. | None; immutable. |
@@ -305,6 +305,8 @@ Notes:
 15. `tasks.py` only registers daemon tasks (`github_events` with `events.run`, and the keeper's tick with `events.keeper_pause`); it sends no request.
 16. R-056, R-058, R-059, R-060, R-061, R-111 and R-116 live in files of the background part but are reached from session operations; they are listed here so the counts per operation are complete.
 17. R-137 to R-139 leave through `install/system.py:fetch_url` and `vaultuse/web.py:send`, not through `GitHubClient`; R-139 is a session's own request with a released credential and lies outside the plan.
+18. 2026-12-22 (ADR-2032): R-090 answers the commits between both ends with their `verification` and `parents`, which `brought` takes instead of R-092, so R-092 is sent only for a brought commit the compare did not list.
+    A listed commit is not read by the push, so the first later read of a pushed head by SHA on the same daemon and cache key (R-045, R-079, R-081) is the counted one instead.
 
 ## 3. Timers and constants
 
@@ -488,7 +490,7 @@ Counts that depend on data are per page or per item, as the code says.
   - Identity and token: P, [R-131].
 - `github.push`
   - Pre-check: R-011 and the fork route; for an App R-089 and R-078; with merge rules of the workgroup R-011 again.
-  - Executor: R-089, [R-090], R-091 (a write), [R-089 to settle], R-092 per brought commit.
+  - Executor: R-089, [R-090], R-091 (a write), [R-089 to settle], R-092 per brought commit that R-090 did not list (none for a fast-forward of up to 250 commits: the compare lists them with their verification).
   - Fact reads: R-089 (a tip).
   - Content reads: R-090, R-078, and R-092 (the verification, cached).
 - `github.list_commits`
@@ -587,7 +589,7 @@ Every write of this part, with the reads it does before and after itself:
 - R-073, patch an issue: before [R-054], R-072; after none.
 - R-076, create a branch: before R-075, [R-077, R-078]; after R-089 only on a retry that finds the branch.
 - R-086, R-087, R-088, the blobs, the tree and the commit: before R-083, R-084, R-085; after none that is counted (note 12).
-- R-091, create or move a ref: before R-089, [R-090]; after [R-089 to settle] and R-092 per brought commit.
+- R-091, create or move a ref: before R-089, [R-090]; after [R-089 to settle] and R-092 per brought commit that R-090 did not list (none after a move of up to 250 commits).
 - R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-095, R-103, R-104, [R-096], R-089, [R-078]; after [R-089 to settle] and R-092 per commit.
 - R-105, a hidden blob: before R-099 to R-104; after none.
 - R-124, re-run: before R-011, R-118, R-123, R-118; after none.
