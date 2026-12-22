@@ -736,9 +736,10 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     `basis` `conflict`, `read` or `linked` says what `since` is - the time the conflict became untold - its first report, or the first key after one a session of the task was told of;
     a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report:
     the link of an open task - its own or one that works on the link of a closed task - whose current conflict no session of that task was told of, or that no report read, for longer than the bound of 15 minutes (`watch.BOUND_S`), with the time it counts from (the time the conflict became untold - its first report, or the first key after one a session of the task was told of,
-    the last report that read the link, or the link's creation without any report) and the hub's reason - `unsealed`, `no_session`, `unplaced`, `device_away`, `session_ended`, `reader` (with `read`) from its own rows first, then the device's reported reason, else `unreported`, `untold` or `unread`), `auto_merge` the link's auto-merge as the hub decides it (ADR-695 §10 point 7,
+    the last report that read the link, or the link's creation without any report) and the hub's reason - `unsealed`, `no_session`, `unplaced`, `device_away`, `session_ended`, `reader` (with `read`),
+    `untied` (a named pull request of a covered repository its records do not tie to the watching task) from its own rows first, then the device's reported reason, else `unreported`, `untold` or `unread`), `auto_merge` the link's auto-merge as the hub decides it (ADR-695 §10 point 7,
     `api/objects.json#/$defs/pr_link_auto_merge`): `{setting,conditions,effective,state,reason,refusals,updated_at}` and, only while `reason` is `not_eligible` (ADR-1276), `class_reason` (`no_class`, `unread` or `not_asked`) - the setting (`on`, `off`, `inherit`:
-    a candidate by default since the owner decision of 2026-12-14, ADR-695 "merge by default"; `off` is the opt-out) with its extra conditions `{github_approvals,checks,quiet_minutes}`,
+    a candidate by default since the owner decision of 2026-12-14, ADR-695 "merge by default"; `off` is the opt-out, and the setting shown is the effective one: `off` while any link of the same core pull request that is not `merged` is `off`, ADR-695 §1, amendment of 2026-12-22) with its extra conditions `{github_approvals,checks,quiet_minutes}`,
     `effective` whether the link is a candidate (the setting is not `off`, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not ended it), `state` (null for a link nothing wants,
     for a link of a closed task and for a link whose pull request ended without the hub's merge - only the hub's own `merged` stays shown, and `merging` while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken -;
     a link that is not set `off`, while its task is open and its pull request has not ended, shows `waiting` already before the hub's first decision, with `not_read_yet` or the switch's reason; else `waiting`, `merging`, `merged`, `stopped`) with its `reason` (`enums/auto-merge-reasons.json`;
@@ -785,7 +786,9 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Right: wg:write
   - Request → Response: `{setting, conditions?}` (`setting` `on`, `off` or `inherit`; `conditions` `{github_approvals 0-10, checks (0-20 distinct names of printable ASCII, 1-200 characters, no space at either end), quiet_minutes 0-1440}`, each field optional and absent meaning none;
     `conditions` absent keeps the stored ones - the agent tool sends none without a condition option -, `{}` clears them) → the link's `auto_merge` (as in `GET …/pr-links/{epoch}/{tag}`): a person sets auto-merge of one link (`hub.pr_link_auto_merge`; the setting replaces the previous one).
-    `off` is the opt-out of the merge by default of the owner decision of 2026-12-14; `on` and `inherit` both leave the link a candidate.
+    `off` is the opt-out of the merge by default of the owner decision of 2026-12-14; `on` and `inherit` both leave the link a candidate while no other link of its pull request is `off`.
+    An `off` holds for the pull request (ADR-695 §1, amendment of 2026-12-22): while any link of the same core pull request that is not `merged` is `off` - of any session, task or workgroup; a link's `closed` may be stale after a reopening -, every link of it is no candidate, and the `setting` of its `auto_merge` is that effective `off`.
+    A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the workgroup, each audited as that link's own `pr.auto_merge_setting`; an `off` of a link of another workgroup stays, and a session sends only `off`.
     A link the hub stopped (three refusals) or that holds a refusal of its current head starts afresh (`waiting`, no attempt, no refusals).
     A link that waits for the outcome of an ordered merge (`merging`) keeps that attempt for the report only (`hub.auto_merge_state.restarted`; the device may have merged it already): it is never ordered again, its reported `merged` is taken (audit and metric), and a refusal or an outdated attempt then starts the link afresh as the setting asks.
     The same setting and conditions of a link that holds none of these, or whose attempt was restarted already, change nothing; audit `pr.auto_merge_setting {epoch, setting, github_approvals, checks (their number, never a name), quiet_minutes}` on the link's task; an unknown or malformed link `404`
@@ -1397,6 +1400,12 @@ score** per device, `min(100, max(cpu_use_pct, memory_use_pct))` (`core.score`),
 clock at the receipt of the heartbeat, stores every measurement (`hub.device_load`, append-only, one row per heartbeat
 that carries one, so one per device and 15 seconds; the two figures are never part of the stored `device.capacity`) and keeps the newest score on the device (`device.load_score`, `device.load_measured_at`;
 `agent_hub.stream.presence.record_load`, `02-data-model.md` §2.1 and §2.8).
+In the same transaction it computes and stores the device's **free capacity** of that measurement (ADR-2020
+D-2020-15, `core.free_share`): the smallest of the free shares of CPU, memory and disk, each clamped to 0..1 in
+thousandths, the disk share being the container's room for a new session VM (measured free space less the growth of
+every disk less the hub's reservations on the device) over the container's size `disk_container_size_mib`; null without
+those figures.
+The device lists serve it in `load` (below, with the capacity fields of every device row); the placement does not read it yet (ML-22).
 A new session goes to the **eligible device with the smallest occupancy once it takes the work** - its active and reserved work units across every organization (occupying sessions, children included, running central builds, handed runs; `agent_hub.scheduler.occupancy.counts`) plus one, per its CPU cores when every eligible device reports them, else per device;
 **among equal occupancies the lowest stored score; among equal scores the devices take turns** (`occupancy.turn`: the rank of the device ID moved back by the decision's round, the next value of the sequence `hub.placement_turn`).
 That is the whole order (ADR-1452 amending ADR-819 §4; `core.judge`, `core.order`, `core.choose`): no level, no CPU bound, no free RAM or free slots as a rank, no inbox catch-up.
@@ -1627,9 +1636,16 @@ Every device row of every device list (`GET /v1/workgroups/{wg}`, `…/device-ca
 `capacity_reasons` (above),
 `memory_use` `{used_mib, budget_mib, share, short, low_below_mib}` (the memory in use, at most the budget, its share,
 whether it is short, and the free RAM under which it is - a tenth of the budget), `load` (the device's load, ADR-819
-§9: null for a device that never reported a measurement, else `{score_pct, cpu_pct, memory_pct, measured_at, fresh}` -
-the stored score, the CPU use and the RAM use it was computed from, the hub's time of the measurement and whether the
-score is fresh at the hub's clock, so no client judges the age a second time; `agent_hub.scheduler.load.load_json`)
+§9: null for a device that never reported a measurement, else `{score_pct, cpu_pct, memory_pct, measured_at, fresh,
+free, free_binding, free_shares}` - the stored score, the CPU use and the RAM use it was computed from, the hub's time
+of the measurement and whether the score is fresh at the hub's clock, so no client judges the age a second time; and
+the free capacity of the same measurement (ADR-2020 D-2020-15): `free` from 0 (at the limit) to 1 (wholly free) with
+three decimals, the smallest of the three `free_shares` `{cpu, memory, disk}` (each 0 to 1: `1 - cpu_pct/100`,
+`1 - memory_pct/100`, and the room a new session VM may still be promised in the device's container less the hub's
+reservations, relative to the container's size), and `free_binding` the resource that binds it (`cpu`, `memory` or
+`disk`); `free` and `free_binding` are null, and `free_shares.disk` too, for a device that reports no disk figures or
+no container size (no fallback), and all of them for a measurement from before the figure; the hub computes the figure
+with every heartbeat and the request reads it stored; `agent_hub.scheduler.load.load_json`)
 and `session_limit` (an older runner's `sessions_per_vm`, null without a limit).
 The former `cpu_use` (the load
 average against the admission's bound) is removed; a row that carries it is invalid.
@@ -1835,7 +1851,7 @@ stays.
 - **Delivered.**
   The steps of a main session are its transitions into `working` and its refusals; a transition into
   `working` with the reason `platform_prompt` (the device reports it for a turn a prompt of the platform started: a
-  branch keeper notice, a continuation) is no step, so a notice never takes the place of an instruction of a person;
+  conflict notice of the watch, a continuation) is no step, so a notice never takes the place of an instruction of a person;
   neither is one with the reason `typed_prompt` (a turn of text typed into the pane, KONZEPT E-52, the window of
   E-56, ADR-544).
   Each step, in the order the hub received them, delivers the session's next prompt only when the
@@ -1853,7 +1869,7 @@ stays.
   device holds no row for it yet, it is recorded as delivered and never handed over, as under the counting rule.
   The
   device never adopts a delivery it still holds `pending` from
-  `delivered_prompt_event_ids`, and the branch keeper never resumes a session or hands over its notice while a prompt
+  `delivered_prompt_event_ids`, and the conflict watch never resumes a session or hands over its notice while a prompt
   of a person waits for it (05-runner.md §6.3).
 - **Withdraw.**
   The session holding the prompt has no device → `withdrawn` at once (a main session that never
@@ -2196,8 +2212,8 @@ names its own in `combination_detail` (below).
   combination.
   The one exception is the Review 2 subagent of ADR-1882: a `subagent.request` of a first-program task with the profile
   `review` that names the preferred Review 2 model of an accepted program runs that program with its own combination
-  (`hub.session_combination`) while that model is in effect (every device the hub gives work takes the decision,
-  ADR-1932 section 2, `policy.in_effect`); it is refused `combination_unavailable` when the task read production logs or the owner
+  (`hub.session_combination`) while that model is in effect (every device the hub gives gate work takes the decision,
+  ADR-1932 section 2 as amended on 2026-12-22, `policy.in_effect`); it is refused `combination_unavailable` when the task read production logs or the owner
   holds no own record of the family, and its child registers only its review scope (else `rights_denied`).
   No fallback: the settings `fallback_own_to_dfx`, `fallback_operator_to_platform` and `model_consent` do
   not apply to it.
@@ -4184,8 +4200,8 @@ A restart of the hub loses what it held, and the outcome depends on whether the 
 
 Every route of the protocol answers at once (ADR-1191); a party learns of a new value through the hint `reconcile` and its desired state and then reads it.
 The section `central` of `GET /v1/device/state` (§6.1, `api` 3) carries the fields of the protocol; each list is at most `PAGE` entries.
-Outcome reads and the branch keeper (ADR-538 §4b points 6 and 7): by rule E-88 the outcomes and obligations of merged pull requests come from the hub's state and the keeper runs on the hub ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9); this protocol adds no route or list for them.
-Who writes the keeper's merge commit is ADR-1316 D-4; only if it is the central executor do the keeper's archives (`keeper_export`, `keeper_import`, 04-crypto.md §4.15f) travel over the archive channel.
+Outcome reads and the branch keeper (ADR-538 §4b points 6 and 7): by rule E-88 the outcomes and obligations of merged pull requests come from the hub's state ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8), and the branch keeper left the runner with ADR-1316 P9a (D-4); this protocol adds no route or list for them.
+The keeper's archives (`keeper_export`, `keeper_import`) were never produced and are no kind of 04-crypto.md §4.15f any more: a header that names one is `header_invalid`.
 
 ### 4.17 GitHub webhooks **(new, ADR-798 addendum 1)**
 
@@ -4639,8 +4655,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     only the newest request of an operation that neither a result nor `result_gone` answered, within the 30 minutes after which the hub answers the device `gone` itself;
     `transfers` for the device of a session the values that came for it - answered pre-checks, git metadata answers and posted results, also re-delivered ones and `result_gone` (`[{operation_id,kind,executor_id,channel,at}]`, `channel` the executor's archive channel as routing metadata, null while it reported none);
     only values the device has not taken, that no newer value of the kind, no newer pre-check request (for `check`) and no request for re-delivery (for the other kinds) replaced, within the 30 minutes the relay holds them, and a pre-check answer only while the session runs on the device.
-    `checks` and `redeliveries` are sent only to a central executor, `transfers` only to a platform device that announced `central.handover`; the executor takes nothing of the branch keeper (ADR-538 §4b point 7, ADR-1316 D-4 open).
-    The outcomes, obligations and the branch keeper of merged and open pull requests are no fields of this section: they are the hub's own by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9).
+    `checks` and `redeliveries` are sent only to a central executor, `transfers` only to a platform device that announced `central.handover`; the executor takes nothing of the branch keeper, which left the runner (ADR-538 §4b point 7, ADR-1316 P9a and D-4).
+    The outcomes and obligations of merged pull requests and the conflicts of open ones are no fields of this section: they are the hub's own by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9).
     Each absent: nothing of it
 - Endpoint: `POST /v1/device/platform-join` **(ADR-471)**
   - Right: device
@@ -4986,12 +5002,13 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     **ADR-608 amendment of 2026-12-12:** the links also include every link with a sealed body and no outcome of a closed task (no pending auto-merge outcome) that an open task works on - the task with the newest `pr_involvement` row of the link's epoch and tag in a working role (`created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`, `asked`);
     such an item names that task, its newest main session, its row's `sealed` body and `origin` (which the device opens like a link's), and `told_key` counts only a conflict a session of the watching task was told of.
     Every item carries `tell` (boolean): the stored state is a conflict of an open task whose current key no session of the watching task was told of, for which a notice waits or that is untold for `watch.TELL_AFTER_S` (300 s since the time the conflict became untold - its first report,
-    or the first key after one a session of the task was told of) - the device then tells the session itself in every live state, also an idle or suspended one the branch keeper's round would tell (`05-runner.md` §11.5).
+    or the first key after one a session of the task was told of) - an older device then tells the session itself in every live state, also an idle or suspended one the branch keeper's round would tell (`05-runner.md` §11.5).
+    **ADR-1316 P9a (pull request #1965, contracts/changes/ADR-1316-P9a.md):** a runner without the branch keeper tells every live session itself and ignores `tell`; it no longer sends the reason `keeper`, which the hub still takes from an older runner.
     **ADR-1316 P3 (2026-12-21, contracts/changes/ADR-608.md):** every item carries `core` (boolean: the link's workgroup belongs to the core organization of `AGENT_HUB_CORE_REPOS_ORG`), and the answer `core_repos` (the coordinated core repositories, `owner/name` in lower case, as `GET /v1/device/core-repos` lists them; empty for a device outside the core organization).
     An item whose link a report named in the clear (`POST`, below) carries `pull` `{repo, number, state, head, head_sha, base, base_sha, text_due, text_mark}`, the hub's state of the link derived from its reader's row of ADR-1137
     (`hub.core_pull`: `merged`, `closed`, `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean`; `base_sha` the tip of a conflict, else null),
     with `text_due` true while the reader's head, base, base tip or GitHub's `updated_at` moved since the mark of the last judgement of the title and text (`pr_link_watch.text_mark`; false for an ended pull request) -
-    only while `hub.core_pull_task` ties that pull request to the link's watching task and the reader keeps its repository current (`reader` `ok`, no `read_error`, no `read_failure`); an item whose kept pull request it does not tie carries `unbound` (true) instead.
+    only while `hub.core_pull_task` ties that pull request to the link's watching task and the reader keeps its repository current (`reader` `ok`, no `read_error`, no `read_failure`); an item whose kept pull request it does not tie carries no `pull`, the device reads it nowhere, and past the bound its `untold` names the hub's reason `untied` (no item carries `unbound` any more).
     The device reports that state as it is and reads GitHub only where the hub asks (`05-runner.md` §11.5).
     The join and the tie are part of the assignment's one statement and the list one statement per read for a device of the core organization, none per link.
     Read audit `read.device.pr_watch`
@@ -5074,7 +5091,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Each is one prompt with the hub's text, `id` and `covers` the order's ID, `prompt_id` derived from the order and the session.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
     It is listed while the wake is the task's newest supervision row, was not delivered, is younger than a day and no input of a person came after it: one prompt per wake with the hub's text, `id` and `covers` the wake's ID, `prompt_id` derived from the wake and the session.
-    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new or overdue job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep`, an open restart prompt, a new dead-man message); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
+    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new or overdue job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep`, an open restart prompt, a new dead-man message); the device also fetches with the conflict watch's tick (`events.TICK_S`); read-logged `read.device.notices`.
     A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
     Such monitor work does not wait for the grace of a release (§4.6.5): the session moves at once.
 - Endpoint: `POST /v1/device/notices/{id}` **(ADR-1316 P4)**
@@ -5946,6 +5963,7 @@ default none; the CI area drives the platform browser of `agent-ci setup` only f
 `16-ci-runners.md` §17.9).
 Whatever the criteria say, `github.merge` and auto-merge always apply the review rule and the light-check rule of ADR-1153; the criteria only add to them.
 Since WP-29c (ADR-1932, amendment of 2026-12-21) the hub's merge executor applies both for `github.merge`; the device's auto-merge attempt until #1938 (WP-29a), and the pre-check of a runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), still refuse with `review_rule=<code>` or `checks_rule=<code>`.
+Since #2106 (2026-12-22) the runner holds no `checks_rule` module any more: #1938 (WP-29a) removed the device's auto-merge attempt, its last caller.
 Repository-level checks: `repo` (and the upstream of `github.rebase`) in the
 allow-list when the list is not empty (`repo_not_allowed`) and accessible with the task's GitHub identity - the task
 owner's records, the owner's own connection only where the owner released it to the workgroup, never the person whose

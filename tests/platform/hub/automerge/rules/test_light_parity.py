@@ -1,6 +1,7 @@
 """Parity of the hub's light-check rule (`agent_hub.automerge.rules.light`, ADR-1316 P5) with the device's original
-(`agent_runner.github.checks_rule`), as ADR-1137 section 5 does for `pulls.a38_reviews`: the same trusted files,
-workflow runs and check runs, the same light checks, judgement and refusal."""
+(`agent_runner.github.checks_rule`, frozen as `checks_rule_original` since WP-29a removed its last caller), as ADR-1137
+section 5 does for `pulls.a38_reviews`: the same trusted files, workflow runs and check runs, the same light checks,
+judgement and refusal."""
 
 from __future__ import annotations
 
@@ -12,9 +13,9 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge.rules import gate, light
-from agent_runner.github import checks_rule as device
 from agent_runner.github import merge as device_merge
 
+from . import checks_rule_original as device
 from .fake_github import FakeGitHub
 
 CHECK = ".github/workflows/check.yml"

@@ -214,6 +214,10 @@ describe('labels, the command and capacity', () => {
       memory_pct: 47,
       measured_at: '2026-12-04T12:00:00.000Z',
       fresh: true,
+      // the free figure of the same measurement (contracts/changes/FREE-FIGURE.md): none without disk figures
+      free: null,
+      free_binding: null,
+      free_shares: { cpu: null, memory: null, disk: null },
     });
     const record = row as unknown as Record<string, unknown>;
     for (const broken of [

@@ -69,7 +69,7 @@ def test_an_unenrolled_device_audits_nothing() -> None:
 def test_the_area_registers_the_task() -> None:
     assert [(spec.name, spec.run) for spec in tasks.TASKS] == [
         ("github_operator_users", operator_audit.audit),
-        ("github_branch_keeper", tasks.run_keeper),
+        ("github_pr_watch", tasks.run_watch),
         ("github_events", events.run),
         ("github_budgets", budgets.run),
         ("github_approval_gate", approval_gate.run),

@@ -469,6 +469,66 @@ kept while the newest sample of a work VM of it, from `hub.metric_latest` (index
 running - the work VM still runs. Read before V57 over every raw sample of the grace, which also kept an ended session
 up to 15 minutes after its work VM had stopped."""
 
+_LISTED_VM = (
+    "EXISTS (SELECT 1 FROM hub.vm v WHERE v.id = {vm} AND v.wg_id = ANY(%(wgs)s::uuid[]) AND v.state <> 'deleted')"
+)
+"""SQL: the VM `{vm}` is one the member sees (a listed VM: of a readable workgroup and not deleted)."""
+_SESSION_COLUMNS = "s.id, s.task_id, s.wg_id, s.state, s.vm_id, s.active_at"
+_LISTED_COLUMNS = "{t}.id, {t}.task_id, {t}.wg_id, {t}.state, {t}.vm_id, {t}.active_at"
+"""The columns of a listed session in the derived tables of `_SESSIONS_SQL` (`{t}` the alias), named instead of `*`
+(`tests/platform/migrations/test_positions.py`: no code depends on the position of a column)."""
+_SESSIONS_SQL = (
+    # the ended sessions `_VISIBLE_SESSION` keeps: ended within the grace (index `session_wg_ended`) or kept by a
+    # running work VM (`hub.metric_latest`, index `metric_latest_recent`); few, whatever the history of the org
+    f"WITH ended AS (SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.org_id = %(org)s"
+    " AND s.wg_id = ANY(%(wgs)s::uuid[]) AND s.ended_at > %(grace)s"
+    f" UNION SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.id IN (SELECT session_id FROM hub.metric_latest"
+    " WHERE entity_kind = 'workvm' AND ts > %(grace)s AND state IN ('starting', 'running')) AND s.org_id = %(org)s"
+    " AND s.wg_id = ANY(%(wgs)s::uuid[]) AND s.ended_at IS NOT NULL),"
+    # the most recently active open sessions of each readable workgroup, at most the cap of each, in the order of the
+    # index `session_wg_active`
+    f" open AS (SELECT {_LISTED_COLUMNS.format(t='o')} FROM unnest(%(wgs)s::uuid[]) AS w(id) CROSS JOIN LATERAL"
+    f" (SELECT {_SESSION_COLUMNS} FROM hub.session s WHERE s.wg_id = w.id AND s.ended_at IS NULL AND s.org_id = %(org)s"
+    " ORDER BY s.active_at DESC, s.id DESC LIMIT %(limit)s) o),"
+    # the open sessions per VM of the readable workgroups: the folded totals and the deltas not folded yet
+    " counted AS (SELECT c.vm_id, c.sessions FROM hub.session_open_count c WHERE c.wg_id = ANY(%(wgs)s::uuid[])"
+    " UNION ALL SELECT d.vm_id, d.sessions FROM hub.session_open_delta d WHERE d.wg_id = ANY(%(wgs)s::uuid[]))"
+    # every open session counted by `counted`, every kept ended one by `ended`; the IDs as text from the database
+    # (thousands of `UUID` objects less to turn into text, as the work VMs' read)
+    " SELECT x.id::text, x.task_id::text, x.wg_id::text, x.state, x.vm_id,"
+    " (SELECT COALESCE(sum(c.sessions), 0) FROM counted c) + (SELECT count(*) FROM ended),"
+    f" (SELECT COALESCE(sum(c.sessions), 0) FROM counted c WHERE NOT {_LISTED_VM.format(vm='c.vm_id')})"
+    f" + (SELECT count(*) FROM ended e WHERE NOT {_LISTED_VM.format(vm='e.vm_id')})"
+    f" FROM (SELECT {_LISTED_COLUMNS.format(t='p')} FROM open p UNION ALL SELECT {_LISTED_COLUMNS.format(t='q')}"
+    " FROM ended q) x ORDER BY x.active_at DESC, x.id DESC LIMIT %(limit)s"
+)
+"""The visible sessions of `_VISIBLE_SESSION`, the most recently active first (`hub.session.active_at`: the newest
+transition's `received_at`, else `created_at`), at most `limit`, each row with the number of every visible session and
+of those without a listed VM (V57, #2093, migration `20261222182519_session_active_order`).
+
+An open session (`ended_at` IS NULL) is visible in a readable workgroup; the list reads at most `limit` of them per
+workgroup through the partial index `session_wg_active` and adds the few ended ones the grace or a running work VM
+keeps. The counts take the open sessions per workgroup and VM from the folded totals `hub.session_open_count` and the
+delta rows the triggers insert in the writer's transaction and the job `monitoring.session_counts` folds every
+`SESSION_COUNTS_SECONDS` (`hub.session_open_delta`, few): no statement reads every visible session (before #2093 the
+order probed the newest transition of each and `count(*) OVER ()` kept every row before the cap: 18 to 25 ms at 20,001
+sessions on a work VM with 1 core, up to 83 ms on a slower one, V57), and no writer updates a shared row. A session
+without a VM is counted under `''`, which no listed VM matches."""
+
+SESSION_COUNTS_SECONDS = 10.0
+"""The interval of the job `monitoring.session_counts` (`fold_session_counts`)."""
+
+
+def fold_session_counts(connection: Connection) -> int:
+    """One fold of the open sessions' delta rows into their totals (`hub.session_open_fold()`, migration
+    `20261222182519_session_active_order`) in its own transaction; the number of folded rows, -1 when another fold
+    held the lock."""
+    with connection.transaction():
+        row = connection.execute("SELECT hub.session_open_fold()").fetchone()
+    # a function call always answers one row
+    assert row is not None
+    return int(row[0])
+
 
 def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, online_seconds: int) -> OrgView:
     """The devices, VMs and sessions of the org the member sees."""
@@ -485,14 +545,7 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     # VM, which a runner keeps reporting with its sizes for the platform overview, keeps nothing
     # a session without a listed VM: none, or one that is deleted or of a workgroup the member does not read
     params = {"org": org, "wgs": wgs, "grace": now - SESSION_GRACE, "fresh": now - timedelta(seconds=STALE_SECONDS)}
-    sessions = connection.execute(
-        "SELECT s.id, s.task_id, s.wg_id, s.state, s.vm_id, count(*) OVER (), count(*) FILTER (WHERE NOT EXISTS"
-        " (SELECT 1 FROM hub.vm v WHERE v.id = s.vm_id AND v.wg_id = ANY(%(wgs)s::uuid[]) AND v.state <> 'deleted'))"
-        f" OVER () FROM hub.session s WHERE {_VISIBLE_SESSION}"
-        " ORDER BY COALESCE((SELECT t.received_at FROM hub.session_transition t WHERE t.session_id = s.id"
-        " ORDER BY t.seq DESC LIMIT 1), s.created_at) DESC, s.id DESC LIMIT %(limit)s",
-        {**params, "limit": SESSIONS_MAX},
-    ).fetchall()
+    sessions = connection.execute(_SESSIONS_SQL, {**params, "limit": SESSIONS_MAX}).fetchall()
     # the newest sample of each work VM from `hub.metric_latest` (index `metric_latest_recent`, kept by the outbox
     # handler in the transaction of the samples, rule E-87) instead of every raw sample of the grace (V57); the IDs as
     # text from the database (thousands of `UUID` objects less to turn into text)
@@ -554,9 +607,10 @@ def usage_rows(connection: Connection, sessions: Iterable[str]) -> dict[str, dic
 def overview(connection: Connection, org: UUID, user: UUID, now: datetime, online_seconds: int) -> dict[str, Any]:
     """`GET /v1/monitoring/overview` (module docstring)."""
     with connection.transaction():
-        # no JIT: the estimate of the visible sessions' order (a keyed probe of `session_transition` per session) passes
-        # the JIT threshold, and compiling took 10 of its 14 ms at 21,000 sessions of a workgroup
-        # (`agent_hub.monitoring.capacity._no_jit`, `tests/platform/hub/monitoring/test_overview_workvm_timing.py`)
+        # no JIT: the estimate of the visible sessions' order (until #2093 a keyed probe of `session_transition` per
+        # session) passed the JIT threshold, and compiling took 10 of its 14 ms at 21,000 sessions of a workgroup; no
+        # statement of the overview gains from it (`agent_hub.monitoring.capacity._no_jit`,
+        # `tests/platform/hub/monitoring/test_overview_workvm_timing.py`)
         connection.execute("SET LOCAL jit = off")
         view = org_view(connection, org, user, now, online_seconds)
         device_latest = latest_samples(connection, "device", (item["device_id"] for item in view.devices))

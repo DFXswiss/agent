@@ -22,7 +22,7 @@ from agent_hub.monitoring.rollup import (
     roll_up,
 )
 from agent_hub.registry import JOBS, concat_sequences
-from tests.platform.hub.conftest import FixedClock, HubHarness
+from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness
 from tests.platform.hub.monitoring.support import insert_sample
 from tests.platform.hub.orgs.support import new_id
 
@@ -358,9 +358,20 @@ def test_a_lost_cursor_row_is_recreated(hub: HubHarness) -> None:
         assert connection.execute("SELECT count(*) FROM hub.metric_rollup_cursor").fetchone() == (1,)
 
 
-def test_the_jobs_are_registered_and_run(hub: HubHarness) -> None:
+def test_the_jobs_are_registered_and_run(hub: HubHarness, migrated_db: HubDatabase) -> None:
     found = {job.name: job for job in concat_sequences(JOBS) if isinstance(job, Job)}
     assert found["monitoring.rollup"].interval_seconds == 300
     assert found["monitoring.metrics_frames"].interval_seconds == 15
+    assert found["monitoring.session_counts"].interval_seconds == 10
     sample(hub, 0)
     assert jobs.run_rollup(hub.app.state.hub).rolled_up == 1
+    # the fold of the open sessions' counts (V57): a pending delta row goes into the totals
+    wg = new_id()
+    with migrated_db.admin() as admin:
+        admin.execute("INSERT INTO hub.session_open_delta (wg_id, vm_id, sessions) VALUES (%s, '', 2)", (wg,))
+    assert jobs.run_session_counts(hub.app.state.hub) == 1
+    with hub.pool.connection() as connection:
+        assert connection.execute("SELECT count(*) FROM hub.session_open_delta").fetchone() == (0,)
+        assert connection.execute(
+            "SELECT vm_id, sessions FROM hub.session_open_count WHERE wg_id = %s", (wg,)
+        ).fetchall() == [("", 2)]

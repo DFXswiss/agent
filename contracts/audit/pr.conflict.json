@@ -26,6 +26,7 @@
         "device_away",
         "session_ended",
         "reader",
+        "untied",
         "unreported",
         "untold",
         "unread",

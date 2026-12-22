@@ -429,7 +429,7 @@ no session can ask for an approval, and a person or session influences it only t
   each pushed a few times and its CI finishing once per head, that is a few hundred to about 1 500 requests per hour on
   an installation budget of at least 5 000.
 - Volume stays low by what exists: webhooks instead of polling (ADR-798 A1, `github.get_checks` with `wait_seconds`),
-  GraphQL rounds of the keeper and the watch (ADR-809), one scheduler per quota owner (ADR-798 section 3).
+  GraphQL rounds of the watch (ADR-809; the keeper's too until ADR-1316 P9a), one scheduler per quota owner (ADR-798 section 3).
   The largest
   consumer today is agents reading `github.get_pull_request` again and again (4 453 today); answering a brief read
   from the webhook-kept state is follow-up 6.
