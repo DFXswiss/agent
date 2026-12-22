@@ -120,7 +120,15 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
 
 def test_every_table_is_kept_exempt_or_append_only(owner: Connection) -> None:
     tables = _tables(owner)
-    append_only = {table for table, _ in _triggers(owner, "refuse_change")}
+    guards = _triggers(owner, "refuse_change")
+    # append-only: a table with a guard of its deletes or its truncation (tgtype bits 8 and 32); a guard of updates
+    # alone keeps a table of `EXEMPT` whose rows are never changed but deleted (ADR-1914 gap G6: the fold deletes a
+    # report, nothing updates it)
+    guarded = {table for table, _ in guards}
+    append_only = {table for (table, _), (kind, _, _) in guards.items() if kind & (8 | 32)}
+    updates_only = guarded - append_only
+    assert updates_only == {"github_budget_report"}
+    assert EXEMPT["github_budget_report"][0] == "owner-exception"
     groups = [set(HISTORY), set(ARCHIVED), set(EXEMPT), append_only - set(KEEP_TABLES), set(KEEP_TABLES)]
     assert set(KEEP_TABLES) <= append_only
     assert set().union(*groups) == tables

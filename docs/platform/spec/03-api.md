@@ -4344,6 +4344,28 @@ The hub makes and keeps each hook's secret; it never reaches a device.
   - Auth, right: browser, `platform:admin`
   - Answer: `{budgets:[{identity, resource, limit, remaining, reset_at, sessions, devices, rates, floors, held, longest, low, person_held}], apps:[{slug, missing}], owners:[{owner, open, silent_s, silent}]}` (the webhook alarms of ADR-1051 §7 besides): every GitHub budget a central executor reported within two minutes, merged across the executors (ADR-1051):
     the requests per hour and the floors of the lanes, the holds and the longest hold per lane of the last 15 minutes, and the alarms (`low`: below 30 % more than 15 minutes before the reset; `person_held`: a read or a write was held) (read resource `platform.github_budgets`)
+- Method and path: `GET /v1/platform/github-capacity?hours=<1-168>` **(new, ADR-1914)**
+  - Auth, right: browser, `platform:admin`
+  - Answer: `{hours, target_share, budgets:[{identity, resource, limit, summary, hours, limits}]}`: the consumption of every GitHub credential per hour against the limit GitHub names, for the last `hours` hours (default 168, the current hour included; `hub.github_budget_hour`, `agent_hub.github_budgets.capacity`).
+    `summary` is `{hours, peak_hour, peak_used, peak_share, p95_used, p95_share, margin_at_peak, margin_at_peak_share, person_held_hours, held, over_target}`, `limits` is `[{at, limit}]`.
+    `hours` is `[{hour, limit, used, share, margin, margin_share, counted, held, longest}]`.
+    The identities are those the central executors reported and those of the hub's own GitHub clients (ADR-1914 section 2a: an installation `installation:<id>`, an App's own bucket `app:<id>`).
+    `used` is the highest consumption GitHub named in a window that touched the hour (the limit minus the remaining of that one word, `limit` its limit), `margin` that word's remaining; `counted` and `held` are the requests the executors and the hub's own clients sent and held per lane (held requests are unmet demand), `longest` the longest hold in seconds.
+    The summary names the peak hour, the 95th percentile hour (nearest rank), the margin at the peak in requests and as a share, the hours with a hold of the lane `write` or `read` (each a defect) and `over_target`: the peak is above `target_share` (60 %, ADR-1914 section 3).
+    `limits` lists the newest 50 changes per budget of the limit a live word of GitHub named (`x-ratelimit-limit`) within the window, oldest first, taken from at most the newest 2,000 rows of `hub.github_limit_change` in the window, so a change of an installation's limit is visible.
+    Another `hours` is `400 request_invalid` (read resource `platform.github_capacity`; the agent tool's `github capacity` prints it)
+
+- Method and path: `GET /v1/platform/github-capacity/breakdown?identity=<id>&resource=<r>&hours=<1-24>&top=<1-25>` **(new, ADR-1914 addendum)**
+  - Auth, right: browser, `platform:admin`
+  - Answer: `{identity, resource, hours, top, total, by_hour:[{hour, ...}]}`, each part `{outcomes, saved, saved_share, background_share, endpoints:[{endpoint, counted, total}], callers:[{kind, counted, total}], tasks:[{task_id, counted}], untasked}`: one credential's requests per hour and over the window (`hub.github_call_hour`, `hub.github_task_hour`, `agent_hub.github_budgets.breakdown`).
+    `outcomes` counts `counted` (asked GitHub, cost the quota) and `not_modified`, `cached`, `fresh`, `coalesced`, `batched` (no request of the quota); `saved` is all but `counted`; `untasked` the counted requests of no task.
+    `background_share` is the background lane's share of the hour's counted requests (`hub.github_budget_hour`: the executors' and the hub's own clients', ADR-1914 section 2a), while endpoints, callers and tasks name the executors' requests only.
+    Defaults: `resource` `core`, `hours` 24, `top` 10; another value is `400 request_invalid` (read resource `platform.github_capacity_breakdown`; the agent tool's `github capacity --identity <id>` prints it)
+- `POST /v1/device/github-budgets` (ADR-1914 addendum): a budget item may carry `calls:[{kind, endpoint, outcome, count}]` and `session_calls:[{session, count}]` - at most 400 and 200 in all budgets of the report together, otherwise `400 request_invalid` -, and the answer names `breakdown: true`, after which the executor sends them.
+
+Every wait for a GitHub quota is a defect (ADR-1914): a budget report with held requests of any lane, a hold of the hub's own GitHub clients (`hub_meter`, ADR-1914 section 2a) and a `session_wait` with `cause: github_quota` that names a new end each write the audit row `github.quota_wait` and add to `hub.github_quota_wait`.
+They raise the metric `agent_hub_github_quota_waits_total` and the rules `agent-hub-github-quota-wait` and, for `background`, `agent-hub-github-quota-wait-background`.
+The hub's own clients' consumption appears in `GET /v1/platform/github-capacity` beside the executors' identities.
 
 The event `issues` is stored as well (ADR-1035: the count of open issues of the repository overview).
 

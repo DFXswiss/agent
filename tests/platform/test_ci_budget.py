@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 import yaml
 
-from tests.platform import ci_workflows
+from tests.platform import ci_workflows, dispatch_status
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -90,7 +90,7 @@ def test_budget_counts_parallel_jobs_and_release_updates(files: dict[str, Any]) 
     # history for each and only starts missing workflows. Exercise the actual script in test_ci_start_rule.
     gate = files[REVIEW]["jobs"]["dispatch"]["steps"][0]["run"]
     assert gate.index("if already_dispatched(") < gate.index(
-        "    dispatch(repo, workflow, branch, number, head, inputs)"
+        "    dispatch(repo, workflow, branch, number, head, inputs, reporting)"
     )
     assert sorted((CHECK, STATIC, REVIEW)) == sorted(FANOUT["feature"])
     # Increasing just the PR opener by one minute must exceed the combined staging budget.
@@ -134,7 +134,9 @@ def test_the_automatic_static_run_is_light_only(files: dict[str, Any]) -> None:
     """The push run of `static` runs the Python checks alone, with no condition by branch: no `npm ci`, no web or E2E
     static check, no web consistency or UI test (ADR-1998; they run in platform-web.yml of the release suites)."""
     steps = files[STATIC]["jobs"]["static"]["steps"]
-    last = steps[-1]
+    # the last step posts a dispatched run's result as its commit status and checks nothing (ADR-2111)
+    assert steps[-1] == dispatch_status.light_final(STATIC, "static")
+    last = steps[-2]
     assert last == {"name": "Static checks for this branch", "run": STATIC_RUN}
     commands = "\n".join(str(step.get("run") or "") for step in steps)
     for moved in ("npm", "light_consistency", "platform-static-web", "platform-static-e2e", "GITHUB_REF"):
