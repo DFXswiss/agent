@@ -438,9 +438,9 @@ function resolveFunction(value: Call, asList: boolean, kind: string, names: Name
       if (wanted === TASK) return task(item, name, names);
       if (wanted === USER) return person(item, name, names);
       return code(textOf(item, name), found.codes, name);
-    } catch (error) {
-      if (error instanceof PlanError) throw new PlanError('function_args', name);
-      throw error;
+    } catch {
+      // every refusal of an argument is the function's (the checks above throw nothing but their own refusals)
+      throw new PlanError('function_args', name);
     }
   });
   return { fn: name, args };

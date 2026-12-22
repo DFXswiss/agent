@@ -78,8 +78,8 @@ function valuesOf(field: string, names: Names, list: boolean): string[] {
     if (def.type === 'bool') return ['yes', 'no'];
     return (def.options ?? []).map((option) => quoted(option.label));
   }
-  const entry = FIELDS.get(field);
-  if (entry === undefined) return [];
+  // a field `fieldOf` named: one of the lists
+  const entry = FIELDS.get(field)!;
   if (entry.kind === CODE) return [...entry.codes];
   if (entry.kind === TIME || entry.kind === DAY_KIND) return functionsOf(TIME, false);
   if (entry.kind === TASK) return list ? functionsOf(TASK, true) : [];

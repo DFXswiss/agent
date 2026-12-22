@@ -138,7 +138,6 @@ export function zoneOf(name: string): Zone | null {
       format = new Intl.DateTimeFormat('en-US', {
         timeZone: name,
         hourCycle: 'h23',
-        era: 'short',
         year: 'numeric',
         month: 'numeric',
         day: 'numeric',
@@ -157,9 +156,8 @@ export function zoneOf(name: string): Zone | null {
     offset(time: number): number {
       const parts: Record<string, string> = {};
       for (const part of reader.formatToParts(new Date(time))) parts[part.type] = part.value;
-      const year = parts.era === 'BC' || parts.era === 'B' ? 1 - Number(parts.year) : Number(parts.year);
       const wall = utc(
-        year,
+        Number(parts.year),
         Number(parts.month),
         Number(parts.day),
         Number(parts.hour),

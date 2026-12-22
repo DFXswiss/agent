@@ -27,7 +27,8 @@ import { compareValues, folded, pythonStrip } from './plan';
 
 export const FILTER_KIND = 'filter.profile';
 export const FILTER_NAME_MAX = 100;
-const NAME_RE = /^[^\r\n]{1,100}$/;
+/** 1-100 characters on one line, counted in code points as the contract's pattern counts them. */
+const NAME_RE = /^[^\r\n]{1,100}$/u;
 const BODY_KEYS: ReadonlySet<string> = new Set(['name', 'shared', 'query', 'deleted']);
 
 /** A saved filter as its body holds it. */
@@ -103,10 +104,8 @@ export const selectFilters =
         return [{ id, author: owner, name: body.name, shared: body.shared, query: body.query }];
       })
       .sort((a, b) => compareValues(folded(a.name), folded(b.name)) || compareValues(a.id, b.id));
-    const filters =
-      known !== undefined && JSON.stringify(known.filters) === JSON.stringify(found) ? known.filters : found;
-    byUser.set(user, { log, filters });
-    return filters;
+    byUser.set(user, { log, filters: found });
+    return found;
   };
 
 /** Reads the filters of `org`, newest first to the start (the owner of a filter is the author of its first event). */

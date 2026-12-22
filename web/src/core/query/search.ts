@@ -21,7 +21,7 @@ import { selectDefsByTopic, selectFieldsLocked, selectTaskFields } from '../task
 import { selectMeta } from '../tasks/tickets';
 import { browserZone } from '../work/zone';
 import { UTC_ZONE, zoneOf, type Zone } from './days';
-import { parse, QueryError, type Tree } from './parse';
+import { parse, type QueryError, type Tree } from './parse';
 import {
   type CustomField,
   type HubTree,
@@ -118,8 +118,9 @@ export function parsedQuery(text: string): Tree | QueryProblem {
   try {
     return parse(text);
   } catch (error) {
-    if (error instanceof QueryError) return { code: error.code, position: error.position };
-    throw error;
+    // the parser refuses with nothing but its own refusal (`QueryError`)
+    const refused = error as QueryError;
+    return { code: refused.code, position: refused.position };
   }
 }
 
@@ -140,8 +141,9 @@ export function planned(tree: Tree, names: Names): Planned | QueryProblem {
   try {
     plan = split(resolve(tree, names));
   } catch (error) {
-    if (error instanceof PlanError) return { code: error.code, field: error.field };
-    throw error;
+    // the resolver and the splitter refuse with nothing but their own refusal (`PlanError`)
+    const refused = error as PlanError;
+    return { code: refused.code, field: refused.field };
   }
   const order = plan.hub.order ?? plan.clientOrder;
   let hub: string | null;
