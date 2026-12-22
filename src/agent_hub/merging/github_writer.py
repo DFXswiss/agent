@@ -110,10 +110,12 @@ class AppWriter:
         """Whether the scope is known (`Scope.known`): GitHub has answered which repositories the installation reaches.
         Before that a request outside `access` is no refusal: its merge and its reads raise `WriterError`
         `scope_unknown`, so the executor puts it back and asks again, and ends nothing for good."""
+        from agent_hub import github_calls  # noqa: PLC0415 - here, so the module's imports stay as they are
+
         self._client = httpx.Client(
             base_url=api_url,
             timeout=TIMEOUT_SECONDS,
-            transport=transport,
+            transport=github_calls.transport(github_calls.MERGE_WRITER, transport),  # counted (ADR-2032 S0)
             follow_redirects=False,
             headers={
                 "Accept": "application/vnd.github+json",

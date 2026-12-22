@@ -180,11 +180,13 @@ class Reader:
     """The job's reader of GitHub with the shared provider (module docstring); one client per pass."""
 
     def __init__(self, tokens: TokenSource, *, transport: httpx.BaseTransport | None = None) -> None:
+        from agent_hub import github_calls  # noqa: PLC0415 - here, so the module's imports stay as they are
+
         self._tokens = tokens
         self._client = httpx.Client(
             base_url=API_URL,
             timeout=TIMEOUT_SECONDS,
-            transport=transport,
+            transport=github_calls.transport(github_calls.RELEASE_FACTS, transport),  # counted (ADR-2032 S0)
             follow_redirects=False,
             headers={
                 "Accept": "application/vnd.github+json",

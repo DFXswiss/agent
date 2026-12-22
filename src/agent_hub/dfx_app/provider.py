@@ -82,6 +82,7 @@ import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub import github_calls
 from agent_hub.dfx_app import boundary
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
@@ -338,7 +339,7 @@ class DfxAppProvider:
         self._http = httpx.Client(
             base_url=api_url,
             timeout=TIMEOUT_SECONDS,
-            transport=transport,
+            transport=github_calls.transport(github_calls.DFX_APP, transport),  # counted (ADR-2032 S0)
             follow_redirects=False,
             headers={
                 "Accept": "application/vnd.github+json",

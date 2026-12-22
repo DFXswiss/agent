@@ -20,7 +20,9 @@ same read on its way, below) or `batched` (a read of a background round answered
 endpoint `POST /graphql`; `pullbatch`, ADR-809 section 3) - and the counted requests per session. The monitoring
 textfile shows them (`agent_runner_github_requests_total`, `agent_runner_github_session_requests_total`,
 `agent_runner_github_rate_remaining`, `agent_runner_github_rate_limit`,
-`agent_runner_github_rate_reset_timestamp_seconds`).
+`agent_runner_github_rate_reset_timestamp_seconds`). Every request GitHub answered is also counted by its type of work
+and whether the owner of its repository has live webhooks (`Meter.owners`, `owner_of`, `ResponseCache.hooked`;
+`agent_runner_github_owner_requests_total`, ADR-2032 S0, figure F11).
 
 **Response cache** (`ResponseCache`, one per daemon, at most `CACHE_BYTES`, least recently used out first): the answers
 of `GET` requests by token and URL. An answer of an object named by its SHA (`git/blobs`, `git/trees`, `git/commits`,
@@ -206,6 +208,27 @@ def endpoint_of(method: str, path: str) -> str:
     prefix = "/repos/{r}" if rest != path else ""
     parts = [part if part in WORDS else "*" for part in rest.split("/") if part]
     return f"{method} {prefix}{'/' if parts else ''}{'/'.join(parts)}" if prefix or parts else f"{method} /"
+
+
+UNKNOWN_OWNER = "unknown"
+_OWNER_RE = re.compile(r"^/repos/([^/]+)/")
+
+
+def owner_of(relative: str, content: bytes) -> str | None:
+    """The owner of a request's repository in lower case (`Meter.owners`): of a REST path `/repos/{owner}/...`, or of
+    a GraphQL query (`/graphql`) the variable `owner` of its body, as the background rounds' batches name it
+    (`pullbatch`); None for any other request."""
+    found = _OWNER_RE.match(relative)
+    if found is not None:
+        return found.group(1).lower()
+    if not relative.endswith("/graphql"):
+        return None
+    try:
+        variables = json.loads(content).get("variables")
+    except (ValueError, AttributeError, RecursionError):
+        return None
+    owner = variables.get("owner") if isinstance(variables, dict) else None
+    return owner.lower() if isinstance(owner, str) and owner else None
 
 
 def immutable(method: str, path: str, params: Mapping[str, Any] | None) -> bool:
@@ -543,6 +566,16 @@ class Meter:
     """What GitHub's webhooks did on this daemon (ADR-798 A1, `github.events`): `events` applied from the hub's feed,
     `woken_event` and `woken_poll` - waits for checks that read again after an event or after their fallback time."""
 
+    owners: dict[tuple[str, str], int] = field(default_factory=dict)
+    """Requests GitHub answered by type of work and whether the owner of their repository has live webhooks
+    (`HOOKED`: `yes`, `no`, `unknown` for a request that names no repository; ADR-2032 S0, figure F11): the share of
+    the reads that stays for repositories of owners without a hook."""
+
+    def owned(self, hooked: str) -> None:
+        """One request of the running type of work (`CALLER`) for a repository whose owner is `hooked`."""
+        key = (CALLER.get()[0], hooked)
+        self.owners[key] = self.owners.get(key, 0) + 1
+
     def fallback(self, endpoint: str) -> None:
         self.fallbacks[endpoint] = self.fallbacks.get(endpoint, 0) + 1
 
@@ -570,6 +603,7 @@ class Sample:
     budgets: tuple[tuple[str, str, int, int, float | None], ...]
     fallbacks: tuple[tuple[str, int], ...] = ()
     webhooks: tuple[tuple[str, int], ...] = ()
+    owners: tuple[tuple[str, str, int], ...] = ()
 
 
 def sample(meter: Meter, budgets: Mapping[str, Mapping[str, Budget]]) -> Sample:
@@ -587,6 +621,7 @@ def sample(meter: Meter, budgets: Mapping[str, Mapping[str, Budget]]) -> Sample:
         budgets=tuple((a, r, int(limit), int(left), reset) for a, r, limit, left, reset in found),
         fallbacks=tuple(sorted(meter.fallbacks.items())),
         webhooks=tuple(sorted(meter.webhooks.items())),
+        owners=tuple((kind, hooked, value) for (kind, hooked), value in sorted(meter.owners.items())),
     )
 
 
@@ -661,6 +696,13 @@ class ResponseCache:
             return False
         parts = repo.split("/")
         return len(parts) > 2 and self.live.get(parts[2], 0.0) > now
+
+    def hooked(self, owner: str | None, now: float) -> str:
+        """Whether the webhooks of `owner` are live at `now` (`Meter.owners`): `yes`, `no`, or `unknown` without an
+        owner."""
+        if owner is None:
+            return UNKNOWN_OWNER
+        return "yes" if self.live.get(owner.lower(), 0.0) > now else "no"
 
     def get(self, key: tuple[str, str]) -> Cached | None:
         found = self.entries.get(key)

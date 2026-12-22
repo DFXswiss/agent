@@ -251,7 +251,9 @@ branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused
 `agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`, `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (only checks
 whose Review 1 comment was found, ADR-817), `agent_ci_poll_age_seconds`,
-`agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`; and
+`agent_ci_pickup_seconds_{sum,count}` (queued -> started), `agent_ci_check_seconds_{sum,count}`,
+`agent_ci_github_requests_total{type,endpoint,outcome}` (every GitHub request of the controller by the runner's
+endpoint rule and outcome, `quota.Meter`, ADR-2032 S0); and
 `agent_ci_build_info{commit}` (always 1), the commit the controller runs (`running_commit`: the
 commit `install --source <commit>` built its program environment from; `unknown` when pip did not build the program
 environment from a git commit: a checkout, an editable install, or a `--program` whose environment was built another
@@ -906,6 +908,9 @@ class Metrics:
     started_at: float | None = None
     """When the controller started (its clock): before its first complete poll the poll age counts from here, so a
     controller that never completes one shows a growing age, not 0 (ADR-817, `ci-controller-polls-failing`)."""
+    requests: Any = None
+    """The meter of the controller's GitHub clients (`ci.github.AppGitHub.meter`, a `quota.Meter`; ADR-2032 S0): its
+    requests by type of work, endpoint and outcome, `agent_ci_github_requests_total`; None writes no line."""
 
     @staticmethod
     def observe(pair: list[float], seconds: float) -> None:
@@ -990,6 +995,15 @@ class Metrics:
             metrics.append(counter(f"{name}_sum", text, None, 0))
             metrics[-1].samples = [((), round(pair[0], 3))]
             metrics.append(counter(f"{name}_count", text, None, int(pair[1])))
+        if self.requests is not None:
+            requests = Metric(
+                "agent_ci_github_requests_total",
+                "counter",
+                "GitHub requests of the controller by type of work, endpoint and outcome (ADR-2032 S0).",
+            )
+            for (kind, endpoint, outcome), value in sorted(self.requests.calls.items()):
+                requests.add((("type", kind), ("endpoint", endpoint), ("outcome", outcome)), value)
+            metrics.append(requests)
         return render(metrics)
 
 
@@ -3143,7 +3157,7 @@ def main(  # noqa: PLR0911 - one return per command
         RunnerLink(config.socket),
         github,
         line,
-        metrics=Metrics(commit=running_commit()),
+        metrics=Metrics(commit=running_commit(), requests=github.meter),
         app=github.app_slug,
         commands=github.orders,
     )

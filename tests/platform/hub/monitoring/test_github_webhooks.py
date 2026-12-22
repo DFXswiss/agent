@@ -28,7 +28,7 @@ from agent_hub.http.routing import make_spec
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from agent_hub.stream import publish
-from agent_hub.webhooks import deliveries, relay, store
+from agent_hub.webhooks import deliveries, relay, sizes, store
 from tests.platform.hub.feed_reads import feed_reads
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
@@ -291,10 +291,20 @@ def test_without_a_certified_platform_key_nothing_routed_is_kept(watch: Watch) -
 
 def test_the_textfile_job_writes_the_delivery_figures(watch: Watch, tmp_path: Any) -> None:
     hook = create(admin(watch))
-    assert send(watch, gh.deliver("ping", gh.ping("dfx-org", 70), secret_of(hook))).status_code == 200
+    before = sizes.SIZES.of("ping")
+    delivery = gh.deliver("ping", gh.ping("dfx-org", 70), secret_of(hook))
+    assert send(watch, delivery).status_code == 200
+    # ADR-2032 S0 (W4 of ADR-1937): the stored body's bytes count in memory after the commit, a replay adds nothing
+    assert sizes.SIZES.of("ping") == (before[0] + len(delivery.body), before[1] + 1)
+    assert send(watch, delivery, checked=False).status_code == 409
+    assert sizes.SIZES.of("ping") == (before[0] + len(delivery.body), before[1] + 1)
     with watch.hub.pool.connection() as connection:
         written = textfile.write(connection, tmp_path, watch.now().timestamp())
-    assert 'agent_hub_github_deliveries_total{event="ping"} 1' in written.read_text(encoding="utf-8")
+    text = written.read_text(encoding="utf-8")
+    assert 'agent_hub_github_deliveries_total{event="ping"} 1' in text
+    assert f'agent_hub_github_delivery_bytes_total{{event="ping"}} {sizes.SIZES.of("ping")[0]}' in text
+    assert f'agent_hub_github_delivery_stored_total{{event="ping"}} {sizes.SIZES.of("ping")[1]}' in text
+    assert "# TYPE agent_hub_github_requests_total counter" in text
 
 
 def test_ping_and_an_event_no_reader_routes(watch: Watch) -> None:

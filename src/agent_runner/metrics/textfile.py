@@ -88,7 +88,10 @@ and `agent_runner_github_rate_reset_timestamp_seconds`; since ADR-798 A1
 `agent_runner_github_fallback_reads_total{endpoint}` (reads that asked again only because a fresh window ran out
 while the webhooks were live: the slow fallback poll) and
 `agent_runner_github_webhook_total{what}` (`events` applied from the hub's feed, `woken_event` and `woken_poll`: waits
-for checks that read again after an event or after their fallback time).
+for checks that read again after an event or after their fallback time); since ADR-2032 S0
+`agent_runner_github_owner_requests_total{type,hooked}` (requests GitHub answered, `hooked` `yes` or `no` by whether
+the hub's feed names the repository owner's webhooks live, `unknown` for a request that names no repository; the
+central builds count as `type` `central_build`).
 """
 
 from __future__ import annotations
@@ -431,8 +434,15 @@ def _github(snapshot: Snapshot) -> list[Metric]:
         "counter",
         "GitHub webhook events applied from the hub's feed and waits for checks woken by an event or by their poll.",
     )
+    owners = Metric(
+        "agent_runner_github_owner_requests_total",
+        "counter",
+        "GitHub requests GitHub answered by type of work and whether the repository's owner has live webhooks.",
+    )
     found = snapshot.github
     if found is not None:
+        for kind, hooked, value in found.owners:
+            owners.add((("type", kind), ("hooked", hooked)), value)
         for endpoint, value in found.fallbacks:
             fallbacks.add((("endpoint", endpoint),), value)
         for what, value in found.webhooks:
@@ -446,7 +456,7 @@ def _github(snapshot: Snapshot) -> list[Metric]:
             limit.add(labels, most)
             remaining.add(labels, left)
             reset.add(labels, None if until is None else int(until))
-    return [requests, sessions, limit, remaining, reset, fallbacks, webhooks]
+    return [requests, sessions, limit, remaining, reset, fallbacks, webhooks, owners]
 
 
 def _vms(snapshot: Snapshot) -> list[Metric]:

@@ -1,0 +1,293 @@
+"""Every request the hub sends to GitHub, per exit, caller, endpoint class and outcome (ADR-2032 package S0).
+
+The plan of ADR-2032 (`docs/platform/github-request-inventory.md` section 1, `github-request-inventory/hub.md` section
+1) names the functions through which every request of the hub leaves; before this module the hub counted none of
+them. Each of those clients is built on an `httpx` client whose transport is wrapped here (`transport`,
+`async_transport`), so a request is counted where it really leaves, whatever function of the client sent it and
+whether it succeeded:
+
+| `exit` | Exit of the plan | Client |
+|---|---|---|
+| `reader` | E1 | `pulls.github_app.GitHubApp._send`: the reader App's GraphQL, conditional REST and token exchange |
+| `dfx_app` | E2 | `dfx_app.provider.DfxAppProvider._exchange`: every request of the App "DFX Agent" |
+| `installation` | E3 | `github_access._AppHttp`: the token mint and the installed repositories of the reader App |
+| `merge_writer` | E4 | `merging.github_writer.AppWriter`: the merge executor's reads and writes |
+| `release_facts` | E5 | `release.facts.Reader.read_one`: the release facts' GraphQL read |
+
+E6 (`prflow.live.GitHubWriter._call`) has no client of its own: its injected call can only be built on one of these
+clients, and no code binds one yet (`hub.md`, second finding), so its requests count under the exit of the client it
+is built on, with the caller `job prflow.live`. E7 to E9 (the legacy hub's person token, the platform CLI and `pr who`)
+run in other processes, spend no budget of the platform (plan section 6.1) and are not counted here.
+`tests/platform/hub/test_github_calls_exits.py` fails on any `httpx` client of `src/agent_hub` that is not
+built on a counted transport and is not one of the named clients of other services.
+
+The labels:
+
+- `exit`: the table above.
+- `caller`: the work the request belongs to, from the statement owner of `agent_hub.http.timing` (`CURRENT`): `job
+  <name>` for a periodic job (`job pulls.read`, `job merging.execute`, `job release.facts`, `job glance.stages`, ...),
+  `thread <name>` or `task <name>` for other work of the process, `request <METHOD> <template>` for a request of the
+  Agent API - which never sends to GitHub (ADR-1191), so such a line is a defect to look at - and `none` without an
+  owner.
+- `endpoint`: the method and the path with every name, number and SHA replaced (`endpoint_of`, the rule of the
+  runner's `agent_runner.github.quota.endpoint_of`): a small, fixed set that never carries a name; `POST /graphql` is
+  the GraphQL resource, every other endpoint `core`.
+- `outcome`: `ok` (any `2xx` or `3xx` but `304`), `not_modified` (`304`, which GitHub does not count against the
+  quota), `unauthorized` (`401`), `not_found` (`404`), `rate_limited` (a `403` or `429` naming GitHub's rate limit),
+  `refused` (any other `4xx`), `server_error` (`5xx`), `timeout` and `unreachable` (no answer). Every outcome but
+  `not_modified`, `timeout` and `unreachable` is a request GitHub counted.
+
+The counts live in the hub process only, like `agent_hub.pulls.metrics`: cumulative since the start, no database
+statement, nothing in any request path. The job `storage.textfile` writes them every minute as
+`agent_hub_github_requests_total{exit,caller,endpoint,outcome}` (`lines`). A failure of the counting never reaches the
+request: it is counted itself (`failures`) and the request goes on. At most `MAX_KEYS` label sets are kept; a new one
+beyond counts under the endpoint `OVERFLOW`.
+
+GraphQL points are not counted: GitHub names a query's cost only in its body when the query asks `rateLimit { cost }`,
+which the reader's queries do not ask yet; the count of `POST /graphql` per caller is the measured figure until package
+S7 changes those queries (ADR-2032 plan, section 11, F4).
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+from collections.abc import Mapping
+from typing import Any
+
+import httpx
+
+from agent_hub.http import timing
+
+NAME = "agent_hub_github_requests_total"
+FAILURES_NAME = "agent_hub_github_request_count_failures_total"
+READER, DFX_APP, INSTALLATION, MERGE_WRITER, RELEASE_FACTS = (
+    "reader",
+    "dfx_app",
+    "installation",
+    "merge_writer",
+    "release_facts",
+)
+EXITS = (READER, DFX_APP, INSTALLATION, MERGE_WRITER, RELEASE_FACTS)
+"""The counted exits of the hub (module docstring)."""
+OUTCOMES = (
+    "ok",
+    "not_modified",
+    "unauthorized",
+    "not_found",
+    "rate_limited",
+    "refused",
+    "server_error",
+    "timeout",
+    "unreachable",
+)
+MAX_KEYS = 5000
+"""Label sets kept at most; a new one beyond counts under the endpoint `OVERFLOW`."""
+OVERFLOW = "(overflow)"
+NO_CALLER = "none"
+WORDS = frozenset(
+    {
+        "access_tokens",
+        "actions",
+        "annotations",
+        "app",
+        "approve",
+        "blobs",
+        "branches",
+        "check-runs",
+        "check-suites",
+        "collaborators",
+        "comments",
+        "commits",
+        "compare",
+        "contents",
+        "dispatches",
+        "files",
+        "git",
+        "graphql",
+        "heads",
+        "installation",
+        "installations",
+        "issues",
+        "jobs",
+        "labels",
+        "merge",
+        "merges",
+        "permission",
+        "protection",
+        "pulls",
+        "ref",
+        "refs",
+        "repos",
+        "repositories",
+        "rerun",
+        "rerun-failed-jobs",
+        "reviews",
+        "rules",
+        "rulesets",
+        "runs",
+        "status",
+        "statuses",
+        "trees",
+        "user",
+        "workflows",
+    }
+)
+"""Path segments the endpoint keeps; every other segment is a name, number or SHA (`*`)."""
+_REPO_RE = re.compile(r"^/repos/[^/]+/[^/]+")
+_ENTERPRISE_PREFIX = "/api/v3"
+_LABEL_ESCAPES = str.maketrans({"\\": "\\\\", '"': '\\"', "\n": "\\n"})
+
+
+def endpoint_of(method: str, path: str) -> str:
+    """`METHOD /repos/{r}/pulls/*`: the path with the repository and every segment outside `WORDS` replaced (module
+    docstring); an Enterprise Server's `/api/v3` prefix is left out."""
+    if path.startswith(_ENTERPRISE_PREFIX + "/"):
+        path = path[len(_ENTERPRISE_PREFIX) :]
+    rest = _REPO_RE.sub("", path, count=1)
+    prefix = "/repos/{r}" if rest != path else ""
+    tail = "/".join(part if part in WORDS else "*" for part in rest.split("/") if part)
+    if prefix and not tail:
+        return f"{method.upper()} {prefix}"
+    return f"{method.upper()} {prefix}/{tail}"
+
+
+def outcome_of(status: int, headers: Mapping[str, str]) -> str:
+    """The outcome of an answer with `status` and its `headers` (module docstring)."""
+    if status == 304:
+        return "not_modified"
+    if status < 400:
+        return "ok"
+    if status in (403, 429) and (headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers):
+        return "rate_limited"
+    return {401: "unauthorized", 404: "not_found"}.get(status, "server_error" if status >= 500 else "refused")
+
+
+def failure_of(error: BaseException) -> str:
+    """The outcome of a request that got no answer: `timeout` or `unreachable`."""
+    return "timeout" if isinstance(error, httpx.TimeoutException) else "unreachable"
+
+
+def caller() -> str:
+    """The work of the running context (module docstring, `caller`)."""
+    owner = timing.CURRENT.get()
+    if owner is None:
+        return NO_CALLER
+    if owner.method:
+        return f"request {owner.method} {owner.route}"
+    return f"{owner.kind} {owner.route}"
+
+
+class Calls:
+    """The counter of the hub process (module docstring); safe for the hub's threads and its event loop."""
+
+    def __init__(self, max_keys: int = MAX_KEYS) -> None:
+        self._lock = threading.Lock()
+        self._counts: dict[tuple[str, str, str, str], int] = {}
+        self._max_keys = max_keys
+        self.failures = 0
+        """Counts the counting itself could not take (an exception inside it); the request went on."""
+
+    def count(self, exit_name: str, method: str, path: str, outcome: str) -> None:
+        """One request of `exit_name` with `method` and `path` that ended with `outcome`; never raises."""
+        try:
+            key = (exit_name, caller(), endpoint_of(method, path), outcome)
+            with self._lock:
+                if key not in self._counts and len(self._counts) >= self._max_keys:
+                    key = (exit_name, key[1], OVERFLOW, outcome)
+                self._counts[key] = self._counts.get(key, 0) + 1
+        except Exception:
+            with self._lock:
+                self.failures += 1
+
+    def snapshot(self) -> dict[tuple[str, str, str, str], int]:
+        """A copy of the counts by `(exit, caller, endpoint, outcome)`."""
+        with self._lock:
+            return dict(self._counts)
+
+    def lines(self) -> list[str]:
+        """The counter in the Prometheus text format, and the count of failures of the counting."""
+        with self._lock:
+            counts = sorted(self._counts.items())
+            failures = self.failures
+        rows = [
+            f'{NAME}{{exit="{_label(e)}",caller="{_label(c)}",endpoint="{_label(p)}",outcome="{_label(o)}"}} {n}'
+            for (e, c, p, o), n in counts
+        ]
+        return [
+            f"# HELP {NAME} Requests the hub sent to GitHub, by exit, caller, endpoint and outcome (ADR-2032 S0).",
+            f"# TYPE {NAME} counter",
+            *rows,
+            f"# HELP {FAILURES_NAME} Requests to GitHub the hub's counter could not count (the request went on).",
+            f"# TYPE {FAILURES_NAME} counter",
+            f"{FAILURES_NAME} {failures}",
+        ]
+
+
+def _label(value: str) -> str:
+    return value.translate(_LABEL_ESCAPES)
+
+
+CALLS = Calls()
+"""The counter of the hub process (`Calls`)."""
+
+
+class _Counted(httpx.BaseTransport):
+    """A synchronous transport that counts every request it carries (`transport`)."""
+
+    def __init__(self, exit_name: str, inner: httpx.BaseTransport, calls: Calls) -> None:
+        self._exit = exit_name
+        self._inner = inner
+        self._calls = calls
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        method, path = request.method, request.url.path
+        try:
+            response = self._inner.handle_request(request)
+        except httpx.TransportError as error:
+            self._calls.count(self._exit, method, path, failure_of(error))
+            raise
+        self._calls.count(self._exit, method, path, outcome_of(response.status_code, response.headers))
+        return response
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+class _AsyncCounted(httpx.AsyncBaseTransport):
+    """An asynchronous transport that counts every request it carries (`async_transport`)."""
+
+    def __init__(self, exit_name: str, inner: httpx.AsyncBaseTransport, calls: Calls) -> None:
+        self._exit = exit_name
+        self._inner = inner
+        self._calls = calls
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        method, path = request.method, request.url.path
+        try:
+            response = await self._inner.handle_async_request(request)
+        except httpx.TransportError as error:
+            self._calls.count(self._exit, method, path, failure_of(error))
+            raise
+        self._calls.count(self._exit, method, path, outcome_of(response.status_code, response.headers))
+        return response
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+def transport(exit_name: str, inner: Any = None, *, calls: Calls | None = None) -> httpx.BaseTransport:
+    """The transport of a synchronous client of exit `exit_name`: `inner` (a test's transport), else httpx's default
+    transport, with every request counted in `calls` (default `CALLS`)."""
+    if exit_name not in EXITS:
+        raise ValueError(f"unknown exit {exit_name!r}")
+    base = inner if inner is not None else httpx.HTTPTransport()
+    return _Counted(exit_name, base, CALLS if calls is None else calls)
+
+
+def async_transport(exit_name: str, inner: Any = None, *, calls: Calls | None = None) -> httpx.AsyncBaseTransport:
+    """The transport of an asynchronous client of exit `exit_name` (`transport`)."""
+    if exit_name not in EXITS:
+        raise ValueError(f"unknown exit {exit_name!r}")
+    base = inner if inner is not None else httpx.AsyncHTTPTransport()
+    return _AsyncCounted(exit_name, base, CALLS if calls is None else calls)

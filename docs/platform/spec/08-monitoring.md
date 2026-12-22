@@ -341,6 +341,18 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   waits for checks that read again after an event or after their fallback time)
   - Type: counter
   - Labels: `endpoint` / `what`
+- Metric: `agent_runner_github_owner_requests_total` (requests GitHub answered, by type of work and whether the hub's feed names the webhooks of the repository's owner live; ADR-2032 S0, figure F11 of `github-request-inventory.md`)
+  - Type: counter
+  - Labels: `type`, `hooked` (`yes`, `no`, `unknown`: the request names no repository)
+- Metric: `agent_hub_github_requests_total` (every request of the hub to GitHub, by exit of `github-request-inventory/hub.md`, the job or other work it belongs to, the endpoint with every name replaced and the outcome; kept in the hub process, hub textfile, ADR-2032 S0) / `agent_hub_github_request_count_failures_total` (requests that counter could not count)
+  - Type: counter
+  - Labels: `exit`, `caller`, `endpoint`, `outcome` / –
+- Metric: `agent_hub_github_delivery_bytes_total` / `agent_hub_github_delivery_stored_total` (bytes of the stored GitHub deliveries' bodies and their number since the hub process started, by event; hub textfile, ADR-2032 S0, W4 of ADR-1937; Grafana rule `agent-hub-github-deliveries-fill-disk`)
+  - Type: counter
+  - Labels: `event`
+- Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and outcome; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
+  - Type: counter
+  - Labels: `type`, `endpoint`, `outcome`
 - Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `replay`; hub textfile, ADR-798 addendum 1) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
   - Type: counter / gauge
   - Labels: `event` / `reason` / –
@@ -804,6 +816,9 @@ The rules:
 - Rule: `agent-hub-data-volume-critical` (critical, ADR-111 addendum 2026-12-07)
   - Expression (sketch): `max by (server) (agent_hub_data_volume_used_ratio) > 0.9`
   - For: 5m
+- Rule: `agent-hub-github-deliveries-fill-disk` (warning, ADR-2032 S0, W4 of ADR-1937 section 4.8)
+  - Expression (sketch): `max by (server) (agent_hub_data_volume_free_bytes) / clamp_min(sum by (server) (rate(agent_hub_github_delivery_bytes_total[6h])) * 86400, 1) < 30` - the free disk lasts fewer than 30 days at the stored deliveries' bytes per day of the last six hours (the hub deletes no delivery); the operator sizes the disk (ADR-1937 section 4.8)
+  - For: 60m
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
   - For: 0m

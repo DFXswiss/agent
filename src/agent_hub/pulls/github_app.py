@@ -51,6 +51,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+from agent_hub import github_calls
 from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, ConfigError
 from agent_hub.github_access import NOT_FOUND, _minted, repo_of_path, repo_of_variables
 from agent_hub.http import timing
@@ -467,7 +468,9 @@ class GitHubApp:
                 async with (
                     asyncio.timeout(TIMEOUT_SECONDS),
                     httpx.AsyncClient(
-                        timeout=TIMEOUT_SECONDS, transport=self._transport, follow_redirects=False
+                        timeout=TIMEOUT_SECONDS,
+                        transport=github_calls.async_transport(github_calls.READER, self._transport),  # ADR-2032 S0
+                        follow_redirects=False,
                     ) as client,
                     client.stream(method, url, headers=headers, json=body, params=dict(params or {})) as response,
                 ):
