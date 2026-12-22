@@ -704,11 +704,13 @@ On one device the switch ran every 95 seconds until `capacity_exhausted`, and mo
 1. **No successor for nobody.**
    A VM whose final judgement lists no paused session that moves with it (`Verdict.sessions` empty, after the holds, the pause of idle sessions and the end of resting children) is deleted without a new VM (`VmManager.retire_for_switch`, `vm_state` `deleted` without `replaced_by`, `vm.golden_retired {vm_id, golden_version}` with the golden it was on).
    A running one is stopped first exactly as before (final checkpoints, the last check `_still_free`).
+   A resume placed on the VM that its guest has not taken yet (`VmEnv.held`, at most `room.HOLD_S`) holds the VM as `session_active` (`judge`, `room.held_resumes`): its row still names the VM it left, so the session store alone would let the switch stop or retire the VM under it.
    The workgroup's next session start makes a VM of the newest golden as for a new workgroup (05-runner.md section 3.3 step 5).
 2. **The successor stays stopped.**
    A VM with paused sessions still gets its successor, recorded in `runner.golden_switch` as before, but the switch stops it again before it deletes the old VM, unless a session lives on it (`replacement` with `running` False).
    A paused session only runs again with its next prompt, and its resume restarts the stopped successor (05-runner.md section 3.3 step 4) and restores the session there from its checkpoint (`place` `golden`, `moved: golden`), as before.
    A recorded successor of an earlier attempt is reused as it is: a running one is stopped when no session lives on it, a stopped one is not started.
+   A running successor on which a resume is held (`room.held_resumes`) is not stopped either.
 3. The same path serves the automatic switch, a request by hand (`vm_switch`) and `agent-runner vm replace`.
 4. **The rebuild of a lost VM** (addendum HOT-38) makes no VM when no session of the lost VM waits to continue (`vm.rebuild_unneeded`); a rebuild for sessions that wait is unchanged.
 5. A session start that replaces a stopped outdated VM (05-runner.md section 3.3 step 4) is unchanged: that session needs the running VM.

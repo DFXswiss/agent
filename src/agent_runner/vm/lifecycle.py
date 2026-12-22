@@ -211,7 +211,7 @@ from agent_runner.vm.pool import (
     warm_pool_state,
 )
 from agent_runner.vm.records import GoldenRef, VmRow
-from agent_runner.vm.room import HOLD_S, Room
+from agent_runner.vm.room import HOLD_S, Room, held_resumes
 
 UNHEALTHY_LIMIT = 3
 STOPPED_STATES = ("stopped", "stopping")
@@ -1285,7 +1285,8 @@ class VmManager:
         `running` False - the golden switch, whose paused sessions resume only with their next prompt - leaves the
         successor stopped before `old` is deleted, unless a session lives on it (a recorded successor a session start
         took meanwhile): a switch never leaves more running VMs than it found; the next resume restarts it (`_choose`,
-        step 3)."""
+        step 3). A resume placed on the successor that its guest has not taken yet (`room.held_resumes`) keeps it
+        running as well."""
         if cpus is None:
             cpus = self._kept_cpus(old)
         env = self.env
@@ -1301,7 +1302,12 @@ class VmManager:
         else:
             new = await self._new_vm(golden, old.org_id, old.wg_id, cpus=cpus, evict=evict)
             await records.record_switch(env.db, old.id, new.id, golden.version, env.now())
-        if not running and new.state == "running" and not await records.sessions_on(env.db, new.id):
+        if (
+            not running
+            and new.state == "running"
+            and not await records.sessions_on(env.db, new.id)
+            and not held_resumes(env, new.id)  # a resume placed there that its guest has not taken yet
+        ):
             new = await self._stop(new)
         self._forget(old.id)
         await env.delete(old, replaced_by=new.id if replaced_by else None)

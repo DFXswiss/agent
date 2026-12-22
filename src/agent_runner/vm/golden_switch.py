@@ -26,7 +26,10 @@ retire, row)` says whether it may move (`Verdict.holds` empty) and which paused 
   of a parent that works hold the VM;
 - each paused session has a complete newest checkpoint or nothing to save, as the retire hooks judge it
   (`Retire.checkpoints`: `checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`, `checkpoint_impossible`; a
-  session no hook vouches for is held). A session that never worked holds nothing (HOT-24).
+  session no hook vouches for is held). A session that never worked holds nothing (HOT-24);
+- no resume is placed on the VM that its guest has not taken yet (`room.held_resumes`, `VmEnv.held`: its row still
+  names the VM it left, so the store does not show it here) - else the hold `session_active` of that session, so the
+  VM is neither stopped nor retired under it (ADR-093 addendum of 2026-12-22).
 
 A VM set aside after a failed restart (`runner.vm_broken`, HOT-34) is never visited: it keeps its disk for the
 analysis, and its paused sessions move with their next prompt (`vm.lifecycle`).
@@ -69,7 +72,8 @@ no session start chooses the VM meanwhile:
    never leaves more running VMs, or more disk and memory promised to running VMs, than it found (a production release
    of 2026-12 replaced every empty outdated VM by a running one until `capacity_exhausted`). A failure deletes nothing:
    `capacity` or `switch_failed`, the next attempt after `retry_delay` (5 min doubling, at most 1 h; a request by hand
-   tries again at once); a recorded successor is reused, a stopped one as it is.
+   tries again at once); a recorded successor is reused, a stopped one as it is, and a running one on which a resume
+   is held (`room.held_resumes`) stays running.
 
 The paused sessions keep their `vm_id`; their next prompt resumes them on another VM of the workgroup (normally the new
 one, which the resume restarts: `VmManager.ensure_vm` step 3) from their checkpoint (`prompts.resume`,
@@ -104,6 +108,7 @@ from agent_runner.vm.extensions import Retire
 from agent_runner.vm.lima import LimaError
 from agent_runner.vm.pool import format_time
 from agent_runner.vm.records import GoldenRef, VmRow
+from agent_runner.vm.room import held_resumes
 
 if TYPE_CHECKING:
     from agent_runner.vm.lifecycle import VmManager
@@ -210,6 +215,9 @@ async def judge(env: VmEnv, retire: Retire, row: VmRow) -> Verdict:
                 idle.append(session.id)
         else:
             paused.append(session.id)
+    # a resume placed on the VM that its guest has not taken yet: its row still names the VM it left
+    active = {hold.session_id for hold in holds if hold.reason == "session_active"}
+    holds.extend(Hold("session_active", sid) for sid in held_resumes(env, row.id) if sid not in active)
     if paused:
         reasons = await retire.checkpoints(row, paused)
         holds.extend(Hold(reason, sid) for sid in paused if (reason := reasons[sid]) is not None)
@@ -401,9 +409,11 @@ class GoldenSwitch:
         agent of a session on the VM that has not ended runs in it (`VmManager.active_agents`, read past the session
         store, which follows the guest's journal: an agent the store shows paused still runs there; a VM that cannot be
         asked counts as busy, at most `MAX_UNREAD` passes in a row). The store's own judgement needs no second look:
-        every start or resume on the VM waits for the workgroup lock the switch holds. A VM without a live session is
-        not asked at all: no unit there could hold it. A unit of an ended (or unknown) session holds nothing - it
-        outlived a stop of its guest session that nobody waited for - and ends with the stop (`vm.golden_stop_strays`).
+        every start or resume chooses its VM under the workgroup lock the switch holds, and a resume placed on the VM
+        before it whose guest has not taken it yet is a hold of `judge` (`room.held_resumes`). A VM without a live
+        session is not asked at all: no unit there could hold it. A unit of an ended (or unknown) session holds nothing
+        - it outlived a stop of its guest session that nobody waited for - and ends with the stop
+        (`vm.golden_stop_strays`).
         A VM whose units cannot be read `MAX_UNREAD` passes in a row is stopped on the store's judgement alone
         (`vm.golden_stop_unread`): a read that keeps failing must not keep a VM on its old golden for ever, also not
         against a request by hand. What keeps the VM goes to `busy`; False leaves it running (ADR-093 addendum of

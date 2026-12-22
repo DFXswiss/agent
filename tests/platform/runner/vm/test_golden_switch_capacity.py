@@ -1,10 +1,12 @@
 """U-RUN-vm golden switch (`vm.golden_switch`, ADR-093 addendum of 2026-12-22): a switch never leaves more running VMs,
 or more memory and disk promised to running VMs, than it found. An outdated VM without a paused session to carry over
 is deleted without a successor; the successor made for paused sessions is left stopped, and their resume restarts it.
+A resume placed on a VM that its guest has not taken yet (`VmEnv.held`) keeps that VM from being stopped or retired.
 Lima is the fake of `guests.py`, the store a real PostgreSQL database."""
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from agent_runner.vm import records
@@ -146,3 +148,55 @@ def test_a_recorded_successor_is_reused_stopped_by_the_switch_and_restarted_by_a
     new: VmRow = harness.run(start)
     assert (new.id, new.state) == (successor_id, "running")
     assert [item["id"] for item in harness.live()] == [successor_id]
+
+
+def test_a_recorded_running_successor_with_a_held_resume_stays_running(harness: Harness) -> None:
+    """A resume placed on the recorded successor keeps its row on the old VM until its guest took it (`VmEnv.held`):
+    the next attempt of the switch reuses the successor and does not stop it under that resume (Review 2)."""
+    row = outdated_running(harness)
+    session = harness.session(row.id, WG_A, "suspended")
+    hook = Checkpoints(harness)
+    harness.fake.fail["delete"] = (1, "", "delete failed\n")  # once: the first attempt leaves both VMs
+
+    async def body(manager: VmManager) -> tuple[list[str], list[str], str]:
+        manager.retire = hook.retire()
+        switch = manager.golden_switch
+        first = await switch.run_pass()
+        recorded = await records.switched_to(manager.env.db, row.id)
+        assert recorded is not None
+        successor = await records.get(manager.env.db, recorded)
+        assert successor is not None
+        assert successor.state == "stopped"
+        # the session's resume restarted the successor and is held there until its guest takes it
+        await manager._restart(successor)
+        manager.env.held.setdefault(successor.id, {})[session] = manager.env.clock()
+        await switch.request([row.id])  # skips the backoff of the failed attempt
+        return first, await switch.run_pass(), successor.id
+
+    first, second, successor = harness.run(body)
+    assert (first, second) == ([], [row.id])
+    assert [(item["id"], item["state"]) for item in harness.live()] == [(successor, "running")]
+
+
+def test_an_outdated_vm_with_a_held_resume_is_neither_stopped_nor_retired(harness: Harness) -> None:
+    """A resume placed on an outdated VM whose guest has not taken it yet names no session of the VM in the store; it
+    holds the VM as `session_active` (`judge`), so the pass neither stops nor retires it (Review 2)."""
+    row = outdated_running(harness)
+    elsewhere = str(uuid.uuid4())  # a session whose row still names the VM it left
+    hook = Checkpoints(harness)
+
+    async def body(manager: VmManager) -> list[str]:
+        manager.retire = hook.retire()
+        manager.golden_switch.hub_reads_status = True
+        manager.env.held.setdefault(row.id, {})[elsewhere] = manager.env.clock()
+        return await manager.golden_switch.run_pass()
+
+    assert harness.run(body) == []
+    assert [(item["id"], item["state"]) for item in harness.live()] == [(row.id, "running")]
+    assert hook.flushed == []  # not stopped for the switch
+    assert not [line for line in harness.logs if line[0] == "vm.golden_retired"]
+    status = upgrades(harness, row.id)[-1]
+    assert (status["state"], [(hold["reason"], hold.get("session_id")) for hold in status["holds"]]) == (
+        "waiting",
+        [("session_active", elsewhere)],
+    )
