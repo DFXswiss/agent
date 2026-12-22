@@ -242,7 +242,6 @@ from agent_runner.github import (
     app,
     approval_gate,
     approval_policy,
-    checks_rule,
     merge,
     merge_release,
     migration_numbers,
@@ -261,6 +260,7 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.reviews import criteria, store
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
+from tests.platform.hub.automerge.rules import checks_rule_original as checks_rule
 
 CONFIG_PATH = ".github/pr-guard.json"
 MERGE_METHODS = ("merge", "squash", "rebase")
