@@ -255,7 +255,13 @@ def test_an_early_poll_and_the_held_backstop_of_a_ci_check_keep_its_capped_disk(
     assert controller.post(PATH, json=check).json() == {"state": "waiting"}
     assert ticket(scene, session) == [(None, "disk", 15 * GIB, False)]
     # its task's release stays open: the ticket is held, and the backstop ends it on the unjudged path as well
-    scene.desk.execute("UPDATE hub.session SET release_requested_at = %s WHERE id = %s", scene.now(), session)
+    scene.desk.execute(  # the whole release mark, as `session_release_mark` (migration 0103_task_move_marks) asks
+        "UPDATE hub.session SET release_requested_at = %s, release_target = %s, release_cut = false,"
+        " release_need_mib = 4096 WHERE id = %s",
+        scene.now(),
+        scene.short.id,
+        session,
+    )
     scene.desk.hub.clock.advance(BACKSTOP_S)
     answer = controller.post(PATH, json=check).json()
     assert (answer["state"], answer["reason"], answer["need_mib"], answer["max_mib"]) == (
