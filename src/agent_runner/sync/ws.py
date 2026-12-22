@@ -109,10 +109,10 @@ amendment of 2026-12-22: an active admin's click into the check for humans of an
 and its `vnc.open` of that login count, which a runner of version 8 drops; 10 since ADR-1316 P3: the conflict watch
 reports the hub's state of a covered core pull request (`pull`, `unbound`, `core_repos` of `GET /v1/device/pr-watch`),
 which a runner of version 9 ignores and reads from GitHub; 11 since ADR-2054: the device state names the scope `run`
-among the capped scopes, which a runner of version 10 already caps but whose sentences still offer larger work VMs; one
-raise file since ML-20: the device state names `ci_placements`, the CI checks the hub placed on the device from another
-device's controller, which a runner without that raise file ignores).
-The hub gives a
+among the capped scopes, which a runner of version 10 already caps but whose sentences still offer larger work VMs;
+later raises are the files of `RAISES_DIR`, each with its reason; one raise file since ML-20: the device state names
+`ci_placements`, the CI checks the hub placed on the device from another device's controller, which a runner without
+that raise file ignores). The hub gives a
 device whose running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, never above
 this, and raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew
 7) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""

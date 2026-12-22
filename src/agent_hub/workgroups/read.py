@@ -39,7 +39,8 @@ Every device row of these lists carries the capacity fields of `agent_hub.schedu
 `capacity`, `capacity_low` with `capacity_reasons`, `memory_use`, `load` and `session_limit`): the scheduler's
 own rule, served once, which the clients show without judging the inputs again. `load` is the device's one load
 score with the two figures behind it and whether it is fresh (ADR-819, `agent_hub.scheduler.load.load_json`; null for
-a device that never reported a measurement).
+a device that never reported a measurement), and the free figure the hub stored with the same measurement (`free`,
+`free_binding`, `free_shares`; ADR-2020 D-2020-15), read from its columns, never computed here.
 
 Both lists are bounded (ADR-086 section 2, `agent_hub.events.paging`): without `before`/`limit` at most `DEVICES_MAX`
 devices (the newest enrolments; `truncated: true` when cut, the candidates are ranked within them), or one page in
@@ -61,7 +62,7 @@ from agent_hub.events import paging
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity
-from agent_hub.scheduler.load import LOAD_COLUMNS, OCCUPYING, load_json, online_after, stored_load
+from agent_hub.scheduler.load import LOAD_COLUMNS, LOAD_WIDTH, OCCUPYING, load_json, online_after, stored_load
 from agent_hub.vmswitch.service import shown
 
 Connection = psycopg.Connection[Any]
@@ -135,7 +136,7 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
                 "device_id": str(found[0]),
                 "kind": found[1],
                 "online": bool(found[2]),
-                **Capacity.of(found[3]).fields(load_json(stored_load(*found[-4:]), now)),
+                **Capacity.of(found[3]).fields(load_json(stored_load(*found[-LOAD_WIDTH:]), now)),
                 "assigned_via": "org" if found[4] else "workgroup",
                 "vms": vms.get(str(found[0]), []),
                 **_name_hint(found[5]),
@@ -199,7 +200,7 @@ def candidates(
                     "platform_seq": int(row[1]),
                     "pub": {"kem": b64u_encode(bytes(row[2])), "sig": b64u_encode(bytes(row[3]))},
                     "online": bool(row[4]),
-                    **capacity.fields(load_json(stored_load(*row[-4:]), now)),
+                    **capacity.fields(load_json(stored_load(*row[-LOAD_WIDTH:]), now)),
                 },
             )
         )
@@ -261,7 +262,7 @@ def org_devices(
                 "online": seen is not None and bool(row[14]) and seen > online_after(now, online_seconds),
                 "last_seen_at": None if seen is None else format_time(seen),
                 "agent_version": row[4],
-                **Capacity.of(row[5]).fields(load_json(stored_load(*row[-4:]), now)),
+                **Capacity.of(row[5]).fields(load_json(stored_load(*row[-LOAD_WIDTH:]), now)),
                 "assigned_wgs": [str(wg) for wg in row[6]],
                 "assigned_org": bool(row[7]),
                 "vms": vms.get(str(row[0]), []),

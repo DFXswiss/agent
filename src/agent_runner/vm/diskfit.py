@@ -100,14 +100,19 @@ class Figures:
     container_growth_mib: int
     work_free_mib: int | None
     work_growth_mib: int
+    container_size_mib: int | None = None
+    """The size of the container (rounded down; contracts/changes/FREE-FIGURE.md), None when not read: the whole the
+    hub relates the disk share of the device's free figure to (ADR-2020 D-2020-15)."""
 
     def heartbeat(self) -> dict[str, int]:
-        """The heartbeat's capacity keys (contracts/changes/DISK-MEASURED.md); the work volume's only while it has
-        a limit of its own."""
+        """The heartbeat's capacity keys (contracts/changes/DISK-MEASURED.md, FREE-FIGURE.md); the container's size
+        while it was read, the work volume's only while it has a limit of its own."""
         found = {
             "disk_container_free_mib": self.container_free_mib,
             "disk_container_growth_mib": self.container_growth_mib,
         }
+        if self.container_size_mib is not None:
+            found["disk_container_size_mib"] = self.container_size_mib
         if self.work_free_mib is not None:
             found |= {"disk_work_free_mib": self.work_free_mib, "disk_work_growth_mib": self.work_growth_mib}
         return found
@@ -121,9 +126,12 @@ def _up(value: int) -> int:
     return -(-max(value, 0) // MIB)
 
 
-def figures(container_free: int | None, work_free: int | None, disks: Iterable[Disk]) -> Figures | None:
+def figures(
+    container_free: int | None, work_free: int | None, disks: Iterable[Disk], container_size: int | None = None
+) -> Figures | None:
     """The figures of the module docstring from measured bytes; None when the container's free space is not known (the
-    device then reports none of these figures, like a runner before them)."""
+    device then reports none of these figures, like a runner before them). `container_size`: the container's total
+    bytes from the same read as its free space (statfs of the volume), None when not read."""
     if container_free is None:
         return None
     every = list(disks)
@@ -133,4 +141,5 @@ def figures(container_free: int | None, work_free: int | None, disks: Iterable[D
         container_growth_mib=_up(sum(disk.growth_bytes for disk in every)),
         work_free_mib=None if work_free is None else _down(work_free),
         work_growth_mib=_up(sum(disk.growth_bytes for disk in on_work)),
+        container_size_mib=None if container_size is None else _down(container_size),
     )
