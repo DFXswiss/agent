@@ -35,5 +35,5 @@ The report stays on the runner device where the person ran the suite, so the gat
 ## Consequences
 
 - The golden built from a release with this record names `codex_app_server` in `atk_passed`, and devices announce `agent.codex-app-server` from it.
-- The hub's artifact names `codex-app-server` accepted, so Review 2 into `develop` requires the preferred model of ADR-1882 once every device the hub gives work also takes the decision (ADR-1932 section 2); until then it requires the base's `review2_model`.
+- The hub's artifact names `codex-app-server` accepted, so Review 2 into `develop` requires the preferred model of ADR-1882 once every device the hub gives gate work also takes the decision (ADR-1932 section 2); until then it requires the base's `review2_model`.
 - A later pin of the program fails the record again until its own acceptance passed and its entry names the new capability, digest and run (ADR-021: a gate for every upgrade).
