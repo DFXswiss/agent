@@ -220,6 +220,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("vm_class", T),
         # migration 20261215141500_device_runner_version: the runner version of the last connection (E-89, ADR-1299)
         ("runner_version", INT),
+        # migration 20261221172355_device_runner_below_since: since when its runner is below the minimum (ADR-1299)
+        ("runner_below_since", TS),
     ],
     # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
     # section 2.8)
@@ -310,6 +312,25 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span)
     "org_member_span_fill": [("id", SI), ("after_org", U), ("done", BOOL), ("pending", A)],
+    # the totals of an organization's accounts and access the job orgs.access_totals counts (ADR-1811, migration
+    # 20261219165512_org_access_totals)
+    "org_access_totals": [
+        ("org_id", U),
+        ("requested_at", TS),
+        ("counted_at", TS),
+        ("accounts", INT),
+        ("admins", INT),
+        ("passkeys", INT),
+        ("removed_passkeys", INT),
+        ("agents", INT),
+        ("inactive_agents", INT),
+        ("sessions", INT),
+        ("org_devices", INT),
+        ("platform_devices", INT),
+        ("run_at", TS),
+        ("run_after", U),
+        ("run_counts", J),
+    ],
     # `session_vm_cpus`: the cores of the workgroup's session VM (ADR-1085 D5, migration 20261214082227_session_vm_cpus)
     "wg": [
         ("id", U),
@@ -480,6 +501,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("agent_program", T),
         ("provider_family", T),
         ("access_kind", T),
+        ("created_at", TS),
+    ],
+    # the own combination of a review child of the second program (ADR-1882, migration
+    # 20261221084416_session_combination)
+    "session_combination": [
+        ("session_id", U),
+        ("agent_program", T),
+        ("provider_family", T),
+        ("access_kind", T),
+        ("model_id", T),
         ("created_at", TS),
     ],
     "task_transition": [("task_id", U), ("seq", INT), ("state", T), ("reason", T), ("at", TS), ("by_id", U)],
@@ -1306,6 +1337,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("set_by", U),
         ("set_at", TS),
     ],
+    # the pinned answer of a session's github.merge (ADR-1905, migration 20261221135740_merge_operation)
+    "merge_operation": [
+        ("operation_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("actor_id", U),
+        ("repo", T),
+        ("number", INT),
+        ("head_sha", T),
+        ("epoch", INT),
+        ("tag", T),
+        ("answer", J),
+        ("at", TS),
+    ],
     # the release gate of ADR-1821 (migration 20261219170459_release_approvals): release texts, their approvals and
     # the facts of the release pull request
     "release_request": [
@@ -1380,6 +1425,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ended_by", U),
         ("ended_at", TS),
     ],
+    # the person's step confirmations (ADR-1750 gap G1, migration 20261219174500_step_confirmation)
+    "step_confirmation": [
+        ("id", U),
+        ("user_id", U),
+        ("agent_id", U),
+        ("method", T),
+        ("route", T),
+        ("target", T),
+        ("request_sha256", B),
+        ("fields", J),
+        ("created_at", TS),
+        ("expires_at", TS),
+        ("decided_at", TS),
+        ("outcome", T),
+        ("proven_by", T),
+        ("used_at", TS),
+    ],
     # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, migration 20261219132049_wg_merge_constraints)
     "wg_merge_constraints": [
         ("wg_id", U),
@@ -1438,6 +1500,30 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ordered_at", TS),
         ("delivered_at", TS),
         ("delivered_by", U),
+        # the model a notice names for a new Review 2 (ADR-1882 decision 8, migration
+        # 20261221221500_core_pull_order_review2): a model number, no personal data
+        ("review2_model", T),
+    ],
+    # the open pull requests of an organization over time (#1831, migration 20261219191842_core_pull_open_history):
+    # one snapshot per organization and slot, and its counts per person and workgroup
+    "core_pull_open_snapshot": [
+        ("id", U),
+        ("org_id", U),
+        ("slot", TS),
+        ("at", TS),
+        ("repos", A),
+        ("total", INT),
+        ("uncounted", INT),
+        ("complete", BOOL),
+        ("unattributed", INT),
+    ],
+    "core_pull_open_person": [
+        ("snapshot_id", U),
+        ("org_id", U),
+        ("slot", TS),
+        ("person_id", U),
+        ("wg_id", U),
+        ("open", INT),
     ],
     # the shadow of the hub's pull request orchestration (ADR-1661, migration 20261218175158_pr_flow_intent)
     "core_pull_intent": [
@@ -1490,6 +1576,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("set_at", TS),
         ("installation_id", BI),
         ("account_id", BI),
+        # the second installation of the same App for the central build head read (migration
+        # 20261221090532_github_app_head_read_installation, #1890): numbers of GitHub, no personal data
+        ("head_read_installation_id", BI),
+        ("head_read_account_id", BI),
     ],
     # GitHub's webhooks (ADR-798 addendum 1, migrations 0100_github_webhooks and 0102_github_delivery_sealed): the
     # hub's own secrets, the deliveries
@@ -1514,6 +1604,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sealed", T),
     ],
     "github_delivery_count": [("day", "date"), ("outcome", T), ("reason", T), ("count", BI)],
+    # every accepted delivery of every event completely and in the clear, and the relay's position (ADR-1937 W1,
+    # migration 20261221213000_github_delivery_raw)
+    "github_delivery_raw": [
+        ("seq", BI),
+        ("delivery_id", T),
+        ("hook_id", U),
+        ("event", T),
+        ("action", T),
+        ("owner", T),
+        ("repository", T),
+        ("headers", J),
+        ("body", B),
+        ("size", INT),
+        ("digest", B),
+        ("received_at", TS),
+    ],
+    "github_delivery_relay": [("id", SI), ("seq", BI), ("relayed_at", TS)],
     # the GitHub budgets the central executors report and the words for the webhook alarms (ADR-1051, migration
     # 20261212160512_github_budgets)
     "github_budget_word": [
@@ -1714,6 +1821,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("claimed", BOOL),
         # the time of the newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
         ("changed_at", TS),
+        # the Review 2 model of the policy the runs were counted under (migration 20261221172108_core_review_model)
+        ("review2_model", T),
     ],
     "core_check": [
         ("id", U),
@@ -1745,6 +1854,13 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("author", T),
         ("at", TS),
         ("read_at", TS),
+        # the model of a Review 2 and whether it was read (migration 20261221172108_core_review_model): a model number
+        # and a flag, no personal data
+        ("model", T),
+        ("model_read", BOOL),
+        # whether a valid Review 2 record blocks the merge (ADR-1882 decision 8, migration
+        # 20261221221500_core_pull_order_review2): a flag, no personal data
+        ("blocks_merge", BOOL),
     ],
     "core_pull_change": [
         ("id", U),
@@ -2302,6 +2418,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time)
     "prompt_steps_by_time": [("only_row", BOOL), ("since", TS)],
+    # the newest sample of every device, VM, session and work VM (#1832, migration 20261219175412_metric_latest)
+    "metric_latest": [
+        ("entity_kind", T),
+        ("entity_id", T),
+        ("ts", TS),
+        ("device_id", U),
+        ("session_id", U),
+        ("state", T),
+    ],
     # the folded CPU and memory of every session and work VM, and its newest egress counter (ADR-477, migration
     # 0070_task_consumption)
     "metric_total": [
@@ -3257,10 +3382,20 @@ APPEND_ONLY = (
     "core_pull_task",
     # every revert of a core pull request the hub found (TASK-GLANCE, migration 20261214173809_core_pull_stages)
     "core_pull_revert",
+    # a snapshot of the open pull requests and its counts per person, written once and kept (E-66, #1831, migration
+    # 20261219191842_core_pull_open_history)
+    "core_pull_open_snapshot",
+    "core_pull_open_person",
     # what a merge left open and every change of it (ADR-1153, migration 20261214132141_merge_obligation)
     "merge_obligation",
     "merge_obligation_step",
     "merge_review",
+    # the pinned answer of a session's github.merge, once per operation (ADR-1905, migration
+    # 20261221135740_merge_operation)
+    "merge_operation",
+    # every accepted GitHub delivery, stored once and kept (E-66, ADR-1937 W1, migration
+    # 20261221213000_github_delivery_raw)
+    "github_delivery_raw",
     # every wake, delivery, escalation and clearing of the hub's supervision of a task (ADR-1490, migration
     # 20261217164326_task_supervision)
     "task_supervision",
@@ -3277,6 +3412,10 @@ APPEND_ONLY = (
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
+    # the counts of one open-pull-request snapshot per person and workgroup (#1831, migration
+    # 20261219191842_core_pull_open_history)
+    "core_pull_open_person": ("snapshot_id", "person_id", "wg_id"),
+    "metric_latest": ("entity_kind", "entity_id"),  # #1832, migration 20261219175412_metric_latest
     # one item per transfer job and record (ADR-1892, migration 20261221110000_subscription_transfer)
     "subscription_transfer_item": ("transfer_id", "credential_id"),
     # the facts of one release pull request of an organization (ADR-1821, migration 20261219170459_release_approvals)
@@ -3301,6 +3440,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "org_member": ("org_id", "principal_id"),
     "org_member_span": ("org_id", "principal_id", "joined_seq"),
     "org_member_span_fill": ("id",),
+    "org_access_totals": ("org_id",),
     "wg_access": ("wg_id", "user_id"),
     "wg_device": ("wg_id", "device_id"),
     "org_device": ("org_id", "device_id"),
@@ -3439,6 +3579,9 @@ PLAINTEXT_ALLOWED = {
     # the hub's own HMAC secret of a GitHub webhook, which the hub makes and must hold to verify GitHub's signature
     # (ADR-798 A1.2, 04-crypto.md section 7); no user's or organization's secret, it never leaves the hub
     ("github_hook", "secret"),
+    # every GitHub delivery the hub accepted, its body as GitHub sent it, in the clear for every repository by the
+    # owner's decision of 2026-12-21 (rule E-94, ADR-1937 section 4.4, migration 20261221213000_github_delivery_raw)
+    ("github_delivery_raw", "body"),
     # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8, migration
     # 20261214110324_core_pulls): a repository's row ID, its default branch, a pull request's title (300 characters at
     # most) and the newest comment's ID, author and time - never a comment's text
@@ -3488,6 +3631,12 @@ PLAINTEXT_ALLOWED = {
     # 20261219110644_merge_repo_scope): `owner/name` in lower case (a CHECK of the form) - a name, never content
     ("merge_grant", "repo"),
     ("merge_request", "repo"),
+    # the same repository of a session's merge request, pinned with its operation (ADR-1905, migration
+    # 20261221135740_merge_operation)
+    ("merge_operation", "repo"),
+    # the hub's own answer to that registration: the merge request it asked (IDs, repository, number, base, head, state
+    # and the hub's codes) or a refusal code - written by the hub, never a text of a person or of the repository
+    ("merge_operation", "answer"),
     # the address of a central executor's archive channel, routing metadata the executor reports from its setting
     # `ARCHIVE_URL` - an operator's host, never a user's content (ADR-538 section 4b point 3, migration
     # 20261216122457_central_channel)
@@ -3660,6 +3809,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("refuse_change",),
             ("session_agent_path",),
             ("session_binding_fixed",),
+            ("session_combination_fixed",),  # ADR-1882, migration 20261221084416_session_combination
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             ("task_key_assign",),
             ("task_level",),
@@ -4338,6 +4488,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "merge_freeze",  # overwritten, never deleted (E-66, migration 20261218170000_merge_requests)
             "access_pending",  # opened and closed again, never deleted (migration 20261218193348_access_pending)
             "merge_manager",  # ended, never deleted (E-66, migration 20261218190121_merge_managers)
+            "step_confirmation",  # decided and used, never deleted (E-66, migration 20261219174500_step_confirmation)
             "release_request",  # ordered or void, never deleted (E-66, migration 20261219170459_release_approvals)
             "release_fact",  # overwritten, never deleted (E-66, migration 20261219170459_release_approvals)
             "subscription_transfer",  # never deleted (E-66, ADR-1892, migration 20261221110000_subscription_transfer)
@@ -4354,6 +4505,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "cost_hour",
             "unheld_cost_hour",
             "metric_rollup_2h",  # derived, never deleted (E-66, migration 20261214200254_metric_rollup_2h)
+            "metric_latest",  # overwritten, never deleted (E-66, migration 20261219175412_metric_latest)
             "device_capacity_step",  # derived, never deleted (E-66, migration 20261214230136_device_capacity_step)
             "runner_usage_entity",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
             "runner_usage_2h",  # derived, never deleted (E-66, migration 20261215032233_runner_usage)
@@ -4409,7 +4561,16 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table in ("github_delivery", "task_mention", "task_due_day", "core_pull_intent", "core_pull_intent_run"):
+        elif table in (
+            "github_delivery",
+            "task_mention",
+            "task_due_day",
+            "core_pull_intent",
+            "core_pull_intent_run",
+            "session_combination",
+        ):
+            # the combination of a review child is written once and its trigger refuses a change (E-66, ADR-1882,
+            # migration 20261221084416_session_combination; the snapshots of the open pull requests are `APPEND_ONLY`);
             # the intents of the shadow of the hub's pull request orchestration, recorded once per key and never
             # changed (E-66; ADR-1661, migration 20261218175158_pr_flow_intent);
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks); a
@@ -4521,11 +4682,15 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
-        elif table in ("ci_handover", "audit_verify", "audit_read_wait"):
+        elif table in ("ci_handover", "audit_verify", "audit_read_wait", "github_delivery_relay", "org_access_totals"):
             # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs); the stored
             # verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191, migration
             # 20261215151724_audit_verify); a read's first row that waited for its place in the chain is kept, its
             # chained_seq set once (ADR-063 section 3 amendment of 2026-12-18, migration 20261218173012_audit_read_wait)
+            # - the relay's position in the stored GitHub deliveries is only moved forward, never deleted
+            # (ADR-1937 section 4.5, migration 20261221213000_github_delivery_raw) - and the totals of an
+            # organization's accounts and access are replaced by the job's steps, never deleted (ADR-1811, migration
+            # 20261219165512_org_access_totals)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table

@@ -1,6 +1,7 @@
 # ADR-1145: One review comment of a kind per head, and the label `ci` without a second comment
 
 Status: Accepted (2026-12-14), the owner's finding on DFXswiss/agent#1105; amends [ADR-902](902-no-ci-before-review-1.md) (what happens when the label `ci` comes after the Review 1 comment) and [ADR-983](983-label-ci-only-after-a-defect-free-review-1.md) (the platform's own Review 1 sets `ci` right before it)
+Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): the CI controller counts a head as started only when each light workflow has a run on it.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -32,7 +33,9 @@ Instead the platform starts the gate itself:
   The App asks for `actions: write` for such an update.
 - After a person set `ci` on GitHub, the platform's CI controller starts the gate: it already polls the open pull requests, and for a pull request whose light checks may start (no draft, or a draft with `ci`) and whose current head has a Review 1 comment the A38 guard counts, it dispatches the gate on the pull request's base branch once per pull request and head (kept in its ledger).
   It dispatches nothing when a light workflow (`platform-pr-check`, `platform-static`) has a run on the head already, because then the gate started them; a heavy suite a person started does not count.
+  Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 7: it dispatches nothing only when each light workflow the repository has has a run on the head.
   It dispatches only when the comment's own gate cannot have started them: the label `ci` came after the Review 1 comment, or the gate's own run of that comment has ended without a dispatch.
+  Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 7: or that run ended without dispatching each light workflow; a gate run that fails after dispatching only some of them is started once more for that head.
   Only a comment of the first review run is the Review 1 comment: a defect-free Review 2 of the head is never taken for it.
   The gate names each run after its pull request and comment (`run-name`: `gate pr <n> comment <id>`), because a run of the comment event carries no pull request and every comment of the repository starts one; the controller pages the gate's runs created within ten minutes of the comment until it finds that run (`GATE_RUN_CREATED_S`).
   GitHub creates that run within seconds, and no number of later comment runs hides it from that window.
@@ -46,6 +49,17 @@ Instead the platform starts the gate itself:
 The label is set only after the A38 guard check of that very comment passed (`github.a38.check`: the guard's own parser, the current head, the pull request's author, the pass lanes with the provider, model and model number of the review session's model), so `ci` still comes only with a defect-free Review 1 of the current head, as ADR-983 intends.
 A guard refusal posts neither the label nor the comment.
 A refusal of the label fails the operation and posts nothing, since the order would be wrong again.
+Amended 2026-12-22 (production incident: authors with the role read in the repository could not post a Review 1 at all, #1920, #1924, #1925, #1952, #2010):
+the label `ci` of a Review 1 and its removal are written by the company App `dfx-agent` (`labeller`), the comment by the author's account, in that order;
+no company App for the owner on the device fails visibly and posts nothing.
+The App is only one whose company record the operation may act with by the identity rules (`identity.usable_in`, `identity.opens`): the task's own organization's, enabled for the workgroup with the task owner an active member, or the operator's where those rules allow it, its author not revoked;
+another organization's App on the same device never writes, also when its installation names the owner (`not_this_organization`).
+Where the session's account may not label (no triage, push, maintain or admin, as the pre-check read it), `github.update_pull_request` has the App write exactly the requested label difference to the labels its first `GET` of the pull request already read (no further read), label by label:
+`POST .../labels {labels: [name]}` for each added label, `DELETE .../labels/{name}` for each removed one, never a replacement of the whole set.
+An added `ci` is written last, after every other write succeeded, so a refusal partway never leaves `ci` without the gate's dispatch; the earlier writes stay, and the refusal names them and the writes not done (`; already written: +bug; not written: -old, +ci.`).
+`ci` keeps its rules: the hub refuses it before a defect-free Review 1 (`label_forbidden`, ADR-983), and only a newly added `ci` widens the App's scope by `actions` write (`app.GATE`) and sends the gate's dispatch.
+An account that may label writes its labels itself as before.
+A refused step names itself, its label, its writer, the request and GitHub's status (`Label <name> refused by <writer>: <request> answered HTTP 403 (forbidden): <message>`).
 This is the one exception to ADR-983's rule that only a person sets `ci` before the comment exists: the comment the guard counts is posted in the same operation.
 
 ### 3. One review comment of a kind per head

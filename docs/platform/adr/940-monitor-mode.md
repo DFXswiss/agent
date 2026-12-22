@@ -372,6 +372,54 @@ run:
     answer (`agent-platform task show`) and pass it on to the user."
     The orchestrator reads the answer through its
     ordinary reads and writes it into its chat.
+    **Amendment (2026-12-22, task #1635 on Telegram):** a `turn_end` line also names the monitor's task ID, inside the
+    exact call of the agent tool that reads the answer (`run` with `["task", "show", "--task", "<id>"]`).
+    An ID is no content.
+    The agent tool takes no number, and the session's own platform tools read only its own workgroup, so from "#1635"
+    alone an orchestrator in the user's private organization could not find the answer of a DFX monitor.
+    The hub lists a `turn_end` only to a session that serves the orchestrator's tools (its newest agent of the owner is
+    `active` and its claim is not `missing`, `agent_hub.agents.hosted.connected`).
+    A main session the sweep placed without a prompt (ADR-1495 §3) has no agent until the owner's browser approves one
+    (ADR-320 §2).
+    Until then the notice waits, and the other events and the dead-man messages are listed as before.
+    Before, that session answered "the orchestrator tools are missing" over Telegram, and the notice was delivered and
+    gone.
+    **Amendment (2026-12-22, the owner's decision on the takeover of the pairing):** owner's decision, verbatim from the
+    instruction of task 01a29cb4:
+    "A new session that the platform itself starts for his orchestrator takes over the previous pairing without a new
+    browser approval, sealed under his credential key, the same way a VM switch already works.
+    Limit: only new sessions of the same orchestrator task […], never another task or another owner.
+    A revoked or replaced pairing (one the owner withdrew himself, or one that was re-paired) is not taken over."
+    Built (`agent_hub.agents.orchestrator` step 7, `agent_runner.orchestrator.moves.adopt`):
+    - When the hosted orchestrator's main session ends by itself (`stopped` or `failed`), the hub parks its active
+      orchestrator instead of revoking it (`hosted.parks`): it stays `active` with its claim `missing`, so no session
+      serves it.
+      This never happens for a session a person stopped, nor when its task is closed.
+      The device keeps the row and the state it sealed under the owner's credential key `CK_epoch` while the session
+      ran, for at most 24 hours (`TAKEOVER_SECONDS`), bound by its AAD to the ended session.
+    - At its first `working` or `idle`, the next main session of the same task and owner takes the parked orchestrator
+      over (`take_over`), if it runs on the device that keeps the state and has no pairing of its own.
+      The monitor sweep prefers that device (never as the only candidate, rule E-78 point 6).
+      The agent is rebound to the session and inherits the request of the ended one.
+      The restore of ADR-320 §4 opens the state under the ended session's AAD, puts it into the new VM and seals it
+      again for the new session.
+    - The device checks the takeover with its own rows: the same task and owner, two main sessions, the ended session
+      ended within the bound, the state kept for that pairing and owner, and the new session fit for an orchestrator
+      (private organization, platform device).
+      If its own rows refuse, it reports the claim missing with nothing kept, and the hub revokes the agent.
+      A new session that does not run yet reports nothing, and the hub orders again.
+      A failure of the guest reports the claim missing with the state kept, so the hub's restore bound (30 minutes)
+      ends a restore that keeps failing.
+    - Closing the task also ends a parked orchestrator (`drop_parked_of_tasks` in `close_tasks`, `dropped`), so a
+      reopen never takes it over.
+    - Never taken over: an orchestrator of another task or owner, one the owner revoked, one replaced, or one whose
+      task the owner paired anew (`drop_parked` at the registration of new keys: `replaced`).
+      One on another device is revoked (`dropped`), and so is one nobody takes over within 24 hours
+      (`TAKEOVER_BOUND_SECONDS`).
+      Then the page "Orchestrator" connects the next session as before.
+    - Every step is audited `agent.takeover` (`parked`, `taken` with the ended session, `dropped`).
+    This lifts the "stopped and failed still revoke" of ADR-320 §4 for the hosted orchestrator's main session that
+    ended by itself; a person's stop, a closed task, a revocation and an unfit session end it as before.
     The mirror of ADR-706 §5 sends every assistant text of the
     orchestrator to the linked Telegram chats, so the ❗ of a monitor reaches the user's Telegram exactly as the
     orchestrator writes it.

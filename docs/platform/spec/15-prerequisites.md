@@ -283,6 +283,12 @@ packages that add them.
   - Why it is needed: the two tasks are linked with this kind already, under another link ID (ADR-455 §4)
   - Handling: the step the platform starts (E-05): the client shows the existing link
   - Started by: client
+- Code: `confirmation_required`
+  - Where: request
+  - Class: `rights`
+  - Why it is needed: an agent's security step (a passkey removed, an agent revoked, the credentials rotated, a trust confirmed) acts on the person's own protection, so the person confirms exactly this request with a fresh passkey assertion (ADR-1750 gap G1, switch `step_confirmation`)
+  - Handling: the step the platform starts (E-05): the hub records the step with its confirmation ID for five minutes, the person confirms or declines it under Settings "Confirmations", and the agent repeats exactly the same request once after the confirmation
+  - Started by: person
 - Code: `counter_regressed`
   - Where: passkey ceremony
   - Class: `third_party`
@@ -978,6 +984,12 @@ packages that add them.
   - Why it is needed: the revision tag of the recipe already names another digest at the registry; an immutable tag is never written again (ADR-538 §4c point 11)
   - Handling: the step the platform starts (E-05): the recipe's owner raises `REVISION` in `build.conf`; the next head is built
   - Started by: operator
+- Code: `runner_not_updated`
+  - Where: session end (hub), first transition of its successor
+  - Class: `technical`
+  - Why it is needed: a resting session on an online device whose runner stayed below the minimum runner version longer than the hub's grace after a release gets no new instruction there (KONZEPT E-89, contracts/changes/RUNNER-NOT-UPDATED.md); the device did not fail
+  - Handling: the step the platform starts (E-05): within the grace the session stays and takes its instruction in place once the runner is updated; after it the platform ends the session there and the task continues by itself on an updated device, from the last saved checkpoint
+  - Started by: hub
 - Code: `rights_denied`
   - Where: operation
   - Class: `rights`

@@ -484,6 +484,14 @@ For the same user, every platform action is available alike to a locally connect
 The connection origin alone never grants or denies a platform action, and the exceptions above bind both sides alike.
 Where this specification still keeps a step from one side (§11a, ADR-1528 sections 2 to 4), that is an implementation gap of ADR-1750 section 4, not an exception.
 
+**The person's step confirmation** (ADR-1750 gap G1, feature `step_confirmation` of `src/agent_hub/features.json`).
+While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and the trust entry of an organization only with the person's single-use confirmation of exactly that request.
+These steps are removing a passkey or an approval key, confirming or revoking agents, a key bundle, the rotation of the credential key, the owner's confirmations and their settings, and making a session a main orchestrator with its handover.
+The first request is refused `403 confirmation_required` with `{confirmation_id, expires_at}`; the person confirms it in the web client with a fresh passkey assertion (`POST /v1/me/step-confirmations/{confirmation_id}/confirm`, which no agent calls) or declines it; the agent's identical request (method, path with query, SHA-256 of the body) within five minutes is admitted once.
+Before confirming, the person sees the step, its target and the decisive fields of its body (`fields`: the top-level booleans, integers, nulls and UUIDs, for example `allow` or `confirm`, and the defaults the handler fills in for a field the body leaves out), because for several steps the body is the decision itself.
+A declined request is refused `403 forbidden` (`confirmation_declined`) until it expires; an agent paired to a session that is not the hosted orchestrator keeps the refusal of these steps, and an account without a passkey keeps the behaviour without the switch.
+`GET /v1/me/step-confirmations` lists the open ones for the web client and every agent of the user, and `agent-platform confirmations list|decline` reads and declines them.
+
 ## 7. Audit
 Actions (new): `agent.confirm` (actor user, target agent), `agent.claim` (actor user, `agent_id` set), `agent.revoke`
 (actor user); read resources `me.agents`, `agent.me`, `agent.handover`.
@@ -1448,6 +1456,14 @@ task owner of a running main session for which `GET /v1/sessions/{id}/orchestrat
    Every transition of the session into `stopped`, `failed` (any reason: VM reset, device unassignment, …)
    or `suspended` (a suspended VM holds no keys) revokes its confirmed or active orchestrator in the same transaction
    (`revoked_reason` `session_ended`, its open streams closed after the commit) and deletes an open pairing of it.
+   Exceptions for the hosted orchestrator: its suspend keeps it (ADR-320 §4).
+   Since the owner's decision of 2026-12-22 ([ADR-940 §7](../adr/940-monitor-mode.md) amendment), a `stopped` or
+   `failed` of its main session that is neither a person's stop nor the end of a closed task parks it (active, claim
+   `missing`).
+   The next main session of the same task and owner on the same device takes it over without a new approval
+   (`agent.takeover`).
+   A parked one that is not taken over within 24 hours (`TAKEOVER_BOUND_SECONDS`) is revoked, and so is one on another
+   device, one the owner paired anew, and one whose task is closed after the park.
    The
    same revocation follows, in the transaction of the change, when the session stops fitting while it runs: another
    user becomes a member of the private organization (an org log append) or the device is decertified (a

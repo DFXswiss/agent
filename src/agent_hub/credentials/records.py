@@ -239,6 +239,18 @@ def verify_record(record: object, *, owner: UUID, kind: str, author: Author, epo
         raise HubError("header_invalid")
     if header["epoch"] != epoch:
         raise HubError("epoch_stale")
+    from agent_hub.subscriptions import verdict  # noqa: PLC0415 - verdict imports this module
+
+    if kind in verdict.KINDS:
+        # the bytes every writer of a subscription record stores (the verified record is a mapping), checked now
+        # outside the request for the verdicts that read them later (`verdict.prepare`, ADR-1191)
+        checked = cast(Mapping[str, Any], record)
+        verdict.prepare(
+            canonical(dict(header)).decode("ascii"),
+            b64u_decode(checked["ct"]),
+            b64u_decode(checked["sig"]),
+            author.sig_public,
+        )
     return header
 
 
@@ -413,8 +425,9 @@ def _store_app(
     connection: Connection, record_id: UUID, app: GithubApp | None, *, author: Author, now: datetime
 ) -> None:
     """Write or remove the App row of a `github` record with its version (ADR-681 section 1). The organization's chosen
-    installation (`installation_id`, `account_id`, ADR-1759 section 1) belongs to the App of the row: a version that
-    names another App clears it, one without an App removes it with the row."""
+    installation (`installation_id`, `account_id`, ADR-1759 section 1) and its head read installation
+    (`head_read_installation_id`, `head_read_account_id`, ADR-1778 section 9) belong to the App of the row: a version
+    that names another App clears them, one without an App removes them with the row."""
     if app is None:
         connection.execute("DELETE FROM hub.github_app WHERE identity_id = %s", (record_id,))
         return
@@ -423,7 +436,11 @@ def _store_app(
         " ON CONFLICT (identity_id) DO UPDATE SET app_id = EXCLUDED.app_id, slug = EXCLUDED.slug,"
         " set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at,"
         " installation_id = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id THEN hub.github_app.installation_id END,"
-        " account_id = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id THEN hub.github_app.account_id END",
+        " account_id = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id THEN hub.github_app.account_id END,"
+        " head_read_installation_id = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id"
+        " THEN hub.github_app.head_read_installation_id END,"
+        " head_read_account_id = CASE WHEN hub.github_app.app_id = EXCLUDED.app_id"
+        " THEN hub.github_app.head_read_account_id END",
         (record_id, app.app_id, app.slug, author.actor[1], now),
     )
 

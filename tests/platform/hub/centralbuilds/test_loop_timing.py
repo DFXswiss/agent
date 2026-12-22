@@ -30,6 +30,7 @@ import pytest
 
 from agent_hub.centralbuilds import store
 from agent_hub.db.pool import transaction
+from tests.platform.hub import statement_budget
 from tests.platform.hub.central.test_central import certificate, features, post, root_public
 from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.conftest import HubDatabase
@@ -173,15 +174,25 @@ def _figures(name: str, seconds: list[float], rows: int) -> None:
     )
 
 
-@pytest.mark.timing
-def test_every_pass_of_the_build_loop_holds_the_bound(desk: Desk, migrated_db: HubDatabase) -> None:
+@pytest.fixture
+def seeded(desk: Desk, migrated_db: HubDatabase) -> tuple[Actor, list[str]]:
+    """The executor and the seeded rules, before the test's call; `_seed` runs as marked fixture setup
+    (`tests/platform/hub/statement_budget.py`): its bulk inserts are the test's own SQL, reported with the test, not
+    hub work."""
     executor: Actor = desk.fleet.platform_device()[0]
     post(desk, certificate(desk, executor))
     features(desk, executor, store.FEATURE, store.SOCKET_FEATURE)
     online(desk, executor)
-    rules = _seed(desk, executor)
-    assert len(rules) == RULES
+    with statement_budget.fixture_setup("seeded"):
+        rules = _seed(desk, executor)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed pass
+    return executor, rules
+
+
+@pytest.mark.timing
+def test_every_pass_of_the_build_loop_holds_the_bound(desk: Desk, seeded: tuple[Actor, list[str]]) -> None:
+    executor, rules = seeded
+    assert len(rules) == RULES
     heads = {rule: store.Read(f"{0:040x}") for rule in rules}
     _pass(desk, heads)  # warm: every rule's read recorded once; the zero head is every rule's newest build already
     new_seconds: list[float] = []

@@ -265,6 +265,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the eight label colors (closed list); the labels themselves are a searchable Picker',
   },
+  'src/ui/screens/tasks/QueryBar.tsx': {
+    count: 1,
+    reason: "the options of the query field's completion, at most OPTIONS_MAX (20) of core/query/complete.ts",
+  },
   'src/ui/screens/tasks/TableView.tsx': {
     count: 13,
     reason:
@@ -315,6 +319,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/task/work/TaskChildren.tsx': {
     count: 1,
     reason: 'the first ten children of a task (calm pages C3); the full list is a windowed list on its sub-page',
+  },
+  // WM-17: the full lists of the watchers and of the work logs are the WindowedLists task.watchers and task.worklogs
+  'src/ui/screens/task/work/TimeField.tsx': {
+    count: 3,
+    reason: 'the three figures of the time, the newest five work logs (calm pages C3) and the three ways of a log',
+  },
+  'src/ui/screens/task/work/WatchersField.tsx': {
+    count: 1,
+    reason: 'the first five watchers (calm pages C3); the person to add is chosen in the shared Picker',
+  },
+  'src/ui/settings/sections/work-notifications/index.tsx': {
+    count: 1,
+    reason: 'one switch per preference key of the registry of notification kinds (a handful)',
   },
   'src/ui/screens/task/glance/GlancePulls.tsx': {
     count: 1,
@@ -449,6 +466,25 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the pieces of one sealed text around its keys (bounded by the text, at most the size of one event)',
   },
   'src/ui/work/TypeIcon.tsx': { count: 1, reason: 'the four bars of the priority signal' },
+  // the navigation of work management (ADR-906 section 10, WM-18)
+  'src/ui/work/SidebarTopics.tsx': {
+    count: 2,
+    reason:
+      'the first eight topics of the sidebar and the open one (navigation; the list is the page /o/:org/topics), and ' +
+      'the views of the open topic (a registry of a handful, each package adds one)',
+  },
+  'src/ui/work/HeaderWork.tsx': {
+    count: 1,
+    reason: 'the options of the header search: at most two (the task found, the title search of the overview)',
+  },
+  'src/ui/screens/topics/TopicShell.tsx': {
+    count: 1,
+    reason: 'the views of a topic as its page bar (a registry of a handful, each package adds one)',
+  },
+  'src/ui/screens/tasks/CaptureWork.tsx': {
+    count: 1,
+    reason: 'native <option>s of the types a topic offers (at most 105, the hub bound of a topic list)',
+  },
   'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
 
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
@@ -577,6 +613,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
   },
+  'src/ui/settings/sections/confirmations/index.tsx': {
+    count: 2,
+    reason:
+      "the person's open step confirmations (at most 50 by the hub's answer, rarely more than one or two; ADR-1750 " +
+      'gap G1) and the decisive fields of one (at most 16)',
+  },
   'src/ui/settings/sections/agents/Unconfirmed.tsx': {
     count: 1,
     reason: 'organisations the user belongs to that wait for its confirmation (a handful)',
@@ -585,6 +627,20 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/community/parts.tsx': {
     count: 1,
     reason: 'text and link pieces of one message (at most 2 000 characters, 14-community.md section 3)',
+  },
+  // WM-17: the pieces of a prompt around its mentions, and the people the mention picker shows (at most eight)
+  'src/ui/task-tabs/chat/MentionText.tsx': {
+    count: 1,
+    reason: 'the text and mention pieces of one prompt (a mention names at most 20 people)',
+  },
+  'src/ui/task-tabs/chat/Mentions.tsx': {
+    count: 1,
+    reason: 'the people the mention picker shows: at most eight, a search narrows them',
+  },
+  'src/ui/task-tabs/chat/ChatComposer.tsx': {
+    count: 1,
+    reason:
+      'the mention notices of earlier prompts above the last notice: at most three one by one (`EARLIER` of Mentions.tsx) and one folded line for the older failures, 3 + 1',
   },
   'src/ui/task-tabs/chat/LinkedText.tsx': {
     count: 1,
@@ -625,6 +681,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the link rows one pasted pull request matches (at most one per readable workgroup and epoch, like LinkForm) ' +
       'and "What is missing" (at most OVERVIEW_LIMIT = 10, the rest on the full lists)',
   },
+  'src/ui/screens/open-pulls/EveryOpenPull.tsx': {
+    count: 2,
+    reason:
+      'the four fixed orders of the list of every open pull request (SORTS) and the blockers of one row, at most the ' +
+      'twelve of the closed enum BLOCKERS (ADR-1516 section 10)',
+  },
   'src/ui/screens/pulls/parts.tsx': {
     count: 1,
     reason: 'the workgroups the user reads as the level bar (navigation, like the phone menu Workgroups.tsx)',
@@ -657,6 +719,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason:
       "the user's own subscriptions that need a login or a check for humans (at most 200, subscriptions-list.response.json)",
+  },
+  'src/ui/subscriptions/OrgSubscriptions.tsx': {
+    count: 2,
+    reason:
+      'the organisations the user is an admin of (a handful) and, on the landing page, the first ten waiting ' +
+      'subscriptions of one (OVERVIEW_LIMIT); the full list of all of them is a WindowedList (ADR-1892)',
   },
   'src/ui/subscriptions/FreePreview.tsx': {
     count: 3,

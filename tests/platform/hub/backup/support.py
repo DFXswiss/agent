@@ -331,6 +331,14 @@ class Estate:
                 " VALUES (%s, %s, %s, 0, %s)",
                 (secrets.token_bytes(16), writer.id, b"\x04" + secrets.token_bytes(64), now),
             ),
+            # a used step confirmation of an agent's request, every column filled (ADR-1750 gap G1)
+            (
+                "INSERT INTO hub.step_confirmation (id, user_id, agent_id, method, route, target, request_sha256,"
+                " created_at, expires_at, decided_at, outcome, proven_by, used_at)"
+                " VALUES (%s, %s, %s, 'DELETE', '/v1/passkeys/{credential_id}', '/v1/passkeys/AAAA', %s, %s, %s, %s,"
+                " 'confirmed', 'AAAA', %s)",
+                (new_id(), writer.id, new_id(), secrets.token_bytes(32), now, now + timedelta(minutes=5), now, now),
+            ),
             (
                 "INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at)"
                 " VALUES (%s, 'login', %s, %s, %s)",
@@ -869,6 +877,12 @@ class Estate:
                 " updated_at, ended_at) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, 'develop', %s, 'user', %s, 'api',"
                 " %s, 'policy-v1', 'backup-key-1', 'merged', 0, %s, %s, %s, %s)",
                 (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now),
+            ),
+            (
+                # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
+                "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha,"
+                " epoch, tag, answer, at) VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 7, %s, 1, %s, %s::jsonb, %s)",
+                (new_id(), wg, new_id(), writer.id, "a" * 40, "A" * 43, '{"error": "not_found"}', now),
             ),
             (
                 # the merge freeze of the organization (ADR-1660 section 6)

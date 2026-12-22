@@ -3,7 +3,11 @@
 | Route | Right |
 |---|---|
 | `GET /v1/vnc/{request}` (WebSocket) | `owner`: the user of an active `vnc.open` root of the user's own identity |
-| `GET /v1/device/vnc/{request}` (WebSocket) | `device_addressed`: the device of an active `vnc.open` root |
+| `GET /v1/device/vnc/{request}` (WebSocket) | `device_addressed`: the serving device of an active `vnc.open` root |
+
+The device end is admitted by the rule every device request is kept by (`agent_hub.requests.store.serves`): a device
+eligible for the user's `CK`, or for an admin's `vnc.open` of an organization's login (ADR-1892) a device that holds
+the organization's credential key while the sender is an active admin.
 
 The upgrade passes the signature gate like `GET /v1/device/ws`; a request that is unknown, of another user or device,
 of another kind, a follow-up, closed, or (for the client) sent by the user's agent instead of the user, and a client
@@ -62,14 +66,19 @@ def client_row(connection: Any, user: UUID, request_id: UUID | None, now: dateti
     return row
 
 
-def device_row(connection: Any, device: UUID, request_id: UUID | None, now: datetime) -> store.RequestRow:
+def device_row(
+    connection: Any, device: UUID, request_id: UUID | None, now: datetime, root_key: bytes = b""
+) -> store.RequestRow:
     """The request of the device end (module docstring)."""
     row = open_root(connection, request_id, now)
-    return addressed(connection, device, row)
+    if row.device_id != device or not store.serves(connection, device, row, root_key):
+        raise HubError("not_found")
+    return row
 
 
 def addressed(connection: Any, device: UUID, row: store.RequestRow) -> store.RequestRow:
-    """`row` when it is addressed to `device` and the device still serves its user, else `not_found`."""
+    """`row` when it is addressed to `device` and the device still serves its user, else `not_found` (the terminal
+    tunnels; a `vnc.open` of an organization's login is served by the rule of `store.serves`, `device_row`)."""
     if row.device_id != device or not is_eligible(connection, device, row.user_id):
         raise HubError("not_found")
     return row
@@ -130,5 +139,5 @@ async def client_tunnel(websocket: WebSocket, principal: CurrentPrincipal, reque
 @router.hub_websocket("/v1/device/vnc/{request}", auth="device", right="device_addressed")
 async def device_tunnel(websocket: WebSocket, principal: ActiveDevice, request: str) -> None:
     """The device's end of a VNC tunnel."""
-    device = device_id(principal)
-    await _tunnel(websocket, relay.DEVICE, request, lambda c, r, now: device_row(c, device, r, now))
+    device, root = device_id(principal), hub_context(websocket).config.platform_root_key
+    await _tunnel(websocket, relay.DEVICE, request, lambda c, r, now: device_row(c, device, r, now, root))

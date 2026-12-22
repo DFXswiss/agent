@@ -1,19 +1,22 @@
-"""U-HUB-webhooks: GitHub's webhooks into the hub (ADR-798 addendum 1; 03-api.md sections 4.17 and 6.1).
+"""U-HUB-webhooks: GitHub's webhooks into the hub (ADR-798 addendum 1, ADR-1937 W1; 03-api.md sections 4.17 and 6.1).
 
-A platform operator creates a hook of a GitHub owner and gets its secret once; a delivery signed with it, of that
-owner, is stored once with its routed fields and every platform device is hinted; a bad, missing or other hook's
-signature, a malformed body, another owner and a replayed delivery ID are refused and counted; only platform devices
-read the feed; rotation keeps the old secret a day; retiring ends it; the textfile shows deliveries, refusals and lag.
-The deliveries are what the GitHub double sends (`agent_doubles.github.webhooks`)."""
+A platform operator creates a hook of a GitHub owner and gets its secret once; a delivery of any event signed with it,
+of that owner, is stored once completely (headers, body byte for byte), and after the commit the relay puts a routed
+event into the feed with its routed fields and hints every platform device; a bad, missing or other hook's signature,
+a malformed body, another owner and a replayed delivery ID are refused and counted; only platform devices read the
+feed; rotation keeps the old secret a day; retiring ends it; the textfile shows deliveries, refusals and lag. The
+deliveries are what the GitHub double sends (`agent_doubles.github.webhooks`)."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_doubles.github import webhooks as gh
@@ -25,7 +28,7 @@ from agent_hub.http.routing import make_spec
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from agent_hub.stream import publish
-from agent_hub.webhooks import deliveries, store
+from agent_hub.webhooks import deliveries, relay, store
 from tests.platform.hub.feed_reads import feed_reads
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
@@ -77,10 +80,35 @@ def create(user: Actor, owner: str = "DFX-Org", watch: Watch | None = None) -> d
     return dict(response.json())
 
 
-def send(watch: Watch, delivery: gh.Delivery, *, checked: bool = True, **headers: str) -> Any:
+def relayed(watch: Watch) -> int:
+    """One pass of the relay `webhooks.relay`, as the job runs it after the request's commit (the test hub runs no
+    jobs): the deliveries it handed on."""
+    return relay.drain(watch.hub.app.state.hub)
+
+
+def post(watch: Watch, delivery: gh.Delivery, *, checked: bool = True, **headers: str) -> Any:
+    """Post `delivery` as GitHub does; nothing relays it yet."""
     sent = {**delivery.headers, **headers}
     options: dict[str, Any] = {} if checked else {"extensions": NO_CONTRACT}
     return watch.hub.anon.post(PATH, content=delivery.body, headers=sent, **options)
+
+
+def send(watch: Watch, delivery: gh.Delivery, *, checked: bool = True, **headers: str) -> Any:
+    """Post `delivery` as GitHub does and run the relay's pass after the answer, as the job does."""
+    answer = post(watch, delivery, checked=checked, **headers)
+    relayed(watch)
+    return answer
+
+
+def raw_rows(watch: Watch) -> list[tuple[Any, ...]]:
+    """`(seq, delivery_id, event, action, owner, repository, headers, body, size, digest)` of every stored delivery."""
+    return [
+        tuple(row)
+        for row in watch.desk.rows(
+            "SELECT seq, delivery_id, event, action, owner, repository, headers, body, size, digest"
+            " FROM hub.github_delivery_raw ORDER BY seq"
+        )
+    ]
 
 
 def opened(epoch: Any, seq: int, sealed: Any) -> dict[str, object]:
@@ -269,13 +297,274 @@ def test_the_textfile_job_writes_the_delivery_figures(watch: Watch, tmp_path: An
     assert 'agent_hub_github_deliveries_total{event="ping"} 1' in written.read_text(encoding="utf-8")
 
 
-def test_ping_and_events_outside_the_subscription(watch: Watch) -> None:
+def test_ping_and_an_event_no_reader_routes(watch: Watch) -> None:
+    """ADR-1937 section 4.2: an event outside `deliveries.EVENTS` is stored all the same; the feed leaves it out."""
     hook = create(admin(watch))
-    ping = send(watch, gh.deliver("ping", gh.ping("DFX-Org", 70), secret_of(hook)))
-    assert (ping.status_code, ping.json()["status"]) == (200, "stored")
+    ping = gh.deliver("ping", gh.ping("DFX-Org", 70), secret_of(hook))
+    answer = send(watch, ping)
+    assert (answer.status_code, answer.json()["status"]) == (200, "stored")
     star = gh.deliver("star", {"action": "created", **gh.repository(repo())}, secret_of(hook))
-    assert send(watch, star).json() == {"status": "ignored"}
+    answer = send(watch, star)
+    assert (answer.status_code, answer.json()) == (200, {"status": "stored", "seq": 2})
     assert [row[1:] for row in stored(watch)] == [("ping", None, None, None, None, None)]
+    assert [row[1:6] for row in raw_rows(watch)] == [
+        (ping.delivery_id, "ping", None, "dfx-org", None),
+        (star.delivery_id, "star", "created", "dfx-org", "dfx-org/agent"),
+    ]
+    assert counts(watch) == {("received", "ping"): 1, ("received", "star"): 1}
+
+
+def test_every_event_github_sends_is_stored_byte_for_byte(watch: Watch) -> None:
+    """ADR-1937 W1: a delivery of each of GitHub's 78 events - also `projects_v2_item`, whose name has digits, and
+    `branch_protection_configuration` of 31 characters - is accepted and stored completely and in the clear: the body
+    exactly as sent, its size and SHA-256, GitHub's headers with the signature, the event, action, owner and
+    repository. Only the events of `deliveries.EVENTS` reach the feed of the platform devices."""
+    hook = create(admin(watch), watch=watch)
+    sent = gh.every_event(repo(), secret_of(hook))
+    assert len(sent) == len(gh.EVENTS) == 78
+    for delivery in sent:
+        answer = send(watch, delivery)
+        assert (answer.status_code, answer.json()["status"]) == (200, "stored"), (delivery.event, answer.text)
+    rows = raw_rows(watch)
+    assert [row[0] for row in rows] == list(range(1, 79))
+    for delivery, row in zip(sent, rows, strict=True):
+        _, delivery_id, event, action, owner, repository, headers, body, size, digest = row
+        expected = gh.EVENTS[delivery.event]
+        assert (delivery_id, event, action, owner) == (delivery.delivery_id, delivery.event, expected.action, "dfx-org")
+        assert repository == ("dfx-org/agent" if expected.scope == gh.REPOSITORY else None), event
+        assert bytes(body) == delivery.body
+        assert (size, bytes(digest)) == (len(delivery.body), hashlib.sha256(delivery.body).digest())
+        assert headers == {name.lower(): value for name, value in delivery.headers.items()}
+        assert deliveries.signature_valid(headers["x-hub-signature-256"], bytes(body), [secret_of(hook)]) == 0
+    assert [row[1] for row in stored(watch)] == [d.event for d in sent if d.event in deliveries.EVENTS]
+    assert counts(watch) == {("received", event): 1 for event in gh.EVENTS}
+
+
+def test_an_event_name_github_may_add_later_is_stored(watch: Watch) -> None:
+    """ADR-1937 section 4.2: the route keeps no list of events; a name the code has never seen is stored, one that no
+    event of GitHub can be (upper case, a space, a leading digit or underscore, more than 64 characters) is refused at
+    the headers."""
+    hook = create(admin(watch))
+    for event in ("some_new_event_v3", "a" * 64):
+        delivery = gh.deliver(event, gh.event_payload(event, repo()), secret_of(hook))
+        assert send(watch, delivery).status_code == 200, event
+    for event in ("Push", "check run", "2fa_event", "_hidden", "a" * 65):
+        delivery = gh.deliver(event, gh.event_payload("push", repo()), secret_of(hook))
+        answer = send(watch, delivery, checked=False)
+        assert (answer.status_code, answer.json()["error"]) == (400, "request_invalid"), event
+    assert [row[2] for row in raw_rows(watch)] == ["some_new_event_v3", "a" * 64]
+    assert counts(watch)[("refused", "headers")] == 5
+
+
+def test_the_request_stores_and_the_relay_hands_on_after_the_commit(
+    watch: Watch, published: publish.MemoryPublisher
+) -> None:
+    """ADR-1937 section 4.5: the request stores the delivery and answers; the feed row, the pull reader's hand-off and
+    the hint to the platform devices come from the relay after the commit, once per delivery."""
+    hook = create(admin(watch), watch=watch)
+    platform = watch.world.device("platform")
+    run = CheckRun(1, "test", SHA, "completed", "failure")
+    delivery = gh.deliver("check_run", gh.check_run(repo(), run, "completed", 1000, [12]), secret_of(hook))
+    answer = post(watch, delivery)
+    assert (answer.status_code, answer.json()) == (200, {"status": "stored", "seq": 1})
+    assert len(raw_rows(watch)) == 1
+    assert stored(watch) == []
+    assert hints(published) == []
+    assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(0,)]
+    assert relayed(watch) == 1
+    assert stored(watch) == [(delivery.delivery_id, "check_run", "completed", "dfx-org/agent", SHA, 12, "failure")]
+    assert UUID(platform.id) in hints(published)
+    assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(1,)]
+    # the feed keeps the delivery's own time of arrival, so the lag is measured as before
+    same = "SELECT d.received_at = r.received_at FROM hub.github_delivery d, hub.github_delivery_raw r"
+    assert watch.desk.rows(same) == [(True,)]
+    published.clear()
+    assert relayed(watch) == 0
+    assert len(stored(watch)) == 1
+    assert hints(published) == []
+
+
+def test_a_delivery_the_feed_cannot_take_stays_stored_and_is_handed_on_again(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1937 section 4.5: a failing feed row rolls the relay's step back - the stored row stays, the position stays,
+    nothing behind it is handed on ahead of it, and the next pass hands both on in order; the feed never skips one."""
+    hook = create(admin(watch), watch=watch)
+    first = gh.deliver("push", gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000), secret_of(hook))
+    second = gh.deliver("push", gh.push(repo(), "refs/heads/main", SHA, OTHER_SHA, 1001), secret_of(hook))
+    original = store.record
+
+    def failing(connection: Any, delivery_id: str, *args: Any) -> int | None:
+        if delivery_id == first.delivery_id:
+            raise ValueError("the platform key could not be read")
+        return original(connection, delivery_id, *args)
+
+    monkeypatch.setattr(store, "record", failing)
+    post(watch, first)
+    post(watch, second)
+    with pytest.raises(ValueError, match="platform key"):
+        relayed(watch)
+    assert [row[1] for row in raw_rows(watch)] == [first.delivery_id, second.delivery_id]
+    assert stored(watch) == []
+    assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(0,)]
+    monkeypatch.setattr(store, "record", original)
+    assert relayed(watch) == 2
+    assert [row[0] for row in stored(watch)] == [first.delivery_id, second.delivery_id]
+    assert counts(watch) == {("received", "push"): 2}
+    assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(2,)]
+
+
+def test_a_relay_that_breaks_hands_the_delivery_on_again(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failure outside the savepoint (the connection, the move of the position) rolls the whole step back: the
+    position stays, and the next pass hands the same delivery on once."""
+    hook = create(admin(watch), watch=watch)
+    delivery = gh.deliver("push", gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000), secret_of(hook))
+    post(watch, delivery)
+    original = store.advance
+
+    def broken(*args: Any) -> None:
+        raise RuntimeError("the connection broke")
+
+    monkeypatch.setattr(store, "advance", broken)
+    with pytest.raises(RuntimeError):
+        relayed(watch)
+    assert stored(watch) == []
+    monkeypatch.setattr(store, "advance", original)
+    assert relayed(watch) == 1
+    assert [row[0] for row in stored(watch)] == [delivery.delivery_id]
+
+
+def test_a_stored_body_no_reader_can_parse_is_passed_over_and_kept(watch: Watch) -> None:
+    """The request stores only a JSON object; a row of another writer whose body is no JSON or no object is handed to
+    no reader, kept, and the relay goes on behind it."""
+    hook = create(admin(watch), watch=watch)
+    for seq, body in ((1, b"not json"), (2, b"[]")):
+        watch.desk.execute(
+            "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, headers, body, size, digest,"
+            " received_at) VALUES (%s, %s, %s, 'push', '{}', %s, %s, %s, now())",
+            seq,
+            f"other-{seq}",
+            UUID(hook["id"]),
+            body,
+            len(body),
+            hashlib.sha256(body).digest(),
+        )
+    assert relayed(watch) == 2
+    assert stored(watch) == []
+    assert len(raw_rows(watch)) == 2
+    assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(2,)]
+
+
+def test_a_pass_hands_on_at_most_its_limit_and_hints_as_it_goes(
+    watch: Watch, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pass ends at its limit (the next one goes on from there), hints the platform devices after every `HINT_EVERY`
+    feed rows and once at its end, and the job runs one pass."""
+    hook = create(admin(watch), watch=watch)
+    platform = UUID(watch.world.device("platform").id)
+    for _ in range(3):
+        post(watch, gh.deliver("ping", gh.ping("dfx-org", 70), secret_of(hook)))
+    assert relay.drain(watch.hub.app.state.hub, limit=1) == 1
+    assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(1,)]
+    assert hints(published).count(platform) == 1
+    published.clear()
+    monkeypatch.setattr(relay, "HINT_EVERY", 1)
+    relay.run_job(watch.hub.app.state.hub)
+    assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(3,)]
+    assert hints(published).count(platform) == 2
+    assert len(stored(watch)) == 3
+
+
+def test_only_github_s_delivery_headers_are_kept_and_bounded() -> None:
+    """`headers_of`: GitHub's headers in lower case; a value over `MAX_HEADER_VALUE`, one with a NUL and every header
+    after `MAX_HEADERS` are left out, and so is every header that is not GitHub's."""
+    items = [
+        ("X-GitHub-Event", "push"),
+        ("X-Hub-Signature-256", "sha256=" + "0" * 64),
+        ("Content-Type", "application/json"),
+        ("X-Forwarded-For", "192.0.2.1"),
+        ("X-GitHub-Long", "x" * (deliveries.MAX_HEADER_VALUE + 1)),
+        ("X-GitHub-Nul", "a\x00b"),
+        *((f"X-GitHub-Extra-{n}", str(n)) for n in range(deliveries.MAX_HEADERS)),
+    ]
+    found = deliveries.headers_of(items)
+    assert len(found) == deliveries.MAX_HEADERS
+    assert found["x-github-event"] == "push"
+    assert found["content-type"] == "application/json"
+    assert "x-forwarded-for" not in found
+    assert "x-github-long" not in found
+    assert "x-github-nul" not in found
+    assert f"x-github-extra-{deliveries.MAX_HEADERS - 1}" not in found
+    assert deliveries.headers_of([("x-github-event", "a"), ("X-GitHub-Event", "b")]) == {"x-github-event": "b"}
+
+
+def test_one_relay_at_a_time_and_none_waits(watch: Watch) -> None:
+    """While one relay holds its lock, another one hands nothing on and returns at once (a try, no wait)."""
+    hook = create(admin(watch), watch=watch)
+    post(watch, gh.deliver("ping", gh.ping("dfx-org", 70), secret_of(hook)))
+    with watch.hub.pool.connection() as holder, holder.transaction():
+        assert store.relay_lock(holder)
+        assert relayed(watch) == 0
+    assert relayed(watch) == 1
+
+
+def test_a_redelivery_of_a_delivery_the_feed_holds_from_before_is_stored_once_more_in_full(watch: Watch) -> None:
+    """A delivery of before W1 is in the feed without its body; GitHub's redelivery of it (same delivery ID) is now
+    stored whole, and the relay hands it to no reader a second time."""
+    hook = create(admin(watch), watch=watch)
+    delivery = gh.deliver("push", gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000), secret_of(hook))
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        found = deliveries.extract("push", json.loads(delivery.body))
+        assert store.record(connection, delivery.delivery_id, UUID(hook["id"]), found, watch.now()) == 1
+    assert send(watch, delivery).status_code == 200
+    assert [row[1] for row in raw_rows(watch)] == [delivery.delivery_id]
+    assert len(stored(watch)) == 1
+    assert send(watch, delivery, checked=False).status_code == 409
+
+
+def test_a_stored_delivery_is_never_changed_or_deleted(watch: Watch) -> None:
+    """E-66: the writer may only read and insert (the triggers refuse a change of any role, `test_append_only`)."""
+    hook = create(admin(watch))
+    send(watch, gh.deliver("ping", gh.ping("dfx-org", 70), secret_of(hook)))
+    with watch.hub.pool.connection() as connection:
+        for statement in (
+            "UPDATE hub.github_delivery_raw SET body = '\\x00'",
+            "DELETE FROM hub.github_delivery_raw",
+            "TRUNCATE hub.github_delivery_raw",
+        ):
+            with pytest.raises(psycopg.Error), connection.transaction():
+                connection.execute(statement)
+    assert len(raw_rows(watch)) == 1
+
+
+def test_the_double_offers_every_event_by_its_kinds_of_webhook() -> None:
+    """ADR-1937 section 3: of GitHub's 78 events an organization webhook brings 66, an App's 70, both 60, neither 2."""
+    org = {name for name, kinds in gh.HOOK_KINDS.items() if gh.ORG_HOOK in kinds}
+    app = {name for name, kinds in gh.HOOK_KINDS.items() if gh.APP_HOOK in kinds}
+    assert (len(gh.EVENTS), len(org), len(app), len(org & app)) == (78, 66, 70, 60)
+    assert set(gh.EVENTS) - org - app == {"marketplace_purchase", "sponsorship"}
+    assert app - org == {
+        "deployment_protection_rule",
+        "deployment_review",
+        "github_app_authorization",
+        "installation",
+        "installation_repositories",
+        "installation_target",
+        "merge_group",
+        "repository_dispatch",
+        "security_advisory",
+        "workflow_dispatch",
+    }
+    assert org - app == {
+        "package",
+        "projects_v2",
+        "projects_v2_item",
+        "projects_v2_status_update",
+        "repository_import",
+        "repository_vulnerability_alert",
+    }
+    assert all(deliveries.EVENT_RE.fullmatch(name) for name in gh.EVENTS)
+    assert set(gh.EVENTS) >= deliveries.EVENTS
 
 
 def test_every_event_keeps_only_its_routed_fields(watch: Watch) -> None:

@@ -114,8 +114,9 @@ def check_one(connection: Connection, loaded: _Logs, wrap: object, wrapper: str)
 
 def org_cred_readers(connection: Connection, org_id: UUID, root_key: bytes, *, admins: bool = False) -> frozenset[str]:
     """The readers of the org's own `cred` scope in the hub's verified log: its active devices assigned to a
-    workgroup of it, decertified platform devices left out (KM-35), and - with `admins`, while the switch
-    `org_subscriptions` is on (ADR-1892) - its active admins and their agents that are not revoked."""
+    workgroup of it, decertified platform devices left out (KM-35), and - with `admins` (ADR-1892) - also its active
+    admins and their agents that are not revoked; without `admins` the devices alone. The switch `org_subscriptions`
+    is not read here: like the wraps of admins (`store_wraps`), the readers are the same whatever the switch."""
     loaded = _Logs(connection, root_key, {})
     log = loaded.of(org_id)
     readers = cred_readers([log.state], str(org_id), loaded.excluded(log))

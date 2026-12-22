@@ -6,7 +6,14 @@ It weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-
 Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only) and carries out its decision D-1 (section 7); this decision builds no GitHub write credential of its own.
 Amended on 2026-12-19 by the owner's decision on D-1 ([hub-only-merge-github-enforcement.md](../runbooks/hub-only-merge-github-enforcement.md)): the executor writes with the one existing App "DFX Agent" (6080269) through the hub's shared credential provider, and the separate merge App of 2026-12-18 is not created.
 [ADR-1759](1759-one-github-app-for-dfx-agent.md) carries it out: the executor's writer merges through the role `writer` of the hub's shared credential provider of that App.
+Amended on 2026-12-21 by the owner's decision on D-1 for the process writes (section 7): David May, 21.12.2026, "D-1 of ADR-1316 is extended from merges to these process writes:
+review comments, label `ci`, closing comment, Ready." - the hub makes these writes of the working mode `coordinator` on the executor's credential path (section 7), while the executor itself still sends nothing but the merge.
 Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); the executor's external work runs outside every request.
+Status note of 2026-12-21 (WP-29a, item RG-04 of the runner logic inventory, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): the device path of ADR-695 section 10 has ended.
+The hub orders no device to merge; an attempt goes only to this executor, and a link it cannot hand over waits `executor_unavailable`, `out_of_scope` or `constraints_unjudged` and is decided again at its next report.
+Where this decision says a link "keeps the device's way" or "the device gets the order", read since then: it waits with one of these reasons.
+Amended by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21, the owner's decision): a platform session asks for the merge of its own task's pull request through its operation `github.merge` (`requests.for_task`), as its task owner under that person's grant.
+The routes of section 2 stay refused to an agent acting as a session (`mode_needs_instruction`), as grants, managers and the freeze do.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -75,12 +82,13 @@ What existed before this decision:
 
 - Auto-merge (ADR-695), a merge order (ADR-1433) and the coordinator (ADR-1417) do not call a merge of their own once the executor is on: they enqueue a merge request with `actor_kind` `hub` and their `origin` (`auto_merge`, `merge_order`, `coordinator`) through `agent_hub.merging.requests.enqueue_automatic`, pinned the same way, and the executor treats it like a person's.
 - The API, the agent tool, the web client and the hosted orchestrator all use the route of section 2 (`origin` `api`); there is no second door.
-- Until the switches `merge_executor` and `merge_criteria_hub` (sections 5 and 7) are on, the hub has the shared provider of DFX Agent's one App (section 7) and it keeps the workgroups' own merge constraints (section 5, `mergepolicy.engine.keeps_criteria`), the existing device path of ADR-695 section 10 keeps carrying out the automatic merges unchanged, and nothing enqueues automatically.
+- Until the switches `merge_executor` and `merge_criteria_hub` (sections 5 and 7) are on, the hub has the shared provider of DFX Agent's one App (section 7) and it keeps the workgroups' own merge constraints (section 5, `mergepolicy.engine.keeps_criteria`), nothing enqueues automatically.
+  Since WP-29a no device carries the automatic merges out either, so every finished link then waits `executor_unavailable` (before WP-29a the device path of ADR-695 section 10 carried them out).
 - With all four, auto-merge hands an attempt it orders for a repository of the organization's authorized scope (`hubfacts.Kept.in_scope`) to the executor when the link's workgroup is judged (`automerge.store`, "Executed by the hub"; pull request #1689): the device gets no order, and the executor's outcome settles the link at its next report.
   Judged (`constraints.judged`, section 5): kept, current, undisputed constraints without passed verdicts and without separate duties.
-  The link's organization must also be one the merge writer can write for now (`merging.policy.hand_over_orgs`: the shared provider's organization while it is ready, read from memory once per report), since the executor claims only their requests (`executor._BASES`); a link of another organization, and every link while the provider is not ready, keeps the device's way.
-  Every other link keeps the device's way.
-  Only a refusal of exactly the head and a person's cancel count as `refused`, and a refusal or end of the executor never gives the attempt to the device instead; the one exception is the stop of a handed attempt whose workgroup is no longer judged (below), after which the device gets the order.
+  The link's organization must also be one the merge writer can write for now (`merging.policy.hand_over_orgs`: the shared provider's organization while it is ready, read from memory once per report), since the executor claims only their requests (`executor._BASES`); a link of another organization, and every link while the provider is not ready, waits `executor_unavailable` (WP-29a).
+  A repository outside the organization's authorized scope waits `out_of_scope`, a workgroup that is not judged `constraints_unjudged`; each is decided again at its next report, and no device gets the order.
+  Only a refusal of exactly the head and a person's cancel count as `refused`, and a refusal or end of the executor never gives the attempt to a device instead.
   A freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own still being let go or from another path), or a pull request whose lock the report cannot take within 20 ms (a report waits so at most once) orders nothing that round; every other refusal or end of the hub's side counts as unclear.
   One report tries at most two hand-overs; its later ordered links order nothing and are decided at their next report, so a report of many finished links keeps its cost.
   A report reads its organization's freeze and the live requests on its pull requests at most once each; a link of a held pull request is taken back without a try and uses no turn, so held pull requests never starve a report's later links, and every try counts, a refused one as well.
@@ -88,7 +96,7 @@ What existed before this decision:
   A report with a handed link reads the executor's requests of all its handed attempts in one statement, not one per link, also while the hand-over is off and its requests are drained; a report without one reads nothing for them, and a request it read as marked already costs no stop statement.
   A handed attempt is stopped (`automerge.store._stopped`) when its ground went: the hand-over is off, the link is no candidate any more, a person's setting restarted it, the hub's facts of the link moved, or (amendment of 2026-12-19, section 5) its workgroup is no longer judged - no current or a disputed kept row, passed verdicts or separate duties (`_judged`, the report's one read).
   It is stopped the same way when the merge writer can no longer write for its organization (`_writable`).
-  Such a stop ends `outdated` and counts nothing against the head, also when the executor refused the request `assessment_failed` on the workgroup's constraints first; the device gets the order again.
+  Such a stop ends `outdated` and counts nothing against the head, also when the executor refused the request `assessment_failed` on the workgroup's constraints first; the link is then decided again and waits with its reason (WP-29a: no device gets the order).
   At once only for a request never written (`queued`, not in a merge queue, no attempt; `_STOP_QUEUED`): a written one is only marked (`_STOP_LIVE`), and its link stays `merging` until the executor lets it go or GitHub reports the merge from its queue.
   For an organization the writer can no longer write for that happens only once the provider is ready for it again, since the executor claims nothing of it meanwhile.
   The executor merges such an attempt with the hub's one merge writer of section 7; auto-merge has no writer, token or variable of its own.
@@ -117,6 +125,7 @@ What existed before this decision:
   - `policy_changed` when the trusted policy version is no longer the pinned one;
   - `assessment_failed` when the decision engine does not pass exactly this head under the pinned version; its own reasons stay the decision engine's record.
     A refusal of the workgroup's own criteria of exactly the head is recorded with its own reason instead (`branch_protected`, `checks_not_green`, `approvals_missing`; amendment of 2026-12-19 on ADR-1316 D-7).
+    An assessment that has no fresh facts of the head yet refuses nothing (amendment of 2026-12-22 below).
 - Only then it calls the writer once with the pinned head as GitHub's expected head SHA (`sha`), so GitHub itself refuses a moved head, and records the merge commit.
 - A base that requires GitHub's merge queue (ADR-1471) refuses the direct merge; the writer then enqueues the pull request with the pinned head as its expected head, and the request waits `queued` with the reason `enqueued`, the time `enqueued_at` and no attempt.
   - It is looked at again at most once a minute (at once after a cancel), never ahead of a request of its base that does not wait there; a look reads first whether GitHub merged it (`merged`), then runs every check but the assessment.
@@ -165,6 +174,11 @@ What existed before this decision:
   The job wires the writer once at its first pass; without the shared provider it stays fail-closed (`Unconfigured`): the executor claims and changes nothing, and every queued request waits as it is.
 - It is the hub's one GitHub merge writer: a person's request, auto-merge, a merge order and the coordinator reach GitHub only through the executor and this writer (section 3).
   No other module of the hub holds a merge writer, a merge token or a variable of its own for one, and there is no App, installation or key of its own for merging: the provider holds the hub's key of App 6080269.
+- The process writes of the working mode `coordinator` (the owner's decision of 2026-12-21 quoted in the header, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6) take this credential path - the hub's shared credential provider of App 6080269 - but not this writer:
+  by [E-93](../KONZEPT.md#e-93) point 7 the merge executor sends only the approved merge of the checked head.
+  The review comments, the label `ci` and the closing comment are written by the hub's coordination executor, the job `coordinator.writes` (`agent_hub.coordinator.writes.Coordination`), through the provider's role `coordinator` and its operation `pull.comment` (`pull_requests` write, `metadata` read, the paths of a comment and an added label; no `contents`, so it moves no ref);
+  it only adds a comment or a label, never deletes, edits or pushes, and only what a job of the coordinator's state machine produced, each write at most once, outside every request and transaction.
+  Ready comes with the open pull request #1939 (WP-29b).
 - Only the hub's shared provider holds the App's signing key; a token lives in the hub's memory only and is never handed to a device, a session, a work VM, a log line or an answer.
 - While the executor is off, requests and grants are recorded and shown, so the web client, the agent tool and the orchestration can be built and tested against them (sibling tasks 3, 4 and 6), and nothing merges through them.
 
@@ -213,7 +227,7 @@ It amends section 5; every other section stays as it is.
   A holder of that key publishes them in the clear, with the `scope_seq` and ID of the settings event they mirror (`hub.wg_merge_constraints`, migration `20261219132049_wg_merge_constraints`, one row per workgroup, its old values in `hub.row_history`):
   - a person with `wg:write`, never a session: `PUT /v1/workgroups/{wg}/merge-constraints`, sent through the Agent API by the web client and `agent-platform wg settings` right after every save (a workgroup without any settings event publishes `scope_seq` 0, the defaults);
   - never a device: a device coordinates nothing ([E-88](../KONZEPT.md#e-88), ADR-1316; [E-78](../KONZEPT.md#e-78): runner devices get no new functions), so neither a runner step nor a device route publishes them.
-  A workgroup no person published has no kept row: the hub never hands its merges over, and they keep the device's way (fail-safe).
+  A workgroup no person published has no kept row: the hub never hands its merges over, and its finished links wait `constraints_unjudged` (fail-safe; WP-29a: no device merges them).
 - The hub keeps a publication only when it names exactly the newest `settings.workgroup` event of the workgroup scope it holds (`409 conflict` `settings_stale` otherwise; index `event_wg_settings`, migration `20261219132050_event_wg_settings`).
 - The clear copy is bound to the sealed settings by their author, the `author_kind` and `author_id` the hub verified with the settings event:
   - a person sets the row of an event only when that person wrote the event; another person's publication only confirms a kept row, and without one it is `409 conflict` `not_settings_author`;
@@ -231,12 +245,24 @@ It amends section 5; every other section stays as it is.
   - `approvals_missing` when fewer approving GitHub reviews of exactly the head than `github_approvals` are kept (the hub counts only approvers who may write the repository and no App).
 - `separate_duties` asks that no identity that made, pushed or rebased a commit of the head merges it.
   Since the owner's decision on one App (section 7) the hub merges as the same App of DFX Agent that also authors and pushes the agents' commits, and the hub keeps no record of who made or pushed the commits of a head, so it cannot show that the rule holds.
-  It fails closed: a workgroup with `separate_duties` on is refused (`separate_duties_unread`), and its merges stay with its devices.
+  It fails closed: a workgroup with `separate_duties` on is refused (`separate_duties_unread`), and its finished links wait `constraints_unjudged` for a person's merge (WP-29a).
 - Auto-merge hands an attempt to the executor per link (section 3, `agent_hub.automerge.store._hand_over`): only for a link whose workgroup has kept, current, undisputed constraints without passed verdicts and without separate duties (`constraints.judged`, one statement per report for every workgroup of its links).
-  Every other link keeps the device's way, so the executor never receives a link it would refuse whatever the head is; nor a link of an organization its writer cannot write for now (section 3, `_writable`), which it would never claim.
+  Every other link waits `constraints_unjudged`, so the executor never receives a link it would refuse whatever the head is; nor a link of an organization its writer cannot write for now (section 3, `_writable`), which it would never claim and which waits `executor_unavailable`.
 - A refusal of a judged workgroup's criteria of exactly the head (`branch_protected`, `checks_not_green`, `approvals_missing`; `merging.policy.HEAD_CRITERIA`) is the request's reason itself, not `assessment_failed` (section 4).
-  Auto-merge takes it as a refusal of the head (`refused`, the facts kept) and orders again on new facts, an approval or a green check, as on the device's way (`agent_hub.automerge.store._executed`).
-  `facts_unread`, `merge_criteria` and every other failed assessment stay `assessment_failed`, counted as unclear.
+  Auto-merge takes it as a refusal of the head (`refused`, the facts kept) and orders again on new facts, an approval or a green check, as it did for a device's refusal before WP-29a (`agent_hub.automerge.store._executed`).
+  `facts_unread`, `merge_criteria` and every other failed assessment stay `assessment_failed`, counted as unclear; `facts_unread` of facts that are not fresh is no refusal since the amendment of 2026-12-22.
 - What a person decides: a workgroup whose criteria ask for passed verdicts stays refused (`merge_verdicts_unread`) until the hub keeps verdict records of its own or the workgroup drops the criterion.
-- The owner's decision (2026-12-19, fail closed): a workgroup with `separate_duties` on stays refused on the hub (`separate_duties_unread`) until the hub keeps who made and pushed each head's commits and merges as an identity that made none of them, or the workgroup drops the rule; its devices carry its auto-merge out.
+- The owner's decision (2026-12-19, fail closed): a workgroup with `separate_duties` on stays refused on the hub (`separate_duties_unread`) until the hub keeps who made and pushed each head's commits and merges as an identity that made none of them, or the workgroup drops the rule; since WP-29a its finished links wait `constraints_unjudged`, and a person merges them.
 - Every route and statement holds 100 ms (ADR-1191, hub-call inventory M60, `tests/platform/hub/merging/test_merge_constraints_timing.py`).
+
+## Amendment (2026-12-22): a request without fresh facts waits for them (section 4)
+
+On 2026-12-22 agent#2035 was refused three times and agent#1980 and #1811 once with `assessment_failed`, blocker `facts`, although each was finished: the hub had no fresh facts of the head, and a person merged #2035 by hand.
+No fact of a head fails while the hub has no fresh facts of it, so such an assessment refuses nothing.
+The assessor answers `facts_pending` (`merging.policy.FACTS_PENDING`), also where the workgroup's kept criteria found no facts to judge (`facts_unread` with an assessment of verdict `unknown` on the rule `facts`).
+The executor puts the request back to `queued` without an attempt, with the reason `facts_pending`, audited `requeued` once.
+It then only moves its `looked_at` in the executor's passes (every 10 seconds, `merging.jobs.INTERVAL_SECONDS`; at least `FACTS_RECHECK_SECONDS`, 5 seconds, apart) until the kept facts of its head are fresh as the assessor judges them (`hubfacts.fresh`), and claims and assesses it again then.
+A waiting request holds back no younger request of its base: the same pass takes the next one (up to `PENDING_PER_BASE` waiting requests per base and pass).
+It claims it at once, so that `revalidate` ends it, when the reader's row no longer holds its head, base or open state or its authority ends.
+After 30 minutes from its creation (`FACTS_WAIT_SECONDS`) it is refused `assessment_failed` with the blocker `facts_pending`.
+The reader builds the facts of a pull request a live request names first (ADR-695, addendum of 2026-12-15, amendment of 2026-12-22).

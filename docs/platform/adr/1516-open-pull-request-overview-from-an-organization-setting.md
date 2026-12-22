@@ -4,8 +4,11 @@ Status: Proposed (2026-12-17); amends [ADR-1137](1137-the-hub-keeps-the-pull-req
 Amended 2026-12-18 by the owner's decision on release #1560 (finding B2): section 4 keeps no exception; the page is a calm page under C2, C3, C14 and E-61 like every other.
 Amended 2026-12-19 by the owner's decision on one entry "Pull Requests" (#1828): sections 5 and 6 move the page to `/o/:org/pulls`, add one repository's open pull requests and the filter by responsible person.
 Amended 2026-12-19 by the owner's order of the open pull requests over time (section 8): the chart stands open at the top of the landing page, above its summary (C6, C14; ADR-796 section 10); every other criterion stays.
+Amended 2026-12-21 by the owner's order of one complete page (section 9, the feature `pulls_one_page`): `/o/:org/pulls` shows every view of the pull requests on one page in place of the calm overview of section 4, and the workgroup pages lead there.
+Amended 2026-12-21 by the owner's second order (section 9): the filter "Responsible person" with its numbers per person stands at the very top, above the chart, and filters the whole page.
+Amended 2026-12-22 by the owner's order of a complete view of every open pull request (section 10): the full list holds every open pull request of the setting's repositories, also those linked to no task.
 
-- [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88)
+- [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
 - Summary: A calm page `/o/:org/pulls`, the landing page of the one entry "Pull Requests" (until section 5 `/o/:org/open-pulls`), opens with its heading, the chart of the open pull requests over time (section 8), two figures of the hub and the first ten rows of a table with the columns "Organization", "Repository" and "Open PRs".
   The sub-page `/o/:org/pulls/repos` shows every row, and each repository opens its open pull requests at `/o/:org/pulls/repos/:owner/:name`.
@@ -147,6 +150,57 @@ The owner's order of 2026-12-19 adds a line chart at the very top of the Pull Re
 - The chart draws a partial or missing slot as a gap, never as a zero and never as a line across it, and says when there is no snapshot yet, only one, or none complete in the window, how fresh the newest snapshot is and since when the hub takes them.
 - The read is two or three bounded range reads by index, at most 1,440 rows each; the request reads nothing from GitHub and computes no history.
 - The person filter follows the responsible-person filter of the unified page (`?person=<id>`); the attribution by the responsible task is the hub's own, because the person a member sets on a sealed link of ADR-608 is not readable by the hub.
+
+### 9. One complete page
+
+The owner's order of 2026-12-21, verbatim: "das ist alles vollständig komplett falsch, das muss eine website sein die alles vollständig gesamthaft übersichtlich darstellt, niemals diese krüpppellösung".
+It replaces the calm overview of section 4, and the split of section 5 into an overview and the secondary pages of a workgroup, by one page.
+The change is behind the feature switch `pulls_one_page` (`src/agent_hub/features.json`, contracts/changes/PULLS-ONE-PAGE.md); while it is off, sections 4 to 6 stand as they are.
+
+The owner's second order of 2026-12-21, verbatim: "Nach verantwortlicher Person muss ganz oben sein, das ist ja ein filter der sich auf alles auswirkt was auf der website dargestellt wird, inkl des diagramms".
+It sets the order of the page below and moves the numbers per responsible person into the filter at the top; the first order's section "By responsible person" further down is gone.
+
+- `/o/:org/pulls` shows every view of the pull requests on one page, top to bottom, first the heading with the time of the newest read.
+- Directly below it, above the chart, stands the one filter "Responsible person" of the whole page.
+- Its choices carry the hub's numbers of the chosen workgroup per person: "All", then each person with their open pull requests and those older than 24 hours, "should be 0" in the bad tone while there are any.
+- Those numbers are the hub's `open_people` and `stale_people` of the workgroup's whole open list, read for every person whoever is chosen; the client counts nothing.
+- One sentence beside the filter says what it filters: the chart, the figures, the repositories, the list and the merged pull requests; "Who worked on a pull request?", "Link a pull request" and the production release are actions and lookups and stay unfiltered.
+- Then the chart of section 8.
+- Then the pull requests of the chosen workgroup: the workgroup in the address as `wg` (the default workgroup without it), the workgroups the reader reads as tabs, and the five figures of the hub (open, with a conflict, not told or not read, auto-merge waiting, older than 24 hours with "should be 0").
+- Each figure filters the list on the same page instead of leading to a sub-page.
+- Then the table of section 4 with every repository of the setting, no cut at ten rows, and one sentence why its count and the workgroup's "Open" may differ.
+- Then the whole list of the workgroup's open pull requests with search, filters, order, every row with its actions, "Load more" and "Load all".
+- Then the merged pull requests with reviews or fixes pending, "Who worked on a pull request?", the production release and, for a writer, "Link a pull request".
+- The two counts are labelled by what they count: the table's "Open on GitHub, repositories of the setting" counts GitHub's open pull requests of the setting's repositories (section 3), the workgroup's "Open, linked to tasks" counts the open pull requests linked to tasks of the chosen workgroup.
+- The chosen person drives the chart, the table, the figures and the lists alike.
+- For the workgroup's parts the hub filters `GET /v1/workgroups/{wg}/pr-links` by the query `person` (the rule of PR-STALE-BY-PERSON), in the rows, the cursor, every figure and the breakdown per person; the web client counts nothing.
+- The first page of the workgroup's open list adds `open_people`, the open links per responsible person, counted from the same rows as `counts` without a further statement.
+- The workgroup's pages `/o/:org/w/:wg/pulls`, `.../all`, `.../people`, `.../obligations`, the default workgroup's `/o/:org/pulls/all`, `/people`, `/obligations` and `/o/:org/pulls/repos` lead to the one page with their query and the fragment of their section (`#list`, `#people`, `#obligations`, `#repos`).
+- One repository's page `/o/:org/pulls/repos/:owner/:name` stays the detail page the table links.
+- The page declares itself as the page that shows everything (`data-calm-page="full-list"`, `Page` with `fullList`); its long lists stay windowed with "Load more", and no entry of `web/e2e/volume/calm-allow.ts` is added.
+- E-61 holds: the workgroup's views move to this page and their former addresses lead here, so every view keeps one place.
+
+### 10. Every open pull request in the full list
+
+The owner's order of 2026-12-22, verbatim: "die aller oberste prio muss sein eine vollständig profesionelle übersicht über alle offenen pr zu bekommen, das ist das was mit abstand am dringendsten ist".
+Until then the full list of section 9 held only the pull requests linked to tasks of the chosen workgroup, so the page gave no complete view.
+It is part of the one page of section 9 and follows its switch `pulls_one_page` (contracts/changes/PULLS-EVERY-OPEN.md).
+
+- The one page shows "Every open pull request" (`#open`) right after the table of the repositories: every open pull request GitHub lists of a repository of the setting whose read is current, exactly the rows the counts of section 3 count, also those linked to no task and those of other authors.
+- The hub answers it (`GET /v1/orgs/{org}/pulls/open-all`, `agent_hub.pulls.every`) from what the central synchronizer stored (`hub.core_pull`, ADR-1137, [KONZEPT E-93](../KONZEPT.md#e-93)); the page reads only that answer.
+- The feature pull requests and the release pull requests (the stored fact `release`: the head branch is `develop` or `staging`) are two lists with a total each; the release list stands below the feature list under its own heading, and every release pull request says that a person merges it.
+- Each row names the repository and number with the link to the pull request on GitHub, the title, the author, the responsible task and person or "no task", the age, the last change, the state, what blocks it and who acts next.
+- The state is the first that holds, in this order of precedence: draft, conflict (GitHub's merge state), checks red (the CI of the head failed), ready (the stored `merge_ready` of ADR-1137 section 5), review missing (Review 1 or Review 2 missing on the head or with defects) and waiting (both reviews hold, the checks of the head or GitHub's merge state are not through yet).
+- Under the one-review waiver (the author is listed in the repository's `one_review_authors`, without case, as `merge_ready` reads it) Review 1 alone holds for waiting.
+- What blocks it is every stored fact that keeps it from its merge, not only the first: draft, conflict, a merge state GitHub has not computed for the head, checks red, running or missing, each review missing or with defects (Review 2 never under the one-review waiver), "superseded" and, for a release pull request, the person's merge.
+- Who acts next is the responsible person, else the author for a pull request without a responsible task the reader reads, also for a waiting one without any check; "the checks run" for a waiting one whose checks still run, or whose checks passed while GitHub computes its merge state; "merge" for a ready one; "a person merges" for a release pull request.
+- The responsible task and person follow the rule of section 6 and name only a task of a workgroup the reader reads; a task of another workgroup shows as such, without its number or person.
+- The filters are the hub's: repository, state, age (older than 24 hours, 7 days or 30 days) and the responsible person of the filter at the top of the page.
+- While no person is chosen there, the list also filters the pull requests without a responsible task ("No task").
+- The orders are newest, oldest, last change and state; each list has "Load more" and "Load all" over pages of 50.
+- The total of each list is counted in the same statement as its page, so the figure and the rows agree; the web client counts nothing.
+- The persisted decision of every open pull request with every blocker of [KONZEPT E-93](../KONZEPT.md#e-93) is not built yet ([part D](../KONZEPT.md#d-offen)): the hub keeps the auto-merge state per sealed link of a workgroup only, so the blockers of the list are the stored facts of the pull request.
+- The workgroup's list of linked pull requests (`#list`) stays below with its figures, filters and actions (auto-merge, responsible person, unlink), retitled "Linked to tasks of the workgroup", because those actions belong to a sealed link the hub cannot name by its pull request.
 
 ## Rejected alternatives
 

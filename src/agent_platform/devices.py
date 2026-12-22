@@ -11,7 +11,9 @@
   never reported one), the device's VMs with workgroup and sessions and the
   hardware name its runner proposed (`name_hint`) and, for a platform device, `serves` (ADR-471: the organizations it
   serves, whether it joined this one by itself, its sessions and VMs) and `runner_version` (KONZEPT E-89: the running
-  and the expected runner version, `below_minimum_version` for a device the hub gives no work), and a device the log
+  and the expected runner version, `below_minimum_version` for a device the hub gives no work) and `start_failures`
+  (rule E-78 point 6: the starts that failed there in the hub's window, `failing` when they take it out of the
+  placement), and a device the log
   does not know is not shown. For an admin a
   device without a label gets that proposal as its label once, without a question (`label_unnamed`, `named`). A device
   whose hub row carries a retirement mark (`retired`, ADR-1006) is in no row; an admin gets each retired org device
@@ -118,6 +120,7 @@ def _hub_row(row: dict[str, Any]) -> dict[str, Any]:
     hint = name_hint(row.get("name_hint"))
     serves = row.get("serves")
     version = row.get("runner_version")
+    failures = row.get("start_failures")
     return {
         **{key: row.get(key) for key in HUB_FIELDS},
         **({} if hint is None else {"name_hint": hint}),
@@ -126,6 +129,9 @@ def _hub_row(row: dict[str, Any]) -> dict[str, Any]:
         # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work (the hub
         # judges it; an older hub does not send it)
         **({"runner_version": version} if isinstance(version, dict) else {}),
+        # rule E-78 point 6, task 01a29cae: the starts that failed there and whether the hub takes the device out of
+        # the placement for them (`failing`; the hub judges it, an older hub does not send it)
+        **({"start_failures": failures} if isinstance(failures, dict) else {}),
     }
 
 

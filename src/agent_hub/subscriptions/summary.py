@@ -1327,7 +1327,13 @@ def program_rows(connection: Connection, user: UUID, now: datetime, platform: Pl
 
 
 def shared_rows(
-    connection: Connection, usable: Sequence[Shared], now: datetime, platform: PlatformState | None
+    connection: Connection,
+    usable: Sequence[Shared],
+    now: datetime,
+    platform: PlatformState | None,
+    *,
+    held: Mapping[str, limits.Limit] | None = None,
+    readings: Mapping[UUID, dict[str, Any]] | None = None,
 ) -> list[Row]:
     """The rows of the subscriptions of other owners the caller's sessions may use (ADR-703, `usable_by`): each by
     its ID, in "DFX Workspace" (its use is never "measure only"), with its newest reading and the hub's states by
@@ -1337,11 +1343,16 @@ def shared_rows(
     one figure for the page and for the choice. The states hold the limits the hub keeps centrally
     (`agent_hub.models.limits`, ADR-818 section 6), read once for all of them. Each row carries the hub's verdict of
     the record (`verdict_rule.of_records`, the one the owner's own rows show; `platform` the verified platform
-    state): a record that does not verify is in no figure, here as there."""
-    held = limits.states(connection, [str(shared.id) for shared in usable], now)
+    state): a record that does not verify is in no figure, here as there. `held` and `readings`: the limits
+    (`limits.states` of the records' IDs at `now`) and the newest readings (`readings_of`) of exactly these records when
+    the caller read them already in its transaction - the access decision needs them besides the rows
+    (`agent_hub.models.access._org_reads`, ADR-1191: no second read of the same rows); None reads them here."""
+    if held is None:
+        held = limits.states(connection, [str(shared.id) for shared in usable], now)
     verdicts = verdict_rule.of_records(connection, [(shared.id, shared.owner) for shared in usable], platform)
-    # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
-    readings = readings_of(connection, [shared.id for shared in usable])
+    if readings is None:
+        # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
+        readings = readings_of(connection, [shared.id for shared in usable])
     rows = []
     for shared in usable:
         reading = readings.get(shared.id)
@@ -1577,14 +1588,17 @@ def owner_requests(
     return len(owner_keys(subscription_rows(records, files, programs=own)))
 
 
+def org_owner_keys(connection: Connection, org: UUID, platform: PlatformState | None, now: datetime) -> list[str]:
+    """The keys of the organization's subscriptions that ask its admins to act (ADR-1892): `owner_keys` over the
+    organization's records (`_records` with the organization as owner) - the rule of the tile (`org_requests`) and of
+    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page "My subscriptions" lists to every admin."""
+    return owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform), []))
+
+
 def org_requests(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> int:
     """How many subscriptions of the organizations the caller is an active admin of ask their owner to act (ADR-1892):
-    every admin sees the cases of the organization's subscriptions waiting for a login or check, by the rule of
-    `owner_keys` over the organization's records (`_records` with the organization as owner)."""
-    return sum(
-        len(owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform), [])))
-        for org in orgowned.admin_orgs(connection, user)
-    )
+    every admin sees the cases of the organization's subscriptions waiting for a login or check (`org_owner_keys`)."""
+    return sum(len(org_owner_keys(connection, org, platform, now)) for org in orgowned.admin_orgs(connection, user))
 
 
 def course_of(inputs: Inputs, span: history.Query) -> Course | None:
@@ -1605,13 +1619,29 @@ class OrgFigure:
     accounts: int
 
 
-def org_rows(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> list[Row]:
+def org_rows(
+    connection: Connection,
+    org: UUID,
+    now: datetime,
+    platform: PlatformState | None,
+    devices: Sequence[UUID | str] | None = None,
+) -> list[Row]:
     """The rows of the subscriptions the sessions of `org` may use (module docstring): the token files while the
     verified platform log grants it the operator's subscriptions, then the further subscriptions the one rule releases
-    for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike."""
+    for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike.
+    `devices`: only the further subscriptions whose owner's records one of these devices opens
+    (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of `eligible_owners`, which the decision of a
+    session's access applies, `agent_hub.models.access._shared`, in one statement for every device) - the
+    subscriptions the sessions on these devices may actually run on; None: all of them."""
+    releases = released_in(connection, [str(org)], platform)
+    if devices is not None:
+        # imported here: only the urgency figure asks for it, and the summary's import graph stays as it was
+        from agent_hub.credentials.eligibility import eligible_owners_of  # noqa: PLC0415
+
+        opened = eligible_owners_of(connection, devices, {str(release.owner) for release in releases})
+        releases = [release for release in releases if UUID(str(release.owner)) in opened]
     usable = [
-        Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled)
-        for release in released_in(connection, [str(org)], platform)
+        Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled) for release in releases
     ]
     granted = [org] if platform is not None and platform.operator_subscribed(str(org)) else []
     files = [file_row(entry) for entry in _files(connection, granted, now)]

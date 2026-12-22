@@ -8,6 +8,7 @@ operation"); they decide whether a pull request leaves draft and whether a merge
 is a rule of the platform, not a property of the device.
 Each is recorded here with the verdict `moves`, package WP-29.
 Line numbers refer to b4a8ee6.
+RG-04 is removed since WP-29a (its section below names what went).
 
 ## Modules
 
@@ -16,16 +17,16 @@ Line numbers refer to b4a8ee6.
 `src/agent_runner/github/review_rule.py` | RG-02
 `src/agent_runner/github/review2_decision.py` | RG-02
 `src/agent_runner/github/checks_rule.py` | RG-03
-`src/agent_runner/github/automerge.py` | RG-04
+`src/agent_runner/github/automerge.py` | none since WP-29a (RG-04 removed)
 
 ## Items
 
 ### RG-01  When a pull request may leave draft
-- where: `src/agent_runner/github/ready_rule.py` `check` (137), `need_of` (129), `guard_owns` (123), `refusal` (163), `permit` (175); `src/agent_runner/github/ready_shapes.py` (the permit the client requires for every write that leaves draft); called from `text_gate.ready_checked`, `pull_update` and `automerge.py` (1077)
-- names: `agent_runner.github.ready_rule:check`, `agent_runner.github.ready_rule:need_of`, `agent_runner.github.ready_rule:guard_owns`
+- where: `src/agent_runner/github/ready_rule.py` `check` (137), `need_of`, `hold_of`, `own_accounts`, `refusal`, `permit`; `src/agent_runner/github/ready_shapes.py` (the permit the client requires for every write that leaves draft); called from `text_gate.ready_checked`, `pull_update` and `automerge.py` (1077)
+- names: `agent_runner.github.ready_rule:check`, `agent_runner.github.ready_rule:need_of`, `agent_runner.github.ready_rule:hold_of`
 - kind: policy-check, admit
-- decides: whether `github.update_pull_request` with `draft` false and a `ready` of an auto-merge order may take a pull request out of draft: the trusted `.github/pr-guard.json` owning Ready, a valid Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, and both reviews without a model where no rule serves the base.
-- inputs: GitHub reads with the session's identity (the pull request, the trusted guard file, the review comments of the head), the approval policy shipped with the runner release, `review2_models` of the device state.
+- decides: whether `github.update_pull_request` with `draft` false and a `ready` of an auto-merge order may take a pull request out of draft (ADR-1298, ADR-1905): a person's draft hold (`hold_of`), a valid Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, and both reviews without a model where no rule serves the base.
+- inputs: GitHub reads with the session's identity (the pull request, its issue timeline for a person's draft hold, the review comments of the head), the accounts the client acts as (`own_accounts`), the approval policy shipped with the runner release, `review2_models` of the device state.
 - hub knows today: nothing of the outcome but a failed operation or the notice `ready_refused`; it decides the Review 2 model itself (`agent_hub.automerge.rules.policy.decide`) and has its own copy of the review facts (`agent_hub.automerge.rules.review`).
 - two devices differ: runners of two releases take the same pull request out of draft or refuse it by their own copy of the rule; a change of the rule (ADR-1882; the open pull request #1905) needs a runner release, and a hub that relies on it needs a higher minimum runner version.
 - verdict: moves
@@ -45,6 +46,13 @@ Line numbers refer to b4a8ee6.
 - why: the review requirement of a base is the hub's rule; the hub judges the review facts with its own copy (`agent_hub.automerge.rules.review`) and the device keeps neither the policy nor the decision.
 - adr538: P4
 - risk: high
+- done: WP-29c (2026-12-21) removed the review rule from the pre-check of `github.merge` (`merge.merge_check`, its reads of `review_serves`).
+  Which reviews and which Review 2 model a merge needs is decided only by the hub's merge executor (`agent_hub.mergepolicy.assess`, Review 1 and Review 2 of exactly the pinned head with the model `agent_hub.automerge.rules.policy.decide` names).
+- done: the auto-merge attempt's re-check goes with RG-04 (WP-29a, #1938), the Ready rule with RG-01 (WP-29b, #1939); no other merge or Ready path of the runner reads the rule.
+- remaining: two readers decide no merge and no Ready - the review facts of a merged pull request the hub asks for (`contexts.obligations.facts_of`, `read_reviews` of `POST /v1/device/pr-outcomes`) and `review2_model` of the answer of `github.get_pull_request` (`pulls.review2_of`, a hint to the session).
+  Both take the model from `review2_decision` (the hub's `review2_models`, else the shipped policy's `review2_model`).
+  Moving them needs the hub to name the measurement and the hint (an answer field), a contract change of its own.
+- guard: `tests/platform/hub/device/test_runner_minimum_vm_only.py` (`ALLOWED`, `PENDING`) fails when any other module of `agent_runner` or `agent_guest` imports `review_rule`, `checks_rule` or `review2_decision` or reads a Review 2 model key, and when an allowed module no longer does (the list only shrinks).
 
 ### RG-03  Which light checks a merge needs on the head
 - where: `src/agent_runner/github/checks_rule.py` `light_of` (73), `judge` (89), `code_of` (115), `light_for` (151), `refusal` (165)
@@ -58,6 +66,8 @@ Line numbers refer to b4a8ee6.
 - why: the merge condition is the hub's (ADR-1660: one merge executor); the device judges no checks.
 - adr538: P4
 - risk: high
+- done: WP-29c (2026-12-21) removed the light-check rule from the pre-check of `github.merge` (`merge.merge_check`, its reads `LIGHT_READS`): the hub folds the light checks of the head into its fact `checks` (`agent_hub.automerge.rules.gate.light_passes`), which its merge executor refuses.
+- remaining: the module's last caller is the auto-merge attempt (`automerge.carry_out`), which WP-29a (#1938) removes; the module is deleted with the merge of develop after #1938 (the guard test's `ALLOWED` entry goes with it).
 
 ### RG-04  The device re-judges an auto-merge attempt the hub ordered
 - where: `src/agent_runner/github/automerge.py` `carry_out` (851) and its re-check before the merge (719-723: `merge.text_refusal`, `review_rule.refusal`, `checks_rule.refusal`), the separation check over `review_rule.facts` (802), the Ready rule (`ready_rule.check`, 1077)
@@ -67,7 +77,10 @@ Line numbers refer to b4a8ee6.
 - inputs: the order of the hub, GitHub reads of the head, the rules of RG-01 to RG-03 and `text_rules`.
 - hub knows today: the outcome of the attempt and its refusal code.
 - two devices differ: the same order is carried out by one release and refused by another.
-- verdict: moves
-- why: the hub decides auto-merge (ADR-695, ADR-1316 P5) from its own facts; the device carries out the order at exactly the ordered head or reports why GitHub refused it.
+- verdict: removed
+- why: the hub decides auto-merge (ADR-695, ADR-1316 P5) from its own facts and merges with its own merge executor (ADR-1660); a device merges nothing.
 - adr538: P4
 - risk: medium
+- done: WP-29a (2026-12-21) removed `carry_out` and everything only it used (the merge checks, the duties check, the merge call and the attempt's use of `github.merge`'s lock).
+- done: the hub never orders a device to merge; a candidate it cannot hand to its executor waits with `executor_unavailable`, `out_of_scope` or `constraints_unjudged` and is decided again at its next report.
+- done: a runner records an attempt an older hub still orders `outdated` with no GitHub write; an attempt a device already held before the deploy is still reported and settled.

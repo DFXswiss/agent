@@ -12,7 +12,7 @@ since ADR-1051, 30 % since ADR-798, 20 % before): background work (the branch ke
 waits for keep the rest.
 
 **Meter** (`Meter`, one per daemon): every request by the type of work that made it (`CALLER`: the operation type,
-`keeper`, `outcomes`, `auto_merge` or `auto_merge_attempt`, else `other`), its endpoint (`endpoint_of`:
+`keeper`, `outcomes` or `auto_merge`, else `other`), its endpoint (`endpoint_of`:
 the path with names, numbers and SHAs replaced, a bounded set) and its outcome - `counted` (GitHub counted it),
 `not_modified` (a conditional request answered `304`, which GitHub does not count), `cached` (an object named by its
 SHA, answered from `ResponseCache` without a request), `fresh` (a fresh answer, below), `coalesced` (the answer of the
@@ -115,13 +115,15 @@ WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "auto_merge"})
 """Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch and the
 moved-target check, the reads of the pull requests' outcome, and the auto-merge facts of the conflict watch's rounds
-(`auto_merge`, `github.automerge.KIND`; incident of 2026-12-15: they ran as `other` in the read lane), not their
-attempts, which read under `github.merge`'s lock (`github.automerge.ATTEMPT_KIND`, a read). Not the CI controller's
+(`auto_merge`, `github.automerge.KIND`; incident of 2026-12-15: they ran as `other` in the read lane); a device carries
+out no auto-merge attempt any more (RG-04, WP-29a). Not the CI controller's
 polls (`ci`, ADR-1051 addendum of 2026-12-15): a person waits for every check they start, and the background floor -
 the reads' whole demand of the hour above the write reserve - held them for 25 minutes on 2026-12-15 while GitHub had
 5 490 of 7 850 left; they are reads."""
 WRITE_KINDS = frozenset(
     {
+        "github.ci_dispatch",
+        "github.ci_ready",
         "github.comment",
         "github.commit",
         "github.create_branch",
@@ -138,11 +140,15 @@ WRITE_KINDS = frozenset(
     }
 )
 """Operation types that write to GitHub (ADR-1051 section 3): every request of theirs is in the write lane from the
-first one, so a comment's guard reads or a push's pre-check reads never hold the write a person waits for."""
+first one, so a comment's guard reads or a push's pre-check reads never hold the write a person waits for. With them
+the hub's orders a device carries out for a finished pull request (`automerge.READY_TYPE`, `automerge.DISPATCH_TYPE`,
+set as the caller by `automerge.ready` and `automerge.dispatch`): their reads of the head, the draft and the reviews
+are the pre-checks of the Ready mutation and of the start of the light checks (incident of 2026-12-22: in the read
+lane, a held read lost the hub's order of the head)."""
 LANES = ("write", "read", "background")
-UNFRESH_KINDS = frozenset({"github.merge", "auto_merge_attempt"})
+UNFRESH_KINDS = frozenset({"github.merge"})
 """Types whose reads always ask GitHub (`fresh_for`): the gates of a merge read the checks as they are now - those of
-`github.merge` and those of an auto-merge attempt under `github.merge`'s lock (`github.automerge.ATTEMPT_KIND`)."""
+`github.merge` (a device carries out no auto-merge attempt any more, RG-04)."""
 FRESH_REPO_S = 300.0
 FRESH_CHECKS_S = 60.0
 FRESH_LIVE_S = 600.0
@@ -180,6 +186,7 @@ WORDS = frozenset(
         "heads",
         "installations",
         "issues",
+        "labels",  # the label `ci` of `comments.add_label`, named in a refusal (`ops.refused_text`)
         "merge",
         "merge-upstream",
         "pulls",
@@ -474,12 +481,12 @@ class Budget:
         if found is None:
             return None
         limit, remaining, reset = found
-        wait = self.recheck(DEFAULT_WAIT_S if reset is None else reset - now, now)
+        wait = DEFAULT_WAIT_S if reset is None else reset - now
         floors = self.floors(limit, now)
         if lane == "background":
-            return wait if remaining < floors["background"] else None
+            return self.recheck(wait, now) if remaining < floors["background"] else None
         if remaining < floors["read"]:
-            return wait
+            return self.recheck(wait, now)
         share = remaining / limit
         over = session is not None and self.spent.get(session, 0) > self.fair(now)
         if share < FAIR_FROM and over and self.behind(share, now):
@@ -504,7 +511,7 @@ class Note:
 NOTE: ContextVar[Note | None] = ContextVar("github_quota_note", default=None)
 CALLER: ContextVar[tuple[str, str | None]] = ContextVar("github_caller", default=("other", None))
 """The type of work and the session of the requests that follow (operation type, `keeper`, `outcomes`, `auto_merge`,
-`auto_merge_attempt`, `other`)."""
+`other`)."""
 
 
 def wrote() -> None:

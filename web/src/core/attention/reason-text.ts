@@ -1,5 +1,6 @@
-// The plain words of an attention reason with the time it continues by itself (ADR-081 section 5): `quota_wait`,
-// `quota_choice`, `github_wait` (HOT-52) and `model_retry` (FIX-02, 2026-12-11) name their `wait_until`; every other reason the words of `reasonKey`. Only the situation view (a lazily
+// The plain words of an attention reason with its time (ADR-081 section 5): `quota_wait`, `quota_choice` and
+// `model_retry` (FIX-02, 2026-12-11) name the `wait_until` they continue at, `github_wait` (HOT-52) the one it is
+// checked again at (ADR-1051 addendum of 2026-12-21); every other reason the words of `reasonKey`. Only the situation view (a lazily
 // loaded screen) needs it, so it stays out of the first load.
 import { parseTime } from '../encoding/time';
 import type { Params } from '../i18n/catalog';
@@ -7,7 +8,8 @@ import { formatClock, type TimeOptions } from '../i18n/format';
 import type { AttentionRow, Category } from '../store/slices/attention';
 import { REASONS, reasonKey } from './view';
 
-/** The reasons whose text names the time the task continues by itself (ADR-081 section 5). */
+/** The reasons whose text names a time (ADR-081 section 5): when the task continues by itself, for `github_wait`
+ *  when it is checked again (ADR-1051 addendum of 2026-12-21). */
 export const TIMED_REASONS: ReadonlySet<string> = new Set(['quota_wait', 'quota_choice', 'github_wait', 'model_retry']);
 
 /**

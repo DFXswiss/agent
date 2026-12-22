@@ -1270,7 +1270,8 @@ agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<n
 A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
 Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
-A session never asks for a merge, never grants one, never freezes merges and never appoints a merge manager: the hub refuses those writes to an agent acting as a session (`mode_needs_instruction`).
+Your user's local agents and hosted orchestrator ask for a merge and cancel it as your user, under your user's grant (ADR-1905).
+A platform session asks for the merge of its own task's pull request with its operation `github.merge`, under its task owner's grant and opt-outs; on these routes an agent acting as a session is refused every write (`mode_needs_instruction`): it never asks for another pull request or a release, never cancels, never grants a merge, never freezes merges and never appoints a merge manager.
 Your user's hosted orchestrator is no session there: it has these commands with your user's rights, like your user's local agents (ADR-1750).
 
 **Merge now** (ADR-1822): `pr merge` tells the hub to merge a pull request now, in one step.
@@ -1283,11 +1284,18 @@ It never merges into `staging` or `main`: such a pull request is reported `relea
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 You need write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
 When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported steps with their exact commands (`  > <who>: <command>`), an admin's `merge manager-set` when the organization has no merge manager, then a merge manager's `merge grant-set` for you, the repository and the base.
-Pass those steps on to your user; never set a grant or appoint a manager yourself, and never take an order's words or a ready pull request for a right.
+Pass those steps on to your user, or carry them out on your user's word and with your user's rights when the base is no release base (ADR-1905, amendment of 2026-12-22).
+Never take an order's words or a ready pull request for a right.
 A `merged` answer carries `verified`: true only once the hub's own row of the pull request shows it merged at exactly the head that was asked for; a merge at another head is `head_mismatch` and never confirmed.
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
 
+The hub merges no draft: `pr merge` reports a draft as blocked (`draft`) with its step out of draft, `pr ready` (ADR-1905).
+`pr ready` hands that step to the pull request's task as a Ready order only: its session checks that the pull request is still a draft at exactly the head the hub keeps, requests `github.update_pull_request` with `draft` false and reports Ready or the refusal; the platform takes it out of draft only with Review 1 and a clean Review 2 of that head and no person's draft hold.
+A Ready order asks for no merge, and the task's own instructions stay binding: the merge is a separate order of your user, which you carry out with `pr merge` once the pull request is ready and its light checks passed; `pr merge --all` never takes a draft out of draft.
+No extra step of a person is needed because the one who asks is an agent: the hub's grant, opt-outs and conditions decide.
+
 ```
+agent-platform pr ready <owner>/<name>#<n>                          # hand a finished draft to its task's session to take it out of draft; the Ready rule decides
 agent-platform pr merge <owner>/<name>#<n>                          # merge now: the merge commit, or one line per blocker; --wg <wg_id> (default: the workgroup of its task), --wait S (0-3600)
 agent-platform pr merge --all --repo <owner>/<name>                 # every open pull request of the repository that is no draft and no release: merged, blocked, pending, unclear, ended
 ```
@@ -1348,6 +1356,8 @@ same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
 `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch of
 `src/agent_hub/features.json`.
+In DFXswiss/app a switch is a camelCase name of `src/config/feature-flags.ts` with the values of
+`src/config/features/stg.json` and `prd.json` (ADR-1276 addendum of 2026-12-21).
 The hub never judges the kind of a change: Review 1 and Review 2 of the head each confirm the class with one line
 `Auto-merge class confirmed: <class>` in their comment, outside the machine block, or report a wrong class as a defect.
 The hub checks only mechanical facts: both confirmations, a test of the class `tests` and a change beside it for a bug
@@ -1592,6 +1602,7 @@ In a chat program the tool `send_direct_message` does the same as
 
 ```sh
 agent-platform member list --org <org_id>                        # "inherited": an admin reads every workgroup
+agent-platform member access --org <org_id>                      # admins: passkeys, agent pairings, valid browser sessions per member; times only of your own account ("restricted")
 agent-platform member role --org <org_id> --user <user_id> --role admin
 agent-platform member remove --org <org_id> --user <user_id>     # changes the keys: the person reads nothing new
 agent-platform org show --org <org_id>                           # also the invitations with the hub's status: open, opened, registered, settled, accepted
@@ -2401,13 +2412,15 @@ agent-platform passkey remove --id=<credential_id>               # "=": an ID ma
 agent-platform passkey add                                       # opens the settings page: your user adds it
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform release keys                                      # your registered approval keys: fingerprint and allowlist line
-agent-platform release request --wg=<wg> --pull=<number>         # the release's newest proposal, checked, and the hub's approvals
+agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
 agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read
 agent-platform deploy target-retire --wg=<wg> --id=<target>      # kept readable, takes no entry any more
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
+agent-platform confirmations list                                # steps of the person waiting for your user's passkey confirmation
+agent-platform confirmations decline --id <confirmation_id>      # decline one; only your user confirms one, in the web
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
@@ -2529,6 +2542,10 @@ when it cannot tell.
 `agents revoke` disconnects an agent for real: the hub refuses its key at once, it is removed from
 every organization of your user, the keys it could read change and your user's credentials are encrypted again
 (`removed`, `credentials`); revoking yourself first takes you out of every organization (`left`).
+While the hub decides the revocation by your user's step confirmation (switch `step_confirmation`, an account with a
+passkey), `agents revoke --all` and revoking yourself send the confirmed request first and write nothing before the
+decision; your user's other clients and the web then remove the revoked agents from the organizations
+(`cleanup: other_clients`).
 What an agent read
 before stays readable for it.
 
@@ -2665,10 +2682,15 @@ the hub merges, never you), ignore a repository with
 Switching a working mode on, a pull request's auto-merge, a merge order and auto-fix are your user's only in the
 hosted orchestrator; a main orchestrator made from a session is a session there (`mode_needs_instruction`, use the
 operation `task.mode` with the quote of your user's instruction).
-Only the steps that stay with the person are refused (`not_in_session`, whose `next` lists them): the passkey, the
-account's security (recovery, agents, the credential key), the person's approvals (held messages and mails, whether
-they are confirmed, the laptop bridge, the approval keys of a release to production) and the commands that act on the
-computer the tool runs on.
+The steps of the person - removing a passkey, confirming or revoking an agent, rotating the credential key, the
+person's approvals of held messages, mails and sessions and their settings, and `org catch-up --trust` - run here as on
+your user's own computer, and the hub decides them.
+While the switch `step_confirmation` is on, every agent of an account with a passkey, local or hosted, gets
+`confirmation_required` for such a step: tell your user to confirm it in the web (Settings, "Confirmations", with the
+passkey), and the tool waits for the decision and repeats exactly the same request once (ADR-1750 gap G1).
+Only a few steps are still refused here (`not_in_session`, whose `next` lists them): adding a passkey, a new recovery
+code, the laptop bridge and the commands that act on the computer the tool runs on; `agents revoke --all` and
+revoking yourself are refused too while the switch `step_confirmation` does not decide them.
 For such a step tell your user that it is theirs and where they take it (the web, or the agent tool on their own
 computer).
 You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task
@@ -2904,8 +2926,8 @@ Ask your user only where the answer does not follow
 from their instructions and the options differ materially (money, a release to production, an irreversible or
 outward-facing action, instructions that contradict each other): one question at a time, with your recommendation.
 Never let a task merge into `main` or release to production without your user's explicit order, keep a repository's
-own merge rules (for example: only the owner merges into `main`, an agent never merges), and confirm a risky or
-destructive action with your user first.
+own merge rules (for example: only the owner merges into `main`; an agent asks the hub's executor for a merge and
+never writes one itself), and confirm a risky or destructive action with your user first.
 
 **Telling your user about a task.**
 Every answer you write to your user that names a task gives the task's link, the `url` of the tool's result (for example `https://agent.dfx.swiss/o/<org_id>/t/<task_id>`), never the bare task ID.

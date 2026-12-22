@@ -39,7 +39,8 @@ with `If-None-Match`, whose `304` GitHub does not count.
 ADR-798: before every request (also a tarball's download) the budget scheduler admits it by its lane
 (`quota.Budget.hold`: writes always, background work and reads above their floors - the hub's shared view across the
 daemons of the identity, else 40 % and 15 % of the budget (ADR-1051) - and reads, below 50 % while the budget is
-behind its window, within their session's fair part), else it fails `rate_limited` until the reset, noted for the step
+behind its window, within their session's fair part), else it fails `rate_limited` until the reset (the fair share
+until the budget is on pace, a floor of the hub until its view runs out, `quota.Budget.recheck`), noted for the step
 and counted as a hold of its lane. A daemon's clients (`GitHubSettings.client`) give a kept answer of the repository
 or of a commit's checks again without asking while it is fresh (`quota.fresh_for`; every write to the repository ends
 that), and a `GET` that is already on its way for the same token and URL is joined instead of sent again
@@ -162,7 +163,9 @@ class GitHubError(Exception):
     phase - connecting, sending, reading - and carries no secret) and, of `forbidden`, `sso`: GitHub named an
     organisation that requires SSO authorisation of the token (header `x-github-sso: required; url=...`) and
     `sso_url`: that URL when it is exactly GitHub's authorisation page of an organisation on the configured web host
-    (`sso_link`; KOR-65: the one next step shown to the person, never anything else of the header)."""
+    (`sso_link`; KOR-65: the one next step shown to the person, never anything else of the header). `call` names the
+    request that failed as the meter names it (`quota.endpoint_of`: `POST /repos/{r}/issues/*/labels`, never a name),
+    set by `GitHubClient.request` and `items`; `ops.refused_text` names it in the failure of an operation."""
 
     def __init__(
         self,
@@ -175,6 +178,7 @@ class GitHubError(Exception):
         cause: str = "",
         sso: bool = False,
         sso_url: str | None = None,
+        call: str = "",
     ) -> None:
         if kind not in KINDS:
             raise ValueError(f"unknown GitHub error kind: {kind!r}")
@@ -187,6 +191,7 @@ class GitHubError(Exception):
         self.cause = cause
         self.sso = sso
         self.sso_url = sso_url
+        self.call = call
 
 
 class TextRefused(GitHubError):
@@ -787,7 +792,7 @@ class GitHubClient:
         )
         if key is None:
             try:
-                response, _ = await self._ask(ask)
+                response, _ = await self._asked(ask)
             finally:
                 if write:  # again at its end: a read begun while the write was on its way is stale as well
                     self.cache.written(repo)
@@ -803,10 +808,19 @@ class GitHubClient:
         future = self.flights.lead(flight)
         answer: quota.Cached | None = None
         try:
-            response, answer = await self._ask(ask)
+            response, answer = await self._asked(ask)
         finally:
             self.flights.land(flight, future, answer)
         return response
+
+    async def _asked(self, ask: _Ask) -> tuple[GitHubResponse, quota.Cached | None]:
+        """`_ask`, with the request named in a failure it raises (`GitHubError.call`, its endpoint)."""
+        try:
+            return await self._ask(ask)
+        except GitHubError as error:
+            if not error.call:
+                error.call = ask.endpoint
+            raise
 
     async def _ask(self, ask: _Ask) -> tuple[GitHubResponse, quota.Cached | None]:
         """Ask GitHub (the loop of `request`): the scheduler's admission and the rate gate first, then the request with
@@ -936,17 +950,18 @@ class GitHubClient:
         found: list[Any] = []
         url: str | None = None
         params: Mapping[str, str | int] | None = {**(query or {}), "per_page": PER_PAGE}
+        call = self._endpoint("GET", self.api_url + path)
         for _ in range(max_pages):
             answer = await self.request("GET", path, params=params, url=url)
             page = answer.data.get(key) if key is not None and isinstance(answer.data, dict) else answer.data
             if not isinstance(page, list):
-                raise GitHubError("invalid_response", status=answer.status)
+                raise GitHubError("invalid_response", status=answer.status, call=call)
             found.extend(page)
             match = _LINK_NEXT_RE.search(answer.headers.get("link", ""))
             if match is None:
                 return found
             url, params = self._next_url(match.group(1)), None
-        raise GitHubError("invalid_response")
+        raise GitHubError("invalid_response", call=call)
 
     def _next_url(self, link: str) -> str:
         """The configured API URL with the path and query of a next link below the API base path."""

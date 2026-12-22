@@ -64,6 +64,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["agent"],
     },
+    "agent.takeover": {
+        "properties": {
+            "agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "step": [{"type": "string", "enum": ["parked", "taken", "dropped"]}],
+            "from_session": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "session": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["agent", "step"],
+    },
     "agent_profile.delete": {
         "properties": {
             "scope": [{"type": "string", "enum": ["org", "wg"]}],
@@ -229,6 +244,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_unavailable",
                         "vm_size_invalid",
                         "backup_unhealthy",
+                        "confirmation_required",
                     ],
                 }
             ],
@@ -253,6 +269,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "auth.session_renew": {
         "properties": {"key_id": [{"type": "string", "pattern": "^session\\.[0-9a-f]{32}$"}]},
         "required": ["key_id"],
+    },
+    "auth.step_confirmation": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["requested", "used", "confirmed", "declined"]}],
+            "method": [{"type": "string", "enum": ["POST", "PUT", "PATCH", "DELETE"]}],
+            "route": [{"type": "string", "pattern": "^/v1/[ -~]{1,252}$"}],
+            "agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["step", "method", "route", "agent"],
     },
     "billing.export": {
         "properties": {
@@ -916,6 +943,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["workgroups", "added", "removed"],
     },
     "github.installation": {
+        "properties": {
+            "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "installation_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
+            "account_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
+        },
+        "required": ["app_id", "installation_id", "account_id"],
+    },
+    "github.head_read_installation": {
         "properties": {
             "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "installation_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
@@ -2589,6 +2624,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "combination_unavailable",
                         "vm_size_invalid",
                         "backup_unhealthy",
+                        "confirmation_required",
                     ],
                 }
             ],
@@ -2784,6 +2820,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "approvals",
                         "named_checks",
                         "quiet_time",
+                        "executor_unavailable",
+                        "out_of_scope",
+                        "constraints_unjudged",
                         "refused",
                         "outdated",
                         "stopped",
@@ -3023,6 +3062,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
+    "read.device.core_pull": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
@@ -3079,6 +3119,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.pr_involvement": {"properties": {}, "required": []},
     "read.me.push_subscriptions": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
+    "read.me.step_confirmations": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.summary": {"properties": {}, "required": []},
     "read.me.subscriptions.usage.hours": {"properties": {}, "required": []},
@@ -3098,6 +3139,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.monitors": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
     "read.operation": {"properties": {}, "required": []},
+    "read.org.access": {"properties": {}, "required": []},
     "read.org.attention": {"properties": {}, "required": []},
     "read.org.attention.summary": {"properties": {}, "required": []},
     "read.org.audit": {"properties": {}, "required": []},
@@ -3133,6 +3175,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_open_counts": {"properties": {}, "required": []},
     "read.org.pull_open_history": {"properties": {}, "required": []},
     "read.org.pull_open_list": {"properties": {}, "required": []},
+    "read.org.pull_open_all": {"properties": {}, "required": []},
     "read.org.pull_overview": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
@@ -3685,6 +3728,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],
@@ -3812,6 +3856,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],
@@ -3865,6 +3910,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "context_overflow",
                         "model_outdated",
                         "combination_unavailable",
+                        "runner_not_updated",
                     ],
                 }
             ],
@@ -4367,7 +4413,25 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
             "step": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
             "reason": [
-                {"type": "string", "enum": ["read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"]}
+                {
+                    "type": "string",
+                    "enum": [
+                        "read_throttled",
+                        "read_failed",
+                        "not_tied",
+                        "not_core",
+                        "not_read_yet",
+                        "undelivered",
+                        "session_ended",
+                        "checks_pending",
+                        "checks_held",
+                        "light_missing",
+                        "auto_fix",
+                        "conflict_list",
+                        "rerun_pending",
+                        "turn_open",
+                    ],
+                }
             ],
             "read_code": [{"type": "string", "pattern": "^[a-z_]{1,32}$"}],
             "read_status": [{"type": "integer", "minimum": 100, "maximum": 599}],
@@ -4390,6 +4454,24 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ),
                 }
             ],
+            "job": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "review_1",
+                        "review_2",
+                        "fix_review",
+                        "fix_checks",
+                        "rerun",
+                        "conflict",
+                        "closing",
+                        "ask",
+                        "write_back",
+                    ],
+                }
+            ],
+            "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "number": [{"type": "integer", "minimum": 1}],
         },
         "required": ["mode", "step"],
     },
