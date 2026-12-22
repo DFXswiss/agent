@@ -552,3 +552,80 @@ Workflows:
 - X-230 to X-232: content read over Git.
 
 A workflow cannot read the hub's stored deliveries, so the workflow rows keep their requests unless the platform takes the job over; they spend the workflow token's budget, not the platform's.
+
+## 7. Verdict per row
+
+Each row has exactly one verdict, and a range holds only rows of the same verdict.
+`legacy` comes before `write` and `content`: a write or a Git fetch of code the platform does not run today is `legacy`.
+`runner` comes before `legacy`: a read the runner can send through its own exit is `runner`, although the guard's command line holds the same call site.
+A read of file content through the REST API by a workflow is `outside`, not `content`; `content` is a Git fetch or checkout only.
+
+| IDs | Verdict | Why | What the plan does |
+| --- | --- | --- | --- |
+| X-001 to X-030 | `runner` | live only through the runner's gate, which sends them with its own client | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide them |
+| X-031 to X-071 | `legacy` | publish, lifecycle, approval and drain of the guard's command line, not run by the platform | not planned |
+| X-072 to X-174 | `legacy` | the legacy `agent` command line with a device's `gh` login, not run by the platform | not planned |
+| X-175 to X-181 | `outside` | a measurement a person starts, with a person's token or none | not planned |
+| X-182 to X-184 | `outside` | a settings inventory a person starts, with a person's token or none | not planned |
+| X-185 to X-190 | `outside` | probes a person starts, with a supplied App key or a person's token | not planned |
+| X-191 to X-194 | `content` | Git fetches of code for a check run and for a release update | stays |
+| X-195 to X-199 | `outside` | cleanup of the live test with the test account's token | not planned |
+| X-200 | `outside` | the monitoring host's reads; `workflow_run` carries queued and running runs | stays; a candidate if the platform takes the job over |
+| X-201 to X-202 | `write` | a repository dispatch to another repository | stays |
+| X-203 | `content` | a Git fetch of the commit graph | stays |
+| X-204 | `outside` | workflow token; `pull_request` carries the open release pull request | stays; a candidate if the platform takes the job over |
+| X-205 | `write` | opens the release pull request | stays |
+| X-206 | `outside` | workflow token; `pull_request` carries head, base, draft and labels | stays; a candidate if the platform takes the job over |
+| X-207 to X-208 | `outside` | workflow token; `issue_comment` carries the comments | stays; a candidate if the platform takes the job over |
+| X-209 to X-211 | `outside` | workflow token; no event carries a permission, a file list or a file | not planned |
+| X-212 | `outside` | workflow token; `workflow_run` carries the dispatched runs of a head | stays; a candidate if the platform takes the job over |
+| X-213 | `write` | dispatches a light check | stays |
+| X-214 | `outside` | workflow token; `pull_request` carries the open release pull request | stays; a candidate if the platform takes the job over |
+| X-215 to X-217 | `outside` | workflow token; `workflow_run` and `workflow_job` carry runs and jobs | stays; a candidate if the platform takes the job over |
+| X-218 | `outside` | workflow token; `issue_comment` carries the release record comments | stays; a candidate if the platform takes the job over |
+| X-219 | `outside` | workflow token; no event carries the effective permission | not planned |
+| X-220 | `outside` | workflow token; `status` carries the statuses of the head | stays; a candidate if the platform takes the job over |
+| X-221 | `write` | posts a release gate status | stays |
+| X-222 | `outside` | workflow token; a file read through the API that no event carries | not planned |
+| X-223 | `write` | dispatches the release gate | stays |
+| X-224 | `outside` | workflow token; a file read through the API that no event carries | not planned |
+| X-225 | `write` | dispatches the release gate | stays |
+| X-226 | `outside` | workflow token; a file read through the API that no event carries | not planned |
+| X-227 | `write` | dispatches the release gate | stays |
+| X-228 | `outside` | workflow token; a file read through the API that no event carries | not planned |
+| X-229 | `write` | dispatches the release gate | stays |
+| X-230 to X-232 | `content` | Git fetches and checkouts of code in workflow jobs | stays |
+
+The runner rows are in [runner-operations.md](runner-operations.md) (R-043 to R-049: the guard's reads for a review or report comment) and in [runner-background.md](runner-background.md) (B-035, B-043, B-044 and B-062 with its notes 6 and 7: the review facts, the approval gate and Review 1 of the CI controller).
+The runner sends them through two bridges, `GuardApi` (`agent_runner/github/a38.py`) and its subclass `GateApi`; section 4 above names only the second.
+Their verdicts under section 3.3 of the ADR are given there, with section 5 of the ADR for the reads that stay (merge state, file lists, comparisons, contents, effective permission).
+
+Counts:
+
+- `runner`: 30 rows (X-001 to X-030).
+- `legacy`: 144 rows (X-031 to X-174).
+- `outside`: 41 rows, of which 13 are candidates (X-200, X-204, X-206 to X-208, X-212, X-214 to X-218, X-220).
+- `content`: 8 rows.
+- `write`: 9 rows.
+- Together 232 rows.
+
+Candidates outside the plan:
+
+- The release gate (`platform-release-gate.yml`, X-214 to X-218 and X-220).
+  Requests per run: `4 + G + P × (3 + B) + R × (W + S + 2 + C)` reads and one write per status that changed.
+  `G` is the number of other gate runs whose jobs are read, `P` the poll rounds of 3 seconds, `B` the gate runs read per round, `R` the open release pull requests (0 or 1), `W` the workflows judged (up to 7), `S` the suite runs whose jobs are read and `C` the record comment posters.
+  A run with one release pull request and no waiting sends at least 13 reads, a cron tick without one at least 4.
+  Trigger: the cron every 15 minutes (96 runs a day), `pull_request` into `main` from `staging`, `issue_comment` with a release record, `workflow_run` of seven workflows on `staging` (requested, in progress, completed) and a manual dispatch.
+  Events that carry its facts: `pull_request`, `workflow_run`, `workflow_job`, `issue_comment`, `status`.
+- The Review 1 gate (`ci-after-review-1.yml`, X-206 to X-208 and X-212).
+  Requests per run: `3 + C + 2 × L` reads and `L` dispatches, with `C` Review 1 comments of the head whose poster is checked and `L` light workflows the change touches (at most 2).
+  Trigger: `issue_comment` created with a defect-free Review 1 block, or a manual dispatch.
+  Events that carry its facts: `pull_request`, `issue_comment`, `workflow_run`; the permission, the file list and the workflow file stay reads.
+- The release pull request automation (`auto-release-pr.yaml`, X-204).
+  Requests per run: 2 to 4 list reads (one per branch pair, one more after a failed create) and at most 2 creates.
+  Trigger: a push to `develop` or `staging`, or a manual dispatch.
+  Event that carries its fact: `pull_request`.
+- The Actions queue exporter of the monitoring host (`actions_queue.py`, X-200), no workflow but the same kind of reader.
+  Requests per tick: 2 to 4 reads per repository (two lists of at most two pages).
+  Trigger: a timer every 5 minutes.
+  Event that carries its facts: `workflow_run`.
