@@ -2177,8 +2177,10 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    The checks and their commands are those the base defines; they run on the head's code (step 4).
    A
    change of the file in a pull request takes effect after its merge.
-   The file is read again on every poll for each
-   followed head (conditional requests); when the base changed it, the head's unfinished checks end (`superseded`,
+   The file is read again on every poll for each followed head (conditional requests; an unchanged file answers
+   `304`), except that a base without the file (`404`, which GitHub counts and the client keeps no answer of) is read
+   once per poll and the miss holds for the rest of that poll (`Controller.missing_definitions`), so a file added to
+   that base during a poll is seen by the next poll; when the base changed it, the head's unfinished checks end (`superseded`,
    status `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again with the new
    definition.
    Statuses an earlier definition left on the head stay until its next head; the merge gate does not
