@@ -18,6 +18,7 @@ from agent_hub.automerge.conditions import (
     CLASS_REASONS,
     CLASSES,
     DISPATCH_AFTER,
+    HAND_OVER,
     METHODS,
     OUTCOMES,
     REASONS,
@@ -398,4 +399,4 @@ def test_no_start_before_every_earlier_condition_holds(missing_reason: str | Non
 
 def test_the_reasons_are_the_closed_list_of_the_contract(repo_root: Path) -> None:
     listed = json.loads((repo_root / "contracts/enums/auto-merge-reasons.json").read_text(encoding="utf-8"))
-    assert listed["reasons"] == [*REASONS, *OUTCOMES]
+    assert listed["reasons"] == [*REASONS, *HAND_OVER, *OUTCOMES]
