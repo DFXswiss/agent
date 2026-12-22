@@ -660,7 +660,10 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `task_id` → `task` on delete cascade, `conflict_key` text, `sealed` text (b64u, at most 24000), `created_at`; index `pr_link_notice_task` (`task_id`)
   - Notes: the conflict notice that waits for a session of the task (ADR-608): sealed by the device under the workgroup key (`04-crypto.md` §4.11b, with the person its turn acts for), handed to the device of the task's next live main session and gone once a session took it, the conflict ended or a newer one replaced it
 - Table: `pr_link_auto_merge`
-  - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `setting` text (`on`, `off`, `inherit`), `conditions` jsonb (an object `{github_approvals, checks, quiet_minutes}`), `set_by`, `set_at`
+  - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `setting` text (`on`, `off`, `inherit`), `conditions` jsonb (an object `{github_approvals, checks, quiet_minutes}`), `set_by`, `set_at`,
+    `repo_id` uuid NULL → `core_repo` and `number` int NULL (both or none, `20261222193551_pr_link_auto_merge_pull`): the core pull request of the link, its newest task link among its 50 newest involvement rows,
+    set by `hub.pr_link_auto_merge_pull()` before the insert of the row and after the insert of a task link of the link; null for a repository the hub does not keep as core;
+    partial index `pr_link_auto_merge_off` (`repo_id`,`number`) where `setting = 'off'`: an `off` holds for the pull request (ADR-695 §1, amendment of 2026-12-22)
   - Notes: the auto-merge setting of a link (ADR-695 §10 point 1, hub migration `20261211124936_auto_merge`): set by a person with `wg:write` (`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`: the setting replaces the stored one; a request without `conditions` keeps the stored conditions, `{}` clears them);
     without a row `inherit` without extra conditions (a candidate by default since the owner decision of 2026-12-14, ADR-695 "merge by default"; `off` is the opt-out); the extra conditions of decision D1 are the GitHub approvals the head needs, the names of checks that must be `success` and a quiet time after the head's commit
 - Table: `auto_merge_state`
@@ -2248,11 +2251,14 @@ numbers gets no row), the merge commit, the conflicting paths (since ADR-681 a `
 account's GitHub App may not write for lack of `workflows` names the path `.github/workflows/`), when the notice was handed over and, since migration
 `0061_keeper_findings`, the migration note of a `findings` row whose notice reached the session (`findings`); since
 ADR-608 the central conflict watch (`github.watch`) writes `conflict` rows too, also for pull requests the device did
-not open (the links the hub assigns, and those the task continues with `github.merge_base`), and renews a `conflict`
-row of the same tip - or a told row of another outcome, or an untold one for a session the keeper does not tell,
-`findings` kept - when a new head conflicts with other files (new head, paths and `created_at`, `merge_sha` and
-`notified_at` cleared), and clears `notified_at` of a conflict row whose notice the session's agent will not take any
-more (the session ended, or the notice was withdrawn); and the cause
+not open (the links the hub assigns, and those the task continues with `github.merge_base`);
+since ADR-1316 P9a (pull request #1965) the branch keeper is gone and only the watch (task `github_pr_watch`, every
+`events.TICK_S`) writes the table, `conflict` rows without paths: a conflict row of the tip made after the pull request
+was last read `clean` is the same conflict on a new head (only `head_sha` moves); a row of the tip made before that
+read, or of another outcome an older runner's keeper wrote, is replaced by the new conflict (new head, `created_at`,
+`merge_sha`, `conflicts` and `notified_at` cleared); the watch clears `notified_at` of a conflict row whose notice the
+session's agent will not take any more (the session ended, or the notice was withdrawn), and the columns of the
+keeper's outcomes stay for the rows an older runner wrote; and the cause
 `branch` of `platform_prompt` (also the answer of `github.moved_target`, ADR-497); ADR-497 (migration
 `0059_moved_target`): `moved_target` - per main session the last turn end checked for a moved target branch as its
 reason (the ID of its last assistant message), whether that check is final, the answers in a row, the pull requests
