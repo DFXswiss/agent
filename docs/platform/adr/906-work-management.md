@@ -456,11 +456,36 @@ the contract changes `contracts/changes/WM-03.md`).
   are strictly ordered, a tree has at most three levels and no cycle.
   The trigger `task_tree` guards the same for every
   writer and repairs what follows: a sub-task stays on its parent's topic and a colour stays only on an epic; the
-  trigger `task_subtask_topic` takes the sub-tasks of a moved task along, and the route audits each (`task.fields`,
-  `cause` `parent_moved`, with every value the move changed on it: the topic, `status`, `status_id` and
-  `resolution_id` of the new topic's workflow, `key_number`) and sends its frame; the moved task's own row names its
-  `key_number` too (the hook `TASK_DETAIL` of the fields route), so every stored change a request makes is in an audit
-  row that names it (invariant 5).
+  moved task's own row names its `key_number` too (the hook `TASK_DETAIL` of the fields route), so every stored change
+  a request makes is in an audit row that names it (invariant 5).
+  The sub-tasks of a task moved to another topic follow it after the request (inventory V39, owner decision of
+  2026-12-22: every request stays within 100 ms, longer work moves out of the request path and its status is exposed
+  through the Agent API).
+  The fields route moves the task, records the follow in the same transaction (`hub.task_follow`, one row per parent,
+  migration `20261222125420_task_follow`) and answers; a topic whose key numbers do not suffice for the task and its
+  sub-tasks still refuses the move (`409 conflict`, `keys_exhausted`).
+  The job `workitems.follow` (`agent_hub.workitems.follow`) then gives them the parent's topic in steps of at most 10,
+  each in the lock order below, and audits each as the route did before (`task.fields`, `cause` `parent_moved`, with
+  every value the move changed on it: the topic, `status`, `status_id` and `resolution_id` of the new topic's
+  workflow, `key_number`, `sprint_id`) and sends its frame.
+  Until a sub-task's step ran, readers see it in its old topic; `GET /v1/tasks/{task}/follow` says `running`, `done`
+  or `failed` with the counts of the parent's sub-tasks, which are tasks of the parent's workgroup (invariant 2).
+  A transient failure of a step is taken again after a pause, at most five times, then the follow ends `failed`
+  (`attempts_exhausted`); key numbers another task took meanwhile end it `failed` (`keys_exhausted`); the sub-tasks
+  left stay in their topic, and the next move of the parent starts a new follow.
+  A second move of the parent replaces the follow (the job takes the parent's topic as it is at each step, under
+  `TREE_LOCK`), and while a follow runs a write that would change a sub-task's topic - its type or its parent - is
+  `409 conflict`, `follow_running`; every other write of a sub-task lands and leaves its topic to the job, so no
+  request of a sub-task takes the trees' lock after the sub-task's row while a step moves it.
+  The follow is the repair of a call of ADR-1191 and runs whatever the feature switch says (ADR-1191 section 6); only
+  its read route, the agent tool's `task follow` and the line of the task page belong to the feature.
+  A writer that does not name the task in the setting `hub.subtask_follow` - the previous hub code, a session of the
+  owner - still moves the sub-tasks in its update through the trigger `task_subtask_topic`.
+  A move under another epic changes the epic every sub-task derives when its row is read: the request records that
+  their frames are owed (`frames` of the follow), and the job sends them in chunks of 50 once nothing is left to move,
+  without a lock of the trees - 500 frames read and sent in the request took 3 of 1,003 requests over 100 ms on a work
+  VM (V39); the job pauses 10 ms after each step and chunk, since it runs in the hub's process beside the requests.
+  A status and a sprint stay in the request: they hold 100 ms at 500 sub-tasks (V39).
   The epic of a task is derived when its row is read and stored nowhere.
   Invariant 3
   needs no exception.

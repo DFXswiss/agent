@@ -2233,10 +2233,26 @@ sub-task), a sub-task has a parent and its parent's topic, an epic has none, a t
 else `409 conflict` with `detail.reason` `hierarchy`.
 A parent holds at most 500 children (`413 quota_exceeded`, scope
 `task`).
-A task that moves to another topic takes its sub-tasks with it: each gets an audit row `task.fields` with
-`cause` `parent_moved`, the topic and every other value the move changed on it - `status`, `status_id` and
-`resolution_id` (the workflow of the new topic) and `key_number` (its key in the new topic, null for none); the moved
-task's own row names `key_number` likewise, and a status the workflow set without the request naming it.
+A task that moves to another topic takes its sub-tasks with it after the request (inventory V39): the request answers
+once the task is moved and its follow recorded, and the hub's job `workitems.follow` gives the sub-tasks the task's
+topic; each then gets an audit row `task.fields` with `cause` `parent_moved` under the person who moved the task, the
+topic and every other value the move changed on it - `status`, `status_id` and `resolution_id` (the workflow of the
+new topic), `key_number` (its key in the new topic, null for none) and `sprint_id`; the moved task's own row names
+`key_number` likewise, and a status the workflow set without the request naming it.
+A move whose sub-tasks find too few key numbers in the new topic is `409 conflict` with `detail.reason`
+`keys_exhausted`, as before.
+While the follow runs, a request that would change a sub-task's topic - its `issue_type`, `type_id` or `parent_id` -
+is `409 conflict` with `detail.reason` `follow_running`; it may be sent again once the follow ended; every other write
+of a sub-task meanwhile lands and leaves its topic to the job.
+`GET /v1/tasks/{task}/follow` (`task:read`) answers `{task_id, follow}`: `follow` null when the task's sub-tasks never
+followed a move of it, else `{state, topic_id, requested_at, finished_at, attempts, reason, subtasks, pending}` -
+`running`, `done`, or `failed` with `reason` `keys_exhausted` (another task took the topic's last key numbers) or
+`attempts_exhausted` (the job's step failed five times in a row), the topic the task was moved to, when, when it
+ended, the failed steps in a row, and the task's sub-tasks now and those without its topic; a tree lives in one
+workgroup, so every sub-task counted is one the reader reads (invariant 2).
+A failed follow is final; the next move of the task starts a new one, and a new move while one runs replaces it.
+A move of a task with sub-tasks under another epic follows the same way: the epic each sub-task derives changed, and
+their frames come from the job after the request (the follow runs, with `pending` 0, until they are sent).
 A task that
 leaves the level epic loses its colour in the same request (audited as `color: null`); `epic_id` is derived when a row
 is read and stored nowhere.
@@ -2288,7 +2304,9 @@ create exists of these).
 **Switched off**, a sub-task (made while the feature was on) keeps its parent's
 topic: `topic_id` for it is refused with that same `409` (integrity stays on, invariant 10, and no request is answered
 or audited as a change the database did not store, invariant 5); every other request is taken as before the feature,
-and a parent's move takes its sub-tasks along, each audited with `cause` `parent_moved`.
+and a parent's move takes its sub-tasks along after the request, each audited with `cause` `parent_moved` (the job
+`workitems.follow` runs in both switch states: it is the repair of a call of ADR-1191, section 6; its route
+`GET /v1/tasks/{task}/follow` is the feature's, `404` while it is off).
 
 **Keys for every writer.**
 A task that enters a topic with started keys gets its next number from the trigger
