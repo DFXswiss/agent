@@ -779,6 +779,54 @@ def test_an_unchanged_draft_is_read_by_the_reconciliation_of_its_repository(ops:
     assert [row[0] for row in _rows(ops, scene.task)] == ["woken"]
 
 
+def _review2(ops: Ops, repo: str, number: int, *, head: str, model: str | None, read: bool) -> None:
+    """A clean Review 2 comment of the head as the reader keeps it with its model (`model_read`: the model was read)."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, model,"
+        " model_read, author, at, read_at) VALUES (%s, %s, %s, %s, %s, 2, %s, 'no_defect', 0, %s, %s, 'dev-two', %s,"
+        " %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        number,
+        next(_COMMENTS),
+        head,
+        model,
+        read,
+        _now(ops),
+        _now(ops),
+    )
+
+
+def test_only_a_newest_review_2_of_the_policy_s_model_finishes_a_head(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1947 on ea74672f, through `facts.read` on the stored rows: where the policy names the model of
+    Review 2 for the base, a newest valid Review 2 of another model leaves the head unfinished, one whose model was
+    never read leaves the pull request unread (no case on data not read yet), and one of the model finishes it."""
+    from agent_hub.coordinator import texts as coordinator_texts  # noqa: PLC0415 - the policy reader of the facts
+
+    monkeypatch.setattr(coordinator_texts, "review2_model", lambda repo, base: "model-a" if base == "develop" else None)
+    scene = _incident(ops)
+    for repo, number, head in ((APP, 2184, HEAD_APP), (BACKEND, 7026, HEAD_BACKEND)):
+        _review(ops, scene.repos[repo], number, 1, "no_defect", head=head)
+    _review2(ops, scene.repos[APP], 2184, head=HEAD_APP, model="model-b", read=True)
+    _review2(ops, scene.repos[BACKEND], 7026, head=HEAD_BACKEND, model="model-a", read=True)
+
+    def read() -> tuple[dict[int, str | None], bool]:
+        with ops.hub.pool.connection() as connection:
+            found = facts.read(connection, UUID(scene.task), _now(ops))
+        assert found is not None
+        return {pull.number: pull.review2 for pull in found.pulls}, found.unread
+
+    assert read() == ({2184: None, 7026: "no_defect"}, False)  # another model: the app head stays unfinished
+    _advance(ops, 1)
+    _review2(ops, scene.repos[APP], 2184, head=HEAD_APP, model=None, read=False)  # newest, written before the column
+    assert read() == ({2184: None, 7026: "no_defect"}, True)  # its model is unknown: the pull request is unread
+    ops.desk.execute("UPDATE hub.core_review SET model = 'model-a', model_read = true WHERE run = 2 AND NOT model_read")
+    assert read() == ({2184: "no_defect", 7026: "no_defect"}, False)  # the newest of the model counts
+
+
 def test_a_reconciliation_that_stopped_after_its_first_page_is_no_read_and_the_completed_one_is(ops: Ops) -> None:
     """Review 1 finding 1 of #1490: the reader writes `hub.core_repo.read_at` with the repository's facts after the
     first page, and a hold of the rate guard can end the pass with the pull requests whose state differs still queued.

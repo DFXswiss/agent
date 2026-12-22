@@ -103,7 +103,8 @@ registration runs in one transaction:
    ADR-1882 decision 4: the hub alone judges a subagent's model, the runner checks only its syntax (rule E-76,
    ADR-1882 amendments of 2026-12-21 and 2026-12-22). H4c (ADR-1259 section 3, rule
    E-76, `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` (or without a known fact
-   `workflow`) is `rejected` `params_invalid`, one whose workflow file is `changed` or `new` against the default branch,
+   `workflow`) is `rejected` `params_invalid`, one whose workflow file is no state the default branch held (`changed`)
+   or one the branch added (`new`) (ADR-1259 amendment of 2026-12-21),
    or none of whose tags is a link of the task (`hub.pr_link`) under its epoch, is `rejected` `rights_denied` with its
    reason (`dispatch_pull: {refused}`); an accepted one answers the tag the hub matched (`dispatch_pull`), also on a
    repetition. The decision is one lookup per registration, reused for refusal and answer (ADR-1191). An accepted
