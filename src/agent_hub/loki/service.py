@@ -16,7 +16,7 @@ hub with the operation, the session, the attempt and the parameters. **Admission
    session's reports reach the hub through the device's outbox, the query by its own request, so a query sent right
    after a start can arrive before the report that names the access, and the runner's next attempt checks this step
    again, passing it only when the reported access is a permitted one. The retryable refusal comes only after steps 5
-   to 7 passed, since no report can change them. One statement decides both (`OUTSIDE_KIND`): a session really outside
+   to 8 passed, since no report can change them. One statement decides both (`OUTSIDE_KIND`): a session really outside
    keeps the refusal final (`NOT_ANTHROPIC`), also next to one whose access is not known;
 5. the hub holds a login at the log store (`config.LokiLogin`);
 6. the parameters pass the rules of `params`;
@@ -254,8 +254,11 @@ def _bounds(connection: Connection, operation: Operation, now: datetime) -> None
         raise Refused("limit_exceeded", TOO_MANY)
 
 
-def _checked(connection: Connection, operation: Operation, request: Request, now: datetime, configured: bool) -> Query:
-    """Steps 2 to 7 of the module docstring."""
+def _checked(
+    connection: Connection, operation: Operation, request: Request, now: datetime, configured: bool
+) -> tuple[Query, bool]:
+    """Steps 2 to 7 of the module docstring: the query, and whether the only sessions against it are ones whose access
+    is not known yet (the caller refuses that retryable once step 8 passed too)."""
     if operation.state not in OPEN_STATES:
         raise Refused("rights_denied", NOT_OPEN)
     if not operation.open:
@@ -278,11 +281,7 @@ def _checked(connection: Connection, operation: Operation, request: Request, now
         # retryable: the device's client sends an identical body once more after a broken reused connection
         # (`agent_runner.sync.http`), so a repeat must leave the operation its next attempt (a new number)
         raise Refused("upstream_error", REPEATED, retryable=True)
-    if outside is not None:
-        # only an access not reported yet, and nothing a report cannot change: the runner's next attempt asks again
-        # (module docstring, step 4)
-        raise Refused("rights_denied", NOT_KNOWN, retryable=True)
-    return query
+    return query, outside is not None
 
 
 def _audit(
@@ -326,8 +325,12 @@ def admit(connection: Connection, device: UUID, request: Request, now: datetime,
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     connection.execute(LOCK)
     try:
-        query = _checked(connection, operation, request, now, configured)
+        query, not_known = _checked(connection, operation, request, now, configured)
         _bounds(connection, operation, now)
+        if not_known:
+            # only an access not reported yet, and nothing a report cannot change: the runner's next attempt asks again
+            # (module docstring, step 4)
+            raise Refused("rights_denied", NOT_KNOWN, retryable=True)
     except Refused as refused:
         _audit(
             connection,

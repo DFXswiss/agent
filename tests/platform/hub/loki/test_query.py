@@ -391,6 +391,22 @@ def test_the_bounds(logs: Logs, setup: str, answer: dict[str, Any]) -> None:
     assert logs.audits()[0][4]["outcome"] == "limit_exceeded"
 
 
+@pytest.mark.parametrize(("setup", "message"), [("open_owner", service.RUNNING), ("owner_minute", service.TOO_MANY)])
+def test_an_unknown_access_leaves_the_final_answer_of_a_bound(logs: Logs, setup: str, message: str) -> None:
+    """No report lifts a bound of the task owner: its final refusal comes before the retryable one."""
+    _task, session, operation = ready(logs)
+    logs.desk.execute("UPDATE hub.session SET model_access = NULL WHERE id = %s", session)
+    owner = logs.scene.writer.id
+    if setup == "open_owner":
+        logs.earlier(owner=owner, task=new_id(), count=service.MAX_OPEN_OWNER)
+    else:
+        logs.earlier(owner=owner, task=new_id(), count=service.MAX_PER_MINUTE_OWNER, finished=True)
+    assert logs.answer(operation, session) == failed("limit_exceeded", message)
+    assert logs.store.requests == []
+    assert operation not in [row[0] for row in logs.queries()]
+    assert logs.audits()[0][4]["outcome"] == "limit_exceeded"
+
+
 def test_old_and_stale_queries_do_not_count(logs: Logs, store: LogStore) -> None:
     task, session, operation = ready(logs)
     owner = logs.scene.writer.id
