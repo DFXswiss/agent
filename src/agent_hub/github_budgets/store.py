@@ -447,8 +447,9 @@ PRIOR_WORDS = (
 
 def _needed(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> bool:
     """Whether the fold needs a budget of a report (ADR-1914 section 2b): requests counted or held, a breakdown, or a
-    word the hours do not have yet - the device's first word on the budget, another limit, a new window, a remaining
-    lower than the device's word (consumption, also of other consumers) or the device's first report in this hour (its
+    word the hours do not have yet - the device's first word on the budget, another limit in the device's window (the
+    limit a reporter of an older window names `WORD_UPSERT` does not take, Review 1 of a6f8aa2), a new window, a
+    remaining lower than the device's word (consumption, also of other consumers) or the device's first report in this hour (its
     word's `received_at` before the hour). An idle budget whose word did not move is folded by nothing, so the kept
     reports grow with use, not with time. The comparison is with the device's merged word (`hub.github_budget_word`:
     the word of the newest window any of its reporters named, the lowest remaining within it), so a kept budget
@@ -462,7 +463,7 @@ def _needed(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> bool:
     limit, remaining, reset_at, received_at = prior
     hour = now.replace(minute=0, second=0, microsecond=0)
     return bool(
-        item.limit != limit
+        (item.limit != limit and item.reset >= reset_at.timestamp())
         or item.reset > reset_at.timestamp()
         or (item.reset == reset_at.timestamp() and item.remaining < remaining)
         or received_at < hour

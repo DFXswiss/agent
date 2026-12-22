@@ -989,6 +989,9 @@
   "src/agent_hub/operations/reviews.py": {
    "POSTED_MAX": "answer"
   },
+  "src/agent_hub/orgs/access.py": {
+   "PAGE_MAX": "page"
+  },
   "src/agent_hub/orgs/admit.py": {
    "MAX_DETAIL_DEVICES": "answer"
   },
@@ -3446,6 +3449,10 @@
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
+  },
+  "contracts/api/org-access.response.json": {
+   "/$defs/passkey/properties/session_list/maxItems": "answer",
+   "/properties/members/maxItems": "page"
   },
   "contracts/api/org-agent-profile-put.request.json": {
    "/properties/operations/maxItems": "answer"
