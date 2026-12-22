@@ -481,3 +481,172 @@ P4 (notices) sends no GitHub request.
 
 No label write exists in this part.
 The label `ci` is set by `comments.label_first`, a session operation, which the coordination inventory assigns to P11a.
+
+## 8. Verdict per row
+
+The verdicts are those of [ADR-2032](../adr/2032-webhook-deliveries-replace-github-reads.md) section 3.3, and the events and payload fields are those of [webhook-facts.md](webhook-facts.md).
+The packages are the work packages S0 to S12 of the ADR's section 9.
+
+The verdict codes:
+
+- `a`: replaced completely, the fact comes from stored deliveries and this call site's request is removed.
+- `b`: replaced except for a reconciliation read of the hub's synchronizer on a stated interval.
+- `c-event`: computed by GitHub and carried by no delivery, read once by the hub after a delivery says its inputs changed.
+- `c-key`: carried by no delivery and immutable per key, read once per key and kept.
+- `c-content`: a content transfer, which stays.
+- `c-token`: a token or identity exchange, which stays.
+- `write`: a write at GitHub, which stays and is confirmed by its own delivery.
+- `none`: sends nothing at this commit.
+
+| ID | Verdict | Fact comes from | Read that remains | Package |
+|---|---|---|---|---|
+| B-001 | `a + c-event` | `pull_request` every action for the pull, `push`, `create`, `delete` for the tips | the hub's batched merge-state read per pair of head and base commit | S11 |
+| B-002 | `c-event` | the hub's mirror of the merge state | one batched read per pair of head and base commit after a `push` | S11 |
+| B-003 | `a + c-event` | `pull_request` every action | the hub's merge-state read per pair of head and base commit | S11 |
+| B-004 | `a` | `push`, `create`, `delete` | none | S11 |
+| B-005 | `a + c-key` | the commit lists of `push` to the base and to the head | the kept compare per pair of commits where the lists are capped or broken | S11 |
+| B-006 | `c-content` | no delivery, the commit object names the tree of the merge | the read, only for a pull the mirror shows as conflicting or behind | - |
+| B-007 | `c-content` | no delivery, the tree lists the files of the merge | the read, only for a pull the mirror shows as conflicting or behind | - |
+| B-008 | `c-content` | no delivery, file contents of the merge | the read, at most 20 blobs per merge before the archive | - |
+| B-009 | `c-content` | no delivery, the archive of the base tip | one tarball per commit, kept on disk | - |
+| B-010 | `a` | `push` to the head branch, the echo of the keeper's own ref update | none | S11 |
+| B-011 | `a` | `pull_request` every action (state and base ref) | none | S11 |
+| B-012 | `c-key` | the hub's kept file list per head and base | one read per head and base, kept | S6 |
+| B-013 | `c-content` | no delivery, the head's tree as base of the new tree | the read, once per merge | - |
+| B-014 | `c-key` | the hub's kept compare per pair of commits | one compare per pair of commits, kept | S6 |
+| B-015 | `write` | its effect shows in the commit and the `push` that follow | the write | - |
+| B-016 | `write` | its effect shows in the `push` of the ref update | the write | - |
+| B-017 | `write` | `push` to the head branch confirms it | the write | - |
+| B-018 | `c-key` | the hub's kept commit per SHA | one read per commit, kept | S6 |
+| B-019 | `c-event` | `push` to the base that names the path | one read per such `push`, the parsed rule kept | S6 |
+| B-020 | `c-key` | the hub's kept file list per head and base | one read per head and base, kept | S6 |
+| B-021 | `a + c-event` | `pull_request` every action (state and draft) | the hub's merge-state read per pair of head and base commit | S11 |
+| B-022 | `a` | `pull_request` `closed` with `merged` and `merge_commit_sha` | none | S11 |
+| B-023 | `a + c-event` | `pull_request` every action (state, head, base) | the hub's merge-state read per pair of head and base commit | S11 |
+| B-024 | `a + c-key` | `pull_request_review`, `issue_comment`, `pull_request` | the kept commit list per head | S11 |
+| B-025 | `a + c-event + c-key` | `pull_request`, `pull_request_review`, `check_run`, `check_suite`, `status`, `workflow_run` | the kept files per head and base, and the parsed base files after a `push` | S11 |
+| B-026 | `write` | `pull_request` `closed` with `merged` confirms it | the write | - |
+| B-027 | `write` | `issue_comment` `created` confirms it | the write | - |
+| B-028 | `a` | `pull_request` `synchronize` and `opened` (the head) | none | S11 |
+| B-029 | `write` | `workflow_run` `requested` confirms it | the write | - |
+| B-030 | `a + c-key` | `pull_request` actions with their sender, `issue_comment`, `repository` | the kept files and compares of the review facts | S11 |
+| B-031 | `write` | `pull_request` `ready_for_review` confirms it | the write | - |
+| B-032 | `a` | `pull_request` `closed` with `merged`, `merged_by`, `merge_commit_sha` | none | S11 |
+| B-033 | `a` | `pull_request` `closed` with the head and the base | none | S11 |
+| B-034 | `a + c-event` | `repository` for the default branch, `push` that names the override path | one read of the override per such `push`, the parsed rule kept | S11 |
+| B-035 | `a + c-key + c-event` | `issue_comment`, `pull_request`, `push` that names `REVIEW.md` | the kept files, commit and compares per head, the parsed rules per `push` | S11 |
+| B-036 | `none` | switched off, else `pull_request` every action | none | S11 |
+| B-037 | `none` | switched off, else `pull_request` (the head of each open pull) | none | S11 |
+| B-038 | `none` | switched off, else `pull_request` and the hub's merge state | none | S11 |
+| B-039 | `a` | `check_run`, `check_suite`, `status` | none | S11 |
+| B-040 | `none` | switched off, else the rules kept after `repository_ruleset` | none | S11 |
+| B-041 | `a` | `status` with its `sender` | none | S11 |
+| B-042 | `none` | switched off, else the kept file list per head and base | none | S11 |
+| B-043 | `none` | switched off, else the facts of B-035 and `pull_request_review_thread` | none | S11 |
+| B-044 | `none` | switched off, else the facts of B-035 and kept trees per commit | none | S11 |
+| B-045 | `none` | switched off, no delivery carries an Actions variable | none | S11 |
+| B-046 | `none` | switched off, else a write confirmed by `check_run` | none | S11 |
+| B-047 | `none` | switched off, else `workflow_run` `requested` with its status | none | S11 |
+| B-048 | `none` | switched off, else a write confirmed by `workflow_run` | none | S11 |
+| B-049 | `b` | `installation` with its `events` and `permissions` | one read of the hub per App per hour | S5 |
+| B-050 | `c-token` | no delivery, a token is issued | one exchange per token lifetime | - |
+| B-051 | `b` | `installation`, `installation_repositories` | one reconciliation read of the hub per hour | S5 |
+| B-052 | `c-token` | no delivery, the identity of a token | one read per daemon start | - |
+| B-053 | `c-token` | no delivery, the revocation of a token | the call, once per disconnected token | - |
+| B-054 | `a` | `pull_request` every action (state, head, base, draft, labels, title) | none | S10 |
+| B-055 | `a` | `pull_request` every action | none | S10 |
+| B-056 | `a` | `issue_comment` `created`, the command parsed at projection | none | S10 |
+| B-057 | `b` | kept until `member`, `team`, `membership` or `organization` | one read per author, again at most hourly | S10 |
+| B-058 | `c-event` | `push` to the base that names `.agent/ci.json` | one read per such `push`, the parsed definition kept | S10 |
+| B-059 | `c-content` | no delivery, the code the checks run on | one tarball per accepted head | - |
+| B-060 | `a` | `issue_comment`, the A38 review record parsed at projection | none | S10 |
+| B-061 | `a` | `pull_request` `opened` with the author's ID | none | S10 |
+| B-062 | `a + c-key` | `issue_comment`, `pull_request` | the kept commit and compares per head | S10 |
+| B-063 | `a` | `workflow_run` with `head_sha` and the workflow's path | none | S10 |
+| B-064 | `a` | `issue_comment`, `pull_request` `labeled` with its time | none | S10 |
+| B-065 | `a` | `workflow_run` with its event, name, status and creation time | none | S10 |
+| B-066 | `write` | `workflow_run` `requested` confirms it | the write | - |
+| B-067 | `a + c-event` | `repository` for the default branch, `push` that names `pr-guard.json` | one read per such `push`, the parsed list kept | S10 |
+| B-068 | `a` | `workflow_run` with `head_sha` and its creation time | none | S10 |
+| B-069 | `c-key` | the hub's kept inputs per workflow file and commit | one read per workflow and head commit, the parsed inputs kept | S10 |
+| B-070 | `a` | `pull_request` `synchronize` (the head) | none | S10 |
+| B-071 | `write` | `workflow_run` `requested` confirms it | the write | - |
+| B-072 | `c-event` | `push` to the base that names the declaration files | one read per such `push`, the parsed series kept | S10 |
+| B-073 | `c-event` | `push` to the base that names a path below the series directory | one read per such `push`, the names kept | S10 |
+| B-074 | `c-key` | the hub's kept file list per head and base | one read per head and base, kept | S10 |
+| B-075 | `c-key` | the hub's kept requirement lines per blob | one read per new ID migration and blob, the parsed lines kept | S10 |
+| B-076 | `c-event` | `push` to the base that names `released.txt` | one read per such `push`, the parsed list kept | S10 |
+| B-077 | `a + c-key` | the commit lists of `push` to the release head and base | the kept compare per pair of commits where the lists are capped | S10 |
+| B-078 | `write` | `pull_request` `opened` confirms it | the write | - |
+| B-079 | `write` | `status` confirms it | the write | - |
+| B-080 | `write` | `check_run` `created` and `completed` confirm it | the write | - |
+| B-081 | `b` | `installation` with its `events` | one read of the hub per App per hour | S5 |
+| B-082 | `c-token` | no delivery, a token is issued | one exchange per token lifetime | - |
+| B-083 | `c-token + b` | no delivery for the manifest exchange, `installation` for the installations | the operator's setup calls, once per setup | - |
+| B-084 | `c-token` | no delivery, a token is issued | one exchange per build step | - |
+| B-085 | `a` | `push`, `create`, `delete` for the branch head | none | S8 |
+| B-086 | `a + c-key` | the commit lists of `push` to the branch | the kept compare per pair of commits where the lists are capped | S8 |
+| B-087 | `c-content` | no delivery, the recipe files of the build | the read, 2 files per fetch step | - |
+| B-088 | `c-content` | no delivery, the head archive of the build | one tarball per build | - |
+| B-089 | `c-content` | no delivery, the source of an external image | the git transfer, once per build | - |
+| B-090 | `c-token` | no delivery proves that the owner's own token reads the commit | one read per session start with a skill source | - |
+| B-091 | `c-content` | no delivery, the tree of the skill set | one read per commit not kept on disk | - |
+| B-092 | `c-content` | no delivery, the skill files | one read per file of a commit not kept on disk | - |
+
+### Rows that needed judgement
+
+- B-006 to B-009 and B-013: content, so they stay and carry no package, but their trigger changes with S11 from the tick to a pull the mirror shows as conflicting or behind.
+- B-010: a compare by its endpoint, but it only asks whether the keeper's own ref update arrived, which the `push` echo of that write answers, so `a`.
+- B-018: the `push` payload carries commit messages, but a capped or missing `push` would lose the note, so the nearest rule is a commit read for a fact, `c-key`.
+- B-023 and B-025: an attempt must ask GitHub today (`UNFRESH_KINDS`); the verdict takes the mirror as that fresh source once its comparison passed, and the merge call itself refuses a moved head.
+- B-024: no rule names `pulls/{n}/commits`; the list is fixed per head, so `c-key`, beside the reviews and comments from deliveries.
+- B-030, B-034 and B-067: `GET {r}` is read only for the default branch, which the `repository` event carries, so that part is `a`.
+- B-036 to B-038, B-040 and B-042 to B-048: the approval gate is switched off in every environment of the shipped policy, so `none`, also for its two writes.
+- B-039 and B-041: helpers the gate shares with the auto-merge attempt, which is live, so they keep the verdict of their facts.
+- B-045: an Actions variable is carried by no delivery and fits no rule; the row is `none` only because the gate is off, and it would need a kept read by event if the gate is switched on.
+- B-053: a `POST`, but it is a token revocation, so rule 15 and `c-token`, not `write`.
+- B-062: the guard's check of a comment also reads the head commit and compares for covering heads, so `c-key` beside the facts from deliveries.
+- B-069: contents at a commit, not at a branch head, so immutable per key and `c-key` instead of `c-event`.
+- B-075: a blob, but read only for the fact of its requirement lines and immutable per blob, so `c-key` instead of `c-content`.
+- B-083: an operator command with a manifest exchange and one installation read; it stays as it is and carries no package.
+- B-085 and B-086: facts of the central builds, not transfers, so they take the mirror with the build heads of S8.
+- B-090: the branch tip alone would be `a`, but the read also proves that the task owner's own connection reads the commit, so it stays as an identity read, `c-token`.
+
+### Counts
+
+- `a`: 20 rows.
+- `a + c-event`: 6 rows.
+- `a + c-key`: 6 rows.
+- `a + c-event + c-key`, in either order: 2 rows.
+- `c-event`: 6 rows.
+- `c-key`: 7 rows.
+- `c-content`: 11 rows.
+- `c-token`: 6 rows.
+- `c-token + b`: 1 row.
+- `b`: 4 rows.
+- `write`: 12 rows.
+- `none`: 11 rows.
+- All: 92 rows.
+
+### Per loop after the plan
+
+- Branch keeper: the tick and its two GraphQL batches end; what remains is, per pull the mirror shows as conflicting or with a migration finding, up to 6 git reads plus blobs or one tarball, and 3 writes per merge.
+- Conflict watch: every request of its round ends; the hub keeps one `contents` read per `push` that names `CONTRIBUTING.md` and one file list per head and base.
+- Moved target: its REST reads end; the check reads the mirror's state, draft and merge state.
+- Auto-merge facts: the reads of an unsettled attempt, of a dispatch and of a Ready order end; the dispatch and the Ready mutation stay as writes.
+- Auto-merge attempt: its reads end once the mirror is its source; the merge call and the class comment stay, 2 writes per attempt.
+- Approval gate: nothing is sent today; switched on, it would read the mirror and keep 1 check-run write per changed verdict.
+- Outcomes: the round and its up to 240 reads per hour end; `pull_request` `closed` books the outcome.
+- Obligations: the reads per merged pull end; the hub keeps the files, commit and compares per head of the review facts.
+- App events read: the device's hourly `GET /app` ends; the hub keeps 1 read per App per hour.
+- CI poll, open pulls: 60 polls per hour per repository end; nothing remains.
+- CI poll, orders: the poll ends; 1 permission read per command author remains, again at most hourly.
+- CI poll, definition and archive: the definition is read once per `push` that names it; 1 tarball per accepted head remains.
+- CI poll, Review 1 hold: the comment reads end; the kept commit and compares per head remain for the guard's count.
+- CI poll, migrations: the reads per poll end; 1 read per `push` that names a series path and 1 file list per head and base remain.
+- CI poll, release rules: the compare per poll ends; 1 kept compare per pair of commits remains where the `push` lists are capped.
+- CI gate and light dispatch: the run, comment and event reads end; 1 read per workflow file and head commit and 1 dispatch per workflow and head remain.
+- CI status and check-run writes: unchanged, 1 write per check state change.
+- Central builds: the branch and compare reads take the mirror; the token exchange, the recipe files, the tarball and the git transfer stay.
+- Skills fetch: unchanged, 1 pin per session start and the tree and blobs once per commit.
+- Others: token mints stay at about 1 per token key per hour; the installation reads move to the hub's hourly read.
