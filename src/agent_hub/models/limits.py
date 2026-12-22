@@ -162,9 +162,11 @@ and 24 hours - the first of them confirms the block.
 **The runner's own check** (ADR-818 section 5): a runner that refuses an access order provisions nothing and reports
 `access_refused`. `refuse` keeps that as a limit of kind `runner_refused` on the access the order named, with the
 runner's reason: for `RUNNER_REFUSED_TIME`, on that device only, and for a record only while its version is the
-refused one. It is the state of nobody else: another device may open the same record. An own API key and the platform
-key of a platform device cannot run out and have no access key; their refusal is kept under `apikey:<owner>` and
-`platform:<device>`. `refused` answers until when an access is refused on a device.
+refused one. It is the state of nobody else: another device may open the same record. The one exception is the
+organization's record of a further program, which a refusal by a central executor that serves the session's relay
+bars for the sessions that relay serves (`access.org_program_step`, ADR-1882 decision 4). An own API key and the
+platform key of a platform device cannot run out and have no access key; their refusal is kept under `apikey:<owner>`
+and `platform:<device>`. `refused` answers until when an access is refused on a device.
 
 Readers: `active`, `states` and `of` give the limits that hold now; `state` is the one state of a subscription for
 "My subscriptions", the model picker and the decision alike (`blocked` before `exhausted` before `deferred`:
