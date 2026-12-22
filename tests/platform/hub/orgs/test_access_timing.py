@@ -2,7 +2,9 @@
 within 100 ms in the hub's process, and every database statement of it stays within 100 ms, on a real PostgreSQL with
 an organization of `MEMBERS` members whose accounts carry the history the hub keeps forever (E-66): per member
 `PASSKEYS` passkeys and one removed, `LIVE` valid sessions and `ENDED` ended or expired ones, `AGENTS` active agent
-pairings and `REVOKED` revoked ones; beside it `OTHERS` accounts of other organizations with the same history.
+pairings and `REVOKED` revoked ones; beside it `OTHERS` accounts of other organizations with the same history. The
+seeded members join at the organization's genesis entry (`joined_seq` 0), an entry its log holds: the route reads a
+member only with its joining entry, as the log projection writes every member.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`): the first page of the hub's largest size and the next page, `CALLS` times each. Every statement of the
@@ -45,7 +47,7 @@ CREATE TEMP TABLE seed_user ON COMMIT DROP AS
   SELECT {V7} AS id, i < %(members)s AS here FROM generate_series(0, %(members)s + %(others)s - 1) i;
 INSERT INTO hub.principal (id, kind, created_at) SELECT id, 'user', %(now)s - interval '90 days' FROM seed_user;
 INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)
-  SELECT %(org)s, id, 'user', 'member', 1 FROM seed_user WHERE here;
+  SELECT %(org)s, id, 'user', 'member', 0 FROM seed_user WHERE here;
 INSERT INTO hub.passkey (credential_id, user_id, public_key, created_at, last_used_at, removed_at)
   SELECT decode(md5(u.id::text || k), 'hex'), u.id, decode('04' || repeat('00', 64), 'hex'),
     %(now)s - k * interval '1 day', %(now)s - interval '1 hour',
