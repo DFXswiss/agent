@@ -10,6 +10,7 @@ from __future__ import annotations
 import gc
 import time
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -141,19 +142,26 @@ def attempts(outbox: Outbox, migrated_db: HubDatabase) -> str:
 def test_the_session_of_a_work_vm_sample_holds_the_bound_with_placed_runs(outbox: Outbox, attempts: str) -> None:
     """ADR-1776: a work VM sample's session may be one whose test run the hub placed on the pushing device
     (`handlers_metrics.session_of_workvm`). Its common path keeps the statement from before, unchanged; only a sample
-    that statement would refuse reads `hub.run_placement` as well (`PLACED_ON`). Both are measured in turn, `CALLS` x 20
-    times each, for a session with `ATTEMPTS` ended attempts on another device, the slowest of each printed."""
+    that statement would refuse reads `hub.run_placement` as well (`PLACED_ON`; for a whole item `PLACED_MANY`, here
+    with the 1000 sessions a metrics item may name at most). All are measured in turn, `CALLS` x 20 times each, for a
+    session with `ATTEMPTS` ended attempts on another device, the slowest of each printed."""
     measured = attempts
     # the common path keeps develop's one statement; a sample it would refuse also reads the placed runs (PLACED_ON),
     # here for a session with 200,000 attempts on another device, the probe's worst case
     assert handlers_metrics.SESSION_OF_WORKVM == SESSION_BEFORE
-    slowest = {"before (the common path, unchanged)": 0.0, "the probe of placed runs, after a refusal": 0.0}
+    many = [measured, *(str(uuid4()) for _ in range(999))]
+    slowest = {
+        "before (the common path, unchanged)": 0.0,
+        "the probe of placed runs, after a refusal": 0.0,
+        "the probe of an item's 1000 sessions, after a refusal": 0.0,
+    }
     names = tuple(slowest)
     with outbox.hub.pool.connection() as connection:
         for _ in range(CALLS * 20):
             for name, query, params in (
                 (names[0], SESSION_BEFORE, (measured,)),
                 (names[1], handlers_metrics.PLACED_ON, (measured, outbox.device.id)),
+                (names[2], handlers_metrics.PLACED_MANY, (many, outbox.device.id)),
             ):
                 begun = time.perf_counter()
                 connection.execute(query, params).fetchone()
