@@ -41,7 +41,7 @@ import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
 import { countsScope } from '../../../core/tasks/counts';
 import { isWorkState, withWorkState } from '../../../core/tasks/workStates';
-import { NONE, ORDERS, type Order, parseFilter, withOpen } from '../../../core/tasks/filters';
+import { NONE, ORDERS, type Order, parseFilter, withOpen, withQuery } from '../../../core/tasks/filters';
 import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
 import { HANDLING_COLUMN, taskHandlingOn, viewColumns } from '../../../core/tasks/handling';
 import { clientFiltered, readableWorkgroups } from '../../../core/tasks/overview';
@@ -115,6 +115,8 @@ import {
   YES,
 } from './listAddress';
 import { useViews, ViewsBar } from './ViewsBar';
+import { QueryBar } from './QueryBar';
+import { useQuery } from './useQuery';
 import '../../../core/i18n/lazy/analysis';
 import '../../../core/i18n/lazy/calm';
 import '../../../core/i18n/lazy/mainagent';
@@ -166,7 +168,10 @@ const VIEW_KEYS = [
 ] as const;
 /** The task state (`?work_state=`, one of the five states of the DFX Work design, `core/tasks/workStates.ts`). */
 const WORK_STATE = 'work_state';
-const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP, KEPT, WORK_STATE];
+/** The text of a query of the query language (`?query=`, ADR-906 section 6, WM-11): only while the hub has work management
+ *  on; a saved view keeps none (the saved filter keeps a query, `QueryBar`). */
+const QUERY = 'query';
+const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP, KEPT, WORK_STATE, QUERY];
 /** A button among the tools of the page's head (the design's quiet button). */
 const HEAD_BUTTON =
   'inline-flex min-h-11 items-center rounded border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 ' +
@@ -370,7 +375,14 @@ export function OverviewScreen() {
   // the task state of the filter bar (`?work_state=`): the hub's filter of the list key, so the list and the counters
   // hold exactly the tasks of that state (`withWorkState`)
   const workState = isWorkState(address[WORK_STATE]) ? address[WORK_STATE] : null;
-  const key = withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState);
+  // the query of the query language (ADR-906 section 6, WM-11): its hub part joins the list key, its browser part
+  // narrows the loaded rows (`useQuery`); a text that is no query applies nothing and says why
+  const queryText = personOn ? address[QUERY]! : '';
+  const query = useQuery(org, queryText, userId, personOn);
+  const key = withQuery(
+    withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState),
+    query.hub,
+  );
   // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
   // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the filter bar
   // shows each as a chip that clears it
@@ -416,6 +428,7 @@ export function OverviewScreen() {
       githubOrg: tickets.githubOrg,
       githubRepo: tickets.githubRepo,
       columns: listFilters,
+      query: query.part,
     }) || table.notUnique;
   // the board's number per column is the hub's `by_work_state` of the counters above, only where they count exactly
   // the board's list: the same organizations, no filter of the browser, and none the counters leave out (the situation,
@@ -508,7 +521,8 @@ export function OverviewScreen() {
     table.filters.length > 0 ||
     table.notUnique ||
     ticketFiltered(activeTickets);
-  const filtered = others || mine || workState !== null || situation !== null || search.trim() !== '';
+  const filtered =
+    others || mine || workState !== null || situation !== null || search.trim() !== '' || queryText.trim() !== '';
   // "Reset" of the filter card clears every filter in one change of the address - the search, the situation, the task
   // state, "My tasks", the order and every other filter - and the ones of the page's state
   const resetChanges = {
@@ -522,6 +536,7 @@ export function OverviewScreen() {
     [SITUATION]: null,
     [WORK_STATE]: null,
     [SORT_KEY]: null,
+    [QUERY]: null,
     ...ticketChanges(NO_FILTERS),
     ...tableChanges(address, [], false),
   };
@@ -864,6 +879,17 @@ export function OverviewScreen() {
         active={filtered || order !== ORDERS[0]}
         onReset={reset}
       />
+      {personOn && (
+        <QueryBar
+          org={org}
+          userId={userId}
+          text={queryText}
+          names={query.names}
+          problem={query.problem}
+          scanning={query.part !== null && query.part.where !== null}
+          onApply={(next) => write({ [QUERY]: next })}
+        />
+      )}
       {active.length > 0 && (
         // the filters without a field of their own: in words, each a quiet button that clears it
         <p className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm" data-testid="tasks.filter.actives">
@@ -915,6 +941,7 @@ export function OverviewScreen() {
               githubOrg={tickets.githubOrg}
               githubRepo={tickets.githubRepo}
               columns={listFilters}
+              query={query.part}
               notUnique={table.notUnique}
               showWorkgroup
               group={mode === 'board' ? null : group}
@@ -936,6 +963,7 @@ export function OverviewScreen() {
               workgroupOptions={places.map((item) => ({ id: item.wg, label: placeName(item) }))}
               githubOrg={tickets.githubOrg}
               githubRepo={tickets.githubRepo}
+              query={query.part}
               labelFilter={labels}
               onLabelFilter={setLabels}
               config={table}
