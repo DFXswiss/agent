@@ -30,6 +30,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
+- Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the violation [V60](#v60), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
 - Since #1891: `GET /v1/monitoring/overview` is the violation [V57](#v57), until then held in M17; the counts above hold it.
@@ -1839,6 +1840,18 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - Each run sent its requests into one or two holds of 500 ms, because the requests no longer wait for them.
   - Without another holder, at the volume above: changed 8.8 / 7.6 / 3.3, the same one again 3.4 / 3.3 / 2.4; the job's statements at most 0.52 ms.
   The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+
+### V60
+
+- Call: no route; the statements of the hub job `capacity.rebalance` (every 15 s in every hub process, `agent_hub.capacity.rebalance.run`: the clearing of unanswered release marks, the queue rule of ADR-953, the moves of ADR-631 and the balancing moves of ADR-1452), work package ML-14 of ADR-2020 (`docs/platform/runner-host-inventory.md`, defect d).
+- Cells over 100 ms, production of 2026-12-22 (the hub's figures named in the brief of ML-14, not measured by a pull request): the job's `pg_advisory_xact_lock` of the global audit lock (`AUDIT_LOCK`, `rebalance._locked`) waited 150 ms to 2.1 s.
+- Cause: the job took the audit lock with a waiting `pg_advisory_xact_lock` in three places - `rebalance._locked` (every release it asks: ADR-631, ADR-953 through `rebalance.consider`, and the balancing moves), `marks.expire` and the once-per-cooldown read of `stuck.record`; every audited write of the hub holds that lock until its commit, so the job waited for whichever writer held it, as long as that writer's transaction and commit lasted.
+- Repair: #2058, the job takes the lock only with `pg_try_advisory_xact_lock` (`marks.audit_lock`); while another transaction holds it, the step is rolled back (`marks.AuditHeld`), the pass of that step ends, and the next round asks.
+  No timeout, no raised limit and no error: a skipped step leaves nothing behind and is done 15 s later.
+- Measured by #2058 on a work VM with 1 core and PostgreSQL 16, a freshly migrated hub database: the three steps called as the job owns them (`timing.attributed`, the hub's own statement figures), 20 calls each, every call sent into a hold of 500 ms of the audit lock by another transaction (20 ms between holds).
+  - Before, the statement of develop c6cef679 (`SELECT pg_advisory_xact_lock(%s)`, shape `a7d32fa8d7cc`) at the three places: 60 of 60 calls over 100 ms, each step's median 496.7 to 498.8 ms and slowest 501.6 to 506.0 ms; the lock statement alone 20 of 20 over per step, slowest 500.8 (`_locked`), 502.2 (`expire`) and 505.3 ms (`record`) - the rest of each hold.
+  - After, #2058: each step 20 of 20 calls skipped at once; the lock statement `SELECT pg_catalog.pg_try_advisory_xact_lock(%s)` at most 0.1 ms, the slowest call 0.5 ms; 0 of 60 calls and 0 statements over 100 ms.
+- The timing test `tests/platform/hub/capacity/test_rebalance_lock_timing.py` (the job `timing` of CI) runs ten whole rounds of the job per kind of its work - short device, unanswered mark, stuck start, no room, balancing move - into such holds and asserts every statement of the owner `job capacity.rebalance` within 100 ms; CI has not run it yet, so the job stays a violation until it does (owner order of 2026-12-19).
 
 ## Held
 
