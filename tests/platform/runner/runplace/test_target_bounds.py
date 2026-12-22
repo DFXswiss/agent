@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -66,6 +66,14 @@ class Hub:
         return dict(answer)
 
 
+async def _no_job(*_args: Any, **_kwargs: Any) -> None:
+    raise AssertionError("no job runs in this test")
+
+
+async def _no_result(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+    raise AssertionError("no result is concluded in this test")
+
+
 class Runs:
     """The parts of `TestRuns` a target uses before and after the job: its work VMs, its store, its scratch."""
 
@@ -73,7 +81,12 @@ class Runs:
         self.refuse = refuse
         self.policy = policy
         self.deleted: list[str] = []
-        self.clock = lambda: 0.0
+        self.clock: Callable[[], float] = lambda: 0.0
+        self.tick: Callable[[float], Awaitable[None]] = asyncio.sleep
+        self.spool_keep = 0
+        # the job and its end, replaced by a test that runs `Target._run` (`TestRuns._execute_job`, `TestRuns.conclude`)
+        self._execute_job: Callable[..., Awaitable[None]] = _no_job
+        self.conclude: Callable[..., Awaitable[dict[str, Any]]] = _no_result
 
         async def obtain(holder: Any, **_kwargs: Any) -> Any:
             if self.refuse is not None:
@@ -583,7 +596,7 @@ def test_a_transfer_that_outlives_the_lifetime_gives_the_attempt_up_and_the_vm_g
         @contextlib.asynccontextmanager
         async def opened() -> AsyncIterator[Socket]:
             await asyncio.Event().wait()  # the source never comes
-            yield Socket()
+            yield Socket([])
 
         return opened()
 
