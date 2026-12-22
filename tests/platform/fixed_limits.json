@@ -2479,6 +2479,7 @@
    "MAX_SKEW": "time"
   },
   "src/agent_hub/reports/view.py": {
+   "BANDS_MAX": "page",
    "PROBES_MAX": "page",
    "VELOCITY_MAX": "page",
    "WORKGROUPS_MAX": "page"
@@ -4998,6 +4999,7 @@
   },
   "contracts/api/org-topic-cumulative-flow.response.json": {
    "/properties/report/properties/days/items/properties/bands/anyOf/0/items/properties/count/maximum": "integer",
+   "/properties/report/properties/days/items/properties/bands/anyOf/0/maxItems": "page",
    "/properties/report/properties/days/maxItems": "page",
    "/properties/report/properties/figures/anyOf/0/properties/open/anyOf/0/maximum": "integer"
   },

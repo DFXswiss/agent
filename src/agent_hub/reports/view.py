@@ -11,7 +11,12 @@ cursor, by key ("Freshness").
   done tasks it held at its completion (`completed`), in the board's unit, and the average of `completed` over the
   sprints of the page.
 - **Cumulative flow** of a topic (`cumulative_flow`): per day the number of its tasks per status (`bands`, one per
-  category and own status, the default status of a category with `status_id` null).
+  category and own status, the default status of a category with `status_id` null). A page holds at most
+  `BANDS_KEPT` statuses - the most live statuses of one workflow and the three default statuses -, the same on every
+  day of the page; where more statuses have tasks on a day of the page (statuses archived, or the topic given another
+  workflow, within the page), it keeps the `BANDS_KEPT` with the most tasks summed over the page's days - ties in the
+  order of the bands - and folds the rest into one more band `other` (`category` `other`, `status_id` null), so a
+  day holds at most `BANDS_MAX` bands. The sums count the reader's tasks alone, like every figure ("Who counts").
 - **Created against resolved** of a topic (`created_resolved`): per day how many tasks entered the topic and how many
   reached the category `completed` in it, and both summed from the first day of the page.
 
@@ -83,6 +88,7 @@ from agent_hub.reports import projection
 from agent_hub.reports.projection import ALL, CATEGORIES, CREATED, RESOLVED, SPRINT_SERIES, TOPIC_SERIES, Vector
 from agent_hub.tasks import days
 from agent_hub.tasks.fields import topic_known
+from agent_hub.workflows import store as workflows
 from agent_hub.workplan import store as sprints
 
 Connection = psycopg.Connection[Any]
@@ -98,6 +104,13 @@ WINDOW_DEFAULT = 30
 CURRENT_LAG = timedelta(seconds=60)
 """An answer is `current` while the oldest audit row the job has not applied is younger than this (module docstring,
 "Freshness"): twelve times the job's interval, so only a backlog of the whole hub turns it false."""
+BANDS_KEPT = workflows.LIVE_STATUSES + len(CATEGORIES)
+"""The most statuses of a page of the cumulative flow (module docstring): every live status of one workflow and the
+default status of each category, so a topic that keeps one workflow through the page never folds a status."""
+BANDS_MAX = BANDS_KEPT + 1
+"""The most bands of a day of the cumulative flow: the statuses kept and the band `other` of the rest."""
+OTHER = "other"
+"""The `category` of the band that folds the statuses a page of the cumulative flow does not keep."""
 VELOCITY_DEFAULT, VELOCITY_MAX = 7, 20
 """The closed sprints of a page of the velocity, by default and at most."""
 _UNIT_COLUMNS = {sprints.POINTS: "points", sprints.TIME: "seconds", sprints.TASKS: "tasks"}
@@ -430,6 +443,19 @@ def _band(key: str) -> tuple[int, str]:
     return CATEGORIES.index(category), status
 
 
+def page_bands(found: Sequence[Vector]) -> tuple[list[str], list[str]]:
+    """`(kept, folded)`: the status keys of a page of the cumulative flow (module docstring), `kept` in the order of the
+    bands, at most `BANDS_KEPT` - those with the most tasks summed over the page's days, ties in the order of the
+    bands -, and `folded` the rest, which the band `other` sums. `found` holds the reader's tasks alone."""
+    totals: dict[str, int] = {}
+    for vector in found:
+        for key, count in vector.items():
+            if not key.startswith("+") and count:
+                totals[key] = totals.get(key, 0) + count
+    ranked = sorted(totals, key=lambda key: (-totals[key], _band(key)))
+    return sorted(ranked[:BANDS_KEPT], key=_band), ranked[BANDS_KEPT:]
+
+
 def cumulative_flow(
     connection: Connection,
     user: UUID,
@@ -446,9 +472,7 @@ def cumulative_flow(
         return rebuilding_answer("topic", {"topic_id": str(topic)})
     wgs, first, last, following, state = page
     found = states_at(connection, TOPIC_SERIES, topic, wgs, _ends(first, last, zone))
-    keys = sorted(
-        {key for vector in found for key, count in vector.items() if not key.startswith("+") and count}, key=_band
-    )
+    keys, folded = page_bands(found)
     rows = []
     for offset, vector in enumerate(found):
         day = first + timedelta(days=offset)
@@ -463,6 +487,8 @@ def cumulative_flow(
                 }
                 for key in keys
             ]
+            if folded:
+                bands.append({"category": OTHER, "status_id": None, "count": sum(vector.get(key, 0) for key in folded)})
         rows.append({"day": day.isoformat(), "bands": bands})
     # the key figure: the tasks in no status of the category `completed` at the end of the page's last begun day
     open_count = None

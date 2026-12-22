@@ -141,8 +141,10 @@ def test_a_topic_window_longer_than_a_page_is_joined() -> None:
 
 
 def test_the_cumulative_flow_of_joined_pages_holds_every_band() -> None:
-    """A status that only a later page holds gets a band of 0 on the earlier days, in the hub's order; `open` is that
-    of the last begun day, also when the last page has none begun."""
+    """A status that only a later page holds gets a band of 0 on the earlier days, in the hub's order, the band `other`
+    last; on the days of a page that folded statuses into `other` a status it left out has count null (its tasks are in
+    that `other`), and `other` is 0 on the days of a page that folded none; `open` is that of the last begun day, also
+    when the last page has none begun."""
 
     def band(category: str, status: str | None, count: int) -> dict[str, Any]:
         return {"category": category, "status_id": status, "count": count}
@@ -172,7 +174,7 @@ def test_the_cumulative_flow_of_joined_pages_holds_every_band() -> None:
         for d in found["report"]["days"]
     ] == [
         ("2026-11-01", [(*keys[0], 2), (*keys[1], 0), (*keys[2], 1), (*keys[3], 0)]),
-        ("2026-11-02", [(*keys[0], 0), (*keys[1], 1), (*keys[2], 0), (*keys[3], 0)]),
+        ("2026-11-02", [(*keys[0], None), (*keys[1], 1), (*keys[2], None), (*keys[3], 0)]),
         ("2026-11-03", None),
     ]
     assert (found["complete"], found["report"]["figures"], found["report"]["from"]) == (

@@ -13,9 +13,11 @@ from typing import Any
 import pytest
 
 from agent_hub.reports import view
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.reports.support import created, flow, later, series
-from tests.platform.hub.sprints.support import fields, get, in_topic, planned, scrum, sprint_of, topic
+from tests.platform.hub.sprints.support import fields, get, in_topic, planned, scrum, second_wg, sprint_of, topic
 from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.workflows.support import Flow, assign, move, status
 
 WINDOW: dict[str, Any] = {"from": "2026-11-20", "to": "2026-11-23"}
 
@@ -125,6 +127,89 @@ def test_a_reader_of_too_many_workgroups_is_refused(desk: Desk, monkeypatch: pyt
             "quota_exceeded",
             {"quota": {"scope": scope, "limit": 0, "used": 1}},
         )
+
+
+ROUNDS, PER_ROUND = 4, 24
+FOLD_WINDOW: dict[str, Any] = {"from": "2026-11-21", "to": "2026-11-24"}
+
+
+def _rounds(desk: Desk, main: str, hidden: list[str]) -> list[list[str]]:
+    """Day by day from 2026-11-21, `ROUNDS` times: `PER_ROUND` new own `todo` statuses of the topic's workflow take the
+    reader's `PER_ROUND` tasks, one each, and the statuses of the day before are archived (their tasks go to the default
+    status first); on the last day the admin puts two of the `hidden` tasks into each status of that day. The
+    statuses of every round, in order."""
+    workflow = Flow(desk)
+    rounds: list[list[str]] = []
+    tasks: list[str] = []
+    for index in range(ROUNDS):
+        if index:
+            later(desk)
+        gone = set(rounds[-1]) if rounds else set()
+        for each in workflow.statuses:
+            if each["status_id"] in gone:
+                each["archived"] = True
+        for each in workflow.transitions:
+            if each["to_status_id"] in gone:
+                each["archived"] = True
+        fresh = [new_id() for _ in range(PER_ROUND)]
+        workflow.statuses += [status(each, "todo") for each in fresh]
+        workflow.transitions += [move(new_id(), None, each) for each in fresh]
+        workflow.saved()
+        if not index:
+            assert assign(desk, main, workflow.id).status_code == 200
+            tasks = in_topic(desk, main, PER_ROUND)
+        for task, target in zip(tasks, fresh, strict=True):
+            assert fields(desk, task, {"status_id": target}).status_code == 200
+        rounds.append(fresh)
+    for offset, task in enumerate(hidden):
+        target = rounds[-1][offset // 2]
+        assert fields(desk, task, {"status_id": target}, actor=desk.scene.admin).status_code == 200
+    return rounds
+
+
+def test_a_page_of_more_statuses_than_one_workflow_holds_folds_the_rest_into_other(desk: Desk) -> None:
+    """The case of the second-to-last review: the statuses of a topic change within the page (archived and replaced by
+    new ones, four rounds of 24), so 96 own statuses have tasks on some day of the page - before the bound each of its
+    days held 96 bands. A page keeps `BANDS_KEPT` statuses, those with the most of the reader's tasks summed over its
+    days (ties in the order of the bands), and one band `other` sums the rest, so a day holds `BANDS_MAX` bands and
+    loses no task. The tasks of a workgroup the reader cannot read change what the admin's page keeps, never the
+    reader's (invariant 2)."""
+    assert (view.BANDS_KEPT, view.BANDS_MAX) == (33, 34)
+    main = topic(desk)
+    hidden = in_topic(desk, main, 2 * PER_ROUND, wg=second_wg(desk), actor=desk.scene.admin)
+    rounds = _rounds(desk, main, hidden)
+    statuses = [each for group in rounds for each in group]
+    found = flow(desk, main, **FOLD_WINDOW)
+    # the review's case: 96 own statuses that hold one of the reader's tasks at the end of some day of the page
+    held = desk.rows(
+        "SELECT count(DISTINCT e.key) FROM hub.report_topic t CROSS JOIN LATERAL jsonb_each_text(t.flow) e"
+        " WHERE t.topic_id = %s AND t.wg_id = %s AND e.key LIKE 'todo/%%' AND e.value::bigint > 0",
+        main,
+        desk.wg,
+    )
+    assert held == [(ROUNDS * PER_ROUND,)]
+    # every status holds one of the reader's tasks on one day: the 33 first in the order of the bands are kept
+    kept = sorted(statuses)[: view.BANDS_KEPT]
+    for offset, day in enumerate(found["days"]):
+        bands = day["bands"]
+        assert len(bands) == view.BANDS_MAX
+        assert [(band["category"], band["status_id"]) for band in bands] == [
+            *(("todo", each) for each in kept),
+            ("other", None),
+        ]
+        shown = {band["status_id"]: band["count"] for band in bands[:-1]}
+        assert shown == {each: int(each in rounds[offset]) for each in kept}
+        assert bands[-1]["count"] == PER_ROUND - sum(shown.values())
+        assert sum(band["count"] for band in bands) == PER_ROUND
+    assert found["figures"] == {"open": PER_ROUND}
+    # the admin reads the hidden workgroup too: the last round's statuses (three tasks each) and the default status
+    # (the hidden tasks on the first three days) come first, then the order of the bands
+    everything = flow(desk, main, desk.scene.admin, **FOLD_WINDOW)
+    first = {(band["category"], band["status_id"]) for band in everything["days"][0]["bands"]}
+    rest = sorted(set(statuses) - set(rounds[-1]))[: view.BANDS_KEPT - PER_ROUND - 1]
+    assert first == {("todo", None), *(("todo", each) for each in rounds[-1] + rest), ("other", None)}
+    assert [sum(band["count"] for band in day["bands"]) for day in everything["days"]] == [3 * PER_ROUND] * ROUNDS
+    assert first != {(band["category"], band["status_id"]) for band in found["days"][0]["bands"]}
 
 
 def test_a_topic_without_rows_answers_zeros(desk: Desk) -> None:

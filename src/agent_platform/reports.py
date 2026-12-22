@@ -24,8 +24,10 @@ missing and `continue` the command that reads on from there; a complete answer h
 state now, the same on every page. A topic's are joined (`_topic_joined`): created against resolved sums `created`
 and `resolved` over the pages (`net` their difference) and carries `created_sum` and `resolved_sum` on from page to
 page; the cumulative flow's `open` is that of the last begun day read, and every begun day holds a band for every
-status that any page holds (count 0 where its page had none), in the hub's order. An incomplete answer covers the days
-read.
+status that any page holds (count 0 where its page had none), in the hub's order. A page of more statuses than the hub
+keeps folds the rest into its band `other` (`agent_hub.reports.view`, "Cumulative flow"); on the days of such a page a
+status the page left out has count null - its tasks are in that page's `other` -, and `other` is 0 on the days of a
+page that folded none. An incomplete answer covers the days read.
 
 **Snapshots.** Every page is a request of its own and so a snapshot of its own of the hub's projection: a change the
 hub's job projects between two pages shows from the later page on, the days of the earlier page keep the state they
@@ -61,7 +63,9 @@ WINDOW_DEFAULT = 30
 """The days of a topic's report without `--from` and `--to` (`agent_hub.reports.view.WINDOW_DEFAULT`)."""
 SPRINT_KINDS = ("burndown", "burnup")
 CATEGORIES = ("todo", "inProgress", "completed")
-"""The order of the cumulative flow's bands (`agent_hub.reports.projection.CATEGORIES`)."""
+"""The order of the cumulative flow's bands (`agent_hub.reports.projection.CATEGORIES`); the band `OTHER` comes last."""
+OTHER = "other"
+"""The category of the band of the statuses a page of the cumulative flow folds (`agent_hub.reports.view.OTHER`)."""
 
 
 def _object(value: Any) -> dict[str, Any]:
@@ -167,7 +171,16 @@ def _topic_joined(pages: list[dict[str, Any]], name: str) -> dict[str, Any]:
             joined_days.append(day)
             continue
         counts = {(band.get("category"), band.get("status_id")): band.get("count") for band in day["bands"]}
-        bands = [{"category": key[0], "status_id": key[1], "count": _count(counts.get(key))} for key in keys]
+        # a page that folded statuses into the band `other` holds the tasks of a status it left out there, not none
+        folded = (OTHER, None) in counts
+        bands = [
+            {
+                "category": key[0],
+                "status_id": key[1],
+                "count": None if folded and key not in counts else _count(counts.get(key)),
+            }
+            for key in keys
+        ]
         joined_days.append({**day, "bands": bands})
     opens = [_object(page.get("figures") or {}).get("open") for page in pages]
     begun = [value for value in opens if value is not None]

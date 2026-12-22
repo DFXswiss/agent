@@ -2778,6 +2778,8 @@ pointer.
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow`
   - Right: org:member
   - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, bands:[{category, status_id, count}]}], figures:{open}, from, to, next_from, projected_at, current, rebuilding}`: per day the number of the topic's tasks per status - the default status of a category with `status_id` null -, the same bands on every day of the page.
+    A page holds at most 33 statuses, the 30 live statuses of one workflow and the 3 default statuses.
+    Where more of them hold tasks within the page (statuses archived, or the topic given another workflow), it keeps the 33 with the most of the reader's tasks summed over its days, ties in the order of the bands, and one more band, last, with `category` `other` and `status_id` null sums the rest, so a day holds at most 34 bands.
     `from` and `to` are given together, at most 92 days (`400` at `/from` or `/to`); without both the reader's day and the 29 before it
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved`
   - Right: org:member

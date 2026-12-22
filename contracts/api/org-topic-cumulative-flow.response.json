@@ -25,11 +25,20 @@
                 "anyOf": [
                   {
                     "type": "array",
+                    "maxItems": 34,
                     "items": {
                       "type": "object",
                       "properties": {
                         "category": {
-                          "$ref": "../common.json#/$defs/task_status"
+                          "anyOf": [
+                            {
+                              "$ref": "../common.json#/$defs/task_status"
+                            },
+                            {
+                              "const": "other"
+                            }
+                          ],
+                          "description": "the category of the status; other for the one band, last, that sums the statuses the page does not keep (status_id null)"
                         },
                         "status_id": {
                           "anyOf": [
@@ -59,7 +68,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "the number of tasks per status at the end of the day, the same bands on every day of the page; null for a day that has not begun"
+                "description": "the number of tasks per status at the end of the day, the same bands on every day of the page; null for a day that has not begun. At most 33 statuses (the 30 live statuses of one workflow and the 3 default statuses): where more have tasks within the page, the page keeps the 33 with the most tasks summed over its days (ties in the order of the bands) and one more band other sums the rest, over the tasks the caller reads"
               }
             },
             "required": [
