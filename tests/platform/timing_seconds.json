@@ -106,6 +106,7 @@
   "hub/pulls/test_pulls_read_timing.py": 75.0,
   "hub/release/test_release_timing.py": 10.0,
   "hub/repos/test_repos_timing.py": 1.9,
+  "hub/scheduler/test_free_order_timing.py": 90.0,
   "hub/scheduler/test_placement_routes_timing.py": 21.0,
   "hub/scheduler/test_reach_timing.py": 36.0,
   "hub/scheduler/test_runner_version_timing.py": 60.2,
