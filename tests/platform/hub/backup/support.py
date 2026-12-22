@@ -57,6 +57,8 @@ Json = dict[str, Any]
 CANARIES = ("canary-prompt-7f3a", "canary-whiteboard-91bc", "canary-credential-0d2e", "canary-community-5c1d")
 DIRECT_MESSAGE = "01930028-0000-7000-8000-0000000000d1"
 """The ID of the estate's direct message (ADR-1050)."""
+LAUNCHER_ORDER = "01930028-0000-7000-8000-0000000000d2"
+"""The ID of the estate's queued start of the minimal VM launcher, with boot data (ML-03)."""
 CONTENT_SIZE = contents.CAP_BYTES + 1
 """The size of the estate's event content above the cap that the cleanup class removes (`Estate._stored_content`)."""
 
@@ -1077,6 +1079,34 @@ class Estate:
             (
                 "UPDATE hub.device SET load_score = 63, load_measured_at = %s WHERE id = %s",
                 (now, device.id),
+            ),
+            # a queued start of the minimal VM launcher with its boot data, which no export carries (ML-03, migration
+            # 20261222201830_launcher_orders), and the newest report of the device
+            (
+                "INSERT INTO hub.launcher_order (id, device_id, kind, spec, boot, state, created_at, expires_at)"
+                " VALUES (%s, %s, 'start', %s, %s, 'queued', %s, %s)",
+                (
+                    LAUNCHER_ORDER,
+                    device.id,
+                    Jsonb({"name": "vm-1", "image": "ubuntu-24.04", "cpus": 1, "memory_mib": 2048}),
+                    b"#cloud-config\nenrollment: single-use\n",
+                    now,
+                    now + timedelta(minutes=10),
+                ),
+            ),
+            (
+                "INSERT INTO hub.launcher_report (device_id, received_at, measured_at, version, uptime_s, instances,"
+                " images, capacity, health, running) VALUES (%s, %s, %s, '1.0.0', 3600, %s, %s, %s, %s, %s)",
+                (
+                    device.id,
+                    now,
+                    now,
+                    Jsonb([{"name": "vm-1", "state": "running"}]),
+                    Jsonb([{"name": "ubuntu-24.04"}]),
+                    Jsonb({"cpus": 8, "memory_mib": 16384}),
+                    Jsonb({"ok": True}),
+                    Jsonb([]),
+                ),
             ),
             (
                 "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, cpu_ratio, mem_used_bytes,"

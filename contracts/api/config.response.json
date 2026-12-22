@@ -339,6 +339,10 @@
           "type": "boolean",
           "description": "ADR-1417 addendum The chosen default (contracts/changes/COORDINATOR-DEFAULT.md): the web client's field Working modes of a new task starts with coordinator ticked and the agent tool's task create names it unless --no-coordinator; the person may untick it and the mode is that person's choice; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "vm_launcher": {
+          "type": "boolean",
+          "description": "ADR-2020 section 4, package ML-03 (contracts/changes/ML-03.md): the hub's side of the minimal VM launcher of a runner device, the routes GET /v1/device/launcher/orders, POST /v1/device/launcher/orders/{id}/result and POST /v1/device/launcher/report and the hub's order queue per device; off, the routes do not exist; absent from a hub older than the feature, which a client reads as off"
+        },
         "ci_check_anywhere": {
           "type": "boolean",
           "description": "ML-20 of runner-host-inventory.md (ADR-2020 D-2020-14, contracts/changes/ML-20-ci-check-anywhere.md): a CI check whose controller's device has no room runs on another eligible device of the pull request's workgroup with room - the routes /v1/device/ci-placements/room, /v1/device/ci-placements, /v1/device/ci-placements/poll, /v1/device/ci-placements/cancel and /v1/device/ci-placements/report and the field ci_placements of the device state; off, none of them exists and every check waits on its controller's device; absent from a hub older than the feature, which a client reads as off"

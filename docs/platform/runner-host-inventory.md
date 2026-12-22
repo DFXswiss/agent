@@ -314,6 +314,7 @@ No package introduces or keeps a start that is possible only on the caller's own
   - Owner: no
 - Package: ML-03
   - Title: The launcher's contract and the hub's side: order, result and report schemas, the device routes and the hub's order queue per device, behind a switch that is off
+  - Covered by: pull request #2109 (open): `contracts/launcher/objects.json`, `agent_hub/launcher/`, hub migration `20261222201830_launcher_orders`, the switch `vm_launcher` ([contracts/changes/ML-03.md](../../contracts/changes/ML-03.md))
   - Depends on: none
   - Release first: no, the hub only
   - Owner: no
