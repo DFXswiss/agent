@@ -11,6 +11,7 @@ checkpoint. Every table of the export rules then holds at least one row of the s
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -1733,6 +1734,13 @@ class Estate:
                 (self.task, now),
             ),
             (
+                # the own combination of a review subagent of the second program (ADR-1882), written once
+                "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind,"
+                " model_id, created_at) VALUES (%s, 'codex-app-server', 'openai', 'api_key', 'gpt-5.2-codex', %s)",
+                (self.session, now),
+            ),
+            *self._deploy(now),
+            (
                 "UPDATE hub.task SET placement_device_id = %s, placement_vm_id = 'vm-0000000a' WHERE id = %s",
                 (device.id, self.task),
             ),
@@ -1745,6 +1753,48 @@ class Estate:
         with self.hub.pool.connection() as connection, connection.transaction():
             for statement, params in statements:
                 connection.execute(statement, params)
+
+    def _deploy(self, now: datetime) -> list[tuple[str, tuple[object, ...]]]:
+        """A deploy target of the workgroup with a proposal of its device and a signature of the writer in its sealed
+        mailbox (ADR-849 sections 3 and 4, migration `20261219165955_deploy_mailbox`); the hub opens none of them."""
+        scene = self.scene
+        writer, wg, org = scene.writer, scene.wg, scene.org
+        target = new_id()
+        key_blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + secrets.token_bytes(32)
+        request = secrets.token_hex(32)
+        fingerprint = "SHA256:" + base64.b64encode(hashlib.sha256(key_blob).digest()).decode("ascii").rstrip("=")
+        return [
+            (
+                "INSERT INTO hub.deploy_target (id, org_id, wg_id, device_sig, device_kem, reader_kem, ask, version,"
+                " epoch, header_text, ct, sig, created_by, created_at, updated_by, updated_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 1, 'estate-deploy-header', %s, %s, %s, %s, %s, %s)",
+                (
+                    target,
+                    org,
+                    wg,
+                    "ssh-ed25519 " + base64.b64encode(key_blob).decode("ascii"),
+                    secrets.token_bytes(32),
+                    secrets.token_bytes(32),
+                    [UUID(str(writer.id))],
+                    secrets.token_bytes(64),
+                    secrets.token_bytes(64),
+                    writer.id,
+                    now,
+                    writer.id,
+                    now,
+                ),
+            ),
+            (
+                "INSERT INTO hub.deploy_entry (target_id, seq, id, org_id, wg_id, kind, request, fingerprint,"
+                " not_after, deployed, by_user, entry, received_at)"
+                " VALUES (%s, 1, %s, %s, %s, 'proposal', %s, NULL, %s, NULL, NULL, '{\"kind\": \"proposal\"}', %s),"
+                " (%s, 2, %s, %s, %s, 'signature', %s, %s, NULL, NULL, %s, '{\"kind\": \"signature\"}', %s)",
+                (
+                    *(target, new_id(), org, wg, request, now + timedelta(hours=1), now),
+                    *(target, new_id(), org, wg, request, fingerprint, writer.id, now),
+                ),
+            ),
+        ]
 
     def _kept(self) -> None:
         """Rule E-66: rows the hub removed or replaced (its archives and its row history), the last contact of the
