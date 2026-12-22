@@ -102,10 +102,8 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   `{action, repeats, first_seq, window_s}`; `first_seq` links it to the first row.
   Distinct keys are bounded
   (`MAX_KEYS`, 50 000): beyond that the oldest windows are closed early – nothing is dropped.
-  Since the amendment of 2026-12-22 below, that holds while the repeat rows can be written; while their writes keep failing, the repeat counts of ended windows beyond `MAX_ENDED` are dropped.
 - What can still be lost: the repeat count of windows open when the process is killed (not stopped).
   Since the amendment of 2026-12-18 below, also at a clean stop the repeat count of a window whose first row began to wait after the final passes began; the hub's log names each such loss (`unplaced`).
-  Since the amendment of 2026-12-22 below, also the repeat counts of ended windows beyond `MAX_ENDED` (50 000) while the repeat writes keep failing; the hub's log names their number (`read log: dropped the repeat counts of <n> ended windows`).
   The fact that the
   actor read that target in that window is durable; documented as accepted.
   Also lost: a repeat of an outbox read
@@ -188,7 +186,6 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   row's `seq` when it appends the repeat row after it.
   So a window ends once its first row is recorded, in the chain or waiting, and a sweep leaves no ended window in
   memory; the windows in memory stay bounded by `MAX_KEYS` whatever the lock's queue does.
-  Corrected by the amendment of 2026-12-22 below: that holds while the repeat rows' writes succeed; a write that fails gives its windows back to memory, and only `MAX_ENDED` bounds them since.
   A stop's final flush does the same for every window and ends at once: every repeat count is committed before the
   stop ends, also of a window whose first row waits, which until now was named lost (`unplaced`); only a window whose
   first row is still being written is named lost now.
@@ -218,19 +215,6 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   meanwhile, so their `seq` order can differ from their `at` order.
   The amendment of ADR-1516 section 2 for V51 states the same; the owner confirms or rejects it before the change is
   merged.
-- Amendment of 2026-12-22 (task 01a29f27, pull request #2101): the ended windows that wait for their repeat rows are
-  bounded.
-  It corrects the sentence of the amendment of 2026-12-19 by which the windows in memory stay bounded by `MAX_KEYS`
-  whatever the lock's queue does: a write of repeat rows that fails (the database unreachable, a pool closed) gives its
-  windows back to `ReadLog._ended`, each later sweep ends more windows into it, and nothing bounded it; measured with
-  the real windows and rows, 53 000 waiting windows held 102 MiB, and they grow as long as the writes fail.
-  Since this amendment at most `MAX_ENDED` (50 000) ended windows wait; while the repeat writes keep failing, the
-  repeat counts of the oldest ended windows beyond it are dropped, and the hub's log names their number in the ERROR
-  line `read log: dropped the repeat counts of <n> ended windows`.
-  Their first rows stay stored, in the chain or waiting for their place: the fact that the actor read that target in
-  that window stays durable, as for the windows of a killed process, and only the count of the repeats is lost.
-  While the writes succeed nothing changes: a sweep leaves no ended window in memory and nothing is dropped.
-  The line `hub.memory` names the open and the waiting windows (`read_windows`, `read_ended`).
 
 ### 4. Events: the session's own output is summarised by a job
 `event.append` stays one row per event for every kind except the high-volume session kinds `session.output`,

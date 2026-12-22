@@ -377,7 +377,7 @@ None of them holds a request's content, a path ID, a token, a client address or 
   `threads` that keeps rising names threads that never end; each holds its stack and, under load, a glibc arena of its own.
   `etag_answers` and `etag_mib` are what the ETag caches of the GitHub clients keep: the holder that grew in production until the container's limit ended the hub every 30 minutes (2026-12-19 to 2026-12-22, pull request #2101); each client keeps at most 32 MiB of answers since and no answer that carries code (comparisons, pull request files, commits with their files, git blobs).
   `etag_mib` is the sum of the four clients that keep answers (the pull reader, the glance and the central builds' two: their head reads and their branch reads); only the pull reader's holds large answers.
-  `read_windows` and `read_ended` count the read log's windows (about 2 KiB each, at most 50,000 of each); a `read_ended` that stays above 0 means the repeat rows cannot be written: look for `read log:` errors.
+  `read_windows` and `read_ended` count the read log's windows (about 2 KiB each; at most 50,000 open ones, the ended ones without a bound while their repeat rows cannot be written); a `read_ended` that stays above 0 or grows means the repeat rows cannot be written: look for `read log:` errors.
   A `resident_mib` that grows while `etag_mib` stays flat names another holder: read the line's other figures before anything else.
 
 Reading them for a period in which the health check failed:
