@@ -66,13 +66,7 @@ Status: Accepted (2026-12-07)
   `task_tag`: one the hub has not acknowledged, one held for a newer key epoch, and one the hub acknowledged until the
   retention prunes it, at most an hour later - a restored hub may ask for it again, and only the task's key opens it);
   a pull-request link or involvement not registered at the hub; an auto-merge attempt not reported (`auto_merge`,
-  ADR-695 section 10; not for a task recorded `gone`, whose attempts the hub never ends); a session a guest still holds (`guest`, §2);
-  a pull request the task opened whose end the hub has not taken yet (`pulls`, amendment of 2026-12-22: a person may
-  close a task before its pull request is merged, and only this device, with the task's records, can still read it -
-  without the gate the link stayed open on the hub's "Pull requests" page for ever).
-  The gate `pulls` ends only by the hub's answer for the ended pull request (`runner.pr_outcome.task_state`); like
-  every gate it fails loudly as `held_pulls` after the hold below and is retried, and a person closes or unlinks a
-  pull request no device can read any more - the device sets no limit of its own (ADR-820).
+  ADR-695 section 10; not for a task recorded `gone`, whose attempts the hub never ends); a session a guest still holds (`guest`, §2).
   Each of them is ended by its existing path; the wipe only
   waits.
   The preconditions are checked again inside the deleting transaction, so a session that started meanwhile

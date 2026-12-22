@@ -42,9 +42,7 @@ or a hub without the route, is the only copy: `upload` holds, it is never delete
 sessions is not written to the outbox, while the outbox still holds an item of the task (`outbox`: by its `task_tag`;
 also an item the hub acknowledged, until the retention prunes it after `outbox.RETAIN_S`, and one held for a newer key
 epoch - the item is sealed with the task's key, and a restored hub may ask for it again), while a pull-request link or
-involvement of its operations is not registered at the hub, while a pull request the task opened has not been reported
-ended to the hub (`pulls`, `PULLS_GATE`), and while an auto-merge
-attempt of the task
+involvement of its operations is not registered at the hub, and while an auto-merge attempt of the task
 (`runner.auto_merge_attempt`) is not reported (`auto_merge`: an outcome the hub has not taken, or none yet; ADR-695
 section 10). The watch ends such a row: it reports the outcome with the link's next report, and it names its
 unreported rows to the hub after each round (`github.watch.settled`), which answers those it no longer awaits - their
@@ -253,26 +251,8 @@ GATES: tuple[tuple[str, str], ...] = (
         "SELECT 1 FROM runner.auto_merge_attempt WHERE task_id = %(task)s AND reported_at IS NULL"
         " AND NOT EXISTS (SELECT 1 FROM runner.task_wipe w WHERE w.task_id = %(task)s AND w.learned = 'gone')",
     ),
-    # a pull request the task opened whose end the hub has not taken yet (`contexts.outcomes`, `PULLS_GATE`): only this
-    # device reads it, with the records the wipe deletes
-    (
-        "pulls",
-        "SELECT 1 FROM runner.operation o JOIN runner.context_pr_link l ON l.operation_id = o.id AND l.state = 'done'"
-        " LEFT JOIN runner.pr_outcome p ON p.operation_id = o.id WHERE o.task_id = %(task)s"
-        " AND o.type = 'github.create_pull_request' AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
-        " AND jsonb_typeof(o.result->'number') = 'number' AND jsonb_typeof(o.params->'repo') = 'string'"
-        " AND (p.task_state IS NULL OR p.task_state = 'open')",
-    ),
 )
 """The preconditions of a wipe: each query finds a row while its precondition holds (module docstring)."""
-PULLS_GATE = "pulls"
-"""The gate of the pull requests the task opened whose end the hub has not taken (`GATES`; the work of
-`contexts.outcomes.WORK` whose `task_state` is not final). A person may close a task before its pull request is merged;
-the device that opened it is the only one that can still read it, with the task's records, so the wipe waits for the
-read and its report (2026-12-22: such links stayed open on the hub for ever). Like every other gate it ends only by
-what the hub took (its answer `completed` or `closed` for the ended pull request, `task_state`), and one that still
-holds after `HOLD_MAX_S` fails loudly (`held_pulls`) and is retried: the device sets no limit of its own (ADR-820), and
-a person closes or unlinks a pull request no device can read any more."""
 GUEST_GATE = "guest"
 """The precondition the guests answer: a session of the task is still on a workgroup VM that runs or may run again
 (stopped, an older guest, the guest asks to be asked again or did not answer in time; `taskwipe.guest`)."""

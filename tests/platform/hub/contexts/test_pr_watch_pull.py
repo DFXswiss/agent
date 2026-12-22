@@ -415,3 +415,52 @@ def test_a_malformed_name_is_refused(checkpoints: Checkpoints) -> None:
         {"repo": REPO, "number": 1, "text_mark": "short"},
     ):
         assert report(checkpoints, item("checking", key=None, pull=pull), extensions=NOT_CONTRACT)[0] == 400
+
+
+def open_list(checkpoints: Checkpoints) -> dict[str, Any]:
+    path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links"
+    status, body = error(checkpoints.scene.reader.browser.get(path, params={"state": "open"}))
+    assert status == 200, body
+    return dict(body)
+
+
+@pytest.mark.parametrize("ended", ["merged", "closed"])
+def test_a_closed_tasks_link_takes_the_end_the_hubs_reader_keeps(
+    checkpoints: Checkpoints, core_org: CoreOrg, ended: str
+) -> None:
+    """2026-12-22: a task closed before its pull request ended left the link open for ever - no device watches a closed
+    task's link - so merged and closed pull requests counted as open (and older than 24 h) on the "Pull requests" page.
+    The job `contexts.pr_watch_outcomes` now stores the end the hub's reader keeps of such a link
+    (`watch.reader_ended`), without a device and without a read at GitHub (KONZEPT E-88, E-93): the link leaves the
+    open list and every figure. A link whose pull request the reader does not keep current, or the hub's records do
+    not tie to the task, stays open. Red on the old state: nothing ever settled a closed task's link."""
+    core_org(str(checkpoints.scene.org))
+    repo_id = core_repo(checkpoints)
+    core_pull(checkpoints, repo_id)
+    task, _session = scene(checkpoints)
+    # named by a report while the task was open; the hub's records do not tie it to the task yet
+    assert report(checkpoints, item("checking", key=None, reason="pending", pull=named()))[0] == 200
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    assert watched(checkpoints)["items"] == []  # no device watches a closed task's link
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
+    jobs.pr_watch_outcomes(context)
+    assert open_list(checkpoints)["counts"]["open"] == 1  # still open at GitHub: nothing changes
+    column = "merged_at" if ended == "merged" else "closed_at"
+    desk.execute(f"UPDATE hub.core_pull SET state = %s, {column} = read_at WHERE repo_id = %s", ended, repo_id)
+    # a pull request the hub's records do not tie to the task is no source: the link stays open
+    jobs.pr_watch_outcomes(context)
+    assert open_list(checkpoints)["counts"]["open"] == 1
+    tied(checkpoints, repo_id, task)
+    # nor is a reader that does not keep the repository current
+    desk.execute("UPDATE hub.core_repo SET read_error = 'not_installed' WHERE id = %s", repo_id)
+    jobs.pr_watch_outcomes(context)
+    assert open_list(checkpoints)["counts"]["open"] == 1
+    desk.execute("UPDATE hub.core_repo SET read_error = NULL WHERE id = %s", repo_id)
+    jobs.pr_watch_outcomes(context)
+    found = open_list(checkpoints)
+    assert found["items"] == []
+    assert found["counts"] == {"open": 0, "conflict": 0, "untold": 0, "waiting": 0, "stale": 0}
+    assert desk.rows("SELECT state, conflict_key FROM hub.pr_link_watch") == [(ended, None)]
+    assert desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("closed",)]

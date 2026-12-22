@@ -1171,10 +1171,6 @@ LIVE: dict[str, str] = {
     "pr_involvement": "UPDATE runner.context_pr_involvement SET state = 'pending' WHERE operation_id = %(op_pull)s",
     # an auto-merge outcome the hub has not taken yet (ADR-695 section 10)
     "auto_merge": "UPDATE runner.auto_merge_attempt SET reported_at = NULL WHERE task_id = %(task)s",
-    # a pull request the task opened (a repository and a number the outcomes round reads) whose end the hub has not
-    # taken: the fixture's row of it is read `open`
-    "pulls": "UPDATE runner.operation SET org_id = %(org)s, params = jsonb_build_object('repo', 'octo-org/hello'),"
-    " result = jsonb_build_object('number', 1) WHERE id = %(op_pull)s",
 }
 
 
@@ -1217,41 +1213,6 @@ def test_a_wipe_waits_while_a_precondition_holds_and_fails_loudly_after_the_hold
         assert f"runner.alert task_wipe_failed task_id={ids.task} attempts=1 reason=held_{gate}\n" in (
             rig.log.getvalue()
         )
-
-    run(store_dsn, home, body)
-
-
-def test_a_pull_request_still_open_holds_the_wipe_until_its_end_was_reported(store_dsn: str, tmp_path: Path) -> None:
-    """Gate `pulls` (ADR-776 amendment of 2026-12-22): a person closed the task while its pull request was still open.
-    Only this device, with the task's records, reads that pull request (`contexts.outcomes`); a wipe right after the
-    close left the hub's link open for ever on the "Pull requests" page. The wipe waits until the hub took the pull
-    request's end (`task_state`) - past `HOLD_MAX_S` as a loud failure `held_pulls`, retried, like every gate; the
-    device sets no limit of its own (ADR-820). Red on the old state: nothing held the wipe, which deleted the records
-    at once."""
-    home = tmp_path / "home"
-    ids = TaskIds()
-
-    async def body(rig: Rig) -> None:
-        await store_task(rig, ids, home)
-        async with rig.pool.connection() as conn, conn.transaction():
-            await conn.execute(LIVE["pulls"], vars(ids))
-        await wiper(rig).note([ids.task], [])
-        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "waiting"
-        assert (await rig.row(ids.task)).reason == wipe.PULLS_GATE
-        rig.advance(wipe.HOLD_MAX_S)
-        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "failed"
-        assert (await rig.row(ids.task)).reason == f"held_{wipe.PULLS_GATE}"
-        assert (home / "contexts" / ids.checkpoint).is_dir()  # nothing went
-        # the hub answered that the task is closed for the pull request that ended: the wipe goes on
-        async with rig.pool.connection() as conn:
-            await conn.execute(
-                "UPDATE runner.pr_outcome SET outcome = 'merged', outcome_at = now(), checked_at = now(),"
-                " task_state = 'closed', reported_at = now() WHERE operation_id = %s",
-                (ids.op_pull,),
-            )
-        row = await rig.row(ids.task)
-        rig.advance(wipe.retry_delay(row.attempts))
-        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
 
     run(store_dsn, home, body)
 

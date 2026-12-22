@@ -332,14 +332,12 @@ of workgroups the reader cannot read left out (section 5), so a list never names
   person later edits its checklist, and makes the one notification of "reached" final.
 
 **Known limit.**
-The watch reads the links of a closed task until their pull request ended (ADR-608 amendment of 2026-12-22), so a
-pull request a person linked to a task (`linked_by`) that was closed before the pull request ended gets its `merged`
-or `closed` from the watch like one of an open task - while the device of the task's newest main session still holds
-the task's records.
-The wipe of a closed task (ADR-776) waits only for the pull requests the task opened itself (gate `pulls`); once it
-deleted the records, a person's link or a `github.merge_base` link of the task can be read by no device any more.
-Such a link, like every link no device can read any more, keeps its last watch state, and the milestone shows it
-`open` until a person unlinks it or links the pull request to an open task.
+The watch reads the links of open tasks only (ADR-608).
+A pull request a person linked to a task
+(`linked_by`) that was closed before the pull request ended has no reported outcome and keeps its last watch state;
+the milestone shows it `open` until the task is reopened or the pull request is linked to an open task - unless the
+hub's reader keeps that pull request ended and the link's watch row names it, then the hub stores its end itself
+(ADR-608 amendment of 2026-12-22).
 A pull
 request a device registered keeps getting its outcome from that device (`POST /v1/device/pr-outcomes`).
 
@@ -707,8 +705,7 @@ commands.
 
 - A dated goal across repositories and workgroups has one place, one state and one person who is told.
 - The state follows what the platform keeps for linked pull requests; a pull request no task holds must first be
-  linked to a task, and a link of a closed task that no device can read any more - a person's link once the task's
-  records were wiped - keeps its last state (section 3, known limit).
+  linked to a task, and a person's link of a closed task keeps its last state (section 3, known limit).
 - Three notification kinds, two sealed kinds, four operation types, twelve audit actions with two read actions and
   one job are added;
   no existing route, command or page changes its behaviour.

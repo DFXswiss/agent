@@ -1184,8 +1184,7 @@ def test_an_open_attempt_of_a_closed_task_is_reported_without_reopening_it(check
     `pr.conflict`."""
     desk = checkpoints.outbox.desk
     task, _session, identity = ready(checkpoints)
-    # another link of the same task without an attempt: it stays assigned without an order until its pull request
-    # ended (ADR-608 amendment of 2026-12-22)
+    # another link of the same task without an attempt: it leaves the assignment with the closing
     writer = checkpoints.scene.writer.id
     assert person_link(checkpoints, task, tag=OTHER, sealed=sealed(task, f"user:{writer}", tag=OTHER))[0] == 201
     attempt = ordered(checkpoints)
@@ -1193,9 +1192,8 @@ def test_an_open_attempt_of_a_closed_task_is_reported_without_reopening_it(check
     assert closed.status_code == 200, closed.text
     found = shown(checkpoints)
     assert (found["state"], found["reason"], found["effective"]) == ("merging", None, False)
-    entries = {entry["tag"]: entry for entry in watched(checkpoints)["items"]}
-    assert (sorted(entries), entries[TAG]["auto_merge"]) == (sorted([TAG, OTHER]), pending(identity, attempt))
-    assert "auto_merge" not in entries[OTHER]
+    [entry] = watched(checkpoints)["items"]
+    assert (entry["tag"], entry["auto_merge"]) == (TAG, pending(identity, attempt))
     sessions = desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task)
     conflicts = conflict_audits(checkpoints)
     watch_row = "SELECT state, conflict_key, checked_at, polled_at FROM hub.pr_link_watch WHERE tag = %s"
@@ -1215,14 +1213,9 @@ def test_an_open_attempt_of_a_closed_task_is_reported_without_reopening_it(check
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == sessions
     assert desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("closed",)]
     assert conflict_audits(checkpoints) == conflicts
-    # taken: the link carries no order any more and shows no old state; it stays watched for its closed task only
-    # until its pull request ended (ADR-608 amendment of 2026-12-22), and a conflict of it is kept for nobody
-    assert {entry["tag"]: "auto_merge" in entry for entry in watched(checkpoints)["items"]} == {
-        TAG: False,
-        OTHER: False,
-    }
-    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer()]})
-    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
+    # taken: the link leaves the assignment, its report is no longer found and it shows no old state
+    assert watched(checkpoints)["items"] == []
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer(found=False)]})
     assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == (None, None)
 
 
@@ -1647,10 +1640,9 @@ def test_a_closed_task_is_no_candidate(checkpoints: Checkpoints) -> None:
     task, _session, _identity = ready(checkpoints)
     closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
     assert closed.status_code == 200, closed.text
-    # nothing was decided before: no state, no reason, no order - the link is watched only until its pull request
-    # ended (ADR-608 amendment of 2026-12-22)
+    # nothing was decided before: no state, no reason, nothing assigned
     assert shown(checkpoints) == {**NO_AUTO_MERGE, "setting": "on"}
-    assert [(entry["tag"], "auto_merge" in entry) for entry in watched(checkpoints)["items"]] == [(TAG, False)]
+    assert watched(checkpoints)["items"] == []
 
 
 def test_the_views_of_nothing(checkpoints: Checkpoints) -> None:

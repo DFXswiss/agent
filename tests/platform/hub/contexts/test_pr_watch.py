@@ -136,19 +136,7 @@ def test_every_link_of_an_open_task_goes_to_the_device_of_its_newest_main_sessio
     assert {entry["tag"]: entry["watch"]["checked_at"] for entry in links(checkpoints)} == read
 
 
-def close(checkpoints: Checkpoints, task: str) -> None:
-    closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
-    assert closed.status_code == 200, closed.text
-
-
-def open_list(checkpoints: Checkpoints) -> dict[str, Any]:
-    path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links"
-    status, body = error(checkpoints.scene.reader.browser.get(path, params={"state": "open"}))
-    assert status == 200, body
-    return dict(body)
-
-
-def test_ended_pull_requests_and_links_without_a_body_are_not_watched(checkpoints: Checkpoints) -> None:
+def test_closed_tasks_ended_pull_requests_and_links_without_a_body_are_not_watched(checkpoints: Checkpoints) -> None:
     desk = checkpoints.outbox.desk
     task, session = scene(checkpoints)
     _other_task, other_session = checkpoints.outbox.session()
@@ -156,74 +144,15 @@ def test_ended_pull_requests_and_links_without_a_body_are_not_watched(checkpoint
     assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [TAG]
     desk.execute("UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now()")
     assert watched(checkpoints)["items"] == []
-    close(checkpoints, task)  # a closed task's link with an outcome is not watched either, and its report not found
+    desk.execute("UPDATE hub.pr_link SET outcome = NULL, outcome_at = NULL, outcome_seen_at = NULL")
+    closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
     assert watched(checkpoints)["items"] == []
-    assert report(checkpoints, item("merged")) == (200, {"items": [answer(found=False)]})
-    del session
-
-
-def test_a_closed_tasks_open_link_is_watched_until_its_pull_request_ended(checkpoints: Checkpoints) -> None:
-    """2026-12-22: a task closed before its pull request ended left its link open for ever - no device reported its
-    end, and the watch neither assigned it nor kept a report of it - so merged and closed pull requests counted as open
-    (and older than 24 h) on the "Pull requests" page. The link stays watched by the device of the task's newest main
-    session; a report keeps only `merged` or `closed`, never a conflict, a notice or a session, and never reopens the
-    task. Red on the old state: the closed task's link was not assigned and its report was `found: false`."""
-    desk = checkpoints.outbox.desk
-    task, session = scene(checkpoints)
-    # a second link of the same task: a person's link of a pull request (also one stored under another key epoch,
-    # whose row the watch reads on its own)
-    person = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 99)
-    body = sealed(task, f"user:{checkpoints.scene.writer.id}", tag=person)
-    assert person_link(checkpoints, task, tag=person, sealed=body)[0] == 201
-    assert report(checkpoints, item(), item("clean", tag=person))[0] == 200  # read while the task was open
-    close(checkpoints, task)
-    assert {entry["tag"]: entry["tell"] for entry in watched(checkpoints)["items"]} == {TAG: False, person: False}
-    assert open_list(checkpoints)["counts"]["open"] == 2
-    # a conflict of a closed task is not kept: no notice, no session, the task stays closed, the state as it was
-    assert report(checkpoints, item(key=NEWER, notice=NOTICE)) == (200, {"items": [answer()]})
-    assert desk.rows("SELECT conflict_key FROM hub.pr_link_watch WHERE tag = %s", TAG) == [(KEY,)]
-    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
+    # a report of a closed task is not found: the conflict stays where the last report left it, nothing is reopened
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer(found=False)]})
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
     assert desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("closed",)]
-    # merged, and the other one closed without a merge: both leave the open list and every figure at once
-    assert report(checkpoints, item("merged"), item("closed", tag=person)) == (
-        200,
-        {"items": [answer(), answer(tag=person)]},
-    )
-    assert {entry["tag"]: entry["watch"]["state"] for entry in links(checkpoints)} == {TAG: "merged", person: "closed"}
-    found = open_list(checkpoints)
-    assert found["items"] == []
-    assert found["counts"] == {"open": 0, "conflict": 0, "untold": 0, "waiting": 0, "stale": 0}
-    # an ended link of a closed task is assigned no more; the task is still closed and nothing was audited for it
-    assert watched(checkpoints)["items"] == []
-    assert desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("closed",)]
-    # the one conflict event is the one detected while the task was open
-    assert [row[3]["event"] for row in audit_rows(desk, hub_watch.AUDIT)] == ["detected"]
     del session
-
-
-def test_a_report_of_a_closed_tasks_link_that_was_not_read_keeps_it_open(checkpoints: Checkpoints) -> None:
-    """A pull request whose state the device cannot read (`checking`: its records of the task are gone, the owner left,
-    GitHub refused) is never dropped as finished: the link stays in the open list and in its figures."""
-    desk = checkpoints.outbox.desk
-    task, _session = scene(checkpoints)
-    # a second link of the task, reported while the task was open: it has a watch row
-    person = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 99)
-    body = sealed(task, f"user:{checkpoints.scene.writer.id}", tag=person)
-    assert person_link(checkpoints, task, tag=person, sealed=body)[0] == 201
-    assert report(checkpoints, item("clean", tag=person))[0] == 200
-    close(checkpoints, task)
-    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [TAG, person]  # never reported: first
-    assert report(checkpoints, item("checking", reason="unopened")) == (200, {"items": [answer()]})
-    # the link without a row gets one (`checking`), so it moves behind the other instead of holding the head of every
-    # assignment (review 1 of #2047)
-    assert desk.rows("SELECT state, reason FROM hub.pr_link_watch WHERE tag = %s", TAG) == [("checking", "unopened")]
-    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [person, TAG]
-    assert report(checkpoints, item("clean", tag=person))[0] == 200  # a closed task's `clean` keeps the stored state
-    assert desk.rows("SELECT state FROM hub.pr_link_watch WHERE tag = %s", person) == [("clean",)]
-    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [TAG, person]
-    found = open_list(checkpoints)
-    assert (sorted(entry["tag"] for entry in found["items"]), found["counts"]["open"]) == (sorted([TAG, person]), 2)
 
 
 def test_the_state_is_kept_and_shown_with_the_link(checkpoints: Checkpoints) -> None:
