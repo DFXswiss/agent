@@ -119,6 +119,7 @@ from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.monitoring.read import (
+    DISK_COLUMNS,
     ENDED,
     FLOAT_COLUMNS,
     LATEST_COLUMNS,
@@ -302,8 +303,9 @@ def _json_share(sample: str, used: str, present: str) -> str:
 def fragment_sql(sample: str) -> str:
     """SQL of the JSON text of the newest sample `sample` (an alias, the sample before it joined as `prev`), byte for
     byte what `json.dumps` of `agent_hub.monitoring.read.sample_json` writes for it in the fleet's answer: the same
-    keys in the same order (`cpus` only when set, the memory columns only with `mem_state`), the same numbers and
-    times. NULL without a sample and wherever `FLOAT_SQL` gives no text; `sample_of` then writes it in the hub.
+    keys in the same order (`cpus` only when set, the memory columns only with `mem_state`, the disk columns only with a
+    read status), the same numbers and times. NULL without a sample and wherever `FLOAT_SQL` gives no text; `sample_of`
+    then writes it in the hub.
 
     The database writes it in its own process, beside the hub's work and without the hub's interpreter lock (rule
     E-87: 2,552 samples took the hub about 25 ms of a 60 ms answer); test_fleet holds it equal to `sample_json` for
@@ -321,6 +323,9 @@ def fragment_sql(sample: str) -> str:
         f" || ',\"disk_share\":' || {_json_share(sample, 'disk_used_bytes', 'disk_limit_bytes')}"
         f" || ',\"guest_mem_available_share\":'"
         f" || {_json_share(sample, 'guest_mem_available_bytes', 'guest_mem_total_bytes')}"
+        # DISK-SERIES (#1865): the disk columns only with a read status, as `sample_json` gives them
+        f" || CASE WHEN {sample}.disk_host_probe IS NULL AND {sample}.disk_guest_probe IS NULL THEN ''"
+        f" ELSE {_json_pairs(sample, DISK_COLUMNS)} END"
         f" || ',\"stale_at\":\"' || {TIME_SQL.format(t=stale)} || '\"}}' END)"
     )
 

@@ -43,10 +43,36 @@ FULL: dict[str, Any] = {
 """A value for every column of `read.SAMPLE_COLUMNS` (an integral float among them, `load1`)."""
 FULL_MEMORY = {**MEMORY, "mem_psi_full_avg10": 0.75, "mem_psi_full_avg60": 3.0}
 """A value for every column of `read.MEMORY_COLUMNS`, alarms set."""
+FULL_DISK: dict[str, Any] = {
+    "disk_host_probe": "ok",
+    "disk_guest_probe": "ok",
+    "disk_avail_bytes": 120 * 2**30,
+    "host_work_total_bytes": 100 * 2**30,
+    "host_work_used_bytes": 15 * 2**30,
+    "host_work_avail_bytes": 85 * 2**30,
+    "guest_root_total_bytes": 20 * 2**30,
+    "guest_root_used_bytes": 6 * 2**30,
+    "guest_root_avail_bytes": 14 * 2**30,
+    "guest_root_inodes_free": 1_200_000,
+    "guest_task_total_bytes": 40 * 2**30,
+    "guest_task_used_bytes": 2**30,
+    "guest_task_avail_bytes": 39 * 2**30,
+    "guest_task_inodes_free": 2_500_000,
+}
+"""A value for every column of `read.DISK_COLUMNS` (DISK-SERIES, #1865)."""
 
 VARIANTS: dict[str, dict[str, Any]] = {
     "every column": {},
     "no memory inside": {"memory": None},
+    "no disk reads": {"disk": None},
+    "a gap of the guest's disk": {
+        "disk": {
+            **FULL_DISK,
+            "disk_guest_probe": "failed",
+            "guest_root_used_bytes": None,
+            "guest_task_total_bytes": None,
+        }
+    },
     "no cpus": {"cpus": None},
     "nulls": {"cpu_busy_ratio": None, "load1": None, "net_rx_bytes": None, "mem_limit_bytes": None},
     "integral and zero": {"cpu_ratio": 3.0, "cpu_psi_some_avg10": 0.0, "mem_used_bytes": 0},
@@ -64,7 +90,12 @@ FALLBACKS: dict[str, dict[str, Any]] = {
 
 
 def _insert(watch: Watch, variant: dict[str, Any], *, age: float) -> None:
-    overrides = {**FULL, **{key: value for key, value in variant.items() if key not in ("memory", "cpus")}}
+    disk = variant.get("disk", FULL_DISK) or {}
+    overrides = {
+        **FULL,
+        **disk,
+        **{key: value for key, value in variant.items() if key not in ("memory", "cpus", "disk")},
+    }
     memory = variant.get("memory", FULL_MEMORY)
     cpus = variant.get("cpus", 4)
     watch.sample("vm", ENTITY, watch.own, age=age, cpus=cpus, memory=memory, **overrides)
@@ -92,7 +123,7 @@ def _written(watch: Watch) -> str:
 def test_every_column_of_the_sample_has_a_value_here() -> None:
     """The guard against a new column: the samples below set every column `sample_json` can show, so a column added
     to `read.LATEST_COLUMNS` fails here until it has a value and `fleet.fragment_sql` writes it."""
-    assert {*FULL, *FULL_MEMORY, "cpus"} == set(read.LATEST_COLUMNS)
+    assert {*FULL, *FULL_MEMORY, *FULL_DISK, "cpus"} == set(read.LATEST_COLUMNS)
 
 
 @pytest.mark.parametrize("name", sorted(VARIANTS))
