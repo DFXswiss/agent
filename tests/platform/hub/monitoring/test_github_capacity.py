@@ -253,6 +253,25 @@ def test_two_reporters_of_one_device_keep_the_lower_remaining_in_a_new_hour(watc
     report(watch, watch.shared, daemon_idle)  # the device's first word in the new hour, kept
     report(watch, watch.shared, controller_idle)  # not kept: nothing counted, not lower than the device's word
     assert [row[:2] for row in _hours(watch)] == [(6750, 100), (6750, 100)]
+    [budget] = admin(watch).browser.get(CAPACITY, params={"hours": "1"}).json()["budgets"]
+    assert budget["hours"][-1]["used"] == 6650
+
+
+def test_an_idle_reporter_of_an_ended_window_with_an_older_limit_keeps_no_row(watch: Watch) -> None:
+    """Review 1 of a6f8aa2: a reporter repeating the word of an ended window that named an older limit (5000) differs
+    from the device's word (`WORD_UPSERT` keeps the live window's limit 6750 against it); the limit counts only within
+    the device's window, so its second report in the same hour keeps no row - the kept reports grow with use, not with
+    time. Red before: every report of it was kept for a fold with nothing to fold, one row every 10 seconds."""
+    _hour(watch, 0)
+    live = item(watch, 4000, reset_in=4500)
+    report(watch, watch.shared, live)
+    _hour(watch, 1)
+    stale = {**item(watch, 4900), "limit": 5000, "reset": live["reset"] - 7200}
+    report(watch, watch.shared, stale)  # kept and folded: the device's first report in this hour
+    watch.hub.clock.advance(10)
+    assert test_github_budgets.report(watch, watch.shared, stale).status_code == 200
+    assert watch.desk.rows("SELECT count(*) FROM hub.github_budget_report") == [(0,)]
+    assert watch.desk.rows("SELECT rate_limit, remaining FROM hub.github_budget_word") == [(6750, 4000)]
 
 
 def test_an_idle_reporter_of_an_ended_window_first_in_an_hour_keeps_the_device_s_live_word(watch: Watch) -> None:

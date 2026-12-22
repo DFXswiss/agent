@@ -388,7 +388,7 @@ limit, the breakdown and the defects: the owner's explicit exception to E-66 of 
 (ADR-1914 gap G6, KONZEPT part D). A failed pass deletes nothing, so the next pass folds the same reports."""
 FOLD_MAX_REPORTS = 8
 """The reports one pass of `fold` reads at most: a quarter of the 32 before, so a pass deletes and writes little and
-its commit and its hold of the audit lock stay short (ADR-1191, ADR-1914 section 2b, hub-call-inventory.md M66, V60)."""
+its commit and its hold of the audit lock stay short (ADR-1191, ADR-1914 section 2b, hub-call-inventory.md M67, V60)."""
 FOLD_MAX_WEIGHT = 250
 """The work one pass of `fold` takes at most, counted as budgets, held lanes, labels and session counts (`_weight`): a
 quarter of the 1,000 before. A report of production's shape weighs about 63 (12 budgets, 3 held lanes, 36 labels, 12
@@ -449,10 +449,11 @@ def _needed(item: Item, prior: tuple[Any, ...] | None, now: datetime) -> bool:
     """Whether the fold needs a budget of a report (ADR-1914 section 2b): requests counted or held, a breakdown, or a
     word the hours do not have yet - the device's first word on the budget, another limit in the device's window (the
     limit a reporter of an older window names `WORD_UPSERT` does not take, Review 1 of a6f8aa2), a new window, a
-    remaining lower than the device's word (consumption, also of other consumers) or the device's first report in this hour (its
-    word's `received_at` before the hour). An idle budget whose word did not move is folded by nothing, so the kept
-    reports grow with use, not with time. The comparison is with the device's merged word (`hub.github_budget_word`:
-    the word of the newest window any of its reporters named, the lowest remaining within it), so a kept budget
+    remaining lower than the device's word (consumption, also of other consumers) or the device's first report in this
+    hour (its word's `received_at` before the hour). An idle budget whose word did not move is folded by nothing, so
+    the kept reports grow with use, not with time. The comparison is with the device's merged word
+    (`hub.github_budget_word`: the word of the newest window any of its reporters named, the lowest remaining within
+    it), so a kept budget
     carries that merged word (`_merged_word`), also when its own reporter names an older window: a report that is not
     kept never names a newer window or a lower remaining than the fold already has, whichever reporter of the device
     reports first in an hour (Review 2 of d833f1e)."""
