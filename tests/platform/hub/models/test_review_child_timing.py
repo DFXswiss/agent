@@ -6,7 +6,7 @@ device that runs the program, its own combination and its access decision), the 
 scope check of a review child: one lookup of the session's key, none for a type of the scope), the device state
 (`GET /v1/device/state`: the own combination joined, `review2_models`), the access facts of a session
 (`access.SESSION` with the own combination joined) and the outside check of a production-log query
-(`loki.service.OUTSIDE_KIND`). The volume is the one of `test_program_limits_timing.volume` (sessions of many owners,
+(`loki.service._OUTSIDE_ROW`). The volume is the one of `test_program_limits_timing.volume` (sessions of many owners,
 most of them ended, a long log of decisions, limits and observations, many stored records) with 20 000 review children
 of their own combination and 50 000 production-log queries of other tasks added; it is an estimate of production's: no
 production row was read.
@@ -183,7 +183,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
         figures["access.facts_of (main session)"] = _slowest(
             lambda: access.facts_of(connection, session, now, keys.hub.config.platform_root_key)
         )
-        figures["loki OUTSIDE_KIND (task of the main session)"] = _slowest(
+        figures["loki _OUTSIDE_ROW (task of the main session)"] = _slowest(
             lambda: loki_service.outside_anthropic(connection, UUID(task))
         )
     if not BEFORE:  # the calls of this change (module docstring)
@@ -211,7 +211,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
             figures["access.facts_of (review child)"] = _slowest(
                 lambda: access.facts_of(connection, child, now, keys.hub.config.platform_root_key)
             )
-            figures["loki OUTSIDE_KIND (task with a review child)"] = _slowest(
+            figures["loki _OUTSIDE_ROW (task with a review child)"] = _slowest(
                 lambda: loki_service.outside_anthropic(connection, UUID(task))
             )
     print(
