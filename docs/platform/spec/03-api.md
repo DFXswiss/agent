@@ -367,6 +367,9 @@ The hub is operated as exactly one process
     `program_login` – `login.program`: the runner runs the second agent program's login `program.login`, its login command is there).
     `?purpose=request|credential_check|github_sign_in|github_oauth_app|subscription_login|subscription_parallel|subscription_screen|program_login[&org=][&wg=][&task=]`: the rows in the hub's order for the purpose – the device of the task's main session first, then those that serve it (`request` and `credential_check` – `credential.check`, `mailbox.check` –: every device;
     every other purpose: the devices that serve it), online ones, those assigned to `wg`, by device ID; `org` keeps that organization's rows –, each with `in_wg` while `wg` is given, and `preferred`: the first that serves the purpose and is online, else null (no device serves the state of a pull request: the hub keeps it, ADR-1137, ADR-1316).
+    **(ADR-1892)** For `subscription_login`, `subscription_parallel` or `subscription_screen` with `org` of which the caller is an active admin, while the switch `org_subscriptions` is on, the rows of that organization are the devices that hold its credential key now (`eligibility.ORG_KEY_HOLDER`), with `can`, presence and the runner-version rule as for every row.
+    These are the devices a login or mailbox check of the organization's subscription goes to, also for an admin admitted without consent (ADR-060) or without own access to the device's workgroup.
+    Without `org`, for every other purpose and for a caller that is no active admin the rows stay those of the caller's own `CK`.
     For every purpose but `request` a central executor that takes device requests (§4.16a, feature `central.requests`) and serves the purpose online takes the place of a platform device: it becomes `preferred` and comes first, also where none was preferred;
     a device of an organization that would be preferred keeps its place (ADR-538 §6, D-538-1).
     One rule for the web client and the agent tool (rule E-58); they keep only their check of the device's keys against the verified logs.
@@ -688,7 +691,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: → `{constraints: merge_constraints|null, newest_seq}` / `merge_constraints_publication` `{scope_seq, event_id, merge_criteria, separate_duties, protected_branches}` → `merge_constraints`: the merge constraints of the workgroup's settings in the clear (`hub.wg_merge_constraints`), which the hub applies to its own merges while `current` and not `disputed`.
     The hub keeps a publication only for exactly the newest `settings.workgroup` event of the workgroup scope it holds (`scope_seq` 0 and `event_id` null: none), else `409 conflict` reason `settings_stale`.
     Only the event's author (a person) sets its row; another person only confirms a kept row (`409 conflict` reason `not_settings_author` without one).
-    No device publishes them (KONZEPT E-88, ADR-1316): a workgroup no person published has no kept constraints, and its merges keep the device's way.
+    No device publishes them (KONZEPT E-88, ADR-1316): a workgroup no person published has no kept constraints, and its finished links wait `constraints_unjudged` (WP-29a: no device merges instead).
     The same event with other constraints disputes the row and is `409 conflict` reason `constraints_mismatch` (also every later publication of that event); the same ones are unchanged.
     The web client and `agent-platform wg settings` publish right after every save; audit `workgroup.merge_constraints {scope_seq, passed_verdicts, verdict_profile, checks_green, github_approvals, separate_duties, protected_count}`, a dispute as result `rejected` with `disputed` true; read audit `read.workgroup.merge_constraints`
 - Endpoint: `GET /v1/workgroups/{wg}/mac-booking` / `POST …/mac-booking` / `PUT …/mac-booking/holder` / `POST …/mac-booking/end` **(ADR-1106, only while the switch `mac_booking` is on)**
@@ -1364,7 +1367,7 @@ as changed): it is taken while it is eligible among all candidates (strain count
 candidates as without a choice.
 A stored choice counts only while the actor of the task's newest `task.placement` audit row holds the role `operator` (a `POST /v1/tasks` with a device writes that row as well), so a device a member stored before rule E-78 counts as no choice (`placement_offline` and `placement_full` are no longer given; kept as known reasons of stored tasks).
 Running sessions, their prompts and resumes, their subagents and their work VMs are not touched.
-A closed parent device has no room for a new subagent (ADR-631 §7, §8.3 `child_elsewhere`; no gate since ADR-1284): it starts on another device with room, and only with none on its parent's device, also a closed one.
+A closed parent device has no room for a new subagent (ADR-631 §7, §8.3 `child_elsewhere`; no gate since ADR-1284): it starts on another device with room; with none it waits without a device until one has room, or the request is denied `workvm_unavailable` where no other device could ever start it, never on its parent's closed device (rule E-92, ADR-1774 gap V5).
 
 **The load score and the order** (rule E-71, ADR-819; `agent_hub.scheduler.core`).
 Every device measures the CPU use
@@ -1646,8 +1649,9 @@ The room is computed before
 the global audit lock; under it only the bookings are read again and the mark or booking is written, so two hub
 processes never count the same room twice.
 With these terms the hub moves a task off a short device
-(§4.6.3, §4.6.5), places a new subagent on a device with room when its parent's device has none (§8.3,
-`child_elsewhere`) and hands a `test.run` or a CI check to a device with room (`13-work-vm.md` §12.2a).
+(§4.6.3, §4.6.5), places a new subagent on the first usable device with room in the one order of every candidate,
+its parent's device judged like any other, and with none lets it wait without a device or denies the request (§8.3,
+`child_elsewhere`; rule E-92) and hands a `test.run` or a CI check to a device with room (`13-work-vm.md` §12.2a).
 All of it always: the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone (ADR-1284, the owner's rule of 2026-12-15 that a bug fix never sits behind a switch), and a hub whose environment still sets it ignores it and names it once as retired.
 The queue rule of ADR-953 (decision 4, `agent_hub.capacity.stuck`) runs first in every round: a work start in a device's
 fresh VM start queue that had waited longer than 600 s (before the runner's time-out of 900 s), or longer than 60 s on a full device when another device is clearly less strained (ADR-1284), moves its task - its newest main session on
@@ -4922,11 +4926,12 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `state` and `told_key` are the stored state and the conflict a session was told of, `checked_at` the hub's time of the report that read that state (each null before the first report; a device that no longer knows when it read the pull request `clean` takes `checked_at` for that read).
     `notices` (at most 50, those of links read with their last report first, then oldest first): the conflict notices that wait for an open task whose newest main session is on the device and live (not `failed`, `stopped`, `stopping`), while the link has no final outcome and its stored state is a conflict (also a newer one than the notice names:
     the device then takes only the person sealed into it); `sealed` is the notice of `04-crypto.md` §4.11b.
-    An item of a link that is a candidate for auto-merge (ADR-695 §10 point 2; `auto_merge.effective` of the link routes) or has such a pending outcome carries `auto_merge` `{identity_id, protected_paths, release_bases, checks, attempt, pending_attempt?}`: the merge account (the device merges with no other identity;
+    An item of a link that is a candidate for auto-merge (ADR-695 §10 point 2; `auto_merge.effective` of the link routes) or has such a pending outcome carries `auto_merge` `{identity_id, protected_paths, release_bases, checks, attempt, pending_attempt?}`: the merge account (the only identity of the device's `ready`, `dispatch` and the settling of a stored attempt; it merges nothing since WP-29a;
     null for a link whose outcome is pending while the workgroup switch is off or names no merge account that is still a company record of the organization enabled for the workgroup), the built-in protected paths of ADR-695 §4 as globs (`**` and `*` as in `.gitignore`), the branches that are never an auto-merge base (`staging`, `main`), the extra named checks of the link,
-    and the merge the hub ordered that the device has not reported yet (`{id, head_key, facts_key}` only while the link is a candidate that no person's setting restarted since the order, else null: a device that has not begun the attempt never carries it out), and for every other link whose outcome is pending `pending_attempt` `{id}` - the attempt to report, never an order:
+    and `attempt`, which a hub since WP-29a (RG-04, ADR-1932) always sends null: it orders no device to merge (a hub before it sent `{id, head_key, facts_key, merge_method, head_sha}` here, which a runner of WP-29a records `outdated` with no GitHub write);
+    for a link whose outcome is pending on the device - an attempt a hub before WP-29a ordered - `pending_attempt` `{id}` - the attempt to report, never an order:
     the device reports the outcome it stored for it, or records an attempt it has no row for as `outdated` (it never began it, and never will) and reports that, which ends the pending state (a later candidate gets a new attempt; after a person's setting `merged` is taken and a refusal or `outdated` starts the link afresh as the setting asks, §4.6).
-    A link whose attempt the hub's merge executor carries out ([ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 3, while the hub hands over) is `merging` with `attempt` null and no `pending_attempt`: the device carries nothing out and reports nothing for it, and the hub takes the executor's outcome at the link's next report.
+    A link whose attempt the hub's merge executor carries out ([ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 3) is `merging` with `attempt` null and no `pending_attempt`: the device carries nothing out and reports nothing for it, and the hub takes the executor's outcome at the link's next report.
     A link the device cannot open (no record of its session, no key of its epoch) is reported `checking` and carries nothing out: the attempt its item names (`attempt` or `pending_attempt`) is reported like a pending one, so it leaves `merging` too.
     A row the device holds without an outcome (its daemon stopped during the merge call) is settled from the pull request with the merge account, so while `identity_id` is null, or while the device cannot open the link, it is not reported - the link stays `merging` and assigned until the account is valid again and the link opens, and nothing merges meanwhile;
     the device keeps a task's attempt rows until each is reported - by the answer that took its outcome, or by `POST /v1/device/auto-merge-attempts` (below) - (`05-runner.md` §6.8).
@@ -4962,11 +4967,10 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     then, for a candidate without an open attempt, no fresh facts `waiting` with the reason `agent_hub.automerge.reads` names (`read_throttled`, `read_failed`, `not_tied`, `not_core`, `not_read_yet`, with `detail`),
     the first missing condition of `enums/auto-merge-reasons.json` (`agent_hub.automerge.conditions`, fail closed) `waiting` with it
     (`not_eligible` right after the reasons without facts for a head in no class, ADR-1276, decided on the class of the hub's facts for every link, also one set `on` or of a task with the mode, with its `class_reason` kept on the state),
-    or - none missing and facts other than those of the last ordered attempt - a new `attempt` `{id, head_key, facts_key, merge_method, head_sha}` (`merging`), with `change_class` for a link left `inherit` with its task's mode off (the device's merge comment).
-    The device carries it out under `github.merge`'s lock only while the pull request is still open at exactly `head_sha` on the locked base and mergeable,
-    the merge account is none of the people of the head (decision D4: its author, the posters of the counted Review 1 and Review 2 comments, an approver of the ordered head, the authors and committers of its commits)
-    and `github.merge`'s own checks pass (else `outdated` or `refused`, `05-runner.md` §11.5);
-    a read of decision D4 that GitHub refuses is `refused` `rights_denied`, a transient failure of GitHub (rate limit, `5xx`, network) `outdated` without a code, which the hub does not count against the head.
+    or - none missing and facts other than those of the last ordered attempt - a new attempt (`merging`), which goes only to the hub's merge executor (ADR-1660 section 3, a request of origin `auto_merge` or `merge_order` keyed by the attempt); the answer's `attempt` is always null (WP-29a, RG-04: no device merges).
+    An attempt the hub cannot hand over is taken back and the link waits with the reason why, decided again at its next report, audited as `waiting` when the head or the reason is new and never told to the task:
+    `executor_unavailable` (the hub hands nothing over - executor, `merge_criteria_hub` or the shared provider not ready - or its merge writer cannot write for the link's organization), `out_of_scope` (the repository is outside the organization's authorized scope) or `constraints_unjudged` (the executor cannot pass the workgroup's own constraints, ADR-1316 D-7).
+    The outcome of an attempt a device still holds from a hub before WP-29a is taken from the report as above.
     While an attempt is open, a report without its outcome changes nothing.
     A link that is no candidate any more takes the pending outcome of its attempt as above (`merged` audited and counted also when the outcome route or the task's completion came first) but gets no new order;
     it answers its shown reason, with `state` `waiting` where the shown state is null because that field of the answer is never null (`reason` `workgroup_off` or `no_merge_account` when the switch holds it, null when nothing wants it or its pull request ended without the hub's merge) and orders nothing.
@@ -5734,7 +5738,7 @@ Every outcome writes `operation` + transition + audit.
 Mac booking (ADR-1106, only while the switch `mac_booking` is on and the device announced `mac.booking`): a `mac.request` that passed names `mac_booking:{duration_minutes?}` in plaintext; an accepted one of a workgroup whose booked box is in another device's stock, or whose booking is `pending` on the `mac.request` that created it, is `rejected` with `workvm_unavailable` (asked again).
 Otherwise the accepted `mac.request` books the workgroup's Mac or takes it for the session and the answer names `mac_booking:{booking_id,ends_at,minimum_hours,holder_seq}` (`holder_seq`: the number of this hold); an accepted `mac.release` of the holder names `mac_booking:{booking_id}`; a repetition answers the same order.
 H4c, the pull request and the workflow file of a workflow dispatch (ADR-1259 section 3, rule E-76): a `github.workflow_dispatch` that passed names `dispatch_pull:{epoch,tags,workflow?}`, sent only to a hub with `limits.api` 4.
-It holds the workgroup's current epoch, the link tags (`crypto.pr_link_tag`, as `POST /v1/device/pr-links` registers them) of the open pull requests whose head is its branch in the repository itself, at most 20, and the fact `workflow` (the file on their head against the default branch: `same`, `changed`, `new`; absent without a pull request).
+It holds the workgroup's current epoch, the link tags (`crypto.pr_link_tag`, as `POST /v1/device/pr-links` registers them) of the open pull requests whose head is its branch in the repository itself, at most 20, and the fact `workflow` (whether the workflow file on the head is one the default branch held as its own state: `same`, `changed`, `new`; absent without a pull request).
 No `dispatch_pull` ⇒ `rejected` with `params_invalid` (fail closed); `workflow` `changed` or `new` ⇒ `rejected` with `rights_denied`; then the hub matches the tags against its own links of the task (`hub.pr_link`, under that epoch): none matches ⇒ `rejected` with `rights_denied`; a match without `workflow` `same` ⇒ `rejected` with `params_invalid`.
 A refusal with `rights_denied` answers its reason (`dispatch_pull:{refused}`: `workflow_changed`, `workflow_new`, `not_own`), also on a repetition; an accepted one answers the tag it matched (`dispatch_pull:{tag}`), also on a repetition, absent once no tag matches any more.
 The decision is one statement per registration, reused for the refusal and the answer (ADR-1191): per given tag one probe of the primary key of `hub.pr_link` with workgroup, epoch and tag in the index condition, so it does not grow with the links of the workgroup.
@@ -5850,8 +5854,8 @@ sessions fails with `503 unavailable`, `detail.reason` `device_short` and `Retry
 `rejected` operation, the params event rolls back), the runner keeps the row and sends it again, and the bound of a
 cut (§4.6.5) never counts it.
 `subagent.request` accepted with `child_elsewhere: true`: the hub placed the child on
-another device with room (§4.6.2; `05-runner.md` §13), the requesting runner keeps a record of it instead of starting
-it (implementation step 4).
+another device with room, or the child waits without a device until the hub places it on one (rule E-92; §4.6.2;
+`05-runner.md` §13); the requesting runner keeps a record of it instead of starting it (implementation step 4).
 A `test.run` runs on the session's device:
 the hub hands no run to another device and takes no copy of its workspace (`13-work-vm.md` §12.2a, ADR-631 addendum of 2026-12-12).
 
@@ -5870,7 +5874,8 @@ interpretation A17), `pr_draft_default` (true), and optionally (KOR-51, ADR-094 
 the workgroup beyond GitHub's own rules) and `separate_duties` (false), and `fixed_tasks` (CI-04, ADR-670: repository → its fixed task,
 default none; the CI area drives the platform browser of `agent-ci setup` only for the main session of such a task,
 `16-ci-runners.md` §17.9).
-Whatever the criteria say, `github.merge` and auto-merge always apply the review rule (`review_rule=<code>`) and the light-check rule (`checks_rule=<code>`) of ADR-1153; the criteria only add to them.
+Whatever the criteria say, `github.merge` and auto-merge always apply the review rule and the light-check rule of ADR-1153; the criteria only add to them.
+Since WP-29c (ADR-1932, amendment of 2026-12-21) the hub's merge executor applies both for `github.merge`; the device's auto-merge attempt until #1938 (WP-29a), and the pre-check of a runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), still refuse with `review_rule=<code>` or `checks_rule=<code>`.
 Repository-level checks: `repo` (and the upstream of `github.rebase`) in the
 allow-list when the list is not empty (`repo_not_allowed`) and accessible with the task's GitHub identity - the task
 owner's records, the owner's own connection only where the owner released it to the workgroup, never the person whose
@@ -6167,7 +6172,9 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     Pre-check: the open pull requests whose head is the branch `ref` of `repo` itself (`GET /pulls?head=<owner>:<ref>&state=open`), named to the hub as link tags (`dispatch_pull`, section 8.3); heads that differ `rights_denied`, a missing branch `not_found`;
     whether one of them is the task's is the hub's decision (H4c, rule E-76): `rights_denied` otherwise, also for a branch without a pull request;
     the workflow file exists on the pull request's head commit (`not_found`) and names the trigger `workflow_dispatch` outside a comment (`rights_denied`);
-    the file against the file of the same path on the repository's default branch (`refs/heads/<default>`), never the pull request's base, is the fact `dispatch_pull.workflow` (`same`, `changed`, `new`): the hub refuses `changed` and `new` (H4c, `rights_denied` with the reason `workflow_changed`/`workflow_new`: a person dispatches a changed or new workflow); the device refuses nothing by it
+    whether the file is one the repository's default branch held as its own state, never the pull request's base, is the fact `dispatch_pull.workflow` (ADR-1259 amendment of 2026-12-21), read from GitHub's comparisons of the default branch and the head in both directions:
+    the branch added it `new`; the branch changed it, or left the default branch at a commit the default branch never held (off its first-parent chain), `changed`; otherwise `same`; a comparison that cannot tell fails (`not_found`, `size_exceeded`, `invalid_response`);
+    the hub refuses `changed` and `new` (H4c, `rights_denied` with the reason `workflow_changed`/`workflow_new`: a person dispatches a changed or new workflow); the device refuses nothing by it
   - Dedupe fields: repo, workflow, ref, head_sha (the pull request's head commit, read by the pre-check), inputs (sha256 of the body JSON of `inputs`, of `{}` when left out)
   - Window: 10 min
   - Result: `{run_id,html_url,workflow,ref,head_sha,note?}`: only with the hub's decision (the registration's answer names one of its tags, else `upstream_error`, `decision_missing`, nothing started);
@@ -6191,6 +6198,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{number,head_sha,reviews:[{id,author,state,commit_id,submitted_at,body}],verdicts:[{verdict_id,session_id,profile,outcome,head_sha,created_at}],truncated}`: GitHub's reviews (the newest 100) and the `review.verdict`s this device knows for the pull request within the session's reach (the newest 1000)
+    - The verdicts also hold every verdict of the session's task for the pull request from another device of its workgroup (`results.task_verdicts`, ADR-1417 addendum of 2026-12-21), each once, oldest first.
+    - `truncated` is also true when those verdicts could not all be read: the hub did not answer, or a verdict it registered did not open.
 - Type: `github.get_checks`
   - Params: `{repo,ref,github_identity?,wait_seconds?}` (`wait_seconds` 0-1800, ADR-798 addendum 1)
   - Formal checks (runner): allow-list (when set); `ref` syntax (KOR-51)
@@ -6219,12 +6228,11 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     the pull request's current title and text against the binding rule of its repository (CONTRIBUTING.md "Pull request text" at the base branch, ADR-702 amendment of 2026-12-14;
     only where CONTRIBUTING.md states that rule; also a text edited on GitHub outside the platform), in the pre-check and again right before the merge call:
     `rights_denied` with `comment_rules=<codes>: …` naming each broken part and the fix (`github.update_pull_request`), also each line of a section that is missing, repeated, unanswered or a `none` without its reason (ADR-702 second amendment of 2026-12-14), `upstream_error` when the rule or the changed-file list cannot be read; a release pull request of the release automation is exempt;
-    the review rule of ADR-1153 decision 1, whatever the workgroup's criteria say, in the pre-check and again right before the merge call, on a base whose rule in the shipped approval policy asks for `a38` reviews: `rights_denied` with `review_rule=<code>`, the first that holds of `review_unreadable`, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`;
-    `review2_model` is the model the hub decided for the base, and `review_unreadable` names `decision_missing review2_models` while the device holds no decision of the hub for a base with a preferred Review 2 model (ADR-1882);
-    Review 1 and a Review 2 without any defect must both name exactly the merged head (ADR-1153 decision 1; a Review 2 the A38 guard carries over a merge of the base counts for Ready only, never for the merge);
+    the review rule of ADR-1153 decision 1 and the light-check rule of ADR-1153 decision 10 are, since WP-29c (ADR-1932, amendment of 2026-12-21), no check of the runner: the hub's merge executor judges them on its kept facts of exactly the pinned head and refuses with its reason (ADR-1660);
+    Review 1 and a Review 2 without any defect, of the model the hub decided for the base, must both name exactly the merged head (ADR-1153 decision 1; a Review 2 the A38 guard carries over a merge of the base counts for Ready only, never for the merge);
     the one exception is a head the visual baseline carry of ADR-1525 keeps: both reviews name the reviewed head, and an approved visual review by a poster with write access names the merged head;
-    the light-check rule of ADR-1153 decision 10, whatever the workgroup's criteria say, in the pre-check and again right before the merge call: `rights_denied` with `checks_rule=<code>`, the first that holds of `light_unreadable`, `light_failed`, `light_pending`, `light_missing`;
-    the light checks are judged on the newest run of each light check the repository's trusted `.github/pr-guard.json` names, on exactly the head
+    the light checks are judged on the newest run of each light check the repository's trusted `.github/pr-guard.json` names, on exactly the head;
+    a runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), still refuses in its pre-check with `review_rule=<code>` or `checks_rule=<code>`, with the Review 2 model of its own policy or of `review2_models` (fail closed)
   - Hub check H3c (ADR-695 addendum of 2026-12-14): the hub refuses a release with `merge_release_base`, because a person merges releases.
     A release is a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base.
     The hub decides on `merge_release` of the registration, which the runner measures from the branches its pre-check read against the hub's `limits.release_bases` and `limits.release_heads`.

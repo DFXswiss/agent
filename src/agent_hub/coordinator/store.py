@@ -65,7 +65,7 @@ from agent_hub.modes import store as modes
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 
-from . import basemerge, light, machine
+from . import basemerge, light, machine, texts
 
 Connection = psycopg.Connection[Any]
 MODE = "coordinator"
@@ -139,9 +139,42 @@ def triage_of(found: dict[str, Any] | None, triage: bool) -> tuple[machine.Runs,
 
 
 _REVIEWS = (
-    "SELECT DISTINCT ON (run) run, result, comment_id, at FROM hub.core_review WHERE repo_id = %s AND number = %s"
+    "SELECT run, result, comment_id, at, model, model_read FROM hub.core_review WHERE repo_id = %s AND number = %s"
     " AND head_sha = %s ORDER BY run, at DESC, comment_id DESC"
 )
+"""Every A38 review comment of the head, the newest of each run first (`reviews_of`, `review2_unread`)."""
+
+
+def reviews_of(rows: list[tuple[Any, ...]], model: str | None) -> dict[int, machine.Review]:
+    """The review of each run the head counts (`_REVIEWS` rows, the newest of each run first): the newest comment of the
+    run; for Review 2, where the approval policy names its model for the base (`model`, `texts.review2_model`,
+    ADR-1882), only while that newest one is invalid or names the model - a newest valid Review 2 of another model (or
+    of lanes that name none alike) leaves the head without a Review 2, never an older one in its place, as the guard
+    and auto-merge choose it (ADR-1153 decision 3, `automerge.rules.review._counted`). So the machine orders Review 2
+    again with the model its job names (second live test of 2026-12-21: an Opus Review 2 moved the machine on where
+    develop requires `claude-fable-5-2`)."""
+    found: dict[int, machine.Review] = {}
+    seen: set[int] = set()
+    for run, result, comment_id, at, named, *_read in rows:
+        if run in seen:
+            continue
+        seen.add(run)
+        if run == 2 and model is not None and result != machine.INVALID and named != model:
+            continue  # the newest Review 2 names another model: none counts
+        found[run] = machine.Review(result=result, comment_id=comment_id, at=at)
+    return found
+
+
+def review2_unread(rows: list[tuple[Any, ...]], model: str | None) -> bool:
+    """The newest Review 2 row of the head is valid and was written before its model was read
+    (`hub.core_review.model_read` false, migration `20261221172108_core_review_model`), while the policy names a model:
+    whether it counts (`reviews_of`) is unknown until the reader reads the pull request once more
+    (`agent_hub.pulls.reader`), so the machine holds the decision instead of ordering Review 2 on data not read yet
+    (`machine.Facts.review2_unread`; Review 1 of #1947 on e087fb9)."""
+    newest = next((row for row in rows if row[0] == 2), None)
+    return model is not None and newest is not None and newest[1] != machine.INVALID and not newest[5]
+
+
 Newest = tuple[Any, ...] | None
 """The task's newest main session as ADR-1517's guard reads it (`openpulls.store._NEWEST`): its ID, state, device and
 the time of its newest transition; None without one."""
@@ -207,10 +240,11 @@ def facts(
     ci = checks_of(kept, triage)
     rerun, stale = triage_of(kept, triage)
     light_workflows = light_of(built, repo, switches)
-    reviews = {
-        row[0]: machine.Review(result=row[1], comment_id=row[2], at=row[3])
-        for row in connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
-    }
+    rows = connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
+    # the policy is read only for a head with a Review 2 comment: most decisions have none yet
+    model = texts.review2_model(repo, str(pull[23])) if any(row[0] == 2 for row in rows) else None
+    reviews = reviews_of(rows, model)
+    unread = review2_unread(rows, model)
     carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
     scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
     reads = pull[19] == "ok" and pull[20] is None  # the reader reads the repository: a judgement can come
@@ -254,6 +288,7 @@ def facts(
         light=light_workflows,
         branch=str(pull[22]),
         base=str(pull[23]),
+        review2_unread=unread,
         wait=wait_of(connection, task_id, kept, triage) if ci == "pending" else machine.NO_WHY,
     )
     return found, device

@@ -25,7 +25,7 @@ Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the ow
 - Deviates from DESIGN.md: no
 - Summary: On a pull request no run that takes a runner starts before a Review 1 comment names its current head: no light check, no control or signal workflow, no check of the platform CI controller.
   The label `ci` does not lift that gate, and a new commit voids it.
-  Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; a newer commit cancels everything of the older one at once without a runner, apart from the five cases of section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a branch created before this rule, a push that changes no file);
+  Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; a newer commit cancels everything of the older one at once without a runner, apart from the five cases of section 1 point 3 (a conflicted close, a newer commit of a release pull request, a skip instruction, a push to a branch created before this rule, a push that changes no file);
   a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
   On feature branches `ci-cancel.yml` cancels older checks immediately, while a push to `develop` replaces only the pending light run in each group.
   Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
@@ -200,8 +200,9 @@ and the pull request through the API, check out no code of it and build or test 
    `agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all.
    A newer commit or the
    close of a pull request cancels nothing in five cases, each stated below: the close of a pull request that GitHub
-   reports as conflicting, a newer commit that leaves a release pull request with a merge conflict, a commit with a
-   skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), a newer commit pushed to a branch created before this rule, until `develop` is merged into it once, and a push that changes no file (an empty commit, or a forced push to a commit with the same tree).
+   reports as conflicting, a newer commit of a release pull request (the `pull_request` runs of `release source
+   branch` and the release gate have no concurrency group and are never cancelled; with a merge conflict no newer run
+   starts at all), a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), a newer commit pushed to a branch created before this rule, until `develop` is merged into it once, and a push that changes no file (an empty commit, or a forced push to a commit with the same tree).
    A push that changes no file starts no canceller run (the path filter of ADR-957, addendum "No canceller run on a
    release commit"), so the creation of a branch at the tip of `develop` puts no cancel check on the release pull
    request whose head is that commit; the runs of the older commit go on until the next push with a change, the close
@@ -223,18 +224,21 @@ and the pull request through the API, check out no code of it and build or test 
    On a release
    pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or
    `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that leaves the
-   pull request without a merge conflict starts a newer run in the same group, which cancels the older run at once,
-   also when the newer commit drops every change such a filter would match.
+   pull request without a merge conflict starts a newer run, also when the newer commit drops every change such a
+   filter would match.
+   Neither `release source branch` nor the release gate has a concurrency group, so GitHub cancels none of their runs:
+   a run of an older head ends by itself and reports on that older head only, and no cancelled check run of a second
+   run for the same head turns the release pull request red.
    Closing a
    pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run for a pull
    request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until
    they end or a person cancels them (`gh run cancel <run id>`).
    For the same reason a newer commit of `develop` or
-   `staging` that leaves a release pull request with a merge conflict starts no `pull_request` run: no newer run joins
-   the groups of `a38 pr event` and `release source branch`, the older run goes on to its end, and its check runs stay
-   on the older head.
-   No workflow closes this gap: a canceller on the push of `develop` or `staging` would race the new
-   `pull_request` run of a release pull request without a conflict and could cancel that newer run instead.
+   `staging` that leaves a release pull request with a merge conflict starts no `pull_request` run: the run of the older
+   head goes on to its end, and its check runs stay on the older head.
+   So the new head has no run of `release source branch`, and where the branch protection requires that check, the
+   missing check blocks the merge until the conflict is resolved and a newer commit starts a run; a missing required
+   check never passes.
    The light
    checks of a release pull request are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` replaces the pending
    run and a push on `staging` cancels the older run.
@@ -452,6 +456,7 @@ Every push run of develop, staging and main runs them, because two pull requests
 together.
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).
 No such run starts while no merge queue of develop is applied (the owner's correction of ADR-1921).
+Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): a push runs them no more; the release head gets the same `npm ci` and `npm run build:check` in the job `web` of `platform-web` of the release suites, which the release gate requires, and every release build runs `build-check.mjs` itself and refuses a failing build.
 The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.json` stay as they are; the job's
 limit grows from 2 to 5 minutes, and `tests/platform/test_ci_start_rule.py` pins the step, its paths, its fail-closed
 branch and its push run.
@@ -469,6 +474,7 @@ Both jobs use the same pinned setup actions and validate the head before setup.
 One after the other they took 120 s on GitHub's runner and pushed the job to 326 s, over the five minutes of a light check.
 So the target runs five independent checks with `make -j4` (lint, format and types of `web/`, the JavaScript and Python checks of `e2e/platform`).
 The heavy suite `platform-web` keeps running the checks of `web/` as part of its whole run; for `e2e/platform` this step is the only CI run.
+Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): a push to develop, staging or main runs none of these checks any more; the release head gets them in `platform-web` of the release suites (jobs `web`, `vitest` and the new `e2e static`), which the release gate requires before main.
 The gate's path lists stay the same and `tests/platform/test_ci_start_rule.py` checks the division of work and the Makefile recipe.
 
 ## Addendum: the release gate starts the heavy suites of the newest staging head

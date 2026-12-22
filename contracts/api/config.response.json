@@ -303,6 +303,10 @@
           "type": "boolean",
           "description": "ADR-1750 gap G1: on, an active agent of an account with a passkey, a local agent and the hosted orchestrator alike, takes a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS and the trust entry of an organization) only with the person's single-use confirmation of exactly that request, given with a fresh passkey assertion, and the routes /v1/me/step-confirmations exist; off, those routes do not exist and the gate is as before; absent from a hub older than the feature, which a client reads as off"
         },
+        "run_vm_lifetime": {
+          "type": "boolean",
+          "description": "ADR-1849 (contracts/changes/ADR-1849.md): a test or CI VM lives at most 90 minutes from its allocation - the device state names run_vm_lifetime (the bound of 5400 s and its windows) and the runner ends setup and job by then, bounds the collection of the output and deletes the VM at once; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
         "fleet_device_hardware": {
           "type": "boolean",
           "description": "contracts/changes/FLEET-HARDWARE.md: the table of the platform overview shows the physical RAM in use, the disk with its free space and the disk sums of the total row; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"

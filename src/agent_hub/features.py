@@ -217,6 +217,12 @@ agent of an account with a passkey - a local agent and the hosted orchestrator a
 person gave with a fresh passkey assertion for exactly that request; the three routes of `/v1/me/step-confirmations`
 serve the person and the agents. Off, none of the routes exists and the gate is as before: a local agent takes these
 steps with its signed request and an agent paired to a session is refused them; rows stored while it was on stay."""
+RUN_VM_LIFETIME = "run_vm_lifetime"
+"""A test or CI VM lives at most 90 minutes from its allocation (ADR-1849, `agent_hub.sessions.run_lifetime`): the
+device state names `run_vm_lifetime` (the bound of 5400 s and its windows),
+and the runner ends the setup and the job of a `test.run` or a CI
+check by then on the host's clock, bounds the collection of its output and deletes its VM at once. Off, the device state
+names it null and the runner works as before. No route is behind it."""
 WARM_VM_POOL = "warm_vm_pool"
 """The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
 addendum) and its warm work VMs (`WORKVM_POOL_SIZE`) ready before any demand, as before; off, the device state names
@@ -286,6 +292,7 @@ FEATURES = (
     HUB_PR_LIVE,
     MERGE_CRITERIA_HUB,
     STEP_CONFIRMATION,
+    RUN_VM_LIFETIME,
     WARM_VM_POOL,
     ORG_SUBSCRIPTIONS,
     FLEET_DEVICE_HARDWARE,

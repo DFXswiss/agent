@@ -289,6 +289,14 @@
         "local": true
       }
     },
+    "run_vm_lifetime": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "warm_vm_pool": {
       "environments": {
         "dev": false,
@@ -324,8 +332,8 @@
     "pulls_one_page": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     }
