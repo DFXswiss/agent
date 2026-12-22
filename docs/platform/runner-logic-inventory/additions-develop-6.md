@@ -308,7 +308,7 @@ Line numbers refer to 35e617f, except those in modules the pull request of the A
 - DW-02 (removed, WP-30): `events.route` (238) also hands every routed event to `approval_gate.wake` (EB-03); the import and the call in `github/events.py` are removed with EB-03 by WP-29, as no name of a WP-30 item.
 - GA-05 (moves, WP-26): `app.WANTED["github.approval_gate"]` gives the gate's token permissions.
 - GA-52 (moves, WP-27): `merge_base._own_fork` (174), `OTHER_FORK` (113), `NOT_OWN` (117): a fork's head is admitted only when it is the fork the acting identity writes to and the head is among the task's own commits (#859).
-- GA-42, GA-43, DW-04 (WP-28): the keeper's `FORKED` text (278) asks for `github.merge_base` on the fork's branch, and `moved` (1240) covers only pull requests moved before (#859).
+- GA-42, GA-43, DW-04 (WP-28): the keeper's `FORKED` text (278; gone with the keeper, ADR-1316 P9a) asked for `github.merge_base` on the fork's branch, and `moved` (1240) covered only pull requests moved before (#859).
 - SE-36 (moves, WP-07): `prompts.resume:RETRIED` (106): `claim_unanswered` counts toward the 10 attempts of a resume and fails as `model_access_unavailable`.
 - SE-40 (moves, WP-08): `operations.checks.TYPES["loki.query"]` (561) adds the field ranges of `since_minutes`, `limit`, `step` and `query`.
 - CT-41 (moves, WP-18): `queries.analysis_api:period` (179) takes its argument names, span and refusal as parameters, for `loki.window`.

@@ -536,7 +536,7 @@ A verdict never rests on the position of a switch: the rows of the approval gate
 | B-007 | `c-content` | no delivery, the tree lists the files of the merge | the read, only for a pull the mirror shows as conflicting or behind | - |
 | B-008 | `c-content` | no delivery, file contents of the merge | the read, at most 20 blobs per merge before the archive | - |
 | B-009 | `c-content` | no delivery, the archive of the base tip | one tarball per commit, kept on disk | - |
-| B-010 | `a` | `push` to the head branch, the echo of the keeper's own ref update | none | S11 |
+| B-010 | `a` | `push` to the head branch, the echo of the keeper's own ref update (the row was removed with the keeper, ADR-1316 P9a) | none | S11 |
 | B-011 | `a` | `pull_request` every action (state and base ref) | none | S11 |
 | B-012 | `c-key` | the hub's kept file list per head and base | one read per head and base, kept | S6 |
 | B-013 | `c-content` | no delivery, the head's tree as base of the new tree | the read, once per merge | - |
@@ -627,19 +627,19 @@ A verdict never rests on the position of a switch: the rows of the approval gate
 Notes on the verdicts:
 
 - V-1 (B-005, B-077, B-086): membership of the base tip in the head's known commits proves not behind; every other case, a count and each new branch's first decision use the kept compare.
-- V-2 (B-001 to B-021): a pull request whose repository belongs to an owner without a hook, such as a person's fork, sends no delivery, so the keeper's and the watch's reads of it stay as they are.
+- V-2 (B-001 to B-021): a pull request whose repository belongs to an owner without a hook, such as a person's fork, sends no delivery, so the watch's reads of it stay as they are (the keeper's too until ADR-1316 P9a).
   The same holds for a repository of a hooked owner that is outside the anchor's scope (the plan's section 5.4).
   The share of such reads is production figure F11, the background lane's requests by repository in the anchor's scope or not.
 - V-3 (B-030, B-064): the import reads the timeline of every open pull request once.
 - V-4 (B-035, B-056, B-060, B-062, B-064): the import parses the comments of every open pull request once.
 - V-5 (B-036 to B-038, B-040, B-042 to B-048): the approval gate sends nothing while it is switched off (`src/agent_runner/github/approval-policy.json`, key `environments`, and the device setting `APPROVAL_GATE`).
-- V-6: no row of this part is a tip read that guards a forced ref update, so none carries `c-guard`; the keeper's ref update B-017 sends `force: false`, and the fork sync is a session operation.
+- V-6: no row of this part is a tip read that guards a forced ref update, so none carries `c-guard`; the keeper's ref update B-017 sent `force: false` until it was removed with ADR-1316 P9a, and the fork sync is a session operation.
 
 ### Rows that needed judgement
 
-- B-006 to B-009 and B-013: content, so they stay and carry no package, but their trigger changes with S11 from the tick to a pull the mirror shows as conflicting or behind.
-- B-010: a compare by its endpoint, but it only asks whether the keeper's own ref update arrived, which the `push` echo of that write answers, so `a`.
-- B-018: the `push` payload carries commit messages, but a capped or missing `push` would lose the note, so the nearest rule is a commit read for a fact, `c-key`.
+- B-006 to B-009 and B-013: content, so they stayed and carried no package; their trigger would have changed with S11 from the tick to a pull the mirror shows as conflicting or behind, and they were removed with the keeper (ADR-1316 P9a).
+- B-010: a compare by its endpoint, but it only asked whether the keeper's own ref update arrived, which the `push` echo of that write answers, so `a`; removed with the keeper (ADR-1316 P9a).
+- B-018: the `push` payload carries commit messages, but a capped or missing `push` would lose the note, so the nearest rule was a commit read for a fact, `c-key`; removed with the keeper (ADR-1316 P9a).
 - B-030, B-034 and B-067: `GET {r}` is read only for the default branch, which the `repository` event carries, so that part is `a`.
   2026-12-22: B-067 no longer reads `GET {r}` (note 15); its file read without `ref` stays `c-event`.
 - B-036 to B-038, B-040 and B-042 to B-048: the approval gate sends nothing while it is switched off (note V-5), but each row carries the verdict it has while the gate sends requests.
@@ -689,8 +689,8 @@ Notes on the verdicts:
 
 Every row is in exactly one group.
 
-- (i) The keeper's and the watch's GraphQL batches: B-001, B-002 (2 rows).
-- (ii) The other reads of the background rounds (keeper, watch, moved target, outcomes, obligations, auto-merge orders): B-003 to B-005, B-010 to B-012, B-014, B-018 to B-022, B-028, B-030, B-032 to B-035 (18 rows).
+- (i) The watch's GraphQL batches (the keeper's too until ADR-1316 P9a): B-001, B-002 (2 rows).
+- (ii) The other reads of the background rounds (watch, moved target, outcomes, obligations, auto-merge orders; the keeper until ADR-1316 P9a, whose rows B-005, B-010 to B-012, B-014 and B-018 name no call site since): B-003 to B-005, B-010 to B-012, B-014, B-018 to B-022, B-028, B-030, B-032 to B-035 (18 rows).
 - (iii) No call site at this commit, so no saving: B-023 to B-027 (5 rows).
 - (iv) The approval gate: B-036 to B-045, B-047 (11 rows).
 - (v) The CI controller's poll reads, B-054 to B-077 except content (B-059) and writes (B-066, B-071): B-054 to B-058, B-060 to B-065, B-067 to B-070, B-072 to B-077 (21 rows).
@@ -701,9 +701,8 @@ Every row is in exactly one group.
 
 ### Per loop after the plan
 
-- Branch keeper: the tick and its two GraphQL batches end, but the compare per moved base and pull does not end: it is kept per pair of commits and asked once (note V-1).
-  What also remains is, per pull the mirror shows as conflicting or with a migration finding, up to 6 git reads plus blobs or one tarball, and 3 writes per merge.
-  For a pull request of an owner without a hook every read of the round stays (note V-2).
+- Branch keeper: gone with ADR-1316 P9a (#1965), before this plan ended its tick; its GraphQL batch, its compare per moved base and pull (note V-1), its git reads and its 3 writes per merge ended with it.
+  The plan had kept the compare per pair of commits and, per pull the mirror shows as conflicting or with a migration finding, up to 6 git reads plus blobs or one tarball.
 - Conflict watch: every request of its round ends; the hub keeps one `contents` read per `push` that names `CONTRIBUTING.md` and one file list per head and base.
 - Moved target: its REST reads end; the check reads the mirror's state, draft and merge state.
 - Auto-merge orders: the reads of an unsettled attempt row, of a dispatch and of a Ready order end; the dispatch and the Ready mutation stay as writes.

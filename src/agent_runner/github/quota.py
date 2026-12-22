@@ -125,12 +125,11 @@ WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "auto_merge"})
 """Types of work nobody waits for at the moment (`CALLER`): `keeper`, the name the conflict watch and the
 moved-target check kept from an older runner's branch keeper, the reads of the pull requests' outcome, and the
-auto-merge facts of the conflict watch's rounds
-(`auto_merge`, `github.automerge.KIND`; incident of 2026-12-15: they ran as `other` in the read lane); a device carries
-out no auto-merge attempt any more (RG-04, WP-29a). Not the CI controller's
-polls (`ci`, ADR-1051 addendum of 2026-12-15): a person waits for every check they start, and the background floor -
-the reads' whole demand of the hour above the write reserve - held them for 25 minutes on 2026-12-15 while GitHub had
-5 490 of 7 850 left; they are reads."""
+auto-merge facts of the conflict watch's rounds (`auto_merge`, `github.automerge.KIND`; incident of 2026-12-15: they
+ran as `other` in the read lane); a device carries out no auto-merge attempt any more (RG-04, WP-29a). Not the CI
+controller's polls (`ci`, ADR-1051 addendum of 2026-12-15): a person waits for every check they start, and the
+background floor - the reads' whole demand of the hour above the write reserve - held them for 25 minutes on 2026-12-15
+while GitHub had 5 490 of 7 850 left; they are reads."""
 WRITE_KINDS = frozenset(
     {
         "github.ci_dispatch",

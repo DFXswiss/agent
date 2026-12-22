@@ -613,7 +613,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   The label "hooked owner or not" of F11 is a counter of its own, `agent_runner_github_owner_requests_total{type,hooked}`, so the label set of `agent_runner_github_requests_total` stays as #1914's breakdown reads it.
   Amended on 2026-12-22: S0 splits by the owner's live hook, which is what a device knows (`agent_runner_github_owner_requests_total{type,hooked}`), not by the anchor's scope that F11 now names (section 11), so the two splits differ both ways: `hooked="yes"` also holds the requests for repositories of hooked owners outside the scope, which F11 counts,
   and `hooked="no"` also holds those for listed repositories whose owner has no live hook, which F11 does not count;
-  the split by the anchor's scope can be measured only on the hub, where the scope is known, and comes with S11, when the keeper, the watch and the moved-target check take their state from the hub (P3, P8 and P9); the owner's rule of 2026-12-22 keeps the scope off the device.
+  the split by the anchor's scope can be measured only on the hub, where the scope is known, and comes with S11, when the watch, the moved-target check, the outcomes and the obligations take their state from the hub (P3, P8 and P9b; the keeper is gone since P9a, #1965); the owner's rule of 2026-12-22 keeps the scope off the device.
 
 ### S1: the list of deliveries, redelivery and hook health
 
@@ -832,9 +832,9 @@ Decided by this plan, with the reason:
 
 Each is a read-only query; none was guessed.
 
-- **F1, the keeper's requests by endpoint.**
+- **F1, the background requests of type `keeper` by endpoint.**
   `sum by (endpoint, outcome) (increase(agent_runner_github_requests_total{type="keeper"}[1h]))` over all platform devices.
-  It splits the background lane into batches, compares and merge preparation.
+  The type `keeper` counts the conflict watch's and the moved-target check's reads (the branch keeper, which it named, left with ADR-1316 P9a, #1965); it splits the background lane into batches and compares - no merge preparation is left in it.
 - **F2, the CI controller's requests.**
   The installation's read lane of `hub.github_budget_count` minus `sum(increase(agent_runner_github_requests_total{outcome="counted"}[1h]))` of the operation types; the controller has no counter per call until S0.
 - **F3, requests per operation type.**
@@ -862,7 +862,7 @@ Each is a read-only query; none was guessed.
 
 - **F11, the background lanes by the anchor's scope.**
   `sum by (endpoint) (increase(agent_runner_github_requests_total{type="keeper", outcome="counted"}[1h]))` split by the repository, which the metric does not carry today; S0 adds the label "in the anchor's scope or not".
-  It is the share of the keeper's and the watch's reads that stays for repositories outside the anchor's scope.
+  It is the share of the conflict watch's and the moved-target check's reads (type `keeper`; the branch keeper's until ADR-1316 P9a, #1965) that stays for repositories outside the anchor's scope.
   Amended on 2026-12-22, because the code is the fact: S0 (#2065) adds no label "in the anchor's scope or not" - a device does not hold the anchor's scope - but the counter `agent_runner_github_owner_requests_total{type,hooked}` by the owner's live hook, which is not F11:
   `hooked="yes"` also holds reads for repositories of hooked owners outside the scope, and `hooked="no"` also holds reads for listed repositories whose owner has no live hook;
   the split by the anchor's scope comes with S11 on the hub (section 8, S0).

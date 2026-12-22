@@ -260,8 +260,9 @@ class Deliverer:
         self.locks: dict[str, asyncio.Lock] = {}
         self.wanted: dict[str, int] = {}
         """Sessions a prompt waits for the lock of (`wanting`: `advance`, the Telegram bridge's resume), with the number
-        of waiting calls: every reader of `wanted` gives way to them (review of HOT-43; the GitHub watch, the
-        moved-target merge, the mode drivers, and an older runner's branch keeper)."""
+        of waiting calls: every reader of `wanted` gives way to them (review of HOT-43; the holders of the lock: the
+        conflict watch's notice `watch._hand`, the moved-target check's answer `moved_target._answer`, the obligation's
+        instruction `obligations.notify`, and the mode drivers)."""
         self.idle_since: dict[str, float] = {}
         self.not_before: dict[str, float] = {}
         self.delays: dict[str, float] = {}
@@ -648,9 +649,10 @@ class Deliverer:
     @contextlib.asynccontextmanager
     async def wanting(self, session_id: str) -> AsyncIterator[None]:
         """Hold the session's lock for a prompt that waits for it (`advance`, the Telegram bridge's resume,
-        `telegram.inbound`): while waiting it counts in `wanted`, so a holder of the lock (the moved-target merge)
-        stops at its next safe point; counted, so a second waiter keeps the session wanted after the first took the
-        lock."""
+        `telegram.inbound`): while waiting it counts in `wanted`, so a holder of the lock (the conflict watch's notice
+        `watch._hand`, the moved-target check's answer `moved_target._answer`, the obligation's instruction
+        `obligations.notify`) stops at its next safe point; counted, so a second waiter keeps the session wanted after
+        the first took the lock."""
         lock = self.lock(session_id)
         self.wanted[session_id] = self.wanted.get(session_id, 0) + 1
         try:
@@ -956,8 +958,9 @@ class Deliverer:
             if session_id in busy or now - since < self.idle_seconds:
                 continue
             if self.lock(session_id).locked():
-                # another holder works on the session (a delivery, a wake, the moved-target merge): the next round
-                # decides, the suspension never waits for the lock (module docstring, "Rounds")
+                # another holder works on the session (a delivery, a wake, the conflict watch's notice, the
+                # moved-target check's answer, the obligation's instruction): the next round decides, the suspension
+                # never waits for the lock (module docstring, "Rounds")
                 continue
             await self._suspend(session)
 

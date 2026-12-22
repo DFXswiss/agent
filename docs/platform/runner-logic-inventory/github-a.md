@@ -196,7 +196,7 @@
 - decides: whether a request is sent now, waited for (up to 60 s), or failed `rate_limited` with a hold time - a GraphQL query with a REST fallback (`graphql_try`) never waits and leaves no hold time in the step's note when it fails; which failures are retryable; the lane admission of `quota.Budget.hold` (writes always, background above 30 %, reads above 5 %).
 - inputs: the rate-limit headers this device saw, per-daemon budgets per account, the device clock, the caller lane (`quota.CALLER`).
 - hub knows today: nothing; the budget lives in each daemon's memory (a monitoring textfile sample only).
-- two devices differ: one GitHub account's quota is shared by all devices but each device budgets it alone: two devices each admit "their" 70 %, exhaust the account together, and the keeper of one starves the person's writes on another.
+- two devices differ: one GitHub account's quota is shared by all devices but each device budgets it alone: two devices each admit "their" 70 %, exhaust the account together, and the background reads of one (the conflict watch; the keeper until ADR-1316 P9a) starve the person's writes on another.
 - verdict: moves
 - why: one budget per GitHub account in the central executor (the single caller after P4); the hub decides holds from its report.
   The plain HTTP timeout stays a transport mechanic.
@@ -716,7 +716,7 @@
 - decides: which side wins without asking (modes, modify/delete, links, protected names, file against directory: the head), when a text merge is trusted (unique anchors, same result reversed), the 1 MiB text limit, what counts as a leftover marker.
 - inputs: three trees and blobs.
 - hub knows today: nothing.
-- two devices differ: an algorithm change between runner versions makes the same merge clean on one device and conflicting on another; the keeper (GA-40) acts on it.
+- two devices differ: an algorithm change between runner versions makes the same merge clean on one device and conflicting on another; the keeper (GA-40) acted on it until ADR-1316 P9a; since then the watch reports it.
 - verdict: moves
 - why: a computation, but one that decides the content of a commit; ADR-538 §4 already has the central executor merge.
   Unsure whether it is "a decision" in the owner's sense; listed because its outcome differs by device version.

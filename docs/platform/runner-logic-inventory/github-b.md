@@ -27,7 +27,7 @@
 - `src/agent_runner/github/selection.py` | GB-35
 - `src/agent_runner/github/signing.py` | none - cryptography and formatting
 - `src/agent_runner/github/snapshot.py` | GB-37, GB-38, RV-06
-- `src/agent_runner/github/stand_in.py` | none - the nil ID of the branch keeper's stand-in operation for the identity resolution
+- `src/agent_runner/github/stand_in.py` | none - the nil ID of the background reads' stand-in operation for the identity resolution (the branch keeper's until ADR-1316 P9a)
 - `src/agent_runner/github/tarsafe.py` | GB-39
 - `src/agent_runner/github/tasks.py` | GB-12, GB-40
 - `src/agent_runner/github/text_gate.py` | GB-41, GB-43
@@ -128,7 +128,7 @@
 - names: `agent_runner.github.moved_target:CANDIDATES`, `agent_runner.github.moved_target:run_once`
 - kind: admit, local-state
 - decides: that only main sessions of tasks whose pull request was opened on this device are checked (subagents and pull requests opened elsewhere never).
-- inputs: this device's operation journal (`keeper.CANDIDATES` without the fork exclusion).
+- inputs: this device's operation journal (the query of the branch keeper's `CANDIDATES` without the fork exclusion; the keeper left with ADR-1316 P9a).
 - hub knows today: the hub knows every task's pull-request links (`src/agent_hub/contexts/watch.py` assigns them for the conflict watch) but is not asked here.
 - two devices differ: a task whose pull request was opened on device A and whose session now runs on device B is never checked.
 - verdict: moves
@@ -543,16 +543,16 @@
 - adr538: P4
 - risk: high
 
-### GB-40  The branch keeper's tick
-- where: `src/agent_runner/github/tasks.py` `run_keeper`, `_watch` (20-43)
-- names: `agent_runner.github.tasks:run_keeper`, `agent_runner.github.tasks:_watch`, `agent_runner.github.tasks:TASKS`, `agent_runner.github.keeper:TICK_S`
+### GB-40  The conflict watch's tick (the branch keeper's until ADR-1316 P9a)
+- where: `src/agent_runner/github/tasks.py` `run_watch`, `_watch` (20-43)
+- names: `agent_runner.github.tasks:run_watch`, `agent_runner.github.tasks:_watch`, `agent_runner.github.tasks:TASKS`, `agent_runner.github.events:TICK_S`
 - kind: schedule
-- decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch, then the keeper's round, then the moved-target check, for its own sessions; a failing part is logged and the loop goes on.
+- decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch, then the moved-target check, for its own sessions (the branch keeper's round between them was removed by ADR-1316 P9a); a failing part is logged and the loop goes on.
 - inputs: the device's clock and whether it is enrolled.
 - hub knows today: nothing of the timing; it answers `GET /v1/device/pr-watch` when asked (`src/agent_hub/contexts/watch.py`).
 - two devices differ: every device polls on its own rhythm; a daemon restart or a slow round delays all its sessions; no election, so the load at GitHub grows with the number of devices.
 - verdict: moves
-- why: the hub (or the central executor's periodic task) decides when a pull request is read and orders the device only to hand a notice or carry a merge; the device does nothing by a timer of its own.
+- why: the hub (or the central executor's periodic task) decides when a pull request is read and orders the device only to hand a notice; the device does nothing by a timer of its own.
 - adr538: none - ADR-538 sections 2 and 6 keep "the timing of the round" on the runner explicitly; this is the gap to the owner's rule
 - risk: medium
 
@@ -629,7 +629,7 @@
 - risk: medium
 - done: ADR-1316 P3 (2026-12-21, #1968) for a link the hub's reader covers (`watch._covered`, `_reads_github`, `_hub_round`):
   the hub derives the state from its reader's row (`agent_hub.contexts.watch._derived`, served as `pull.state` only for a pull request `hub.core_pull_task` ties to the link's task) and decides when the title and text are judged again (`text_due`);
-  the device reports the state as it is, with no read and no confirmation by the keeper's merge; a link the reader does not cover (or `unbound`) still decides here.
+  the device reports the state as it is, with no read (the keeper's merge, which confirmed it before, is gone with ADR-1316 P9a); a link the reader does not cover (or `unbound`) still decides here.
 
 ### GB-46  Whether a conflict is new
 - where: `src/agent_runner/github/watch.py` `ROW`, `_row`, `_conflict_row`, `KNOWS`, `_knows`, `_clean_since` (776-833, 922-946, 1078-1087)
@@ -706,7 +706,7 @@
 - **Quota (GB-28 to GB-30) depends on a single place of all GitHub calls.**
   Budgets, meter, cache and flights are per daemon; they are only correct once one executor makes every request of an account.
   Until then two devices with one account each assume the full budget.
-  Callers that read the quota for a decision: `moved_target._github` (GB-05), `watch._link_round` (GB-45), the keeper (group A), `operations/pipeline.py` (hold `github_quota`, `QUOTA_MARGIN_S`, `QUOTA_MIN_WAIT_S` - other group).
+  Callers that read the quota for a decision: `moved_target._github` (GB-05), `watch._link_round` (GB-45), the keeper (group A, until ADR-1316 P9a), `operations/pipeline.py` (hold `github_quota`, `QUOTA_MARGIN_S`, `QUOTA_MIN_WAIT_S` - other group).
 - **Hub code that already decides the same or the neighbouring thing**:
   - `src/agent_hub/contexts/watch.py`: assignment of links, kept state, `told_key`, relayed notices, start of a new session.
     GB-44 to GB-47 extend what this module already owns.
@@ -721,6 +721,7 @@
 - **Stays on the device after everything moved**: carrying ciphertext with a byte bound, delivering a prompt it was ordered to hand and reporting whether the agent took it, the checks of an untrusted archive where the device still reads one, and its own scratch disk (GB-38).
 - **No item, by the rules of the inventory**: in `quota.py` the size bounds of `ResponseCache` (memory bound), `Flights` (transport mechanic), `Meter` and `endpoint_of` (measuring); in `tarsafe.py` the path, link, sparse and header checks of an untrusted archive (safety interlock);
   `op_prechecks.py` only maps each `github.*` type to its pre-check (the checks themselves are GB-19, GB-20, GB-41, GB-43 and group A); `requests.py` only registers `github.connect` (routing is the hub's, P1/P4); `pull_update.py` sends title, body, labels and draft as given (its result cut is GB-17).
-- **Dependencies on group A files** (not read here, named where they carry the decision): `identity.resolve` / `usable` / `waiting_helps`, `fork.route` / `pull_route` / `ensure`, `keeper._client_data` / `compute` / `notice_of` / `recall` / `owner_writes` / `TICK_S` / `ACTIVE`, `commit.finish` (the 500 files / 10 MiB / 50 MiB limits), `commit.commit_identity`, `merge.checks_of`,
+- **Dependencies on group A files** (not read here, named where they carry the decision): `identity.resolve` / `usable` / `waiting_helps`, `fork.route` / `pull_route` / `ensure`,
+  `keeper._client_data` / `compute` / `notice_of` / `recall` / `owner_writes` / `TICK_S` / `ACTIVE` (gone with ADR-1316 P9a), `commit.finish` (the 500 files / 10 MiB / 50 MiB limits), `commit.commit_identity`, `merge.checks_of`,
   `client.RateGate` / `low()` / `DEFAULT_RETRY_AFTER_S`, `app.AppTokens`.
 - Line numbers refer to commit `c8fe59380480b3318b192d85976796de60c4e705`.

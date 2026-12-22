@@ -132,8 +132,8 @@ view, as before this decision.
 - **Background** waits below the read floor plus what the reads need until the reset at their rate, and never below
   `view.BACKGROUND_SHARE` (40 %, 30 % since ADR-798): it only uses what the steps a person waits for leave over.
   Its
-  types of work (`quota.BACKGROUND_KINDS`): the branch keeper with the conflict watch and the moved-target check
-  (`keeper`) and the outcome reads (`outcomes`); the CI controller's polls (`ci`) were among them until the addendum of
+  types of work (`quota.BACKGROUND_KINDS`): the conflict watch and the moved-target check
+  (`keeper`, the name of the branch keeper, which left the runner with ADR-1316 P9a) and the outcome reads (`outcomes`); the CI controller's polls (`ci`) were among them until the addendum of
   2026-12-15 made them reads of a session of their own.
   The reads of the repository overview of ADR-1035 (`overview`) were among them until their device reader was removed (ADR-1137 section 9).
   Since 2026-12-15 the auto-merge facts of the conflict watch's rounds are among them too (`auto_merge`, `github.automerge.KIND`; before, they ran as `other` in the read lane).
@@ -260,7 +260,7 @@ orders, 16 release compares) while GitHub answered the same installation with 5 
 reset; no check of any repository started, and the controller was rolled back.
 The background floor of section 3 is the read floor plus the reads' whole demand until the reset: on a busy day that is
 more than is left in the window, and a background lane waits for the whole hour.
-That is right for the keeper, the outcome reads and the overview, which nobody waits for; it is wrong for the CI
+That is right for the conflict watch (the keeper until ADR-1316 P9a), the outcome reads and the overview, which nobody waits for; it is wrong for the CI
 controller, whose every poll a person waits for (the checks of a pull request, the release pull requests).
 So the controller's requests (`ci`) are no background work any more: its polls are reads, which wait below the read
 floor (the write reserve) or while the fair share of their session holds them, like a session's reads; its status and

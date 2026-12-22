@@ -446,10 +446,10 @@ Items that name a file another package owns (the item's package makes the edit a
 - WP-24 -> WP-26: CR-09 in `credentials/identities.py`
 - WP-25 -> WP-31: GU-32 in `mail/reader.py`
 - WP-27 -> WP-26: GA-22 in `github/device_flow.py`
-- WP-27 -> WP-28: GA-22 in `github/keeper.py`
+- WP-27 -> WP-28: GA-22 in `github/keeper.py` (gone with ADR-1316 P9a)
 - WP-27 -> WP-29: GA-22 in `github/a38.py`
 - WP-28 -> WP-11: CT-21, CT-22 in `contexts/store.py`
-- WP-29 -> WP-28: DY-01 in `github/keeper_migrations.py`, `github/migration_numbers.py`
+- WP-29 -> WP-28: DY-01 in `github/migration_note.py` (`github/keeper_migrations.py` until ADR-1316 P9a), `github/migration_numbers.py`
 - WP-29 -> WP-19: GU-31 in `workvm/full_suite.py`
 - WP-29 -> WP-20: GU-31 in `ci/github.py`
 - WP-30 -> WP-27: GA-14 in `github/commit.py`
