@@ -102,6 +102,10 @@ FIXED_MODEL_ENV = (
     # A model the gateway or the provider refuses ends the request visibly instead of Claude Code stepping down to an
     # older model by itself (measured with 2.1.355: Opus 5.6 -> 5.5 -> 5; decisions/CLI-355.md decision 10).
     ("CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK", "1"),
+    # No terminal title: since 2.1.337 each title takes a model request on the session's model when non-essential
+    # traffic is off (measured with 2.1.355: two extra requests per prompt, none with this; decisions/CLI-355.md
+    # decision 11). Nothing of the platform reads a session's terminal title.
+    ("CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "1"),
     ("DISABLE_TELEMETRY", "1"),
     ("DISABLE_ERROR_REPORTING", "1"),
     ("DISABLE_AUTOUPDATER", "1"),

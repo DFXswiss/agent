@@ -126,6 +126,7 @@ def test_environment_is_exactly_the_allow_list() -> None:
         "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1",
+        "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
         "CLAUDE_CODE_MAX_RETRIES": "3",
         "CLAUDE_CODE_SUBAGENT_MODEL": "m",
         "CLAUDE_CONFIG_DIR": f"/srv/sessions/{SID}/home/.claude",
@@ -159,6 +160,15 @@ def test_no_session_leaves_its_model_by_itself(model_env: dict[str, str]) -> Non
     found = env(unit.build(spec(model_env=model_env), []))
     assert found["CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK"] == "1"
     assert found["CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK"] == "1"
+
+
+@pytest.mark.parametrize("model_env", [{}, {"ANTHROPIC_MODEL": "deepseek/deepseek-v4"}])
+def test_no_session_asks_a_model_for_its_terminal_title(model_env: dict[str, str]) -> None:
+    """CLI-355 decision 11: with non-essential traffic off, Claude Code 2.1.355 asks the session's model for every
+    terminal title (two extra requests per prompt); the switch keeps one request per prompt, as with 2.1.330."""
+    found = env(unit.build(spec(model_env=model_env), []))
+    assert found["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
+    assert found["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] == "1"
 
 
 def test_the_platform_access_replaces_the_default_aliases_with_its_model() -> None:

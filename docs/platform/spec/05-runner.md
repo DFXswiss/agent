@@ -3580,6 +3580,7 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
 `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` (a request the provider's safety classifiers flag ends with the refusal
 instead of moving the session to another model, ADR-791), `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1` (a model the
 gateway or the provider refuses ends the request instead of Claude Code stepping down to an older model),
+`CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` (no model request for a terminal title, which nothing of the platform reads),
 `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`,
 `DISABLE_AUTOUPDATER=1`, `ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5` and
 `ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5` (a session started without `--model` keeps the 5.5 models that
