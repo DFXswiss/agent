@@ -80,12 +80,16 @@ AGY_SETTINGS_TARGET = "settings.json"
 AGY_GATEWAY = f"http://127.0.0.1:{PLATFORM_PORT}/model/google"
 Agent = Literal["claude", "codex", "agy"]
 
-# 05 section 10.3: always set, independent of the model access.
+# 05 section 10.3: always set, independent of the model access. `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK`: a request that
+# the provider's safety classifiers flag ends with the refusal instead of moving the session to another model of
+# Claude Code's choice (automatic model fallback; cryptanalysis since 2.1.345), so a session never leaves its model
+# silently (ADR-791).
 FIXED_MODEL_ENV = (
     ("ANTHROPIC_BASE_URL", f"http://127.0.0.1:{PLATFORM_PORT}/model"),
     ("ANTHROPIC_API_KEY", ""),
     ("CLAUDE_CODE_MAX_RETRIES", "3"),
     ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+    ("CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK", "1"),
     ("DISABLE_TELEMETRY", "1"),
     ("DISABLE_ERROR_REPORTING", "1"),
     ("DISABLE_AUTOUPDATER", "1"),

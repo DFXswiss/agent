@@ -122,6 +122,7 @@ def test_environment_is_exactly_the_allow_list() -> None:
         "ANTHROPIC_BASE_URL": "http://127.0.0.1:7700/model",
         "ANTHROPIC_MODEL": "deepseek/deepseek-v4",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1",
         "CLAUDE_CODE_MAX_RETRIES": "3",
         "CLAUDE_CODE_SUBAGENT_MODEL": "m",
         "CLAUDE_CONFIG_DIR": f"/srv/sessions/{SID}/home/.claude",
