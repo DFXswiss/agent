@@ -365,7 +365,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `POST /v1/tasks`.
 - Cells over 100 ms: warm 1 of 50 (slowest 113 ms); audit cold 94 ms, p95 124 ms, 8 of 20; fully cold 147 ms, p95 190 ms, 19 of 20.
-- Cells over 100 ms at 1,000 candidates of the model access decision (#1942, one-core work VMs), the worst request and the requests at 100 ms or more in the nine runs of #1942 that kept their counts (3f6dc25, c0ff54a, b58f0ab, below): warm 271.0 ms, 258 of 360; after a restart once the job has run 379.5 ms, 360 of 360; before the job `subscriptions.warm_signatures` 482.5 ms, 54 of 54.
+- Cells over 100 ms at 1,000 candidates of the model access decision (#1942, one-core work VMs), worst request and requests at 100 ms or more (hub's measure) in the nine runs of #1942 that kept counts (3f6dc25, c0ff54a, b58f0ab, below): warm 271.0 ms, 258 of 360; after a restart once the job has run 379.5 ms, 360 of 360; before the job `subscriptions.warm_signatures` 482.5 ms, 54 of 54.
 - Per run set and the review's run below; an open priority 1 defect, its repair option C, #1963 (owner decisions of 2026-12-21 and 2026-12-22 on #1942, below).
 - Volume and measurement: as V1 (#1341, 2026-12-16).
 - Warm at 12.0 million audit rows, 5.4 million transitions and 1,625 tasks, single requests over 100 ms: 1 of 370 in one run and 3 of 370 in the next (slowest 200.0 ms), from single stalls of one statement (a read of credentials and their pool 105.8 ms).
@@ -390,7 +390,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Develop's release statement `shared.RELEASED` took 65 to 130 ms in it after the seed's `VACUUM (ANALYZE)` (JIT compiling), which #1930 repairs.
 - Repair by #1942: `parse_time` reads the fields by their places (the same answer for every input); the limits and readings are read once, each window is judged once and the moment of a reset text is kept.
 - Also by #1942: the signature check of every written subscription record is made in a worker outside the request, and the job `subscriptions.warm_signatures` makes every check right after the start (no job `at_start`) and every hour; a verdict that meets bytes not checked yet checks them in the request.
-- After #1942 (96b2866's code with the restart above), three runs on the VM of the runs before, warm: 107.4 / 106.1, 103.8 / 142.2 and 109.6 / 94.8 ms (medians 88 to 100 ms; 18 of 120 requests at 100 ms or more).
+- After #1942 (96b2866's code with the restart above, the test of 3f6dc25), three runs on the VM of the runs before, warm: 107.4 / 106.1, 103.8 / 142.2 and 109.6 / 94.8 ms (medians 88 to 100 ms; 18 of 120 requests at 100 ms or more).
 - The same runs right after a restart once the job has run: 176.0 / 136.7, 162.5 / 143.9 and 149.5 / 135.6 ms (every request 110.2 ms or more); before the job: 244.9 / 229.6, 225.4 / 238.8 and 225.2 / 223.8 ms; the job 123.2 to 237.7 ms per 1,000 records.
 - Earlier after #1942, with a former rewrite of the statement by #1930 (head 1e6a80c), five runs on another one-core work VM, with the earlier restart (kept checks, time texts, reset times and the pool's connections only).
 - Those runs: warm 62.2 to 96.8 ms, after a restart once the job has run 73.2 to 117.3 ms, before the job 127.4 to 167.4 ms (the range of the slowest per run; per-run figures not kept); at 10 candidates 24.2 to 44.7 ms.
@@ -409,7 +409,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - 2026-12-22, c0ff54a, 120 of 120 after a restart and the job (the hub's measure, three runs of both items; slowest 379.5 ms)
   - 2026-12-22, c0ff54a, 18 of 18 after a restart before the job (the hub's measure, three runs of both items; slowest 482.5 ms)
 - On b58f0ab (the test with `KNOWN_OVER`), three runs on the same VM as c0ff54a's, 2026-12-22, both items together, the hub's measure: warm 120 of 120 at 100 ms or more (slowest 166.6 ms), after a restart once the job has run 120 of 120 (206.1 ms), before the job 18 of 18 (451.1 ms); every item passed, the listed rows deciding no verdict.
-- Review 1 of #1942 on b58f0ab, one run on its own work VM, as the review reported it: warm 11 of 20 at 100 ms or more (slowest 120.8 ms), after a restart once the job has run 20 of 20 (138.5 ms), before the job 3 of 3 (237.4 / 288.3 ms).
+- The counts and slowest figures of the runs on c0ff54a and b58f0ab are the hub's measure alone (the hub's line of each request), not the test's `over`, which counts a request when the hub or the client measured 100 ms or more: by hub or client a count below n can only be higher.
+- Review 1 of #1942 on 3d54d21, one run on its own work VM, as the review reported it, per item, one owner / ten owners, the hub's measure: warm 4 / 14 of 20 at 100 ms or more (slowest 106.5 / 110.5 ms), after a restart once the job has run 20 / 20 of 20 (124.0 / 130.9 ms), before the job 3 / 3 of 3 (231.3 / 237.6 ms).
 - The 3f6dc25 runs above in counts: warm 18 of 120, after a restart once the job has run 120 of 120, before the job 18 of 18.
 - Ten owners cost about 1 ms more than one owner (each owner's key read once by `verdict.Writers`).
 - Volume test run 11 on 539a5dc: 2 of 370, 113.6 ms, 5.8 ms / 0 of 5, 70.6 ms, 3.0 ms.
@@ -1122,7 +1123,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `POST /v1/device/operations` (until #1734 M31).
 - Cells over 100 ms (work VMs): about 118 ms with every operation in one task (#1384); one refused light dispatch 149.3 ms and `github.comment` registrations up to 385 ms (#1478); base 11 and head 6 of 4,200 requests of 100 ms or more, slowest 182.5 and 135.5 ms.
-- Cells over 100 ms at 1,000 candidates of the model access decision (#1942, one-core work VMs), the worst request and the requests at 100 ms or more in the nine runs of #1942 that kept their counts (3f6dc25, c0ff54a, b58f0ab, below): warm 197.7 ms, 172 of 360; after a restart once the job has run 231.0 ms, 360 of 360; before the job `subscriptions.warm_signatures` 308.6 ms, 54 of 54.
+- Cells over 100 ms at 1,000 candidates of the model access decision (#1942, one-core work VMs), worst request and requests at 100 ms or more (hub's measure) in the nine runs of #1942 that kept counts (3f6dc25, c0ff54a, b58f0ab, below): warm 197.7 ms, 172 of 360; after a restart once the job has run 231.0 ms, 360 of 360; before the job `subscriptions.warm_signatures` 308.6 ms, 54 of 54.
 - Per run set and the review's run below.
 - Repair: none yet; for the access decision at 1,000 candidates, an open priority 1 defect, option C, #1963 (owner decisions of 2026-12-21 and 2026-12-22 on #1942, below).
 - Measured: by #1384, #1478, #1842 and #1942; until #1734 held as M31.
@@ -1148,7 +1149,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With `subagent.request` the registration decides the child's model access in its transaction (`agent_hub.operations.children.create_child`; cause and repair by #1942 in [V7](#v7)).
 - At 1,000 candidates #1942 measures it in the runs of [V7](#v7), with the same test, scene, restart and meaning of the figures (the slowest of one series in one run, one owner / ten owners; observed values, not ceilings).
 - Before #1942, develop b426e32, three runs, warm: 285.8 / 277.8, 279.7 / 446.6 and 291.1 / 442.6 ms (every request 249.0 ms or more); right after a restart (the slowest of 23 requests): 595.3 / 497.1, 537.0 / 489.7 and 508.2 / 504.3 ms (every request 439.3 ms or more).
-- After #1942 (96b2866's code with the restart of [V7](#v7)), the same VM, three runs, warm: 104.0 / 150.4, 106.7 / 101.9 and 108.4 / 92.7 ms (medians 82 to 94 ms; 12 of 120 requests at 100 ms or more).
+- After #1942 (96b2866's code with the restart of [V7](#v7), the test of 3f6dc25), the same VM, three runs, warm: 104.0 / 150.4, 106.7 / 101.9 and 108.4 / 92.7 ms (medians 82 to 94 ms; 12 of 120 requests at 100 ms or more).
 - The same runs right after a restart once the job has run: 137.7 / 191.0, 116.0 / 173.1 and 130.9 / 160.7 ms (every request 101.0 ms or more); before the job: 237.4 / 210.8, 208.4 / 214.2 and 221.8 / 211.6 ms.
 - Earlier after #1942 (head 1e6a80c, the earlier restart, five runs on another VM): warm 58.8 to 81.4 ms, after a restart once the job has run 68.5 to 101.4 ms, before the job 119.9 to 160.6 ms (the range of the slowest per run).
 - On the merge head 50efadb (the earlier restart, one run on a third VM): warm 79.5 / 85.1 ms, after a restart once the job has run 94.0 / 107.7 ms, before the job 194.8 / 239.3 ms.
@@ -1162,8 +1163,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - 2026-12-22, c0ff54a, 104 of 120 warm (the hub's measure, three runs of both items; slowest 197.7 ms)
   - 2026-12-22, c0ff54a, 120 of 120 after a restart and the job (the hub's measure, three runs of both items; slowest 184.5 ms)
   - 2026-12-22, c0ff54a, 18 of 18 after a restart before the job (the hub's measure, three runs of both items; slowest 308.6 ms)
-- On b58f0ab, the three runs of [V7](#v7): warm 56 of 120 at 100 ms or more (slowest 122.7 ms), after a restart once the job has run 120 of 120 (231.0 ms), before the job 18 of 18 (262.2 ms).
-- Review 1 of #1942 on b58f0ab, one run on its own work VM, as the review reported it: warm 0 of 20 (slowest 94.2 ms), after a restart once the job has run 20 of 20 (160.2 ms), before the job 3 of 3 (about 207 ms).
+- On b58f0ab, the three runs of [V7](#v7) (the hub's measure alone, as there): warm 56 of 120 at 100 ms or more (slowest 122.7 ms), after a restart once the job has run 120 of 120 (231.0 ms), before the job 18 of 18 (262.2 ms).
+- Review 1 of #1942 on 3d54d21, the run of [V7](#v7), per item, one owner / ten owners: warm 0 / 0 of 20 (slowest 90.2 / 93.8 ms, the hub's measure), after a restart once the job has run 16 / 20 of 20 by hub or client and 10 / 16 of 20 by the hub alone (slowest 153.0 / 116.7 ms), before the job 3 / 3 of 3 (205.5 / 207.5 ms, the hub's measure).
 - The 3f6dc25 runs above in counts: warm 12 of 120, after a restart once the job has run 120 of 120, before the job 18 of 18.
 - Per round p50 / p95 / p99 / slowest in ms:
 
