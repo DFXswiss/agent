@@ -23,13 +23,22 @@ A user may have any number of agents (ADR-432); a revocation ends exactly the ag
 
 An account that holds the user's identity (mode "user") is no principal of the logs: revoking itself only revokes it
 at the hub.
+
+While the hub decides these steps by the person's step confirmation (ADR-1750 gap G1: the switch `step_confirmation`
+is on and the account has a passkey, `_person_confirms`), nothing is written before the person decided: the gated
+`DELETE` goes first and waits for the decision (`AgentClient.call`), so a decline or an expiry ends the command before
+any log entry or key rotation. A revocation of this agent (`--all` or its own `--id`) then cannot leave the logs itself,
+because its key is revoked: the user's other clients and the web client's background clean-up remove it and the other
+revoked agents and rotate what is owed (`cleanup`, `credkey.rotate_if_owed`), as for every agent revoked at the hub.
+Without the confirmation, an agent in a session (`relay`) is refused the revocation of itself (`not_in_session`)
+before anything is written, since the hub refuses its `DELETE` to an agent paired to a session.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from agent_platform import credkey, membership
+from agent_platform import credkey, membership, relay
 from agent_platform.account import OWN, Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
@@ -40,6 +49,17 @@ from agent_runner.crypto.log.verify import VerifiedLog
 from agent_runner.crypto.log.wraps import revoked_agents
 
 REVOKED = "revoked"
+CONFIG = "/v1/config"
+STEP_CONFIRMATION = "step_confirmation"
+
+
+def _person_confirms(account: Account) -> bool:
+    """Whether the hub decides this account's revocations by the person's step confirmation (module docstring)."""
+    features = account.call("GET", CONFIG).get("features")
+    if not isinstance(features, dict) or features.get(STEP_CONFIRMATION) is not True:
+        return False
+    passkeys = account.me().get("passkeys")
+    return isinstance(passkeys, list) and len(passkeys) > 0
 
 
 def _logs(account: Account) -> list[VerifiedLog]:
@@ -114,6 +134,20 @@ def _leave(account: Account) -> list[dict[str, Any]]:
     ]
 
 
+def _revoke_confirmed(account: Account, every: bool) -> dict[str, Any]:
+    """The revocation of this agent (and with `every` of all agents of the user) the person confirms: the gated
+    `DELETE` first, nothing written before it (module docstring)."""
+    result: dict[str, Any]
+    if every:
+        count = account.call("DELETE", "/v1/me/agents").get("revoked")
+        result = {"revoked": count if isinstance(count, int) else None}
+    else:
+        account.call("DELETE", f"/v1/me/agents/{segment(account.agent_id)}")
+        result = {"revoked": 1, "agent_id": account.agent_id}
+    account.home.revoked_state(account.state, SELF_REVOKED_REASON)
+    return {**result, "removed": [], "left": [], "cleanup": "other_clients", "this_agent_revoked": True}
+
+
 def agents_revoke(account: Account, agent: str | None, every: bool) -> dict[str, Any]:
     """`agents revoke --id|--all` (module docstring)."""
     if every == (agent is not None):
@@ -121,6 +155,10 @@ def agents_revoke(account: Account, agent: str | None, every: bool) -> dict[str,
     itself = every or agent == account.agent_id
     if itself:  # the deletion of this state owes a journal line: check it before any step at the hub
         account.home.check_journal()
+        if _person_confirms(account):
+            return _revoke_confirmed(account, every)
+        if relay.relay_path() is not None:
+            raise PlatformError("not_in_session")
     result: dict[str, Any] = {}
     if agent is not None and not itself:
         target = uuid_argument(agent)

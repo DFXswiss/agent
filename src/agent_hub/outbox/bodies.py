@@ -942,9 +942,20 @@ class MetricSample(Strict):
 
 
 class MetricsBody(Strict):
-    """`metrics`: 1 to 1000 samples."""
+    """`metrics`: 1 to 1000 samples that name at most `METRICS_WORKVMS` distinct work VMs."""
 
     samples: list[MetricSample] = Field(min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def _workvms(self) -> MetricsBody:
+        named = {sample.entity_id for sample in self.samples if sample.entity_kind == "workvm"}
+        if len(named) > METRICS_WORKVMS:
+            raise ValueError("the item names more work VMs than one push may lock")
+        return self
+
+
+METRICS_WORKVMS = 256
+"""The most distinct work VMs one `metrics` item names (`agent_hub.outbox.process.WORKVM_CAP`, the same number)."""
 
 
 JOB_MEMORY_POINTS = 4320
