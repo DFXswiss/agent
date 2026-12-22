@@ -275,7 +275,7 @@ which keeps only the pull requests open for longer than that; `GET /v1/orgs/{org
 `7d` as its `age` instead of `day`, `week` and `month` (`agent_hub.pulls.every.PAGE_AGES`), the other set refused at
 `/age`. Off, the query is no parameter of the first four routes and `open-all` keeps `day`, `week` and `month`; the
 snapshots of the open history count their pull requests per age whatever the switch, as data the hub keeps."""
-CONFLICT_FREE_START ="conflict_free_start"
+CONFLICT_FREE_START = "conflict_free_start"
 """No branch and no pull request starts with merge conflicts (ADR-2039, `agent_runner.github.start_conflicts`): the
 device state names the order `conflict_free_start` with the hub's working branches
 (`agent_hub.sessions.conflict_start`), and the executors of `github.create_pull_request` and `github.create_branch`
