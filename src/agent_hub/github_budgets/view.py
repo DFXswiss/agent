@@ -186,9 +186,7 @@ def read_share(limit: int, rates: Mapping[str, float]) -> int:
     2 704 of 7 850 left (785 + 3 000 at 6 000 writes an hour, half the window left)."""
     reads, writes = rates.get("read", 0.0), rates.get("write", 0.0)
     above = limit - math.ceil(limit * WRITE_RESERVE_SHARE)
-    if reads + writes <= 0:
-        return above
-    return math.floor(above * reads / (reads + writes))
+    return math.floor(above * reads / (reads + writes))  # `floors` asks only while the lanes' demand is positive
 
 
 def spent_in_window(counts: Sequence[Count], reset: float, now: float) -> int:

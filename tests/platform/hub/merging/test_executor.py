@@ -947,6 +947,22 @@ def built(checkpoints: Checkpoints, ident: str) -> None:
     )
 
 
+def test_a_request_waiting_for_facts_whose_head_moves_ends_at_the_next_look(checkpoints: Checkpoints) -> None:
+    """Review 1 of #2043: the reader builds only the new head's facts, so a request that waited for a build of its
+    pinned head would hold the pull request's one live request for 30 minutes. It is claimed at the next look once the
+    reader's row no longer holds its head, and ends `stale_head`; nothing is written."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 94, engine)
+    engine.refuse = (policy.FACTS_PENDING,)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("queued", policy.FACTS_PENDING)
+    set_pull(checkpoints, 94, head_sha="f" * 40)
+    checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("refused", "stale_head")
+    assert writer.calls == []
+
+
 def test_a_request_whose_facts_never_come_ends_after_its_wait(checkpoints: Checkpoints) -> None:
     """A reader that never builds the facts leaves no request queued for ever: after `FACTS_WAIT_SECONDS` it ends
     `assessment_failed` with the blocker `facts_pending`, and nothing is written."""

@@ -25,8 +25,10 @@
   (`agent_hub.release.facts.moved_since`), else `release_stale` - never written.
 - **Facts pending** (incident of 2026-12-22): an assessment that cannot judge the head because the hub has no fresh
   facts of it yet (`policy.FACTS_PENDING`) refuses nothing - no fact of the head failed. The request goes back to
-  `queued` without an attempt, with the reason `facts_pending`, and is assessed again after `FACTS_RECHECK_SECONDS`
-  (`_wait_for_facts`); the reader builds the facts of a pull request a live request names first
+  `queued` without an attempt, with the reason `facts_pending`, and is looked at every `FACTS_RECHECK_SECONDS`
+  (`_wait_for_facts`): it is claimed and assessed again once a build of its head is kept, or at once when its head,
+  base, state or authority changed, so `revalidate` ends it (`_still_pending`); the reader builds the facts of a pull
+  request a live request names first
   (`agent_hub.automerge.hubfacts.due`). Only a request older than `FACTS_WAIT_SECONDS` ends `assessment_failed` with
   the blocker `facts_pending`.
 - **One write**: the writer gets the pinned head as GitHub's expected head SHA, so GitHub itself refuses a moved head.
@@ -324,24 +326,42 @@ def _claim(pool: Pool, now: datetime, org: UUID, repo: str, base: str) -> tuple[
         return _running(connection, row, now)
 
 
-_BUILT_SINCE = (
-    "SELECT 1 FROM hub.core_pull_facts f JOIN hub.core_repo r ON r.id = f.repo_id"
-    " WHERE r.org_id = %s AND r.full_name = %s AND f.number = %s AND f.head_sha = %s AND f.built_at > %s LIMIT 1"
+_WAITING = (
+    "SELECT p.state = 'open' AND p.head_sha = %(head)s AND p.base = %(base)s,"
+    " EXISTS (SELECT 1 FROM hub.core_pull_facts f WHERE f.repo_id = p.repo_id AND f.number = p.number"
+    " AND f.head_sha = %(head)s AND f.built_at > %(since)s)"
+    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND p.number = %(number)s"
 )
-"""A build of the request's head kept after the request went back to wait for its facts (the primary key of
-`hub.core_pull_facts` behind the unique name of `hub.core_repo`)."""
+"""Whether the reader's row still holds the request's pinned state (open, its head, its base), and whether a build of
+that head was kept since the request went back (the unique name of `hub.core_repo`, the unique key of `hub.core_pull`
+and the primary key of `hub.core_pull_facts`)."""
 
 
 def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
-    """The request waits for the hub's facts of its head (`policy.FACTS_PENDING`), no build of that head was kept since
-    it went back (`updated_at`), and its wait has not run out (`FACTS_WAIT_SECONDS`): it is not claimed again, so a
-    wait of many passes writes one `claimed` and one `requeued` row, not one per recheck."""
+    """The request waits for the hub's facts of its head (`policy.FACTS_PENDING`), its wait has not run out
+    (`FACTS_WAIT_SECONDS`), its authority holds, the reader's row still holds its pinned state, and no build of its head
+    was kept since it went back (`updated_at`): it is not claimed again, so a wait of many passes writes one `claimed`
+    and one `requeued` row. Anything else claims it at once, so `revalidate` ends a request whose head moved, whose pull
+    request ended or whose authority went (Review 1 of #2043: it would hold the pull request's one live request)."""
     if row[REASON] != policy.FACTS_PENDING or row[CANCEL]:
         return False
     if cast(datetime, row[CREATED]) <= now - timedelta(seconds=FACTS_WAIT_SECONDS):
         return False
-    built = connection.execute(_BUILT_SINCE, (row[ORG], row[REPO], row[NUMBER], row[HEAD], row[UPDATED])).fetchone()
-    return built is None
+    if _authority(connection, row, now) is not None:
+        return False
+    found = connection.execute(
+        _WAITING,
+        {
+            "head": row[HEAD],
+            "base": row[BASE],
+            "since": row[UPDATED],
+            "org": row[ORG],
+            "repo": row[REPO],
+            "number": row[NUMBER],
+        },
+    ).fetchone()
+    return found is not None and found[0] is True and found[1] is False
 
 
 def _take(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> tuple[Any, ...] | None:
