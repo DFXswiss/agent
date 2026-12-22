@@ -342,7 +342,7 @@ describe('shared reads (ADR-1191, the hidden tabs of 2026-12-19)', () => {
     let current = first;
     const keys: string[] = [];
     const client = new SignedClient({
-      fetch: async (target, init) => {
+      fetch: async (_target, init) => {
         keys.push((init?.headers as Record<string, string>)['agent-key']!);
         await new Promise((resolve) => setTimeout(resolve, 5));
         return new Response('{}', { status: 503 });
