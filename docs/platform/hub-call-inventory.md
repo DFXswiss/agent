@@ -2374,7 +2374,8 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - Sides: before is `develop` (its check `OUTSIDE`, a `SELECT 1 ... LIMIT 1`, at the admission and before a result is relayed), after is the head of #2049, in three rounds that alternate the two sides; median, p99 and slowest in ms per round.
 - Admitted, every access known: before 4.54, 5.66, 5.82; 4.44, 5.61, 6.05; 4.13, 5.97, 6.47; after 3.92, 9.62, 10.32; 3.51, 5.11, 5.14; 3.49, 8.72, 10.69.
 - Refused, one session's access not reported yet: before (final) 2.95, 4.56, 18.25; 2.59, 3.37, 3.42; 2.20, 2.73, 3.03; after (retryable) 2.32, 3.23, 3.40; 2.29, 3.17, 3.62; 2.40, 3.83, 5.96.
-- Every median after is at or below the medians before; the slowest requests of both sides reach above the other's in some round (18.25 ms before, 10.69 ms after), the spread of the 1-core VM.
+- Five of the six medians after are lower than the same round's before; the refusal path's third round is higher by 0.20 ms at the median (2.40 against 2.20 ms).
+- The slowest requests of both sides reach above the other's in some round (18.25 ms before, 10.69 ms after), the spread of the 1-core VM.
 - On the admitted path the statement runs the same index scan as the old check and its second `EXISTS` never runs, so that path does no more work than before.
 - `EXPLAIN (ANALYZE, BUFFERS)` on the same volume, refused for one access not reported yet: `OUTSIDE` an index scan on `session_task_agent_path`, 4 buffers, stops at the first row; `OUTSIDE_KIND` the same scan with 4 buffers and then a second index scan on the same index with 5 buffers that finds no session really outside, 0.028 ms in all.
 - That second scan is what the retryable answer needs: it must see that no session of the task is really outside.
