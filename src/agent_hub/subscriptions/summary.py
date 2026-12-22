@@ -1569,11 +1569,13 @@ def variant(
 
 @dataclass(frozen=True)
 class PreparedCourse:
-    """The prepared series of a request's course (`agent_hub.subscriptions.courses.read`) and the key of the series of
-    each row that verifies, in the order of the rows (`series_key`)."""
+    """The prepared series of a request's course (`agent_hub.subscriptions.courses.read`), the key of the series of
+    each row that verifies, in the order of the rows (`series_key`), and the series of the token files the request's
+    granted organizations list now by the key of their name (`name_key`, the fold of `sources`)."""
 
-    found: courses.Prepared
+    series: dict[str, courses.Series]
     keys: list[str]
+    files: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -1627,18 +1629,22 @@ def _folded(own: Columns, named: Columns) -> Columns:
 def prepared_steps(
     rows: Sequence[Row], prepared: PreparedCourse, span: history.Query
 ) -> tuple[list[Columns], datetime | None]:
-    """Each row's `Columns` over the steps of `span` from its prepared series, as `sources` takes them (a record named
-    like a token file takes the file's part where it has no sample of its own; a step a series does not hold has no
-    sample), and the oldest preparation of the series used (None without one)."""
-    series = prepared.found.series
+    """Each row's `Columns` over the steps of `span` from its prepared series, as `sources` takes them, and the oldest
+    preparation of the series used (None without one). A record named like a token file the request's granted
+    organizations list now takes the file's part where it has no sample of its own; a record with a reading of its own
+    whose series is not prepared yet has no part at all, never the file's (it would take the file's figures over its
+    own samples). A step a series does not hold has no sample."""
+    series = prepared.series
     count = -(-int((span.until - span.since).total_seconds()) // span.step)
     found: list[Columns] = []
     times: list[datetime] = []
     for row, key in zip(rows, prepared.keys, strict=True):
         own = series.get(key)
         named = None
-        if row.source != "operator" and row.name is not None and row.name in prepared.found.files:
-            named = series.get(prepared.found.files[row.name])
+        if row.source != "operator" and row.name is not None and row.name in prepared.files:
+            named = series.get(prepared.files[row.name])
+        if own is None and row.reading is not None and not row.by_file:
+            named = None  # its own samples are not prepared yet: not prepared, never the file's figures
         times.extend(source.prepared_at for source in (own, named) if source is not None)
         columns = prepared_columns(own, span, count)
         if named is not None:
@@ -1655,13 +1661,17 @@ class CourseRows:
     rows: list[Row]
     orgs: list[UUID]
     usable: list[Shared]
+    labels: list[str]
+    """The token files the granted organizations list now (`_files`), also those folded into a record named like
+    them: the files of the course (`sources` takes them by their name)."""
 
 
 def operator_file_rows(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> CourseRows:
     """The token files `user` is shown (`_files` of the granted organizations, `file_row`) with those organizations;
     none without the platform role `operator` (the job that prepares the course, `agent_hub.subscriptions.prepared`)."""
     orgs = _granted(connection, user, platform)
-    return CourseRows([file_row(entry) for entry in _files(connection, orgs, now)], list(orgs), [])
+    entries = _files(connection, orgs, now)
+    return CourseRows([file_row(entry) for entry in entries], list(orgs), [], [entry["label"] for entry in entries])
 
 
 def operators(platform: PlatformState | None) -> list[str]:
@@ -1681,13 +1691,14 @@ def course_rows(
     """The rows of `user` (module docstring) and the scopes of their samples; `programs` as for `read`."""
     orgs = _granted(connection, user, platform)
     usable = usable_by(connection, user, platform)
+    entries = _files(connection, orgs, now)
     rows = subscription_rows(
         _records(connection, user, query, now, platform),
-        _files(connection, orgs, now),
+        entries,
         shared_rows(connection, usable, now, platform),
         program_rows(connection, user, now, platform) if programs else (),
     )
-    return CourseRows(rows, list(orgs), list(usable))
+    return CourseRows(rows, list(orgs), list(usable), [entry["label"] for entry in entries])
 
 
 def read(
@@ -1704,11 +1715,17 @@ def read(
     (`agent_hub.subscriptions.courses`, ADR-1191 section 4): computing it here read 72,200 samples at 200 subscriptions
     over 90 days. `programs`: the switch `multi_agent` is on, so the caller's own subscription logins of the second
     agent program are rows too (`program_rows`); off, they are read not at all."""
-    rows = course_rows(connection, user, query, platform, now, programs=programs).rows
+    found = course_rows(connection, user, query, platform, now, programs=programs)
+    rows = found.rows
     if query.span is None:
         return Inputs(rows)
     keys = [series_key(row, user) for row in rows if not unverifiable(row)]
-    return Inputs(rows, prepared=PreparedCourse(courses.read(connection, user, keys, query.span), keys))
+    # the token files of the fold: those the granted organizations list now, the first of a name (`sources`)
+    files: dict[str, str] = {}
+    for label in found.labels:
+        files.setdefault(name_key(label), courses.file_series(user, label))
+    series = courses.read(connection, [*keys, *files.values()], query.span)
+    return Inputs(rows, prepared=PreparedCourse(series, keys, files))
 
 
 def owner_keys(rows: Sequence[Row]) -> list[str]:

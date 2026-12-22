@@ -13,11 +13,13 @@ than its verdict), so it is the same for every caller whose row shows the series
 `subscriptions.prepare_courses` (`agent_hub.subscriptions.prepared`) keeps them up to date.
 
 **What a request computes** (`read`, then `summary.course_values` in `summary.compute`): the caller's rows as before,
-each row's parts from its series - a record named like a token file (`names` of the request) takes the file's part in a
-step in which the record has no sample of its own, as `summary.sources` does - and per line the mean of its rows'
-figures in the order of the rows, as the request computed it before. A step the series does not hold yet has no
-sample. `prepared_at` of the answer is the oldest preparation of the series it used: steps after it are those of
-then.
+each row's parts from its series - a record named like a token file its granted organizations list now (`names` of the
+request) takes the file's part in a step in which the record has no sample of its own, as `summary.sources` does - and
+per line the mean of its rows' figures in the order of the rows, as the request computed it before. A step the series
+does not hold yet has no sample. `prepared_at` of the answer is the oldest preparation of the series it used: steps
+after it are those of then. The request reads exactly the series of its rows and of the token files listed now, by
+their keys, never a file series by its prefix (a label no longer listed, or one of a user who lost the role
+`operator`, stays stored and is never read).
 
 **The grid** (`STEPS`, `window`): the four steps of the ranges of the web (`HISTORY_RANGES` of
 `web/src/core/subscriptions/summary.ts`, the same in `agent_platform.subsummary.RANGES`), each prepared over the longest
@@ -50,11 +52,6 @@ READ = (
     "SELECT series, since, prepared_at, codes, general, fable FROM hub.subscription_course_series"
     " WHERE step = %s AND series = ANY(%s)"
 )
-FILES = (
-    "SELECT series FROM hub.subscription_course_series WHERE step = %(step)s AND starts_with(series, %(prefix)s)"
-    " ORDER BY series"
-)
-"""The token files prepared for a user (`file_series`)."""
 
 
 def record_series(record: str) -> str:
@@ -103,28 +100,11 @@ def decoded(row: tuple[Any, ...]) -> tuple[str, Series]:
     return str(series), Series(since, prepared_at, bytes(codes), array("d", bytes(general)), array("d", bytes(fable)))
 
 
-@dataclass(frozen=True)
-class Prepared:
-    """What `read` found for a request: the series by their key and the user's prepared token files."""
-
-    series: dict[str, Series]
-    files: dict[str, str]
-    """`name_key` of a label -> the key of its file series (the request's `names` fold a record into it)."""
-
-
-def read(connection: Connection, user: UUID, keys: list[str], span: history.Query) -> Prepared:
-    """The prepared series of `keys` and of the user's token files for the step of `span` (module docstring)."""
+def read(connection: Connection, keys: list[str], span: history.Query) -> dict[str, Series]:
+    """The prepared series of `keys` (a request's rows and the token files listed now) for the step of `span`, by
+    their key; a key without a prepared series is missing (module docstring)."""
     if span.step not in STEPS:
         raise HubError("request_invalid", detail={"pointers": ["/step"]})
     if not on_grid(span.since, span.step):
         raise HubError("request_invalid", detail={"pointers": ["/since"]})
-    prefix = file_series(user, "")
-    found = connection.execute(FILES, {"step": span.step, "prefix": prefix}).fetchall()
-    files = [str(row[0]) for row in found]
-    rows = connection.execute(READ, (span.step, sorted({*keys, *files}))).fetchall()
-    from agent_hub.subscriptions.summary import name_key  # noqa: PLC0415 - the summary imports this module
-
-    by_key: dict[str, str] = {}
-    for series in files:
-        by_key.setdefault(name_key(series[len(prefix) :]), series)
-    return Prepared(dict(decoded(row) for row in rows), by_key)
+    return dict(decoded(row) for row in connection.execute(READ, (span.step, sorted(set(keys)))).fetchall())

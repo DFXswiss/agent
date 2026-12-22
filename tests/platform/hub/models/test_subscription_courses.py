@@ -11,6 +11,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
@@ -20,7 +21,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import courses, history, jobs, prepared, summary
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_subscription_history import _reading
-from tests.platform.hub.models.test_subscription_summary import NAMED, _operator, _record
+from tests.platform.hub.models.test_subscription_summary import NAMED, VIEW, _operator, _record
 from tests.platform.hub.models.test_subscription_summary import _scene as fixed_scene
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.subscriptions.courses_support import prepared as run_pass
@@ -102,19 +103,94 @@ def test_a_record_named_like_a_token_file_takes_its_course_as_before(keys: Keys)
     for fable, key in ((False, "general"), (True, "fable")):
         assert _without_time(answer[key]["history"]) == expected[fable]
     # the record's own series holds nothing; its row takes the token file's parts by the request's name
+    columns, prepared = _columns(keys, writer.id, query, names)
+    assert courses.record_series(NAMED) not in prepared.series
+    assert any(code != summary.NO_SAMPLE for code in columns[NAMED].codes)
+
+
+def _columns(
+    keys: Keys, user: str, query: dict[str, str], names: dict[str, str]
+) -> tuple[dict[str, summary.Columns], summary.PreparedCourse]:
+    """Each row's parts as the request reads and folds them (`summary.read`, `summary.prepared_steps`), by row key."""
     now = keys.hub.clock()
     span = history.checked(query["since"], query["until"], query["step"], now)
     with keys.hub.pool.connection() as connection:
         platform = platform_state(connection, keys.hub.config.platform_root_key)
-        rows = summary.course_rows(connection, UUID(writer.id), summary.Query(names, None), platform, now).rows
-        countable = [row for row in rows if not summary.unverifiable(row)]
-        keys_of = [summary.series_key(row, writer.id) for row in countable]
-        found = courses.read(connection, UUID(writer.id), keys_of, span)
-    assert courses.record_series(NAMED) not in found.series
-    steps, _at = summary.prepared_steps(countable, summary.PreparedCourse(found, keys_of), span)
-    named = [index for index, row in enumerate(countable) if row.key == NAMED]
-    assert named
-    assert any(code != summary.NO_SAMPLE for code in steps[named[0]].codes)
+        inputs = summary.read(connection, UUID(user), summary.Query(names, span), platform, now)
+    assert inputs.prepared is not None
+    countable = [row for row in inputs.rows if not summary.unverifiable(row)]
+    steps, _at = summary.prepared_steps(countable, inputs.prepared, span)
+    return {row.key: column for row, column in zip(countable, steps, strict=True)}, inputs.prepared
+
+
+def _stale_file(keys: Keys, user: str, label: str, step: int) -> None:
+    """A token file's series stored for `user` as a former pass left it (every step a fresh measurement of 50 %),
+    which no file of the user's granted organizations lists now."""
+    now = keys.hub.clock()
+    window = courses.window(step, now)
+    count = int((window.until - window.since).total_seconds()) // step
+    codes, general, fable = courses.encode(bytes([summary.FRESH]) * count, [50.0] * count, [50.0] * count)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            prepared.STORE, (courses.file_series(user, label), step, window.since, now, codes, general, fable)
+        )
+
+
+def test_a_label_no_longer_listed_is_never_folded(keys: Keys) -> None:
+    """The request names NAMED like a token file `Ghost` whose series a former pass stored but which the granted
+    organization lists no more: no fold, as the request computed it from the files listed now."""
+    writer = keys.bill.meter.scene.writer
+    query = fixed_scene(keys)
+    _operator(keys, writer.id)
+    run_pass(keys.hub)
+    _stale_file(keys, writer.id, "Ghost", int(query["step"]))
+    names = {NAMED: summary.name_key("Ghost")}
+    asked = {**query, "names": f"{NAMED}:{names[NAMED]}"}
+    answer = _course(keys, asked)
+    expected = _computed(keys, writer.id, asked, names)
+    for fable, key in ((False, "general"), (True, "fable")):
+        assert _without_time(answer[key]["history"]) == expected[fable]
+    columns, _prepared = _columns(keys, writer.id, asked, names)
+    assert set(columns[NAMED].codes) == {summary.NO_SAMPLE}
+
+
+def test_a_former_operator_folds_no_token_file(keys: Keys) -> None:
+    """Without the role `operator` the writer is shown no token file: a file series stored for the writer before is
+    never read, and NAMED, named like it, has no part, as the request computed it."""
+    writer = keys.bill.meter.scene.writer
+    query = fixed_scene(keys)  # no `_operator`: the writer holds no role
+    run_pass(keys.hub)
+    _stale_file(keys, writer.id, "Seat-A", int(query["step"]))
+    names = dict(item.split(":", 1) for item in query["names"].split(","))
+    answer = _course(keys, query)
+    expected = _computed(keys, writer.id, query, names)
+    for fable, key in ((False, "general"), (True, "fable")):
+        assert _without_time(answer[key]["history"]) == expected[fable]
+    columns, prepared_course = _columns(keys, writer.id, query, names)
+    assert prepared_course.files == {}
+    assert set(columns[NAMED].codes) == {summary.NO_SAMPLE}
+
+
+def test_a_record_with_own_samples_takes_no_file_while_its_series_is_not_prepared(
+    keys: Keys, owner: psycopg.Connection[Any]
+) -> None:
+    """VIEW has readings of its own; named like the token file seat-b, it never takes the file's parts: while its own
+    series is not prepared it has no part at all, and once it is, the course is the one computed from every sample."""
+    writer = keys.bill.meter.scene.writer
+    query = fixed_scene(keys)
+    _operator(keys, writer.id)
+    run_pass(keys.hub)
+    names = {NAMED: summary.name_key("seat-a"), VIEW: summary.name_key("seat-b")}
+    asked = {**query, "names": ",".join(f"{record}:{key}" for record, key in names.items())}
+    owner.execute("DELETE FROM hub.subscription_course_series WHERE series = %s", (courses.record_series(VIEW),))
+    columns, prepared_course = _columns(keys, writer.id, asked, names)
+    assert courses.file_series(writer.id, "seat-b") in prepared_course.series
+    assert set(columns[VIEW].codes) == {summary.NO_SAMPLE}
+    run_pass(keys.hub)
+    answer = _course(keys, asked)
+    expected = _computed(keys, writer.id, asked, names)
+    for fable, key in ((False, "general"), (True, "fable")):
+        assert _without_time(answer[key]["history"]) == expected[fable]
 
 
 def test_a_piece_of_the_records_gives_the_rows_of_the_owners_read(keys: Keys) -> None:
