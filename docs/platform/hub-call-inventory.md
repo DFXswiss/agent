@@ -26,7 +26,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 582 rows (route and method, the five WebSockets included, recounted by #1863 from the route table of this file after its merge of `develop` c4647440, whose eleven new rows of [P9](#p9) and [M61](#m61) the counts did not hold yet, the three rows added by #1828 and the row of #1831), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
+- Routes: 583 rows (route and method, the five WebSockets included, recounted by #1863 from the route table of this file after its merge of `develop` c4647440, whose eleven new rows of [P9](#p9) and [M61](#m61) the counts did not hold yet, the three rows added by #1828 and the row of #1831), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 132 rows - 93 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 39 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
@@ -41,8 +41,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
   `PUT /v1/tasks/{task}/modes/{mode}`, until then partly measured in [P8](#p8), is the violation [V62](#v62); all three measured on CI in release suites run 51039713383, and the counts above leave them out.
 - Since #1851: `GET /v1/tasks/{task}` is the violation [V60](#v60), until then held in M26 (its figures now in V60), because its newest model switch (statement 283a68a9c3df) went over 100 ms on a work VM and in production; #1851 repairs it; the counts above hold it.
 - Partly measured: 25 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2), [P5](#p5) and [P9](#p9) without a request over 100 ms).
-- Not measured: 322 rows (recounted by #2052 from the route table at its head, five of them its pages of [C4](#c4), and the row of #1924) besides the 113 open calls without a figure here, among them the 22 pages of [C4](#c4).
-- Since #1924: the page `GET /deploy/{target}/{request}` of ADR-849 section 7 is one of the pages of [C4](#c4); the counts above include its row.
+- Not measured: 323 rows (recounted by #2052 from the route table at its head, five of them its pages of [C4](#c4), and the two rows of #1924) besides the 113 open calls without a figure here, among them the 23 pages of [C4](#c4).
+- Since #1924: the page `GET /deploy/{target}/{request}` of ADR-849 section 7 and its sub-page `GET /deploy/{target}/{request}/keys` are pages of [C4](#c4); the counts above include their rows.
 - #1863 named its entries V50 to V52 until it took `develop` 9a84415c (#1844 and #1807 had taken those IDs first), then V53 to V55 until it took `develop` c4647440 (#1762 had taken V53).
 - Since #1863: six device reads that were not measured are the violation [V54](#v54), and the held entries M21 and M33 are the violations [V55](#v55) and [V56](#v56), all measured under one mixed device load on a work VM.
 - These counts are the rows of the section [Routes](#routes) by their state, one block counted by #1745 after the merges of #1496, #1608, #1632, #1697, #1738 and #1741 on 2026-12-19 had left stale blocks of counts beside the one of #1734 and given the IDs V22 to V24 and M53 to more than one entry each.
@@ -2648,11 +2648,11 @@ A search of the routes the app is built from found no other route with a body li
 
 ### C4
 
-- Calls: the pages `index.html` of the 22 routes of `SPA_ROUTES` that entered `develop` after the snapshot fc514f6 of ADR-1191 section 6 and are not measured (81 routes then, 110 now as `test_static_headers.py` asserts after #2052 and #1924, two of the snapshot's gone).
+- Calls: the pages `index.html` of the 23 routes of `SPA_ROUTES` that entered `develop` after the snapshot fc514f6 of ADR-1191 section 6 and are not measured (81 routes then, 111 now as `test_static_headers.py` asserts after #2052 and #1924, two of the snapshot's gone).
 - The two pages of the deep link of a pull request entered after them as well and hold as [M40](#m40); so do the two pages `/o/{org}/pulls/repos` and `/o/{org}/pulls/repos/{owner}/{name}` of #1828, which hold as [M62](#m62).
 - Under `/o/{org}`: `GET /costs/value` with `/assumptions`, `/models`, `/people`, `/subscriptions` and `/tasks`, `GET /monitoring/runner-usage`, `GET /pulls/obligations` and `/pulls/people`, `GET /repos/{former}` and `/repos/{owner}/{name}`.
 - Also under `/o/{org}`: `GET /t/{task}/pulls`, `GET /w/{wg}/pulls/obligations` and `/w/{wg}/pulls/people`; and `GET /offers` and `GET /subscriptions/limits/{subscription}`.
-- Outside `/o/{org}`: `GET /deploy/{target}/{request}` of #1924.
+- Outside `/o/{org}`: `GET /deploy/{target}/{request}` and `GET /deploy/{target}/{request}/keys` of #1924.
 - Since #2052, also under `/o/{org}`: `GET /t/{task}/watchers` and `/t/{task}/worklogs` of WM-17 (#1838), and `GET /topics`, `/topics/all` and `/topics/{topic}` of WM-18, screens of the web client the hub had answered with 404 on a direct load.
 - Why: each answers the whole page file in one answer like the pages section 5 names, but section 5 names the pages of the snapshot only; by section 6 these have the full duty until the owner decides, so they are `not measured` here.
 
@@ -2673,6 +2673,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/community` | anon | plain | open, section 5 |
 | GET | `/connect` | anon | plain | open, section 5 |
 | GET | `/deploy/{target}/{request}` | anon | plain | not measured |
+| GET | `/deploy/{target}/{request}/keys` | anon | plain | not measured |
 | GET | `/downloads/runner/{name}` | anon | plain | open, section 5 |
 | GET | `/github/{owner}/{repo}/pull/{number}` | anon | plain | holds [M40](#m40) |
 | GET | `/github/{owner}/{repo}/pull/{number}/all` | anon | plain | holds [M40](#m40) |

@@ -283,37 +283,75 @@ describe('the approval page', () => {
     expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
   });
 
-  it('offers at most ten approval keys, the unsigned ones first: two at rest and the rest in place', async () => {
+  it('lists the first ten keys in their order, two at rest, and links every key with "Show all {n}"', async () => {
     const made = await setup({ keys: 12 });
     const id = await made.propose();
-    // key 1 signed in another tab: it moves behind the unsigned ones
+    // key 1 signed in another tab: it stays first and is shown as signed
     made.hub.append(made.target.id, await made.signedBy(id, 0));
     made.page(id);
     await ready();
     expect(screen.getAllByTestId('deploy.keys.item')).toHaveLength(2);
+    expect(screen.getAllByTestId('deploy.key')[0]).toHaveAttribute('data-state', 'signed');
     expect(screen.getAllByTestId('deploy.sign.key')[0]).toHaveTextContent('Sign with approval key 2');
     const toggle = screen.getByTestId('deploy.keys.rest.toggle');
     expect(toggle).toHaveTextContent('8 more approval keys');
     fireEvent.click(toggle);
     expect(screen.getAllByTestId('deploy.keys.rest.list.item')).toHaveLength(8);
-    expect(screen.getByTestId('deploy.keys.capped')).toHaveTextContent('Ten of your 12 approval keys');
     expect(screen.getAllByTestId('deploy.key')).toHaveLength(10);
+    const all = screen.getByTestId('deploy.keys.all');
+    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('href', `/deploy/${made.target.id}/${id}/keys`);
+    // the sub-page lists every key, key 1 as signed, and key 12 signs this request from there
+    fireEvent.click(all);
+    await waitFor(() => expect(screen.getAllByTestId('deploy.all.rows')).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByTestId('deploy.key')).toHaveLength(12));
+    expect(screen.getAllByTestId('deploy.key')[0]).toHaveAttribute('data-state', 'signed');
+    expect(screen.getByTestId('deploy.count')).toHaveAttribute('data-count', '1');
     const last = screen.getAllByTestId('deploy.sign.key').at(-1)!;
-    // the ten unsigned keys 2 to 11 are offered; key 12 and the signed key 1 are not
-    expect(last).toHaveTextContent('Sign with approval key 11');
-    expect(screen.queryByTestId('deploy.key.signed')).toBeNull();
+    expect(last).toHaveTextContent('Sign with approval key 12');
     fireEvent.click(last);
     await waitFor(() => expect(count()).toHaveAttribute('data-count', '2'));
     expect(made.hub.signatures).toHaveLength(1);
+    expect(notice()).toHaveAttribute('data-kind', 'signed');
+    expect(screen.getByTestId('deploy.all.back')).toHaveAttribute('href', `/deploy/${made.target.id}/${id}`);
   });
 
-  it('opens every key in place while the person has at most ten', async () => {
+  it('opens the rest in place without "Show all" while the person has at most ten keys', async () => {
     const made = await setup({ keys: 3 });
     made.page(await made.propose());
     await ready();
     fireEvent.click(screen.getByTestId('deploy.keys.rest.toggle'));
     expect(screen.getAllByTestId('deploy.keys.rest.list.item')).toHaveLength(1);
-    expect(screen.queryByTestId('deploy.keys.capped')).toBeNull();
+    expect(screen.queryByTestId('deploy.keys.all')).toBeNull();
+  });
+
+  it('says on the sub-page of keys a failed read, no key, a refusal and a send to repeat', async () => {
+    const made = await setup({ keys: 2 });
+    const id = await made.propose();
+    const route = `GET /v1/deploy-targets/${made.target.id}`;
+    const row = made.t.client.routes.get(route)!;
+    made.t.client.on(route, () => {
+      throw new HubError('forbidden', 403);
+    });
+    made.open(`/deploy/${made.target.id}/${id}/keys`);
+    await waitFor(() => expect(screen.getByTestId('deploy.failed')).toHaveAttribute('data-code', 'forbidden'));
+    made.t.client.on(route, row);
+    made.t.client.on(made.signatures, () => {
+      throw new Error('network');
+    });
+    fireEvent.click(screen.getByTestId('deploy.retry'));
+    await waitFor(() => expect(screen.getAllByTestId('deploy.sign.key')).toHaveLength(2));
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeEnabled());
+    expect(notice()).toHaveAttribute('data-kind', 'unclear');
+    made.t.clock.now = Date.UTC(2026, 11, 21);
+    fireEvent.click(screen.getByTestId('deploy.resend'));
+    await waitFor(() => expect(refusals()).toEqual(['expired']));
+    expect(screen.queryByTestId('deploy.resend')).toBeNull();
+    cleanup();
+    const none = await setup({ keys: 0 });
+    none.open(`/deploy/${none.target.id}/${await none.propose()}/keys`);
+    expect(await screen.findByTestId('deploy.all.empty')).toHaveTextContent('You have no approval key.');
   });
 
   it('sets up approval passkeys inline with fewer than two, and reads the page again for a new one', async () => {

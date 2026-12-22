@@ -479,7 +479,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: (none: an approval is the person's gesture with their own approval key over exactly the shown text, ADR-849 section 5, ADR-1821, ADR-1528 section 3)
   - State: n/a
 - Action: deploy-request-show
-  - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7)
+  - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7; its sub-page `.../keys` of every approval key)
   - Command: (gap: the agent tool's `deploy pending` is ADR-849 step 7, built in its own pull request)
   - State: n/a
 - Action: deploy-approve

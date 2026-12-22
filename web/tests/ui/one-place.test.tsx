@@ -50,6 +50,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
   '/deploy/:target/:request':
     'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
+  '/deploy/:target/:request/keys':
+    'every approval key of the person, below the approval page: "Show all {n}" of its key list',
 };
 
 /** Each view and the one module that renders it. */
@@ -869,6 +871,11 @@ const SUB_PAGES: Readonly<
   '/github/:owner/:repo/pull/:number/all': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
+  },
+  // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
+  '/deploy/:target/:request/keys': {
+    landing: '/deploy/:target/:request',
+    module: 'src/ui/screens/deploy/DeployApprovalScreen.tsx',
   },
   // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },

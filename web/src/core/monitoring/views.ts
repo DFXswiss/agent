@@ -145,6 +145,7 @@ export const VIEW_PATTERNS = {
     '/github/:owner/:repo/pull/:number/all',
     // the approval page of a production deploy request (ADR-849 section 7)
     '/deploy/:target/:request',
+    '/deploy/:target/:request/keys',
   ],
 } as const satisfies Record<string, readonly string[]>;
 

@@ -302,11 +302,11 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # requests; and the full lists of a task's watchers and work logs (WM-17, #1838) and the topics of work management
     # with their full list and one open topic (ADR-906 section 10, WM-18), routes of work management as well; and the
     # approval page of a production deploy request (ADR-849 section 7)
-    assert len(SPA_ROUTES) == 110
+    assert len(SPA_ROUTES) == 111
     assert {"/o/{org}/t/{task}/watchers", "/o/{org}/t/{task}/worklogs"} <= set(SPA_ROUTES)
     assert {"/o/{org}/topics", "/o/{org}/topics/all", "/o/{org}/topics/{topic}"} <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/repos", "/o/{org}/pulls/repos/{owner}/{name}"} <= set(SPA_ROUTES)
-    assert "/deploy/{target}/{request}" in SPA_ROUTES
+    assert {"/deploy/{target}/{request}", "/deploy/{target}/{request}/keys"} <= set(SPA_ROUTES)
     assert "/o/{org}/t/{task}/children" in SPA_ROUTES
     assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
     assert {"/o/{org}/open-pulls", "/o/{org}/open-pulls/all", "/o/{org}/settings/pull-overview"} <= set(SPA_ROUTES)

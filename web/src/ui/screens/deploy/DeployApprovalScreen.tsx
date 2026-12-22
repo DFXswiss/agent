@@ -15,7 +15,7 @@
 //   person that has not signed gets its own button; one that signed is shown as such and never offered again. After a
 //   signature the page offers the next key at once. A person without an approval passkey sets one up right here. A
 //   signature whose send did not finish is kept and sent again with the same bytes, never signed anew.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CeremonyCancelled } from '../../../core/account/ceremony';
 import {
@@ -34,11 +34,13 @@ import {
 } from '../../../core/deploy/approval';
 import { readEntries } from '../../../core/deploy/mailbox';
 import { commitUrl, compareUrl, imageOf } from '../../../core/deploy/request';
+import { formatNumber } from '../../../core/i18n';
 import { HubError } from '../../../core/net/signedFetch';
 import { type ApprovalKey, loadApprovalKeys } from '../../../core/release/approvalKeys';
 import { requestErrorCode } from '../../../core/requests/client';
 import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { Disclosure } from '../../calm/Disclosure';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -76,11 +78,21 @@ type Notice = { readonly kind: 'signed' | 'cancelled' | 'unclear' } | { readonly
 const unclear = (cause: unknown): boolean =>
   !(cause instanceof HubError) || cause.status >= 500 || cause.code === 'unavailable';
 
-/** The page of the route (module comment). */
-export function DeployApprovalScreen() {
+/** The page of `/deploy/:target/:request` or, `full`, its sub-page of every approval key `.../keys`. */
+function Screen({ full }: { readonly full: boolean }) {
   const { target, request } = useParams();
   if (!validAddress(target, request)) return <Invalid />;
-  return <Approval key={`${target} ${request}`} targetId={target!} requestId={request!} />;
+  return <Approval key={`${target} ${request}`} targetId={target!} requestId={request!} full={full} />;
+}
+
+/** The page of the route (module comment). */
+export function DeployApprovalScreen() {
+  return <Screen full={false} />;
+}
+
+/** The sub-page of every approval key of the person (C3, C4): the same reads and checks, and every key signs. */
+export function DeployKeysScreen() {
+  return <Screen full />;
 }
 
 function Invalid() {
@@ -99,9 +111,17 @@ function Invalid() {
   );
 }
 
-function Approval({ targetId, requestId }: { readonly targetId: string; readonly requestId: string }) {
+function Approval({
+  targetId,
+  requestId,
+  full,
+}: {
+  readonly targetId: string;
+  readonly requestId: string;
+  readonly full: boolean;
+}) {
   const { app, credentials, origin } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t } = useI18n();
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -221,6 +241,21 @@ function Approval({ targetId, requestId }: { readonly targetId: string; readonly
     }
   };
 
+  const landing = `/deploy/${targetId}/${requestId}`;
+  if (full) {
+    return (
+      <AllKeys
+        load={load}
+        busy={busy}
+        kept={kept}
+        notice={notice}
+        back={landing}
+        onSign={(ready, key) => void give(ready, key)}
+        onResend={(ready, signature) => void resend(ready, signature)}
+        onRetry={reread}
+      />
+    );
+  }
   return (
     <Page
       head={<PageHead title={t('deploy.title')} testId="deploy.head" />}
@@ -231,24 +266,14 @@ function Approval({ targetId, requestId }: { readonly targetId: string; readonly
         <p className="m-0 text-sm font-medium text-amber-900" role="note" data-testid="deploy.warning">
           {t('deploy.warning')}
         </p>
-        {load.kind === 'loading' && (
-          <p role="status" className="m-0 text-sm text-gray-600" data-testid="deploy.loading">
-            {t('deploy.loading')}
-          </p>
-        )}
-        {load.kind === 'failed' && (
-          <div role="alert" className="flex flex-col gap-2" data-testid="deploy.failed" data-code={load.code}>
-            <p className="m-0 text-sm text-red-800">{error(load.code).title}</p>
-            <button type="button" className={BUTTON} onClick={reread} data-testid="deploy.retry">
-              {t('deploy.retry')}
-            </button>
-          </div>
-        )}
+        {load.kind === 'loading' && <LoadingLine />}
+        {load.kind === 'failed' && <FailedLine code={load.code} onRetry={reread} />}
         {load.kind === 'ready' && (
           <Ready
             load={load}
             busy={busy}
             kept={kept}
+            allTo={`${landing}/keys`}
             onSign={(key) => void give(load, key)}
             onResend={(signature) => void resend(load, signature)}
             onKeys={reread}
@@ -264,6 +289,167 @@ function Approval({ targetId, requestId }: { readonly targetId: string; readonly
     </Page>
   );
 }
+
+type ReadyLoad = Extract<Load, { kind: 'ready' }>;
+
+function LoadingLine() {
+  const { t } = useI18n();
+  return (
+    <p role="status" className="m-0 text-sm text-gray-600" data-testid="deploy.loading">
+      {t('deploy.loading')}
+    </p>
+  );
+}
+
+/** A read that failed, with its code and "Try again". */
+function FailedLine({ code, onRetry }: { readonly code: string; readonly onRetry: () => void }) {
+  const { t, error } = useI18n();
+  return (
+    <div role="alert" className="flex flex-col gap-2" data-testid="deploy.failed" data-code={code}>
+      <p className="m-0 text-sm text-red-800">{error(code).title}</p>
+      <button type="button" className={BUTTON} onClick={onRetry} data-testid="deploy.retry">
+        {t('deploy.retry')}
+      </button>
+    </div>
+  );
+}
+
+/** "Send again" for the kept signature (module comment). */
+function ResendButton({
+  kept,
+  busy,
+  onResend,
+}: {
+  readonly kept: Kept;
+  readonly busy: boolean;
+  readonly onResend: (signature: Kept) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      className={PRIMARY}
+      onClick={() => onResend(kept)}
+      disabled={busy}
+      data-testid="deploy.resend"
+      data-credential={kept.key.credentialId}
+    >
+      {t('deploy.resend')}
+    </button>
+  );
+}
+
+/** The signatures on the platform and every reason signing is refused. */
+function SigningHead({ view }: { readonly view: ApprovalView }) {
+  const { t } = useI18n();
+  return (
+    <>
+      <p
+        className="m-0 text-sm font-medium text-gray-900"
+        data-testid="deploy.count"
+        data-count={view.fingerprints.length}
+      >
+        {t('deploy.count', { count: view.fingerprints.length, required: REQUIRED })}
+      </p>
+      <p className="m-0 text-xs text-gray-600">{t('deploy.count.note')}</p>
+      {view.refusals.length > 0 && (
+        <div role="alert" className="flex flex-col gap-1 text-sm text-red-800" data-testid="deploy.refused">
+          <p className="m-0">{t('deploy.refused')}</p>
+          <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
+            {view.refusals.map((refusal) => (
+              <RefusalLine key={refusal.kind} refusal={refusal} />
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The person's approval keys in their loaded order, each with what the page offers for it. */
+function keyItems(load: ReadyLoad, busy: boolean, kept: Kept | null, onSign: (key: ApprovalKey) => void): KeyItem[] {
+  const { view, keys } = load;
+  const open = offered(view);
+  const unsigned = unsignedKeys(keys, view);
+  return keys.map((key, index) => {
+    const signed = view.fingerprints.includes(key.fingerprint);
+    const usable = open && !signed && kept === null && unsigned.includes(key);
+    return { key, n: index + 1, signed, usable, busy, onSign };
+  });
+}
+
+/** The sub-page of every approval key (C4): the shared shell with a search and the order the keys were added in, the
+ *  count of signatures and the refusals above them; a key that has not signed signs this request from here as well. */
+function AllKeys({
+  load,
+  busy,
+  kept,
+  notice,
+  back,
+  onSign,
+  onResend,
+  onRetry,
+}: {
+  readonly load: Load;
+  readonly busy: boolean;
+  readonly kept: Kept | null;
+  readonly notice: Notice | null;
+  readonly back: string;
+  readonly onSign: (ready: ReadyLoad, key: ApprovalKey) => void;
+  readonly onResend: (ready: ReadyLoad, signature: Kept) => void;
+  readonly onRetry: () => void;
+}) {
+  const { t } = useI18n();
+  const sorts = useMemo<readonly SortDef<KeyItem>[]>(
+    () => [{ id: 'added', label: t('deploy.keys.all.sort'), compare: (a, b) => a.n - b.n }],
+    [t],
+  );
+  const ready = load.kind === 'ready' ? load : null;
+  const items = ready === null ? NO_KEYS : keyItems(ready, busy, kept, (key) => onSign(ready, key));
+  return (
+    <FullListPage<KeyItem>
+      title={t('deploy.keys.all.title')}
+      back={{ to: back, label: t('deploy.keys.all.back') }}
+      listId="deploy.keys"
+      items={items}
+      getKey={keyOf}
+      Row={KeyRow}
+      text={keyText}
+      searchLabel={t('deploy.keys.all.search')}
+      searchPlaceholder={t('deploy.keys.all.search')}
+      sorts={sorts}
+      ready={ready !== null}
+      testId="deploy.all"
+      intro={
+        ready !== null && (
+          <>
+            <SigningHead view={ready.view} />
+            {notice !== null && <NoticeLine notice={notice} />}
+            {kept !== null && offered(ready.view) && (
+              <ResendButton kept={kept} busy={busy} onResend={(signature) => onResend(ready, signature)} />
+            )}
+          </>
+        )
+      }
+      empty={
+        load.kind === 'failed' ? (
+          <FailedLine code={load.code} onRetry={onRetry} />
+        ) : load.kind === 'loading' ? (
+          <LoadingLine />
+        ) : (
+          <p className="m-0 text-sm text-gray-700" data-testid="deploy.all.empty">
+            {t('deploy.keys.all.empty')}
+          </p>
+        )
+      }
+    />
+  );
+}
+
+const NO_KEYS: readonly KeyItem[] = [];
+
+/** What the search of the sub-page matches: the key's number and fingerprint. */
+const keyText = (item: KeyItem): string => `${item.n} ${item.key.fingerprint}`;
 
 function NoticeLine({ notice }: { readonly notice: Notice }) {
   const { t, error } = useI18n();
@@ -358,20 +544,16 @@ const keyOf = (item: KeyItem): string => item.key.credentialId;
  *  of a landing page also for an image request (06-web.md section 12.3c, C2; C3 allows up to ten). */
 const KEYS_SHOWN = 2;
 
-/** The person's approval keys (at most the hub's 20), at most ten of them as a list of a landing page may hold (06-web.md
- *  section 12.3c, C3), the unsigned ones first: the first `KEYS_SHOWN` in the shared list, the rest of the ten in place
- *  behind "{n} more approval keys – show"; with more than ten keys a line there says that ten are offered. */
-function KeyList({ items }: { readonly items: readonly KeyItem[] }) {
-  const { t } = useI18n();
-  const offeredKeys = [...items.filter((item) => !item.signed), ...items.filter((item) => item.signed)].slice(
-    0,
-    OVERVIEW_LIMIT,
-  );
-  const rest = offeredKeys.slice(KEYS_SHOWN);
+/** The person's approval keys (at most the hub's 20) in their loaded order, the first ten as a list of a landing page
+ *  may hold (06-web.md section 12.3c, C3): `KEYS_SHOWN` at rest in the shared list, the rest of the ten in place behind
+ *  "{n} more approval keys – show", and with more than ten the link "Show all {n}" to the sub-page of every key. */
+function KeyList({ items, allTo }: { readonly items: readonly KeyItem[]; readonly allTo: string }) {
+  const { t, locale } = useI18n();
+  const rest = items.slice(KEYS_SHOWN, OVERVIEW_LIMIT);
   return (
     <>
       <OverviewList
-        items={offeredKeys}
+        items={items}
         getKey={keyOf}
         Row={KeyRow}
         label={t('deploy.keys')}
@@ -384,13 +566,13 @@ function KeyList({ items }: { readonly items: readonly KeyItem[] }) {
             items={rest}
             getKey={keyOf}
             Row={KeyRow}
-            label={t('deploy.keys')}
+            label={t('deploy.keys.more.label')}
             testId="deploy.keys.rest.list"
           />
-          {items.length > offeredKeys.length && (
-            <p className="m-0 pt-2 text-sm text-gray-700" data-testid="deploy.keys.capped">
-              {t('deploy.keys.capped', { total: items.length })}
-            </p>
+          {items.length > OVERVIEW_LIMIT && (
+            <Link className={LINK} to={allTo} data-testid="deploy.keys.all" data-total={items.length}>
+              {t('calm.overview.show-all', { count: formatNumber(items.length, locale) })}
+            </Link>
           )}
         </Disclosure>
       )}
@@ -402,13 +584,15 @@ function Ready({
   load,
   busy,
   kept,
+  allTo,
   onSign,
   onResend,
   onKeys,
 }: {
-  readonly load: Extract<Load, { kind: 'ready' }>;
+  readonly load: ReadyLoad;
   readonly busy: boolean;
   readonly kept: Kept | null;
+  readonly allTo: string;
   readonly onSign: (key: ApprovalKey) => void;
   readonly onResend: (signature: Kept) => void;
   readonly onKeys: () => void;
@@ -513,24 +697,7 @@ function Ready({
 
       <section className={CARD_SECTION} aria-label={t('deploy.sign')} data-testid="deploy.signing">
         <h2 className={CARD_TITLE}>{t('deploy.sign')}</h2>
-        <p
-          className="m-0 text-sm font-medium text-gray-900"
-          data-testid="deploy.count"
-          data-count={view.fingerprints.length}
-        >
-          {t('deploy.count', { count: view.fingerprints.length, required: REQUIRED })}
-        </p>
-        <p className="m-0 text-xs text-gray-600">{t('deploy.count.note')}</p>
-        {view.refusals.length > 0 && (
-          <div role="alert" className="flex flex-col gap-1 text-sm text-red-800" data-testid="deploy.refused">
-            <p className="m-0">{t('deploy.refused')}</p>
-            <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
-              {view.refusals.map((refusal) => (
-                <RefusalLine key={refusal.kind} refusal={refusal} />
-              ))}
-            </ul>
-          </div>
-        )}
+        <SigningHead view={view} />
         {keys.length < REQUIRED && open && kept === null && (
           <div className="flex min-w-0 flex-col gap-2" data-testid="deploy.keys.setup">
             <p className="m-0 text-sm text-gray-800">
@@ -539,32 +706,13 @@ function Ready({
             <ApprovalKeys onCount={keyCount} />
           </div>
         )}
-        {keys.length > 0 && (
-          <KeyList
-            items={keys.map((key, index) => {
-              const signed = view.fingerprints.includes(key.fingerprint);
-              const usable = open && !signed && kept === null && unsigned.includes(key);
-              return { key, n: index + 1, signed, usable, busy, onSign };
-            })}
-          />
-        )}
+        {keys.length > 0 && <KeyList items={keyItems(load, busy, kept, onSign)} allTo={allTo} />}
         {open && mine && unsigned.length > 0 && (
           <p className="m-0 text-sm text-gray-800" data-testid="deploy.sign.second">
             {t('deploy.sign.second')}
           </p>
         )}
-        {kept !== null && open && (
-          <button
-            type="button"
-            className={PRIMARY}
-            onClick={() => onResend(kept)}
-            disabled={busy}
-            data-testid="deploy.resend"
-            data-credential={kept.key.credentialId}
-          >
-            {t('deploy.resend')}
-          </button>
-        )}
+        {kept !== null && open && <ResendButton kept={kept} busy={busy} onResend={onResend} />}
       </section>
     </>
   );
