@@ -443,7 +443,7 @@ def _differs(
     listed: Listed,
     counting_base: str | None,
     waiver: tuple[str, ...],
-    model_of: Callable[[str], str | None] = lambda base: None,
+    model_of: Callable[[str], str | None],
 ) -> bool:
     """Whether a listed pull request's state fields differ from the stored ones (ADR-1137 section 3), its stored
     `counted` from the one the repository's current counting base gives (a changed default branch or listing), or its

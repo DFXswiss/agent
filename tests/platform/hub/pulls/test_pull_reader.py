@@ -260,6 +260,37 @@ def test_a_changed_review_2_model_of_the_policy_reads_an_unchanged_pull_request_
     assert scene.pull(11, "merge_ready, review2_result, review2_model") == (True, "no_defect", reviews.NUMBER)
 
 
+def test_a_reconciliation_asks_the_policy_once_per_base(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #1947 on 55814a19: the reconciliation compares the stored Review 2 model of every open pull request
+    with a Review 2 comment against the policy's model of its base, read once per base and reconciliation
+    (`reader._differs`, `models`): two such pull requests into develop ask the policy once."""
+    second = "e" * 40
+    scene.github.repos[NAME].pulls[14] = FakePull(
+        14,
+        second,
+        contexts=[check_run("test", 14)],
+        comments=[comment(141, review(2, head=second), at="2026-11-21T11:30:00Z")],
+    )
+    scene.run()
+    for _ in range(4):  # until every pull request is read and its merge state answered
+        count = len(scene.github.queries)
+        scene.run(60)
+        if "pull" not in scene.operations()[count:]:
+            break
+    assert scene.pull(14, "review2_count") == (1,)
+    asked: list[tuple[str | None, str]] = []
+
+    def counted(repo: str | None, base: str) -> str | None:
+        asked.append((repo, base))
+        return None
+
+    monkeypatch.setattr(store, "review2_model", counted)
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert "pull" not in scene.operations()[count:]  # nothing changed: no pull request is read again
+    assert [base for _repo, base in asked] == ["develop"]  # pull requests 11 and 14: the policy is asked once
+
+
 def test_a_reconciliation_writes_the_stored_state(scene: Scene, frames: MemoryPublisher) -> None:
     changed = scene.run()
     assert changed == {UUID(ORG)}
