@@ -25,6 +25,13 @@
 # reads only event facts; gated or skipped, the required job would report success and let such a pull request pass into
 # STG or production. Removing its runner would need a commit status posted by a schedule sweep instead, which this
 # change does not build.
+#
+# No concurrency group: GitHub cancels no run of this workflow. With one group per pull request and
+# `cancel-in-progress`, a second run for the same head - another event of the pull request or a re-run of an older
+# run - cancelled the running one, and its cancelled check run stayed on the head and turned the release pull request
+# red although the other run passed (run 51043233105 of #1997, cancelled by attempt 2 of run 51037535471). Without a
+# group every run ends by itself within its one minute and reports on the head it started on: a run of an older head
+# reports on that older head only, a failed run stays red, and no run replaces the result of another.
 name: platform-release-source
 
 on:
@@ -34,10 +41,6 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
 
 jobs:
   source:

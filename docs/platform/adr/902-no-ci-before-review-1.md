@@ -223,16 +223,18 @@ and the pull request through the API, check out no code of it and build or test 
    On a release
    pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or
    `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that leaves the
-   pull request without a merge conflict starts a newer run in the same group, which cancels the older run at once,
-   also when the newer commit drops every change such a filter would match.
+   pull request without a merge conflict starts a newer run, also when the newer commit drops every change such a
+   filter would match.
+   Neither `release source branch` nor the release gate has a concurrency group, so GitHub cancels none of their runs:
+   a run of an older head ends by itself and reports on that older head only, and no cancelled check run of a second
+   run for the same head turns the release pull request red.
    Closing a
    pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run for a pull
    request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until
    they end or a person cancels them (`gh run cancel <run id>`).
    For the same reason a newer commit of `develop` or
-   `staging` that leaves a release pull request with a merge conflict starts no `pull_request` run: no newer run joins
-   the groups of `a38 pr event` and `release source branch`, the older run goes on to its end, and its check runs stay
-   on the older head.
+   `staging` that leaves a release pull request with a merge conflict starts no `pull_request` run: the run of the older
+   head goes on to its end, and its check runs stay on the older head.
    No workflow closes this gap: a canceller on the push of `develop` or `staging` would race the new
    `pull_request` run of a release pull request without a conflict and could cancel that newer run instead.
    The light

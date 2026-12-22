@@ -167,7 +167,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "f4eb91d6384de5dcc9b6943c49103613387657d7457e4b8b82a9917b7b19720f",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
-    f"{WF}platform-release-source.yml": "ca0719bdb6acfc4c41f0fc83d93e99681956b7961f48d64403d278c0be09e784",
+    f"{WF}platform-release-source.yml": "b0d304253df8108e1f7a28633ea809f51c651859d11f09e1cbef3be525f13f1d",
     f"{WF}{RELEASE_GATE_FILE}": "ae8c02439080b4cd6ed955c239fa2af104550d490fbbc933ec823611867f2883",
     f"{WF}{RELEASE_SUITES_FILE}": "c6b88c2c1975de9a22ecc4e2c58060cab4b39c516b73da99d51a8818cc400929",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
@@ -262,10 +262,15 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
     # on the newest commit (the owner's words of 2026-12-16: "auf dem neusten commit, da verlange ich grüne ci"); its
     # script keeps the order itself and a superseded run ends green
     RELEASE_GATE_FILE: None,
+    # the release source check has no group either: a second run for the same head (another event of the release pull
+    # request or a re-run) cancelled the running one, whose cancelled check run turned the release pull request red
+    # (run 51043233105 of #1997); every run ends within its minute and reports on its own head
+    "platform-release-source.yml": None,
 }
 """Workflows serialized on purpose and today's group (None: no concurrency at all). A group holds one running and one
 pending run: `cancel-in-progress: false` keeps a release step in progress from being cancelled, while a
-newer run of the group replaces the waiting one and the newest run decides; the deploys and the gate have no group. So
+newer run of the group replaces the waiting one and the newest run decides; the deploys, the gates and the release
+source check have no group. So
 none of them may get `cancel-in-progress: true` or another group."""
 MANUAL = frozenset({"workflow_dispatch", "workflow_call"})
 LIGHT_TRIGGERS = frozenset({"push", "workflow_dispatch"})
@@ -786,8 +791,9 @@ def _release_breaches(name: str, jobs: dict[str, Any], filters: Any) -> list[str
 
 
 RELEASE_NEWER_COMMIT = "a newer commit of a release pull request may start no run and cancel nothing"
-"""A newer commit cancels everything of the older one: on a release pull request only the workflow's own newer run, in
-the same group, does that (no canceller fires for a commit of develop or staging as the head of a pull request)."""
+"""Every newer commit of a release pull request starts a newer run of each release workflow, which judges the new head
+(no canceller fires for a commit of develop or staging as the head of a pull request, and no release workflow has a
+concurrency group, so the older run ends by itself and reports on the older head only)."""
 
 
 def _release_trigger_breaches(name: str, filters: Any) -> list[str]:
@@ -812,13 +818,15 @@ light workflows have none: a release pull request takes the result of its head's
 RELEASE_COMMIT_RULE = (
     "On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no "
     "`paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that "
-    "leaves the pull request without a merge conflict starts a newer run in the same group, which cancels the older "
-    "run at once, also when the newer commit drops every change such a filter would match."
+    "leaves the pull request without a merge conflict starts a newer run, also when the newer commit drops every "
+    "change such a filter would match. Neither `release source branch` nor the release gate has a concurrency group, "
+    "so GitHub cancels none of their runs: a run of an older head ends by itself and reports on that older head only, "
+    "and no cancelled check run of a second run for the same head turns the release pull request red."
 )
 RELEASE_CONFLICT_RULE = (
     "For the same reason a newer commit of `develop` or `staging` that leaves a release pull request with a merge "
-    "conflict starts no `pull_request` run: no newer run joins the groups of `a38 pr event` and `release source "
-    "branch`, the older run goes on to its end, and its check runs stay on the older head. No workflow closes this "
+    "conflict starts no `pull_request` run: the run of the older head goes on to its end, and its check runs stay on "
+    "the older head. No workflow closes this "
     "gap: a canceller on the push of `develop` or `staging` would race the new `pull_request` run of a release pull "
     "request without a conflict and could cancel that newer run instead. The light checks of a release pull request "
     "are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` replaces "
@@ -874,27 +882,23 @@ def test_the_required_check_of_a_release_pull_request_comes_from_the_push_run() 
 
 
 @pytest.mark.parametrize("name", RELEASE_WORKFLOWS)
-def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer_run_in_the_same_group(
+def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer_run_and_cancels_none(
     name: str,
 ) -> None:
-    """Evidence per workflow: no paths filter, `synchronize` among the types, and a group that is the same for every
-    commit of one pull request (its number, or `github.ref`, which is `refs/pull/<n>/merge` on `pull_request`) with
-    `cancel-in-progress: true`, so the newer run cancels the older one - whenever GitHub starts a `pull_request` run,
-    that is unless the newer commit leaves the pull request with a merge conflict (`RELEASE_CONFLICT_RULE`)."""
+    """Evidence per workflow: no paths filter and `synchronize` among the types, so every newer commit starts a newer
+    run - whenever GitHub starts a `pull_request` run, that is unless the newer commit leaves the pull request with a
+    merge conflict (`RELEASE_CONFLICT_RULE`) -, and no concurrency group at the workflow or the job level, so GitHub
+    cancels no run and no cancelled check run stays on a release head. The release gate's script keeps the order of
+    its runs, and a run that finds a newer judging run ends green (`tests/platform/test_release_gate.py`); a run of the
+    release source check ends within its minute and reports on the head it started on (run 51043233105 of #1997 was
+    cancelled by a second run for the same head and turned the release pull request red)."""
     data = load(WORKFLOWS / name)
     trigger = triggers(data)["pull_request"]
     assert not {"paths", "paths-ignore"} & set(trigger)
     assert "synchronize" in trigger["types"]
-    if name == RELEASE_GATE_FILE:
-        # the release gate has no group (`SERIALIZED_GROUPS`): its script keeps the order of its runs, and a run that
-        # finds a newer judging run ends green instead of being cancelled (`tests/platform/test_release_gate.py`)
-        assert "concurrency" not in data
-        return
-    group = _group(data) or ""
-    assert "github.event.pull_request.number" in group or group == normal(light_group(data))
-    assert "github.sha" not in group
-    assert "head.sha" not in group
-    assert data["concurrency"]["cancel-in-progress"] is True
+    assert SERIALIZED_GROUPS[name] is None
+    assert "concurrency" not in data
+    assert all("concurrency" not in job for job in data["jobs"].values())
 
 
 @pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
@@ -3413,10 +3417,18 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     # K) exact groups
     (
-        "K-release-source-group-run-id",
+        "K-release-source-gets-a-group",
         "platform-release-source.yml",
-        lambda d: d["concurrency"].update({"group": GROUP + "-${{ github.run_id }}"}),
-        "concurrency group is not",
+        lambda d: d.update({"concurrency": {"group": GROUP, "cancel-in-progress": True}}),
+        "serialized workflow got a concurrency group",
+    ),
+    (
+        "K-release-source-gets-a-group-per-head",
+        "platform-release-source.yml",
+        lambda d: d.update(
+            {"concurrency": {"group": GROUP + "-${{ github.event.pull_request.head.sha }}", "cancel-in-progress": True}}
+        ),
+        "serialized workflow got a concurrency group",
     ),
     (
         "K-light-workflow-group",
