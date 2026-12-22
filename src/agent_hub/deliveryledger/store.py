@@ -421,16 +421,26 @@ def health(connection: Any) -> list[Health]:
     ]
 
 
+_NEWEST_OF = (
+    "(SELECT hook, delivery_id, event, action, reason, http_status, delivered_at, listed_at, asks"
+    " FROM hub.gh_delivery_gap WHERE hook = h.hook AND closed_at IS NULL AND reason = '{reason}'"
+    " ORDER BY delivered_at DESC LIMIT %(n)s)"
+)
 NEWEST_GAPS = (
-    "SELECT hook, delivery_id, event, action, reason, http_status, delivered_at, listed_at, asks"
-    " FROM hub.gh_delivery_gap WHERE closed_at IS NULL ORDER BY delivered_at DESC LIMIT %s"
+    "SELECT g.hook, g.delivery_id, g.event, g.action, g.reason, g.http_status, g.delivered_at, g.listed_at, g.asks"
+    " FROM (SELECT hook FROM hub.gh_hook_health ORDER BY hook LIMIT %(hooks)s) h CROSS JOIN LATERAL ("
+    + _NEWEST_OF.format(reason="failed")
+    + " UNION ALL "
+    + _NEWEST_OF.format(reason="signature")
+    + ") g ORDER BY g.delivered_at DESC LIMIT %(n)s"
 )
 
 
 def newest_gaps(connection: Any) -> tuple[list[dict[str, Any]], bool]:
-    """The newest open gaps of every hook, at most `MAX_GAPS` (the partial index `gh_delivery_gap_open`), and whether
-    older ones were left out."""
-    rows = connection.execute(NEWEST_GAPS, (MAX_GAPS + 1,)).fetchall()
+    """The newest open gaps of the hooks `health` reads, at most `MAX_GAPS`, and whether older ones were left out: per
+    hook and open reason the newest `MAX_GAPS + 1` through the index of the reason, so the statement reads at most
+    `MAX_HOOKS * 2 * (MAX_GAPS + 1)` rows whatever the table holds."""
+    rows = connection.execute(NEWEST_GAPS, {"hooks": MAX_HOOKS, "n": MAX_GAPS + 1}).fetchall()
     return [
         {
             "hook": str(r[0]),

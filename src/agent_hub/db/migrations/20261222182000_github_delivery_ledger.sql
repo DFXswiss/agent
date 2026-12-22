@@ -85,8 +85,6 @@ CREATE INDEX gh_delivery_gap_asked ON hub.gh_delivery_gap (hook, asked_at)
   WHERE closed_at IS NULL AND asked_at IS NOT NULL;
 CREATE INDEX gh_delivery_gap_listed ON hub.gh_delivery_gap (hook, listed_at)
   WHERE closed_at IS NULL AND reason = 'failed';
-CREATE INDEX gh_delivery_gap_open ON hub.gh_delivery_gap (delivered_at)
-  WHERE closed_at IS NULL;
 
 REVOKE ALL ON hub.gh_delivery_gap FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.gh_delivery_gap TO {writer};

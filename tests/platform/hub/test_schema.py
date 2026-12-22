@@ -4754,7 +4754,17 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
-        elif table in ("ci_handover", "audit_verify", "audit_read_wait", "github_delivery_relay", "org_access_totals"):
+        elif table in (
+            "ci_handover",
+            "audit_verify",
+            "audit_read_wait",
+            "github_delivery_relay",
+            "org_access_totals",
+            "gh_hook_health",
+            "gh_delivery_gap",
+        ):
+            # the ledger of GitHub's deliveries replaces a hook's row and closes a gap once, never deletes either
+            # (E-66, ADR-2032 S1, migration 20261222182000_github_delivery_ledger);
             # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs); the stored
             # verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191, migration
             # 20261215151724_audit_verify); a read's first row that waited for its place in the chain is kept, its

@@ -166,11 +166,19 @@ def _nodes(plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
 def _gap_scans(connection: Any, sql: str, params: Any) -> list[tuple[str, str, str]]:
     """`(node type, index, condition)` of every scan of `hub.gh_delivery_gap` in the plan of `sql`."""
     [[found]] = connection.execute("EXPLAIN (FORMAT JSON) " + sql, params).fetchall()
-    return [
-        (node["Node Type"], node.get("Index Name", ""), node.get("Index Cond", ""))
-        for node in _nodes(found[0]["Plan"])
-        if node.get("Relation Name") == "gh_delivery_gap"
-    ]
+    scans = []
+    for node in _nodes(found[0]["Plan"]):
+        if node.get("Relation Name") != "gh_delivery_gap" or node["Node Type"] == "ModifyTable":
+            continue
+        if node["Node Type"] == "Bitmap Heap Scan":  # the index is named by its bitmap index scans
+            scans += [
+                (child["Node Type"], child.get("Index Name", ""), child.get("Index Cond", ""))
+                for child in _nodes(node)
+                if child["Node Type"] == "Bitmap Index Scan"
+            ]
+        else:
+            scans.append((node["Node Type"], node.get("Index Name", ""), node.get("Index Cond", "")))
+    return scans
 
 
 def _plans(now: Any) -> dict[str, tuple[str, Any, str | None]]:
@@ -224,12 +232,16 @@ def test_every_gap_statement_reads_only_the_hook_s_own_rows(
         for name, (sql, params, index) in _plans(watch.hub.clock()).items():
             scans = _gap_scans(connection, sql, params)
             assert scans, name
-            assert all(kind in ("Index Scan", "Index Only Scan") for kind, _, _ in scans), (name, scans)
+            assert all(kind in ("Index Scan", "Index Only Scan", "Bitmap Index Scan") for kind, _, _ in scans), (
+                name,
+                scans,
+            )
             assert any(found == index and "hook" in cond for _, found, cond in scans), (name, scans)
             others = [(found, cond) for _, found, cond in scans if found != index]
             assert all(found == "gh_delivery_gap_pkey" and "id" in cond for found, cond in others), (name, scans)
-        newest = _gap_scans(connection, store.NEWEST_GAPS, (store.MAX_GAPS + 1,))
-        assert [found for _, found, _ in newest] == ["gh_delivery_gap_open"]  # the route's newest gaps of all hooks
+        newest = _gap_scans(connection, store.NEWEST_GAPS, {"hooks": store.MAX_HOOKS, "n": store.MAX_GAPS + 1})
+        assert sorted(found for _, found, _ in newest) == ["gh_delivery_gap_failed", "gh_delivery_gap_signature"]
+        assert all("Index" in kind and "hook" in cond for kind, _, cond in newest), newest  # the route's gaps
 
 
 @pytest.mark.timing
