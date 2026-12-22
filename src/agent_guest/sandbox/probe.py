@@ -399,7 +399,11 @@ def loader_of(landlock: ModuleType, program: str) -> str:
     check_elf_executable(program)
     interpreter = landlock.elf_interpreter(program)
     if interpreter is None:
-        check_elf_executable(SYSTEM_BINARY)
+        try:
+            check_elf_executable(SYSTEM_BINARY)
+        except FileNotFoundError:
+            # a system without `SYSTEM_BINARY` has no real loader to name: fail closed, as for one without a loader
+            raise OSError(errno.ENOEXEC, f"no ELF loader for {program}") from None
         interpreter = landlock.elf_interpreter(SYSTEM_BINARY)
     if interpreter is None or not os.path.isfile(interpreter):
         raise OSError(errno.ENOEXEC, f"no ELF loader for {program}")

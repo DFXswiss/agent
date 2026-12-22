@@ -362,7 +362,12 @@ def test_a_static_program_gets_the_real_loader_of_this_system(tmp_path: Path) ->
 
 @pytest.mark.parametrize(
     ("system", "reason"),
-    [("static", "no ELF loader"), ("missing-loader", "no ELF loader"), ("script", "is not an ELF file")],
+    [
+        ("static", "no ELF loader"),
+        ("missing-loader", "no ELF loader"),
+        ("missing", "no ELF loader"),
+        ("script", "is not an ELF file"),
+    ],
 )
 def test_without_a_real_system_loader_the_layer_fails_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: str, reason: str
@@ -371,6 +376,8 @@ def test_without_a_real_system_loader_the_layer_fails_closed(
         found = elf(tmp_path / "id")
     elif system == "missing-loader":
         found = elf(tmp_path / "id", interpreter=str(tmp_path / "absent-ld.so"))
+    elif system == "missing":
+        found = tmp_path / "id"  # a system without `SYSTEM_BINARY`
     else:
         found = tmp_path / "id"
         found.write_text("#!/bin/sh\n")
