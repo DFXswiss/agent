@@ -4504,10 +4504,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "conflict",
                         "closing",
                         "ask",
+                        "write_back",
                     ],
                 }
             ],
             "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "number": [{"type": "integer", "minimum": 1}],
         },
         "required": ["mode", "step"],
     },

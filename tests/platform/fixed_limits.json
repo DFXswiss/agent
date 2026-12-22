@@ -2527,6 +2527,9 @@
    "OFFERS_MAX": "page",
    "RUNS_MAX": "page",
    "STORED_MAX": "open"
+  },
+  "src/agent_hub/coordinator/writes.py": {
+   "LIMIT": "page"
   }
  },
  "slices": {
@@ -2690,6 +2693,9 @@
   },
   "src/agent_hub/release/approvals.py": {
    "release.request_id[:48]": "integer"
+  },
+  "src/agent_hub/coordinator/writes.py": {
+   "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
   }
  },
  "sql": {
