@@ -847,6 +847,7 @@
   "hub/outbox/test_registry.py": 6.7,
   "hub/outbox/test_release.py": 8.3,
   "hub/outbox/test_rules.py": 29.0,
+  "hub/outbox/test_session_active_order.py": 3.0,
   "hub/outbox/test_session_transition_body.py": 1.1,
   "hub/outbox/test_session_vm.py": 7.2,
   "hub/outbox/test_task_wiped.py": 1.2,

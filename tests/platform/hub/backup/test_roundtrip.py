@@ -34,6 +34,10 @@ SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {"github_delivery_relay": [(
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
 - the relay's position at 0, before any delivery (ADR-1937)."""
 assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
+RECOUNTED_EXCLUDED = ("session_open_count",)
+"""The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:
+the numbers of open sessions per workgroup and VM, counted from the restored sessions (migration
+`20261222182519_session_active_order`), so the restored hub holds the source's numbers."""
 
 
 def restored(target: HubDatabase, files: list[bytes]) -> int:
@@ -139,7 +143,9 @@ def test_restore_of_every_org_reproduces_every_table(
     assert {row[7] for row in restored_ceremonies} == {True}
     assert table_rows(target, "request_nonce_removed") == table_rows(migrated_db, "request_nonce_removed") != []
     for table in sorted(set(EXCLUDED) - {"schema_version"}):
-        assert table_rows(target, table) == SEEDED_EXCLUDED_ROWS.get(table, []), table
+        assert table_rows(target, table) == (
+            table_rows(migrated_db, table) if table in RECOUNTED_EXCLUDED else SEEDED_EXCLUDED_ROWS.get(table, [])
+        ), table
 
 
 def test_a_restored_hub_exports_byte_identical_files(estate: Estate, target_hub: HubHarness) -> None:

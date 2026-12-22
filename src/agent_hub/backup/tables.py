@@ -728,6 +728,10 @@ EXCLUDED: Mapping[str, str] = {
         " audit chain, a restored hub's next changes write such rows again, and the periodic review"
         " (models.access_review) decides again for the live sessions it covers"
     ),
+    "session_open_count": (
+        "the number of open sessions per workgroup and VM (migration 20261222182519_session_active_order), derived from"
+        " hub.session by its triggers: a restore inserts the sessions, and the triggers count them again"
+    ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
         " transitions, audit rows and prompt events of the restored tasks: a restored hub stores them again (the job"
