@@ -592,9 +592,7 @@ class Seeder:
         lap("core pulls")
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
-        self.children(tasks[0], tasks[100 : 100 + counts["children"]])
-        self.watchers(org, tasks[0], [founder.id, *(member.id for member in members)][: counts["watchers"]], counts)
-        topic = self.topics(founder, org, counts["topics"])
+        topic = self.work_management(founder, org, tasks, [founder.id, *(member.id for member in members)], counts)
         lap("children, watchers, work logs and topics")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
@@ -1447,6 +1445,15 @@ class Seeder:
                     )
                 ],
             )
+
+    def work_management(
+        self, founder: Actor, org: Org, tasks: Sequence[str], people: Sequence[str], counts: dict[str, int]
+    ) -> str:
+        """The data of work management: the children of the big task (WM-08), its watchers and work logs (WM-17) and
+        the topics of the organization (WM-18). Returns the first topic by name (`topics`)."""
+        self.children(tasks[0], tasks[100 : 100 + counts["children"]])
+        self.watchers(org, tasks[0], people[: counts["watchers"]], counts)
+        return self.topics(founder, org, counts["topics"])
 
     def children(self, parent: str, children: Sequence[str]) -> None:
         """`parent` an epic and `children` its stories (work management, WM-08; `children` of `COUNTS`): rows written
