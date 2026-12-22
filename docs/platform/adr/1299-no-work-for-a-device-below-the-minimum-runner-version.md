@@ -5,7 +5,7 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
 
 - [KONZEPT](../KONZEPT.md): [E-89](../KONZEPT.md#e-89), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
 - Deviates from DESIGN.md: no
-- Summary: Every release has one runner version, a whole number the runner names on every connection of its live channel; the hub release expects the version of its own release.
+- Summary: Every release has one runner version, a whole number the runner names on every connection of its live channel; the hub release expects a minimum that is never above the version of its own release (since ADR-1932 raised for VM operation only).
   A device whose running runner is below it, or names none, gets no new work from the hub: no session, follow-up, move, successor, subagent and no operation handed to it as a central executor.
   Running work is not stopped; work that has no other device waits visibly with `device_outdated` and is never placed on the old device.
   The device lists show `below_minimum_version` with the running and the expected version.
@@ -75,7 +75,7 @@ A waiting session is placed by the next rescheduling once a device meets the min
 
 ### 6. Release order: the runners before the hub
 
-A release that raises the runner version releases its runners first and its hub after them, an exception to "update the hub before the runners" ([hub-operation.md §1](../runbooks/hub-operation.md#1-operating-rules)).
+A release that raises the minimum runner version releases its runners first and its hub after them (since ADR-1932 a release that raises only `RUNNER_VERSION` keeps the usual order, because its hub accepts the older runners), an exception to "update the hub before the runners" ([hub-operation.md §1](../runbooks/hub-operation.md#1-operating-rules)).
 An older hub ignores the header `Agent-Runner-Version`, so the new runners run under it as before; when the hub of the release starts, every device whose runner switched meets the minimum at once, and only a device that really did not get the runner is held back.
 The release command lives with the hub stack in the operator's infrastructure repository, not in this repository, and its phases put the hub before the runners ([platform-release.md §1](../runbooks/platform-release.md#1-what-one-release-does)); the order an operator follows is in [platform-release.md §1.2](../runbooks/platform-release.md#12-a-release-that-raises-the-runner-version).
 The rule holds for every device ("eine Maschine"), also a device an organization owns: the runner package of the release for own devices is published before the hub as well ([own-device-release.md](../runbooks/own-device-release.md)), and such a device installs it by itself or its owner installs it at once.

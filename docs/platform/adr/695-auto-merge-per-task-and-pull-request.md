@@ -6,6 +6,8 @@ The condition `criteria` is checked right before the merge call, by the pre-merg
 Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device merges and no check under the merge lock judges an auto-merge any more; the hub's merge executor merges and applies the kept constraints (status at the end of §10).
 Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): the user's hosted orchestrator sets a pull request's auto-merge for its user like the user (§1); every other session may only set `off`.
 Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) (2026-12-17, section 3): a `merge_queue` rule active on the base allows no merge method, so the hub orders no direct merge there.
+Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the review rule and the light-check rule of `github.merge` (the addenda of 2026-12-14 and 2026-12-15) are no check of the runner's pre-check any more; the hub's merge executor judges them on exactly the pinned head and refuses with its own reasons (`review1`, `review2`, `checks`, ...).
+The device codes `review_rule=<code>` (`review_head_mismatch`, `review2_missing`, ...) and `checks_rule=<code>` remain only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)

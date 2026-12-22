@@ -37,7 +37,9 @@ The hub counts what failed to *start* on a device - not what a session or a job 
    (`agent_hub.sessions.recovery`, `session.recovery_of` with a cause of `START_CAUSES`, or of `ACCESS_CAUSES` whose
    failed session's decision names a reason of the device, `DEVICE_ACCESS`) avoids the device the failed
    session was placed on - `agent_hub.scheduler.core.choose(avoid=...)` takes another eligible device and comes back
-   to that one only when no other device is eligible.
+   to that one only when no other device is eligible. The attempt after a resume the hub's watchdog ended
+   (`STALLED_RESUME`, task 01a29cae of 2026-12-22) avoids the device the same way, also when that session had worked;
+   it is no start failure and is not counted.
 2. **A failing device takes no new work** (`failing`): a device with at least `FAILING_THRESHOLD` start failures in
    the window is no candidate for a placement - a new session, and the targets of ADR-631
    (`agent_hub.capacity.room.eligible`: a move, a child) - while a device that passed the points before
@@ -188,17 +190,28 @@ def state_json(count: int) -> dict[str, Any]:
     }
 
 
+STALLED_RESUME = (
+    "(s.recovery_cause = 'stalled' AND (SELECT p.state FROM hub.session_transition p WHERE p.session_id = f.id"
+    " ORDER BY p.seq DESC OFFSET 1 LIMIT 1) = 'resuming')"
+)
+"""SQL over the attempt `s` and the session `f` it recovers: the hub's watchdog ended `f` in a resume that did not
+come back (`stalled`, the transition before its failure `resuming`; the primary key of `hub.session_transition`)."""
+
+
 def avoided(connection: Connection, session_id: UUID | str) -> str | None:
     """The device a waiting attempt avoids: the device of the session it recovers when that one failed to start - a
     start cause before it ever worked, or a start without a model access because of the device (`ACCESS_CAUSES` with
-    `DEVICE_ACCESS`; module docstring, point 1); None for every other session, also for the attempt after a session
-    that worked and then lost its guest."""
+    `DEVICE_ACCESS`; module docstring, point 1) - or when its resume on that device never came back (`STALLED_RESUME`,
+    task 01a29cae of 2026-12-22: the device was online and the hub's attempt went to it again); None for every other
+    session, also for the attempt after a session that worked and then lost its guest. A stalled resume avoids the
+    device but is no start failure: the device's count (`failures`) is unchanged."""
     row = connection.execute(
         "SELECT f.device_id FROM hub.session s JOIN hub.session f ON f.id = s.recovery_of"
-        " WHERE s.id = %(session)s AND f.device_id IS NOT NULL AND f.first_working_at IS NULL"
-        " AND (s.recovery_cause = ANY(%(start_causes)s) OR (s.recovery_cause = ANY(%(access_causes)s) AND "
+        " WHERE s.id = %(session)s AND f.device_id IS NOT NULL"
+        " AND ((f.first_working_at IS NULL AND (s.recovery_cause = ANY(%(start_causes)s)"
+        " OR (s.recovery_cause = ANY(%(access_causes)s) AND "
         + DEVICE_ACCESS.format(session="f")
-        + "))",
+        + f"))) OR {STALLED_RESUME})",
         {
             "session": session_id,
             "start_causes": list(START_CAUSES),

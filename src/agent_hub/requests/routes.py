@@ -12,7 +12,9 @@
 `GET /v1/me/devices` lists one item per device and org with the workgroups that make the device eligible, its
 presence, the features it announced on its last live-channel connection (`agent_hub.device.features`) and the
 purposes it can serve (`can`); with the query `purpose` (and `org`, `wg`, `task`) the hub orders the rows for that
-purpose and names the `preferred` device (`agent_hub.requests.purposes`, E-58: no client chooses a device itself). A
+purpose and names the `preferred` device (`agent_hub.requests.purposes`, E-58: no client chooses a device itself); for
+a subscription purpose with `org` of an active admin of it the rows of that organization are the devices that hold its
+credential key (`eligibility.org_key_holders`, ADR-1892), the devices `POST /v1/device-requests` admits there. A
 malformed query is `400 request_invalid`, `org`, `wg` or `task` without `purpose` too (and the purpose
 `pull_status`, which no device serves any more: the hub keeps the state of pull requests itself, ADR-1137, ADR-1316); a
 task the caller cannot read is `404 not_found`. The rules of requests live in `agent_hub.requests.store`.
@@ -36,7 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.agents.identity import actor
 from agent_hub.agents.notify import account_change
 from agent_hub.central import store as central
-from agent_hub.credentials.eligibility import eligible_devices
+from agent_hub.credentials.eligibility import eligible_devices, org_key_holders
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -45,6 +47,7 @@ from agent_hub.features import ORG_SUBSCRIPTIONS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import Notification, publish_rows_async
+from agent_hub.orgs import rights
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests import purposes, store
 from agent_hub.stream.publish import Audience, hint, publish
@@ -83,9 +86,14 @@ def _path_id(text: str) -> UUID:
     return found
 
 
-def my_devices(connection: Any, user: UUID, now: Any, online_seconds: int) -> list[dict[str, Any]]:
-    """The body items of `GET /v1/me/devices`."""
+def my_devices(
+    connection: Any, user: UUID, now: Any, online_seconds: int, *, org_holders: UUID | None = None
+) -> list[dict[str, Any]]:
+    """The body items of `GET /v1/me/devices`; with `org_holders` the rows of that organization are the devices that
+    hold its credential key (`org_key_holders`, ADR-1892) in place of the devices of the user's own `CK`."""
     items = eligible_devices(connection, user)
+    if org_holders is not None:
+        items = [item for item in items if item.org_id != org_holders] + org_key_holders(connection, org_holders)
     ids = sorted({str(item.device_id) for item in items})
     # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
     presence = {
@@ -152,9 +160,12 @@ async def get_my_devices(
     org_id, wg_id, task_id = _query_id(org, "org"), _query_id(wg, "wg"), _query_id(task, "task")
     if purpose is None and (org_id, wg_id, task_id) != (None, None, None):
         raise HubError("request_invalid", detail={"pointers": ["/purpose"]})
+    org_purpose = purpose in purposes.ORG_KEY_PURPOSES and context.config.features.enabled(ORG_SUBSCRIPTIONS)
 
     def work(connection: Any) -> dict[str, Any]:
-        items = my_devices(connection, user, now, window)
+        # ADR-1892: an active admin's login of the organization's subscription goes to a device of its key
+        admin = org_purpose and org_id is not None and rights.can(connection, user, rights.ORG_ADMIN, org_id=org_id)
+        items = my_devices(connection, user, now, window, org_holders=UUID(org_id) if admin and org_id else None)
         if purpose is None:
             return {"devices": items}
         first = None if task_id is None else purposes.task_device(connection, user, UUID(task_id))

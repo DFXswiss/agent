@@ -3167,6 +3167,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   No wake for a subagent session (it waits with `wait_seconds`), an operation of the class
   `ask` (the person's answer is a prompt), an operation a working mode's driver wakes for itself, or the end of a
   child whose VM moved (stored with `runner.ping.wake` false).
+  Nor where the hub's turn rules of a mode on for the task say so (`runner.task_mode.turns` from the section
+  `task_modes`, `agent_hub.coordinator.turns`, ADR-1417 addendum of 2026-12-21): the end of an operation the hub names
+  in `quiet_operations`, and with `wake_on_stopped_child` false the end of a child the session stopped itself; such a
+  pending answer names no `wake` either.
   A session so waits for a subagent or a pending
   operation by ending its turn instead of asking again; `get_operation` and `get_subagent_result` wait 30 s when the
   call gives no `wait_seconds`.
@@ -4620,6 +4624,31 @@ merge_method, head_sha}`) is never carried out: the device records it `outdated`
 (`unbegun`), with no GitHub read or write, and reports it; an assignment without an order in its form records nothing.
 The outcome goes with the link's next report until the hub's answer names the item, or until the hub answers that it no
 longer awaits the attempt.
+An `attempt` the assignment or the answer of a report orders (`{id, head_key, facts_key, merge_method, head_sha}`, and
+`change_class` for a classed link) is carried out once per ID (`runner.auto_merge_attempt`, written before anything
+else with the ordered head, so a restart never repeats it), with the merge account the hub names (`identity_id`, an
+organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
+the owner still writes in the workgroup.
+The device reads the pull request's base and takes `github.merge`'s lock of the repository and base; under the lock it
+reads the pull request again (`still`: open, at exactly `head_sha`, on the locked base, mergeable without a conflict),
+then decision D4 (`duties_hold`): the merge account is none of the people of the head - its author, the posters of the
+Review 1 and Review 2 comments the guard counts for that head (the merger is no reviewer), an approver of that head,
+the authors and committers of its commits; a breach, or one of them GitHub refuses (a `GitHubError` that is not
+`retryable`) or that does not read in its form, is `refused` `rights_denied`; a transient failure of GitHub (a
+`retryable` `GitHubError`: its rate limit, a `5xx`, a network error) ends the attempt `outdated` without a code, which
+the hub does not count against the head.
+Then `github.merge`'s own checks (the workgroup's protected branches, merge criteria and separate duties of ADR-094 for
+the merge account, agent CI's merge gate, the text rule, the migration check against the current tip of the base) and,
+until #1938 (WP-29a), the attempt's own re-check of the A38 review rule and the light checks of the head
+(`review_rule.refusal`, `checks_rule.refusal`), which since WP-29c (ADR-1932, amendment of 2026-12-21) are no check of
+`github.merge` any more; only then does the device call `PUT …/pulls/{n}/merge` with
+`sha` = `head_sha` and the ordered `merge_method`; `405` is `refused` `rights_denied`, `409` `refused`
+`merge_outdated`, another failure `refused` `upstream_error` (`github_not_connected` without the merge account); a pull
+request that changed is `outdated` and nothing is called.
+The
+outcome goes with the link's next report until the hub's answer names the item, or until the hub answers that it no
+longer awaits the attempt; an attempt the daemon stopped in during the merge call is settled by the pull request
+(`merged` when GitHub reports it merged, else `outdated`).
 
 **Auto-fix: the hub's orders "fix merge conflicts"** (`github.autofix`, ADR-1088 section 6): the hub decides from its
 central pull request state; the device reads nothing of GitHub for it and only hands over (ADR-820).
@@ -4902,10 +4931,8 @@ Pipeline for every `request_operation`:
    (`keeper.MERGE_TYPE`, `github.keeper_merge`) `contents` write and `pull_requests` read; `github.merge` `contents`
    write and `pull_requests` read (`app.ON_BRANCH`) plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
    and approvals, `checks` and `statuses` for green checks and agent CI's gate);
-   the light-check rule of ADR-1153 always adds `pull_requests`, `checks` and `actions` (`merge.LIGHT_READS`: the pull request, the head's check runs and its workflow runs), whatever the workgroup's criteria say;
-   the review rule of ADR-1153 adds `pull_requests` and `issues` (`merge.REVIEW_READS`: the pull request's files, commits and comments) for every repository the approval policy serves, or every repository when the policy does not load (`merge.review_serves`);
-   the migration check of a base that
-   declares series reads the pull request's files with its `pull_requests` read (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
+   since WP-29c (ADR-1932, amendment of 2026-12-21) the pre-check reads no review comments and no workflow runs - the light-check and review rules of ADR-1153 are the hub's, judged by its merge executor;
+   the migration check and the text check read the pull request's files with its `pull_requests` read, for every repository (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
    `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`), with
    `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it; the
    Ready rule of ADR-1298 reads the pull request, its comments and the trusted file with these and the read token);
@@ -4920,7 +4947,8 @@ Pipeline for every `request_operation`:
    `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
    `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
    pull requests, the re-run); `github.workflow_dispatch` `actions` write, `contents` read and `pull_requests` read
-   (the task's pull requests, the workflow file on the head, the dispatch; ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULLS`: the outcomes and the moved-target
+   (the task's pull requests, the workflow file on the head, the comparisons with the default branch, the dispatch;
+   ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULLS`: the outcomes and the moved-target
    check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and the
    central conflict watch of every linked pull request (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
    an upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
@@ -5006,6 +5034,10 @@ Pipeline for every `request_operation`:
     REST reads `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48); only with `brief: false` or `body_offset` (REST only) `/files` (paginated) and `/issues/{n}/comments`;
     the full answer is cut to 48 KiB, what a session reads in one answer: the body first, down to one character, continued by `body_offset`/`body_next_offset` (not `truncated`), then the newest comments (the last one cut instead of left out, to at least one character), the last files, the title, then patches while they fit;
     with `body_offset` above 0 only one `GET /repos/{r}/pulls/{n}` without the second reads for `mergeable` (no files, comments or patches); `brief: true` with `body_offset` is `params_invalid`; each cut keeps the longest prefix or head whose JSON fits; a guest without `READABLE` gets the former order (comments before the body, the body cut to at least one character and `truncated`)
+    Before all of this a brief read asks the hub (ADR-1417 addendum of 2026-12-21, `github.hubpull`): `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<the operation's session>`.
+    For `kept` true the answer is the hub's state with `hub_read_at` and no request to GitHub; a guest without `HUB-PULL-STATE` gets it without `hub_read_at`.
+    For `kept` false, and for `404` of a hub of before the route, the brief read goes to GitHub as described above.
+    A hub out of reach, `429` or `5xx` fails the read `hub_unreachable` (retried); another refusal or an answer outside the contract fails it `upstream_error`.
 - Type: `github.create_branch`
   - Steps: `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`;
     with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch (`push.app_widens_new_ref`, ADR-681 §2)
@@ -5104,9 +5136,11 @@ Pipeline for every `request_operation`:
     the run's attempt is a dedupe field · executor: `GET /actions/runs/{run_id}` again (a higher attempt: started already, success) → `POST /actions/runs/{run_id}/rerun-failed-jobs` or `…/rerun`; `403` without an access step, `409`, `422` → `rights_denied`
 - Type: `github.workflow_dispatch` (ADR-1259)
   - Steps: formal checks: the form (`checks.TYPES`), then the operation's contract itself - the allowlist of workflows, the hard deny and no release branch, `refs/`, `heads/`, `tags/` or `remotes/` name or SHA as `ref` (`contracts/workflow-dispatch.json`, the runner's byte copy and the guest's validator, `operations.contract`; `params_invalid`; rule E-76) ·
-    pre-check: `GET /repos/{r}` → `GET /pulls?head=<owner>:<ref>&state=open` (the open ones with head repository `r` and head branch `ref`; none: `GET /git/ref/heads/{ref}` for the dedupe head, `404` → `not_found`, and nothing more is read) →
+    pre-check: `GET /pulls?head=<owner>:<ref>&state=open` (the open ones with head repository `r` and head branch `ref`, the default branch from the first one's base repository; none: `GET /git/ref/heads/{ref}` for the dedupe head, `404` → `not_found`, and nothing more is read) →
     `GET /contents/.github/workflows/{workflow}?ref=<head sha>` (`404` → `not_found`; the trigger `workflow_dispatch` outside a comment, else `rights_denied`) →
-    `GET /contents/.github/workflows/{workflow}?ref=refs/heads/<default branch of GET /repos/{r}>` (the fact `workflow`: the same blob SHA `same`, another `changed`, none `new`; never the pull request's base; the device refuses nothing by it);
+    `GET /compare/refs/heads/<default branch>...<head sha>` (`per_page` 1; the fact `workflow`, ADR-1259 amendment of 2026-12-21: the file listed as added or copied `new`, listed otherwise, also as the former name of a rename, `changed`) →
+    for a file not listed or only as the source of a copy `GET /compare/<head sha>...refs/heads/<default branch>` (`per_page` 100): the file not among the default branch's files, or a first-parent chain of its commits from the tip to the merge base, `same`, else `changed` (the walk assumes merge commits or squashes on the default branch; ADR-1259 names the risk of a rebase merge);
+    never the pull request's base; the device refuses nothing by the fact; no common history → `not_found`, 300 files of the branch or more than 100 commits to walk → `size_exceeded`, no or another merge base, no file or commit list, a commit count that does not match the list, no unique tip, a first-parent chain that cycles → `invalid_response`);
     the head commit is a dedupe field · registration: their link tags and the fact `workflow` as `dispatch_pull` (towards a hub with `limits.api` 4);
     the hub decides (H4c, rule E-76): a `changed` or `new` workflow, or no link of the task among the tags, is `rights_denied` with its reason (`dispatch_pull:{refused}`, whose sentence the pipeline names), else it answers the tag it matched, which the pipeline keeps with the checks ·
     executor: the hub's tag is one of the registration's (else `upstream_error`, `decision_missing`, nothing read or started) →
@@ -5742,7 +5776,8 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   walks no kinds, and no entry of the parent stands in for the decision - the parent's recorded access only fills
   the preference field of the child's start.
   A given `model_id` must be in the catalog of some access kind (the
-  pre-check of the operation, `model_not_allowed`); the runner sends it with the registration (`child_model`, only
+  pre-check of the operation, `model_not_allowed`), except under the rights profile `review`, whose model outside the
+  catalog the hub decides alone (ADR-1882 amendment of 2026-12-21); the runner sends it with the registration (`child_model`, only
   to a hub with `subscriptions.api >= 6`), the hub decides the access for it as a required model, and the runner
   starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
   it (`access_refused` `model_not_served`) and never replaces the model.
@@ -5982,9 +6017,10 @@ Outbox `metrics` items and, if configured, the textfile.
 
 Version pinned in `images/versions.json` (`claude_code`, tarball sha256).
 An update is a PR that changes the pin
-and MUST pass: model-double E2E (`07-testing.md`), the attack suite ATK (scripted adversary, hook fault mode,
-poisoned settings, OS probe) on a golden built with the new version, and a check that no new routes/headers are
+and MUST pass the gate of `runbooks/claude-code-upgrade-gate.md`, among it the model-double E2E (`07-testing.md`) on a
+golden built with the new version, and a check that no new routes/headers are
 unknown to the model double (double fails on unknown routes).
+The attack suite is not required (ADR-008, amendment of 2026-12-22).
 Then `agent-runner image build`; running VMs move
 per §3.5.
 

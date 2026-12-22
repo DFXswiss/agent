@@ -46,6 +46,13 @@ RG-04 is removed since WP-29a (its section below names what went).
 - why: the review requirement of a base is the hub's rule; the hub judges the review facts with its own copy (`agent_hub.automerge.rules.review`) and the device keeps neither the policy nor the decision.
 - adr538: P4
 - risk: high
+- done: WP-29c (2026-12-21) removed the review rule from the pre-check of `github.merge` (`merge.merge_check`, its reads of `review_serves`).
+  Which reviews and which Review 2 model a merge needs is decided only by the hub's merge executor (`agent_hub.mergepolicy.assess`, Review 1 and Review 2 of exactly the pinned head with the model `agent_hub.automerge.rules.policy.decide` names).
+- done: the auto-merge attempt's re-check goes with RG-04 (WP-29a, #1938), the Ready rule with RG-01 (WP-29b, #1939); no other merge or Ready path of the runner reads the rule.
+- remaining: two readers decide no merge and no Ready - the review facts of a merged pull request the hub asks for (`contexts.obligations.facts_of`, `read_reviews` of `POST /v1/device/pr-outcomes`) and `review2_model` of the answer of `github.get_pull_request` (`pulls.review2_of`, a hint to the session).
+  Both take the model from `review2_decision` (the hub's `review2_models`, else the shipped policy's `review2_model`).
+  Moving them needs the hub to name the measurement and the hint (an answer field), a contract change of its own.
+- guard: `tests/platform/hub/device/test_runner_minimum_vm_only.py` (`ALLOWED`, `PENDING`) fails when any other module of `agent_runner` or `agent_guest` imports `review_rule`, `checks_rule` or `review2_decision` or reads a Review 2 model key, and when an allowed module no longer does (the list only shrinks).
 
 ### RG-03  Which light checks a merge needs on the head
 - where: `src/agent_runner/github/checks_rule.py` `light_of` (73), `judge` (89), `code_of` (115), `light_for` (151), `refusal` (165)
@@ -59,6 +66,8 @@ RG-04 is removed since WP-29a (its section below names what went).
 - why: the merge condition is the hub's (ADR-1660: one merge executor); the device judges no checks.
 - adr538: P4
 - risk: high
+- done: WP-29c (2026-12-21) removed the light-check rule from the pre-check of `github.merge` (`merge.merge_check`, its reads `LIGHT_READS`): the hub folds the light checks of the head into its fact `checks` (`agent_hub.automerge.rules.gate.light_passes`), which its merge executor refuses.
+- remaining: the module's last caller is the auto-merge attempt (`automerge.carry_out`), which WP-29a (#1938) removes; the module is deleted with the merge of develop after #1938 (the guard test's `ALLOWED` entry goes with it).
 
 ### RG-04  The device re-judges an auto-merge attempt the hub ordered
 - where: `src/agent_runner/github/automerge.py` `carry_out` (851) and its re-check before the merge (719-723: `merge.text_refusal`, `review_rule.refusal`, `checks_rule.refusal`), the separation check over `review_rule.facts` (802), the Ready rule (`ready_rule.check`, 1077)

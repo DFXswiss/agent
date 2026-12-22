@@ -110,7 +110,8 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                     placed += 1
             else:
                 pick, preferred = load.pinned(running, load.task_pin(connection, task_id))
-                # the platform's attempt after a failed start avoids the device it failed on (rule E-78 point 6)
+                # the platform's attempt after a failed start, or after a resume the watchdog ended, avoids the device
+                # it failed on (rule E-78 point 6, `health.avoided`)
                 avoid = health.avoided(connection, session_id)
                 if owned and not running:
                     decision = load.no_runtime(cast(str, runtime))
