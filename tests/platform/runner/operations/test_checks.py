@@ -552,18 +552,18 @@ def test_a_rebase_lease_names_a_head_of_this_task_and_never_a_protected_branch()
     assert refused("github.rebase", with_("github.rebase", branch="main")).code == "branch_protected"
 
 
-def test_subagent_models_come_from_the_catalog_of_any_access_kind() -> None:
+def test_the_device_does_not_judge_a_subagents_model() -> None:
+    """Rule E-76: the hub decides whether a model may run (its registration, the review child of ADR-1882), so the
+    device's formal check passes every well-formed `model_id`, also one outside the first program's catalog such as
+    the second program's Review 2 model, and also for a session without a recorded access."""
     checks.check(request("subagent.request", with_("subagent.request", model_id=None)))
-    # a model of another access kind than the parent's: the child's start finds the access that serves it (HOT-31)
     other = replace(SESSION, model_access="subscription")
     checks.check(request("subagent.request", VALID["subagent.request"], session=other))
     checks.check(request("subagent.request", with_("subagent.request", model_id="claude-opus-5-5")))
+    checks.check(request("subagent.request", with_("subagent.request", model_id="gpt-6.3-astra"), session=other))
     unknown = replace(SESSION, model_access=None)
-    assert refused("subagent.request", VALID["subagent.request"], session=unknown).code == "model_not_allowed"
-    params = with_("subagent.request", model_id="vendor/not-in-catalog")
-    failed = refused("subagent.request", params, session=other)
-    assert failed.code == "model_not_allowed"
-    assert failed.message == "The model is not in the model catalog of any model access."
+    checks.check(request("subagent.request", VALID["subagent.request"], session=unknown))
+    checks.check(request("subagent.request", with_("subagent.request", model_id="vendor/not-in-catalog"), session=other))
 
 
 def test_effective_parameters_normalise_branches_and_take_the_draft_default() -> None:

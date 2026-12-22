@@ -43,10 +43,12 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    task may use it, the pre-check decides, KOR-47);
 6. `github.push`: the commit was created by an earlier `github.commit` of this task (`not_found`); `github.rebase`:
    an `expected_sha` was created by this task (`not_found`; its pre-check proves the branch head is such a commit);
-7. `subagent.request`: `model_id` is allowed by the model catalog for at least one access kind
-   (`model_not_allowed`); which access serves it - possibly another one than the parent's - and whether the owner's
-   preference, settings and the task's consent allow that access, the subagent area decides at the start
-   (`subagents.controller`, HOT-31). Whether the `session_id` of `subagent.instruct` / `subagent.stop` names a
+7. `subagent.request`: no check of `model_id` here (rule E-76, ADR-820: a device decides nothing): whether the model
+   may run - the task's pin, the review child of the second program for Review 2 (ADR-1882 section 4) - the hub decides
+   at the registration (`agent_hub.operations.register`, `agent_hub.agents.review_child`), and which access serves
+   it the subagent area takes from the hub's order at the start (`subagents.controller`, HOT-31). Before, the device
+   refused every model outside its first program's catalog, also the second program's Review 2 model the hub allows.
+   Whether the `session_id` of `subagent.instruct` / `subagent.stop` names a
    running child of the session is the subagent area's pre-check (`subagents/target_checks.py`).
 
 The result is the **effective** parameter set: branch names without `refs/heads/`, and `draft` of a pull request
@@ -67,7 +69,6 @@ from agent_runner import vm_size
 from agent_runner.dfxdebug import dto
 from agent_runner.loki import window
 from agent_runner.mail import rules as mail_rules
-from agent_runner.model.catalog import ACCESS_KINDS
 from agent_runner.model.selection import Catalog
 from agent_runner.operations import contract, rules
 from agent_runner.operations.extensions import CheckFailed
@@ -1091,10 +1092,4 @@ def check(request: CheckRequest) -> dict[str, Any]:
         raise CheckFailed("not_found", message="The commit was not created by a commit operation of this task.")
     if op_type == "github.rebase" and "expected_sha" in out and out["expected_sha"] not in request.task_commits:
         raise CheckFailed("not_found", message="The expected head was not created by this task.")
-    if op_type == "subagent.request" and "model_id" in out:
-        catalog = request.catalog
-        if request.session.model_access is None or not any(
-            out["model_id"] in catalog.policy(kind).allowed for kind in ACCESS_KINDS
-        ):
-            raise CheckFailed("model_not_allowed", message="The model is not in the model catalog of any model access.")
     return out
