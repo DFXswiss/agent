@@ -95,6 +95,15 @@ METRICS = (
     "mem_psi_some_avg60",
     "mem_psi_full_avg60",
     "oom_kills",
+    "guest_root_used_bytes",
+    "guest_task_used_bytes",
+    "guest_root_avail_bytes",
+    "guest_task_avail_bytes",
+    "guest_root_inodes_free",
+    "guest_task_inodes_free",
+    "disk_avail_bytes",
+    "host_work_avail_bytes",
+    "disk_coverage",
 )
 """The series `monitoring --metric` reads; the CPU health of a VM or work VM (CPU-HEALTH) from the guest and the memory
 inside it (08-monitoring.md section 1.1)."""

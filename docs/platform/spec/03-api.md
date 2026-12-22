@@ -4975,13 +4975,28 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A `close` answers without that lock and without either row; the `poll` of a live grant, of a ticket before its retry time and of a ticket whose task's release was asked answers without that lock and takes the same rows `SKIP LOCKED` and the ticket (`starts._unjudged`, ADR-1191).
     While another writer holds either row, a `poll` or `refuse` answers `503 unavailable` with `Retry-After: 1` and changes nothing; the runner sends the same action again, and a `close` needs neither row.
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`); see 13-work-vm.md §2 and §7.
+- Endpoint: `GET /v1/device/launcher/orders` **(ML-03)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `vm_launcher` is on, else no route (`404`)
+  - Request → Response: no query → `{orders:[order], report_s}`: the minimal VM launcher of the calling runner device fetches the hub's queued orders whose `expires_at` has not passed, oldest first, at most 32 (`contracts/launcher/objects.json` `order`, [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) section 4).
+    An order is `{schema, id, device_id, kind, created_at, expires_at, params, key_id, sig}`: `kind` `start`, `stop` or `delete`, `params` of the kind, and the hub's Ed25519 signature over `agent-launcher-order/v1`, a line feed and the canonical JSON of the order without `key_id` and `sig`; `report_s` is 15 (E-71).
+    A served order stays in the list until its result is posted; the launcher carries out an order once by its ID (read resource `device.launcher_orders`, `contracts/changes/ML-03.md`).
+- Endpoint: `POST /v1/device/launcher/orders/{id}/result` **(ML-03)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`); only while `vm_launcher` is on
+  - Request → Response: body `{schema, outcome, fault, tail}` (`launcher-result/v1`: `done`, or `failed` with one fault of the closed list and at most 2,048 characters of `limactl`'s error) → `{state}` (`done`, `failed` or `expired`).
+    The first result of a queued order ends it and clears its boot data (audit `device.launcher_order`, actor the device); a result of an order that ended already changes nothing and answers the recorded state; another device's order or an unknown ID is `404 not_found`.
+- Endpoint: `POST /v1/device/launcher/report` **(ML-03)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`); only while `vm_launcher` is on
+  - Request → Response: body `launcher-report/v1` (version, uptime, the time of the measurement, the instances with the state Lima writes, the images, the capacity with the disk terms of D-2020-15, the launcher's health, the orders it carries out and the evidence snapshot of D-2020-17 or null) → `{open_orders}`.
+    `open_orders` is the count of the device's queued orders, so the launcher fetches at once when there is work.
+    Stored as the newest report of the device in `hub.launcher_report` (no audit row of its own: the generic `request.write`); an evidence snapshot stays until the next one.
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: body `{budgets:[{identity, resource, limit, remaining, reset, seen, counted, held, longest, sessions}], apps?:[{slug, events}], owners?:[{owner, open}]}` (at most 64 budgets, 20 Apps, 100 owners;
     the CI controller's report comes through its runner) - the answer adds `apps:[{slug, missing}]` (the routed webhook events an App does not send) and `owners:[{owner, silent_s, silent}]` (owners with an active hook and open pull requests: seconds since their hooks' last delivery, `silent` above 30 minutes;
     owners without an active hook are not kept): a central executor's GitHub budgets - per identity (`account:<id>`, `installation:<id>`, `app:<id>`, else `key:` and a digest) and resource GitHub's last word to it (Unix seconds), what it counted, held and held longest per lane (`write`, `read`,
     `background`) since its last report and the window's sessions (at most 200) → `{budgets:[{identity, resource, limit, remaining, reset, sessions, floors:{read, background}, following:{read, background}, low}], valid_for, next}`:
-    the merged view of each budget across the executors - the window of the newest word (ties: the earliest reset), its lowest remaining, the sessions of all - with the floors of its lanes decided by the hub (a write never waits), the floors of the next window, the low alarm, how long the executor goes by it and when it reports next; a budget without a current window is left out.
+    the merged view of each budget across the executors - the window of the newest word (ties: the earliest reset), the limit and remaining of its word with the most used (its lowest remaining while the limit stays), the sessions of all -
+    with the floors of its lanes decided by the hub (a write never waits), the floors of the next window, the low alarm, how long the executor goes by it and when it reports next; a budget without a current window is left out.
     Stored in `hub.github_budget_word`, `_count` and `_window` (no audit row of its own: the generic `request.write`)
 - Endpoint: `POST /v1/device/pr-outcomes` **(HOT-53)**
   - Right: device:session

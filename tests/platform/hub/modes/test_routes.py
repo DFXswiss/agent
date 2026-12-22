@@ -61,7 +61,8 @@ def _session_agent(ops: Ops, session: str) -> Any:
 
 
 def test_no_default_rows(ops: Ops) -> None:
-    """A migrated database, a built organization and new tasks have no mode (E-32: never on by default)."""
+    """A migrated database, a built organization and new tasks have no mode (E-32: the hub switches none on by
+    itself; the coordinator's preselection is a person's choice sent with the task, ADR-1417)."""
     writer, task = ops.scene.writer, new_id()
     ops.session()
     body = {"task_id": task, "wg_id": ops.desk.wg, "events": ops.desk.task_events(writer, task)}
@@ -204,6 +205,33 @@ def test_a_sessions_agent_needs_an_instruction(ops: Ops) -> None:
     assert _put(ops, other, client=agent).status_code == 403  # its own task has it, but it did not create `other`
     assert _delete(ops, task, client=agent).status_code == 200  # off is always possible
     assert audit_rows(ops.desk, "task.mode_off")[0][3]["reason"] == "session"
+
+
+def test_a_sessions_agent_creating_a_task_with_a_mode_is_refused_and_nothing_is_created(ops: Ops) -> None:
+    """COORDINATOR-DEFAULT: a main orchestrator made from a session that names a mode with a new task - the coordinator
+    the agent tool's default names - is refused the whole creation (`mode_needs_instruction`, `person_choice`), and
+    the refused request leaves no task, so the tool sends the same request once more without the default's mode
+    (`agent_platform.tasks.task_create`, its `optional_mode`)."""
+    scene = ops.scene
+    _origin, session = ops.session()
+    own = own_agent(ops.hub, scene.writer, [scene.draft])
+    ops.desk.execute(
+        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+        session,
+        scene.device.id,
+        secrets.token_bytes(64),
+        own.agent.agent_id,
+    )
+    agent = own.agent.client(ops.hub)
+    task = new_id()
+    body = {"task_id": task, "wg_id": ops.desk.wg, "events": ops.desk.task_events(own.actor, task)}
+    refused = agent.post("/v1/tasks", json={**body, "modes": ["coordinator"]})
+    assert (refused.status_code, refused.json()["error"]) == (403, "mode_needs_instruction")
+    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
+    created = agent.post("/v1/tasks", json=body)
+    assert created.status_code == 200, created.text
+    assert "modes" not in created.json()["task"]
+    assert audit_rows(ops.desk, "task.mode_on") == []
 
 
 def _meta(ops: Ops, author: Actor, task: str, ts: str, wg: str | None = None) -> dict[str, Any]:

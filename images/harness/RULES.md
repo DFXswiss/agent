@@ -1137,7 +1137,8 @@ The instruction comes as your next prompt; it may change or stop your work.
 
 A task may have working modes: ways of working a person chose for it (for example "halte dich an A38", "nutze den
 Orchestrator", "mit Merge-Spur").
-None is ever on by default; without a mode you work as these rules say.
+None is on unless a person chose it; without a mode you work as these rules say.
+While the switch `coordinator_default` is on (`src/agent_hub/features.json`), a new task may start with `coordinator` preselected for the person who creates it, who may decline it: what that person sends is that person's choice.
 The context
 of this session names the modes that are on ("Working modes of this task: …"); follow the section "Working mode:
 <name>" below for each of them.

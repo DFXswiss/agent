@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,6 +19,7 @@ from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError
 from tests.platform.hub.pulls.test_github_app import NOW, Clock, GitHub, refusal
 
 PULL = "/repos/o/r/pulls/7"
+MIB = 1 << 20
 
 
 @pytest.fixture(scope="module")
@@ -98,6 +100,122 @@ def test_the_etag_cache_keeps_the_newest_addresses(
     run(app.rest(PULL))
     run(app.rest("/repos/o/r"))
     assert [key[0] for key in app.etags] == ["/repos/o/r"]
+
+
+KEPT_BOUND = 32 * MIB
+"""The bytes of answers one client's ETag cache keeps at most (`github_app.ETAGS_MAX_BYTES`), written out here so the
+regression reads the same bound on a base without it."""
+
+
+def kept_bytes(app: GitHubApp) -> int:
+    """The JSON bytes of every answer the client keeps, measured from the kept answers themselves."""
+    return sum(len(json.dumps(entry[1], separators=(",", ":")).encode()) for entry in app.etags.values())
+
+
+def test_the_etag_cache_of_new_addresses_stays_within_its_bytes(app: GitHubApp, github: GitHub) -> None:
+    """Regression of the production hub's memory (task 01a29f27): every new head and every new merge commit names new
+    addresses (their check runs among them) whose answers can run to hundreds of KiB, and the count of `ETAGS_MAX` alone
+    let the reader's one client keep all of them until the container's limit ended the process. 160 such answers of
+    512 KiB (80 MiB) leave at most the bound kept, the newest answers among them, and a 304 still answers from a kept
+    body."""
+    github.token()
+    paths = [f"/repos/o/r/commits/{number:040x}/check-runs" for number in range(160)]
+    for number, path in enumerate(paths):
+        github.queue(path, answer({"check_runs": [{"output": "x" * (512 * 1024)}], "n": number}, etag=f'"{number}"'))
+    for path in paths:
+        run(app.rest(path))
+    assert kept_bytes(app) <= KEPT_BOUND
+    assert kept_bytes(app) >= KEPT_BOUND - 2 * 512 * 1024  # the bound is used, not undercut
+    assert paths[-1] in [key[0] for key in app.etags]
+    assert paths[0] not in [key[0] for key in app.etags]  # the oldest went first
+    github.queue(paths[-1], httpx.Response(304))
+    again = run(app.rest(paths[-1]))
+    assert (again.cached, again.data["n"]) == (True, 159)
+
+
+def test_an_answer_over_the_answer_bound_is_not_kept_and_drops_nothing(app: GitHubApp, github: GitHub) -> None:
+    """An answer longer than `ETAGS_MAX_ANSWER_BYTES` is read but not kept: it pushes no kept answer out, and the
+    older answer of its own address goes, so a 304 never answers with it."""
+    github.token()
+    kept = answer({"b": 1})
+    github.queue(PULL, answer({"a": 1}, etag='"small"'))
+    github.queue("/repos/o/r", kept)
+    run(app.rest(PULL))
+    run(app.rest("/repos/o/r"))
+    large = {"files": [{"patch": "x" * (github_app.ETAGS_MAX_ANSWER_BYTES + 1)}]}
+    github.queue(PULL, answer(large, etag='"large"'))
+    assert run(app.rest(PULL)).data == large
+    assert github.requests[-1].headers["if-none-match"] == '"small"'  # the kept answer's ETag went with the read
+    assert [key[0] for key in app.etags] == ["/repos/o/r"]
+    assert app.etags.bytes == len(kept.content)
+
+
+def test_the_bytes_bound_drops_the_least_recently_used_and_every_cache_is_counted(
+    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 304 makes its answer the newest, so the bytes bound drops the answers no build reads again; `kept_totals`
+    counts every client's cache for the line `hub.memory`, and a cleared cache counts nothing."""
+    monkeypatch.setattr(github_app, "ETAGS_MAX_BYTES", 100)
+    github.token()
+    size = len(answer({"v": "x" * 30}).content)
+    assert 2 * size <= 100 < 3 * size
+    for name in ("a", "b"):
+        github.queue(f"/repos/o/{name}", answer({"v": "x" * 30}, etag=f'"{name}"'))
+        run(app.rest(f"/repos/o/{name}"))
+    github.queue("/repos/o/a", httpx.Response(304))
+    run(app.rest("/repos/o/a"))  # `a` is the newest now
+    github.queue("/repos/o/c", answer({"v": "x" * 30}, etag='"c"'))
+    run(app.rest("/repos/o/c"))
+    assert [key[0] for key in app.etags] == ["/repos/o/a", "/repos/o/c"]
+    assert app.etags.bytes == 2 * size
+    answers, kept = github_app.kept_totals()
+    assert answers >= 2
+    assert kept >= 2 * size
+    app.etags.clear()
+    assert (len(app.etags), app.etags.bytes) == (0, 0)
+
+
+CODE_PATHS = (
+    "/repos/o/r/compare/develop...abc",
+    "/repos/o/r/compare/release%2F1.2...abc",
+    "/repos/o/r/pulls/7/files",
+    f"/repos/o/r/commits/{'a' * 40}",
+    f"/repos/o/r/git/blobs/{'b' * 40}",
+)
+NO_CODE_PATHS = (
+    "/repos/o/r",
+    "/repos/o/r/contents/.github/pr-guard.json",
+    "/repos/o/r/pulls/7",
+    "/repos/o/r/pulls/7/reviews",
+    f"/repos/o/r/commits/{'a' * 40}/check-runs",
+    f"/repos/o/r/commits/{'a' * 40}/status",
+    "/repos/o/r/actions/runs",
+    "/repos/o/r/compare",
+)
+
+
+def test_which_answers_carry_code() -> None:
+    """A comparison, a pull request's files, one commit with its files and a git blob carry code (E-67); a commit's
+    check runs and statuses, the pull request itself, its reviews and the configuration files the rules read do not."""
+    assert [path for path in CODE_PATHS if not github_app.carries_code(path)] == []
+    assert [path for path in NO_CODE_PATHS if github_app.carries_code(path)] == []
+
+
+def test_a_comparison_and_a_files_list_are_never_kept(app: GitHubApp, github: GitHub) -> None:
+    """Review 1 of #2101 (E-67, ADR-1468): an answer that carries code is read without an ETag and kept by no client,
+    also when the caller asks to keep it (`AppRead.get` of a comparison, `items` of a pull request's files); a 304
+    can then never answer from it."""
+    github.token()
+    read = hubfacts.AppRead(app, lambda: datetime(2026, 12, 22, tzinfo=UTC))
+    compare, files = "/repos/o/r/compare/develop...abc", "/repos/o/r/pulls/7/files"
+    github.queue(compare, answer({"files": [{"patch": "+x"}]}), answer({"files": [{"patch": "+y"}]}))
+    github.queue(files, answer([{"filename": "a.py", "patch": "+x"}]))
+    assert run(read.get(compare)) == {"files": [{"patch": "+x"}]}
+    assert run(read.items(files)) == [{"filename": "a.py", "patch": "+x"}]
+    assert run(app.rest(compare, keep=True)).data == {"files": [{"patch": "+y"}]}
+    assert not app.etags
+    assert app.etags.bytes == 0
+    assert all("if-none-match" not in request.headers for request in github.requests[1:])
 
 
 @pytest.mark.parametrize(
