@@ -25,6 +25,11 @@ state, measures the claim in the session's VM and reports it to the hub, which o
   so it cannot be opened on this device either) with `missing` and nothing kept (`UNKEPT`); any other failure with
   `missing` and the state still kept; a session that does not run reports nothing. How long a restore that keeps
   failing is ordered is the hub's bound, not the device's.
+- `adopt(env, session_id, pairing_id)` (ADR-940 section 7, the owner's decision of 2026-12-22): the hub's `restore` for
+  a new main session without a row here is the takeover of a parked orchestrator - the `handed_over` row of an ended
+  main session of the same task and owner on this device, kept `work.TAKEOVER_SECONDS` by the sweep. Its state opens
+  under the ended session's AAD only, goes into the new session's VM, and the row and a newly sealed state move to the
+  new session; every other case reports `missing` with nothing kept, and the hub revokes the agent.
 - `vouches(conn, session_ids)`: the sessions whose orchestrator state is kept for the pairing they hold - the golden
   switch moves such a paused session although it has no context checkpoint (`contexts.vm_retire`); the orchestrator's
   retire hook holds every other `handed_over` session (`vm_retire.checkpoints`).
@@ -51,7 +56,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.orchestrator import store
 from agent_runner.orchestrator.env import OrchestratorEnv
-from agent_runner.orchestrator.work import FAILURES, RUNNING
+from agent_runner.orchestrator.work import FAILURES, RUNNING, TAKEOVER_SECONDS, fit
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sessions import records
 from agent_runner.sessions.records import LocalSession
@@ -187,8 +192,13 @@ async def save(env: OrchestratorEnv, session: LocalSession, row: store.Pairing) 
     return await _keep(env, session, row, vm, state)
 
 
-async def restore(env: OrchestratorEnv, session: LocalSession, saved: Mapping[str, Any]) -> str:
-    """Put the saved state into the guest of the session's VM (module docstring); the outcome."""
+async def restore(
+    env: OrchestratorEnv, session: LocalSession, saved: Mapping[str, Any], *, sealed_for: str | None = None
+) -> str | dict[str, Any]:
+    """Put the saved state into the guest of the session's VM (module docstring); the outcome. `sealed_for`: the
+    session the state was sealed for when it is not `session` (a parked orchestrator, `adopt`): the state then opens
+    only under that session's AAD, and the opened state is answered instead of `RESTORED`, so the caller keeps it
+    again for the new session."""
     vm = await _running_vm(env, session)
     if vm is None:
         return "not_running"
@@ -199,7 +209,7 @@ async def restore(env: OrchestratorEnv, session: LocalSession, saved: Mapping[st
         state = open_state(
             key,
             saved["ct"],
-            session_id=session.id,
+            session_id=sealed_for or session.id,
             pairing_id=saved["pairing_id"],
             owner_id=saved["owner_id"],
             epoch=saved["epoch"],
@@ -211,9 +221,72 @@ async def restore(env: OrchestratorEnv, session: LocalSession, saved: Mapping[st
             await guest.orchestrator_import(session.id, state)
     except FAILURES as error:
         return f"restore_failed error={type(error).__name__}"
+    if sealed_for is not None:
+        return cast(dict[str, Any], state)
     async with env.sessions.transaction() as conn:
         await conn.execute("UPDATE runner.orchestrator_state SET vm_id = %s WHERE session_id = %s", (vm.id, session.id))
     return RESTORED
+
+
+def _adoptable(new: LocalSession, old: LocalSession | None, saved: Mapping[str, Any] | None, now: Any) -> str | None:
+    """Why the parked orchestrator of `old` may not go over to `new` (`adopt`), None when it may: both main sessions of
+    the same task and owner on this device, `old` ended within `TAKEOVER_SECONDS`, its state kept for that owner."""
+    if old is None or old.state not in ("stopped", "failed") or old.ended_at is None:
+        return "not_parked"
+    if (new.depth, old.depth) != (0, 0) or new.task_id != old.task_id:
+        return "other_task"
+    if new.owner_id is None or new.owner_id != old.owner_id:
+        return "other_owner"
+    if (now - old.ended_at).total_seconds() > TAKEOVER_SECONDS:
+        return "expired"
+    if saved is None or saved["owner_id"] != new.owner_id:
+        return "state_missing"
+    return None
+
+
+async def adopt(env: OrchestratorEnv, session_id: str, pairing_id: str) -> str:
+    """The hub's `restore` of `pairing_id` for a new main session that has no row here: the takeover of a parked
+    orchestrator (ADR-940 section 7, the owner's decision of 2026-12-22; `agent_hub.agents.orchestrator` step 7). The
+    hub is untrusted, so the device decides from its own rows (`_adoptable`, and `work.fit` for the new session: a
+    running main session in the owner's private organization on this platform device): the parked row's state opens
+    under the ended session's AAD, the new session's guest takes it, then the row and a newly sealed state belong to
+    the new session (`store.move`, `_keep`) and `claimed` is reported. Anything else reports `missing` with nothing
+    kept, so the hub revokes the agent at once and the page "Orchestrator" connects the session anew."""
+    async with env.sessions.transaction() as conn:
+        session = await records.get(conn, session_id)
+        parked = await store.parked_of(conn, pairing_id)
+        old = None if parked is None else await records.get(conn, parked.session_id)
+    if session is None:  # a session this device does not run: nothing to restore, nothing to report (as before)
+        env.line(f"orchestrator_restore not_ours session_id={session_id}")
+        return "not_ours"
+    saved = None if parked is None else await saved_state(env, parked.session_id)
+    if saved is not None and saved["pairing_id"] != pairing_id:
+        saved = None
+    reason = await fit(env, session) or _adoptable(session, old, saved, env.now())
+    outcome: str
+    if reason is not None:
+        outcome = "state_missing"
+    else:
+        assert parked is not None  # _adoptable
+        assert saved is not None  # _adoptable
+        opened = await restore(env, session, saved, sealed_for=parked.session_id)
+        if isinstance(opened, str):
+            outcome = opened.split(" ", 1)[0]
+        else:
+            async with env.sessions.transaction() as conn:
+                await store.move(conn, parked, session_id, env.now())
+            vm = await _running_vm(env, session)
+            moved = store.Pairing(session_id=session_id, pairing_id=pairing_id, state="handed_over")
+            if vm is not None:
+                await _keep(env, session, moved, vm, opened)
+            env.line(f"orchestrator_adopted session_id={session_id} from_session={parked.session_id}")
+            await _report(env, moved, CLAIMED, kept=vm is not None, outcome=RESTORED)
+            return RESTORED
+    env.line(f"orchestrator_adopt {outcome} session_id={session_id} reason={reason or outcome}")
+    unowned = store.Pairing(session_id=session_id, pairing_id=pairing_id, state="handed_over")
+    if outcome != "not_running":
+        await _report(env, unowned, MISSING, kept=False, outcome=outcome if outcome in UNKEPT else "state_missing")
+    return outcome
 
 
 async def _report(env: OrchestratorEnv, row: store.Pairing, claim: str, *, kept: bool, outcome: str | None) -> bool:
@@ -282,7 +355,10 @@ async def restore_ordered(env: OrchestratorEnv, session_id: str, pairing_id: str
     async with env.sessions.transaction() as conn:
         session = await records.get(conn, session_id)
         row = await store.get(conn, session_id)
-    if row is None or row.pairing_id != pairing_id or row.state != "handed_over":
+    if row is None:
+        # a new main session without a pairing here: the takeover of a parked orchestrator (`adopt`)
+        return await adopt(env, session_id, pairing_id)
+    if row.pairing_id != pairing_id or row.state != "handed_over":
         env.line(f"orchestrator_restore not_ours session_id={session_id}")
         return "not_ours"
     saved = await saved_state(env, session_id)
@@ -290,7 +366,7 @@ async def restore_ordered(env: OrchestratorEnv, session_id: str, pairing_id: str
         outcome = "state_missing"
     else:
         assert saved is not None  # _kept
-        outcome = (await restore(env, session, saved)).split(" ", 1)[0]
+        outcome = str(await restore(env, session, saved)).split(" ", 1)[0]
     env.line(f"orchestrator_restore {outcome} session_id={session_id}")
     if outcome == RESTORED:
         await _report(env, row, CLAIMED, kept=True, outcome=outcome)

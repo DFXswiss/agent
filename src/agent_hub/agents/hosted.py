@@ -233,6 +233,18 @@ def skip_gesture(connection: Connection, user: UUID, pairing_id: UUID) -> bool:
     return row is not None
 
 
+def parks(connection: Connection, session_id: UUID, state: str, task_state: str) -> bool:
+    """Whether the end of the session into `state` parks its orchestrator for the next main session of its task
+    (`orchestrator.end_session(park=True)`, step 7 of `agent_hub.agents.orchestrator`; the owner's decision of
+    2026-12-22): a hosted orchestrator's main session that ended by itself - `stopped` or `failed`, not stopped by a
+    person (`failover.held`) and not with its task closed."""
+    if state not in ENDED or task_state == "closed" or not is_hosted_session(connection, session_id):
+        return False
+    from agent_hub.sessions import failover  # noqa: PLC0415 - the session modules import this one
+
+    return not failover.held(connection, session_id)[0]
+
+
 def keeps_on_suspend(connection: Connection, session_id: UUID) -> bool:
     """Whether a suspend of the session keeps its orchestrator (a hosted orchestrator's main session)."""
     return is_hosted_session(connection, session_id)
