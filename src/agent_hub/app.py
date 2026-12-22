@@ -36,7 +36,7 @@ from agent_hub import __version__, signals, static_routes
 from agent_hub.auth.keys import KeyResolver, check_resolvers
 from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
-from agent_hub.db.pool import GENERAL_POOL_MAX, open_pool
+from agent_hub.db.pool import open_served_pool
 from agent_hub.dfx_app import socket_key as dfx_socket_key
 from agent_hub.dfx_app import tokens as dfx_tokens
 from agent_hub.events import store as event_store
@@ -202,9 +202,7 @@ def create_app(
         own_pool = pool is None
         if pool is None:
             # the device calls and every other borrower each get their own connections (`agent_hub.db.pool.HubPool`)
-            active = await asyncio.to_thread(
-                open_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS, general_size=GENERAL_POOL_MAX
-            )
+            active = await asyncio.to_thread(open_served_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS)
         else:
             active = pool
         read_log = ReadLog(active, window=read_log_window, clock=clock)

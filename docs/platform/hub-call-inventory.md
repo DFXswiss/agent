@@ -271,8 +271,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - 8 distinct devices at once (the measured one and 7 enrolled devices of their own identity, `test_the_device_state_answers_within_100_ms_for_concurrent_devices`): 6 of 160 over 100 ms in each run (worst 130.3 / 127.3 ms), every one a first request of the cold start.
     develop ca5cbb7c in the same file: 102 of 160 over (worst 868.6 ms); one client 260.0 ms; 8 clients of one device 160 of 160 over (worst 2,501.8 ms).
     Distinct devices share no read, so the coalescing cannot help them: their cold first requests pay a fresh backend each (above).
-  - Smallest next change: a pooled connection of the hub is lent only after its backend has read the catalog of the hub's tables, so no request pays a backend's start (the pool's `configure` in `agent_hub.db.pool`, which runs once per new connection before it is lent); a change of the shared pool, for its owners to decide and measure with this test, not of this route.
-  - Repair: none yet.
+  - Repair in #1894 of the shared pool (approved 2026-12-22): the served hub opens its pools with `agent_hub.db.pool.open_served_pool`; the device lane opens all of its `DEVICE_POOL_MAX` (10) connections before the hub serves, and each one plans one read of every table of the schema `hub` before it is lent (`configure_warm`, `WARM`), so a device call meets a backend whose relation and catalog caches hold the hub's schema; the general lane is unchanged (`GENERAL_POOL_MAX`), the number of connections too. The timing test opens the same pools.
+  - Figures on 2026-12-22, the same kind of 1-CPU / 2 GiB work VM, which was about 1.5 times slower than on 2026-12-21 (the test's seed 34.5 s against 22.5 s), 8 x 20 requests each:
+    - cfc9bd58 (before develop 549ec89b and the pool change): 8 distinct devices 19 of 160 over 100 ms (worst 248.1 ms); 8 clients of one device 0 (worst 95.7 ms); one client 32.2 ms.
+    - 1ba9fba0 (develop merged), without the pool change: 25 of 160 (worst 256.6 ms); 7 of 160 (worst 107.4 ms); 32.2 to 49.1 ms.
+    - 1ba9fba0 with the pool change, two runs: 14 and 23 of 160 (worst 180.7 / 161.7 ms); 0 and 3 of 160 (worst 73.5 / 106.3 ms); 42.2 / 31.1 ms.
+  - The warm pool cuts the worst request of distinct devices by about a third, but on this one slow core a warm request took about 15 ms, so eight requests at once do not fit 100 ms: it is CPU time, not the backends' start. The cell is still over 100 ms on this machine; the timing job on GitHub's 4-core runner decides it.
 - Not measured: the volume test `tests/platform/hub/volume/test_hub_calls_at_volume.py` (5.4 million transitions, 12 million audit rows) is a heavy suite and was not run for #1894; its row of `KNOWN_OVER` stays.
 - The route row stays `violation [V1](#v1)`: by this file's rule a run of CI decides.
 

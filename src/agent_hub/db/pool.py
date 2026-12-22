@@ -105,6 +105,26 @@ def configure(connection: psycopg.Connection[Any]) -> None:
     _session(connection, SESSION)
 
 
+WARM: LiteralString = (
+    "DO $warm$ DECLARE t regclass; BEGIN"
+    " FOR t IN SELECT c.oid::regclass FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+    " WHERE n.nspname = 'hub' AND c.relkind IN ('r', 'p') ORDER BY c.oid"
+    " LOOP EXECUTE format('EXPLAIN SELECT * FROM %s', t); END LOOP; END $warm$"
+)
+"""Plan one read of every table of the schema `hub` (V1 of docs/platform/hub-call-inventory.md, ADR-1191): planning
+opens each table and all of its indexes, so the backend's relation and catalog caches hold the hub's schema before the
+connection is lent. A fresh backend otherwise built them in its first requests, 6 to 12 ms of statement time per
+request, and eight requests that each met a fresh backend on one CPU went over 100 ms. `EXPLAIN` without `ANALYZE`
+reads no row and takes no lock beyond the planner's `AccessShareLock`, which ends with the block."""
+
+
+def configure_warm(connection: psycopg.Connection[Any]) -> None:
+    """`configure`, then `WARM` (one simple query, outside a transaction, under `thread pool`): the connections of the
+    device lane of the served hub (`open_served_pool`), opened before the hub serves."""
+    configure(connection)
+    _session(connection, WARM)
+
+
 def reset(connection: psycopg.Connection[Any]) -> None:
     """Undo what a borrower changed in the session (settings, role) before the connection is lent again."""
     _session(connection, "RESET ALL; " + SESSION)
@@ -160,7 +180,34 @@ def open_pool(
     return pool
 
 
-def _open(dsn: ConnectionString, *, min_size: int, max_size: int, timeout: float, name: str) -> HubPool:
+DEVICE_POOL_MAX = 10
+"""The connections of the served hub's device pool (`open_served_pool`, `open_pool`'s default `max_size`)."""
+
+
+def open_served_pool(dsn: ConnectionString, *, timeout: float = 30.0) -> ConnectionPool[psycopg.Connection[Any]]:
+    """The pools of the served hub (`agent_hub.app`): the device lane opens all of its `DEVICE_POOL_MAX` connections
+    before the hub serves, each warmed (`configure_warm`), so no device call waits for a connection to be opened or for
+    a fresh backend's caches (ADR-1191, V1); the general lane keeps `open_pool`'s behaviour (at most `GENERAL_POOL_MAX`,
+    opened as needed). The number of connections stays as it was: the device lane holds the 10 it could open before."""
+    pool = _open(
+        dsn,
+        min_size=DEVICE_POOL_MAX,
+        max_size=DEVICE_POOL_MAX,
+        timeout=timeout,
+        name="agent-hub",
+        warm=True,
+    )
+    try:
+        pool.general = _open(dsn, min_size=1, max_size=GENERAL_POOL_MAX, timeout=timeout, name="agent-hub-general")
+    except BaseException:
+        pool.close()
+        raise
+    return pool
+
+
+def _open(
+    dsn: ConnectionString, *, min_size: int, max_size: int, timeout: float, name: str, warm: bool = False
+) -> HubPool:
     pool = HubPool(
         "",
         connection_class=TimedConnection,
@@ -169,7 +216,7 @@ def _open(dsn: ConnectionString, *, min_size: int, max_size: int, timeout: float
         max_size=max_size,
         timeout=timeout,
         name=name,
-        configure=configure,
+        configure=configure_warm if warm else configure,
         reset=reset,
         check=check,
         open=False,

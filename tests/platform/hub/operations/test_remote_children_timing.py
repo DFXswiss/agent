@@ -42,7 +42,7 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
-from agent_hub.db.pool import GENERAL_POOL_MAX, open_pool
+from agent_hub.db.pool import open_served_pool
 from agent_hub.operations import remote
 from agent_hub.sessions import device_state
 from tests.platform.hub import statement_budget
@@ -60,10 +60,9 @@ concurrent_clients`), each with its own connection, signature and nonces."""
 
 @pytest.fixture
 def hub_pool(migrated_db: HubDatabase) -> Iterator[ConnectionPool[psycopg.Connection[Any]]]:
-    """The served hub's pools (`agent_hub.app`): the device pool with `open_pool`'s defaults and the general pool of
-    `GENERAL_POOL_MAX`, not the smaller pool of the other hub tests, so the requests here wait as they do in
-    production."""
-    pool = open_pool(parse_connection_string(migrated_db.writer_url), general_size=GENERAL_POOL_MAX)
+    """The served hub's pools as `agent_hub.app` opens them (`open_served_pool`), not the smaller pool of the other hub
+    tests, so the requests here wait as they do in production."""
+    pool = open_served_pool(parse_connection_string(migrated_db.writer_url))
     try:
         yield pool
     finally:

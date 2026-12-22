@@ -175,3 +175,38 @@ def test_the_general_pool_of_the_served_hub_is_bounded() -> None:
     """At most 10 connections beyond the device pool per hub deployment (owner decision of 2026-12-18): one hub
     process, its pool of 10 and its general pool of `GENERAL_POOL_MAX`."""
     assert GENERAL_POOL_MAX == 10
+
+
+def test_the_served_device_lane_is_open_and_warm_before_the_hub_serves(migrated_db: HubDatabase) -> None:
+    """The device lane opens all of its connections at once, each warmed (`configure_warm`), and lends them idle with
+    the writer's settings; the general lane stays bounded by `GENERAL_POOL_MAX` (V1, ADR-1191)."""
+    warmed: list[int] = []
+    real = pool_module.configure_warm
+
+    def counting(connection: psycopg.Connection[Any]) -> None:
+        real(connection)
+        warmed.append(connection.info.backend_pid)
+
+    pool = None
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(pool_module, "configure_warm", counting)
+            pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url))
+        assert isinstance(pool, HubPool)
+        assert pool.get_stats()["pool_size"] == pool_module.DEVICE_POOL_MAX == 10
+        assert len(set(warmed)) == pool_module.DEVICE_POOL_MAX
+        assert pool.general is not None
+        assert pool.general.max_size == GENERAL_POOL_MAX
+        token = timing.CURRENT.set(timing.Owner("POST", "/v1/device/state"))
+        try:
+            with pool.connection() as connection:
+                assert getattr(connection, "_pool", None) is pool
+                assert connection.info.backend_pid in warmed
+                assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+                row = connection.execute("SELECT current_user, current_setting('search_path')").fetchone()
+        finally:
+            timing.CURRENT.reset(token)
+        assert row == (migrated_db.writer_role, "pg_catalog, hub, pg_temp")
+    finally:
+        if pool is not None:
+            pool.close()
