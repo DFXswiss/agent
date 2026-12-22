@@ -53,7 +53,7 @@ Where ADR-1836 holds, such tickets can come only from the scope it leaves out: t
    - Platform browser: `cores_for` starts it with the cap, as ADR-1836 says.
    - Subagents: their VMs have the scope `session` and are capped as before; the Claude session hosts (`session_vm_cpus`) are no work VM and stay outside, as in ADR-1836.
 6. **The runner version.**
-   `RUNNER_VERSION` rises to 10 with the kind `rule` (`runner_version.RAISES`; version 9 is ADR-1892's): a runner of version 9 sizes correctly but its sentences still offer larger work VMs (`test.run` keeps its sizes, the sizes of a class in a refusal).
+   `RUNNER_VERSION` rises to 11 with the kind `rule` (`runner_version.RAISES`; version 10 is ADR-1316's): a runner of version 10 sizes correctly but its sentences still offer larger work VMs (`test.run` keeps its sizes, the sizes of a class in a refusal).
    `MINIMUM` does not rise (ADR-1932): no runner of the minimum or later starts a larger VM of the scope `run` once the hub names it, and the hub's refusal in `work_start` holds whatever a runner asks.
 7. **What a session sees.**
    The context line `Work VM size: ...` names `test.run`, the rule and the open decision only while the hub names the scope `run`, else the ordinary work VMs alone as ADR-1836 did, without offering a larger test VM; the harness rules (`images/harness/RULES.md`) and the descriptions of `workvm_exec` and `workvm_browse` offer 1 core only (section "No larger work VM is offered").
@@ -100,7 +100,7 @@ The CI checks of `.agent/ci.json` are no work VMs: they keep their cores, and th
 ## Activation, compatibility and rollback
 
 - Activation: the normal release (runners first, then the hub, as for every rise of the runner version), then the one line of the switch for the environment in `src/agent_hub/features.json`.
-- Compatibility: an older hub names neither `run` nor the reason `cap`, so a new runner caps as ADR-1836 says; a runner of version 6 to 9 under a new hub caps the scope `run` and shows the hub's refusal with its old wording; an older device reads the answer `impossible` with its message as before.
+- Compatibility: an older hub names neither `run` nor the reason `cap`, so a new runner caps as ADR-1836 says; a runner of version 6 to 10 under a new hub caps the scope `run` and shows the hub's refusal with its old wording; an older device reads the answer `impossible` with its message as before.
 - Rollback: the one line of the switch off; the device state names the scopes of ADR-1836 again (or null with `work_vm_one_core` off), and the admission judges larger starts as before.
 
 ## Reused and added
@@ -118,6 +118,6 @@ The CI checks of `.agent/ci.json` are no work VMs: they keep their cores, and th
   - `common.json#/$defs/work_vm_cpus` (`contracts/common.json:274`), taken by `params_workvm_request` and `params_test_run` (`contracts/ops/objects.json:1305`, `:1763`) and by `input_workvm_exec` and `input_workvm_browse` (`contracts/mcp/objects.json:1950`, `:2647`);
   - the answer of the reason `cap` (`contracts/api/device-work-start.response.json:79`);
   - the runner's sentences `work_cap.tests` (`src/agent_runner/workvm/work_cap.py:61`), `refusal` (`:104`) and `drain` (`:114`), and the context line `session_request.harness_line` (`src/agent_runner/workvm/session_request.py:24`);
-  - the runner version 10 (`src/agent_runner/sync/ws.py:76`, `src/agent_hub/device/runner_version.py:100`);
+  - the runner version 11 (`src/agent_runner/sync/ws.py:76`, `src/agent_hub/device/runner_version.py:106`);
   - the guest's work-VM size `SIZES` and `SENTENCE` (`src/agent_guest/vmsize.py:33`, `:36`), the descriptions of `workvm_exec` and `workvm_browse` (`src/agent_guest/mcp_tools/workvm_exec.py:33`, `src/agent_guest/mcp_tools/workvm_browse.py:21`) and the contract change `src/agent_guest/contract_changes/ADR-2054-WORK-VM-ONE-CORE.json`;
   - the tests `tests/platform/test_no_larger_work_vm_offered.py` (the offer scan, `offers` at `:45`), `tests/platform/hub/capacity/test_work_start_cap.py` and the measured path of `tests/platform/hub/capacity/test_work_start_timing.py:317`.

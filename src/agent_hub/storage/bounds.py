@@ -176,6 +176,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " pass, 20261215132200_runner_usage_hour), kept by decision (E-66); every read is bounded by the caller's"
             " workgroups and a window of at most 90 days",
         ),
+        "runner_usage_person_hour": (
+            "record",
+            "one row per workgroup, UTC hour and person: the sums of runner_usage_hour over its kinds (monitoring"
+            " rollup pass, 20261222135242_runner_usage_person_hour), kept by decision (E-66); every read is bounded by"
+            " the caller's workgroups, at most four people and a window of at most 90 days",
+        ),
         "runner_usage_person_day": (
             "record",
             "one row per workgroup, UTC day and person: the sums of runner_usage_hour over the day (monitoring rollup"
