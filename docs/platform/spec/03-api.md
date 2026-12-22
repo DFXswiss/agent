@@ -4347,7 +4347,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - The answer holds GitHub's facts and the caller's own `ignored` only: no task, workgroup or review.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-all` **(ADR-1516 section 10, feature `pulls_one_page`)**
   - Auth, right: browser, `org:member`; a route only while the feature `pulls_one_page` is on (contracts/changes/PULLS-EVERY-OPEN.md), off it does not exist.
-  - Query, every one optional: `kind` `feature` (default) or `release`; `repo` an entry of the setting (`owner/name`, any case); `state` one of `draft`, `conflict`, `red`, `review`, `waiting`, `ready`; `person` a user ID or `none`; `age` `day`, `week` or `month`; `sort` `newest` (default), `oldest`, `changed` or `state`; `after` the `id` of the last pull request of the page before.
+  - Query, every one optional: `kind` `feature` (default) or `release`; `repo` an entry of the setting (`owner/name`, any case); `state` one of `draft`, `conflict`, `red`, `review`, `waiting`, `ready`; `person` a user ID or `none`; `age` `day`, `week` or `month` (while the feature `pulls_age_filter` is on instead `24h`, `3d` or `7d`, ADR-1516 section 11); `sort` `newest` (default), `oldest`, `changed` or `state`; `after` the `id` of the last pull request of the page before.
   - Answer: `{total, uncounted, pulls:[{id, repo, number, title, author, draft, base, release, created_at, updated_at, changed_at, state, blockers, task, task_hidden, person_id, next}], more, next}` (read resource `org.pull_open_all`; histogram label `open_all`).
   - `pulls` is one page of at most 50 of the open pull requests `open-counts` counts, the feature or the release ones (`kind`, the stored fact `release`), filtered and ordered as asked; `next` is the `after` of the next page while `more`.
   - `total` counts every pull request of the list with the same filters, from the same statement as the page; `uncounted` is the number of repositories of the setting without a current read, whose pull requests no row holds.
@@ -4370,6 +4370,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - It keeps only the pull requests GitHub opened before the hub's time minus the bound, alone or with `person`; one opened exactly at the bound is not older.
   - The age of a sealed link is the one of the pull request its involvement rows name in the clear (`hub.core_pull_task`), else the link's own time.
   - Off, `age` is no parameter of these routes (`400 request_invalid` before the route runs).
+  - `open-all` takes the same `age` (`24h`, `3d`, `7d`) while the switch is on, for its rows, its total and every page, and then refuses its own `day`, `week` and `month` at `/age`, so the list knows one age filter.
+  - Off, `open-all` keeps its own `day`, `week` and `month` exactly as before and refuses `24h`, `3d` and `7d` at `/age`.
 - Method and path: `GET /v1/orgs/{org}/pull-overview` **(ADR-1516)**
   - Auth, right: browser, `org:member`
   - Answer: `{repos, set_at}` the organization's ordered list of `owner/name` as stored, `[]` and null without a setting (read resource `org.pull_overview`; histogram label `overview`)

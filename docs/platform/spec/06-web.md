@@ -296,6 +296,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request; `/o/:org/pulls/repos` leads to `#repos`, query kept
     - age filter: while the feature `pulls_age_filter` is also on, the filter "Age" (All, > 24h, > 3d, > 7d; the segmented control, `age.tsx`) stands beside "Responsible person" (ADR-1516 section 11)
     - the chosen age stands in the address as `?age=` (`24h`, `3d`, `7d`; the former `stale` reads as `24h`), goes with the links between the pages and reaches every read of the page as the query `age` (contracts/changes/PULLS-AGE-FILTER.md)
+    - the list of every open pull request (`#open`) takes the chosen age for its rows and totals, and its own filter "Age" (`oage`) is not shown while the feature is on
     - with it the figure "Older than 24 h", the old pull requests per person and the list's own filter "Age" are gone; the chart shows the slots before the figures by age as a gap with one sentence since when they exist
   - Right: org:member (the workgroup's parts: wg:read; link, fix: wg:write)
 - Route: `/o/:org/pulls/repos/:owner/:name`

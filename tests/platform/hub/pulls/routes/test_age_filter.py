@@ -121,9 +121,31 @@ def test_the_list_of_one_repository_follows_each_age(desk: Desk, seed: Seed) -> 
         assert (mine["open"], [row["number"] for row in mine["pulls"]]) == (len(writers), writers)
 
 
+def test_the_list_of_every_open_pull_request_and_its_total_follow_each_age(desk: Desk, seed: Seed) -> None:
+    """The full list of #2021 (`open-all`, ADR-1516 section 10) takes the page's age with the same definition: its rows
+    and its total, alone and with a person, agree with the counts of the same age."""
+    world = ages_world(desk, seed)
+    for choice, older in OLDER.items():
+        found = read(desk, "open-all", age=choice)
+        expected = {("Example-Org/App", number) for number in older} | {("example-org/docs", 1)}
+        assert {(row["repo"], row["number"]) for row in found["pulls"]} == expected, choice
+        assert found["total"] == len(expected) == read(desk, "open-counts", age=choice)["total"]
+        mine = read(desk, "open-all", age=choice, person=world.writer)
+        writers = [number for number in older if number in WRITERS]
+        assert sorted(row["number"] for row in mine["pulls"]) == writers, choice
+        assert mine["total"] == len(writers) == read(desk, "open-counts", age=choice, person=world.writer)["total"]
+    # the release list follows the same age (it holds none here)
+    assert read(desk, "open-all", kind="release", age="24h")["total"] == 0
+
+
 def test_a_malformed_age_is_refused(desk: Desk, seed: Seed) -> None:
     ages_world(desk, seed)
-    for route, extra in (("open-counts", {}), ("open-list", {"repo": "example-org/app"}), ("open-history", {})):
+    for route, extra in (
+        ("open-counts", {}),
+        ("open-list", {"repo": "example-org/app"}),
+        ("open-history", {}),
+        ("open-all", {}),
+    ):
         for value in ("", "stale", "1d", "24H", "day"):
             answer = read(desk, route, status=400, age=value, **extra)
             assert answer == {"error": "request_invalid", "detail": {"pointers": ["/age"]}}, (route, value)
@@ -137,6 +159,9 @@ def test_with_the_switch_off_age_is_no_parameter(desk: Desk, seed: Seed) -> None
         assert read(desk, route, status=400, age="24h", **extra) == {"error": "request_invalid"}, route
         assert "age" not in read(desk, route, **extra)
     assert "age" not in read(desk, "open-history")
+    # the full list keeps its own ages, exactly as #2021 built it, and refuses the page's at `/age`
+    assert read(desk, "open-all", status=400, age="24h") == {"error": "request_invalid", "detail": {"pointers": ["/age"]}}
+    assert read(desk, "open-all", age="week")["total"] == 3  # the 168 h + 1 s, the 30 days and the docs one
 
 
 def now(desk: Desk) -> datetime:

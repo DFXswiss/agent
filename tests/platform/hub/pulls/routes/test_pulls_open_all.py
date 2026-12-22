@@ -24,6 +24,8 @@ from tests.platform.hub.pulls.routes.test_pull_overview import people_world, put
 Json = dict[str, Any]
 ONE_PAGE_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULLS_ONE_PAGE})
 """A hub with every feature on but `pulls_one_page`."""
+AGE_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULLS_AGE_FILTER})
+"""A hub with every feature on but `pulls_age_filter`."""
 CLEAN = {"mergeable": "clean", "mergeable_current": True, "mergeable_head_sha": SHA_A, "mergeable_base_sha": SHA_B}
 R1_OK = {"review1_result": "no_defect", "review1_head_sha": SHA_A, "review1_on_head": True, "review1_count": 1}
 R2_OK = {"review2_result": "no_defect", "review2_head_sha": SHA_A, "review2_on_head": True, "review2_count": 1}
@@ -149,9 +151,10 @@ def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
     for state, expected in (("draft", [1]), ("review", [4, 7]), ("ready", [6]), ("waiting", [5]), ("red", [3])):
         found = read(desk, state=state)
         assert (numbers(found), found["total"]) == (expected, len(expected)), state
-    assert numbers(read(desk, age="day")) == [2, 3, 5]
-    assert numbers(read(desk, age="week")) == [3, 5]
-    assert numbers(read(desk, age="month")) == [5]
+    # the age is the page's age filter at the top while `pulls_age_filter` is on (the test hub's state)
+    assert numbers(read(desk, age="24h")) == [2, 3, 5]
+    assert numbers(read(desk, age="3d")) == [3, 5]
+    assert numbers(read(desk, age="7d")) == [3, 5]
     assert numbers(read(desk, repo="EXAMPLE-ORG/APP", state="conflict")) == [2]
     # a repository of the setting without a current read holds no row; one the setting does not name is not found
     assert read(desk, repo="example-org/unread")["total"] == 0
@@ -160,6 +163,7 @@ def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
         ("kind", "other"),
         ("state", "merged"),
         ("age", "year"),
+        ("age", "day"),
         ("sort", "title"),
         ("person", "somebody"),
         ("after", "17"),
@@ -251,6 +255,20 @@ def test_with_the_switch_off_the_route_does_not_exist(desk: Desk, seed: Seed) ->
     assert response.status_code == 404
     # the other reads of the overview answer as before
     assert desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pulls/open-counts").status_code == 200
+
+
+@pytest.mark.parametrize("switches", [AGE_OFF], ids=["age-off"])
+def test_with_the_age_filter_off_the_list_keeps_its_own_ages(desk: Desk, seed: Seed) -> None:
+    """While `pulls_age_filter` is off the list's `age` is its own, exactly as #2021 built it: a day, a week or 30
+    days; the page's values are refused at `/age`."""
+    states_world(seed)
+    put(desk, ["Example-Org/App", "example-org/unread"])
+    assert numbers(read(desk, age="day")) == [2, 3, 5]
+    assert numbers(read(desk, age="week")) == [3, 5]
+    assert numbers(read(desk, age="month")) == [5]
+    for value in every.PAGE_AGES:
+        refused = read(desk, status=400, age=value)
+        assert refused == {"error": "request_invalid", "detail": {"pointers": ["/age"]}}, value
 
 
 def test_a_stranger_reads_nothing(desk: Desk) -> None:

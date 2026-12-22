@@ -385,14 +385,18 @@ async def get_open_all(
     after: str | None = None,
 ) -> dict[str, Any]:
     """Every open pull request of the repositories of the overview setting (`agent_hub.pulls.every`, ADR-1516 section
-    10), only while the feature `pulls_one_page` is on: off, the route does not exist."""
+    10), only while the feature `pulls_one_page` is on: off, the route does not exist. Its `age` is the page's age
+    filter at the top (`every.PAGE_AGES`: `24h`, `3d`, `7d`) while the feature `pulls_age_filter` is on, else the list's
+    own (`every.AGES`: `day`, `week`, `month`); a value of the other set is `400 request_invalid` at `/age` (ADR-1516
+    section 11)."""
+    ages = every.PAGE_AGES if context.config.features.enabled(features.PULLS_AGE_FILTER) else every.AGES
     found = every.Filter(
         kind=_choice("kind", kind, every.KINDS) or "feature",
         repo=None if repo is None else cast(str, _match("repo", repo, REPO_RE)).lower(),
         state=_choice("state", state, every.STATES),
         person=None if person in (None, every.NONE) else _id("person", person),
         no_task=person == every.NONE,
-        age=_choice("age", age, tuple(every.AGES)),
+        age=_choice("age", age, tuple(ages)),
         sort=_choice("sort", sort, every.SORTS) or "newest",
         after=_id("after", after),
     )

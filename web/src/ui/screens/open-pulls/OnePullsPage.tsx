@@ -20,6 +20,7 @@
 // 6. every open pull request of the setting's repositories (`#open`, `EveryOpenPull`, ADR-1516 section 10, the
 //    owner's order of 2026-12-22): the hub's list of the feature and of the release pull requests, each with its total,
 //    the hub's filters and orders, every row with its state, blockers and who acts next, "Load more" and "Load all";
+//    with the age filter at the top it reads the page's age and shows no age control of its own;
 // 7. the open pull requests linked to tasks of the workgroup (`#list`, `FullListSection`) with their actions, which
 //    belong to a sealed link the hub cannot name by its pull request: search, filters, order and every row with its
 //    actions (`PullRow`), "Load more" and "Load all";
@@ -150,7 +151,9 @@ export function OnePullsPage() {
   const repos = <ReposSection org={org} read={counts} />;
   // every open pull request of the setting's repositories (part 6), its repository filter the setting's entries
   const settingRepos = useMemo(() => counts.answer?.repos.map((row) => row.repo) ?? [], [counts.answer]);
-  const every = <EveryOpenPull org={org} person={person} repos={settingRepos} />;
+  // with the age filter at the top (the feature `pulls_age_filter`) the list takes the page's age and shows none of its
+  // own (ADR-1516 section 11); off, it is the list of section 10 as it was
+  const every = <EveryOpenPull org={org} person={person} repos={settingRepos} {...(aged && { top: { age } })} />;
   return (
     <Page testId="open-pulls" fullList data={{ 'data-one-page': 'true' }}>
       <header className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">

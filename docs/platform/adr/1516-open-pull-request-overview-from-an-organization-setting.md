@@ -196,7 +196,7 @@ It is part of the one page of section 9 and follows its switch `pulls_one_page` 
 - What blocks it is every stored fact that keeps it from its merge, not only the first: draft, conflict, a merge state GitHub has not computed for the head, checks red, running or missing, each review missing or with defects (Review 2 never under the one-review waiver), "superseded" and, for a release pull request, the person's merge.
 - Who acts next is the responsible person, else the author for a pull request without a responsible task the reader reads, also for a waiting one without any check; "the checks run" for a waiting one whose checks still run, or whose checks passed while GitHub computes its merge state; "merge" for a ready one; "a person merges" for a release pull request.
 - The responsible task and person follow the rule of section 6 and name only a task of a workgroup the reader reads; a task of another workgroup shows as such, without its number or person.
-- The filters are the hub's: repository, state, age (older than 24 hours, 7 days or 30 days) and the responsible person of the filter at the top of the page.
+- The filters are the hub's: repository, state, age (older than 24 hours, 7 days or 30 days; with the switch of section 11 the age filter at the top instead) and the responsible person of the filter at the top of the page.
 - While no person is chosen there, the list also filters the pull requests without a responsible task ("No task").
 - The orders are newest, oldest, last change and state; each list has "Load more" and "Load all" over pages of 50.
 - The total of each list is counted in the same statement as its page, so the figure and the rows agree; the web client counts nothing.
@@ -212,7 +212,7 @@ The owner's order of 2026-12-22 about the choices "älter als 24 h 318 · sollte
 The change is behind the feature switch `pulls_age_filter` (`src/agent_hub/features.json`, contracts/changes/PULLS-AGE-FILTER.md); while it is off, section 9 stands as it is.
 
 - Beside "Responsible person" at the very top stands the filter "Age": All (the default), > 24h, > 3d, > 7d, one choice at a time, always visible, one click (the segmented control of the calm blocks).
-- Age and person combine, and both act on everything the person filter acts on: the chart, the figures, the numbers per person, the repository table, the workgroup's list and the merged pull requests, and the page of one repository; the sentence beside the filters names both.
+- Age and person combine, and both act on everything the person filter acts on: the chart, the figures, the numbers per person, the repository table, the list of every open pull request, the workgroup's list and the merged pull requests, and the page of one repository; the sentence beside the filters names both.
 - The choice stands in the address as `age` (`24h`, `3d`, `7d`) and goes with the links between the pages, so a reload, back and a shared link show it again; the former `age=stale` of the figure "Older than 24 h" reads as `24h`.
 - The figure "Older than 24 h" with its "should be 0", the old pull requests per person in the choices of the person filter and the list's own filter "Age" leave the page: the age filter replaces them.
 - The hub filters and counts: every read of the page takes the query `age`, and the web client counts nothing (E-58).
@@ -224,8 +224,12 @@ The change is behind the feature switch `pulls_age_filter` (`src/agent_hub/featu
 - The snapshots of section 8 therefore count, from the very rows the job reads for each complete snapshot, the open pull requests older than 24 hours, 3 days and 7 days, in total and per responsible person and workgroup (migration `20261222132551_core_pull_open_history_age`), whatever the switch, so the figures exist once it is switched on.
 - A snapshot written before the migration holds no such figure: its point is `absent`, the chart shows a gap there and one sentence says since when the figures exist, never a zero and never an estimate.
 - Every read stays one bounded statement or the reads of section 8; the figures of the 100 ms bound are in [hub-call-inventory.md](../hub-call-inventory.md).
-- The full list of every open pull request of the setting's repositories (#2021, its section 10) follows the age filter as well; whichever of the two changes reaches `develop` second connects them.
-- The number 11 leaves 10 to that change.
+- The list of every open pull request of section 10 (#2021) follows the age filter as well, with the same definition of age: its rows and the total of each list are those older than the chosen age, at the hub.
+- Its own filter "Age" (older than 24 hours, 7 days or 30 days) leaves its filter bar while the switch is on, so the page has one age filter and no two that contradict each other.
+- The hub interface: `GET /v1/orgs/{org}/pulls/open-all` takes the page's values `24h`, `3d` and `7d` as `age` while the switch is on and refuses its own `day`, `week` and `month` at `/age`.
+- While the switch is off it takes `day`, `week` and `month` exactly as section 10 built them and refuses the page's values, so the list stays as it was merged.
+- One parameter with the set chosen by the switch, rather than a second parameter beside the list's own, keeps one age per read, and the request schema names both sets.
+- #2045 reached `develop` second, so it made this connection.
 
 ## Rejected alternatives
 
