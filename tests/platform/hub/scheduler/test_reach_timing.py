@@ -1,0 +1,202 @@
+"""U-HUB-scheduler (timing, rule E-87, ADR-1191 sections 2 and 6), task 01a29cae: the statements the subscription reach
+of the placement (`agent_hub.scheduler.reach`, `load.with_reach`) and the start failures without a model access
+(`agent_hub.scheduler.health`, `DEVICE_ACCESS`) add, and the two device lists that now count the start failures of
+every listed device, each single call within 100 ms at a volume far beyond production's.
+
+The estate: the one of `test_runner_version_timing.py` (`DEVICES` online devices, 100,000 tasks, 500,000 ended and
+20,000 resting main sessions) and on top `FAILED_NOW` sessions that failed without a model access in the window and
+`FAILED_BEFORE` before it, each with an access decision that excluded a subscription for a reason of the device,
+`RECORDS` subscription records of the session owner, `HISTORY` audit rows of the devices without an organization over a
+week - half of them `runner.inbound_rejected` of those records, half other rows of the devices -, and the refusals of
+`REFUSING` devices at the incident's rate over the last two hours (`BURST`).
+Measured (the slowest of `TRIES` calls each): the start failures of every candidate (`health.failures` with the
+devices), of every device (the textfile, `health.failures` without), the owners each candidate opens
+(`eligibility.owners_by_device`), the subscriptions a session may run on (`reach.subscriptions`), whether it needs one
+(`reach.needs`), the devices that open none (`reach.lacking`), the whole check (`load.with_reach`), and the two HTTP
+calls `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` at the hub (`HubTime`)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.credentials.eligibility import owners_by_device
+from agent_hub.scheduler import health, load, reach
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.orgs.support import World
+from tests.platform.hub.placement.test_placement import grant_operator
+from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.test_runner_version_timing import (
+    SEEDED,
+    TRIES,
+    V7,
+    HubTime,
+    _at_hub,
+    _copied,
+    _estate,
+    _ok,
+    _slowest,
+)
+from tests.platform.hub.tasks.support import Desk
+
+BOUND = 0.1
+"""ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
+FAILED_NOW = 3000
+"""Starts without a model access because of a device in the window: the incident of 2026-12-22 had about 34 an hour."""
+FAILED_BEFORE = 50_000
+RECORDS = 200
+"""The most subscription records one owner holds (`MAX_SUBSCRIPTIONS`)."""
+HISTORY = 300_000
+"""Audit rows of the devices without an organization over a week, every device alike (half of them refusals)."""
+REFUSING = 10
+"""Devices whose runner refuses every record as the incident's device did, ten times as many as on 2026-12-22."""
+RATE = 12
+"""Refusals per minute and refusing device: the incident's device logged 8,538 in about twelve hours."""
+BURST = REFUSING * RATE * 120
+"""The refusals of the refusing devices over the last two hours."""
+
+_FAILED = """
+WITH t AS (SELECT array_agg(id) AS a FROM hub.task WHERE id <> %(task)s),
+  d AS (SELECT array_agg(id) AS a FROM hub.device)
+INSERT INTO hub.session (<columns>)
+SELECT <values>
+FROM hub.session x, t, d, generate_series(1, %(count)s) i
+WHERE x.id = %(session)s
+"""
+_FAILED_VALUES = {
+    "id": V7,
+    "task_id": "t.a[1 + i %% cardinality(t.a)]",
+    "device_id": "d.a[1 + i %% cardinality(d.a)]",
+    "state": "'failed'",
+    "state_reason": "'model_access_unavailable'",
+    "first_working_at": "NULL",
+    "ended_at": "%(now)s - make_interval(secs => %(offset)s + i %% %(spread)s)",
+    "vm_id": "NULL",
+}
+_DECISIONS = f"""
+INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, reason, candidates, applied,
+  decided_at)
+SELECT {V7}, s.id, 1, s.org_id, s.device_id, 'start', NULL, 'model_access_unavailable',
+  '[{{"key": "k", "source": "shared", "eligible": false, "reason": "not_eligible", "free": null, "measured_at": null,
+     "placements": 0, "rank": null}}]'::jsonb, true, s.ended_at
+FROM hub.session s WHERE s.state = 'failed' AND s.state_reason = 'model_access_unavailable'
+"""
+_RECORDS = f"""
+INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,
+  is_primary)
+SELECT {V7}, %(owner)s, 'claude_subscription', 1, 1, '{{}}', '\\x00', decode(repeat('00', 64), 'hex'),
+  %(now)s - interval '1 day', %(now)s - interval '1 day', false
+FROM generate_series(1, %(count)s)
+"""
+_AUDIT = """
+WITH r AS (SELECT array_agg(id::text) AS a FROM hub.credential WHERE owner_id = %(owner)s),
+  d AS (SELECT array_agg(id ORDER BY id) AS a FROM (SELECT id FROM hub.device ORDER BY id LIMIT %(devices)s) x)
+INSERT INTO hub.audit (seq, at, actor_kind, actor_id, device_id, action, result, target_kind, target_id, detail,
+  prev_hash, hash)
+SELECT %(head)s + i,
+  date_trunc('milliseconds', %(at)s - make_interval(secs => %(count)s - i) * %(span)s / %(count)s), 'device',
+  d.a[1 + i %% cardinality(d.a)], d.a[1 + i %% cardinality(d.a)],
+  CASE WHEN i %% %(every)s = 0 THEN 'runner.inbound_rejected' ELSE 'runner.alert' END,
+  CASE WHEN i %% %(every)s = 0 THEN 'rejected' ELSE 'ok' END, 'credential', r.a[1 + i %% cardinality(r.a)],
+  CASE WHEN i %% %(every)s = 0 THEN '{"source": "credential", "code": "wrap_unauthorized"}'::jsonb
+    ELSE '{"alert": "x", "value": 1}'::jsonb END,
+  CASE WHEN i = 1 THEN %(hash)s ELSE encode(sha256(convert_to((%(head)s + i - 1)::text, 'UTF8')), 'hex') END,
+  encode(sha256(convert_to((%(head)s + i)::text, 'UTF8')), 'hex')
+FROM r, d, generate_series(1, %(count)s) i
+"""
+SEEDED_HERE = (*SEEDED, "hub.access_decision", "hub.credential", "hub.audit")
+
+
+def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -> None:
+    """The rows of the module docstring on top of `_estate`, through the test's own owner connection."""
+    now = desk.hub.clock()
+    values: dict[str, Any] = {"task": task, "session": session, "now": now, "owner": desk.scene.writer.id}
+    window = health.START_WINDOW_SECONDS
+    with owner.transaction():
+        failed = _copied(owner, _FAILED, "session", _FAILED_VALUES)
+        owner.execute(failed, {**values, "count": FAILED_NOW, "offset": 0, "spread": window - 60})
+        owner.execute(failed, {**values, "count": FAILED_BEFORE, "offset": window + 60, "spread": 7 * 86400})
+        owner.execute(_DECISIONS)
+        owner.execute(_RECORDS, {**values, "count": RECORDS})
+        found = owner.execute("SELECT seq, hash, at FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
+        assert found is not None
+        head = {"head": int(found[0]), "hash": str(found[1]), "at": max(found[2], now)}
+        # a week of rows of every device, half of them refusals, then the burst of the refusing devices
+        history = {"count": HISTORY, "span": 7 * 86400, "devices": 100_000, "every": 2}
+        owner.execute(_AUDIT, {**values, **head, **history})
+        last = owner.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
+        assert last is not None
+        burst = {"head": int(last[0]), "hash": str(last[1]), "at": head["at"]}
+        owner.execute(_AUDIT, {**values, **burst, "count": BURST, "span": 7200, "devices": REFUSING, "every": 1})
+        owner.execute("ANALYZE hub.session, hub.access_decision, hub.credential, hub.audit")
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(1200)
+def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_production_volume(
+    world: World,
+    fleet: Fleet,
+    migrated_db: HubDatabase,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    desk = Desk(org_device_scene(world))
+    hub = desk.hub
+    task, session = _estate(desk, owner)
+    _seed(desk, owner, task, session)
+    grant_operator(desk, fleet, desk.scene.writer)
+    quiet(migrated_db, *SEEDED_HERE)
+    now, online = hub.clock(), hub.config.device_online_seconds
+    writer = desk.scene.writer.id
+    figures: dict[str, list[float]] = {}
+    with hub.pool.connection() as connection:
+        candidates = load.refreshed(connection, load.candidates(connection, desk.wg, now, online), locked=False)
+        devices = [item.device_id for item in candidates]
+        assert len(devices) > 300
+        counted = health.failures(connection, now, devices)
+        assert sum(counted.values()) == FAILED_NOW  # every failure in the window, none before it
+        figures["health.failures (candidates)"] = _slowest(lambda: health.failures(connection, now, devices))
+        figures["health.failures (textfile)"] = _slowest(lambda: health.failures(connection, now))
+        found = reach.subscriptions(connection, desk.org, writer)
+        records = reach.Subscriptions(
+            tuple(
+                (str(row[0]), writer)
+                for row in connection.execute(
+                    "SELECT id FROM hub.credential WHERE owner_id = %s AND NOT is_primary", (writer,)
+                ).fetchall()
+            ),
+            writer,
+        )
+        assert len(records.released) == RECORDS
+        figures["eligibility.owners_by_device"] = _slowest(
+            lambda: owners_by_device(connection, devices, records.owners())
+        )
+        figures["reach.subscriptions"] = _slowest(lambda: reach.subscriptions(connection, desk.org, writer))
+        figures["reach.needs"] = _slowest(lambda: reach.needs(connection, task, writer))
+        figures["reach.lacking"] = _slowest(lambda: reach.lacking(connection, devices, records, now))
+        monkeypatch.setattr(reach, "subscriptions", lambda _connection, _org, _owner: records)
+        figures["load.with_reach"] = _slowest(
+            lambda: load.with_reach(connection, candidates, desk.wg, writer, task=task, now=now)
+        )
+        assert found.own is None
+    stack = hub.app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
+    browser = desk.scene.writer.browser
+    figures["GET /v1/orgs/{org}/devices"], _client = _at_hub(
+        hub_time, lambda: _ok(browser.get(f"/v1/orgs/{desk.org}/devices"))
+    )
+    figures["GET /v1/platform/fleet"], _client = _at_hub(hub_time, lambda: _ok(browser.get("/v1/platform/fleet")))
+    print(
+        "\n".join(
+            f"E-87 {name}: {max(values) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in values]}"
+            for name, values in figures.items()
+        )
+    )
+    assert all(len(values) == TRIES for values in figures.values())
+    over = {name: max(values) for name, values in figures.items() if max(values) > BOUND}
+    assert not over, over
