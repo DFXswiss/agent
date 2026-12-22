@@ -1414,8 +1414,9 @@ another of them remains, so avoiding never makes a strained or failing device el
 none remains (`core.choose(avoid=...)`; the log line ends with `avoided=<device>`).
 A work VM whose start failed is
 requested again on the session's own device, a child session whose start failed gets no attempt elsewhere, a session
-that already worked and whose resume failed is neither avoided nor counted, and an operator's chosen device that the failed start was on is avoided like any other (`core.choose(preferred=...,
+that already worked and whose resume failed is not counted, and an operator's chosen device that the failed start was on is avoided like any other (`core.choose(preferred=...,
 avoid=...)`, the log names `preferred=<device>:avoided`).
+A session that already worked and whose resume failed is not avoided either, except one whose resume the hub's watchdog ended (`stalled` with `resuming` before it, §4.6.6, task 01a29cae of 2026-12-22): its attempt avoids the device like a failed start, without being counted (`health.STALLED_RESUME`).
 The targets of ADR-631 (a move, a child) are judged without point (7): their own room test decides.
 The fit also
 gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one

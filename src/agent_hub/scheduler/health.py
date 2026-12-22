@@ -27,7 +27,9 @@ The hub counts what failed to *start* on a device - not what a session or a job 
 1. **The next attempt goes elsewhere** (`avoided`): the platform's attempt after a start failure
    (`agent_hub.sessions.recovery`, `session.recovery_of` with a cause of `START_CAUSES`) avoids the device the failed
    session was placed on - `agent_hub.scheduler.core.choose(avoid=...)` takes another eligible device and comes back
-   to that one only when no other device is eligible.
+   to that one only when no other device is eligible. The attempt after a resume the hub's watchdog ended
+   (`STALLED_RESUME`, task 01a29cae of 2026-12-22) avoids the device the same way, also when that session had worked;
+   it is no start failure and is not counted.
 2. **A failing device takes no new work** (`failing`): a device with at least `FAILING_THRESHOLD` start failures in
    the window is no candidate for a placement - a new session, and the targets of ADR-631
    (`agent_hub.capacity.room.eligible`: a move, a child) - while a device that passed the points before
