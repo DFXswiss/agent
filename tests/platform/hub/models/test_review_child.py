@@ -41,8 +41,9 @@ HEAD = "a" * 40
 
 
 def _accepted(monkeypatch: pytest.MonkeyPatch, *, accepted: bool) -> None:
-    """The release's acceptance artifact names the second program accepted (or not), on a hub whose every device takes
-    its Review 2 decision (`policy.gates_take_decision`, ADR-1932 section 2): the simulated release facts."""
+    """The release's acceptance artifact names the second program accepted (or not), on a hub whose every device
+    given gate work takes its Review 2 decision (`policy.gates_take_decision`, ADR-1932 section 2 as amended on
+    2026-12-22): the simulated release facts."""
     monkeypatch.setattr(acceptance, "accepted", lambda program: accepted and program == CODEX)
     monkeypatch.setattr(hub_policy, "gates_take_decision", lambda: True)
 

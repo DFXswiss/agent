@@ -56,8 +56,8 @@ def _no_state() -> Iterator[None]:
 
 
 def accepting(monkeypatch: pytest.MonkeyPatch, accepted: bool, *, gates: bool = True) -> None:
-    """The release's acceptance of the second program, and whether every device takes the hub's decision
-    (`hub.gates_take_decision`, ADR-1932 section 2)."""
+    """The release's acceptance of the second program, and whether every device the hub gives gate
+    work takes the hub's decision (`hub.gates_take_decision`, ADR-1932 section 2 as amended on 2026-12-22)."""
     monkeypatch.setattr(acceptance, "accepted", lambda program: accepted and program == CODEX)
     monkeypatch.setattr(hub, "gates_take_decision", lambda: gates)
 
