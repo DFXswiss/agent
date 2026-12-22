@@ -8,7 +8,7 @@ a size a session names. The Claude session hosts (`session_vm_cpus`, the placeme
 the providers and the dedicated Macs are not touched, and neither is the catalogue `contracts/vm/packages.json` nor a
 device's `WORKVM_MAX_CPUS`.
 
-The owner's decision of 2026-12-22 (KONZEPT E-96, ADR-2054), in the owner's words: "das ist ein problem, es sollen nur
+The owner's decision of 2026-12-22 (KONZEPT E-97, ADR-2054), in the owner's words: "das ist ein problem, es sollen nur
 1 core arbeits vm erlaubt sein". While `work_vm_one_core_all` is on, every work VM has exactly one core, the test VM of
 one `test.run` included: the device state names the cap also when `work_vm_one_core` is off (the new switch implies
 it), the scopes add `run`, and the hub's admission of work starts refuses a ticket of the kind `work` above the cap
@@ -49,7 +49,7 @@ WORK = "work"
 """The kind of a work start (`POST /v1/device/work-start`) that `start_cap` caps; the kind `ci` never is."""
 CAP = "cap"
 """The reason of the final answer `impossible` to a work start above the cap (`start_refused`)."""
-RULE = "owner decision of 2026-12-22, KONZEPT E-96, ADR-2054"
+RULE = "owner decision of 2026-12-22, KONZEPT E-97, ADR-2054"
 """Where the rule of `work_vm_one_core_all` is recorded, named in every refusal of it."""
 
 

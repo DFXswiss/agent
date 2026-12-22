@@ -1857,6 +1857,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md) section 6 and [ADR-538](../adr/538-a-runner-is-only-hardware.md) (amendments of 2026-12-21); activation in [central-executor.md](../runbooks/central-executor.md) section 13; the gap in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-96
   - Ref: [E-96](../KONZEPT.md#e-96)
+  - Rule (short): On the macOS of a runner device runs at most one very small program, the launcher, which starts, stops and deletes Lima VMs for the hub and reports their states, the capacity and its health; nothing else of the platform runs there.
+    All other agent logic runs on the hub wherever possible and inside a Lima VM where it must be on the device; the worst case of any failure is one blocked VM, never a blockage of macOS.
+  - Status: offen
+  - Where: [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (rule, launcher, hard limits with their tests, decisions, open points); inventory and work packages ML-01 to ML-22 in [runner-host-inventory.md](../runner-host-inventory.md); the gap in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-97
+  - Ref: [E-97](../KONZEPT.md#e-97)
   - Rule (short): While the switch `work_vm_one_core_all` is on, every work VM has exactly one core, the test VM of `test.run` included; a larger request or declaration is refused, never rounded, and the hub's admission of work starts refuses a larger start of the kind `work` whatever the device asks.
     This rule does not touch the VM of a CI check, which keeps its cores, or a login VM; a test that cannot run on one core and 2 GiB of RAM is an open decision of the owner.
   - Status: gebaut

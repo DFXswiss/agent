@@ -313,7 +313,7 @@ and the agent tool.
   - Name: Work VM on request (KOR-29, ADR-059)
   - Topology: T1
   - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs); the session checks out a repository through the platform, requests a work VM without a size, runs the failing tests as root, fixes the code, runs them green and opens a draft pull request.
-    A follow-up prompt starts a web service in the same VM, reads its page with the VM's browser and requests a work VM of 4 cores, which is offered nowhere (a work VM has exactly 1 core, KONZEPT E-96, ADR-2054); the task is closed.
+    A follow-up prompt starts a web service in the same VM, reads its page with the VM's browser and requests a work VM of 4 cores, which is offered nowhere (a work VM has exactly 1 core, KONZEPT E-97, ADR-2054); the task is closed.
   - Asserted outcomes: The work VM has 1 core and 2048 MiB and no size name, cloned on demand (its start time recorded); `workvm.run` items in the chat with exit codes 1 then 0; draft PR #1 on the double; the page text in the answer; one VM per task.
     The request of 4 cores is refused with `vm_size_invalid` and the sentence `work_vm.message` of the catalogue, and the answer names that refusal.
     After closing the task the VM row is `deleted` with `task_closed` and 1 core (KOR-43: the device state names the task closed and the runner deletes its VMs before its sessions stop); no plaintext at the hub.

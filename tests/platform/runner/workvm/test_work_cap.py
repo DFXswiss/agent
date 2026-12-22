@@ -326,7 +326,7 @@ def test_the_exemption_follows_the_hubs_scopes_never_a_callers_input(world: Worl
 ALL = work_cap.Cap(1, frozenset({*SCOPES, RUN_SCOPE}))
 """The cap while the switch `work_vm_one_core_all` is on: the hub names the scope `run` as well
 (`agent_hub.sessions.work_cap.ALL_WORK_SCOPES`)."""
-RULE = "owner decision of 2026-12-22, KONZEPT E-96, ADR-2054"
+RULE = "owner decision of 2026-12-22, KONZEPT E-97, ADR-2054"
 
 
 def test_the_scopes_of_every_work_vm_come_from_the_device_state() -> None:

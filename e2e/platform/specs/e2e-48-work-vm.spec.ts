@@ -4,7 +4,7 @@
 // failing tests as root, fixes the code in its workspace, runs them green and opens a draft pull request through
 // the GitHub operations. A follow-up prompt of the same task uses the same VM: it starts a program as a service,
 // reads its page with the browser of the VM and shows the VM's status; a work VM of 4 cores is offered nowhere (owner
-// decision of 2026-12-22, KONZEPT E-96, ADR-2054: a work VM has exactly 1 core), so the guest rejects it with
+// decision of 2026-12-22, KONZEPT E-97, ADR-2054: a work VM has exactly 1 core), so the guest rejects it with
 // `vm_size_invalid` and the rule's sentence. The warm pool holds 4-core entries only, which no work VM request takes
 // any more: the VM is cloned on demand. The chat shows every run; closing the task tears the VM down at once (`task_closed`, or `session_ended` when the stop of
 // the session came first; KOR-43). The measured

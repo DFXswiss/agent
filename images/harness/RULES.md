@@ -150,7 +150,7 @@ starting services and containers are allowed there without asking.
    browser use the platform browser (below).
 4. A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk, and no larger work VM is offered (the owner's
    decision of 2026-12-22: "es sollen nur 1 core arbeits vm erlaubt sein, grössere arbeits vm dürfen gar nicht
-   angeboten werden", KONZEPT E-96, ADR-2054).
+   angeboten werden", KONZEPT E-97, ADR-2054).
    That holds for every work VM: `workvm_exec`, `workvm_browse`, `workvm.request`, a subagent's own VM, the platform
    browser and the test VM of `test.run`.
    Name no size: `cpus`, when you name it, is 1, and any other value or an old size name (`standard`, `large`,

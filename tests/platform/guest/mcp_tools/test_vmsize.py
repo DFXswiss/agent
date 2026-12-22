@@ -1,5 +1,5 @@
 """The size of a work VM in the requests of a session (`agent_guest.vmsize`) against the work-VM view of the package
-catalogue `contracts/vm/packages.json`, the single source (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054: a work
+catalogue `contracts/vm/packages.json`, the single source (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054: a work
 VM has exactly 1 core and no larger one is offered): `cpus` 1 is the only size input; a size name or any other `cpus` is
 `vm_size_invalid` with the work-VM sentence and one reason, before anything is forwarded (`workvm_exec`,
 `workvm_browse`) or as the local check of `request_operation` (`workvm.request`, `test.run`). No size is typed here:

@@ -65,7 +65,7 @@ def test_a_larger_work_start_is_refused_with_the_rule(scene: Moves, cpus: int) -
     answer = client.post(PATH, json=sized(session, cpus)).json()
     assert answer == work_cap.start_refused(cpus, 1)
     assert answer["reason"] == "cap"
-    assert "owner decision of 2026-12-22, KONZEPT E-96, ADR-2054" in answer["message"]
+    assert "owner decision of 2026-12-22, KONZEPT E-97, ADR-2054" in answer["message"]
     assert tickets(scene, session) == []
     # asked again, the same answer: the session decides, never a silent repetition into a grant
     scene.desk.hub.clock.advance(4)

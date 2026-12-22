@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-22); the owner's decision of 2026-12-22 behind the switch `work_vm_one_core_all`; amends [ADR-1836](1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md) and [ADR-1085](1085-vm-sizes-are-cpu-packages.md).
 
-- [KONZEPT](../KONZEPT.md): [E-96](../KONZEPT.md#e-96), [E-84](../KONZEPT.md#e-84), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-89](../KONZEPT.md#e-89)
+- [KONZEPT](../KONZEPT.md): [E-97](../KONZEPT.md#e-97), [E-84](../KONZEPT.md#e-84), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
 - Summary: While the switch `work_vm_one_core_all` is on, every work VM has exactly one core: the hub names the cap for the scopes `task`, `session`, `browser` and `run` in the device state, and its admission of work starts refuses a start of the kind `work` above one core, whatever the device asks.
   This rule does not touch the VM of one CI check, which keeps its cores, or a login VM.

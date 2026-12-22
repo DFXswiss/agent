@@ -1948,7 +1948,7 @@
         },
         "cpus": {
           "$ref": "../common.json#/$defs/work_vm_cpus",
-          "description": "optional and, when named, 1: a work VM has exactly 1 core, 2 GiB RAM and 15 GiB disk (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054); any other value is refused at once with vm_size_invalid"
+          "description": "optional and, when named, 1: a work VM has exactly 1 core, 2 GiB RAM and 15 GiB disk (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); any other value is refused at once with vm_size_invalid"
         },
         "command": {
           "type": "string",
@@ -2645,7 +2645,7 @@
       "properties": {
         "cpus": {
           "$ref": "../common.json#/$defs/work_vm_cpus",
-          "description": "optional and, when named, 1: a work VM has exactly 1 core, 2 GiB RAM and 15 GiB disk (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054); any other value is refused at once with vm_size_invalid"
+          "description": "optional and, when named, 1: a work VM has exactly 1 core, 2 GiB RAM and 15 GiB disk (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); any other value is refused at once with vm_size_invalid"
         },
         "url": {
           "type": "string",

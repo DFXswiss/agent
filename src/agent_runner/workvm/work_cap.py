@@ -60,9 +60,9 @@ MISSING = (
 
 def tests(cap: int) -> str:
     """The closing sentence of every refusal: no larger work VM is offered, the test VM of `test.run` included, and a
-    test that needs more is the owner's open decision (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054)."""
+    test that needs more is the owner's open decision (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054)."""
     return (
-        f" No larger work VM is offered, also not for test.run (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054):"
+        f" No larger work VM is offered, also not for test.run (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054):"
         f" a test that cannot run on {cap} core and its 2 GiB of RAM is an open decision of the owner."
     )
 

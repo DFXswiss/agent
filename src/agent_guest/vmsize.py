@@ -1,4 +1,4 @@
-"""The size of a work VM in the requests of a session: exactly 1 CPU core (owner decision of 2026-12-22, KONZEPT E-96,
+"""The size of a work VM in the requests of a session: exactly 1 CPU core (owner decision of 2026-12-22, KONZEPT E-97,
 ADR-2054; the owner's rules of 2026-12-14, ADR-1085).
 
 Every VM a session asks for here is a work VM - the task and session VMs of ``workvm.request``, ``workvm_exec`` and
@@ -35,7 +35,7 @@ SIZES = frozenset({1})
 MIB_PER_CPU = 2048
 SENTENCE = (
     "A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk"
-    " (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054)."
+    " (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054)."
 )
 """The fixed sentence of ``vm_size_invalid``: ``work_vm.message`` of the catalogue, word for word."""
 SIZED_OPERATIONS = frozenset({"workvm.request", "test.run"})

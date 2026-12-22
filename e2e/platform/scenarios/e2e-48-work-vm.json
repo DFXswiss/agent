@@ -1,6 +1,6 @@
 {
   "name": "e2e-48-work-vm",
-  "description": "E2E-48 (KOR-29): the session checks out a repository, gets a work VM, runs the failing tests, fixes the code, runs them green and opens a draft pull request through the platform; a follow-up starts a service in the same VM, reads its page with the browser, shows the VM's status and asks for a work VM of 4 cores, which is offered nowhere: a work VM has exactly 1 core (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054), so the guest refuses it with vm_size_invalid and the rule's sentence before anything is forwarded. Every result is checked by the next step's expectation.",
+  "description": "E2E-48 (KOR-29): the session checks out a repository, gets a work VM, runs the failing tests, fixes the code, runs them green and opens a draft pull request through the platform; a follow-up starts a service in the same VM, reads its page with the browser, shows the VM's status and asks for a work VM of 4 cores, which is offered nowhere: a work VM has exactly 1 core (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054), so the guest refuses it with vm_size_invalid and the rule's sentence before anything is forwarded. Every result is checked by the next step's expectation.",
   "steps": [
     {
       "id": "checkout",
@@ -285,7 +285,7 @@
     {
       "id": "served",
       "expect": {
-        "tool_result_contains": "A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054). cores not offered: 4"
+        "tool_result_contains": "A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054). cores not offered: 4"
       },
       "reply": {
         "content": [

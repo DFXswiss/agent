@@ -34,7 +34,7 @@ def harness_line(cap: int, *, run: bool = False) -> str:
     return (
         f"Work VM size: every work VM of this session (workvm_exec, workvm_browse, workvm.request, test.run and the"
         f" platform browser) has exactly {cap} CPU core, 2 GiB RAM and 15 GiB disk (owner decision of 2026-12-22,"
-        f" KONZEPT E-96, ADR-2054); no larger work VM is offered. A cpus other than {cap} is refused with"
+        f" KONZEPT E-97, ADR-2054); no larger work VM is offered. A cpus other than {cap} is refused with"
         f" vm_size_invalid, and a resource declaration (agent-resources) above {cap} is refused as well (params_invalid"
         f" of workvm_exec and workvm_browse, vm_size_invalid of workvm.request and test.run), so name no size and lower"
         f" a declaration to cpus={cap} or remove it; a test that cannot run on {cap} core and its 2 GiB of RAM is an"

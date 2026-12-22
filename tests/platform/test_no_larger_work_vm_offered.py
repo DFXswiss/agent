@@ -1,4 +1,4 @@
-"""No surface offers a work VM above 1 core (ADR-2054, KONZEPT E-96).
+"""No surface offers a work VM above 1 core (ADR-2054, KONZEPT E-97).
 
 The owner's decision of 2026-12-22, in the owner's words: "es sollen nur 1 core arbeits vm erlaubt sein, grössere
 arbeits vm dürfen gar nicht angeboten werden". This test reads what a session, a person and a repository see of the

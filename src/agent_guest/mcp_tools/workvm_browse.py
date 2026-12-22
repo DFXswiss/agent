@@ -2,7 +2,7 @@
 
 Forwarded as ``workvm.call`` (``_forward.workvm_tool``, no ``wait_seconds``: the guest waits up to 33 s). The runner
 drives the preinstalled Chromium of the session's work VM (obtaining a task VM of exactly 1 core first when the
-session has none: no larger work VM is offered, KONZEPT E-96, ADR-2054) and answers with the
+session has none: no larger work VM is offered, KONZEPT E-97, ADR-2054) and answers with the
 page; a screenshot is brought into the workspace at ``path``. While the implicit start of the VM goes on the runner
 answers in time with ``state`` ``starting`` instead (13-work-vm.md §3). The result is checked against
 ``mcp/tools/workvm_browse.output.json``.

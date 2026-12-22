@@ -87,7 +87,7 @@ A login VM gets none (its session is a login request, no hub session), a VM whos
 
 ## Addendum 2 (2026-12-22, #2054): the test VM of test.run is capped too
 
-The owner's decision of 2026-12-22, in the owner's words: "das ist ein problem, es sollen nur 1 core arbeits vm erlaubt sein" ([KONZEPT E-96](../KONZEPT.md#e-96)).
+The owner's decision of 2026-12-22, in the owner's words: "das ist ein problem, es sollen nur 1 core arbeits vm erlaubt sein" ([KONZEPT E-97](../KONZEPT.md#e-97)).
 While the switch `work_vm_one_core_all` is on, [ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md) applies in place of points 2 and 5 of this decision.
 The hub names the scope `run` among the capped scopes, also while `work_vm_one_core` is off, and its admission of work starts refuses a start of the kind `work` above one core with the reason `cap`.
 The VM of one CI check and a login VM keep their sizes as this decision says.

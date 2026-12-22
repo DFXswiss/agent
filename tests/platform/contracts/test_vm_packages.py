@@ -105,7 +105,7 @@ def test_the_work_vm_view_offers_one_core_and_leaves_the_class_table() -> None:
     assert document["work_vm"]["cpus"] == [1]
     message = document["work_vm"]["message"]
     assert "exactly 1 CPU core, 2 GiB RAM and 15 GiB disk" in message
-    assert "KONZEPT E-96" in message
+    assert "KONZEPT E-97" in message
     assert "ADR-2054" in message
     for item in document["classes"].values():
         assert item["sizes"][0] == {"cpus": 1, "memory_mib": 2048, "disk_gib": 15}

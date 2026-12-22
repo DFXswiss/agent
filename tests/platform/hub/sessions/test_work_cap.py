@@ -100,7 +100,7 @@ def test_the_refusal_names_the_rule_and_follows_the_contract(cpus: int) -> None:
     message = answer["message"]
     assert work_cap.RULE in message
     assert "owner decision of 2026-12-22" in message
-    assert "KONZEPT E-96" in message
+    assert "KONZEPT E-97" in message
     assert "ADR-2054" in message
     assert f"This start asks for {cpus}" in message
     assert message.startswith(vm_size.WORK_SENTENCE)

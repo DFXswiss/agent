@@ -173,7 +173,7 @@ def test_a_guest_before_the_contract_gets_no_resources_but_the_job_records_them(
             b"# agent-resources: cpus=12\n",
             "This work VM size is above the limit of the device. The resource declaration ci.sh:1 (cpus=12"
             " memory=24GiB) needs 12 CPU / 24 GiB, more than this device gives one work VM. A work VM has exactly 1 CPU"
-            " core, 2 GiB RAM and 15 GiB disk (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054).",
+            " core, 2 GiB RAM and 15 GiB disk (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054).",
         ),
     ],
 )

@@ -1,7 +1,7 @@
 """Resource declarations of the scripts a work VM runs (13-work-vm.md section 2.1, ADR-390).
 
 A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk by the owner's rule (owner decision of 2026-12-22, KONZEPT
-E-96, ADR-2054; `work_vm` of the catalogue): no larger work VM is offered. The parser below still reads every size of a
+E-97, ADR-2054; `work_vm` of the catalogue): no larger work VM is offered. The parser below still reads every size of a
 device class's table, so a declaration of a repository is judged and refused by the hub's cap (`work_cap`) with a
 sentence that names the rule, and a declaration that names more is never silently rounded. The script a job runs may
 state its size itself - for the implicit start of `workvm_exec`, for `workvm.request` with a `command` and for

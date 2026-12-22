@@ -2,7 +2,7 @@
 
 Forwarded to the runner as journal record ``workvm.call`` (pending kind ``workvm``, ``_forward.workvm_tool``): the
 runner obtains a task VM when the session has none, of exactly 1 core, 2 GiB RAM and 15 GiB disk (owner decision of
-2026-12-22, KONZEPT E-96, ADR-2054: no larger work VM is offered; ``cpus`` stays an input with the one value 1, ADR-390
+2026-12-22, KONZEPT E-97, ADR-2054: no larger work VM is offered; ``cpus`` stays an input with the one value 1, ADR-390
 declarations above 1 core are refused by the hub's cap), mirrors the workspace into ``/workspace`` of the
 session's work VM (``sync`` ``to_vm``, the default), starts ``/bin/bash -lc <command>`` as root and answers with
 the job after ``wait_seconds`` (default 30) or its end; the guest waits that long plus 5 s (at most 33 s). While

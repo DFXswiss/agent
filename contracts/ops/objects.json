@@ -1299,7 +1299,7 @@
     },
     "params_workvm_request": {
       "type": "object",
-      "description": "cpus is optional and, when named, 1: a work VM has exactly 1 core (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054); any other cpus and a request that names size are vm_size_invalid before any other check; a resource declaration of command above 1 core is vm_size_invalid while the hub caps the scope (work_max_cpus of the device state), and a larger VM of the scope from before the cap is limit_exceeded",
+      "description": "cpus is optional and, when named, 1: a work VM has exactly 1 core (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); any other cpus and a request that names size are vm_size_invalid before any other check; a resource declaration of command above 1 core is vm_size_invalid while the hub caps the scope (work_max_cpus of the device state), and a larger VM of the scope from before the cap is limit_exceeded",
       "properties": {
         "cpus": {
           "$ref": "../common.json#/$defs/work_vm_cpus"
@@ -1761,7 +1761,7 @@
         },
         "cpus": {
           "$ref": "../common.json#/$defs/work_vm_cpus",
-          "description": "optional and, when named, 1: the test VM of a run is a work VM of exactly 1 core (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054); any other cpus and a request that names size are vm_size_invalid before any other check; a resource declaration of command above 1 core is vm_size_invalid while the hub caps the scope run"
+          "description": "optional and, when named, 1: the test VM of a run is a work VM of exactly 1 core (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054); any other cpus and a request that names size are vm_size_invalid before any other check; a resource declaration of command above 1 core is vm_size_invalid while the hub caps the scope run"
         },
         "vault": {
           "$ref": "../common.json#/$defs/vault_vm_items"
