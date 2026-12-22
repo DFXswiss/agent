@@ -631,6 +631,8 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: `hub.github_delivery_count` shows no refusal with the reason `owner` for an installed owner.
 - Removes: nothing.
 - Switch: `github_hook_kinds`.
+- Built on 2026-12-22 (#2092): the App's installations are the installation IDs that an organization of the platform which is not private chose for the App (`hub.github_app`), read in the statement of the active secrets the route already makes, so the route keeps its statements and makes no request to GitHub; an installation no such organization chose stays refused with the reason `owner`.
+  The kind is the column `hub.github_hook.kind` (with `app_id` for an `app` hook), which S1's job can filter on; the runbook is section 2.4 of [hub-operation.md](runbooks/hub-operation.md).
 
 ### S3: the projector and the pull request part of the mirror
 

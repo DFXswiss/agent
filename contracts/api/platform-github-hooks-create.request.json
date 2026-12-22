@@ -17,8 +17,7 @@
     },
     "app_id": {
       "type": "integer",
-      "minimum": 1,
-      "maximum": 9223372036854775807
+      "minimum": 1
     }
   },
   "required": [

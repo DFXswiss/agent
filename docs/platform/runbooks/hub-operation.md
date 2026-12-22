@@ -201,6 +201,70 @@ The double serves the App's JWT, installation tokens narrowed to one repository,
 Without the double and these settings the DEV or STG hub holds no installation: it reads and writes nothing on GitHub and keeps running.
 While the containment of ADR-1759 section 0 holds, a DEV or STG hub leaves `AGENT_HUB_GITHUB_APP_*` unread (its start writes `agent-hub: dfx_app.disabled reason=not_production ignored=...`), so steps 1 to 5 take effect only once that containment is lifted or narrowed by its own reviewed change.
 
+### 2.4 Every event through both kinds of webhook (ADR-1937 W2, ADR-2032 S2; added 2026-12-22)
+
+The hub accepts a delivery signed with the secret of an active hook.
+An `owner` hook (every hook before 2026-12-22) speaks only for its own GitHub owner; an `app` hook is the webhook of a GitHub App and, while the hub's switch `github_hook_kinds` is on, speaks for every installation of that App an organization of the platform has bound (`PUT /v1/github-identities/{id}/installation`, a non-private organization).
+A delivery of an `app` hook for an installation nobody bound is refused `403` and counted with the reason `owner`, as every App delivery for an owner without a hook of its own was before.
+The switch is on in DEV only; switching it on for STG and PRD is a one-line change of `src/agent_hub/features.json` in a pull request.
+Only the owner of the GitHub organizations and of the App can take the steps below; no pull request does them.
+
+**Permissions per event.**
+Checked on 2026-12-22 against GitHub's page "Webhook events and payloads" (78 events): an App receives an event only with the permission the page names, at least at read level, and only once subscribed to it.
+
+| Permission (read level unless named) | Events an App then receives |
+|---|---|
+| Repository: Metadata | `label`, `public`, `repository`, `star`, `watch` |
+| Repository: Contents | `commit_comment`, `create`, `delete`, `fork`, `gollum`, `push`, `release`, `repository_dispatch`, `workflow_dispatch` |
+| Repository: Pull requests | `pull_request`, `pull_request_review`, `pull_request_review_comment`, `pull_request_review_thread`, `milestone` (or Issues) |
+| Repository: Issues | `issue_comment`, `issues`, `issue_dependencies`, `issue_relates_to`, `sub_issues`, `milestone` (or Pull requests) |
+| Repository: Checks (write for `check_run` `rerequested`, `requested_action` and `check_suite` `requested`, `rerequested`) | `check_run`, `check_suite` |
+| Repository: Commit statuses | `status` |
+| Repository: Actions | `workflow_job`, `workflow_run` |
+| Repository: Deployments | `deploy_key`, `deployment`, `deployment_status`, `deployment_protection_rule`, `deployment_review` |
+| Repository: Administration | `branch_protection_configuration`, `branch_protection_rule`, `security_and_analysis`, `secret_scanning_custom_pattern`, `repository_ruleset` (or the organization's) |
+| Repository: Code scanning alerts | `code_scanning_alert`, `code_scanning_analysis` |
+| Repository: Dependabot alerts | `dependabot_alert` |
+| Repository: Secret scanning alerts | `secret_scanning_alert`, `secret_scanning_alert_location`, `secret_scanning_scan` |
+| Repository: Repository security advisories | `repository_advisory` |
+| Repository: Discussions | `discussion`, `discussion_comment` |
+| Repository: Pages | `page_build` |
+| Repository: Packages | `registry_package` |
+| Repository: Merge queues | `merge_group` |
+| Repository or organization: Projects | `project`, `project_card`, `project_column` |
+| Organization: Members | `member`, `membership`, `organization`, `team`, `team_add` |
+| Organization: Administration | `org_block`, `repository_ruleset` (or the repository's) |
+| Organization: Custom properties | `custom_property`, `custom_property_values` |
+| Organization: Personal access token requests | `personal_access_token_request` |
+| App: Meta | `meta` |
+| None (sent to every App) | `installation`, `installation_repositories`, `installation_target`, `github_app_authorization`, `security_advisory`, `ping` |
+
+- Only an organization or repository webhook gets `package`, `projects_v2`, `projects_v2_item`, `projects_v2_status_update`, `repository_import` and `repository_vulnerability_alert`; the page also names an organization permission "Projects" for the three `projects_v2` events, which no App receives.
+- `marketplace_purchase` and `sponsorship` belong to a Marketplace listing and a sponsored account, which the platform has neither of.
+- Each permission above at read level, and Checks at write, which the App already holds (ADR-1759), is what plan section 7 of [github-request-inventory.md](../github-request-inventory.md) names; the organization permission "Webhooks" is part of open decision O-3 below and not of these steps.
+
+**The owner's steps, each with its check.**
+Take them in this order: an owner whose deliveries so far come only through the App keeps a live `owner` hook through the change, so the devices keep reading it as hooked (the feed names the owners of `owner` hooks only).
+
+1. For every organization that installed the App, its organization webhook (a platform operator and an owner of the organization):
+   `agent-platform github webhook create --owner <login>` answers the secret once; at GitHub, the organization's Settings → Webhooks → Add webhook: URL `<hub origin>/v1/github/webhooks`, content type JSON, that secret, "Send me everything".
+   A second hook of the same owner is a rotation: the older `owner` hook of that login ends after one day, so enter the new secret within that day in every webhook still signed with the older one (§2.1).
+   Check: GitHub's `ping` of the new webhook is answered `200`, and `agent-platform github webhook list` shows the hook of kind `owner` with a `last_delivery_at`.
+2. The App's own webhook (a platform operator and the owner of the App), once the switch `github_hook_kinds` is on in the environment:
+   `agent-platform github webhook create --owner <login of the account the App belongs to> --app <the App's numeric ID>` answers the secret once; at GitHub, the App's settings → Webhook: active, URL `<hub origin>/v1/github/webhooks`, that secret.
+   A second `app` hook of the same App is a rotation of that App's hooks only; it never ends an `owner` hook.
+   Check: `agent-platform github webhook list` shows the hook of kind `app` with the App's `app_id` and, after the next delivery, a `last_delivery_at`.
+3. In the App's settings, the permissions of the table above and the subscription to every event the page offers an App.
+   Check: the App's settings list each event of the table as subscribed; the hub's App alarm (`GET /v1/platform/github-budgets`, `apps[].missing`) names no missing event of today's readers.
+4. In every organization that installed the App, accept the new permissions (Settings → GitHub Apps → the App → review the request).
+   Check: a delivery `installation` with the action `new_permissions_accepted` for that installation is stored (`hub.github_delivery_raw`, event `installation`, a read-only query of the operator).
+5. Each organization whose installation the App's webhook should speak for binds it on the platform: an active admin of the organization chooses it with `PUT /v1/github-identities/{id}/installation` (ADR-1759 section 1).
+   Check: `hub.github_delivery_count` shows no new refusal with the reason `owner` for deliveries of that installation (the measurement of ADR-2032 S2).
+6. Open decision O-3 of the plan (the organization permission "Webhooks", and who sends a redelivery): the owner's to decide; nothing of the platform presumes it.
+   If decided yes, it is part of step 3, and its check is the comparison of the organization webhook's deliveries of package S1.
+7. Open decision O-5 of the plan (the webhook of the reader App of ADR-1137): the owner's to decide; nothing of the platform presumes it.
+   If decided yes, deactivate that webhook in the reader App's settings once steps 1 to 4 are done; check: no delivery of that hook's target arrives for an hour (the `X-GitHub-Hook-Installation-Target-ID` header of the stored deliveries).
+
 ## 3. Database and start
 
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;

@@ -1579,6 +1579,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("created_by", U),
         ("retired_at", TS),
+        ("kind", T),
+        ("app_id", BI),
     ],
     "github_delivery": [
         ("seq", BI),
