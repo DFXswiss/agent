@@ -262,7 +262,7 @@ def test_the_reserve_holds_while_writes_and_reads_go(github: GitHub) -> None:
                 assert answer.status == 201
         finally:
             quota.CALLER.reset(token)
-        assert gate.budget("core").spent == {"s": 2}
+        assert gate.budget("core").spent == {"s": 1}  # the read: the comment is a write, outside the fair share
 
     run(body)
 
