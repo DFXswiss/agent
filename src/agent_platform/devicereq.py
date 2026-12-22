@@ -647,8 +647,20 @@ def resume(account: Account, request: str, kinds: tuple[str, ...], *, org: str |
 
 
 def latest(view: dict[str, Any]) -> dict[str, Any] | None:
-    verified = [item for item in view["responses"] if item["status"] == "verified"]
-    return cast(dict[str, Any], verified[-1]["body"]) if verified else None
+    """The newest verified response; the relay's `mail` (2026-12-22) is no state of its own: it belongs to the link it
+    follows, so the newest other response decides and an `authorize` carries the newest `mail` as its `mail` (the watch
+    announced, `{"watching": true}`, or the mail read, `{"link"}` or `{"code"}`), as the web's `loginProgress` does."""
+    bodies = [cast(dict[str, Any], item["body"]) for item in view["responses"] if item["status"] == "verified"]
+    mails = [body for body in bodies if body["step"] == "mail"]
+    others = [body for body in bodies if body["step"] != "mail"]
+    if not others:
+        return None
+    body = others[-1]
+    if body["step"] == "authorize" and mails:
+        read = [mail for mail in mails if "watching" not in mail]
+        found = read[-1] if read else mails[-1]
+        body = {**body, "mail": {key: value for key, value in found.items() if key != "step"}}
+    return body
 
 
 def progress(view: dict[str, Any]) -> dict[str, Any]:
