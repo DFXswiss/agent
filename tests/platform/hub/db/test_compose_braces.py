@@ -40,6 +40,8 @@ OTHER_BRACES = {
     "20261219171500_merge_request_blockers": "'^[a-z][a-z0-9_]{0,39}(,[a-z][a-z0-9_]{0,39})*$'",
     "20261219191839_review_claim_model": "'^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$'",
     "20261219191842_core_pull_open_history": "`GET /v1/orgs/{org}/pulls/open-counts`",
+    # the quantifier of the model a core review names (#1947)
+    "20261221172108_core_review_model": "'^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$'",
     "20261221090500_audit_wait_writes": "detail->>'route' = '/v1/orgs/{org}/pull-overview'",
     "20261221090532_github_app_head_read_installation": "`PUT /v1/github-identities/{id}/head-read-installation`",
     "20261221094500_audit_wait_open_action": "`PUT /v1/orgs/{org}/pull-overview`",
