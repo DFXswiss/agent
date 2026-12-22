@@ -2,9 +2,11 @@
 
 `review2_models` of `GET /v1/device/state`: per base of the approval policy that names a preferred Review 2 model, the
 model the hub decided Review 2 must name now (`agent_hub.automerge.rules.policy.Policy.decisions`: the preferred model
-while the release's acceptance artifact names its program accepted and every device the hub gives work takes the
-decision, ADR-1932 section 2, else the base's `review2_model`). The device's
-gates take it (`agent_runner.github.review2_decision`) and decide nothing of their own. A policy that does not load
+while the release's acceptance artifact names its program accepted and every device the hub gives gate work takes the
+decision, ADR-1932 section 2 as amended on 2026-12-22, `policy.gates_take_decision`, else the base's `review2_model`).
+The gates of a runner from version 7 until WP-29b (#1939) take it (`agent_runner.github.review2_decision`) and decide
+nothing of their own; a runner since WP-29b runs no such gate, and one below `policy.GATE_WORK_MINIMUM` gets no gate
+work. A policy that does not load
 names nothing, and the device then refuses every merge into such a base (`review_unreadable`), as it would without a
 decision.
 
