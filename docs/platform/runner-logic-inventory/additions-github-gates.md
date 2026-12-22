@@ -16,7 +16,7 @@ RG-04 is removed since WP-29a (its section below names what went).
 `src/agent_runner/github/ready_shapes.py` | RG-01
 `src/agent_runner/github/review_rule.py` | RG-02
 `src/agent_runner/github/review2_decision.py` | RG-02
-`src/agent_runner/github/checks_rule.py` | RG-03
+`src/agent_runner/github/checks_rule.py` | RG-03 (removed by #2106, 2026-12-22)
 `src/agent_runner/github/automerge.py` | none since WP-29a (RG-04 removed)
 
 ## Items
@@ -56,6 +56,7 @@ RG-04 is removed since WP-29a (its section below names what went).
 
 ### RG-03  Which light checks a merge needs on the head
 - where: `src/agent_runner/github/checks_rule.py` `light_of` (73), `judge` (89), `code_of` (115), `light_for` (151), `refusal` (165)
+- removed by #2106 (2026-12-22): the module is gone from the runner; its frozen copy `tests/platform/hub/automerge/rules/checks_rule_original.py` is the parity reference of the hub's rule.
 - names: `agent_runner.github.checks_rule:light_of`, `agent_runner.github.checks_rule:judge`, `agent_runner.github.checks_rule:refusal`
 - kind: policy-check
 - decides: which workflows of the trusted `.github/pr-guard.json` must have run and passed on the head before `github.merge` or an auto-merge attempt goes, and which refusal code follows a missing or failed run (ADR-1153 decision 10).

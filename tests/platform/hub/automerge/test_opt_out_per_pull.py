@@ -1,0 +1,315 @@
+"""U-HUB-automerge (ADR-695 section 1, amendment of 2026-12-22; ADR-1660 section 4): an auto-merge `off` holds for the
+pull request - across every link of every session and task the hub keeps for it, also a link a later session creates -,
+the strictest setting wins, the link's answer shows that effective setting, and the merge executor checks it again right
+before its write (`store.PULL_OFF`, `merging.requests.PULL_OFF`, `executor._authority`).
+
+Red on the old state (incident of 2026-12-22, DFXswiss/app#1981): `off` held only for the one link it was set on; an
+older session's link of the same task and pull request stayed `inherit`, a person's merge order covered it, and the hub
+merged the pull request through it."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agent_hub.automerge import store
+from agent_hub.crypto.ids import uuid7
+from agent_hub.merging import executor, policy
+from tests.platform.hub.automerge.support import NUMBER, SEALED, _mapped
+from tests.platform.hub.automerge.test_decision import decided, facts, merge_item, ready, setting, shown
+from tests.platform.hub.automerge.test_executor_handover import kept, merging_policy_configure
+from tests.platform.hub.automerge.test_merge_orders import UNCLASSED, order, owner
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_pr_links import TAG
+from tests.platform.hub.merging.support import Engine, Writer
+from tests.platform.hub.tasks.support import audit_rows
+
+OTHER_TAG = "B" * 42 + "A"
+
+
+def other_link(
+    checkpoints: Checkpoints,
+    task: str,
+    *,
+    epoch: int,
+    value: str | None,
+    wg: str | None = None,
+    mapped: bool = True,
+) -> tuple[str, int, str]:
+    """Another link of the scene's pull request (`support.core`): of `task` under the key epoch `epoch` in the
+    workgroup `wg` (the scene's by default), as a session's `pushed` involvement maps it - without its task link of the
+    core pull request when not `mapped` (a repository the hub does not keep as core) -, with its own setting `value`
+    (None: none, `inherit`). Its key."""
+    desk = checkpoints.outbox.desk
+    group = str(desk.wg) if wg is None else wg
+    repo = _mapped(checkpoints, TAG)
+    session, involvement = uuid7(), uuid7()
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, now())",
+        group,
+        epoch,
+        OTHER_TAG,
+        task,
+        session,
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'pushed', %s, now(), now())",
+        involvement,
+        group,
+        epoch,
+        OTHER_TAG,
+        task,
+        session,
+        SEALED,
+    )
+    if mapped:
+        desk.execute(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role,"
+            " source, at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', now())",
+            involvement,
+            desk.org,
+            repo,
+            NUMBER,
+            task,
+            session,
+            involvement,
+        )
+    if value is not None:
+        desk.execute(
+            "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+            " VALUES (%s, %s, %s, %s, '{}', %s, now())",
+            group,
+            epoch,
+            OTHER_TAG,
+            value,
+            checkpoints.scene.writer.id,
+        )
+    return (group, epoch, OTHER_TAG)
+
+
+def setting_of(checkpoints: Checkpoints, key: tuple[str, int, str]) -> str:
+    [(found,)] = checkpoints.outbox.desk.rows(
+        "SELECT setting FROM hub.pr_link_auto_merge WHERE wg_id = %s AND epoch = %s AND tag = %s", *key
+    )
+    return str(found)
+
+
+def test_a_persons_inherit_takes_back_the_off_of_another_link_of_the_pull_request(checkpoints: Checkpoints) -> None:
+    """Review 1 of #2085: the agent tool's `pr auto-merge ... inherit` sets the task's newest link; an `off` of an older
+    link (or of another task's link) of the same pull request in the workgroup is taken back with it, audited as that
+    link's setting, so the person's newer word frees the pull request; the order merges again."""
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value="off")
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert setting_of(checkpoints, key) == "inherit"
+    rows = audit_rows(checkpoints.outbox.desk, store.AUDIT_SETTING)
+    assert [(row[3]["epoch"], row[3]["setting"]) for row in rows][-1] == (2, "inherit")
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found["state"] == "merging", found
+
+
+def asked(checkpoints: Checkpoints, key: tuple[str, int, str], task: str) -> None:
+    """A person's `asked` row as the link's newest involvement (`contexts.involvement.ask`, `pr fix-conflicts`): it
+    writes no task link of the core pull request."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, user_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'asked', %s, now() + interval '1 hour', now())",
+        uuid7(),
+        *key,
+        task,
+        checkpoints.scene.writer.id,
+        SEALED,
+    )
+
+
+@pytest.mark.parametrize(
+    ("bound", "holds"),
+    [("merged", False), ("closed", True), ("asked_on_off", True), ("asked_on_held", True), ("not_core", False)],
+)
+def test_an_off_holds_from_every_link_but_a_merged_one_of_the_same_core_pull_request(
+    checkpoints: Checkpoints, bound: str, holds: bool
+) -> None:
+    """Review 2 of #2085 at 2791950c and 561cbb31, Review 1 at e06df2f9: the pull requests held `off` are those of
+    links set `off` that are not `merged`, each the pull request of the link's newest involvement row with a task link,
+    as the decision ties a link to it. An `off` link booked `merged` holds nothing any more; one booked `closed` still
+    holds - its pull request may have been reopened since, and the link keeps `closed` until its device reads it again;
+    a person's `asked` row as the newest row of the `off` link or of the held link changes nothing (it has no task
+    link); and a link without any task link (a repository the hub does not keep as core) neither holds nor is held."""
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value="off", mapped=bound != "not_core")
+    desk = checkpoints.outbox.desk
+    if bound in ("merged", "closed"):
+        desk.execute(
+            "UPDATE hub.pr_link SET outcome = %s, outcome_at = now(), outcome_seen_at = now()"
+            " WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            bound,
+            *key,
+        )
+    elif bound == "asked_on_off":
+        asked(checkpoints, key, task)
+    elif bound == "asked_on_held":
+        asked(checkpoints, (str(desk.wg), 1, TAG), task)
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    if holds:
+        assert found == {"state": "waiting", "reason": None, "attempt": None}
+        assert requests(checkpoints) == []
+    else:
+        assert found["state"] == "merging", found
+
+
+def task_link(checkpoints: Checkpoints, key: tuple[str, int, str], task: str, number: int) -> None:
+    """A newer `pushed` involvement row of the link `key` with its task link of core pull request `number`."""
+    desk = checkpoints.outbox.desk
+    involvement, session = uuid7(), uuid7()
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'pushed', %s, now() + interval '1 hour', now())",
+        involvement,
+        *key,
+        task,
+        session,
+        SEALED,
+    )
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', now() + interval '1 hour')",
+        involvement,
+        desk.org,
+        _mapped(checkpoints, TAG),
+        number,
+        task,
+        session,
+        involvement,
+    )
+
+
+def test_the_setting_row_follows_the_task_links_of_its_link(checkpoints: Checkpoints) -> None:
+    """Review 2 of #2085 at 982bf3ce: the setting row keeps its link's core pull request
+    (`hub.pr_link_auto_merge_pull()`), so the check probes the pull request. An `off` set while its link has no task
+    link yet holds once the task link arrives; a link whose newer task link names another pull request holds that one
+    and no longer the first."""
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value="off", mapped=False)
+    desk = checkpoints.outbox.desk
+    assert desk.rows("SELECT repo_id, number FROM hub.pr_link_auto_merge WHERE epoch = 2") == [(None, None)]
+    task_link(checkpoints, key, task, NUMBER)
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found == {"state": "waiting", "reason": None, "attempt": None}
+    assert requests(checkpoints) == []
+    task_link(checkpoints, key, task, NUMBER + 1)
+    assert desk.rows("SELECT number FROM hub.pr_link_auto_merge WHERE epoch = 2") == [(NUMBER + 1,)]
+    [after] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert after["state"] == "merging", after
+
+
+def test_an_off_of_another_workgroups_link_stays(checkpoints: Checkpoints) -> None:
+    """The person's setting takes back only the `off` of links of its own workgroup: an `off` of a link of another
+    workgroup of the same pull request stays and still holds it."""
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value="off", wg=str(uuid7()))
+    assert setting(checkpoints, "on")[0] == 200
+    assert setting_of(checkpoints, key) == "off"
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found == {"state": "waiting", "reason": None, "attempt": None}
+    assert requests(checkpoints) == []
+
+
+def link_of(checkpoints: Checkpoints, key: tuple[str, int, str]) -> store.Link:
+    with checkpoints.outbox.desk.hub.pool.connection() as connection:
+        return store.links(connection, [key])[key]
+
+
+def requests(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
+    return [tuple(row) for row in checkpoints.outbox.desk.rows("SELECT state, reason FROM hub.merge_request")]
+
+
+def covered(checkpoints: Checkpoints) -> str:
+    """The scene's link set `inherit`, the workgroup handing over to the executor and a person's merge order covering
+    the task's owner: every condition but the class holds, the order lifts the class. The task."""
+    task, _session, _identity = ready(checkpoints)
+    assert setting(checkpoints, "inherit")[0] == 200
+    decided(checkpoints, merge_item(facts(guard="pending")))  # maps the link to its core pull request
+    kept(checkpoints)
+    policy.set_hand_over(True)
+    status, body = order(checkpoints, person_id=owner(checkpoints, task), repo="Invented-Org/invented-core")
+    assert status == 200, body
+    return task
+
+
+@pytest.mark.parametrize("other", ["same_task_other_session", "other_task"])
+def test_an_off_of_another_link_of_the_pull_request_holds_it(checkpoints: Checkpoints, other: str) -> None:
+    """The incident: the scene's link `inherit` under a merge order, another link of the same pull request `off` - of an
+    older session of the same task (another key epoch) or of another task. The hub orders nothing, and the scene's link
+    shows the effective setting `off`."""
+    task = covered(checkpoints)
+    owner_task = task if other == "same_task_other_session" else checkpoints.outbox.session()[0]
+    other_link(checkpoints, owner_task, epoch=2, value="off")
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found == {"state": "waiting", "reason": None, "attempt": None}  # the answer of a link set `off` itself
+    assert requests(checkpoints) == []
+    answer = shown(checkpoints)
+    assert (answer["setting"], answer["effective"]) == ("off", False)
+    assert [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, store.AUDIT)].count("ordered") == 0
+
+
+def test_without_an_off_the_merge_order_merges_as_before(checkpoints: Checkpoints) -> None:
+    """The control: the other link `inherit` (or `on`) holds nothing, so the order merges through the scene's link."""
+    task = covered(checkpoints)
+    other_link(checkpoints, task, epoch=2, value="inherit")
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found["state"] == "merging", found
+    assert requests(checkpoints) == [("queued", None)]
+
+
+def test_the_newest_sessions_off_holds_an_older_and_a_later_link(checkpoints: Checkpoints) -> None:
+    """The scene's link `off` (the newest session's): an older link left `inherit`, and a link a later session creates,
+    count as `off` as well - a new session's link takes the opt-out over."""
+    task = covered(checkpoints)
+    assert setting(checkpoints, "off")[0] == 200
+    key = other_link(checkpoints, task, epoch=2, value=None)
+    later = link_of(checkpoints, key)
+    assert (later.setting, later.candidate) == ("off", False)
+    # the scene's own `off` taken back: the later link is `inherit` again
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert link_of(checkpoints, key).setting == "inherit"
+
+
+def test_the_executor_refuses_a_queued_request_once_any_link_is_set_off(checkpoints: Checkpoints) -> None:
+    """Checked again at the hand-over: a request of the hub's merge order path queued before the opt-out is refused
+    `opt_out` right before the write, and nothing is written; the link's next report takes the end as the hub's own stop
+    (`STOPPED_BY_HUB`), which counts nothing against the head."""
+    engine, writer = Engine(), Writer()
+    merging_policy_configure(engine)
+    task = covered(checkpoints)
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found["state"] == "merging"
+    other_link(checkpoints, task, epoch=2, value="off")
+    hub = checkpoints.outbox.hub
+    executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer)
+    assert writer.calls == []
+    assert requests(checkpoints) == [("refused", "opt_out")]
+    [after] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert after == {"state": "waiting", "reason": None, "attempt": None}  # `off` now: no candidate, nothing again
+    assert requests(checkpoints) == [("refused", "opt_out")]
+    [(refusals,)] = checkpoints.outbox.desk.rows("SELECT refusals FROM hub.auto_merge_state WHERE tag = %s", TAG)
+    assert refusals == 0
+
+
+def test_the_open_count_agrees_with_the_answer(checkpoints: Checkpoints) -> None:
+    """`store.WAITING_SQL` (the workgroup's count of waiting links) agrees with the link's answer: a link held by an
+    `off` of another link of its pull request is no waiting link."""
+    task = covered(checkpoints)
+    other_link(checkpoints, task, epoch=2, value="off")
+    desk = checkpoints.outbox.desk
+    statement = (
+        "SELECT count(*) FILTER (WHERE "
+        + store.WAITING_SQL
+        + ") FROM hub.pr_link"
+        + store.WAITING_JOINS
+        + " WHERE pr_link.wg_id = %s AND pr_link.tag = %s"
+    ).format(link="pr_link")
+    assert desk.rows(statement, desk.wg, TAG) == [(0,)]
+    assert shown(checkpoints)["state"] is None
