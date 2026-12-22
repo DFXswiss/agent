@@ -9,8 +9,10 @@ decision. It turns true when a change raises `policy.GATE_WORK_MINIMUM` to `poli
 - while `GATE_WORK_MINIMUM` is below 7 (the pin, `pin_problems`): a runner of version 6 still gets gate work and takes
   the base's own `review2_model` from its own policy, so the hub must decide exactly that model for `develop`, in its
   own decision and in `review2_models` of the device state;
-- once a change raises it to 7 (the strict half, `strict_problems`), that change is red until all of this holds, so it
-  cannot merge before #1939 and the hub's refusals of gate work:
+- once a change raises it to 7 (the strict half, `strict_problems`), the light check `check` is red on that change until
+  all of this holds (#1939 and the hub's refusals of gate work first). The hub's own merges (`github.merge`,
+  auto-merge) need the light checks on the head; develop requires no check and a merge by hand is never held, so a
+  person who merges that change by hand keeps the order its pull request states:
   - no runner module of this release decides Ready (WP-29b, #1939): the allow-lists of
     `tests/platform/hub/device/test_runner_minimum_vm_only.py` hold no pending gate (`PENDING` empty), and the
     runner's Ready rule (`agent_runner.github.ready_rule`) reads no review rule and no Review 2 model;
