@@ -206,11 +206,12 @@ def _hub_each(
     caplog: pytest.LogCaptureFixture,
     tries: int = TRIES,
     before: Callable[[], object] = lambda: None,
+    after: Callable[[], object] = lambda: None,
 ) -> list[tuple[float, float]]:
     """`(hub, client)` seconds of each of `tries` requests, as #1942's timing test measures them: the hub's own measure
     of the request (ADR-1191 section 2, the line `hub.request ... ms=` of `agent_hub.http.timing`: from the hand-over of
-    the request to the last byte of its answer) and the client's; `before` runs ahead of each, outside the measure. Each
-    call makes exactly one request."""
+    the request to the last byte of its answer) and the client's; `before` and `after` run around each, outside the
+    measure. Each call makes exactly one request."""
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     found = []
     for _ in range(tries):
@@ -222,7 +223,44 @@ def _hub_each(
         lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
         assert len(lines) == 1, [record.getMessage() for record in caplog.records]
         found.append((float(lines[0].group(3)) / 1000, client))
+        after()
     return found
+
+
+def _only_scene_device(keys: Keys) -> None:
+    """Only the scene's device acts in the admin organizations: the other one goes offline, so every new session is
+    placed where its decision runs over their released subscriptions."""
+    keys.execute(
+        "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s AND disconnected_at IS NULL",
+        keys.hub.clock(),
+        keys.bill.scene.other_device.id,
+    )
+
+
+def _shared_starts(keys: Keys) -> dict[str, int]:
+    """The private organization's decisions of a new main session (`hub.access_decision`, trigger start) by source."""
+    return dict(
+        keys.rows(
+            "SELECT source, count(*) FROM hub.access_decision WHERE org_id = %s AND trigger = %s GROUP BY source",
+            keys.org,
+            access.START,
+        )
+    )
+
+
+def _each_decided_shared(keys: Keys) -> Callable[[], object]:
+    """An `after` of `_hub_each`: the request just measured made exactly one decision of a new main session, and its
+    source is `shared`, so the request walked the admin organizations' released subscriptions."""
+    seen = [_shared_starts(keys)]
+
+    def check() -> None:
+        now = _shared_starts(keys)
+        before = seen[0]
+        grown = {source: count - before.get(source, 0) for source, count in now.items() if count != before.get(source)}
+        assert grown == {access.SHARED: 1}, grown
+        seen[0] = now
+
+    return check
 
 
 def _ms(found: list[tuple[float, float]], index: int) -> list[float]:
@@ -362,7 +400,9 @@ def test_a_new_task_of_the_private_organization_is_measured(
     The route is no open call (ADR-1191 section 5), so it carries the whole bound; at this volume (180 candidates) the
     decision is cheap enough with pull request #1942, merged before this test's; at 1,000 candidates it is not, this
     feature's own overrun until option C (#1963, `docs/platform/hub-call-inventory.md`, V7; ADR-1907 section 7). Each
-    request is judged by the hub's own measure (`_hub_each`); the client's is printed beside it."""
+    request is judged by the hub's own measure (`_hub_each`); the client's is printed beside it. The scene's other
+    device is offline (`_only_scene_device`), and each timed request's decision of its new main session must have the
+    source `shared` (`_each_decided_shared`): every request walks the admin organizations' released subscriptions."""
     writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
     kinds: list[str] = []
 
@@ -371,7 +411,8 @@ def test_a_new_task_of_the_private_organization_is_measured(
         _ok(response)
         kinds.append(response.json()["task"]["combination"]["access_kind"])
 
-    found = _hub_each(created, caplog)
+    _only_scene_device(keys)
+    found = _hub_each(created, caplog, after=_each_decided_shared(keys))
     figure = max(hub for hub, _client in found)
     print(
         f"\nE-87 POST /v1/tasks (private organization): hub {figure * 1000:.1f} ms (slowest); access kinds"
@@ -402,7 +443,8 @@ def test_a_new_task_of_the_private_organization_before_the_signature_job(
     `subscriptions.warm_signatures` has run (module docstring, "The state before the job"): each of `BEFORE_JOB`
     requests after `_restart`, so its decision checks every candidate's signature itself. Listed in `KNOWN_OVER` as
     part of #1942's known violation V7 of that state: measured and printed, deciding no verdict; were it not listed, a
-    request at 100 ms or more would fail."""
+    request at 100 ms or more would fail. As in the warm test, the other device is offline and each request's decision
+    must have the source `shared`."""
     known_rows_hold()
     writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
     kinds: list[str] = []
@@ -412,7 +454,8 @@ def test_a_new_task_of_the_private_organization_before_the_signature_job(
         _ok(response)
         kinds.append(response.json()["task"]["combination"]["access_kind"])
 
-    found = _hub_each(created, caplog, BEFORE_JOB, lambda: _restart(keys))
+    _only_scene_device(keys)
+    found = _hub_each(created, caplog, BEFORE_JOB, lambda: _restart(keys), _each_decided_shared(keys))
     call, state = "POST /v1/tasks", known_check.STATES[2]
     count, slowest = sum(1 for hub, _client in found if hub >= BOUND), max(hub for hub, _client in found) * 1000
     row = KNOWN_OVER.get((call, state))
@@ -453,13 +496,7 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     of the admin organizations' released subscriptions. Each request is judged by the hub's own measure (`_hub_each`);
     the client's is printed beside it."""
     writer, desk, ops = keys.bill.scene.writer, keys.bill.meter.desk, keys.bill.meter.ops
-    # only the scene's device acts in the admin organizations: the other one is offline, so every new session is
-    # placed where its decision runs over their released subscriptions
-    keys.execute(
-        "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s AND disconnected_at IS NULL",
-        keys.hub.clock(),
-        keys.bill.scene.other_device.id,
-    )
+    _only_scene_device(keys)
     tasks = [_ended(keys) for _ in range(TRIES)]
     _task, parent = ops.session(keys.device)
     desk.set_capacity(
