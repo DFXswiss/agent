@@ -4449,7 +4449,8 @@ SINGLE_GRANTS: dict[str, set[str]] = {
     "job_memory": {"SELECT", "INSERT"},
     # a report is inserted once, never changed, and deleted by the fold pass that folded it: the owner's explicit
     # exception to E-66 of 2026-12-22 for exactly these rows (ADR-1914 gap G6, KONZEPT part D); UPDATE only of the
-    # identity `id`, for the row lock of the fold's FOR UPDATE SKIP LOCKED, which no table right shows
+    # identity `id`, for the row lock of the fold's FOR UPDATE SKIP LOCKED, which no table right shows; the trigger
+    # `github_budget_report_no_update` refuses every UPDATE (tests/platform/hub/monitoring/test_github_capacity.py)
     "github_budget_report": {"SELECT", "INSERT", "DELETE"},
 }
 """Tables whose writer grant `test_writer_rights` names one by one."""

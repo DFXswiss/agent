@@ -1206,6 +1206,7 @@ board).
   - Columns: `id` bigint identity PK, `device_id` uuid FK `device`, `received_at`, `budgets` jsonb (a list, one entry per budget)
   - Notes: each central executor's report of `POST /v1/device/github-budgets` as its request received it, held for the job `github_budgets.fold` (class `owner-exception`; ADR-1914 section 2b, hub migration `20261221151506_github_capacity`); not exported.
     The job folds it into `github_budget_hour`, `github_limit_change`, `github_call_hour`, `github_task_hour` and the defect signal and deletes the row in the same transaction: the owner's explicit exception to E-66 of 2026-12-22 for exactly these rows (ADR-1914 gap G6, KONZEPT part D); the writer holds SELECT, INSERT and DELETE on it, and UPDATE only of the identity `id` for the fold's row lock.
+    The trigger `github_budget_report_no_update` (`hub.refuse_change()`, enabled always) refuses every UPDATE, also `SET id = DEFAULT`, so a report is inserted, locked and deleted, never changed; a row lock fires no trigger.
     Only a report the fold needs keeps a row (requests counted or held, a breakdown, or a word that moved); a row takes 1.9 KB stored at production's shape and 16.9 KB at the contract's maximum, about 8,640 rows a day per active executor, which kept forever would take 6 to 26 GB a year each (ADR-1914 Consequences); the table holds only the reports of the last seconds.
 - Table: `github_limit_change`
   - Columns: (`identity`, `resource`, `at`) PK, `rate_limit`; index (`at`)

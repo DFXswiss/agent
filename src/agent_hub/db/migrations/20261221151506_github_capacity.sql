@@ -86,9 +86,13 @@ CREATE TABLE hub.github_budget_report (
 
 REVOKE ALL ON hub.github_budget_report FROM PUBLIC;
 GRANT SELECT, INSERT, DELETE ON hub.github_budget_report TO {writer};
--- the row lock of the fold's `FOR UPDATE SKIP LOCKED` needs an UPDATE right on one column; on `id`, an identity
--- `GENERATED ALWAYS`, no statement can change a value with it
+-- the row lock of the fold's `FOR UPDATE SKIP LOCKED` needs an UPDATE right on one column, here only on `id`; an
+-- explicit value of the identity is refused, but `SET id = DEFAULT` would renumber a row, so the trigger below refuses
+-- every UPDATE of the table (a row lock fires no trigger): a report is inserted, locked and deleted, never changed
 GRANT UPDATE (id) ON hub.github_budget_report TO {writer};
+CREATE TRIGGER github_budget_report_no_update BEFORE UPDATE ON hub.github_budget_report
+  FOR EACH ROW EXECUTE FUNCTION hub.refuse_change();
+ALTER TABLE hub.github_budget_report ENABLE ALWAYS TRIGGER github_budget_report_no_update;
 REVOKE ALL ON hub.github_limit_change FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.github_limit_change TO {writer};
 REVOKE ALL ON hub.github_budget_hour FROM PUBLIC;

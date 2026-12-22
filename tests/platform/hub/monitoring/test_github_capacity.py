@@ -16,6 +16,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.github_budgets import capacity, defects, hub_meter, jobs, store
@@ -77,6 +78,26 @@ def test_the_request_keeps_the_report_and_the_job_folds_it_once(watch: Watch) ->
     assert fold(watch) == 0  # a folded report is never folded again
     assert _hours(watch) == [(6750, 4000, 5, 1)]
     assert rows("SELECT count(*) FROM hub.audit WHERE action = 'github.quota_wait'") == [(1,)]
+
+
+def test_the_writer_never_changes_a_report_but_locks_and_deletes_it(watch: Watch) -> None:
+    """ADR-1914 gap G6: the owner's exception to E-66 covers only the fold's delete. The writer's UPDATE right on `id`
+    exists for the row lock of `FOR UPDATE SKIP LOCKED`; the trigger `github_budget_report_no_update` refuses every
+    UPDATE, also `SET id = DEFAULT`, which the identity alone would let renumber a row, while the lock and the fold's
+    delete still work."""
+    _hour(watch, 0)
+    sent = item(watch, 4000, counted={"read": 5})
+    assert test_github_budgets.report(watch, watch.shared, sent).status_code == 200
+    ids = watch.desk.rows("SELECT id FROM hub.github_budget_report")
+    assert len(ids) == 1
+    with watch.hub.pool.connection() as connection, pytest.raises(psycopg.errors.RaiseException):
+        connection.execute("UPDATE hub.github_budget_report SET id = DEFAULT")
+    assert watch.desk.rows("SELECT id FROM hub.github_budget_report") == ids
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        locked = connection.execute(store.FOLD_ROWS, (store.FOLD_MAX_REPORTS,)).fetchall()
+    assert [(row[0],) for row in locked] == ids
+    assert fold(watch) == 1
+    assert watch.desk.rows("SELECT count(*) FROM hub.github_budget_report") == [(0,)]
 
 
 def test_a_failed_pass_neither_folds_nor_deletes_its_reports(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:

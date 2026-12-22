@@ -28,7 +28,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Routes: 581 rows (route and method, the five WebSockets included, recounted by #1863 from the route table of this file after its merge of `develop` c4647440, whose eleven new rows of [P9](#p9) and [M61](#m61) the counts did not hold yet, the three rows added by #1828 and the row of #1831), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 132 rows - 92 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 40 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
-- Since #1914: the new routes `GET /v1/platform/github-capacity` and `GET /v1/platform/github-capacity/breakdown` and the changed `POST /v1/device/github-budgets`, until then not measured, hold as [M65](#m65); the counts above leave the three rows out.
+- Since #1914: the new routes `GET /v1/platform/github-capacity` and `GET /v1/platform/github-capacity/breakdown` hold as [M66](#m66), and the changed `POST /v1/device/github-budgets`, until then not measured, is with its job `github_budgets.fold` the violation [V60](#v60); the counts above leave the three rows out.
+- #1914 named its entry M65 until it took `develop` (#1948 had taken M65 first); the ID is M66.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
@@ -1721,7 +1722,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Load: the served hub (`scripts/hub_test_server.py`) on the volume data set of KOR-35 (`scripts/hub_test_volume.py`); eight threads of signed device reads of the volume device of eleven paths (below) for 600 s, with live session events at 50 per second.
 - The load asked eleven paths: nine routes, the six of this entry, [V1](#v1), [V55](#v55) and [V56](#v56), and two paths that match no device route.
 - Those two are `GET /v1/device/pr-links` without its parameters and a `GET` of `/v1/device/github-budgets` (a `POST` route); the web build's catch-all `GET /{rest:path}` answered them with 404 ([M40](#m40)).
-- So `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` and `POST /v1/device/github-budgets` were not measured; the latter holds since #1914 as [M65](#m65).
+- So `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` and `POST /v1/device/github-budgets` were not measured; the latter is since #1914 the violation [V60](#v60) with its job `github_budgets.fold`.
 - Counted from the 250th `GET /v1/device/state` on, since the first calls meet the cold database of the restored data set.
 - Runs: base a5bcdce (run 12, an in-process memory probe that walks every object every 30 s) and #1863's code (run 13 with the probe, run 14 without it, the slowest single requests named per run).
 - Cells over 100 ms, `GET /v1/device/tasks/{task}`: median 66 / 66 / 76 ms, p99 139 / 142 / 163 ms, slowest 218.2 / 183.8 / 205.0 ms, over 100 ms 11.9 % / 13.1 % / 23.9 % of 4,090 / 3,621 / 3,585 requests; its statements up to 138.0 ms.
@@ -1814,6 +1815,30 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - Under the held lock, three runs of 80 requests: 0 over 100 ms; slowest per kind changed 14.6, same 5.8, rejected 6.3, withdrawn 10.8 ms; the slowest statement of the job beside them 2.7 ms; every route row waited for its place (40 per run) and reached the chain in the order of the writes, the chain verified.
   - Each run sent its requests into one or two holds of 500 ms, because the requests no longer wait for them.
   - Without another holder, at the volume above: changed 8.8 / 7.6 / 3.3, the same one again 3.4 / 3.3 / 2.4; the job's statements at most 0.52 ms.
+  The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+
+### V60
+
+- Call: `POST /v1/device/github-budgets` (ADR-1914 section 2b, changed by #1914) and every pass of its hub job `github_budgets.fold` (new with #1914).
+  A pass is one transaction that takes the oldest budget reports the route kept, deletes them (gap G6, the owner's exception to E-66 of 2026-12-22) and writes the hours, the changes of the limit, the breakdown, the wait counters and last the audit rows of their holds.
+- The route itself on its current code: every request within 100 ms in every run of [M66](#m66) (slowest 59.74 ms).
+  On earlier code of #1914 it went over: on 2ea9666, whose request wrote the hours, the limit changes, the breakdown and the defects itself, the slowest of four runs were 151.31, 72.88, 64.86 and 59.48 ms (one request of 800 over).
+  With one statement per budget (fac9a7e) it took 107.89 ms, in pipeline mode single reports 106 to 139 ms, and a report of 3,200 labels 126 ms in one statement or 220 to 500 ms as one statement per budget.
+  So that work left the request, and a report carries at most 400 labels and 200 session counts.
+- Scene: `tests/platform/hub/monitoring/test_github_budgets_fold_timing.py`, 175,200 hour rows, 4,320,000 breakdown rows, 288,000 task rows and 300,000 audit rows; 100 rounds of the two largest reports the route takes (one report at the contract's maximum per pass); every pass, its hold of the global audit lock and, since 9275c94, its `COMMIT` measured on its own.
+- Run conditions of every figure here: a work VM with 1 core and PostgreSQL 16, the file run alone and serially under `coverage run`, as the job `timing` runs it; no run on a CI timing runner yet.
+- Within the bound: four runs on cd7eda0 (slowest pass 59.91, 40.86, 41.02, 57.95 ms, audit lock at most 34.33 ms), four on c8a239f (45.06, 52.33, 39.27, 54.31 ms), two on the split 12a0c96 (58.14, 87.62 ms; audit lock 26.12, 61.95 ms); on fffb43a, which appended each report's audit rows before folding the next, slowest passes 41.11 to 62.26 ms.
+- Cells over 100 ms (the fold), every run recorded:
+  - eaa4156 order (the reports deleted after the audit append, 32 reports per pass), two of two runs: `COMMIT` 104.8 and 116.4 ms; passes 142.85 and 155.89 ms; audit lock held 117.70 and 128.70 ms;
+  - fcd15ff (deleted before the writes, 32 reports per pass), one of six runs: one `COMMIT` 143.7 ms, its pass 182.38 ms, audit lock held 155.94 ms; the other five slowest passes 63.62, 58.57, 65.97, 53.50, 58.62 ms;
+  - 9275c94 (8 reports and a work of 250 per pass), run 1 of six: two consecutive passes 149.9 and 231.1 ms, their `COMMIT`s 113.8 and 194.0 ms (by the test 194.51 ms), audit lock held up to 205.24 ms; median `COMMIT` 0.79 ms.
+- Within the bound on 9275c94, runs 2 to 6, slowest pass / `COMMIT` / audit lock held in ms: 66.15 / 3.17 / 26.34, 56.28 / 3.35 / 18.32, 66.30 / 31.83 / 42.38, 49.67 / 3.10 / 21.02, 70.48 / 2.54 / 16.02; median `COMMIT` 0.60 to 0.76 ms.
+  Run 4 failed on another job's statement in the same environment: `DELETE FROM hub.browser_watch WHERE until <= %s` of develop's task `live.leases`, 100.8 ms.
+- Hypothesis, not proven: the overruns are stalls of the write-ahead log's flush on the work VM's disk - each is a `COMMIT` whose statements had ended, the median `COMMIT` stays under 1 ms, no checkpoint was logged during the passes of fcd15ff's failed run, and a job of develop overran in the same environment.
+  The test folds one report at the contract's maximum per pass, which the lower bounds of 9275c94 do not shrink, so the WAL of that `COMMIT` did not grow or shrink with them.
+- Open measurement: the fold file on a CI timing runner (job `timing`), which tells a disk of the work VM from the work of the pass.
+- Measured: 2026-12-21 and 2026-12-22 by #1914 at the hub (`agent_hub.http.timing` for the route, the whole transaction of each pass and its `COMMIT` for the job) on a work VM with 1 core and PostgreSQL 16, serially under coverage.
+- Repair: none; no bound was raised.
   The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
 
 ## Held
@@ -1926,24 +1951,21 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The job `pulls.open_history` at the same volume, every statement of its pass: the counts (`overview.counts`) at most 3.3 ms, each page of 250 open pull requests with their responsible person (`history.PERSONS`) at most 2.8 ms.
 - Measured: 2026-12-19 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/pulls/routes/test_open_history_timing.py` on a work VM with 2 cores and PostgreSQL 16; the test asserts every request and every statement within 100 ms.
 
-### M65
+### M66
 
-- Calls of #1914 (ADR-1914): `GET /v1/platform/github-capacity?hours=168`, `GET /v1/platform/github-capacity/breakdown` (24 hours, top 25), `POST /v1/device/github-budgets` at the contract's maximum, every pass of the job `github_budgets.fold` and every pass of the job `github_budgets.hub_meter`.
+- Calls of #1914 (ADR-1914): `GET /v1/platform/github-capacity?hours=168`, `GET /v1/platform/github-capacity/breakdown` (24 hours, top 25) and every pass of the job `github_budgets.hub_meter`.
+- `POST /v1/device/github-budgets` and its job `github_budgets.fold`, which folds the reports the route keeps, are the violation [V60](#v60): the route's earlier code went over 100 ms (below) and the fold's `COMMIT` did; the figures of the report below share this entry's scene, and V60 lists every one over 100 ms.
 - The report at its maximum, two forms, each run 100 times: 64 budgets, each with holds in every lane (192 audit and counter rows) and 200 sessions of the window, and a breakdown of 400 labels and 200 session counts in the whole report (the hub's bound per report) - spread over every budget, or in one budget (about 580 KB each, below the body bound of 1 MiB).
 - Its request writes the words, the minutes, the windows and the kept report (`store.record`); the job `github_budgets.fold` deletes the reports it takes and writes the hours, the changes of the limit, the breakdown and the defects in one transaction, run in the test after each report until no report is left (ADR-1914 section 2b and gap G6).
 - Volume: `hub.github_budget_hour` with 20 budgets of a year of hours (175,200 rows), `hub.github_budget_count` with 10 budgets of 30 days of minutes (432,000 rows), `hub.github_call_hour` with 20 budgets of 30 days at 300 labels an hour (4,320,000 rows), `hub.github_task_hour` with 20 tasks per budget and hour (288,000 rows), 300,000 audit rows.
 - Four runs on #1914's head cd7eda0 (the heads after it change only documents), median / p99 / slowest in ms; no request, pass or statement over 100 ms in any run:
   - report (200 requests a run): 21.48 / 29.41 / 39.92, 21.93 / 29.23 / 48.04, 22.22 / 33.59 / 56.44, 21.41 / 26.01 / 36.13;
-  - pass of `github_budgets.fold` (200 a run, one report at the contract's maximum each): 31.01 / 41.40 / 59.91, 31.93 / 36.87 / 40.86, 31.83 / 38.95 / 41.02, 31.25 / 37.35 / 57.95;
-  - the time a fold pass holds the global audit lock, from the start of its audit append to the end of its commit: 8.61 / 13.90 / 21.58, 8.92 / 10.54 / 12.23, 8.96 / 12.82 / 13.92, 8.60 / 11.34 / 34.33;
   - capacity: 22.52 / 25.08 / 26.38, 23.13 / 25.48 / 28.06, 23.34 / 30.13 / 31.78, 22.45 / 25.39 / 27.18;
   - breakdown: 42.29 / 51.58 / 59.31, 42.62 / 48.49 / 68.54, 43.34 / 67.15 / 67.95, 42.17 / 57.64 / 60.75;
   - pass of `github_budgets.hub_meter`: 1.96 / 2.48 / 2.55, 2.31 / 2.73 / 2.79, 2.47 / 3.16 / 3.18, 2.09 / 2.76 / 2.85.
 - Four runs on #1914's head c8a239f, whose request keeps a budget with the device's merged word of its window (the heads after it change only documents), median / p99 / slowest in ms, none over 100 ms:
-  - report: 21.55 / 28.64 / 34.78, 22.29 / 26.55 / 35.32, 21.43 / 25.78 / 30.36, 22.00 / 29.42 / 34.09;
-  - fold pass: 31.52 / 36.52 / 45.06, 31.90 / 41.66 / 52.33, 31.49 / 37.87 / 39.27, 31.68 / 38.56 / 54.31;
-  - audit lock held: 8.69 / 10.34 / 11.70, 9.00 / 12.73 / 18.29, 8.83 / 11.28 / 11.85, 8.83 / 11.14 / 15.85.
-- A fold pass writes all its reports in one statement per kind, keys sorted, the audit rows last (`store._Pass`); on fffb43a, which appended the audit rows of each report before folding the next, the report took 22.02 to 23.10 ms median and 33.57 to 49.45 ms slowest and the pass 30.15 to 31.18 ms median and 41.11 to 62.26 ms slowest in four runs.
+  - report: 21.55 / 28.64 / 34.78, 22.29 / 26.55 / 35.32, 21.43 / 25.78 / 30.36, 22.00 / 29.42 / 34.09.
+- On fffb43a, whose fold appended the audit rows of each report before folding the next, the report took 22.02 to 23.10 ms median and 33.57 to 49.45 ms slowest in four runs.
 - A kept report row takes 1,853 bytes stored at production's shape (12 budgets, 36 labels, 12 session counts), 8,116 bytes with 360 labels and 16,882 bytes at the contract's maximum (`pg_column_size` of the row, jsonb compressed); since the owner's decision of 2026-12-22 (ADR-1914 gap G6) the fold deletes each row in the pass that folds it, so the table holds only the reports not folded yet.
 - Before the fold, the report wrote the hours, the changes of the limit, the breakdown and the defects in its request: on 2ea9666 its slowest of four runs were 151.31, 72.88, 64.86 and 59.48 ms (median about 52 ms), one request of 800 over the bound, so that work left the request.
 - The report writes the minutes and windows of all its budgets in one statement each: with one statement per budget for everything (head fac9a7e) a rerun of the same test took 69.30 / 83.98 / 107.89 ms, over the bound.
@@ -1959,23 +1981,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   - capacity: 31.20 / 41.95 / 42.81, 30.87 / 32.53 / 46.12;
   - breakdown: 48.46 / 65.93 / 86.79, 43.58 / 48.13 / 65.78;
   - report: 27.17 / 41.54 / 50.64, 25.64 / 37.28 / 46.10;
-  - fold pass: 37.81 / 55.76 / 58.14, 37.84 / 62.08 / 87.62;
-  - audit lock held: 12.26 / 18.44 / 26.12, 12.23 / 36.97 / 61.95;
   - hub meter pass: 3.75 / 4.71 / 7.70, 3.62 / 7.61 / 9.54.
-- With the deletion of gap G6 (owner's decision of 2026-12-22), the same fold file, serial under coverage on the 1-core work VM, median / p99 / slowest in ms:
-  - a pass that deletes its reports after the audit append failed both runs: COMMIT took 104.8 and 116.4 ms (passes up to 142.85 and 155.89 ms, the audit lock held up to 117.70 and 128.70 ms), so the pass deletes its reports before its writes and the audit lock stays its last lock;
-  - with the delete first, six runs, fold pass 38.49 / 61.15 / 63.62, 38.75 / 44.35 / 58.57, 38.85 / 67.32 / 182.38, 38.06 / 56.59 / 65.97, 37.05 / 47.27 / 53.50, 37.78 / 51.20 / 58.62, audit lock held at most 26.19, 17.31, 155.94, 17.97, 18.28, 22.63;
-  - the third of these runs failed on one pass whose COMMIT took 143.7 ms, with no other statement over 100 ms and no checkpoint logged during the passes; the other five held every pass and statement within 100 ms;
-  - report (one run): 28.13 / 43.07 / 59.74.
-- With a quarter of the work per pass (`store.FOLD_MAX_REPORTS` 8, `store.FOLD_MAX_WEIGHT` 250, ADR-1914 section 2b) and the COMMIT of each pass measured on its own, six fold runs and two report runs, same VM, median / p99 / slowest in ms:
-  - run 1 failed: two consecutive passes took 149.9 and 231.1 ms, their COMMITs 113.8 and 194.0 ms (the guard's figures); fold pass 37.32 / 60.90 / 231.07, COMMIT 0.79 / 24.81 / 194.51, audit lock held 11.83 / 35.56 / 205.24;
-  - run 2 passed: fold pass 37.00 / 48.21 / 66.15, COMMIT 0.65 / 2.20 / 3.17, audit lock held 11.63 / 16.07 / 26.34;
-  - run 3 passed: fold pass 36.84 / 47.99 / 56.28, COMMIT 0.64 / 2.10 / 3.35, audit lock held 11.54 / 15.07 / 18.32;
-  - run 4 failed on a statement of another job, `DELETE FROM hub.browser_watch WHERE until <= %s` of the task `live.leases` (100.8 ms); the fold's own: pass 37.36 / 47.80 / 66.30, COMMIT 0.76 / 2.90 / 31.83, audit lock held 11.96 / 20.37 / 42.38;
-  - run 5 passed: fold pass 36.13 / 45.75 / 49.67, COMMIT 0.60 / 2.20 / 3.10, audit lock held 11.42 / 15.76 / 21.02;
-  - run 6 passed: fold pass 36.70 / 48.12 / 70.48, COMMIT 0.70 / 2.12 / 2.54, audit lock held 11.75 / 15.47 / 16.02;
-  - report: 24.88 / 35.75 / 52.77 and 25.86 / 34.67 / 35.78, both passed.
-  - The test folds one report at the contract's maximum per pass, which the lower bounds do not shrink (a pass always takes one report), so its COMMIT carries the same WAL as before; the median COMMIT is under 1 ms, and the failing COMMITs of run 1 are stalls of the WAL flush on the work VM's disk, not a growth of the work.
+- With the deletion of gap G6 (owner's decision of 2026-12-22), the report, serial under coverage on the 1-core work VM, median / p99 / slowest in ms: 28.13 / 43.07 / 59.74 (one run with 32 reports per fold pass), then 24.88 / 35.75 / 52.77 and 25.86 / 34.67 / 35.78 (8 reports and a work of 250 per pass, 9275c94); all passed.
 - `POST /v1/device/outbox` (open in ADR-1191 sections 5 and 6) with one `session_wait` of `cause: github_quota` that names a new end: #1914 adds the counter upsert `defects.COUNT` and one append of the audit row `github.quota_wait` (`defects.session_wait`).
 - Measured in `tests/platform/hub/outbox/test_session_wait_timing.py` with 300,000 audit rows, 100 pushes each after a warm one, median / p99 / slowest in ms on 2ea9666, two runs: with the defect 8.17 / 15.26 / 18.40 and 7.83 / 13.16 / 18.87; before (develop's handler, the defect left out) 6.80 / 8.47 / 8.62 and 6.47 / 10.50 / 13.60; none over 100 ms.
 
@@ -2612,7 +2619,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/device/enroll` | device_enroll | plain | not measured |
 | GET | `/v1/device/fix-orders` | device | plain | violation [V17](#v17) |
 | POST | `/v1/device/fix-orders/{id}` | device | plain | violation [V17](#v17) |
-| POST | `/v1/device/github-budgets` | device | plain | holds [M65](#m65) |
+| POST | `/v1/device/github-budgets` | device | plain | violation [V60](#v60) |
 | GET | `/v1/device/github-events` | device | plain | not measured |
 | GET | `/v1/device/github-identities` | device | plain | not measured |
 | GET | `/v1/device/github-identities/{id}` | device | plain | not measured |
@@ -2897,8 +2904,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/platform/enrollments` | root | plain | not measured |
 | GET | `/v1/platform/fleet` | browser | plain | violation [V43](#v43) |
 | GET | `/v1/platform/github-budgets` | browser | plain | not measured |
-| GET | `/v1/platform/github-capacity` | browser | plain | holds [M65](#m65) |
-| GET | `/v1/platform/github-capacity/breakdown` | browser | plain | holds [M65](#m65) |
+| GET | `/v1/platform/github-capacity` | browser | plain | holds [M66](#m66) |
+| GET | `/v1/platform/github-capacity/breakdown` | browser | plain | holds [M66](#m66) |
 | GET | `/v1/platform/github-hooks` | browser | plain | not measured |
 | POST | `/v1/platform/github-hooks` | browser | plain | not measured |
 | POST | `/v1/platform/github-hooks/{id}/retire` | browser | plain | not measured |
