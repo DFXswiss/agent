@@ -2834,7 +2834,8 @@ Deltas of different subscriptions are not merged.
   These two items describe the
   state built today.
 - What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
-  reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
+  reads the state of the pull requests that have not ended, also a still-open one of a completed or closed task - a
+  merged or closed one never again, an open one at
   most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's
   operations would use (ADR-078) - only while the task owner still writes in the session's workgroup
   (`credentials.acting.writing_owner`, ADR-636; else that read is skipped as `owner_gone`) -, and reports the ended ones to

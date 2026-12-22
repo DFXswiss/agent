@@ -67,7 +67,9 @@ itself. It decides centrally **who** watches what and keeps the result:
   like every reported link: it stores no conflict, keeps no
   notice, starts no session and audits no `pr.conflict`, so a conflict first reported then counts as new once the task
   is reopened (`detected`). A link of a closed task that ended is assigned no more (a reopened pull request of a
-  closed task is seen again once a person reopens the task).
+  closed task is seen again once a person reopens the task). The device reads such a link only while it holds the
+  task's records: the wipe of a closed task (ADR-776, gate `pulls`) waits for the pull requests the task opened, not
+  for a person's or a `github.merge_base` link, which afterwards is reported `checking` and stays open.
   The conflict stays visible where the last report of the open task left it (`watch` of the link) and in `pr
   list`/`pr show`, which read a stored state the hub no longer calls current (older than `CURRENT_S`, `watches`) fresh
   through a device; a person who writes into the task reopens it as always, and its next session is told.

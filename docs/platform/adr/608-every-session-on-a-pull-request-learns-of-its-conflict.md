@@ -245,6 +245,9 @@ A closed task is never reopened by the watch.
 Its links stay assigned and found while they have no outcome and no stored state `merged` or `closed` (amendment of
 2026-12-22) and while their auto-merge outcome is pending (§1, ADR-695); a link with an outcome and no pending
 auto-merge outcome is not assigned, and a report of it is `found: false`.
+The device reads such a link only while it still holds the task's records: the wipe of a closed task (ADR-776) waits
+for the pull requests the task opened itself (gate `pulls`), not for a person's or a `github.merge_base` link, which
+afterwards is reported `checking` and keeps its last state - shown open, never dropped as finished.
 A report of such a link decides auto-merge and stores only `merged` or `closed` (so the link leaves the open list and
 its figures); any other state renews only the link's place in the assignment order (`polled_at`, a link without a row
 gets one `checking`) and stores no conflict, keeps no notice, starts no session and audits no `pr.conflict`, so a
