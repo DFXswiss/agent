@@ -1682,6 +1682,13 @@ class Estate:
                 " VALUES (%s, 1, 'tag', %s, %s, %s, %s)",
                 (wg, self.task, "K" * 42 + "Q", "sealed", now),
             ),
+            # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2)
+            (
+                "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at,"
+                " state, github_at, read_at, tried_at) VALUES (%s, 1, %s, %s, 'example-org/repo', 5, 'device', %s, %s,"
+                " 'merged', %s, %s, %s)",
+                (wg, "T" * 42 + "Q", org, self.session, now, now, now, now),
+            ),
             # its auto-merge setting and the hub's decision on it (ADR-695)
             (
                 "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
