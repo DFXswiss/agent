@@ -761,7 +761,7 @@
   "hub/monitoring/test_person_hour_migration.py": 0.5,
   "hub/monitoring/test_rollup.py": 9.3,
   "hub/monitoring/test_rollup_2h.py": 2.6,
-  "hub/monitoring/test_rollup_timing.py": 6.7,
+  "hub/monitoring/test_rollup_timing.py": 21.4,
   "hub/monitoring/test_runner_hours.py": 24.7,
   "hub/monitoring/test_runner_usage.py": 8.5,
   "hub/monitoring/test_series.py": 54.1,

@@ -211,7 +211,7 @@ bound (`TAKEN_IN_THROUGH`; migration `20261214164822_narrow_archives`): the arch
 deleted sample unless it counts (`RAN`) and was received no later than that - a sample that arrived after its bucket's
 rollup became final reached no rollup and is kept."""
 LOCK = "SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1 FOR UPDATE"
-"""The cursor's lock: one pass at a time across hub processes. It returns the cursor, which `ROLLUP` takes as its
+"""The cursor's lock: one pass at a time across hub processes. It returns the cursor, which `TOUCHED` takes as its
 parameter `since` (the pass moves the cursor only after `ROLLUP`)."""
 STARTED = "SELECT statement_timestamp()"
 """The start of a pass, read in a statement after `LOCK` returned: PostgreSQL does not hand the cursor row to waiting
@@ -225,10 +225,29 @@ sample whose transaction started before the newest one the pass read but committ
 rollup, and only below this bound does the pass assume, as its cursor does, that every transaction has committed. A
 sample received later counts as not taken in until a later pass raises the bound; if its bucket is final by then, it is
 copied."""
+TOUCHED = (
+    "SELECT DISTINCT n.entity_kind, n.entity_id, date_bin('300 seconds', n.ts, timestamptz 'epoch') AS bucket"
+    f" FROM hub.metric_sample n WHERE n.received_at > %(low)s AND n.received_at <= %(high)s AND {ran('n')}"
+)
+"""The buckets of the samples that count (`RAN`) received in `(low, high]`, read through `received_at`'s index: one
+slice of what a pass rolls up (`touched_buckets`). The bucket start is `date_bin` from the epoch, the same moment as
+`to_timestamp(floor(extract(epoch FROM ts) / 300) * 300)` without that expression's `numeric` arithmetic for every
+sample read (#2074)."""
+NEXT_RECEIVED = "SELECT min(received_at) FROM hub.metric_sample WHERE received_at > %(low)s"
+"""The first sample received after `low` (`received_at`'s index): where the next slice of `touched_buckets` starts when
+there is nothing before it (a pass after a long stop, or the first pass)."""
+INFINITY = datetime.max.replace(tzinfo=UTC)
+"""The open end of the last slice of `touched_buckets`."""
+SLICE = timedelta(seconds=60)
+"""The received span `TOUCHED` reads in one statement (#2074): one minute of every runner's samples (about 7,300 at
+1,817 entities sampled every 15 s, some 10 ms on a work VM with 1 core); a pass reads the ten minutes since its cursor
+less `LATE_COMMIT_SECONDS` in ten such statements, a pass after a long stop in as many as it needs."""
+CHUNK = 500
+"""The touched buckets `ROLLUP` takes in one statement (#2074): its time follows the buckets it rolls up, about 40 µs
+each on a work VM with 1 core, so a chunk stays far within ADR-1191's 100 ms however many buckets a pass touches."""
 ROLLUP = (
-    "WITH touched AS (SELECT DISTINCT n.entity_kind, n.entity_id,"
-    " to_timestamp(floor(extract(epoch FROM n.ts) / 300) * 300) AS bucket"
-    f" FROM hub.metric_sample n WHERE n.received_at > %(since)s - make_interval(secs => %(late)s) AND {ran('n')})"
+    "WITH touched AS (SELECT * FROM unnest(%(kinds)s::text[], %(ids)s::text[], %(buckets)s::timestamptz[])"
+    " AS t(entity_kind, entity_id, bucket))"
     f" INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, {', '.join(_UPDATED)})"
     " SELECT s.entity_kind, s.entity_id, t.bucket, (array_agg(s.device_id ORDER BY s.ts DESC))[1], count(*),"
     f" {', '.join(_VALUES)},"
@@ -242,13 +261,14 @@ ROLLUP = (
     f" {', '.join(f'{name} = EXCLUDED.{name}' for name in _UPDATED)}"
     " WHERE hub.metric_rollup.ts >= %(complete)s"
 )
-"""ADR-1191 (#2074): the cursor comes as the parameter `since`, so the planner estimates the touched samples from
-`received_at`'s statistics - a subquery made it guess a third of the table (190,753 samples for some thousand, 55,815
-buckets for 800) - and each touched bucket reads its own five minutes of samples through the primary key (`LATERAL`;
-`OFFSET 0` keeps the planner from pulling it up into a plain join), run without JIT (`roll_up_buckets`). At 400 work
-VMs over 568,000 raw samples, with the 1,200 buckets a pass touches (the late-commit window included), the statement
-took 311-365 ms as a merge join of the touched buckets to every raw sample, JIT compiled; the figures since are in
-#2074.
+"""The rollups of one chunk of touched buckets (`TOUCHED`, at most `CHUNK`, as the arrays `kinds`, `ids` and
+`buckets`). ADR-1191 (#2074): each touched bucket reads its own five minutes of samples through the primary key
+(`LATERAL`; `OFFSET 0` keeps the planner from pulling it up into a plain join), run without JIT (`roll_up_buckets`).
+Before #2074 one statement found the touched buckets with the cursor read in a subquery - the planner guessed a third
+of the table (190,753 samples for some thousand, 55,815 buckets for 800) - and joined them to every raw sample: at 400
+work VMs over 568,000 raw samples, with the 1,200 buckets a pass touches, 311-365 ms (a merge join, JIT compiled);
+read through the key in one statement it still took 208-307 ms for the 5,451 buckets of 1,817 work VMs over 2,580,140
+raw samples (production's raw table). The figures are in #2074.
 Only a sample that counts (`RAN`) touches its bucket: the rollup takes in only such samples, so a sample that
 does not count changes no rollup. A rollup the pass builds after a sample of its bucket was pruned therefore took in a
 counted sample received after the cursor less `LATE_COMMIT_SECONDS`, and the pass's start (`STARTED`) is not before
@@ -904,13 +924,43 @@ def prune_samples(connection: Connection, before: datetime, batch: int) -> int:
     )
 
 
+def touched_buckets(connection: Connection, bounds: dict[str, Any]) -> list[tuple[str, str, datetime]]:
+    """The buckets the pass rolls up, in key order: those of every sample that counts received since the cursor
+    (`since`, which `LOCK` returns) less `LATE_COMMIT_SECONDS` - read `SLICE` by `SLICE` of `received_at` (`TOUCHED`),
+    the last slice open up to the newest sample, so no statement reads more than one slice however long the hub
+    stood still (#2074). An empty span is skipped to the next received sample (`NEXT_RECEIVED`)."""
+    low = bounds["since"] - timedelta(seconds=bounds["late"])
+    found: set[tuple[str, str, datetime]] = set()
+    while True:
+        after = connection.execute(NEXT_RECEIVED, {"low": low}).fetchone()
+        first = None if after is None else after[0]
+        if first is None:
+            break
+        # the span up to the first sample after `low` holds nothing: start the slice just before that sample
+        low = max(low, first - timedelta(microseconds=1))
+        high = low + SLICE
+        last = high >= bounds["started"]
+        rows = connection.execute(TOUCHED, {"low": low, "high": INFINITY if last else high}).fetchall()
+        found.update(cast(list[tuple[str, str, datetime]], rows))
+        if last:
+            break
+        low = high
+    return sorted(found)
+
+
 def roll_up_buckets(connection: Connection, bounds: dict[str, Any]) -> int:
-    """`ROLLUP` with `bounds` inside the pass's transaction, without JIT compilation (as
-    `agent_hub.monitoring.capacity._no_jit` does for its reads): its plan's cost is above the server's JIT threshold,
-    and compiling took 30-40 ms of each run at 400 work VMs - more than the read itself (#2074). The setting is restored
-    at once, so the pass's other statements plan as before. The number of buckets written."""
-    connection.execute("SET LOCAL jit = off")
-    rolled = connection.execute(ROLLUP, bounds).rowcount
+    """The rollups of the buckets the pass touched (`TOUCHED`) inside the pass's transaction, `CHUNK` buckets per
+    `ROLLUP` (#2074): each `ROLLUP` stays within ADR-1191's 100 ms however many buckets the pass touched. Without JIT
+    compilation (`NO_JIT`, as `agent_hub.monitoring.capacity._no_jit` does for its reads): the plan's cost is above the
+    server's JIT threshold, and compiling took 30-40 ms of each run at 400 work VMs, more than the read itself. The
+    setting is restored at once, so the pass's other statements plan as before. The number of buckets written."""
+    touched = touched_buckets(connection, bounds)
+    rolled = 0
+    connection.execute(NO_JIT)
+    for first in range(0, len(touched), CHUNK):
+        chunk = touched[first : first + CHUNK]
+        kinds, ids, buckets = (list(column) for column in zip(*chunk, strict=True))
+        rolled += connection.execute(ROLLUP, {**bounds, "kinds": kinds, "ids": ids, "buckets": buckets}).rowcount
     connection.execute("SET LOCAL jit TO DEFAULT")
     return rolled
 
