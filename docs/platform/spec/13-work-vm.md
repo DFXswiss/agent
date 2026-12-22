@@ -1428,6 +1428,11 @@ it runs on the device whose controller holds its head archive.
   The runner applies it (`workvm/lifetime.py`) and has no value of its own; a value it cannot read refuses the run
   (`workvm_unavailable`) or ends the check `error`, both before any VM is used (`runner.workvm decision_missing
   field=run_vm_lifetime`).
+- A placed `test.run` (§12.2a, ADR-1776) takes its lifetime on its target, which holds its VM: the target reads it
+  before it obtains the VM, the clock starts at the VM's allocation there (so the transfer of the workspace counts as
+  setup), and the result names it; the session's device reads none for it.
+  A value the target cannot read refuses the attempt `decision_missing` before any VM (`runner.runplace refused
+  placement_id=... cause=decision_missing`), and the hub places the run elsewhere (counted toward `RUN_ATTEMPTS`).
 - It applies to the VM of one `test.run` (scope `run`) and of one CI check or central build (scope `ci`), and is read
   once per run or check before its VM is obtained.
 - The clock is the host's monotonic clock and starts when the VM is allocated (`WorkVms.allocated_at`: its row is

@@ -87,6 +87,7 @@ Its kept result is sealed to the source's key, which the target does not hold; i
 ### 7. The same run on one device and on two (V9)
 
 The target runs the job with the same code as the session's device (`TestRuns._execute_job` and `TestRuns.conclude`): the workspace mirrored with its files and execute bits, the time limit, the output mirror, the cancel.
+The run VM's lifetime of ADR-1849 is the target's, which holds the VM: it reads the hub's policy before it obtains the VM and bounds setup (the transfer of the workspace included), job and finalization from the VM's allocation there; a policy it cannot read refuses the attempt `decision_missing` before any VM, and the hub places the run elsewhere.
 The run's row and events stay on the session's device; the VM on the target belongs to the session and task (its billing key) and is deleted with the run.
 
 ### 8. Timing (rule E-87, ADR-1191)
