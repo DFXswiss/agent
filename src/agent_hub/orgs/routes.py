@@ -1,6 +1,8 @@
 """Routes of the orgs area (03-api.md section 4.3).
 
-`POST /v1/orgs`, `GET /v1/orgs/{org}`, `GET /v1/orgs/{org}/log` and `POST /v1/orgs/{org}/log`.
+`POST /v1/orgs`, `GET /v1/orgs/{org}`, `GET /v1/orgs/{org}/log`, `POST /v1/orgs/{org}/log` and, for admins,
+`GET /v1/orgs/{org}/access` (the accounts and access of the members, `agent_hub.orgs.access`, read-logged as
+`read.org.access`).
 
 A request that creates a workgroup - the genesis of `POST /v1/orgs`, a `wg_create` of `POST /v1/orgs/{org}/log` - names
 the size of its session VM (`session_vm_cpus`, `agent_hub.workgroups.session_vm`), stored in the same transaction.
@@ -18,20 +20,23 @@ import asyncio
 from typing import Any, cast
 from uuid import UUID
 
+from fastapi import Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from agent_hub import signals
 from agent_hub.agents import orchestrator
 from agent_hub.agents.identity import actor
 from agent_hub.agents.keys import key_id_of as agent_key_id
-from agent_hub.agents.scope import session_paired
+from agent_hub.agents.scope import session_paired, steps_confirmable
+from agent_hub.auth.keys import Principal
 from agent_hub.errors import HubError
 from agent_hub.events.notify import announce
+from agent_hub.features import STEP_CONFIRMATION
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.log.state import DEVICE
 from agent_hub.notifications.rules import publish_rows, publish_rows_async
-from agent_hub.orgs import logs, rights
+from agent_hub.orgs import access, access_totals, logs, rights
 from agent_hub.orgs.append import (
     Appender,
     AppendResult,
@@ -41,6 +46,7 @@ from agent_hub.orgs.append import (
     trust_entry,
 )
 from agent_hub.orgs.genesis import Created, create_org
+from agent_hub.stepconfirm.gate import BODY_KEY, Outcome, Step, admit, raw_path
 from agent_hub.stream.publish import Audience, AudienceKind, close_keys, publish
 from agent_hub.workgroups import session_vm
 
@@ -267,6 +273,42 @@ async def get_log(
     return await asyncio.to_thread(log_page, context, org_id, user_id(principal), after_seq, size)
 
 
+def access_page(context: HubContext, org_id: UUID, user: UUID, after: UUID | None, limit: int) -> dict[str, Any]:
+    """The body of `GET /v1/orgs/{org}/access` (`agent_hub.orgs.access`): the right and every read from one snapshot,
+    so a member removed or demoted meanwhile is either read with the right or refused, never half. The first page first
+    asks the hub's job for the organization's totals (`access_totals.request`), in a transaction of its own, so the
+    snapshot of the read never conflicts with the job's write of the row."""
+    now = context.clock()
+    with context.pool.connection() as connection:
+        if after is None:
+            with connection.transaction():
+                rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id)
+                access_totals.request(connection, org_id, now)
+        with connection.transaction():
+            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id)
+            return access.overview(connection, org_id, user, now, after=after, limit=limit)
+
+
+def _after(text: str | None) -> UUID | None:
+    if text is None:
+        return None
+    found = parse_id(text)
+    if found is None:
+        raise HubError("request_invalid", detail={"pointers": ["/after"]})
+    return found
+
+
+@router.get("/v1/orgs/{org}/access", auth="browser", right="org:admin", read_resource="org.access")
+async def get_access(
+    context: Context, principal: CurrentPrincipal, org: str, after: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    org_id = _org_id(org)
+    start = _after(after)
+    size = _page(limit, access.PAGE_DEFAULT, 1, access.PAGE_MAX)
+    return await asyncio.to_thread(access_page, context, org_id, user_id(principal), start, size)
+
+
 def _append(context: HubContext, org_id: UUID, appender: Appender, body: AppendRequest) -> AppendResult:
     require_alongside(body.entries)  # ADR-432
     cpus = session_vm.for_batch(body.entries, body.session_vm_cpus, "session_vm_cpus" in body.model_fields_set)
@@ -287,15 +329,42 @@ def _append(context: HubContext, org_id: UUID, appender: Appender, body: AppendR
         return result
 
 
-@router.post("/v1/orgs/{org}/log", auth="browser", right="per_entry_type", max_body=EVENT_BATCH_BYTES)
-async def post_log(context: Context, principal: CurrentPrincipal, org: str, body: AppendRequest) -> dict[str, Any]:
+LOG_ROUTE = "/v1/orgs/{org}/log"
+
+
+async def _trust_gate(context: HubContext, principal: Principal, request: Request) -> None:
+    """The person's confirmation of an organization (ADR-082 section 9.1, a `trust` entry): while the feature
+    `step_confirmation` is on, an active agent of its user - a local agent or the hosted orchestrator - writes it only
+    with the person's step confirmation of exactly this request, as every step of the person (ADR-1750 gap G1,
+    `agent_hub.stepconfirm.gate`); an account without a passkey and the feature off keep the rule before it: an agent
+    paired to a session is refused (ADR-1528 section 3), a local agent writes it."""
+    if (
+        principal.kind == "agent"
+        and principal.attributes.get("state") == "active"
+        and context.config.features.enabled(STEP_CONFIRMATION)
+        and steps_confirmable(principal)
+    ):
+        raw = request.scope.get(BODY_KEY)
+        step = Step.of(
+            "POST", LOG_ROUTE, raw_path(request.scope), request.scope.get("query_string", b""), bytes(raw or b"")
+        )
+        agent = cast(UUID, principal.attributes.get("agent_id"))
+        if await asyncio.to_thread(admit, context, user_id(principal), agent, step) is Outcome.ADMITTED:
+            return
+    if session_paired(principal):
+        raise HubError("forbidden")
+
+
+@router.post(LOG_ROUTE, auth="browser", right="per_entry_type", max_body=EVENT_BATCH_BYTES)
+async def post_log(
+    context: Context, principal: CurrentPrincipal, org: str, body: AppendRequest, request: Request
+) -> dict[str, Any]:
     org_id = _org_id(org)
     for index, entry in enumerate(body.entries):
         if browser_refuses(entry.get("body")):
             raise HubError("request_invalid", detail={"pointers": [f"/entries/{index}"]})
-    if session_paired(principal) and any(trust_entry(entry.get("body")) for entry in body.entries):
-        # the person's confirmation of an organization (ADR-082 section 9.1) stays with the person (ADR-1528 section 3)
-        raise HubError("forbidden")
+    if any(trust_entry(entry.get("body")) for entry in body.entries):
+        await _trust_gate(context, principal, request)
     result = await asyncio.to_thread(_append, context, org_id, user_of(principal), body)
     await publish_append_async(context, result)
     return {"head": result.head.to_json()}

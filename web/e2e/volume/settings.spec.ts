@@ -13,6 +13,8 @@ const SECTIONS: Readonly<Record<string, (page: Page) => Locator>> = {
   account: (page) => page.getByTestId('settings.account.copy'),
   passkeys: (page) => page.getByTestId('passkeys.add.open'),
   recovery: (page) => page.getByTestId('recovery.section'),
+  // the person's step confirmations (ADR-1750 gap G1, behind the switch `step_confirmation`)
+  confirmations: (page) => page.getByTestId('confirmations.section'),
   activity: (page) => page.getByTestId('agents.activity'),
   billing: (page) => page.getByTestId('settings.billing'),
   agents: (page) => page.locator('[data-testid="settings.agents"]:not(:has([data-testid="agents.loading"]))'),
@@ -21,6 +23,8 @@ const SECTIONS: Readonly<Record<string, (page: Page) => Locator>> = {
   language: (page) => page.getByTestId('settings.language.select'),
   // the theme (WM-04), on every hub whatever its feature `work_management` says
   appearance: (page) => page.getByTestId('settings.appearance.theme'),
+  // the notification preferences of work management (WM-17): the volume hub runs with every feature on
+  'work-notifications': (page) => page.getByTestId('settings.work-notifications.switches'),
   mailboxes: (page) => page.getByTestId('mailboxes.add'),
   model: (page) => page.getByTestId('model.save'),
   'model-quotas': (page) => page.getByTestId('settings.model-quotas'),
@@ -47,13 +51,13 @@ const PAGES: readonly {
     route: '/settings',
     path: () => '/settings',
     primary: (page) => page.getByTestId('settings.sign-out'),
-    sections: ['account', 'passkeys', 'recovery', 'agents', 'activity'],
+    sections: ['account', 'passkeys', 'confirmations', 'recovery', 'agents', 'activity'],
   },
   {
     route: '/settings/preferences',
     path: () => '/settings/preferences',
     primary: (page) => page.getByTestId('settings.language.select'),
-    sections: ['personal-rules', 'push', 'language', 'appearance'],
+    sections: ['personal-rules', 'push', 'language', 'appearance', 'work-notifications'],
   },
   {
     route: '/settings/connections',
@@ -116,6 +120,7 @@ export const COVERS = [
   'route:/o/:org/settings/task-handling',
   'settings:account',
   'settings:activity',
+  'settings:confirmations',
   'settings:recovery',
   'settings:agents',
   'settings:appearance',
@@ -133,6 +138,7 @@ export const COVERS = [
   'settings:subscription-logins',
   'settings:telegram',
   'settings:vault',
+  'settings:work-notifications',
   'list:settings.agents.activity',
 ];
 

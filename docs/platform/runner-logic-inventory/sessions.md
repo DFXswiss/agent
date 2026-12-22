@@ -5,7 +5,7 @@
 Every Python file of the group was read completely at commit `c8fe59380480b3318b192d85976796de60c4e705`.
 
 - `src/agent_runner/admission.py` | SE-01, SE-02, SE-03, SE-04, SE-05, SE-06
-- `src/agent_runner/spawner.py` | none - process start mechanics
+- `src/agent_runner/spawner.py` | VM-58
 - `src/agent_runner/supervisor.py` | SE-07
 - `src/agent_runner/lifecycle.py` | none - own process lifecycle
 - `src/agent_runner/service.py` | none - launchd plist only

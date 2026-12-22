@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-step-confirmation-confirm-post.response.json",
+  "title": "POST /v1/me/step-confirmations/{confirmation_id}/confirm response",
+  "description": "Body of a successful response to POST /v1/me/step-confirmations/{confirmation_id}/confirm (ADR-1750 gap G1): the confirmation with its outcome confirmed; the agent's identical request within expires_at is admitted once.",
+  "$ref": "objects.json#/$defs/step_confirmation_decided"
+}
