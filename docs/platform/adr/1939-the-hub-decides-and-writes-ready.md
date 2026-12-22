@@ -139,9 +139,11 @@ While the facts of the current head do not name it yet it waits (at most `store.
 person, another bot or app, or an event outside that window, it is `stale`: an unclear Ready that never wrote never
 undoes a person's or a session's Ready of a newer head, which the reader's change rows alone cannot tell from the
 race read late.
-It is `stale` as well when another hub Ready of the same pull request (another key, mode `hub`) was claimed or done
+It is `stale` as well when another hub Ready of another head of the same pull request (mode `hub`) was claimed or done
 after the readied Ready's claim (`prflow.ready.OTHER_READY`): the App's event may then be that Ready's legitimate write
 of a reviewed newer head, which an unclear Ready that never wrote must not undo.
+A retry of the readied head itself - auto-merge's next attempt after `readying.failed`, or H3e and auto-merge on the
+same head - is no such Ready: it readies the same head, so the race's newer head stays unreviewed and is written back.
 The job owns its claims: it holds the advisory lock of a Ready's key for the whole write (`prflow.ready._held_write`,
 session-level on a connection idle outside every transaction, with the server's TCP keepalives so a backend whose
 client is gone ends, and its lock with it, within `readying.CLAIM_WINDOW`; an error of the unlock is logged and never

@@ -369,7 +369,7 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             "RUN_TIMES": (ready_job.RUN_TIMES, (UUID(ops.desk.org), READIED_KEY)),
             "OTHER_READY": (
                 ready_job.OTHER_READY,
-                (since, repo, 7, since - pull_store.LIVE_WINDOW, READIED_KEY),
+                (since, repo, 7, since - pull_store.LIVE_WINDOW, READIED_KEY, HEAD),
             ),
             "STUCK": (
                 ready_job.STUCK,
