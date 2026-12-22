@@ -12,10 +12,14 @@ a measured host; session and work VMs alike). Measured: 38 VMs held about 100 de
 per VM; `FILES_PER_VM` is 16.
 **Limit** (`limit_for`): `RESERVE_FACTOR` times the need, at least `FLOOR`, rounded up to `STEP`.
 
-The limit is set three times: both writers of the LaunchDaemon put it into `SoftResourceLimits` (`plist_limit`, from
-the host's memory with an upper bound of the default pool, `plist_connections`; the hard limit stays launchd's
-unlimited one), and the daemon raises its own soft limit at start (`raise_limit`, so a runner started by hand gets the
-same; a soft limit above the system's per-process maximum falls back to `OPEN_MAX`). The start logs
+The daemon raises its own soft limit at start (`raise_limit`, so a runner started by hand gets the same; a soft limit
+above the system's per-process maximum falls back to `OPEN_MAX`), and right after that `rlimits.bound_runner` makes
+the soft limit it reached its hard limit as well (ADR-2020 L3), so neither the daemon nor a child (Go's `limactl`
+raises its soft limit to the hard one) goes beyond. No LaunchDaemon plist names the limit any more:
+launchd.plist(5) documents that `SoftResourceLimits.NumberOfFiles` of a system-wide daemon also sets the machine's
+`kern.maxfiles` (until ADR-2020 ML-02 both plist writers put `plist_limit` there). `plist_limit` (from the host's
+memory with an upper bound of the default pool, `plist_connections`) is the `LimitNOFILE` of the central executor's
+systemd unit (`service.unit_text`), where it is the unit's own limit and no machine-wide value. The start logs
 `runner.files limit=<soft> need=<need> wanted=<limit_for(need)>` and stores `<soft> <need>` under `STATE_KEY` in
 `runner.sync_state` for `agent-runner doctor` (check `open_files`); a soft limit below the need also writes
 `runner.alert open_files_limit_low`.
@@ -93,7 +97,8 @@ def plist_connections(memory_mib: int) -> int:
 
 
 def plist_limit(memory_mib: int | None = None) -> int:
-    """`SoftResourceLimits.NumberOfFiles` of the runner's LaunchDaemon: this host's limit with the default pool."""
+    """This host's limit with the default pool: `LimitNOFILE` of the central executor's systemd unit (module
+    docstring; no LaunchDaemon plist carries it)."""
     memory = host_mib() if memory_mib is None else memory_mib
     return limit_for(need(plist_connections(memory), memory))
 
