@@ -865,7 +865,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the comparison's current result per row of core_pull and core_review, recomputed by each pass of"
             " ghmirror.compare; each new difference is counted in gh_count (ADR-2032 S3a, ghmirror/compare.py)",
         ),
-        "gh_projection": (
+        "gh_position": (
             "cursor",
             "the projector's position in github_delivery_raw and the comparison's positions in core_pull and"
             " core_review, moved by their jobs (ADR-2032 S3a, ghmirror/projector.py, ghmirror/compare.py)",

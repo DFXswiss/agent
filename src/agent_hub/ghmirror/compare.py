@@ -1,7 +1,7 @@
 """The mirror in comparison with the hub's pull reader (ADR-2032 section 3.7, plan section 8 package S3).
 
 The job `ghmirror.compare` walks `hub.core_pull` and `hub.core_review` in pages of `PAGE` rows by their primary key,
-from a position of its own per table (`hub.gh_projection`, the rows `compare_pull` and `compare_review`; a short page
+from a position of its own per table (`hub.gh_position`, the rows `compare_pull` and `compare_review`; a short page
 starts the walk again), and compares each row with the mirror. The reader's rows are what today's reconciliation and
 the reads after deliveries wrote: until the anchor of plan section 5.4 exists (package S7), they are the answer of
 GitHub the mirror is compared with. The result of each row is kept in `hub.gh_compare` (its cause, the fields that
@@ -72,8 +72,8 @@ WRITE = (
     " FROM unnest(%s::uuid[], %s::text[], %s::text[]) AS t(id, cause, fields)"
     " ON CONFLICT (id) DO UPDATE SET cause = EXCLUDED.cause, fields = EXCLUDED.fields, since = EXCLUDED.since"
 )
-POSITION = "SELECT after_id FROM hub.gh_projection WHERE name = %s"
-MOVE = "UPDATE hub.gh_projection SET after_id = %s, moved_at = %s WHERE name = %s"
+POSITION = "SELECT after_id FROM hub.gh_position WHERE name = %s"
+MOVE = "UPDATE hub.gh_position SET after_id = %s, moved_at = %s WHERE name = %s"
 STATEMENTS = (PULLS, REVIEWS, STORED, WRITE, POSITION, MOVE)
 FIRST = UUID(int=0)
 """The position before the first row: every UUID of a primary key is above it."""

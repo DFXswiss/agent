@@ -1231,7 +1231,7 @@ board).
 - Table: `gh_count`
   - Columns: (`day`, `outcome` (`projected`, `skipped`, `failed`, `unreadable`, `tie`, `pull`, `review`), `name`) PK, `count`
   - Notes: the projector's deliveries per UTC day by outcome and event or action, its ties by table, and the comparison's new differences by subject and cause (ADR-2032 S3a; class `additive`), for the hub's textfile; not exported
-- Table: `gh_projection`
+- Table: `gh_position`
   - Columns: `name` PK (`projector`, `compare_pull`, `compare_review`), `seq` (the projector's position in `github_delivery_raw`), `after_id` NULL (the comparison's position in `core_pull` or `core_review`), `moved_at` NULL
   - Notes: the positions of the jobs `ghmirror.project` and `ghmirror.compare` (ADR-2032 S3a), seeded by the migration (class `cursor`); not exported
 - Table: `gh_compare`
@@ -1998,7 +1998,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's lowest remaining, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration),
     `org_member_span_fill` (the cursor of the one-time fill of the membership spans, `20261215074814_org_member_span`),
     `github_delivery_relay` (the relay's position in `github_delivery_raw`, only moved forward; `20261221213000_github_delivery_raw`),
-    `gh_projection` (the positions of the mirror's projector and comparison, ADR-2032 S3a; `20261222201947_github_mirror`)
+    `gh_position` (the positions of the mirror's projector and comparison, ADR-2032 S3a; `20261222201947_github_mirror`)
   - Tables (ADR-1191): `audit_verify` (how far the job `audit.verify` verified the audit chain, `20261215151724_audit_verify`)
 - Class: `additive`
   - Meaning: an update only adds

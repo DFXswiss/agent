@@ -20,7 +20,7 @@
 -- The fact tables are a projection of the append-only `hub.github_delivery_raw` (`agent_hub.storage.history` class
 -- `projection`): an overwritten fact is rebuilt from the delivery its row named in `seq`, so no trigger copies it into
 -- `hub.row_history`, whose selection would put one owner's facts into every organization's export (kind `hub`).
--- `gh_sync_reason` is appended and closed once; `gh_count` only adds; `gh_projection` holds the positions;
+-- `gh_sync_reason` is appended and closed once; `gh_count` only adds; `gh_position` holds the positions;
 -- `gh_compare` is the current result of the comparison, its changes counted in `gh_count`. The scope of the import
 -- (`gh_table_scope`) comes with the import that writes it (S3c), the owner mapping of section 4.5 with the route of an
 -- organization's administrator that creates it (S3b).
@@ -192,13 +192,13 @@ CREATE TABLE hub.gh_count (
   PRIMARY KEY (day, outcome, name)
 );
 
-CREATE TABLE hub.gh_projection (
+CREATE TABLE hub.gh_position (
   name        text        PRIMARY KEY CHECK (name IN ('projector', 'compare_pull', 'compare_review')),
   seq         bigint      NOT NULL DEFAULT 0 CHECK (seq >= 0),
   after_id    uuid,
   moved_at    timestamptz
 );
-INSERT INTO hub.gh_projection (name) VALUES ('projector'), ('compare_pull'), ('compare_review');
+INSERT INTO hub.gh_position (name) VALUES ('projector'), ('compare_pull'), ('compare_review');
 
 CREATE TABLE hub.gh_compare (
   id        uuid        PRIMARY KEY,
@@ -211,9 +211,9 @@ CREATE TABLE hub.gh_compare (
 CREATE INDEX gh_compare_differs ON hub.gh_compare (subject, cause) WHERE cause <> 'equal';
 
 REVOKE ALL ON hub.gh_repo, hub.gh_pull, hub.gh_pull_event, hub.gh_label, hub.gh_comment, hub.gh_a38_review,
-  hub.gh_sync_reason, hub.gh_count, hub.gh_projection, hub.gh_compare FROM PUBLIC;
+  hub.gh_sync_reason, hub.gh_count, hub.gh_position, hub.gh_compare FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.gh_repo, hub.gh_pull, hub.gh_label, hub.gh_comment, hub.gh_a38_review,
-  hub.gh_sync_reason, hub.gh_count, hub.gh_projection, hub.gh_compare TO {writer};
+  hub.gh_sync_reason, hub.gh_count, hub.gh_position, hub.gh_compare TO {writer};
 GRANT SELECT, INSERT ON hub.gh_pull_event TO {writer};
 
 CREATE TRIGGER gh_pull_event_no_change BEFORE UPDATE OR DELETE ON hub.gh_pull_event

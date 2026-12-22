@@ -271,7 +271,7 @@ def test_a_delivery_it_cannot_apply_never_stops_the_projector(
         ("pull", 1213, 7, "field_missing", "pull_request.updated_at"),
         ("delivery", None, 7, "field_missing", "comment.id"),
     ]
-    assert one(writer, "SELECT seq FROM hub.gh_projection WHERE name = 'projector'") == (steps[-1].seq,)
+    assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (steps[-1].seq,)
     assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (1,)
 
     def fail(*_: Any) -> None:
@@ -287,7 +287,7 @@ def test_a_delivery_it_cannot_apply_never_stops_the_projector(
         "RuntimeError",
     )
     assert "ghmirror.project seq=" in caplog.text
-    assert one(writer, "SELECT seq FROM hub.gh_projection WHERE name = 'projector'") == (failed[0].seq,)
+    assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (failed[0].seq,)
 
 
 def test_a_failure_of_the_database_leaves_the_position(writer: Connection, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -300,7 +300,7 @@ def test_a_failure_of_the_database_leaves_the_position(writer: Connection, monke
     monkeypatch.setattr(projector, "count", broken_count)
     with pytest.raises(RuntimeError), writer.transaction():
         projector.project_one(writer, NOW)
-    assert one(writer, "SELECT seq FROM hub.gh_projection WHERE name = 'projector'") == (0,)
+    assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (0,)
     assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (0,)
 
 
@@ -346,9 +346,9 @@ def test_the_job_projects_in_passes_and_nothing_while_switched_off(
     for number in range(1, 6):
         stored(writer, Sent("pull_request", gh.pull_request(double(), pull(number), "opened", 2000)), NOW)
     projector.run_job(_context(hub_pool, on=False))
-    assert one(writer, "SELECT seq FROM hub.gh_projection WHERE name = 'projector'") == (0,)
+    assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (0,)
     assert projector.drain(_context(hub_pool, on=True), limit=2) == 2
-    assert one(writer, "SELECT seq FROM hub.gh_projection WHERE name = 'projector'") == (2,)
+    assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (2,)
     projector.run_job(_context(hub_pool, on=True))
     assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (5,)
     assert projector.drain(_context(hub_pool, on=True), clock=lambda: NOW) == 0

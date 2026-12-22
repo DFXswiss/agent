@@ -124,7 +124,7 @@ def _seed(owner: psycopg.Connection[Any]) -> None:
         " %s::timestamptz - (%s - n) * interval '500 milliseconds' FROM generate_series(1, %s) n",
         (ORG, NOW, RAW, RAW),
     )
-    owner.execute("UPDATE hub.gh_projection SET seq = %s WHERE name = 'projector'", (RAW - 100,))
+    owner.execute("UPDATE hub.gh_position SET seq = %s WHERE name = 'projector'", (RAW - 100,))
     owner.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) SELECT"
         " ('01a2a000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, %s, 'invented-org/repo-' || n, %s"
@@ -208,8 +208,8 @@ COMMENT = MIDDLE * 100 + 1
 def _projector(writer: psycopg.Connection[Any]) -> None:
     """The projector's own statements: its lock, the next delivery by the primary key, the count and the position."""
     assert set(projector.STATEMENTS) == {projector.LOCK, projector.NEXT, projector.ADVANCE, projector.COUNT}
-    _uses(writer, projector.NEXT, (), "github_delivery_raw_pkey", "gh_projection_pkey")
-    _uses(writer, projector.ADVANCE, (RAW, NOW, RAW), "gh_projection_pkey")
+    _uses(writer, projector.NEXT, (), "github_delivery_raw_pkey", "gh_position_pkey")
+    _uses(writer, projector.ADVANCE, (RAW, NOW, RAW), "gh_position_pkey")
     _uses(writer, projector.COUNT, (NOW.date(), "projected", "pull_request", 1), "gh_count_pkey")
     with writer.transaction(force_rollback=True):
         _each_call("projector.LOCK", lambda: writer.execute(projector.LOCK).fetchone())
@@ -323,8 +323,8 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
     assert all(row[9] for row in rows)
     ids = [row[0] for row in rows]
     _uses(writer, compare.STORED, (ids,), "gh_compare_pkey")
-    _uses(writer, compare.POSITION, ("compare_pull",), "gh_projection_pkey")
-    _uses(writer, compare.MOVE, (None, NOW, "compare_pull"), "gh_projection_pkey")
+    _uses(writer, compare.POSITION, ("compare_pull",), "gh_position_pkey")
+    _uses(writer, compare.MOVE, (None, NOW, "compare_pull"), "gh_position_pkey")
     page = (compare.FIRST, compare.PAGE)
     with writer.transaction(force_rollback=True):
         _each_call("compare.PULLS", lambda: writer.execute(compare.PULLS, page).fetchall())
@@ -348,7 +348,7 @@ def _compare(writer: psycopg.Connection[Any]) -> None:
 
 def _figures(writer: psycopg.Connection[Any]) -> None:
     """The figures of the textfile."""
-    _uses(writer, figures.POSITION, (), "gh_projection_pkey", "github_delivery_raw_pkey")
+    _uses(writer, figures.POSITION, (), "gh_position_pkey", "github_delivery_raw_pkey")
     _uses(writer, figures.REASONS, (), "gh_sync_reason_open")
     _uses(writer, figures.DIFFERENCES, (), "gh_compare_differs")
     found = figures.measure(writer, NOW)

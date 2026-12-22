@@ -1,7 +1,7 @@
 """The projector: the stored GitHub deliveries into the mirror, one at a time (ADR-2032 S3a, plan section 4.2).
 
 The job `ghmirror.project` (`agent_hub.ghmirror.jobs`) reads `hub.github_delivery_raw` in the order of `seq` after its
-own position (`hub.gh_projection`, the row `projector`), outside GitHub's request and after the webhook route's commit,
+own position (`hub.gh_position`, the row `projector`), outside GitHub's request and after the webhook route's commit,
 like the relay of ADR-1937 section 4.5; the webhook route keeps its statements. One delivery is one transaction:
 
 1. the try lock `LOCK` keeps a second hub process out without waiting (the relay's `store.RELAY_LOCK` pattern);
@@ -38,12 +38,12 @@ LOG = logging.getLogger("agent_hub.ghmirror")
 PASS_SECONDS = 1.0
 PASS_LIMIT = 500
 """Deliveries one pass projects at most; the measured peak was 6 417 deliveries an hour (plan section 9)."""
-LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('hub.gh_projection'))"
+LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('hub.gh_position'))"
 NEXT = (
     "SELECT r.seq, r.event, r.body FROM hub.github_delivery_raw r"
-    " WHERE r.seq > (SELECT seq FROM hub.gh_projection WHERE name = 'projector') ORDER BY r.seq LIMIT 1"
+    " WHERE r.seq > (SELECT seq FROM hub.gh_position WHERE name = 'projector') ORDER BY r.seq LIMIT 1"
 )
-ADVANCE = "UPDATE hub.gh_projection SET seq = %s, moved_at = %s WHERE name = 'projector' AND seq < %s"
+ADVANCE = "UPDATE hub.gh_position SET seq = %s, moved_at = %s WHERE name = 'projector' AND seq < %s"
 COUNT = (
     "INSERT INTO hub.gh_count (day, outcome, name, count) VALUES (%s, %s, %s, %s)"
     " ON CONFLICT (day, outcome, name) DO UPDATE SET count = hub.gh_count.count + EXCLUDED.count"

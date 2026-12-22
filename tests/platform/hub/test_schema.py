@@ -1740,7 +1740,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("closed_seq", BI),
     ],
     "gh_count": [("day", "date"), ("outcome", T), ("name", T), ("count", BI)],
-    "gh_projection": [("name", T), ("seq", BI), ("after_id", U), ("moved_at", TS)],
+    "gh_position": [("name", T), ("seq", BI), ("after_id", U), ("moved_at", TS)],
     "gh_compare": [("id", U), ("subject", T), ("cause", T), ("fields", A), ("since", TS)],
     # the GitHub budgets the central executors report and the words for the webhook alarms (ADR-1051, migration
     # 20261212160512_github_budgets)

@@ -761,7 +761,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per tie, missing field or failed delivery of the projector, closed once and kept (ADR-2032)",
         ),
         "gh_count": ("record", "the projector's deliveries and the comparison's differences per UTC day (ADR-2032)"),
-        "gh_projection": ("latest", "three rows: the positions of the projector and of the comparison (ADR-2032)"),
+        "gh_position": ("latest", "three rows: the positions of the projector and of the comparison (ADR-2032)"),
         "gh_compare": ("latest", "one row per row of core_pull and core_review: the comparison's result (ADR-2032)"),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),

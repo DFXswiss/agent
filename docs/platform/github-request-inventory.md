@@ -236,6 +236,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - Amended on 2026-12-22 (S3a, #2110): a label object carries no time, so `gh_label` follows the order of the deliveries: `created` keeps a label only when none of that ID is held, `edited` replaces it, `deleted` is final.
   Of two renames of one label delivered out of order the later delivery wins; the import of S3c and the anchor of S7 correct it.
 - Amended on 2026-12-22 (S3a, #2110): two facts of one object with the same order key and different content keep the larger digest of the facts (`fact_digest`), so every order of the deliveries ends in the same row, and the object gets the reason `tie`.
+- Amended on 2026-12-22 (S3a, #2110): the position of the projector is the table `gh_position`, not `gh_projection`, because no name of the hub's schema may hold the word `project` (`tests/platform/hub/test_schema.py`); it also holds the positions of the comparison.
 - Amended on 2026-12-22 (S3a, #2110): a pull request's title is a text like its body, so neither is a column of `gh_pull`; `text_seq` and `text_digest` stand for both.
 
 ### 4.2 The projector
@@ -648,7 +649,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Removes: nothing; the mirror is used for nothing yet.
 - Switch: `github_mirror`.
 - Amended on 2026-12-22: S3 is built in three pull requests, each behind `github_mirror`.
-  S3a (#2110): the projector, `gh_projection`, `gh_sync_reason`, the tables of repositories, pull requests, pull events, labels, comments and A38 review records from deliveries, the comparison with `hub.core_pull` and `hub.core_review` counted by cause (`gh_compare`, `gh_count`), and the figures in the textfile.
+  S3a (#2110): the projector, its position (`gh_position`), `gh_sync_reason`, the tables of repositories, pull requests, pull events, labels, comments and A38 review records from deliveries, the comparison with `hub.core_pull` and `hub.core_review` counted by cause (`gh_compare`, `gh_count`), and the figures in the textfile.
   S3b: reviews, review comments, review threads and issues, and the owner mapping of section 4.5 with the route of an organization's administrator that creates it.
   S3c: the import of section 4.6 with the timeline of every open pull request and `gh_table_scope`, paced in the background lane and counted by S0's counter.
 - Amended on 2026-12-22 (S3a, #2110): the anchor's query does not exist before S7, so S3a compares with the rows the pull reader of today writes from its reconciliation and its reads after deliveries; their `written_by` says which.

@@ -214,7 +214,7 @@ def test_the_walk_goes_in_pages_and_starts_again(writer: Connection, owner: Conn
     for number in range(1, 6):
         core_pull(owner, hooked, number, 2000)
     assert [walk(writer, "pull", page=2) for _ in range(4)] == [2, 2, 1, 2]
-    assert one(writer, "SELECT after_id FROM hub.gh_projection WHERE name = 'compare_pull'")[0] is not None
+    assert one(writer, "SELECT after_id FROM hub.gh_position WHERE name = 'compare_pull'")[0] is not None
     assert len(causes(writer)) == 5
 
 

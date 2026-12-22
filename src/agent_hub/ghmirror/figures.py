@@ -31,7 +31,7 @@ from agent_hub.features import GITHUB_MIRROR
 POSITION = (
     "SELECT p.seq, (SELECT max(r.seq) FROM hub.github_delivery_raw r),"
     " (SELECT r.received_at FROM hub.github_delivery_raw r WHERE r.seq > p.seq ORDER BY r.seq LIMIT 1)"
-    " FROM hub.gh_projection p WHERE p.name = 'projector'"
+    " FROM hub.gh_position p WHERE p.name = 'projector'"
 )
 COUNTS = "SELECT outcome, name, sum(count) FROM hub.gh_count GROUP BY outcome, name ORDER BY outcome, name"
 REASONS = (

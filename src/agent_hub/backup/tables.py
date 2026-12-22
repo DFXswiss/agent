@@ -714,7 +714,7 @@ EXCLUDED: Mapping[str, str] = {
         " records them again"
     ),
     "gh_count": "hub-wide counts of the projector's deliveries and of the comparison's differences: no org's data",
-    "gh_projection": (
+    "gh_position": (
         "the positions of the projector and of the comparison (ADR-2032 S3a), which no export carries: a restored hub"
         " starts at 0 against an empty github_delivery_raw"
     ),
@@ -768,7 +768,7 @@ EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
-EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_projection"})
+EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position"})
 """The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0;
 `20261222201947_github_mirror`: the positions of the mirror's projector and comparison): a
 restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
