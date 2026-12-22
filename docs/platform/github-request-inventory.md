@@ -94,6 +94,7 @@ The rules those lines follow, by kind of fact:
 | A tag's commit | (a), else (c) direct | `push` of the tag | the direct read for a tag without a held delivery (O-8) |
 | The tip of a branch before a forced update | (c) direct | a delivery is as old as its lag | the direct read of the operation (O-8) |
 | A ref of a fork whose owner has no hook | (c) direct | no delivery arrives | the direct read of the operation (O-8) |
+| What a person's token may do in a repository | (c) direct | only the token's own request answers it | the direct read of the operation (O-8) |
 | Whether a head contains its base's tip | (a), else (c) by key | the commit lists of `push` | a kept compare where the lists cannot prove it |
 | How far a head is behind or ahead | (c) by key | no delivery | a kept compare per pair of commits |
 | Issues and the count of open issues | (a) | `issues` | the count is also a field of the anchor |
@@ -250,7 +251,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - The waited heads: one query per 100 heads every 60 seconds for the commits whose checks a session waits for (O-9).
 - The permission of an approver whose approval counts for an open pull request is read again every 300 seconds and at a membership event.
 - The anchor reconciliation of section 5.4, the waited heads, the approvers' permissions, the hourly confirmations of section 2 and the import of a repository are the only reads on a timer or at a start.
-- Three reads cannot be the synchronizer's: the tip of a branch immediately before an operation's forced update, a tag without a held delivery, and a ref of a fork whose owner has no hook; whether they stay direct reads of their operation is open decision O-8.
+- Four reads cannot be the synchronizer's: the tip of a branch immediately before an operation's forced update, a tag without a held delivery, a ref of a fork whose owner has no hook, and what a person's token itself may do in a repository; whether they stay direct reads of their operation is open decision O-8.
 
 ### 4.4 Who reads the mirror, through which route
 
@@ -781,10 +782,10 @@ What the packages add before anything is removed:
   Reason: a text from before the hook is in no delivery, and taking a text out of a stored body of up to 1 MiB inside a request cannot be shown to hold 100 ms.
   What it changes: E-67 for these texts, beyond what E-94 changed for the deliveries, and the "not kept" list of ADR-1137 section 4.
   The other choice: every read that returns a text no delivery holds stays a request to GitHub, and the text route must first prove its 100 ms.
-- **O-8, three reads that stay with their operation.**
-  They are the tip of a branch immediately before a forced update of it, a tag for which no delivery is held, and a ref of a fork whose owner has no hook.
+- **O-8, four reads that stay with their operation.**
+  They are the tip of a branch immediately before a forced update of it, a tag for which no delivery is held, a ref of a fork whose owner has no hook, and what a person's token itself may do in a repository (R-008, R-010, R-011).
   Recommended: they stay direct reads of the operation, as named exceptions to E-93 point 3.
-  Reason: a tip as old as the delivery lag could let a forced update overwrite another push; GitHub sends no event for tags pushed in bulk; a person's fork sends the hub nothing.
+  Reason: a tip as old as the delivery lag could let a forced update overwrite another push; GitHub sends no event for tags pushed in bulk; a person's fork sends the hub nothing; and no delivery says what a person's token may do, while an App's rights come from its installation.
   The other choice: the operation asks the synchronizer and waits for its read, which keeps E-93 without exception and adds a wait of seconds to a rebase, to a checkout of such a tag and to work in a fork.
 - **O-9, three reads a decision, a wait or an operation starts.**
   They are the confirming read before a stored merge or Ready decision and before a merge older than 60 seconds, the read of the waited heads every 60 seconds, and the read of a key no delivery can create.

@@ -94,7 +94,7 @@ Completeness is shown by the exit functions: every request leaves through one of
 - A fact of an immutable key is read once and kept: the files and the commits of a pull request per head and merge base, a comparison per pair of commits, a commit's parents and verification, the annotations of a finished check run.
 - Such a read is started by the delivery that creates its key or by a change of the mirror's own rows, not by a consumer's call (E-93 point 3).
 - The exceptions are named and are the owner's to decide: the reads of O-8, and the reads of O-9, which a decision before it is stored as allowed, a merge about to be sent, a registered wait or a key no delivery can create start.
-- Three reads cannot be given to the synchronizer: the tip of a branch immediately before a forced update of that branch, a tag for which no delivery is held, and a ref of a fork whose owner has no hook.
+- Four reads cannot be given to the synchronizer: the tip of a branch immediately before a forced update of that branch, a tag for which no delivery is held, a ref of a fork whose owner has no hook, and what a person's token itself may do in a repository.
 - Whether they stay reads of their operation is open decision O-8, because E-93 point 3 excludes a read an operation triggers and only the owner decides an exception.
 - A file the rules read at a branch's head is read again only when a `push` to that branch names its path, and the hub keeps the parsed result, never the file ([E-67](../KONZEPT.md#e-67)).
 - A fact that events report only in part is kept until an event that can change it arrives: the rules of a branch, the repositories of an installation.
@@ -158,6 +158,7 @@ In short: repositories and installations, refs and commits, pull requests with t
 | The tip of a branch before a forced update | a delivery is as old as its lag | the direct read of the operation (O-8) |
 | A tag pushed with more than two others | GitHub sends no event | the direct read for a tag without a held delivery (O-8) |
 | A ref of a fork whose owner has no hook | no delivery arrives | the direct read of the operation (O-8) |
+| What a person's token may do in a repository | only the token's own request answers it | the direct read of the operation (O-8) |
 | An object or a text from before the hook | no delivery exists | the import, and for a text the read at GitHub (O-7) |
 | File contents, trees, archives, bundles, pushes | content, which the hub never stores | the transfer itself |
 | Parents and verification of a commit | `push` omits both | one read per commit, kept |
@@ -228,7 +229,7 @@ The plan's section 8 gives for each its change, its tests, the measurement that 
 - O-5: retire the webhook of the reader App of ADR-1137 once the App "DFX Agent" delivers every event (recommended).
 - O-6: a session under a person's account keeps its direct reads as an exception to E-93 (recommended until the mirror knows what an account may see), or such a session reads no fact at all.
 - O-7: keep the texts of pull requests, comments, reviews and issues in a table of their own beside the stored deliveries (recommended), or leave every read of a text no delivery holds at GitHub.
-- O-8: the three reads of section 3.6 stay direct reads of their operation as named exceptions to E-93 (recommended), or the operations that need them wait for a read of the synchronizer.
+- O-8: the four reads of section 3.6 stay direct reads of their operation as named exceptions to E-93 (recommended), or the operations that need them wait for a read of the synchronizer.
 - O-9: the confirming read, the read of the waited heads and the read of a key no delivery can create are named exceptions to E-93 points 3 and 4 (recommended), or all three are dropped and the anchor at 60 seconds is the only bound.
 - O-10: a delivery refused for its size is fetched from GitHub's record and stored without a signature (recommended), or it stays a gap and its repository is read instead.
 - The plan's section 10 gives for each the recommendation, its reason and what changes with the other choice.
