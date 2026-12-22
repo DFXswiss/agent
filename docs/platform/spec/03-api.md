@@ -736,7 +736,8 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     `basis` `conflict`, `read` or `linked` says what `since` is - the time the conflict became untold - its first report, or the first key after one a session of the task was told of;
     a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report:
     the link of an open task - its own or one that works on the link of a closed task - whose current conflict no session of that task was told of, or that no report read, for longer than the bound of 15 minutes (`watch.BOUND_S`), with the time it counts from (the time the conflict became untold - its first report, or the first key after one a session of the task was told of,
-    the last report that read the link, or the link's creation without any report) and the hub's reason - `unsealed`, `no_session`, `unplaced`, `device_away`, `session_ended`, `reader` (with `read`) from its own rows first, then the device's reported reason, else `unreported`, `untold` or `unread`), `auto_merge` the link's auto-merge as the hub decides it (ADR-695 §10 point 7,
+    the last report that read the link, or the link's creation without any report) and the hub's reason - `unsealed`, `no_session`, `unplaced`, `device_away`, `session_ended`, `reader` (with `read`),
+    `untied` (a named pull request of a covered repository its records do not tie to the watching task) from its own rows first, then the device's reported reason, else `unreported`, `untold` or `unread`), `auto_merge` the link's auto-merge as the hub decides it (ADR-695 §10 point 7,
     `api/objects.json#/$defs/pr_link_auto_merge`): `{setting,conditions,effective,state,reason,refusals,updated_at}` and, only while `reason` is `not_eligible` (ADR-1276), `class_reason` (`no_class`, `unread` or `not_asked`) - the setting (`on`, `off`, `inherit`:
     a candidate by default since the owner decision of 2026-12-14, ADR-695 "merge by default"; `off` is the opt-out, and the setting shown is the effective one: `off` while any link of the same core pull request that is not `merged` is `off`, ADR-695 §1, amendment of 2026-12-22) with its extra conditions `{github_approvals,checks,quiet_minutes}`,
     `effective` whether the link is a candidate (the setting is not `off`, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not ended it), `state` (null for a link nothing wants,
@@ -2206,8 +2207,8 @@ names its own in `combination_detail` (below).
   combination.
   The one exception is the Review 2 subagent of ADR-1882: a `subagent.request` of a first-program task with the profile
   `review` that names the preferred Review 2 model of an accepted program runs that program with its own combination
-  (`hub.session_combination`) while that model is in effect (every device the hub gives work takes the decision,
-  ADR-1932 section 2, `policy.in_effect`); it is refused `combination_unavailable` when the task read production logs or the owner
+  (`hub.session_combination`) while that model is in effect (every device the hub gives gate work takes the decision,
+  ADR-1932 section 2 as amended on 2026-12-22, `policy.in_effect`); it is refused `combination_unavailable` when the task read production logs or the owner
   holds no own record of the family, and its child registers only its review scope (else `rights_denied`).
   No fallback: the settings `fallback_own_to_dfx`, `fallback_operator_to_platform` and `model_consent` do
   not apply to it.
@@ -5002,7 +5003,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     An item whose link a report named in the clear (`POST`, below) carries `pull` `{repo, number, state, head, head_sha, base, base_sha, text_due, text_mark}`, the hub's state of the link derived from its reader's row of ADR-1137
     (`hub.core_pull`: `merged`, `closed`, `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean`; `base_sha` the tip of a conflict, else null),
     with `text_due` true while the reader's head, base, base tip or GitHub's `updated_at` moved since the mark of the last judgement of the title and text (`pr_link_watch.text_mark`; false for an ended pull request) -
-    only while `hub.core_pull_task` ties that pull request to the link's watching task and the reader keeps its repository current (`reader` `ok`, no `read_error`, no `read_failure`); an item whose kept pull request it does not tie carries `unbound` (true) instead.
+    only while `hub.core_pull_task` ties that pull request to the link's watching task and the reader keeps its repository current (`reader` `ok`, no `read_error`, no `read_failure`); an item whose kept pull request it does not tie carries no `pull`, the device reads it nowhere, and past the bound its `untold` names the hub's reason `untied` (no item carries `unbound` any more).
     The device reports that state as it is and reads GitHub only where the hub asks (`05-runner.md` §11.5).
     The join and the tie are part of the assignment's one statement and the list one statement per read for a device of the core organization, none per link.
     Read audit `read.device.pr_watch`
@@ -5959,6 +5960,7 @@ default none; the CI area drives the platform browser of `agent-ci setup` only f
 `16-ci-runners.md` §17.9).
 Whatever the criteria say, `github.merge` and auto-merge always apply the review rule and the light-check rule of ADR-1153; the criteria only add to them.
 Since WP-29c (ADR-1932, amendment of 2026-12-21) the hub's merge executor applies both for `github.merge`; the device's auto-merge attempt until #1938 (WP-29a), and the pre-check of a runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), still refuse with `review_rule=<code>` or `checks_rule=<code>`.
+Since #2106 (2026-12-22) the runner holds no `checks_rule` module any more: #1938 (WP-29a) removed the device's auto-merge attempt, its last caller.
 Repository-level checks: `repo` (and the upstream of `github.rebase`) in the
 allow-list when the list is not empty (`repo_not_allowed`) and accessible with the task's GitHub identity - the task
 owner's records, the owner's own connection only where the owner released it to the workgroup, never the person whose

@@ -1,4 +1,11 @@
-"""The light-check rule of every merge (ADR-1153 decision 10: a merge never takes a head whose light checks failed or
+"""The device's light-check rule of every merge as it was before WP-29a (#1938) removed its last caller (a frozen copy
+of `agent_runner.github.checks_rule` at develop 8eceb83, test code only): the reference the hub's copy of the rule
+(`agent_hub.automerge.rules.light`) proves its parity against, and the light-check rule of the reader
+`device_original`. No device runs it.
+
+The original module docstring follows.
+
+The light-check rule of every merge (ADR-1153 decision 10: a merge never takes a head whose light checks failed or
 never ran).
 
 `github.merge` read the checks of the head only when the workgroup's criterion `checks_green` was on or agent CI's gate

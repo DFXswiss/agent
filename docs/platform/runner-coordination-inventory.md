@@ -170,12 +170,13 @@ Paths are below `src/agent_runner`, except where a path names its package.
     and, only while its own records tie that pull request to the link's watching task (`hub.core_pull_task`), the assignment carries the hub's state of the link (`pull`):
     the hub derives `merged`, `closed`, `checking`, `conflict` or `clean` from its reader's row and decides when the title and text are judged again (`text_due`, against the mark `pr_link_watch.text_mark`); the device reports that state as it is (`watch._hub_round`) and decides none of it.
   - For such a link the round makes no state read at GitHub: no `GET /pulls/{n}` for the state, no base tip read for the conflict key or its merge and no batch query.
-  - A link of a listed repository without the hub's state (the round before its first report named it, a reader that is not `ok`) is reported `checking` and read nowhere (ADR-1316 section 5, no device fallback); a link whose named pull request the hub's records do not tie to its task is `unbound` and read as an uncovered one.
+  - A link of a listed repository without the hub's state (the round before its first report named it, a reader that is not `ok`, a named pull request the hub's records do not tie to its task) is reported `checking` and read nowhere (ADR-1316 section 5, no device fallback).
+    Past the bound the hub names its own reason, `reader` or `untied`; it hands no link to the device as `unbound` any more (follow-up of #1968).
   - A `conflict` of a covered link is told with no read at all since P9a (pull request #1965): on exactly the head and base tip the hub names, with a notice that names the pull request, its branch and the base tip and no files, no fork and no migration note (`watch._notice`); `github.merge_base` names the files to the session that fixes them.
     A pull request the task opened from its own fork and moved into the repository is found in this device's journal (`watch.moved`, `Memory.own_forks`), not at GitHub.
   - Still read at GitHub by the watch for a covered link, only where the hub asks: while `text_due` (the hub's head, base, base tip or GitHub's `updated_at` moved since the last judgement), the watch also reads the pull request itself (`GET /pulls/{n}`, for title, text and author), the base tip and, when that tip is new, the rule (`CONTRIBUTING.md`) on it,
   and the changed files when the text key changed (P7).
-  - Still read at GitHub as before: a link of another organization, of a repository the reader does not read or `unbound`.
+  - Still read at GitHub as before: a link of another organization or of a repository the reader does not read.
     D-2 of ADR-1316, state of 2026-12-22 (contracts/changes/PR-LINK-PULLS.md): only its first part is built.
     The hub keeps the pull request of every link a device's involvement row or a member names (`hub.pr_link_pull`; the device's list of `GET /v1/device/core-repos` names every repository the installation reaches).
     It reads, with its own installation, whether one of a closed task's links ended (`agent_hub.pulls.linked`, job `pulls.linked`), so such a link leaves the open list.
