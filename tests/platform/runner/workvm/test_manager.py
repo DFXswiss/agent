@@ -3190,6 +3190,39 @@ def test_a_central_wait_has_no_local_slot_or_memory_ticket(world: World) -> None
     assert actions == ["poll", "poll", "close"]
 
 
+@pytest.mark.parametrize(
+    ("scope", "kind", "cpus", "purpose"),
+    [
+        ("task", "work", 1, None),  # an ordinary work VM names no purpose: the hub needs the disk of its cores
+        ("run", "work", 4, "test_run"),  # the test VM of one `test.run`
+        ("ci", "ci", 4, "ci"),  # the VM of one CI check
+    ],
+)
+def test_a_work_start_names_the_purpose_that_sizes_its_disk(
+    world: World, scope: str, kind: str, cpus: int, purpose: str | None
+) -> None:
+    """ADR-1085 addendum of 2026-12-22: the hub's need of a test or CI start is the class's `run_disk_gib`, so the
+    work-start body names its purpose (`work_cap.purpose`); the VM is cloned at exactly that disk."""
+    bodies: list[dict[str, Any]] = []
+
+    async def body(vms: WorkVms) -> Any:
+        async def send(data: Any) -> str:
+            if data["action"] == "close":
+                return "closed"
+            bodies.append(dict(data))
+            return "grant"
+
+        vms.deps.start_request = send
+        return await vms.obtain(session(), scope=scope, cpus=cpus, kind=kind)
+
+    vm = world.run(body)
+    assert bodies
+    assert all(item.get("purpose") == purpose and ("purpose" in item) == (purpose is not None) for item in bodies)
+    assert {item["kind"] for item in bodies} == {kind}
+    cores_gib = vm_size.CLASSES[vm_size.DEFAULT_CLASS].size(cpus).disk_gib  # type: ignore[union-attr]
+    assert vm.disk_gib == (cores_gib if purpose is None else vm_size.run_disk_gib(vm_size.DEFAULT_CLASS))
+
+
 def test_central_wait_cancelled_during_poll_closes_ticket(world: World) -> None:
     actions = []
 
