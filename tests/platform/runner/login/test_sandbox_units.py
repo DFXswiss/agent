@@ -305,7 +305,27 @@ def test_the_process_sandbox_drives_one_page_and_maps_every_failure(
     assert fake.context.closed
     assert fake.exited == 1
     assert fake_page.mouse.clicks == [(3.0, 4.0)]
-    assert fake.args == []
+    # no certificate pin without SSL_CERT_FILE; the browser does not announce itself as remote-controlled (2026-12-22)
+    assert fake.args == ["--disable-blink-features=AutomationControlled"]
+
+
+def test_the_process_sandbox_takes_the_flag_with_the_pin_and_observes_page_and_picture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sandbox, "server_pin", lambda _url: "PIN=")
+    fake_page = FakePage([b"shot"])
+    fake = FakePlaywright(fake_page)
+
+    async def main() -> tuple[str, Picture | None]:
+        box = await ProcessSandbox.start(lambda: fake, tmp_path / "browser", "https://x.example/", 1.0)
+        try:
+            return await box.observe("2")
+        finally:
+            await box.close()
+
+    text, picture = asyncio.run(main())
+    assert fake.args == ["--disable-blink-features=AutomationControlled", "--ignore-certificate-errors-spki-list=PIN="]
+    assert (json.loads(text), picture) == ({"script": "2"}, Picture(1280, 720, b"shot"))
 
 
 def test_a_missing_login_extra_is_a_sandbox_error() -> None:
