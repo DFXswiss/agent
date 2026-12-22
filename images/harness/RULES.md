@@ -312,7 +312,8 @@ Operation types and parameter examples:
   Where the platform checks this, it may refuse a starting point that does not merge into the current head of the
   working branch without conflicts with `head_conflicts_with_base`, which names the conflicting files, or with
   `mergeability_unknown` when that cannot be told; nothing is created then: when your pull request will target the
-  working branch, create the branch from its current head instead; when it will target another base, ask a person
+  working branch, create the branch from its current head instead (for work that needs another pull request's code,
+  section "A task that changes a repository" says what to do); when it will target another base, ask a person
   with `human.question`; after `mergeability_unknown` request it again later, or, when your pull request will target
   the working branch, create the branch from its current head, which needs no merge check.
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
@@ -921,16 +922,20 @@ Where the branch starts:
 - Never stack merely because your work touches the same page or the same files as another open pull request.
 - Stack only when your work is impossible without another pull request's unmerged code and that pull request is free
   of conflicts at that moment (`mergeable` freshly read true with `github.get_pull_request`).
-  Open your pull request against the base branch, never against the other pull request's branch, and:
+  When that pull request has a conflict, or its `mergeable` stays unknown after reading it again, do not stack: do
+  from the base branch whatever part needs none of its code, and for the rest say in your answer which pull request
+  must be free of conflicts or merged first, or ask with `human.question`.
+  When you stack, open your pull request against the base branch, never against the other pull request's branch, and:
   - name the lower pull request under `Depends on`, which of your branch's commits belong to it, and the merge order
     `after <repo>#<n>`;
   - keep your pull request a draft, without a review comment, Ready or `github.merge`, until the lower one is merged
     and your branch is brought over; then drop the lower one from `Depends on`;
   - in the working mode `coordinator`, do not carry out a job that would post a review comment, set Ready or merge
     such a pull request; answer it by reporting the stack and what it waits for, or ask with `human.question`;
-  - while it waits, end your turn and say in your answer that the pull request waits for `<repo>#<n>`; nothing wakes
-    you when it merges (section "Waiting for work you started"), so the next instruction continues it, or ask with
-    `human.question` to be told when it is merged;
+  - write, commit and push your own change first; once only the reviews, Ready and the merge are left, end your turn
+    and say in your answer that the pull request waits for `<repo>#<n>`; nothing wakes you when it merges (section
+    "Waiting for work you started"), so the next instruction continues it, or ask with `human.question` to be told
+    when it is merged;
   - after the lower one is merged (also squashed), bring your branch over with `github.merge_base`, never with
     `github.rebase`: in each conflict take the base side for the lower pull request's content and your side only for
     your own changes, then check that the diff against the base shows only your own change before you commit with
