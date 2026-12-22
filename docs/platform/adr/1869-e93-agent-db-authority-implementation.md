@@ -1,11 +1,14 @@
 # ADR-1869: E-93 part 1 - the hub keeps one stored decision per open pull request, read only from the Agent DB
 
-Status: Proposed (2026-12-22, pull request #1869). Part 1 of [KONZEPT E-93](../KONZEPT.md#e-93): the stored decision of point 6; the rest of E-93 follows the work packages of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) (section 4).
+Status: Proposed (2026-12-22, pull request #1869).
+Part 1 of [KONZEPT E-93](../KONZEPT.md#e-93): the stored decision of point 6; the rest of E-93 follows the work packages of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) (section 4).
 It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) or [ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md) and changes no behaviour while its switch is off.
 
 - [KONZEPT](../KONZEPT.md): [E-93](../KONZEPT.md#e-93), [E-83](../KONZEPT.md#e-83), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
-- Summary: Behind the switch `e93_agent_db_authority` (its environments in `src/agent_hub/features.json`) the hub keeps one stored decision per open pull request of the coordinated core repositories in `hub.core_pull_decision`, assessed with the merge executor's rules of the pull request and its hub-wide gates from the Agent DB only, and re-assesses every open pull request in bounded cycles; the conditions of a single merge request are not part of it yet, no consumer reads it, and the inventory and the rest of E-93 are ADR-2032's.
+- Summary: Behind the switch `e93_agent_db_authority` the hub keeps one stored decision per open pull request of the coordinated core repositories in `hub.core_pull_decision`, from the Agent DB only.
+  It applies the merge executor's rules of the pull request and its hub-wide gates and re-assesses every open pull request in bounded cycles.
+  The conditions of a single merge request are not part of it yet, no consumer reads it, and the inventory and the rest of E-93 are ADR-2032's.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -19,13 +22,15 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
 ## 2. Decision (part 1)
 
 1. **One stored decision per pull request.**
-   Hub migration `20261222132748_e93_pull_decision` adds `hub.core_pull_decision`, one row per pull request by `(repo_id, number)`: the head it is for, the head the kept facts named (`assessed_sha`, null when no fresh facts of the head were kept), the verdict in the words of `agent_hub.mergepolicy.contract.VERDICTS` or `ended`, every failing rule in the order of its stage (`blockers`), the policy version the executor pins (`rule_version`, `engine.VERSION`) and the times it read.
+   Hub migration `20261222132748_e93_pull_decision` adds `hub.core_pull_decision`, one row per pull request by `(repo_id, number)`.
+   It holds the head it is for, the head the kept facts named (`assessed_sha`, null when no fresh facts of the head were kept), the verdict in the words of `agent_hub.mergepolicy.contract.VERDICTS` or `ended`, every failing rule in the order of its stage (`blockers`), the policy version the executor pins (`rule_version`, `engine.VERSION`) and the times it read.
    A `merge` must name an assessed head equal to the head and no blocker (a CHECK).
    The hub does not delete (E-66): the writer holds no DELETE, `hub.keep_row()` keeps every overwritten row, and a pass that changes only the times keeps no version.
 2. **The job `evaluation.decide`** (`agent_hub.evaluation.decide`), every 60 s while the switch is on:
    at most 100 open pull requests of the listed, coordinated core repositories per pass, after the cycle's position on the partial index `core_pull_open_number`, so every open pull request is re-assessed in every cycle, without a selection;
    each by one read by its key and the executor's own `inputs_of`, `assess` and `failing`, so the decision applies exactly the executor's rules of the pull request, with no rule set of its own;
-   the hub-wide gates of the executor's assessor that refuse every request whatever the pull request come first among the blockers and turn `merge` and `person` into `blocked` (`decide.gates`, from develop's own switches and `engine.keeps_criteria`): `assessment_unavailable` while `merge_executor` is off, and `merge_criteria` while `merge_criteria_hub` is off or the hub has no check of the kept constraints (ADR-1316 D-7);
+   the hub-wide gates of the executor's assessor that refuse every request whatever the pull request come first among the blockers and turn `merge` and `person` into `blocked` (`decide.gates`, from develop's own switches and `engine.keeps_criteria`):
+   `assessment_unavailable` while `merge_executor` is off, and `merge_criteria` while `merge_criteria_hub` is off or the hub has no check of the kept constraints (ADR-1316 D-7);
    missing, stale or failed facts are blockers and never trigger a read (point 4); a failed assessment is `unknown` with `assessment_failed`, a `merge` that names another head or a blocker is `unknown` with `decision_contradictory` (fail closed);
    one write by the key; and at most 100 decisions of pull requests that are no longer open per pass are ended, on the partial index `core_pull_decision_live`.
    Nothing in the job reads GitHub.
@@ -35,7 +40,8 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
 
 ## 3. What part 1 does not cover or change
 
-- The decision covers the pull request, not a merge request: the conditions the executor checks per request are not in it - the request's origin (a person's request, a merge order, the hub's own paths, `engine.passes`), the workgroup's own kept constraints while `merge_criteria_hub` is on (ADR-1316 D-7, `engine.HubAssessor.criteria`) and the grant, freeze, scope and pin checks of the executor (ADR-1660).
+- The decision covers the pull request, not a merge request: the conditions the executor checks per request are not in it.
+  These are the request's origin (a person's request, a merge order, the hub's own paths, `engine.passes`), the workgroup's own kept constraints while `merge_criteria_hub` is on (ADR-1316 D-7, `engine.HubAssessor.criteria`) and the grant, freeze, scope and pin checks of the executor (ADR-1660).
   A stored `merge` therefore means "the pull request's own rules pass and no hub-wide gate is closed", never "a request would be merged".
 - No consumer reads the decision yet: the executor still assesses every request itself right before its write (ADR-1688), auto-merge, the orchestration and the coordinator decide as before.
 - The merge executor is untouched: its look after a write (`merged_at`, `queued`, `dequeue`) still reads GitHub.
