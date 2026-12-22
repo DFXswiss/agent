@@ -179,6 +179,27 @@ It sets the order of the page below and moves the numbers per responsible person
 - The page declares itself as the page that shows everything (`data-calm-page="full-list"`, `Page` with `fullList`); its long lists stay windowed with "Load more", and no entry of `web/e2e/volume/calm-allow.ts` is added.
 - E-61 holds: the workgroup's views move to this page and their former addresses lead here, so every view keeps one place.
 
+### 10. Every open pull request in the full list
+
+The owner's order of 2026-12-22, verbatim: "die aller oberste prio muss sein eine vollständig profesionelle übersicht über alle offenen pr zu bekommen, das ist das was mit abstand am dringendsten ist".
+Until then the full list of section 9 held only the pull requests linked to tasks of the chosen workgroup, so the page gave no complete view.
+The change is behind the same switch `pulls_one_page` (contracts/changes/PULLS-EVERY-OPEN.md).
+
+- The one page shows "Every open pull request" (`#open`) right after the table of the repositories: every open pull request GitHub lists of a repository of the setting whose read is current, exactly the rows the counts of section 3 count, also those linked to no task and those of other authors.
+- The hub answers it (`GET /v1/orgs/{org}/pulls/open-all`, `agent_hub.pulls.every`) from what the central synchronizer stored (`hub.core_pull`, ADR-1137, KONZEPT E-93); the page reads only that answer.
+- The feature pull requests and the release pull requests (the stored fact `release`: the head branch is `develop` or `staging`) are two lists with a total each; the release list stands below the feature list under its own heading, and every release pull request says that a person merges it.
+- Each row names the repository and number with the link to the pull request on GitHub, the title, the author, the responsible task and person or "no task", the age, the last change, the state, what blocks it and who acts next.
+- The state is the first that holds, in this order of precedence: draft, conflict (GitHub's merge state), checks red (the CI of the head failed), ready (the stored `merge_ready` of ADR-1137 section 5), review missing (Review 1 or Review 2 missing on the head or with defects) and waiting (both reviews hold, the checks of the head or GitHub's merge state are not through yet).
+- What blocks it is every stored fact that keeps it from its merge, not only the first: draft, conflict, a merge state GitHub has not computed for the head, checks red, running or missing, each review missing or with defects, "superseded" and, for a release pull request, the person's merge.
+- Who acts next is the responsible person, else the author for a pull request without a responsible task the reader reads; "the checks run" for a waiting one; "merge" for a ready one; "a person merges" for a release pull request.
+- The responsible task and person follow the rule of section 6 and name only a task of a workgroup the reader reads; a task of another workgroup shows as such, without its number or person.
+- The filters are the hub's: repository, state, age (older than 24 hours, 7 days or 30 days) and the responsible person of the filter at the top of the page.
+- While no person is chosen there, the list also filters the pull requests without a responsible task ("No task").
+- The orders are newest, oldest, last change and state; each list has "Load more" and "Load all" over pages of 50.
+- The total of each list is counted in the same statement as its page, so the figure and the rows agree; the web client counts nothing.
+- The persisted decision of every open pull request with every blocker of KONZEPT E-93 is not built yet (part D): the hub keeps the auto-merge state per sealed link of a workgroup only, so the blockers of the list are the stored facts of the pull request.
+- The workgroup's list of linked pull requests (`#list`) stays below with its figures, filters and actions (auto-merge, responsible person, unlink), retitled "Linked to tasks of the workgroup", because those actions belong to a sealed link the hub cannot name by its pull request.
+
 ## Rejected alternatives
 
 - The setting as the reader's only list, without `core_repos.json`: it would switch off A38 coordination for every core repository the setting leaves out.
