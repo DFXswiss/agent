@@ -282,9 +282,10 @@ OWN_CANDIDATE = "own"
 refused or needs a login, or eligible when it competed with the organization's subscriptions and lost."""
 NOT_ELIGIBLE, NOT_RELEASED, TOKEN, BLOCKED, DEFERRED = "not_eligible", "not_released", "token", "blocked", "deferred"
 REFUSES_MODEL, RUNNER_REFUSED = "refuses_model", "runner_refused"
-RATE_LIMITED = limits.RATE_LIMITED
-"""Excluded for this session only: it got a `429` on the subscription within `limits.DEFER` (`limits.rate_limited`).
-The session leaves it for the next eligible candidate by the selection figure, or waits until the mark ends."""
+RATE_LIMITED = "rate_limited"
+"""The same word as `limits.RATE_LIMITED`. Excluded for this session only: it got a `429` on the subscription
+within `limits.DEFER` (`limits.rate_limited`). The session leaves it for the next eligible candidate by the selection
+figure, or waits until the mark ends."""
 REASONS = (
     USED_UP,
     BLOCKED,
