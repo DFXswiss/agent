@@ -2490,6 +2490,38 @@ describe('platform overview: the minimum runner version (KONZEPT E-89, ADR-1299)
     }
   });
 
+  it('marks a device whose starts keep failing with the badge of the device card (task 01a29cae)', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () =>
+      fleetBody(w, {
+        devices: [
+          deviceJson({ start_failures: { count: 17, failing: true, threshold: 3, window_seconds: 1800 } }),
+          deviceJson({
+            device_id: GREATER,
+            start_failures: { count: 2, failing: false, threshold: 3, window_seconds: 1800 },
+          }),
+          deviceJson({ device_id: OLDER_HUB }),
+        ],
+        vms: [],
+        summary: { devices: 3, online: 3, paused: 0, vms: 0, memory_alarms: 0, active_vms: 0, active_sessions: 0 },
+      }),
+    );
+    mount(w, at, '/platform/fleet/all');
+    await waitFor(() => expect(devices()).toHaveLength(3));
+    const failing = within(row(EQUAL)).getByTestId('platform-fleet.device.start-failing');
+    expect(failing).toHaveTextContent(
+      /^Starts failing17 failed starts in the last 30 minutes – gets no new sessions while another device can take them$/,
+    );
+    expect(failing).toHaveAttribute('data-count', '17');
+    expect(within(failing).getByTestId('platform-fleet.device.start-failing.state')).toHaveAttribute(
+      'data-tone',
+      'bad',
+    );
+    for (const device of [GREATER, OLDER_HUB]) {
+      expect(within(row(device)).queryByTestId('platform-fleet.device.start-failing')).toBeNull();
+    }
+  });
+
   it('puts an outdated device among those that need attention and orders it first by its state', async () => {
     const w = await adminWorld();
     w.client.on(GET, () => versions(w));

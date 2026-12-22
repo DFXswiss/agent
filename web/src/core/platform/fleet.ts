@@ -33,6 +33,7 @@ import {
   isCapacity,
 } from '../org/capacity';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from '../org/runner-version';
+import { type DeviceStartFailures, isDeviceStartFailures } from '../org/start-failures';
 import { withNameHint } from '../org/name-hint';
 import { type DeviceRetirement, isDeviceRetirement } from '../org/retirement';
 import { isRecord } from '../registry';
@@ -94,6 +95,9 @@ export interface FleetDevice extends CapacityFigures {
   readonly runner_version: DeviceRunnerVersion | null;
   /** The starts that wait on the device for a VM, with their reasons (the hub's); null when not known. */
   readonly vm_queue: FleetVmQueue | null;
+  /** The start failures the hub counted and whether they take the device out of the placement (rule E-78 point 6,
+   *  task 01a29cae); null or absent when an older hub sent none or the value is malformed. */
+  readonly start_failures?: DeviceStartFailures | null;
 }
 
 /** The runner version of a device when the hub judged it below the minimum (the badge "Outdated"), else null. */
@@ -453,6 +457,7 @@ function device(item: unknown): FleetDevice | null {
     work_starts: parseWorkStarts(item.work_starts),
     runner_version: isDeviceRunnerVersion(item.runner_version) ? item.runner_version : null,
     vm_queue: fleetQueueOf(item.vm_queue),
+    start_failures: isDeviceStartFailures(item.start_failures) ? item.start_failures : null,
   };
 }
 
