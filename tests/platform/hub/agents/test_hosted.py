@@ -478,6 +478,21 @@ def test_a_suspend_keeps_the_hosted_orchestrator_and_its_own_end_parks_it(world:
     assert _takeovers(scene) == [(str(agent.agent_id), {"agent": str(agent.agent_id), "step": "parked"})]
     status = me(scene.user)["orchestrator"]["status"]
     assert status["phase"] == "ended"  # the page offers its resume as before
+    # a late `claimed` report of the ended session (still in its device's outbox) changes nothing: the parked agent
+    # stays in the takeover and under its bound
+    late = orchestrator.ClaimReport(
+        uuid.UUID(scene.session), agent.agent_id, "claimed", True, None, world.hub.clock() + timedelta(seconds=5)
+    )
+    with world.hub.pool.connection() as connection, connection.transaction():
+        assert orchestrator.report_claim(connection, uuid.UUID(scene.device.id), late, world.hub.clock()) is None
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["vm_claim"]) == ("active", "missing")
+    world.hub.clock.advance(orchestrator.TAKEOVER_BOUND_SECONDS + 1)
+    with world.hub.pool.connection() as connection, connection.transaction():
+        assert orchestrator.expire_restores(connection, world.hub.clock()) == [
+            (uuid.UUID(scene.user.id), agent.agent_id)
+        ]
 
 
 def test_the_next_main_session_on_the_same_device_takes_over_the_parked_orchestrator(

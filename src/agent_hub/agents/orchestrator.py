@@ -24,9 +24,10 @@ agents, none is replaced). The flow at the hub:
    verified log before it passes the handover into the VM. The tool in the VM claims as a remote agent does.
 5. **End** (`end_session`, called by every session transition into `stopped`, `failed` or `suspended` - a suspended
    VM holds no keys -, in its transaction): every confirmed or active orchestrator of the session is revoked
-   (`session_ended`), an open pairing of it is deleted. `revoke_unfit` does the same when the session stops fitting
-   while it runs: another user joins the private organization (`orgs.append`) or the device is decertified
-   (`platform.log`).
+   (`session_ended`), an open pairing of it is deleted - except the hosted orchestrator's main session that ended by
+   itself, which parks its active orchestrator for the next main session of its task (step 7). `revoke_unfit`
+   does the same when the session stops fitting while it runs: another user joins the private organization
+   (`orgs.append`) or the device is decertified (`platform.log`).
 6. **The claim in the VM** (`report_claim`, the outbox item `orchestrator_claim`, ADR-320 section 4): the session's
    device reports what it measured of the active orchestrator's claim in the session's VM. `claimed` and `missing`
    (the device keeps its state) are stored on the agent (`vm_claim`); while it is `missing` the hub orders the restore
@@ -550,6 +551,10 @@ def report_claim(connection: Connection, device: UUID, report: ClaimReport, now:
     missing `RESTORE_BOUND_SECONDS` after it is `lost` as well, but only while the session runs (`RUNNING`): a paused
     session takes no restore, so its bound does not run out."""
     found = _on_device(connection, device, report.session_id)
+    if found.state in ("stopped", "failed"):
+        # a late report of an ended session (its outbox still held it): its orchestrator was revoked or parked at the
+        # end, and a `claimed` must never take a parked one out of the takeover and its bound (step 7)
+        return None
     row = connection.execute(
         "SELECT user_id, vm_claim_at, vm_claim, vm_claim_missing_since FROM hub.agent WHERE id = %s"
         " AND session_id = %s AND state = 'active' FOR UPDATE",
