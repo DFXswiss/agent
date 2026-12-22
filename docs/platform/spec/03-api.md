@@ -2330,6 +2330,9 @@ A move whose sub-tasks find too few key numbers in the new topic is `409 conflic
 While the follow runs, a request that would change a sub-task's topic - its `issue_type`, `type_id` or `parent_id` -
 is `409 conflict` with `detail.reason` `follow_running`; it may be sent again once the follow ended; every other write
 of a sub-task meanwhile lands and leaves its topic to the job.
+A write of a sub-task that names none of `issue_type`, `type_id`, `parent_id`, `topic_id` and `color` never changes its
+topic, whatever the state of its parent's follow; a sub-task a failed follow left behind gets its parent's topic by
+the next move of the parent or by a write of its `topic_id`.
 `GET /v1/tasks/{task}/follow` (`task:read`) answers `{task_id, follow}`: `follow` null when the task's sub-tasks never
 followed a move of it, else `{state, topic_id, requested_at, finished_at, attempts, reason, subtasks, pending}` -
 `running`, `done`, or `failed` with `reason` `keys_exhausted` (another task took the topic's last key numbers) or

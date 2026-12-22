@@ -477,6 +477,10 @@ the contract changes `contracts/changes/WM-03.md`).
   `TREE_LOCK`), and while a follow runs a write that would change a sub-task's topic - its type or its parent - is
   `409 conflict`, `follow_running`; every other write of a sub-task lands and leaves its topic to the job, so no
   request of a sub-task takes the trees' lock after the sub-task's row while a step moves it.
+  A write does what it names: a write of a sub-task that names no field of the hierarchy never changes its topic,
+  whatever the state of the follow (none, running, failed, done); bringing a sub-task a failed follow left behind to
+  its parent's topic is the next move of the parent, or a write of that sub-task's topic, which takes `TREE_LOCK`
+  before its row.
   The follow is the repair of a call of ADR-1191 and runs whatever the feature switch says (ADR-1191 section 6); only
   its read route, the agent tool's `task subtasks-follow` and the line of the task page belong to the feature.
   A writer that does not name the task in the setting `hub.subtask_follow` - the previous hub code, a session of the

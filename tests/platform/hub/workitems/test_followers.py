@@ -34,7 +34,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.http import timing
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
-from agent_hub.workitems import follow
+from agent_hub.workitems import follow, task_fields
 from agent_hub.workitems.jobs import JOBS
 from agent_hub.workitems.store import KEY_NUMBER_MAX
 from tests.platform.hub.conftest import switched_off
@@ -564,6 +564,60 @@ def test_a_failure_of_a_replaced_follow_does_not_count_against_the_new_one(
     assert len(calls) == 6
     assert _state(desk, story) == ("done", 0, None, UUID(c))
     assert _topics(desk, subs) == {c}
+
+
+def test_a_plain_write_of_a_sub_task_never_waits_for_the_trees(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #1957: a write that names no field of the hierarchy holds the sub-task's row; the parent's move commits
+    while it reads the parent, and a pass of the job then holds the trees' lock and waits for that row. The write leaves
+    the topic as it is - it never takes the trees' lock after its row's - so no circle of waits, and every statement
+    stays within 100 ms (the repository's guard, `statement_budget`)."""
+    a, b = topic(desk), topic(desk)
+    story, subs = _story(desk, a, 2)
+    real = task_fields._parent
+    job: list[int] = []
+    threads: list[threading.Thread] = []
+
+    def parent(connection: Any, task: Any, parent_id: Any) -> Any:
+        if str(task.id) == subs[0] and not threads:
+            # the parent's move commits now, between what the write read before and its read of the parent
+            assert fields(desk, story, {"topic_id": b}).status_code == 200
+            threads.append(threading.Thread(target=lambda: job.append(_run(desk))))
+            threads[0].start()
+            deadline = time.monotonic() + 10
+            while _waiting(desk) == 0:
+                assert time.monotonic() < deadline, "the job's step never waited for the sub-task's row"
+                time.sleep(0.02)
+        return real(connection, task, parent_id)
+
+    monkeypatch.setattr(task_fields, "_parent", parent)
+    started = time.monotonic()
+    answer = fields(desk, subs[0], {"urgency": "high"})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["task"]["topic_id"] == a
+    threads[0].join(30)
+    took = time.monotonic() - started
+    # the job's step took the sub-task once the write committed: both moved, no failed step
+    assert job == [2]
+    assert _state(desk, story) == ("done", 0, None, UUID(b))
+    assert _topics(desk, subs) == {b}
+    assert took < 1.0
+
+
+def test_a_sub_task_left_behind_by_a_failed_follow_is_still_written(desk: Desk) -> None:
+    """Review of #1957: after a follow failed `keys_exhausted`, a write of a sub-task it left behind that names no
+    field of the hierarchy does what it names; only a write of its topic brings it to its parent's."""
+    a, b = topic(desk), topic(desk)
+    assert start(desk, b).status_code == 200
+    story, subs = _story(desk, a, 2)
+    assert fields(desk, story, {"topic_id": b}).status_code == 200
+    desk.execute("UPDATE hub.topic_key_counter SET last = %s WHERE topic_id = %s", KEY_NUMBER_MAX, b)
+    assert _run(desk) == 0
+    assert _state(desk, story) == ("failed", 1, "keys_exhausted", UUID(b))
+    answer = fields(desk, subs[0], {"urgency": "high"})
+    assert answer.status_code == 200, answer.text
+    assert desk.rows("SELECT urgency, topic_id FROM hub.task WHERE id = %s", subs[0])[0] == ("high", UUID(a))
+    # an explicit write of its topic is refused by the keys, as a move of it would be
+    assert refusal(fields(desk, subs[0], {"topic_id": b})) == (409, "conflict", {"reason": "keys_exhausted"})
 
 
 def test_a_sub_task_s_topic_is_the_job_s_while_its_parent_follows(desk: Desk) -> None:

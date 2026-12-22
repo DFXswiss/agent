@@ -22,7 +22,11 @@ the task as the request leaves it:
   V39). A move whose sub-tasks find no key number left in the new topic is `409 conflict`, `keys_exhausted`, as
   before. While the follow runs, a request that would change a sub-task's topic - its type, its parent - is `409
   conflict`, `follow_running`: the sub-task is moved by the job, never also by a person's write in between; every
-  other write of the sub-task lands and leaves its topic to the job.
+  other write of the sub-task lands and leaves its topic to the job. A write does what it names: a write of a
+  sub-task that names no field of the hierarchy (`store.HIERARCHY_FIELDS`) never gives it its parent's topic, whatever
+  the follow's state (none, running, failed, done) - that is the job's work, or that of a write naming the
+  hierarchy, which takes `TREE_LOCK` before the sub-task's row (review of #1957: a plain write that added the topic
+  waited for the trees' lock after its row's, and one of a sub-task a failed follow left behind was refused).
 - **Colour.** `color` is one of the eight label colours, only on an epic (`400 request_invalid` at `/color`); a task
   that leaves the level epic loses it in the same request.
 
@@ -151,15 +155,19 @@ def _settled(
                 raise _hierarchy()
         return result
     parent = current[PARENT_ID]
-    # the sub-task's topic is the job's to give while its parent's follow runs (module docstring): a write that would
-    # change it is refused, and every other write leaves it as it is (`_tree`), so no request of a sub-task takes the
-    # trees' lock after its row's (`store.LOCK_ORDER`) while a step of the job moves it
-    following = parent is not None and follow.running(connection, parent)
+    # a write does what it names (module docstring): only a request that names a field of the hierarchy - and so took
+    # `TREE_LOCK` before the task's row (`store.lock_fields`) - may give a sub-task its parent's topic; any other write
+    # leaves the topic as it is, whatever its parent's follow, and never takes the trees' lock after its row's
+    named = bool(set(changes) & store.HIERARCHY_FIELDS)
+    # the sub-task's topic is the job's to give while its parent's follow runs: a write that would change it is
+    # refused, and every other hierarchy write leaves it as it is (`_tree`); read under `TREE_LOCK`, which the
+    # parent's move holds until its commit, so the follow and the parent's topic are read in one state
+    following = named and parent is not None and follow.running(connection, parent)
     retopic = following and any(name in result and result[name] != current[name] for name in _RETOPIC)
     if retopic and store.level_of(connection, task.org_id, current[ISSUE_TYPE], current[TYPE_ID]) == SUBTASK:
         raise HubError("conflict", detail={"reason": FOLLOW_RUNNING})
     kind, own, level = _type(connection, task, current, result)
-    topic = _tree(connection, task, current, result, level, following=following)
+    topic = _tree(connection, task, current, result, level, retopic=named and not following)
     if (kind, own) != (current[ISSUE_TYPE], current[TYPE_ID]):
         if (kind, own) not in store.offered(connection, topic, task.org_id):
             raise _invalid(f"/{TYPE_ID if kind == CUSTOM else ISSUE_TYPE}")
@@ -196,11 +204,12 @@ def _tree(
     result: dict[str, Any],
     level: str,
     *,
-    following: bool,
+    retopic: bool,
 ) -> UUID | None:
     """The task's parent checked against its level, and the topic the task has once the request is applied: a
-    sub-task takes its parent's (module docstring) - but while its parent's follow runs (`following`) the job gives
-    it, and the request leaves the sub-task's topic as it is."""
+    sub-task takes its parent's (module docstring) when the request may give it (`retopic`: it names a field of the
+    hierarchy and its parent's follow does not run); otherwise the request leaves the sub-task's topic as it is, and
+    the job, or a write that names the hierarchy, gives it."""
     parent = result.get(PARENT_ID, current[PARENT_ID])
     if parent is None:
         if level == SUBTASK:
@@ -218,7 +227,7 @@ def _tree(
     if TOPIC in result and result[TOPIC] != parent_topic:
         raise _hierarchy()
     result.pop(TOPIC, None)
-    if parent_topic != current[TOPIC] and not following:
+    if parent_topic != current[TOPIC] and retopic:
         result[TOPIC] = parent_topic
     return parent_topic
 
