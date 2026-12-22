@@ -424,6 +424,7 @@ function AllKeys({
             {/* every line of the request above the keys that sign it (ADR-849 section 2, "Blind signing") */}
             <Warning />
             <RequestCard view={ready.view} />
+            <StatusCard view={ready.view} />
             <SigningHead view={ready.view} />
             {notice !== null && <NoticeLine notice={notice} />}
             {kept !== null && offered(ready.view) && (
@@ -562,7 +563,18 @@ function KeyList({ items, allTo }: { readonly items: readonly KeyItem[]; readonl
         testId="deploy.keys"
       />
       {rest.length > 0 && (
-        <Disclosure summary={t('deploy.keys.rest', { n: rest.length })} testId="deploy.keys.rest">
+        <Disclosure
+          summary={t('deploy.keys.rest', { n: rest.length })}
+          testId="deploy.keys.rest"
+          // "Show all {n}" beside the toggle: visible at rest, whether the rest is open or closed (C3)
+          {...(items.length > OVERVIEW_LIMIT && {
+            aside: (
+              <Link className={LINK} to={allTo} data-testid="deploy.keys.all" data-total={items.length}>
+                {t('calm.overview.show-all', { count: formatNumber(items.length, locale) })}
+              </Link>
+            ),
+          })}
+        >
           <OverviewList
             items={rest}
             getKey={keyOf}
@@ -570,11 +582,6 @@ function KeyList({ items, allTo }: { readonly items: readonly KeyItem[]; readonl
             label={t('deploy.keys.more.label')}
             testId="deploy.keys.rest.list"
           />
-          {items.length > OVERVIEW_LIMIT && (
-            <Link className={LINK} to={allTo} data-testid="deploy.keys.all" data-total={items.length}>
-              {t('calm.overview.show-all', { count: formatNumber(items.length, locale) })}
-            </Link>
-          )}
         </Disclosure>
       )}
     </>
@@ -638,6 +645,37 @@ function RequestCard({ view }: { readonly view: ApprovalView }) {
   );
 }
 
+/** The device's newest signed status: its time, the deployed commit and what its last run said about this request. */
+function StatusCard({ view }: { readonly view: ApprovalView }) {
+  const { t } = useI18n();
+  return (
+    <section className={CARD_SECTION} aria-label={t('deploy.status')} data-testid="deploy.status">
+      <h2 className={CARD_TITLE}>{t('deploy.status')}</h2>
+      {view.status === null ? (
+        <p className="m-0 text-sm text-gray-700" data-testid="deploy.status.none">
+          {t('deploy.status.none')}
+        </p>
+      ) : (
+        <div className="flex min-w-0 flex-col gap-2">
+          <TimeLabel at={view.status.status.time} testId="deploy.status.time" />
+          <Line name={t('deploy.status.deployed')} value={view.status.status.deployed ?? t('deploy.status.nothing')} />
+          {view.status.results.length === 0 ? (
+            <p className="m-0 text-sm text-gray-700" data-testid="deploy.status.silent">
+              {t('deploy.status.silent')}
+            </p>
+          ) : (
+            view.status.results.map((line, index) => (
+              <div key={index} data-testid="deploy.status.result" data-kind={line.kind}>
+                <Line name={t(`deploy.status.${line.kind}`)} value={line.detail} />
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** The production warning above the request (ADR-849 section 7). */
 function Warning() {
   const { t } = useI18n();
@@ -681,34 +719,7 @@ function Ready({
   return (
     <>
       <RequestCard view={view} />
-
-      <section className={CARD_SECTION} aria-label={t('deploy.status')} data-testid="deploy.status">
-        <h2 className={CARD_TITLE}>{t('deploy.status')}</h2>
-        {view.status === null ? (
-          <p className="m-0 text-sm text-gray-700" data-testid="deploy.status.none">
-            {t('deploy.status.none')}
-          </p>
-        ) : (
-          <div className="flex min-w-0 flex-col gap-2">
-            <TimeLabel at={view.status.status.time} testId="deploy.status.time" />
-            <Line
-              name={t('deploy.status.deployed')}
-              value={view.status.status.deployed ?? t('deploy.status.nothing')}
-            />
-            {view.status.results.length === 0 ? (
-              <p className="m-0 text-sm text-gray-700" data-testid="deploy.status.silent">
-                {t('deploy.status.silent')}
-              </p>
-            ) : (
-              view.status.results.map((line, index) => (
-                <div key={index} data-testid="deploy.status.result" data-kind={line.kind}>
-                  <Line name={t(`deploy.status.${line.kind}`)} value={line.detail} />
-                </div>
-              ))
-            )}
-          </div>
-        )}
-      </section>
+      <StatusCard view={view} />
 
       <section className={CARD_SECTION} aria-label={t('deploy.sign')} data-testid="deploy.signing">
         <h2 className={CARD_TITLE}>{t('deploy.sign')}</h2>

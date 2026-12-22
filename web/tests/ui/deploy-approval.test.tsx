@@ -295,12 +295,15 @@ describe('the approval page', () => {
     expect(screen.getAllByTestId('deploy.sign.key')[0]).toHaveTextContent('Sign with approval key 2');
     const toggle = screen.getByTestId('deploy.keys.rest.toggle');
     expect(toggle).toHaveTextContent('8 more approval keys');
+    // "Show all 12" stands beside the toggle, visible while the rest is closed (C3)
+    expect(screen.getByTestId('deploy.keys.rest')).toHaveAttribute('data-open', 'false');
+    const all = screen.getByTestId('deploy.keys.all');
+    expect(all).toBeVisible();
+    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('href', `/deploy/${made.target.id}/${id}/keys`);
     fireEvent.click(toggle);
     expect(screen.getAllByTestId('deploy.keys.rest.list.item')).toHaveLength(8);
     expect(screen.getAllByTestId('deploy.key')).toHaveLength(10);
-    const all = screen.getByTestId('deploy.keys.all');
-    expect(all).toHaveTextContent('Show all 12');
-    expect(all).toHaveAttribute('href', `/deploy/${made.target.id}/${id}/keys`);
     // the sub-page lists every key, key 1 as signed, and key 12 signs this request from there
     fireEvent.click(all);
     await waitFor(() => expect(screen.getAllByTestId('deploy.all.rows')).toHaveLength(1));
@@ -313,8 +316,10 @@ describe('the approval page', () => {
     const when = screen.getByTestId('deploy.lines.when');
     expect(what).toHaveTextContent(`commit${COMMIT}`);
     expect(when).toHaveTextContent('nonce');
+    const status = screen.getByTestId('deploy.status');
     for (const button of screen.getAllByTestId('deploy.sign.key')) {
       expect(when.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(status.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
     const last = screen.getAllByTestId('deploy.sign.key').at(-1)!;
     expect(last).toHaveTextContent('Sign with approval key 12');
