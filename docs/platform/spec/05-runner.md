@@ -4592,9 +4592,10 @@ while the hub's `text_due` holds (its head, base, base tip or GitHub's `updated_
 judgement), the pull request for its title and text, the base tip, the rule on a new tip and the changed files when
 the text changed; that judgement goes back with the hub's `text_mark`.
 A covered link whose item carries no `pull` is `checking` and read nowhere (ADR-1316
-section 5, no device fallback).
+section 5, no device fallback), also one whose named pull request the hub's records do not tie to the link's task
+(the hub names `untied` past the bound; an `unbound` of an older hub is ignored).
 A link the reader does not cover (another organization, a repository it does not read,
-an older hub without `core_repos`, or an item marked `unbound`) is read as above.
+an older hub without `core_repos`) is read as above.
 A conflict the hub reports as told (`told_key`) is not told again.
 A pull request
 a task ran `github.merge_base` on (any of its sessions on this device; the device reads its own operation journal) without a link of its own is watched for its live newest main

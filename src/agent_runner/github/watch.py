@@ -42,12 +42,12 @@ differently on the same tip was never told.
    and a link never read so takes the fork of the task's own fork pull request (`Memory.own_forks`), else none. A
    `pull` that names another pull request than the link opens to, or is out of form, is ignored. A link the reader
    may cover (`_covered`: a link of the core organization of a repository the assignment's `core_repos` lists) whose
-   item carries no `pull` - the round before its first report named it, or a reader that does not keep the repository
-   current - is `checking` with `pending` and read nowhere: there is no device fallback (ADR-1316 section 5); the hub
-   shows its reader's state. Every other link - another organization, a repository the reader does not read, which
-   the hub's coordination does not cover yet (D-2 of ADR-1316), or a link the hub marks `unbound` (its records do not
-   tie the named pull request to the link's task, so it does not cover it) - is read at GitHub as follows
-   (`_reads_github`).
+   item carries no `pull` - the round before its first report named it, a reader that does not keep the repository
+   current, or a named pull request the hub's records do not tie to the link's task - is `checking` with `pending`
+   and read nowhere: there is no device fallback (ADR-1316 section 5); the hub names its own reason past the bound
+   (`reader` or `untied`), and the report keeps naming the pull request, so the hub serves it once its records tie
+   it. Every other link - another organization, or a repository the reader does not read, which the hub's
+   coordination does not cover yet (D-2 of ADR-1316) - is read at GitHub as follows (`_reads_github`).
 2a. **State read at GitHub** (a link the reader does not cover): per link, with the identity the task's
    operations use (as the keeper, `keeper._client_data`: one of the
    task or of its owner, ADR-628), acting for the task owner while the owner still writes in the workgroup
@@ -369,9 +369,6 @@ class Link:
     the clear when the hub lists the repository (`Memory.core_repos`, step 5)."""
     hub: HubPull | None = None
     """The hub's state of the link's pull request (step 2), None while it serves none."""
-    unbound: bool = False
-    """The hub's records do not tie the pull request a report named to the link's task (`unbound` of the item): the
-    hub's reader does not cover the link (step 2)."""
 
     @property
     def candidate_key(self) -> tuple[str, str, int]:
@@ -546,7 +543,6 @@ async def _open(env: SessionEnv, item: dict[str, Any]) -> Link | None:
         fixing=(repo.lower(), number) in _fixing(item),
         core=item.get("core") is True,
         hub=_hub_pull(item.get("pull"), repo, number),
-        unbound=item.get("unbound") is True,
     )
 
 
@@ -1497,7 +1493,8 @@ async def _link_round(deliverer: Any, link: Link, relay_actor: str | None = None
         return await _hub_round(deliverer, link, link.hub, relay_actor, relaying=relaying)
     if not _reads_github(link, memory(env.context).core_repos):
         # the hub's reader covers the link but the hub serves no state of it now (the round before the first report
-        # named it, or a reader that is not `ok`): no device fallback (ADR-1316 section 5), the next round takes it
+        # named it, a reader that is not `ok`, or a name the hub's records do not tie to the task): no device fallback
+        # (ADR-1316 section 5), the next round takes it
         return Found(CHECKING, reason=REASON_PENDING)
     return await _github_round(deliverer, link, relay_actor, relaying=relaying)
 
@@ -1728,10 +1725,11 @@ def _covered(link: Link, core_repos: frozenset[str] | None) -> bool:
 
 
 def _reads_github(link: Link, core_repos: frozenset[str] | None) -> bool:
-    """The round reads the link's state at GitHub (step 2a): the hub serves no state of it (`Link.hub`) and its reader
-    does not cover it - not `_covered`, or the hub said its records do not tie the named pull request to the link's
-    task (`Link.unbound`). A covered link without the hub's state is read nowhere (no device fallback)."""
-    return link.hub is None and (link.unbound or not _covered(link, core_repos))
+    """The round reads the link's state at GitHub (step 2a): the hub serves no state of it (`Link.hub`) and it is no
+    link the hub's reader may cover (`_covered`). A covered link without the hub's state is read nowhere (no device
+    fallback, ADR-1316 section 5), also one whose named pull request the hub's records do not tie to the link's task:
+    the hub names its own reason for it past the bound (`untied`), and an `unbound` of an older hub is ignored."""
+    return link.hub is None and not _covered(link, core_repos)
 
 
 def _pull_named(link: Link, core_repos: frozenset[str] | None) -> dict[str, Any] | None:

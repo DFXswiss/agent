@@ -111,6 +111,7 @@
   "untold.reason.device_away": "the device of the task's session is offline",
   "untold.reason.session_ended": "the task's session ended and is not started again by itself",
   "untold.reason.reader": "the platform's reader of this repository cannot read it from GitHub",
+  "untold.reason.untied": "the platform does not link this pull request to the task, so nobody reads it",
   "untold.reason.unreported": "no device has reported on this pull request yet",
   "untold.reason.untold": "no session was told yet",
   "untold.reason.unread": "no device could read the pull request",

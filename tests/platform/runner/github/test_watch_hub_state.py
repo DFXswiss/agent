@@ -2,7 +2,8 @@
 a link whose core pull request the hub serves takes the hub's state of it as it is and reads none of it at GitHub; the
 device reads GitHub only where the hub asks for it (the files and notice of a conflict, the title and text while
 `text_due`); the report names the pull request of a core link in the clear, with the hub's mark of a judgement it asked
-for; a link the hub does not cover (another organization, or `unbound`) is read at GitHub as before.
+for; a link the hub does not cover (another organization) is read at GitHub as before, a covered one without the
+hub's state (also one whose name the hub's records do not tie to the task) nowhere.
 
 Red on the old state: every round read every linked pull request at GitHub (`GET /pulls/{n}` and the base tip) with
 the task's identity, the device decided the state of a covered link from the hub's row itself, and it decided itself
@@ -193,8 +194,9 @@ def test_a_conflict_of_the_hubs_state_is_told_with_the_keepers_files(
         (lambda item: item.update(pull={**item["pull"], "number": 2}), True),  # another pull request: not trusted
         (lambda item: item.update(pull={**item["pull"], "state": "draft"}), True),  # out of form
         (lambda item: item.pop("pull"), True),  # the hub serves no state of it (yet)
-        # the hub's records do not tie the named pull request to the task: it does not cover the link
-        (lambda item: (item.pop("pull"), item.update(unbound=True)), False),
+        # an older hub (#1968) marks a name its records do not tie to the task `unbound`: still no device fallback, the
+        # hub names its own reason (`untied`) past the bound
+        (lambda item: (item.pop("pull"), item.update(unbound=True)), True),
         # another organization: the hub's coordination does not cover it, and nothing is named in the clear
         (lambda item: (item.update(core=False), item.pop("pull")), False),
     ],
@@ -206,8 +208,9 @@ def test_a_link_without_the_hubs_state_is_read_only_where_the_hub_does_not_cover
     monkeypatch: pytest.MonkeyPatch,
     case: tuple[Callable[[dict[str, Any]], object], bool],
 ) -> None:
-    """A covered link without the hub's state is `checking` and read nowhere (ADR-1316 section 5, no device fallback);
-    a link the hub's coordination does not cover (D-2, or `unbound`) is read at GitHub as before."""
+    """A covered link without the hub's state is `checking` and read nowhere (ADR-1316 section 5, no device fallback),
+    also one an older hub marks `unbound`, and it keeps naming its pull request, so the hub serves it once its records
+    tie it to the task; a link the hub's coordination does not cover (D-2) is read at GitHub as before."""
     change, covered = case
     github = start_github(world=world())
     hub = Hub()
@@ -221,7 +224,6 @@ def test_a_link_without_the_hubs_state_is_read_only_where_the_hub_does_not_cover
         await assign(r, hub, sid)  # type: ignore[arg-type]
         core(hub, hub_pull(github))  # the hub's state says clean ...
         change(hub.items[0])
-        unbound = hub.items[0].get("unbound") is True
         opened.clear()  # the checkout above used a client too
         await watch.run_once(deliverer)
         report = hub.reports[-1]
@@ -231,8 +233,7 @@ def test_a_link_without_the_hubs_state_is_read_only_where_the_hub_does_not_cover
         else:  # ... the round reads the pull request at GitHub, which reports the conflict
             assert opened == ["client"]
             assert report["state"] in ("checking", "conflict")
-            # an unbound link still names its pull request, so the hub serves it once its records tie it to the task
-            assert ("pull" in report) is unbound
+            assert "pull" not in report  # nothing of another organization is named in the clear
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -333,7 +334,6 @@ def test_which_links_are_covered_named_and_read_at_github() -> None:
     assert not watch._reads_github(link(core=True), repos)  # covered, no state: read nowhere
     assert not watch._reads_github(link(core=True, hub=hub), repos)
     assert not watch._reads_github(link(core=False, hub=hub), repos)  # the hub's state wins
-    assert watch._reads_github(link(core=True, unbound=True), repos)
     assert watch._reads_github(link(core=False), repos)
     assert watch._pull_named(link(core=True), repos) == {"repo": "octo-org/hello", "number": 1}
     assert watch._pull_named(link(core=False), repos) is None

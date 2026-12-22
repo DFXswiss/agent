@@ -148,7 +148,7 @@ itself. It decides centrally **who** watches what and keeps the result:
   of the core organization, and ignores every other name. The device's name is never taken as the binding: the
   assignment joins a kept pull request to the reader's row only while the hub's own records tie it to the link's
   watching task (`hub.core_pull_task`: the task's involvement of ADR-1137 section 6 or its title prefix); a kept one
-  they do not tie is `unbound` and not covered. While the reader keeps the repository current (`reader` `ok`, no read
+  they do not tie gets no state. While the reader keeps the repository current (`reader` `ok`, no read
   error or failure), the item carries `pull` with the **hub's** state of the link (`_derived`: `merged` or `closed`,
   `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean`),
   the branches, the head, the base tip of a conflict and whether the title and text are due to be judged again
@@ -156,12 +156,14 @@ itself. It decides centrally **who** watches what and keeps the result:
   made under, `text_mark` on the watch row). The device decides none of it: it reports that state, and reads GitHub
   only for what the hub asks it to - the conflicting files and the notice of a conflict (the keeper's merge, P9) and
   the title and text while `text_due` (P7), whose judgement it reports with the mark (`Item.text_mark`). Every item
-  carries `core`; a link of a listed repository whose item carries neither `pull` nor `unbound` (before its first
-  report named it, or while the reader does not keep the repository current) is reported `checking` and read by no
-  device (ADR-1316 section 5: no device fallback); past the bound its `untold` names the reader's state as the hub's own
-  reason (`reader` with `read`, "Bound"), never the device's `pending`. A link of another organization, of a
-  repository the reader does not read, which this coordination does not cover yet (D-2 of ADR-1316), or `unbound`, is
-  read by the device as before. A runner before P3 works unchanged: it ignores `core`, `pull`, `unbound` and
+  carries `core`; a link of a listed repository whose item carries no `pull` (before its first report named it, while
+  the reader does not keep the repository current, or while the hub's records do not tie its named pull request to
+  the watching task) is reported `checking` and read by no device (ADR-1316 section 5: no device fallback); past the
+  bound its `untold` names the hub's own reason (`reader` with `read` for the reader's state, `untied` for a name its
+  records do not tie; "Bound"), never the device's `pending`. The hub hands no such link to a device to read: since
+  the follow-up of #1968 no item carries `unbound`, which a runner of version 10 read at GitHub. A link of another
+  organization, or of a repository the reader does not read, which this coordination does not cover yet (D-2 of
+  ADR-1316), is read by the device as before. A runner before P3 works unchanged: it ignores `core`, `pull` and
   `core_repos` and names no pull request.
 """
 
@@ -299,13 +301,15 @@ HUB_REASONS = (
     "device_away",
     "session_ended",
     "reader",
+    "untied",
     "unreported",
     "untold",
     "unread",
 )
 """Why a link is `untold`, decided by the hub from its own rows before a device's reason (`_reason`); `reader`: the
 hub's reader does not keep the repository of the link's covered pull request current (module docstring, "The state
-from the hub's reader"), named with its cause (`read`, `_reader`)."""
+from the hub's reader"), named with its cause (`read`, `_reader`); `untied`: the link names a pull request of a covered
+repository that the hub's records do not tie to the watching task, which no device reads."""
 _PENDING = automerge.OUTCOME_PENDING.format(link="l")
 _WATCHER = (
     " LEFT JOIN LATERAL (SELECT i.task_id, i.sealed, i.session_id, i.user_id FROM hub.pr_involvement i"
@@ -371,11 +375,10 @@ not keep current is never served, and there is no device fallback: the device re
 nowhere (ADR-1316 section 5)."""
 PULL_COLUMNS = (
     "cr.full_name, cp.number, cp.state, cp.head, cp.head_sha, cp.base, cp.mergeable, cp.mergeable_head_sha,"
-    " cp.mergeable_base_sha, cp.mergeable_current, cp.updated_at, w.text_mark, w.repo_id IS NOT NULL AND x.tied IS NULL"
+    " cp.mergeable_base_sha, cp.mergeable_current, cp.updated_at, w.text_mark"
 )
-"""The columns of `_PULL_STATE` an assignment item's `pull` and `unbound` are made of (`_pull_state`), in this order:
-the reader's row, the mark of the last judgement of the title and text (`text_mark`) and whether the kept pull request
-is one the hub's records do not tie to the watching task."""
+"""The columns of `_PULL_STATE` an assignment item's `pull` is made of (`_pull_state`), in this order: the reader's row
+and the mark of the last judgement of the title and text (`text_mark`)."""
 _ASSIGNED = (
     f"SELECT l.wg_id, l.epoch, l.tag, COALESCE(i.sealed, l.sealed), {_TASK},"
     " CASE WHEN i.task_id IS NULL THEN l.session_id ELSE i.session_id END,"
@@ -469,12 +472,12 @@ def text_mark(head_sha: str, base: str, updated: datetime, base_sha: str | None)
 
 
 def _pull_state(row: Sequence[Any]) -> dict[str, Any] | None:
-    """`pull` of an assignment item (`PULL_COLUMNS`, the last thirteen columns of `row`), None while the hub keeps no
+    """`pull` of an assignment item (`PULL_COLUMNS`, the last twelve columns of `row`), None while the hub keeps no
     current state of a pull request its records tie to the link (module docstring, "The state from the hub's reader"):
     the hub's own state of the link (`_derived`), the branches, the head, the base tip of a conflict, and whether the
     title and text are due to be judged again (`text_due`: the reader's state moved since the mark of the last
     judgement, `text_mark`)."""
-    repo, number, state, head, head_sha, base, mergeable, merge_head, merge_base, current, updated, kept = row[-13:-1]
+    repo, number, state, head, head_sha, base, mergeable, merge_head, merge_base, current, updated, kept = row[-12:]
     if repo is None or number is None:
         return None
     derived = _derived(
@@ -525,9 +528,10 @@ def assigned(
     every item carries `tell` (`_tell`, module docstring, "Bound"), and `auto_fix {open, fixing}` while auto-fix is on
     (`switches`, module docstring "Auto-fix"). Every item carries `core` (its workgroup belongs to the core organization
     `core_org`) and, while the hub's reader keeps the link's pull request, `pull` with the hub's state of it
-    (`_pull_state`), or `unbound` while the kept pull request is none the hub's records tie to the watching task;
-    `core_repos` lists the core repositories a device names a pull request of (module docstring, "The state from the
-    hub's reader")."""
+    (`_pull_state`); a kept pull request the hub's records do not tie to the watching task gets none, so the device
+    reports it `checking` and reads it nowhere, and the hub names it `untied` past the bound (`_reason`); `core_repos`
+    lists the core repositories a device names a pull request of (module docstring, "The state from the hub's
+    reader")."""
     pairs = view.assigned()
     wgs = [UUID(wg) for _org, wg in pairs]
     core_wgs = {str(wg) for org, wg in pairs if core_org is not None and str(org) == core_org}
@@ -555,8 +559,6 @@ def assigned(
         pull = _pull_state(row)
         if pull is not None:
             item["pull"] = pull
-        if row[-1]:  # a kept pull request the hub's records do not tie to the watching task: not covered
-            item["unbound"] = True
     for item in items:
         candidate = candidates.get((item["wg_id"], item["epoch"], item["tag"]))
         if candidate is not None:
@@ -1606,23 +1608,29 @@ def nonconforming(connection: Connection, wg_id: UUID | str, epoch: int, tag: st
 _COVERED = (
     " LEFT JOIN LATERAL (SELECT true AS tied FROM hub.core_pull_task x WHERE x.repo_id = w.repo_id"
     f" AND x.number = w.number AND x.task_id = {_TASK} LIMIT 1) x ON true"
-    " LEFT JOIN hub.core_repo cr ON cr.id = w.repo_id AND x.tied AND cr.unlisted_at IS NULL AND cr.coordinated"
+    " LEFT JOIN hub.core_repo cr ON cr.id = w.repo_id AND cr.unlisted_at IS NULL AND cr.coordinated"
 )
-"""The listed coordinated core repository of a link's kept pull request that the hub's records tie to the watching task
-(`_PULL_STATE` without its condition on the reader: one probe of `core_pull_task_pull` and the primary key of
-`hub.core_repo` per link that names a pull request, none for another link), so `_reader` sees whether the reader keeps
-it current."""
+"""The listed coordinated core repository of a link's kept pull request, and whether the hub's records tie that pull
+request to the watching task (`x`; `_PULL_STATE` without its condition on the reader: one probe of
+`core_pull_task_pull` and the primary key of `hub.core_repo` per link that names a pull request, none for another
+link), so `_reason` sees a covered link whose name they do not tie (`untied`) and `_reader` whether the reader keeps a
+tied one current."""
+UNTIED_COLUMN = "cr.id IS NOT NULL AND x.tied IS NULL"
+"""The column of `_COVERED` before `READER_COLUMNS` in an `_UNTOLD` row (`_untied`): the link names a pull request of a
+listed coordinated core repository that the hub's records do not tie to the watching task."""
 READER_COLUMNS = (
-    "cr.id IS NOT NULL, cr.reader, cr.reader_reset_at, cr.read_error, cr.read_failure, cr.read_failure_status,"
-    " cr.read_failure_words, cr.read_failure_at, cr.read_failure_remaining, cr.read_failure_reset_at"
+    "cr.id IS NOT NULL AND x.tied IS NOT NULL, cr.reader, cr.reader_reset_at, cr.read_error, cr.read_failure,"
+    " cr.read_failure_status, cr.read_failure_words, cr.read_failure_at, cr.read_failure_remaining,"
+    " cr.read_failure_reset_at"
 )
-"""The columns of `_COVERED` an `_UNTOLD` row ends with (`_reader`): whether the link is covered, then the reader's
-state of the repository as `agent_hub.automerge.reads.Read` takes it."""
+"""The columns of `_COVERED` an `_UNTOLD` row ends with (`_reader`): whether the link is covered (its pull request of a
+listed coordinated core repository is tied to the watching task), then the reader's state of the repository as
+`agent_hub.automerge.reads.Read` takes it."""
 _UNTOLD = (
     f"SELECT l.wg_id, l.epoch, l.tag, w.state, {_CONFLICT_AT}, w.checked_at, w.reason,"
     f" {_TOLD} IS NOT DISTINCT FROM w.conflict_key, l.created_at, l.sealed IS NOT NULL, n.id, n.state, n.device_id,"
     " EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = n.device_id AND p.disconnected_at IS NULL"
-    f" AND p.last_heartbeat_at > %(online)s), {_TASK}, t.org_id, {READER_COLUMNS}"
+    f" AND p.last_heartbeat_at > %(online)s), {_TASK}, t.org_id, {UNTIED_COLUMN}, {READER_COLUMNS}"
     f" FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
     f" LEFT JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
@@ -1642,8 +1650,11 @@ def _reason(row: tuple[Any, ...]) -> str:
     that is not online, that session ended while its conflict waits (a person's stop, a failure a person must change,
     HOT-51 gave up, or the restart for a notice was used: `_may_restart`), the hub's reader does not keep the repository
     of the link's covered pull request current (`reader`, `_reader`: the device reports such a link `checking` with
-    `pending` and reads it nowhere, ADR-1316 section 5, so the device's reason would hide the cause) - then the reason
-    of the device's last report, else none reported at all, a conflict not told, or a state not read."""
+    `pending` and reads it nowhere, ADR-1316 section 5, so the device's reason would hide the cause), the link names a
+    pull request of a covered repository that the hub's records do not tie to the watching task (`untied`: the hub
+    serves no state of it, the device reads it nowhere and keeps naming it, so the hub serves it once a record ties
+    it) - then the reason of the device's last report, else none reported at all, a conflict not told, or a state not
+    read."""
     state, reason, session_state = row[3], row[6], row[11]
     facts = (
         ("unsealed", not row[9]),
@@ -1652,6 +1663,7 @@ def _reason(row: tuple[Any, ...]) -> str:
         ("device_away", not row[13]),
         ("session_ended", state == "conflict" and session_state in ENDING),
         ("reader", _reader(row) is not None),
+        ("untied", bool(row[16])),
     )
     found = next((name for name, holds in facts if holds), None)
     if found is not None:
