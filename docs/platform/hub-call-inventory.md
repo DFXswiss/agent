@@ -2365,15 +2365,16 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 
 ### P11
 
-- Call: `POST /v1/device/loki/query`, an open call of ADR-1191 section 5 (a call to the log store inside the request); #2049 adds one statement on its refusal path (`agent_hub.loki.service.REALLY_OUTSIDE`).
+- Call: `POST /v1/device/loki/query`, an open call of ADR-1191 section 5 (a call to the log store inside the request); #2049 replaces the admission's check of the task's sessions with one statement that also tells an access not reported yet from one really outside (`agent_hub.loki.service.OUTSIDE_KIND`), so the call runs no further statement.
 - Volume: 200,030 rows of `hub.session` (40,030 not ended) over 20,001 tasks, the queried task with 30 sessions that have not ended; analyzed before the first timed request.
 - Measured: 2026-12-22 by #2049 at the hub with `HubTime` of `tests/platform/hub/scheduler/test_runner_version_timing.py` (from the request handed to the application to the last byte of its answer), 200 requests per path after 20 warm ones, on one 1-core work VM with PostgreSQL 16.
 - The measurement was copied into the clone and not committed; the log store is the suite's double (`tests/platform/hub/loki/support.LogStore`), so the store's own time is not in the figures.
-- Sides: before is `develop` fdbfe1de (the base of #2049), after is the head of #2049; median, p99 and slowest in ms.
-- Admitted, every access known: 3.40, 5.01, 8.92 before and 3.74, 4.69, 5.01 after.
-- Refused, one session's access not reported yet: 2.12, 2.89, 3.44 before (final) and 2.31, 3.37, 4.15 after (retryable).
-- `EXPLAIN (ANALYZE, BUFFERS)` on the same volume: `OUTSIDE` and `REALLY_OUTSIDE` each an index scan on `task_id`, 0.013 and 0.016 ms.
-- 0 of the 800 requests over 100 ms.
+- Sides: before is the admission of `develop` (its check with `OUTSIDE`), after is the head of #2049, in three rounds that alternate the two sides; median, p99 and slowest in ms per round.
+- Admitted, every access known: before 2.80, 3.63, 3.72; 2.59, 3.21, 4.18; 2.78, 3.78, 4.30; after 2.88, 3.99, 5.16; 2.63, 3.83, 4.40; 2.74, 4.25, 4.62.
+- Refused, one session's access not reported yet: before (final) 1.75, 2.17, 2.23; 1.79, 5.11, 6.99; 1.60, 2.06, 2.49; after (retryable) 1.73, 2.20, 2.43; 1.69, 4.70, 7.36; 1.79, 2.48, 2.58.
+- The two sides are the same within the spread of the rounds.
+- `EXPLAIN (ANALYZE, BUFFERS)` on the same volume: `OUTSIDE` an index scan on `session_task_agent_path` (4 buffers, stops at the first row), `OUTSIDE_KIND` a bitmap index scan on the same index over the task's 30 sessions (10 buffers).
+- 0 of the 2,400 requests over 100 ms.
 - Partly measured: the request to the real log store (up to 20 s, the reason section 5 lists the call) is not measured, and neither are the other refusals.
 
 ## Findings

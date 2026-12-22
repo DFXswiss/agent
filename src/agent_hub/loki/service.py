@@ -14,9 +14,10 @@ hub with the operation, the session, the attempt and the parameters. **Admission
    only sessions against the query are ones whose access the hub does not know yet - no access reported, or
    `resuming`, whose new access is reported only once it runs again - the refusal is retryable (`NOT_KNOWN`): the
    session's reports reach the hub through the device's outbox, the query by its own request, so a query sent right
-   after a start can arrive before the report that names the access, and the runner's next attempt passes once it
-   arrived. A session really outside (`REALLY_OUTSIDE`) keeps the refusal final (`NOT_ANTHROPIC`), also next to one
-   whose access is not known;
+   after a start can arrive before the report that names the access, and the runner's next attempt passes this step
+   once it arrived. The retryable refusal comes only after steps 5 to 7 passed, since no report can change them. One
+   statement decides both (`OUTSIDE_KIND`): a session really outside keeps the refusal final (`NOT_ANTHROPIC`), also
+   next to one whose access is not known;
 5. the hub holds a login at the log store (`config.LokiLogin`);
 6. the parameters pass the rules of `params`;
 7. this attempt of the operation has not run yet;
@@ -162,13 +163,15 @@ OUTSIDE = (
     f" AND (s.state = %s OR s.model_access IS NULL OR s.model_access <> ALL(%s) OR {CLAIM_OPEN}"
     f" OR {OTHER_PROGRAM}) LIMIT 1"
 )
-REALLY_OUTSIDE = (
-    "SELECT 1 FROM hub.session s WHERE s.task_id = %s AND s.state <> ALL(%s)"
-    " AND ((s.state <> %s AND s.model_access IS NOT NULL AND s.model_access <> ALL(%s)) OR"
-    f" {CLAIM_OPEN} OR {OTHER_PROGRAM}) LIMIT 1"
+OUTSIDE_KIND = (
+    f"SELECT bool_or((s.state <> %(resuming)s AND s.model_access IS NOT NULL) OR {CLAIM_OPEN} OR {OTHER_PROGRAM})"
+    " FROM hub.session s WHERE s.task_id = %(task)s AND s.state <> ALL(%(ended)s)"
+    f" AND (s.state = %(resuming)s OR s.model_access IS NULL OR s.model_access <> ALL(%(anthropic)s) OR {CLAIM_OPEN}"
+    f" OR {OTHER_PROGRAM})"
 )
-"""The part of `OUTSIDE` that a later report cannot lift: a known access outside, an open claim or another program.
-What `OUTSIDE` adds to it is a session whose access is not known yet (none reported, or `resuming`)."""
+"""The sessions of `OUTSIDE` in one statement, with whether one of them is outside in a way a later report cannot lift:
+a known access outside, an open claim or another program. NULL: none is outside; false: only sessions whose access is
+not known yet (none reported, or `resuming`); true: one is really outside."""
 COUNTS = (
     "SELECT count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s),"
     " count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s AND owner_id = %(owner)s),"
@@ -216,10 +219,12 @@ def outside_anthropic(connection: Connection, task_id: UUID) -> bool:
     return found is not None
 
 
-def really_outside(connection: Connection, task_id: UUID) -> bool:
-    """A session of the task that has not ended is outside in a way a later report cannot lift (`REALLY_OUTSIDE`)."""
-    found = connection.execute(REALLY_OUTSIDE, (task_id, list(ENDED), RESUMING, list(ANTHROPIC))).fetchone()
-    return found is not None
+def outside_kind(connection: Connection, task_id: UUID) -> bool | None:
+    """`OUTSIDE_KIND`: None when no session of the task is outside, False when the only ones are those whose access is
+    not known yet, True when one is really outside."""
+    values = {"task": task_id, "ended": list(ENDED), "resuming": RESUMING, "anthropic": list(ANTHROPIC)}
+    row = connection.execute(OUTSIDE_KIND, values).fetchone()
+    return None if row is None or row[0] is None else bool(row[0])
 
 
 def _bounds(connection: Connection, operation: Operation, now: datetime) -> None:
@@ -254,11 +259,9 @@ def _checked(connection: Connection, operation: Operation, request: Request, now
         raise Refused("rights_denied", ENDED_TEXT)
     if not released(connection, operation.wg_id):
         raise Refused("rights_denied", NOT_RELEASED)
-    if outside_anthropic(connection, operation.task_id):
-        if really_outside(connection, operation.task_id):
-            raise Refused("rights_denied", NOT_ANTHROPIC)
-        # only an access not reported yet: the runner's next attempt asks again (module docstring, step 4)
-        raise Refused("rights_denied", NOT_KNOWN, retryable=True)
+    outside = outside_kind(connection, operation.task_id)
+    if outside:
+        raise Refused("rights_denied", NOT_ANTHROPIC)
     if not configured:
         raise Refused("upstream_error", UNCONFIGURED)
     try:
@@ -272,6 +275,10 @@ def _checked(connection: Connection, operation: Operation, request: Request, now
         # retryable: the device's client sends an identical body once more after a broken reused connection
         # (`agent_runner.sync.http`), so a repeat must leave the operation its next attempt (a new number)
         raise Refused("upstream_error", REPEATED, retryable=True)
+    if outside is not None:
+        # only an access not reported yet, and nothing a report cannot change: the runner's next attempt asks again
+        # (module docstring, step 4)
+        raise Refused("rights_denied", NOT_KNOWN, retryable=True)
     return query
 
 

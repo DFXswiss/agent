@@ -242,6 +242,34 @@ def test_a_session_really_outside_stays_final_next_to_one_whose_access_is_unknow
     assert [row[0] for row in logs.audits()] == ["denied"]
 
 
+def test_an_unknown_access_leaves_the_final_answer_of_invalid_parameters(logs: Logs) -> None:
+    """No report can make the parameters valid: their refusal comes before the retryable one and stays final."""
+    _task, session, operation = ready(logs)
+    logs.desk.execute("UPDATE hub.session SET model_access = NULL WHERE id = %s", session)
+    params = {"query": QUERY, "since_minutes": 1441}
+    answer = logs.answer(operation, session, params, extensions=NOT_CONTRACT)
+    assert answer == failed("params_invalid", service.INVALID)
+    assert logs.store.requests == []
+
+
+def test_an_unknown_access_leaves_the_answer_of_an_attempt_that_ran(logs: Logs, store: LogStore) -> None:
+    """An attempt that ran already is answered as such, not as an access not reported yet."""
+    _task, session, operation = ready(logs)
+    assert logs.answer(operation, session)["outcome"] == "ok"
+    logs.desk.execute("UPDATE hub.session SET model_access = NULL WHERE id = %s", session)
+    assert logs.answer(operation, session) == failed("upstream_error", service.REPEATED, True)
+    assert len(store.requests) == 1
+
+
+def test_an_unknown_access_leaves_the_final_answer_without_a_login(ops: Ops, store: LogStore) -> None:
+    """No report gives the hub a login at the log store: that refusal comes first and stays final."""
+    logs = Logs(ops, store)
+    _task, session, operation = ready(logs)
+    logs.desk.execute("UPDATE hub.session SET model_access = NULL WHERE id = %s", session)
+    assert logs.answer(operation, session) == failed("upstream_error", service.UNCONFIGURED)
+    assert store.requests == []
+
+
 def test_a_task_pinned_to_the_first_program_still_reads(logs: Logs, store: LogStore) -> None:
     task, session, operation = ready(logs)
     logs.desk.execute(
@@ -571,9 +599,9 @@ def test_an_admission_checks_outside_sessions_under_the_audit_lock(
     from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
 
     held: list[bool] = []
-    real = service.outside_anthropic
+    real = service.outside_kind
 
-    def checked(connection: Any, task_id: Any) -> bool:
+    def checked(connection: Any, task_id: Any) -> bool | None:
         row = connection.execute(
             "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
             " AND granted AND classid = 0 AND objid = %s)",
@@ -582,7 +610,7 @@ def test_an_admission_checks_outside_sessions_under_the_audit_lock(
         held.append(bool(row and row[0]))
         return real(connection, task_id)
 
-    monkeypatch.setattr(service, "outside_anthropic", checked)
+    monkeypatch.setattr(service, "outside_kind", checked)
     _task, session, operation = ready(logs)
     logs.desk.execute(
         "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
