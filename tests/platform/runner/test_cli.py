@@ -207,6 +207,29 @@ def test_config_error_json(
     assert SECRET not in captured.stdout.getvalue()
 
 
+@pytest.mark.parametrize(("argv", "shared"), [(["run"], False), (["run", "--account-shared"], True)])
+def test_run_names_a_shared_account_to_the_daemon(
+    argv: list[str],
+    shared: bool,
+    *,
+    make_host: Callable[..., Any],
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-2020 L2: an own device's plist runs `run --account-shared`, whose owner's own session counts in the
+    daemon's process limit (`rlimits.bound_runner`)."""
+    seen: list[bool] = []
+
+    def run_daemon(*_args: Any, shared: bool = False, **_kwargs: Any) -> int:
+        seen.append(shared)
+        return 0
+
+    monkeypatch.setattr(lifecycle, "run_daemon", run_daemon)
+    assert run_cli(argv, make_host(env_for(runner_home)).host) == 0
+    assert seen == [shared]
+
+
 def test_unsupported_os(
     make_host: Callable[..., Any], env_for: Callable[..., dict[str, str]], runner_home: Path
 ) -> None:

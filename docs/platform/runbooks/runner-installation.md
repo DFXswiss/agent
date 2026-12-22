@@ -157,16 +157,20 @@ Home: `~/.local/share/agent-runner` (0700).
    (`AGENT_RUNNER_HOME` – without the setting the default below the runner account's home; it must be the home used
    for `enroll`, else the daemon runs unenrolled –, `PATH`, `HOME` (the runner account's home, so `limactl` run with
    exactly this environment finds `~/.lima`) and every runner
-   setting that differs from its default – launchd has no other configuration source; no secret is among them), the
-   same `SoftResourceLimits` and `HardResourceLimits` of processes, open files and core files
-   (`agent_runner.launchd_limits`, ADR-2020 L2 and L3) and runs `launchctl bootout`/`bootstrap system`.
-   On the first device that gets plists with these limits (this command, `agent-runner workvm install` for the watcher
-   of the packet filter, `agent-ci install` for the CI controller), compare `sysctl kern.maxfiles kern.maxfilesperproc
-   kern.maxproc kern.maxprocperuid` before and after the command: they must not change (launchd.plist(5) says a system
-   daemon's limits set them as well; the platform assumes they do not, `launchd_limits` module docstring).
-   If they changed, stop the rollout, write the plists of the previous release again (the same commands of that
-   release) and reboot the device, so the sysctls return to the system's values, and report it as a defect of
-   ADR-2020 package ML-02.
+   setting that differs from its default – launchd has no other configuration source; no secret is among them) and
+   runs `launchctl bootout`/`bootstrap system`.
+   The plist names no resource limit: launchd.plist(5) documents that `NumberOfFiles` and `NumberOfProcesses` of a
+   system-wide daemon also set the machine's `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and
+   `kern.maxprocperuid`.
+   The daemon sets its own limits at its start with setrlimit(2), which changes no machine-wide value
+   (`agent_runner.rlimits`, ADR-2020 L2 and L3; log line `runner.limits processes=<n> files=<n> core=0`); so do the
+   CI controller (`ci.limits ...`), the maintenance daemon and the watcher of the packet filter.
+   These limits come with the release itself, on every device it reaches; the watcher's script with the release's
+   `workvm install` on every device with work VMs; the way back is the previous release.
+   A plist written before ADR-2020 ML-02 still carries `SoftResourceLimits.NumberOfFiles` (HOT-61): run this command
+   once more on each such device to remove it, then compare `sysctl kern.maxfiles kern.maxfilesperproc kern.maxproc
+   kern.maxprocperuid` with a device of the same macOS without the key (or with the values after a reboot): a lowered
+   `kern.maxfiles` from the old key returns to the system's value only with a reboot.
    `launchctl procinfo <pid of the daemon>` shows the limits the daemon runs with.
    The `PATH` given here is the daemon's `PATH`: it must contain Lima,
    the PostgreSQL binaries (and, on the legacy path, Claude Code, §1).

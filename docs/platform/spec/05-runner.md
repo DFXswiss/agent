@@ -61,11 +61,10 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   Need = 256 + the daemon's store connections
   (`store_size`) + 16 per VM the host's memory could ever carry (`MEMORY_OVERCOMMIT` × memory in VMs of 2 GiB with
   their host share); limit = 4 × need, at least 10 240, in steps of 1 024.
-  Both plist writers set
-  `NumberOfFiles` in `SoftResourceLimits` and `HardResourceLimits` alike (`launchd_limits.runner_limits`: this host's
-  memory and an upper bound of the default pool, 64 tasks + one connection per GiB + 32, or the setting
-  `STORE_CONNECTIONS` when larger; ADR-2020 L3), with `NumberOfProcesses` of the runner's account and `Core` 0
-  (ADR-2020 L2, the module's docstring), and the daemon raises its soft limit itself at start, up to the hard one, before PostgreSQL starts
+  Both plist writers set no resource limit key (launchd.plist(5): `NumberOfFiles` and `NumberOfProcesses` of a system-wide daemon also set
+  the machine's `kern.max*`; until ADR-2020 ML-02 they carried `SoftResourceLimits.NumberOfFiles`); the daemon raises
+  its soft limit itself at start, then makes it its hard limit as well and bounds its account's processes and its core
+  files (`rlimits.bound_runner`, ADR-2020 L2 and L3), before PostgreSQL starts
   (`files.start`; a refused value falls back to `OPEN_MAX` 10 240).
   The cluster inherits that limit; its
   `max_files_per_process` is set to 256 (`store.cluster.ensure_files`, one restart), so 500+ backends cannot fill the

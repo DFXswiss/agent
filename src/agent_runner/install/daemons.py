@@ -4,7 +4,9 @@
   `EnvironmentVariables`, logs in the runner's `log/` (as written by `agent-runner service install`).
 - `swiss.dfx.agent-runner.maintenance`: root, every 15 minutes and at load, logs in the payload's `log/`.
 
-Each carries hard launchd limits (`agent_runner.launchd_limits`, ADR-2020 L2 and L3).
+Neither plist names a resource limit: launchd.plist(5) documents that `NumberOfFiles` and `NumberOfProcesses` of a
+system-wide daemon also set the machine's `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and
+`kern.maxprocperuid`. Each daemon bounds itself at its start instead (`agent_runner.rlimits`, ADR-2020 L2 and L3).
 
 Both start the payload's launcher `libexec/dfx-agent-runner` through `current`, so a version switch needs no new
 plist. Plists are written atomically with mode 0644 (launchd refuses others).
@@ -20,7 +22,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from agent_runner import launchd_limits
 from agent_runner.errors import RunnerError
 from agent_runner.install.layout import MAINTENANCE_LABEL, RUNNER_LABEL, RUNNER_PROCESS_TYPE, Layout
 from agent_runner.install.owner import Owner
@@ -29,26 +30,27 @@ from agent_runner.install.system import System
 LAUNCHCTL = "/bin/launchctl"
 DOMAIN = "system"
 MAINTENANCE_INTERVAL_S = 900
+SHARED_ACCOUNT = "--account-shared"
+"""The option of `agent-runner run` that names the owner's account as shared with the owner's own session."""
 _STATE_RE = re.compile(r"^\s*state = (\S+)\s*$", re.MULTILINE)
 _UNLOADED = ("no such process", "could not find service", "not loaded", "not found")
 
 
 def runner_plist(system: System, owner: Owner, env: Mapping[str, str]) -> dict[str, Any]:
-    """The runner's daemon runs unthrottled (`ProcessType` `Interactive`, HOT-61) with the same soft and hard limits of
-    processes, open files (enough for HOT-61) and core files (`launchd_limits.runner_limits`, ADR-2020 L2 and L3),
-    counted for the owner's account it shares with the owner's own session (`shared`) and for the store setting of
-    `env`. Its environment names the owner's `HOME`, so a command run with exactly this environment (`env -i`) finds
-    `~/.lima` as the daemon does."""
+    """The runner's daemon runs unthrottled (`ProcessType` `Interactive`, HOT-61) as the owner, whose own session
+    shares its account: `run --account-shared` counts that session in the limit of processes the daemon sets itself
+    (`rlimits.bound_runner`, ADR-2020 L2). The plist names no resource limit (launchd.plist(5): such keys of a
+    system-wide daemon also set the machine's `kern.max*`). Its environment names the owner's `HOME`, so a command run
+    with exactly this environment (`env -i`) finds `~/.lima` as the daemon does."""
     layout = system.layout
     log = Layout.runner_home(owner.home) / "log"
     return {
         "Label": RUNNER_LABEL,
-        "ProgramArguments": [str(layout.launcher()), "agent_runner", "run"],
+        "ProgramArguments": [str(layout.launcher()), "agent_runner", "run", SHARED_ACCOUNT],
         "UserName": owner.name,
         "RunAtLoad": True,
         "KeepAlive": True,
         "ProcessType": RUNNER_PROCESS_TYPE,
-        **launchd_limits.runner_limits(configured=launchd_limits.configured_connections(env), shared=True),
         "EnvironmentVariables": {"PATH": layout.runner_path(), "HOME": str(owner.home), **dict(env)},
         "StandardOutPath": str(log / "runner.out.log"),
         "StandardErrorPath": str(log / "runner.err.log"),
@@ -56,15 +58,14 @@ def runner_plist(system: System, owner: Owner, env: Mapping[str, str]) -> dict[s
 
 
 def maintenance_plist(system: System) -> dict[str, Any]:
-    """The maintenance daemon runs as root, throttled as launchd's default, with the root daemons' limits of open files
-    and core files (`launchd_limits.root_daemon_limits`; the kernel counts no processes of root)."""
+    """The maintenance daemon runs as root, throttled as launchd's default; `maintain` bounds its own open files and
+    core files (`rlimits.bound_root`, ADR-2020 L3), the plist names no resource limit."""
     layout = system.layout
     return {
         "Label": MAINTENANCE_LABEL,
         "ProgramArguments": [str(layout.launcher()), "agent_runner.install.root", "maintain"],
         "RunAtLoad": True,
         "StartInterval": MAINTENANCE_INTERVAL_S,
-        **launchd_limits.root_daemon_limits(),
         "EnvironmentVariables": {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
         "StandardOutPath": str(layout.log_dir / "maintenance.log"),
         "StandardErrorPath": str(layout.log_dir / "maintenance.log"),

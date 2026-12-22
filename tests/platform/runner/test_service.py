@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 
-from agent_runner import files, launchd_limits, service
 from agent_runner import host as host_module
+from agent_runner import service
 from agent_runner.config import load_config
 from agent_runner.errors import RunnerError
 from agent_runner.host import Host, daemon_program, run_command, tool
@@ -48,15 +48,12 @@ def test_install_under_pytest_writes_into_home_without_launchctl(
     assert data["RunAtLoad"] is True
     assert data["KeepAlive"] is True
     assert data["ProcessType"] == "Interactive"  # HOT-61: no launchd throttling
-    # HOT-61: not launchd's 256 open files; ADR-2020 L2 and L3: soft and hard alike, so neither the daemon nor a child
-    # (Go's `limactl` raises its soft limit to the hard one) goes beyond, and a runaway stops at the runner's account
-    limits = {
-        "NumberOfProcesses": launchd_limits.runner_limits()["HardResourceLimits"]["NumberOfProcesses"],
-        "NumberOfFiles": files.plist_limit(),
-        "Core": 0,
-    }
-    assert (data["SoftResourceLimits"], data["HardResourceLimits"]) == (limits, limits)
-    assert launchd_limits.PROCESS_FLOOR <= limits["NumberOfProcesses"] <= launchd_limits.PROCESS_CEILING
+    # ADR-2020 ML-02: no resource limit key - launchd.plist(5) documents that `NumberOfFiles` and `NumberOfProcesses`
+    # of a system-wide daemon also set the machine's `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and
+    # `kern.maxprocperuid` (red before: the plist carried HOT-61's `SoftResourceLimits.NumberOfFiles`); the daemon
+    # raises and bounds its own limits (`files.start`, `rlimits.bound_runner`)
+    assert "SoftResourceLimits" not in data
+    assert "HardResourceLimits" not in data
     assert data["ProgramArguments"] == [sys.executable, "-m", "agent_runner", "run"]
     assert data["StandardOutPath"] == str(runner_home / "log" / "runner.out.log")
     assert data["StandardErrorPath"] == str(runner_home / "log" / "runner.err.log")
@@ -85,22 +82,6 @@ def test_install_under_pytest_writes_into_home_without_launchctl(
     assert not path.exists()
     assert service.uninstall(cfg, captured.host) is False
     assert fake_tools.calls == []
-
-
-def test_the_installed_limits_follow_a_larger_store_setting(
-    make_host: Callable[..., Any], env_for: Callable[..., dict[str, str]], runner_home: Path
-) -> None:
-    """ADR-2020 L2 and L3: a store pool set above the default's bound is counted in the plist's limits, so the
-    daemon's own `files.start` never wants more open files than the hard limit allows, and its backends are counted
-    among the account's processes."""
-    env = env_for(runner_home, SUDO_USER="runneruser", AGENT_RUNNER_STORE_CONNECTIONS="1000")
-    captured = make_host(env)
-    data = read_plist(service.install(config_for(env), captured.host))
-    memory = files.host_mib()
-    assert data["SoftResourceLimits"] == data["HardResourceLimits"]
-    assert data["HardResourceLimits"]["NumberOfFiles"] == files.limit_for(files.need(1000, memory))
-    assert data["HardResourceLimits"]["NumberOfFiles"] >= files.plist_limit()
-    assert data["HardResourceLimits"]["NumberOfProcesses"] == launchd_limits.runner_process_limit(memory, 1000)
 
 
 def test_install_outside_pytest_bootstraps_system_domain(
