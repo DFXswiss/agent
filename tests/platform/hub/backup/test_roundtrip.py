@@ -21,7 +21,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub.audit.query import verify as verify_audit
 from agent_hub.backup.export import write_export
 from agent_hub.backup.restore import SESSION_STATEMENTS, restore
-from agent_hub.backup.tables import EXCLUDED, RULES
+from agent_hub.backup.tables import EXCLUDED, EXCLUDED_SEEDED, RULES
 from agent_hub.boards import rank
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.pool import open_pool
@@ -30,6 +30,10 @@ from tests.platform.hub.conftest import HubDatabase, HubHarness, hub_environ, st
 from tests.platform.hub.orgs.support import new_id
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
+SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {"github_delivery_relay": [("(1,0,)",)]}
+"""The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
+- the relay's position at 0, before any delivery (ADR-1937)."""
+assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
 
 
 def restored(target: HubDatabase, files: list[bytes]) -> int:
@@ -135,7 +139,7 @@ def test_restore_of_every_org_reproduces_every_table(
     assert {row[7] for row in restored_ceremonies} == {True}
     assert table_rows(target, "request_nonce_removed") == table_rows(migrated_db, "request_nonce_removed") != []
     for table in sorted(set(EXCLUDED) - {"schema_version"}):
-        assert table_rows(target, table) == [], table
+        assert table_rows(target, table) == SEEDED_EXCLUDED_ROWS.get(table, []), table
 
 
 def test_a_restored_hub_exports_byte_identical_files(estate: Estate, target_hub: HubHarness) -> None:
