@@ -36,7 +36,7 @@ import os
 import plistlib
 import re
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from xml.parsers.expat import ExpatError
 
 from agent_runner.errors import RunnerError
@@ -258,16 +258,22 @@ DISK_ABSENT = "absent"
 
 
 def wrapper_script(
-    accounts: Sequence[str], home_root: str = HOME_ROOT, limactl: str = "/opt/homebrew/bin/limactl"
+    accounts: Mapping[str, int], home_root: str = HOME_ROOT, limactl: str = "/opt/homebrew/bin/limactl"
 ) -> str:
     """The root-owned (0755) POSIX sh wrapper at `WRAPPER_PATH` that runs `limactl` for a slot account, removes
     the leftover of an interrupted clone in the account's own Lima home (`PARTIAL_VERB`, as the slot account: it can
     remove nothing the account could not remove itself), reports the allocated KiB of instance directories there
     (`ALLOCATED_VERB`, read-only, the directories' block counts alone) and reads the allocated blocks of one work VM's
-    disk file there (`DISK_VERB`, a fixed metadata read)."""
+    disk file there (`DISK_VERB`, a fixed metadata read).
+
+    `accounts` maps each slot account to its UID, written into the wrapper at installation: the wrapper knows its
+    account by the numeric effective UID (`id -u`, the process's own credentials) and never asks the directory service
+    for a name. Every `limactl` call of the runner runs this wrapper, and on 2026-12-22 a production runner device's
+    `opendirectoryd` answered no lookup for 13 hours: the former `id -un` hung five minutes in each call. A wrapper of
+    an older installation keeps its `id -un` and works as before until `workvm install` writes this one."""
     if not accounts:
         raise _invalid("accounts")
-    names = "|".join(_account(a) for a in accounts)
+    cases = "\n".join(f"  {_id(uid, 'uid')}) user={_account(name)} ;;" for name, uid in accounts.items())
     _path(home_root, "home_root")
     _path(limactl, "limactl")
     bindir = limactl.rsplit("/", 1)[0] or "/"
@@ -277,9 +283,9 @@ set -eu
 umask 077
 LC_ALL=C
 export LC_ALL
-user=$(/usr/bin/id -un)
-case "$user" in
-  {names}) ;;
+uid=$(/usr/bin/id -u)
+case "$uid" in
+{cases}
   *) echo "agent-runner-workvm-limactl: refused for this account" >&2; exit 126 ;;
 esac
 home='{home_root}'/"$user"
@@ -344,6 +350,17 @@ if [ "${{1-}}" = '{ALLOCATED_VERB}' ]; then
 fi
 exec /usr/bin/env -i HOME="$home" LIMA_HOME="$home/lima" PATH='{bindir}:/usr/bin:/bin' '{limactl}' "$@"
 """
+
+
+_WRAPPER_CASE = re.compile(r"^  ([0-9]+)\) user=([a-z_][a-z0-9_-]{0,31}) ;;$", re.MULTILINE)
+"""One account line of the UID table of `wrapper_script`."""
+
+
+def wrapper_accounts(text: str) -> dict[str, int] | None:
+    """The slot accounts and their UIDs the UID table of a wrapper of `wrapper_script` names, read from its text with no
+    directory lookup; None for a text without one (a wrapper of an older installation with `id -un`, no wrapper)."""
+    found = {name: int(uid) for uid, name in _WRAPPER_CASE.findall(text)}
+    return found or None
 
 
 _SUDOERS_ARGUMENT = re.compile(r"^[A-Za-z0-9/_.-]+$")

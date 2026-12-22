@@ -30,9 +30,17 @@ VM_STAT_ARGV = (VM_STAT,)
 NETSTAT_ARGV = (NETSTAT, "-ib")
 
 
+NO_HOME = "/var/empty/.lima"
+"""The Lima home of an environment without `LIMA_HOME` and `HOME`: a path that holds nothing (`lima_home`)."""
+
+
 def lima_home(env: Mapping[str, str]) -> str:
-    """`$LIMA_HOME` of the runner user, else `~/.lima` (Lima's default)."""
-    return env.get("LIMA_HOME") or str(Path(env.get("HOME") or os.path.expanduser("~")) / ".lima")
+    """`$LIMA_HOME` of the runner user, else `$HOME/.lima` (Lima's default). Without both - never the daemon, whose
+    LaunchDaemon sets `HOME` - it is `NO_HOME`, where nothing is measured, instead of `~` from the account database:
+    that lookup ran in the runner's own process without a time limit (2026-12-22, a directory service that answered no
+    lookup for 13 hours on a production runner device)."""
+    home = env.get("HOME")
+    return env.get("LIMA_HOME") or (str(Path(home) / ".lima") if home else NO_HOME)
 
 
 WORK_VOLUME = "/var/agent-workvm"
@@ -80,6 +88,12 @@ def volume_path(path: str, exists: Callable[[str], bool] = os.path.isdir) -> str
     return str(found)
 
 
+def device_volume(tools: Tools, home: str) -> Volume | None:
+    """The volume of the VM storage of the Lima home `home` (`volume_path`); None at `NO_HOME`, where nothing is
+    measured (`lima_home`): its parents would name the root volume, which holds no Lima home of the runner."""
+    return None if home == NO_HOME else volume(tools, volume_path(home))
+
+
 @dataclass(frozen=True)
 class DeviceValues:
     cpu_ratio: float | None
@@ -103,7 +117,7 @@ async def sample(tools: Tools, env: Mapping[str, str], wall: float) -> DeviceVal
         probe(tools, SYSCTL_ARGV, parsers.parse_sysctl),
         probe(tools, TOP_ARGV, parsers.parse_top_idle),
         probe(tools, VM_STAT_ARGV, parsers.parse_vm_stat),
-        tools.blocking(volume, tools, volume_path(lima_home(env))),
+        tools.blocking(device_volume, tools, lima_home(env)),
         probe(tools, NETSTAT_ARGV, parsers.parse_netstat),
         tools.blocking(work_volume, tools),
     )

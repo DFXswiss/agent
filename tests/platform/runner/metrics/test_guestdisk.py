@@ -115,11 +115,11 @@ def wrapper(tmp_path: Path) -> Any:
     """The generated wrapper, run for real by `sh` as the current account (a slot account of its list), with the home
     root in `tmp_path` and `/usr/bin/stat` replaced by a stub that checks its exact arguments (macOS `stat -f` is a
     format option; on Linux it reads file system status)."""
-    account = pwd.getpwuid(os.getuid()).pw_name  # what the wrapper's `id -un` answers
+    account = pwd.getpwuid(os.geteuid()).pw_name  # the slot account the wrapper finds by `id -u`
     stub = tmp_path / "stat"
     stub.write_text(STAT_STUB, encoding="utf-8")
     stub.chmod(0o755)
-    script = accounts.wrapper_script([account], home_root=str(tmp_path / "homes"))
+    script = accounts.wrapper_script({account: os.geteuid()}, home_root=str(tmp_path / "homes"))
     script = script.replace("/usr/bin/stat", str(stub))
     path = tmp_path / "wrapper"
     path.write_text(script, encoding="utf-8")

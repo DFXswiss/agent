@@ -34,13 +34,15 @@ ProbeRun = Callable[[Sequence[str], float], "subprocess.CompletedProcess[str]"]
 
 def run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
     """Run `argv` (list form) with `timeout` through `agent_runner.spawner` (`posix_spawn`); a missing binary answers
-    127, a timeout 124 (the child is killed)."""
+    127, a timeout 124 (the child is killed), a start the spawner refused (its process bound) 126: nothing ran."""
     try:
         return spawner.run(list(argv), capture_output=True, text=True, check=False, timeout=timeout)
     except FileNotFoundError:
         return subprocess.CompletedProcess(list(argv), 127, "", f"{argv[0]}: not found")
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(list(argv), 124, "", f"{argv[0]}: timed out")
+    except spawner.SpawnRefused as refused:
+        return subprocess.CompletedProcess(list(argv), 126, "", f"{argv[0]}: {refused}")
 
 
 def read_text(path: str) -> str | None:
