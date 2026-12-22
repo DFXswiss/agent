@@ -60,10 +60,11 @@ held; its repeats are counted in its window and their `audit.repeat` row names i
 check of the table admits such a row only with exactly that method and route, and a pass appends one only when it
 still names them (`_accepted`). Every other route's write log rows are appended as before.
 
-The orders of the minimal VM launcher take this way too (ADR-2020 section 4, ML-03, migration
-`20261222201831_audit_wait_launcher`): every row `device.launcher_order` (the actions of `TARGETED`) - queued by a
-producer, ended by `POST /v1/device/launcher/orders/{id}/result` or expired by the job `launcher.expire` - is written
-with `record_targeted` in its writer's transaction, and the write log's first rows of the result and the report route
+The orders of the minimal VM launcher take this way too (ADR-2020 section 4, ML-03; the check of the table widened in
+migration `20261222201830_launcher_orders`, the index in `20261222201831_audit_wait_open_target`): every row
+`device.launcher_order` (the actions of `TARGETED`) - queued by a producer, ended by
+`POST /v1/device/launcher/orders/{id}/result` or expired by the job `launcher.expire` - is written with
+`record_targeted` in its writer's transaction, and the write log's first rows of the result and the report route
 (`LAUNCHER_ROUTES`) wait like those of `ROUTES`. Their order is per order, not per organization (the rows name none): a
 row is stored, never appended at once, while a row of the same action and the same target (the order's ID) still
 waits here, so the steps of one order reach the chain in the order of their commits (the partial index

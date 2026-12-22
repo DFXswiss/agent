@@ -152,8 +152,8 @@ PARAMS: dict[str, type[BaseModel]] = {"start": StartParams, "stop": StopParams, 
 
 
 class ResultRequest(BaseModel):
-    """Body of `POST /v1/device/launcher/orders/{id}/result` (`contracts/launcher/result.json`): `done`, or `failed`
-    with its fault and, where `limactl` wrote one, the bounded tail of its error."""
+    """Body of `POST /v1/device/launcher/orders/{id}/result` (`contracts/launcher/objects.json#/$defs/result`): `done`,
+    or `failed` with its fault and, where `limactl` wrote one, the bounded tail of its error."""
 
     model_config = STRICT
     schema_: Literal["launcher-result/v1"] = Field(alias="schema")
@@ -254,7 +254,8 @@ class Evidence(BaseModel):
 
 
 class ReportRequest(BaseModel):
-    """Body of `POST /v1/device/launcher/report` (`contracts/launcher/report.json`, section 3 point 4)."""
+    """Body of `POST /v1/device/launcher/report` (section 3 point 4): the schema
+    `contracts/launcher/objects.json#/$defs/report`."""
 
     model_config = STRICT
     schema_: Literal["launcher-report/v1"] = Field(alias="schema")

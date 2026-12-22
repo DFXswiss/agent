@@ -23,6 +23,9 @@ import base64
 import json
 import threading
 import uuid
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -31,6 +34,8 @@ import pytest
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from agent_hub.audit import readwait
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, prepare, verify_chain
 from agent_hub.crypto.ids import uuid7
 from agent_hub.launcher import jobs, orders
 from tests.platform.hub.conftest import HubHarness, switched_off
@@ -77,6 +82,45 @@ def test_an_order_is_queued_once_by_its_id_and_audited(bench: Bench) -> None:
         bench.enqueue("start", start_params(vm="vm-0000000f"), order_id=order_id)
     with pytest.raises(orders.OrderConflict):
         bench.enqueue("stop", order_id=order_id)
+    with pytest.raises(orders.OrderConflict):  # the boot data count while the start is queued
+        bench.enqueue("start", start_params(boot="b3RoZXIK"), order_id=order_id)
+
+
+def test_an_ended_start_is_the_same_order_when_queued_again(bench: Bench) -> None:
+    """Review 1 of #2109: the end of a start clears its boot data, so a repeated `enqueue` of its ID compares the order
+    without them; it returns the ended order and queues and audits nothing; other parameters stay a conflict."""
+    order_id = uuid7()
+    first = bench.enqueue("start", start_params(), order_id=order_id)
+    assert bench.client.post(result_path(first.id), json=done()).json() == {"state": "done"}
+    again = bench.enqueue("start", start_params(), order_id=order_id)
+    assert (again.id, again.state, again.boot) == (first.id, "done", None)
+    assert bench.audits(order_id) == [("hub", "queued", None), ("device", "done", None)]
+    assert bench.rows("SELECT count(*) FROM hub.launcher_order") == [(1,)]
+    with pytest.raises(orders.OrderConflict):
+        bench.enqueue("start", start_params(vm="vm-0000000f"), order_id=order_id)
+
+
+def test_an_id_stored_by_another_producer_meanwhile_is_the_repeat_path(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2109: when the insert finds the ID taken (`ON CONFLICT DO NOTHING` returns no row) - another
+    transaction stored it between the read and the insert - `enqueue` takes the repeat path: it returns the stored order
+    and audits no second `queued`. The other producer is simulated by the queue's count, which stores the row first."""
+    order_id = uuid7()
+    other_producer = (
+        "WITH other AS (INSERT INTO hub.launcher_order (id, device_id, kind, spec, state, created_at, expires_at)"
+        f" SELECT '{order_id}'::uuid, %s::uuid, 'stop', '{{\"vm_id\": \"vm-0a1b2c3d\"}}'::jsonb, 'queued', now(),"
+        " now() + interval '5 minutes' RETURNING 1) SELECT 0 FROM other, (SELECT %s::int) bound"
+    )
+    monkeypatch.setattr(orders, "_COUNT", other_producer)
+    found = bench.enqueue("stop", order_id=order_id)
+    assert (str(found.id), found.state) == (order_id, "queued")
+    assert bench.audits(order_id) == []  # the other producer audits its own order; this call audited none
+    monkeypatch.undo()
+    conflict = uuid7()
+    monkeypatch.setattr(orders, "_COUNT", other_producer.replace(order_id, conflict))
+    with pytest.raises(orders.OrderConflict):
+        bench.enqueue("stop", {"vm_id": "vm-0000000f"}, order_id=conflict)
 
 
 @pytest.mark.parametrize(
@@ -372,3 +416,133 @@ def test_the_job_ends_more_than_one_batch(bench: Bench, monkeypatch: pytest.Monk
     bench.hub.clock.advance(orders.RESULT_GRACE_S + 5)
     assert _job(bench.hub) == 6
     assert bench.rows("SELECT DISTINCT state FROM hub.launcher_order") == [("expired",)]
+
+
+# --- the global audit lock (ADR-1191, `agent_hub.audit.readwait.record_targeted`) -------------------------------------
+
+WAITING_ROWS = (
+    "SELECT action, target_id, detail->>'event', detail->>'route' FROM hub.audit_read_wait WHERE chained_seq IS NULL"
+    " ORDER BY id"
+)
+
+
+@contextmanager
+def _audit_lock_held(bench: Bench) -> Iterator[None]:
+    """Another transaction holds the global audit lock until the block ends (a chain writer before its commit)."""
+    with bench.hub.pool.connection() as writer, writer.transaction():
+        writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        yield
+
+
+def _sent(call: Callable[[], Any]) -> Any:
+    """`call` in a thread of its own, failing after 10 s: a call that waited for the held lock never ends in time."""
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        return worker.submit(call).result(timeout=10)
+
+
+@pytest.fixture
+def chain(monkeypatch: pytest.MonkeyPatch) -> Callable[[Any], dict[int, int]]:
+    """The passes of `readwait.chain_all`, run only by the test: the read log's sweeper of the test hub finds nothing to
+    do meanwhile, so the waiting rows the test asserts are not appended behind its back."""
+    passes = readwait.chain_all
+    monkeypatch.setattr(readwait, "chain_all", lambda *args, **kwargs: {})
+    return passes
+
+
+def _seqs(bench: Bench, order_id: object) -> dict[str, int]:
+    """The chain place of each step of an order (`seq` by its event)."""
+    rows = bench.rows(
+        "SELECT detail->>'event', seq FROM hub.audit WHERE action = 'device.launcher_order' AND target_id = %s",
+        str(order_id),
+    )
+    return {str(event): int(seq) for event, seq in rows}
+
+
+def test_no_route_no_producer_and_no_job_waits_for_the_audit_lock(
+    bench: Bench, chain: Callable[[Any], dict[int, int]]
+) -> None:
+    start = bench.enqueue("start", start_params())
+    stop = bench.enqueue()
+    with _audit_lock_held(bench):
+        assert _sent(lambda: bench.client.get(ORDERS)).status_code == 200
+        assert _sent(lambda: bench.client.post(result_path(start.id), json=done())).json() == {"state": "done"}
+        assert _sent(lambda: bench.client.post(result_path(start.id), json=done())).json() == {"state": "done"}
+        assert _sent(lambda: bench.client.post(result_path(uuid7()), json=done())).status_code == 404
+        assert _sent(lambda: bench.client.post(REPORT, json=report())).json() == {"open_orders": 1}
+        held = _sent(bench.enqueue)
+        bench.hub.clock.advance(orders.ORDER_TTL.total_seconds() + orders.RESULT_GRACE_S + 1)
+        assert _sent(lambda: _job(bench.hub)) == 2
+    waiting = bench.rows(WAITING_ROWS)
+    launcher = [(target, event) for action, target, event, _ in waiting if action == orders.AUDIT]
+    assert launcher[:2] == [(str(start.id), "done"), (str(held.id), "queued")]
+    assert sorted(launcher[2:]) == sorted([(str(held.id), "expired"), (str(stop.id), "expired")])
+    routes = {route for action, _, _, route in waiting if action in ("request.write", "request.refused")}
+    assert routes == {"/v1/device/launcher/orders/{id}/result", "/v1/device/launcher/report"}
+    assert any(action == "read.device.launcher_orders" for action, _, _, _ in waiting)
+    chain(bench.hub.pool)
+    assert bench.rows("SELECT count(*) FROM hub.audit_read_wait WHERE chained_seq IS NULL") == [(0,)]
+    for order, steps in ((start, ["queued", "done"]), (held, ["queued", "expired"]), (stop, ["queued", "expired"])):
+        assert [event for _, event, _ in bench.audits(order.id)] == steps
+    with bench.hub.pool.connection() as connection:
+        assert verify_chain(connection).ok
+
+
+def test_a_result_waits_behind_its_queued_row_that_waits(bench: Bench, chain: Callable[[Any], dict[int, int]]) -> None:
+    """The order is queued while another transaction holds the audit lock, so its `queued` row waits; once the lock is
+    free the result's `done` row is stored behind it, not appended at once, and the pass appends both in their order."""
+    with _audit_lock_held(bench):
+        order = _sent(bench.enqueue)
+    assert bench.client.post(result_path(order.id), json=done()).json() == {"state": "done"}
+    waiting = [(target, event) for action, target, event, _ in bench.rows(WAITING_ROWS) if action == orders.AUDIT]
+    assert waiting == [(str(order.id), "queued"), (str(order.id), "done")]
+    assert _seqs(bench, order.id) == {}
+    chain(bench.hub.pool)
+    seqs = _seqs(bench, order.id)
+    assert seqs["queued"] < seqs["done"]
+    assert bench.rows("SELECT count(*) FROM hub.audit_read_wait WHERE chained_seq IS NULL") == [(0,)]
+
+
+def _row(bench: Bench, target: str, event: str, action: str = orders.AUDIT) -> AuditRow:
+    return AuditRow(
+        at=bench.hub.clock(),
+        actor_kind="hub",
+        action=action,
+        result="ok",
+        device_id=uuid.UUID(bench.device.id),
+        target_kind="launcher_order",
+        target_id=target,
+        detail={"order_id": target, "kind": "stop", "event": event, "fault": None},
+    )
+
+
+def test_record_targeted_orders_per_target(bench: Bench, chain: Callable[[Any], dict[int, int]]) -> None:
+    """A row whose order still has a waiting row is stored behind it although the lock is free; a row of another order
+    is appended at once; with the lock held every row waits, in its order; an empty list writes nothing."""
+    first, other, third = uuid7(), uuid7(), uuid7()
+    with bench.hub.pool.connection() as connection, connection.transaction():
+        readwait.store(connection, prepare(_row(bench, first, "queued")))
+        stored = readwait.record_targeted(connection, [_row(bench, first, "done"), _row(bench, other, "queued")])
+        assert readwait.record_targeted(connection, []) == []
+    assert len(stored) == 1
+    waiting = [(target, event) for _, target, event, _ in bench.rows(WAITING_ROWS)]
+    assert waiting == [(first, "queued"), (first, "done")]
+    assert list(_seqs(bench, other)) == ["queued"]
+    with _audit_lock_held(bench), bench.hub.pool.connection() as connection, connection.transaction():
+        rows = [_row(bench, other, "done"), _row(bench, third, "queued")]
+        assert len(_sent(lambda: readwait.record_targeted(connection, rows))) == 2
+    assert [(target, event) for _, target, event, _ in bench.rows(WAITING_ROWS)][2:] == [
+        (other, "done"),
+        (third, "queued"),
+    ]
+    chain(bench.hub.pool)
+    for target in (first, other):
+        seqs = _seqs(bench, target)
+        assert seqs["queued"] < seqs["done"]
+
+
+@pytest.mark.parametrize("actions", [("device.pause",), (orders.AUDIT, "device.pause")])
+def test_record_targeted_takes_the_rows_of_one_targeted_action_only(bench: Bench, actions: tuple[str, ...]) -> None:
+    rows = [_row(bench, uuid7(), "done", action) for action in actions]
+    with pytest.raises(ValueError, match=r"device\.launcher_order"), bench.hub.pool.connection() as connection:
+        readwait.record_targeted(connection, rows)
+    assert bench.rows(WAITING_ROWS) == []

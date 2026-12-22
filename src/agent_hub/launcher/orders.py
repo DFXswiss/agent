@@ -4,8 +4,9 @@
 
 - `enqueue` (for the producers of later packages, ML-09 and ML-10; no route queues an order): one order of a closed
   kind for a platform device, its parameters checked by the contract (`models.PARAMS`), `queued` until `expires_at`.
-  The order's ID is its idempotency key: the same ID with the same order returns the stored one and queues nothing; the
-  same ID with another order is `OrderConflict`. A device holds at most `QUEUE_MAX` queued orders (`QueueFull`), and
+  The order's ID is its idempotency key: the same ID with the same order returns the stored one and queues and audits
+  nothing, also after the order ended (its boot data, cleared then, are compared only while it is queued); the same ID
+  with another order is `OrderConflict`. A device holds at most `QUEUE_MAX` queued orders (`QueueFull`), and
   the count is taken under a transaction-scoped advisory lock of that device that is never waited for (`QueueBusy`:
   another producer queues for the device at this moment, the producer tries again in its next round), so the bound
   holds without a wait (ADR-1191 section 3). Each queued order is audited `device.launcher_order` `queued`.
@@ -211,7 +212,7 @@ def enqueue(
 ) -> Order:
     """Queue one order for `device` inside the caller's transaction (module docstring); the stored order."""
     if order_id.version != 7:
-        raise ValueError("an order's ID is a UUIDv7 (contracts/launcher/objects.json order)")
+        raise ValueError("an order's ID is a UUIDv7 (contracts/launcher/objects.json#/$defs/order)")
     checked = checked_params(kind, params)
     boot = b64u_decode(checked.pop("boot")) if kind == "start" else None
     if not platform_device(connection, device):
@@ -220,17 +221,28 @@ def enqueue(
         raise QueueBusy(str(device))
     existing = connection.execute(_ONE, (order_id,)).fetchone()
     if existing is not None:
-        stored = _order(existing)
-        if (stored.device_id, stored.kind, dict(stored.spec), stored.boot) != (device, kind, checked, boot):
-            raise OrderConflict(str(order_id))
-        return stored
+        return _repeated(_order(existing), device, kind, checked, boot)
     (count,) = cast(tuple[int], connection.execute(_COUNT, (device, QUEUE_MAX)).fetchone())
     if count >= QUEUE_MAX:
         raise QueueFull(str(device))
-    connection.execute(_INSERT, (order_id, device, kind, Jsonb(checked), boot, now, now + ttl))
+    inserted = connection.execute(_INSERT, (order_id, device, kind, Jsonb(checked), boot, now, now + ttl)).fetchone()
     order = _order(cast(tuple[Any, ...], connection.execute(_ONE, (order_id,)).fetchone()))
+    if inserted is None:
+        # another transaction stored this ID between the read and the insert (`ON CONFLICT DO NOTHING`): the order
+        # exists already, so it is the repeat path, and the producer that stored it audited it
+        return _repeated(order, device, kind, checked, boot)
     _record(connection, [_audit(order, QUEUED, now, ("hub", None), None)])
     return order
+
+
+def _repeated(stored: Order, device: UUID, kind: str, spec: Mapping[str, Any], boot: bytes | None) -> Order:
+    """The stored order of a repeated `enqueue` of its ID, or `OrderConflict` when it is another order. The boot data
+    are compared only while the order is queued: its end clears them (D-2020-9), so an ended start is the same order
+    when its device, kind and parameters are."""
+    same = (stored.device_id, stored.kind, dict(stored.spec)) == (device, kind, dict(spec))
+    if not same or (stored.state == QUEUED and stored.boot != boot):
+        raise OrderConflict(str(stored.id))
+    return stored
 
 
 def open_orders(connection: Connection, device: UUID, now: datetime) -> list[Order]:
@@ -240,7 +252,7 @@ def open_orders(connection: Connection, device: UUID, now: datetime) -> list[Ord
 
 
 def unsigned(order: Order) -> dict[str, Any]:
-    """The order as the launcher reads it, without its signature (`contracts/launcher/order.json`)."""
+    """The order as the launcher reads it, without its signature (`contracts/launcher/objects.json#/$defs/order`)."""
     return {
         "schema": models.SCHEMA_ORDER,
         "id": str(order.id),
