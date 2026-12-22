@@ -255,3 +255,30 @@ def test_a_held_block_hands_its_checks_to_the_worker_when_it_ends(checks: list[b
     # outside a block a check goes to the worker at once, as before
     _settle()
     assert verdict.prepare(*stored[0], signer.sig_public()).result(timeout=30) == 1
+
+
+def test_a_failing_check_in_a_held_block_ends_in_its_future_and_the_next_check_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A check of a `held` block that fails with something other than a `CryptoError` carries exactly that error in
+    its future, as `ThreadPoolExecutor.submit` does, and the next check of the same block still gets its result."""
+    owner, signer = str(uuid7()), Identity.generate()
+    stored: list[tuple[str, bytes, bytes]] = []
+    for _ in range(2):
+        record = _sealed(str(uuid7()), owner, signer)
+        header = canonical(record["header"]).decode("ascii")
+        stored.append((header, b64u_decode(record["ct"]), b64u_decode(record["sig"])))
+    error = RuntimeError("check failed")
+    original = credential_format.verify_credential
+
+    def failing(record: Any, key: bytes) -> dict[str, object]:
+        if b64u_decode(record["sig"]) == stored[0][2]:
+            raise error
+        return original(record, key)
+
+    monkeypatch.setattr(credential_format, "verify_credential", failing)
+    with verdict.held():
+        broken = verdict.prepare(*stored[0], signer.sig_public())
+        following = verdict.prepare(*stored[1], signer.sig_public())
+    assert broken.exception(timeout=30) is error
+    assert following.result(timeout=30) == 1
