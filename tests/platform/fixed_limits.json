@@ -50,6 +50,9 @@
   "src/agent_hub/github_access.py": {
    "MAX_INSTALLED": "page"
   },
+  "src/agent_hub/github_calls.py": {
+   "MAX_KEYS": "answer"
+  },
   "src/agent_hub/openpulls/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -1963,6 +1966,9 @@
   },
   "src/agent_hub/webhooks/routes.py": {
    "MAX_BODY": "size"
+  },
+  "src/agent_hub/webhooks/sizes.py": {
+   "MAX_EVENTS": "answer"
   },
   "src/agent_hub/webhooks/store.py": {
    "FEED_LIMIT": "page",
