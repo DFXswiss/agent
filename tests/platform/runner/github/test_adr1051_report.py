@@ -138,10 +138,12 @@ def test_a_report_names_every_budget_github_named_and_what_was_counted() -> None
             "counted": {"write": 1, "read": 1, "background": 0},
             "held": {"write": 0, "read": 1, "background": 0},
             "longest": {"write": 0, "read": 12, "background": 0},
-            "sessions": [SESSION],
+            "sessions": [],  # a session that only wrote shares no reads (`quota.Budget.spend`)
         }
     ]
     assert [(item.key, item.resource) for item in taken] == [("installation:31", "core")]
+    budget.spend("github.get_checks", SESSION, "read")
+    assert budgets.collect(ctx.github_settings.gates)[0][0]["sessions"] == [SESSION]
     assert budget.drained() == ({}, {}, {})  # taken by the report
     nameless = seen(gate(ctx, "account:8").budget("core"))
     nameless.seen = None
