@@ -454,6 +454,9 @@ CORE_PULL_TABLES = (
     # ADR-1316 P5 (migration `20261215213012_core_pull_facts`, #1325): the facts of auto-merge the hub builds itself for
     # a pull request of a listed core repository (`repo_id` references `hub.core_repo`, `org_id` set)
     "core_pull_facts",
+    # E-93, ADR-1869 part 1 (migration `20261222132748_e93_pull_decision`): the stored decision of a pull request of a
+    # listed core repository (`repo_id` references `hub.core_repo`, `org_id` set), codes and words only
+    "core_pull_decision",
     # ADR-1517 (migration `20261217203000_core_pull_orders`): the orders of the guard of open pull requests for a pull
     # request of a listed core repository (`repo_id` references `hub.core_repo`, `org_id` set)
     "core_pull_order",

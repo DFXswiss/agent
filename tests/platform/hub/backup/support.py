@@ -538,6 +538,12 @@ class Estate:
                 (core_repo, org, "b" * 40, "c" * 40, now, now),
             ),
             (
+                # the hub's stored decision of that pull request (E-93, ADR-1869 part 1)
+                "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict,"
+                " blockers, rule_version, assessed_at) VALUES (%s, 7, %s, %s, %s, 'blocked', '{review2}', 'mp-x', %s)",
+                (core_repo, org, "b" * 40, "b" * 40, now),
+            ),
+            (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
                 " VALUES (%s, %s, %s, 7, %s, 'opened', 'open', 'reconcile')",
                 (new_id(), org, core_repo, now),
