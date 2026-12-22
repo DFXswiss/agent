@@ -275,7 +275,8 @@ describe('the full list of the work logs', () => {
     );
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(before);
     expect(pagesOfNotes()).toBe(1);
-  });
+    // 250 logs and over 1000 notes: about 3 s alone under coverage on one core, more than 5 s in a full run
+  }, 15_000);
 
   it('finds the stored note of a row not rendered, without a request (the probe of review 1)', async () => {
     const { t } = await world();
