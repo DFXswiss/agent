@@ -1383,7 +1383,7 @@ minimum runner version, is paid and runs the task's model opens one (the session
 fail on a device that opens none); a device opens a record when it holds its owner's key by the rule of the access
 decision (`eligibility.eligible_owners`) and its runner has not refused it since the device's current connection and
 since the record's current version - in an order for a reason of the device (`runner_refused` with the reason
-`missing`, `unreadable`, `record_invalid` or `sealed_use`, not one any device would give such as `token_expired` or
+`missing`, `unreadable` or `record_invalid`, not one any device would give such as `token_expired`, `sealed_use` or
 `model_not_served`: for a released record with that version as `identity`, for an own record stored after the record's
 `updated_at`; no time ends it) or when the runner fetched the
 record in the last 15 minutes (`runner.inbound_rejected` with the source `credential` and the target of the record:
@@ -1421,7 +1421,7 @@ away or its instance could not be confirmed gone, which keeps the VM stopped wit
 `agent-runner-vm-start-failed` fires on that one), and sessions that ended `failed` with `model_access_unavailable`
 or `combination_unavailable` before they ever worked whose newest access decision on that device named no access,
 held no eligible subscription and excluded one as `runner_refused` by a refusal of the device's runner that held then,
-for a reason of the device - `missing`, `unreadable`, `record_invalid` or `sealed_use` (a start without a model access
+for a reason of the device - `missing`, `unreadable` or `record_invalid` (a start without a model access
 because of the device, task 01a29cae; `not_eligible` does not count, it also names a record the hub's verdict does not
 verify); each session counts once, so a session that asks
 again after failed work VM starts counts once - is no candidate while a device that passed the points before has fewer
@@ -1603,8 +1603,8 @@ average against the admission's bound) is removed; a row that carries it is inva
 The rows of `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` also carry `start_failures`
 `{count, failing, threshold, window_seconds}` (rule E-78 point 6, task 01a29cae, `agent_hub.scheduler.health.state_json`):
 the starts that failed on the device in the hub's window - also a start without a model access because of the device,
-whose access decision excluded a subscription because the device does not hold its owner's key or its runner refused
-the record - and whether they take the device out of the placement of new sessions (`failing`, from `threshold` on,
+whose access decision excluded a subscription as `runner_refused` by a refusal of the device's runner for a reason of
+the device (`missing`, `unreadable` or `record_invalid`, §4.6.2 point 8) - and whether they take the device out of the placement of new sessions (`failing`, from `threshold` on,
 while another eligible device fails less); an older hub does not send it.
 
 **Short and room (ADR-631 §1).**

@@ -25,6 +25,7 @@ from agent_hub.scheduler import health, load, reach
 from agent_hub.scheduler.core import NO_SUBSCRIPTION, NoPlacement, Placement, choose
 from agent_hub.sessions import recovery
 from agent_hub.workgroups.read import device_window, org_devices
+from agent_runner.model import orders
 from tests.platform.hub.device.support import org_device_scene
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.scheduler.test_core import NOW, A, B, dev
@@ -162,9 +163,26 @@ def test_a_refused_order_of_a_record_holds_until_a_new_version_or_a_new_connecti
     assert lacking(two, found) == set()
 
 
-NOT_THE_DEVICE = ("token_expired", "not_released", "logs_read", "model_not_served", "order_invalid")
-"""Reasons of the runner's own check that any device would give (`agent_runner.model.orders`, Review 2 of #1992 at
-65f84c2b)."""
+NOT_THE_DEVICE = ("token_expired", "not_released", "sealed_use", "logs_read", "model_not_served", "order_invalid")
+"""Reasons of the runner's own check that any device would give (`agent_runner.model.orders`, Reviews 2 of #1992 at
+65f84c2b and 2ad3a6fc: `sealed_use` when the record's sealed use does not name the organization)."""
+
+
+def test_every_reason_of_the_runner_is_judged() -> None:
+    """Each reason the runner refuses an order with is either one of the device or one any device would give."""
+    reasons = {
+        orders.NOT_RELEASED,
+        orders.SEALED_USE,
+        orders.RECORD_INVALID,
+        orders.TOKEN_EXPIRED,
+        orders.UNREADABLE,
+        orders.ABSENT,
+        orders.ORDER_INVALID,
+        orders.MODEL_NOT_SERVED,
+        orders.LOGS_READ,
+    }
+    assert set(health.DEVICE_REFUSALS) | set(NOT_THE_DEVICE) == reasons
+    assert not set(health.DEVICE_REFUSALS) & set(NOT_THE_DEVICE)
 
 
 @pytest.mark.parametrize("reason", NOT_THE_DEVICE)
@@ -184,7 +202,7 @@ def test_a_refusal_any_device_would_make_takes_no_device_out(two: Desk, reason: 
     for found in health.DEVICE_REFUSALS:
         assert found not in NOT_THE_DEVICE
     refuse(two, record, device, version=1, reason="missing")
-    refuse(two, limits.own_key(writer), device, reason="sealed_use")
+    refuse(two, limits.own_key(writer), device, reason="unreadable")
     assert lacking(two, released) == {device}
     assert lacking(two, own) == {device}
 

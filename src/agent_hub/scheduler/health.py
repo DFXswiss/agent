@@ -89,13 +89,14 @@ FAILING_THRESHOLD = 3
 ACCESS_CAUSES = ("model_access_unavailable", "combination_unavailable")
 """Session failure reasons of a start without a model access (`agent_hub.models.access`): a start failure of the
 device only when its access decision names a reason of the device (`DEVICE_ACCESS`, module docstring)."""
-DEVICE_REFUSALS = ("missing", "unreadable", "record_invalid", "sealed_use")
+DEVICE_REFUSALS = ("missing", "unreadable", "record_invalid")
 """The reasons of the runner's own check (`agent_runner.model.orders`, kept as the `reason` of a `runner_refused`
 limit by `agent_hub.models.limits.refuse`) that lie with the device: it does not hold or cannot open the record
 (`missing`, `unreadable` - on 2026-12-22 a record the runner refused with `wrap_unauthorized` is no entry of its pool,
-`agent_runner.model.ordered._missing`), finds it invalid or holds no sealed use of it. Not here: `token_expired` (the
-record's token), `not_released` and `logs_read` (the release and the task), `model_not_served` (the model) and
-`order_invalid` (the hub's order) - each would fail on any device (Review 2 of #1992 at 65f84c2b). `not_eligible` of the
+`agent_runner.model.ordered._missing`) or finds it invalid. Not here: `token_expired` (the record's token),
+`not_released` and `logs_read` (the release and the task), `sealed_use` (the record's sealed use does not name the
+organization, `agent_runner.model.operator.sealed_allows`), `model_not_served` (the model) and `order_invalid` (the
+hub's order) - each would fail on any device (Reviews 2 of #1992 at 65f84c2b and 2ad3a6fc). `not_eligible` of the
 access decision does not count either: it also names a record the hub's verdict does not verify
 (`agent_hub.models.access._shared`), and a device without the owner's key is no candidate of the placement while another
 holds it (`agent_hub.scheduler.reach.lacking`)."""
