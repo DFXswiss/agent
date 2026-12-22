@@ -8,10 +8,11 @@ release is the frozen version plus the number of files, on both sides. What fail
 - a raise file out of form (name, keys, kind, reason), or one the two packages do not ship alike;
 - a runner version of the runner and of the hub's count that differ, or that are not the frozen version plus the files;
 - a `MINIMUM` above the runner version or outside the frozen raises, and `REVIEW2_MODELS_RUNNER` outside them;
-- a package that does not ship its raise files.
+- a package that does not ship its raise files;
+- an entry of a raise directory that is neither its `README.md` nor a raise file (`stray`).
 
-That a raise file is never removed or renamed against develop is `tests/platform/test_runner_raises_history.py`, which
-needs the history of `origin/develop`.
+That a raise file is never removed, renamed or frozen out of merge order is the guard `scripts/runner_raises.py`, which
+`scripts/light_consistency.py platform` runs with develop's history (`tests/platform/test_runner_raises_guard.py`).
 """
 
 from __future__ import annotations
@@ -61,7 +62,8 @@ def test_the_frozen_raises_are_pinned_and_gapless() -> None:
 
 
 def test_the_runner_and_the_hub_ship_the_same_raise_files() -> None:
-    """A byte copy, as `vm_packages.json`: the hub image ships no runner module, so each package carries its own."""
+    """A byte copy, as `vm_packages.json`: the hub imports nothing of the runner (`test_import_boundaries.py`), so each
+    package reads its own."""
     hub, runner = runner_version.raise_files(HUB_DIR), runner_ws.raise_files(RUNNER_DIR)
     assert hub == runner
     for name in hub:
@@ -69,6 +71,30 @@ def test_the_runner_and_the_hub_ship_the_same_raise_files() -> None:
     assert (HUB_DIR / "README.md").read_bytes() == (RUNNER_DIR / "README.md").read_bytes()
     assert runner_version.raise_files() == hub  # the package data the hub reads at import is this directory
     assert runner_ws.raise_files() == runner
+
+
+def stray(directory: Path) -> list[str]:
+    """Every entry of a raise directory but its `README.md` and the raise files: a subdirectory, a name in another case
+    or with another ending, which `raise_files` would not count."""
+    return sorted(
+        path.relative_to(directory).as_posix()
+        for path in directory.rglob("*")
+        if path.is_dir()
+        or path.parent != directory
+        or not (path.name == "README.md" or runner_version.RAISE_NAME.fullmatch(path.name))
+    )
+
+
+def test_a_raise_directory_holds_nothing_else() -> None:
+    assert stray(HUB_DIR) == []
+    assert stray(RUNNER_DIR) == []
+
+
+def test_the_scan_finds_every_stray_entry(tmp_path: Path) -> None:
+    for name in ("ADR-2100.JSON", "ADR-2100", "ADR-2100.json.txt", "README.md", "PR-7.json"):
+        (tmp_path / name).write_text("{}", encoding="utf-8")
+    write(tmp_path / "sub", "ADR-2101.json")
+    assert stray(tmp_path) == ["ADR-2100", "ADR-2100.JSON", "ADR-2100.json.txt", "sub", "sub/ADR-2101.json"]
 
 
 def test_every_raise_file_is_in_form() -> None:

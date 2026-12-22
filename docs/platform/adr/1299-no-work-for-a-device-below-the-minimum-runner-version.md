@@ -119,11 +119,13 @@ The device had not failed: it was online and only waited for its runner's update
 Nine open pull requests each raised `RUNNER_VERSION` to the next number in `runner_version.RAISES` and `ws.py`, so every merge threw the others into conflict.
 
 - The released raises 2 to 11 stay frozen in `agent_hub.device.runner_version.RAISES` with their numbers, decision records, kinds and reasons; `FROZEN_VERSION` (11) is the highest of them, on both sides (`agent_runner.sync.ws.FROZEN_VERSION`).
-- Every later raise is one file of its own in `runner_raises/` of `agent_hub` and, byte for byte, of `agent_runner`: the hub image ships no runner module, so each package carries its copy, as with `vm_packages.json`.
+- Every later raise is one file of its own in `runner_raises/` of `agent_hub` and, byte for byte, of `agent_runner`: the hub imports nothing of the runner (`tests/platform/test_import_boundaries.py::test_hub_imports_neither_runner_nor_guest`), so each package reads its own copy, as with `vm_packages.json`.
 - The file is named by its decision record or pull request (`ADR-<n>.json`, or `PR-<n>.json` when a file of that decision record exists already) and holds exactly its kind (`vm` or `rule`) and its reason, no number.
 - The runner version of a release is `FROZEN_VERSION` plus the number of raise files, counted once at import on both sides (`ws.RUNNER_VERSION`, `runner_version.RELEASE_VERSION`), so no request reads a file.
 - Version N is the first N raises in merge order; a raise is only ever added, so a released number never changes its meaning, and two pull requests that each add a file merge without a conflict and count the same in either order.
-- A raise file is never removed or renamed, also not by a revert (`tests/platform/test_runner_raises_history.py` against `origin/develop`).
+- A raise file is never removed or renamed, also not by a revert.
+- The guard `scripts/runner_raises.py` checks this on every head of the light check: `scripts/light_consistency.py platform` runs it before its tests, after it fetched develop's history without file contents into the shallow checkout.
+  Against the merge base and every first-parent commit of develop since the rule began, it fails when a raise file disappears without being frozen under its name with the same kind and reason, when the runner version falls, and when the newly frozen raises are not exactly the oldest raise files in merge order (`git log --first-parent --diff-filter=A`).
 - `MINIMUM` stays a frozen number that points into `RAISES`, with every rule of ADR-1932.
 - A raise of the kind `vm` that the minimum must follow is merged as a file first; the pull request that raises `MINIMUM` freezes it.
   It moves that file and every raise file merged before it into `RAISES` under their numbers in merge order, taken from the history of develop, with the file's name as the decision record.

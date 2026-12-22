@@ -28,6 +28,7 @@ That restates rule E-78 and ADR-538 ("a runner device is only hardware") and ADR
 `MINIMUM` rises only for VM operation: a new order of running, stopping, sizing or connecting a Lima VM that an older runner would carry out wrong (example: `work_max_cpus`, ADR-1836).
 `MINIMUM` is never above `RUNNER_VERSION` (test), so the two may differ.
 `runner_version.RAISES` names the decision record, the kind and the reason of every runner version above 1; `tests/platform/hub/device/test_runner_minimum_vm_only.py` fails when a runner version has no entry and when the entry of `MINIMUM` is not of the kind `vm`.
+Since the amendment of 2026-12-22 to [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md), `RAISES` holds the raises 2 to 11 and the frozen ones, every later raise is a raise file with its kind and reason, and the test fails when a frozen number has no entry.
 Versions 2 to 5 were raised for rules before this decision; they are history that the minimum of 6 covers.
 
 ### 2. The raise to 7 is withdrawn

@@ -49,16 +49,18 @@ ignores the header (`docs/platform/runbooks/platform-release.md` section 1.2).
 
 **One file per raise** (ADR-1299, amendment of 2026-12-22). The released raises 2 to 11 are frozen in `RAISES` with
 their numbers. Every later raise is one file of its own in `runner_raises/` of this package and, byte for byte, of
-`agent_runner` (the hub image ships no runner module, so each package carries its copy, as with `vm_packages.json`):
-named by its decision record or pull request (`ADR-<n>.json` or `PR-<n>.json`) and holding only its kind and reason,
-no number. The version of a release is the frozen version plus the number of these files (`RELEASE_VERSION`, counted
-once at import): version N is the first N raises in merge order, and since a raise is only ever added, a released
-number never changes its meaning, and two pull requests that each add a file merge without a conflict and count the
-same in either order. A file is never removed or renamed (a revert keeps it; `tests/platform/test_runner_raises.py`).
-`MINIMUM` stays a frozen number and points into `RAISES`: a raise of the kind `vm` that the minimum must follow is
-merged as a file first; the pull request that raises `MINIMUM` then freezes it - moves it, and every file merged
-before it, into `RAISES` under its number in merge order, taken from the history of develop - and deletes those files
-in the same change, so the count stays the same.
+`agent_runner` (the hub imports nothing of the runner, `tests/platform/test_import_boundaries.py`, so each package
+reads its own copy, as with `vm_packages.json`): named by its decision record or pull request (`ADR-<n>.json` or
+`PR-<n>.json`) and holding only its kind and reason, no number. The version of a release is the frozen version plus
+the number of these files (`RELEASE_VERSION`, counted once at import): version N is the first N raises in merge order,
+and since a raise is only ever added, a released number never changes its meaning, and two pull requests that each
+add a file merge without a conflict and count the same in either order. A file is never removed or renamed (a revert
+keeps it). `MINIMUM` stays a frozen number and points into `RAISES`: a raise of the kind `vm` that the minimum must
+follow is merged as a file first; the pull request that raises `MINIMUM` then freezes it - moves it, and every file
+merged before it, into `RAISES` under its number in merge order, taken from the history of develop, with the same
+kind and reason - and deletes those files in the same change, so the count stays the same. The guard
+`scripts/runner_raises.py` checks both on every pull request and release head of the light check
+(`scripts/light_consistency.py platform`) against the merge base and develop's first-parent history.
 """
 
 from __future__ import annotations

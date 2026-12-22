@@ -130,6 +130,7 @@ LISTED = {
         "tests/platform/test_runner_decides_nothing.py",
         "tests/platform/test_runner_only_hosts_vms.py",
         "tests/platform/test_runner_raises.py",
+        "tests/platform/test_runner_raises_guard.py",
         "tests/platform/test_skeleton.py",
         "tests/platform/test_staging_ci_parity.py",
         "tests/platform/test_text_only.py",
@@ -373,8 +374,35 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
     monkeypatch.setattr(TOOL, "unfit", lambda root: [])
     assert TOOL.main([suite]) == 3
     expected = TOOL.command(suite, LISTED[suite])
-    assert runs == [(expected, ROOT if suite == "platform" else ROOT / "web", False)]
+    guard = [([sys.executable, "-I", *TOOL.RAISE_GUARD], ROOT, False)] if suite == "platform" else []
+    assert runs == [*guard, (expected, ROOT if suite == "platform" else ROOT / "web", False)]
     assert capsys.readouterr().out == "+ " + " ".join(expected) + "\n"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("true", 1, 0, 1),  # a finding of the guard fails the run, also when the tests pass
+        ("", 1, 0, 1),
+        ("true", 2, 0, 2),  # no history in the job is a failure
+        ("", 2, 0, 0),  # no history on a laptop or in a work VM: said, and the tests decide
+        ("true", 0, 4, 4),
+        ("true", 1, 4, 4),
+    ],
+)
+def test_the_platform_run_takes_the_raise_guard(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: tuple[str, int, int, int]
+) -> None:
+    actions, guard, tests, code = case
+
+    def run(command: list[str], *, cwd: Path, check: bool) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(command, guard if TOOL.RAISE_GUARD[0] in command else tests)
+
+    monkeypatch.setenv("GITHUB_ACTIONS", actions)
+    monkeypatch.setattr(TOOL.subprocess, "run", run)
+    monkeypatch.setattr(TOOL, "unfit", lambda root: [])
+    assert TOOL.main(["platform"]) == code
+    assert ("runner raises not checked" in capsys.readouterr().err) == (not actions and guard == 2)
 
 
 @pytest.mark.parametrize(
