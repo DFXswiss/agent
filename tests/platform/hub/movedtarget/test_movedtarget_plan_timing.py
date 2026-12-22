@@ -23,8 +23,11 @@ names the indexes of `INDEXES`; the inserts of the check (`INSERTS`) are planned
 The job's read of undecided cases (`store._UNDECIDED`) runs on every tick of the job: Review 1 of #1970 at ef2185e
 measured it at 60.7 ms in a custom plan, because the scan began at the cursor's first case and filtered every older case
 by a second bound `at > since`. Its cursor is now its only bound, so its plan enters `moved_target_event_found` at the
-cursor (`UNDECIDED_COND`) and reads one page; every execution of it stays below `UNDECIDED_BOUND_MS`, the cursor at the
-start of the window that holds about 43,000 decided cases.
+cursor (`UNDECIDED_COND`) and reads one page, the cursor at the start of the window that holds about 43,000 decided
+cases. That is proven by its work, not by a time: `EXPLAIN (ANALYZE)` of the custom and of the forced generic plan
+(`_one_page`) shows the index scan return exactly `SCAN_PAGE_LIMIT` rows with no filter beside its index condition. Its
+time stays under the bound of every statement: the first execution after `quiet`'s checkpoint reads about 1,000 buffers
+cold (21 to 30 ms on a 1-core work VM in Review 1 of #1970 at 4b2c88f), the warm ones take 2 to 3 ms.
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg import sql
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.movedtarget import outbox, store
@@ -54,7 +58,6 @@ LISTED = 30
 EXECUTIONS = 16
 """Executions per connection: the first five custom, from the sixth prepared on the server, then generic plans."""
 BOUND_MS = 100.0
-UNDECIDED_BOUND_MS = 20.0
 UNDECIDED_COND = "Index Cond: (ROW(at, id) > ROW($1, $2))"
 _SEEDED = ("hub.task", "hub.session", "hub.moved_target_event", "hub.session_transition", "hub.operation")
 _SCANNED = re.compile(r"Seq Scan on (moved_target_event|task|session|session_transition|operation)\b")
@@ -220,6 +223,39 @@ def _timed(connection: psycopg.Connection[Any], statement: str, params: Any) -> 
     return took, rows
 
 
+def _one_page(connection: psycopg.Connection[Any], statement: str, params: dict[str, Any], *, generic: bool) -> None:
+    """`EXPLAIN (ANALYZE)` of the read of undecided cases on `connection`: the custom plan for the values, or - with
+    `generic` - the statement prepared on the server and executed under `force_generic_plan`, so the plan analysed is
+    its generic one (`$1`, `$2` in its index condition). Its scan of `moved_target_event_found` returns exactly
+    `SCAN_PAGE_LIMIT` rows, bounded by its index condition alone (no `Filter` beside it, none removed)."""
+    explain = "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) "
+    if generic:
+        names = list(dict.fromkeys(re.findall(r"%\((\w+)\)s", statement)))  # in the order `_numbered` numbers them
+        connection.execute("SET plan_cache_mode = force_generic_plan")
+        connection.execute(f"PREPARE one_page AS {_numbered(statement)}")
+        values = sql.SQL(", ").join(sql.Literal(params[name]) for name in names)
+        query = sql.SQL(explain + "EXECUTE one_page ({})").format(values)
+        lines = [row[0] for row in connection.execute(query).fetchall()]
+        connection.execute("DEALLOCATE one_page")
+    else:
+        lines = [row[0] for row in connection.execute(explain + statement, params).fetchall()]
+    text = "\n".join(lines)
+    print(text)
+    assert ("$1" in text) == generic, text
+    [start] = [index for index, line in enumerate(lines) if "Index Scan using moved_target_event_found" in line]
+    depth = len(lines[start]) - len(lines[start].lstrip())
+    node = [lines[start]]
+    for line in lines[start + 1 :]:
+        if len(line) - len(line.lstrip()) <= depth or line.lstrip().startswith("->"):
+            break
+        node.append(line)
+    assert f"rows={store.SCAN_PAGE_LIMIT} loops=1" in node[0], text
+    conditions = [line.strip() for line in node[1:]]
+    assert [line for line in conditions if line.startswith("Index Cond:")] != [], text
+    assert "(at >" not in "\n".join(conditions), text
+    assert [line for line in conditions if "Filter" in line] == [], text
+
+
 def test_every_read_of_the_check_stays_within_the_bound_in_its_generic_plan(migrated_db: HubDatabase) -> None:
     now = datetime.now().astimezone() - timedelta(seconds=1)
     ids = _seed(migrated_db, now)
@@ -245,17 +281,15 @@ def test_every_read_of_the_check_stays_within_the_bound_in_its_generic_plan(migr
                 assert answered == LISTED, answered
                 print(plan)
             if name == "store._UNDECIDED":
-                # entered at the cursor in the generic and in the custom plan alike, one page read
-                custom = "\n".join(row[0] for row in default.execute("EXPLAIN " + statement, params).fetchall())
                 assert UNDECIDED_COND in plan, plan
-                assert "Index Cond: (ROW(at, id) > ROW(" in custom, custom
-                assert "(at >" not in custom, custom
                 assert answered == store.SCAN_PAGE_LIMIT, answered
-                print(custom)
-                over += [f"{name} {value:.1f}" for value in by_default + by_force if value >= UNDECIDED_BOUND_MS]
+                # the work, not the time: in the custom and in the forced generic plan the index scan is entered at
+                # the cursor and returns exactly one page, with no filter beside its index condition
+                _one_page(default, statement, params, generic=False)
+                _one_page(forced, statement, params, generic=True)
             print(
                 f"{name}: ms max default {max(by_default):.1f}, forced generic {max(by_force):.1f}"
                 f" (median {sorted(by_force)[EXECUTIONS // 2]:.1f})"
             )
             over += [f"{name} {value:.1f}" for value in by_default + by_force if value >= BOUND_MS]
-    assert over == [], f"executions at or over {BOUND_MS} ms ({UNDECIDED_BOUND_MS} ms for store._UNDECIDED): {over}"
+    assert over == [], f"executions at or over {BOUND_MS} ms: {over}"
