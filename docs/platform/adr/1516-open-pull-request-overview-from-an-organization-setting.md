@@ -182,7 +182,10 @@ It sets the order of the page below and moves the numbers per responsible person
 
 ### 11. The age filter at the top
 
-The owner's order of 2026-12-22, verbatim, about the choices "älter als 24 h 318 · sollte 0 sein": "das entspricht nicht meiner vorstellung von schöner ux. oben beim filter soll man nach person filtern können (kann man jetzt schon) und dort soll man auch auswählen können "> 24h" und dann bekommt man in diagramm und co nur pr angezeigt die älter sind als 24h. zusätzlich als option bitte auch noch "> 3d" und ">7d"".
+The owner's order of 2026-12-22 about the choices "älter als 24 h 318 · sollte 0 sein", verbatim:
+
+> "das entspricht nicht meiner vorstellung von schöner ux. oben beim filter soll man nach person filtern können (kann man jetzt schon) und dort soll man auch auswählen können "> 24h" und dann bekommt man in diagramm und co nur pr angezeigt die älter sind als 24h. zusätzlich als option bitte auch noch "> 3d" und ">7d""
+
 The change is behind the feature switch `pulls_age_filter` (`src/agent_hub/features.json`, contracts/changes/PULLS-AGE-FILTER.md); while it is off, section 9 stands as it is.
 
 - Beside "Responsible person" at the very top stands the filter "Age": All (the default), > 24h, > 3d, > 7d, one choice at a time, always visible, one click (the segmented control of the calm blocks).

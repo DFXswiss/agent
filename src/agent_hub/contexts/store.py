@@ -856,13 +856,15 @@ def link_opened_sql(link: str = "pr_link") -> str:
     (`hub.core_pull.created_at`) for a pull request the link's involvement rows name in the clear - a device's row of
     the core organization writes the pull request under the row's own ID (`hub.core_pull_task`, ADR-1137 section 6,
     `agent_hub.pulls.tasks.link_operation`) -, else the time of the link itself (`created_at`), the closest time the
-    hub holds for a sealed link that names no pull request it reads. One probe of the index `pr_involvement_pull` and of
-    the primary keys of `hub.core_pull_task` and the unique key of `hub.core_pull` per link, up to the first row that
-    names the pull request (every row of one link names the same one)."""
+    hub holds for a sealed link that names no pull request it reads. Only the link's newest involvement row is looked at
+    (every row of one link names the same pull request, and a device of today names it in each row): one probe of the
+    end of the index `pr_involvement_pull` and of the primary key of `hub.core_pull_task` and the unique key of
+    `hub.core_pull` per link, whatever the number of its rows."""
     return (
-        "coalesce((SELECT cp.created_at FROM hub.pr_involvement i JOIN hub.core_pull_task x ON x.id = i.id"
-        " JOIN hub.core_pull cp ON cp.repo_id = x.repo_id AND cp.number = x.number"
-        f" WHERE i.wg_id = {link}.wg_id AND i.epoch = {link}.epoch AND i.tag = {link}.tag LIMIT 1), {link}.created_at)"
+        "coalesce((SELECT cp.created_at FROM (SELECT i.id FROM hub.pr_involvement i"
+        f" WHERE i.wg_id = {link}.wg_id AND i.epoch = {link}.epoch AND i.tag = {link}.tag"
+        " ORDER BY i.at DESC, i.id DESC LIMIT 1) i JOIN hub.core_pull_task x ON x.id = i.id"
+        f" JOIN hub.core_pull cp ON cp.repo_id = x.repo_id AND cp.number = x.number), {link}.created_at)"
     )
 
 
