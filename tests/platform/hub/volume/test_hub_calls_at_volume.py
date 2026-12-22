@@ -118,7 +118,7 @@ machine (CONTRIBUTING).
 The list stays honest by rule, not by chance: every row names its inventory entry and the evidence of a run that
 showed it over (date, head, k of n) - evidence, not the newest run, since a field that had to name the last run would
 need a new head after every run - and `tests/platform/test_volume_known_over.py` (a light consistency test) fails on a
-row whose entry is no `### Vn` of the inventory's section "Violations", whose route the section "Routes" does not mark
+row whose entry is no violation entry `Vn.md` of the inventory, whose route its route file does not mark
 `violation Vn`, or whose evidence names a head that entry does not name, and on any assignment or change of
 `KNOWN_OVER` other than its one literal; this test runs the same check on its rows before it measures
 (`known_rows_hold`). Removing a row is a person's change after a
@@ -156,6 +156,7 @@ from agent_hub.db.pool import open_pool
 from agent_hub.http import limits, timing
 from agent_hub.sessions import starts
 from agent_hub.stream import presence
+from tests.platform import hub_call_inventory as inventory
 from tests.platform import test_volume_known_over as known_check
 from tests.platform.hub.conftest import HubDatabase, SignedClient
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -633,11 +634,11 @@ def known_rows_hold() -> None:
     """The rows of `KNOWN_OVER` as this process holds them pass the light check's row check (`row_problems`): a row
     added or changed at run time (after the literal the light check reads) cannot decide what the verdict skips."""
     table = {call.name: call.entry for call in CALLS}
-    text = known_check.INVENTORY.read_text(encoding="utf-8")
+    listed = inventory.load()
     problems = [
         problem
         for name, row in KNOWN_OVER.items()
-        for problem in known_check.row_problems(name, row.entry, row.evidence, table, text)
+        for problem in known_check.row_problems(name, row.entry, row.evidence, table, listed)
     ]
     assert problems == [], f"rows of KNOWN_OVER that stand for no known violation: {problems}"
 

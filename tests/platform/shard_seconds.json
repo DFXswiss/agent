@@ -965,6 +965,8 @@
   "hub/scheduler/test_core.py": 1.7,
   "hub/scheduler/test_disk_placement.py": 0.1,
   "hub/scheduler/test_disk_strain.py": 0.1,
+  "hub/scheduler/test_free_order.py": 3.0,
+  "hub/scheduler/test_free_order_timing.py": 0.0,
   "hub/scheduler/test_free_share.py": 2.0,
   "hub/scheduler/test_health.py": 24.7,
   "hub/scheduler/test_load.py": 6.9,
