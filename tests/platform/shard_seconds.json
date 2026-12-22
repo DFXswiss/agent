@@ -1899,6 +1899,7 @@
   "test_coverage_config.py": 0.0,
   "test_derived_files.py": 0.0,
   "test_develop_merge_gate.py": 0.3,
+  "test_dispatch_status.py": 1.5,
   "test_doc_rows.py": 0.0,
   "test_docs.py": 6.3,
   "test_environment_twin.py": 0.0,

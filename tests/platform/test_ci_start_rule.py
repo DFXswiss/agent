@@ -41,6 +41,7 @@ import pytest
 import yaml
 
 from agent_runner.ci.definition import HEAVY, LIGHT, parse
+from tests.platform import dispatch_status
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -90,9 +91,10 @@ of the head through the API and posts the one commit status `release gate`, whic
 item in its run's job summary (a former `release gate / <item>` status already on a head is kept up to date)."""
 RELEASE_SUITES_FILE = "platform-release-suites.yml"
 """ADR-1065 sections 9 and 11: the heavy suites of the newest staging head as called workflows of one run a person
-starts by hand on staging, so every job of every suite shows in the Checks of the release pull request staging -> main.
+starts by hand on staging; each suite shows on the release pull request staging -> main as its commit status
+`<suite> (workflow_dispatch)`, since GitHub lists no check run of a dispatched run there (ADR-2111).
 Its one trigger is a dispatch (no push since the default CI budget, section 11); its jobs are exactly one call per
-heavy suite, skipped on any other branch, and one
+heavy suite, skipped on any other branch and granting `statuses: write` besides `contents: read`, and one
 `report <suite>` job per suite that only dispatches the release gate on main once the suite ended
 (`RELEASE_SUITES_JOBS`). The file is pinned whole (`CONTROL_FILE_PINS`)."""
 RELEASE_SUITES_CONDITION = "github.ref == 'refs/heads/staging'"
@@ -124,7 +126,13 @@ def release_suites_jobs() -> dict[str, dict[str, Any]]:
     jobs: dict[str, dict[str, Any]] = {}
     for target in sorted(HEAVY_SUITES):
         suite = stem(target)
-        jobs[suite] = {"name": suite, "if": RELEASE_SUITES_CONDITION, "uses": f"./.github/workflows/{target}"}
+        # a called workflow gets no more rights than its calling job: each suite posts its commit status (ADR-2111)
+        jobs[suite] = {
+            "name": suite,
+            "if": RELEASE_SUITES_CONDITION,
+            "permissions": dict(dispatch_status.PERMISSIONS),
+            "uses": f"./.github/workflows/{target}",
+        }
         jobs[f"report-{suite}"] = {
             "name": f"report {suite}",
             "needs": [suite],
@@ -164,12 +172,12 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "f4eb91d6384de5dcc9b6943c49103613387657d7457e4b8b82a9917b7b19720f",
+    f"{WF}ci-after-review-1.yml": "82ebcf1a795659c02c6e5472531c92e70af05441acbccee7280106d593356e05",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "350b660811041598a42e736ae4170cbb49f10a5c61944d7aeade58e232f68672",
     f"{WF}{RELEASE_GATE_FILE}": "9ad8a52ac4b8b7e77fca630a18b02a48a6b89c46a89226d579ded04468bd3df8",
-    f"{WF}{RELEASE_SUITES_FILE}": "c6b88c2c1975de9a22ecc4e2c58060cab4b39c516b73da99d51a8818cc400929",
+    f"{WF}{RELEASE_SUITES_FILE}": "387f52ae0ef59f220c8ab8796fb58c1914af8fedc093f10f7994fba23bda7976",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -180,7 +188,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "d0b9fc3a8e496668b5c5adca442f2161ca41d212ab69c16c6c38da5b03b495ea"
+GATE_SCRIPT_SHA256 = "12abeed0beea7043e5652fb3a0069d7b06c9bff4cf7caafe8899929c2ed518e5"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -192,9 +200,11 @@ GATE_STEP = {
         "REPO": "${{ github.repository }}",
         "PR": "${{ github.event.issue.number || inputs.pr }}",
         "COMMENT_ID": "${{ github.event.comment.id }}",
+        "RUN_URL": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
     },
 }
-"""The gate step's keys besides its script, exactly."""
+"""The gate step's keys besides its script, exactly; `RUN_URL` is the link of the commit statuses it posts before each
+dispatch (ADR-2111)."""
 GATE_SCRIPT_CHANGED = "the gate's script is not the pinned script"
 GATE_SCRIPT_EXPRESSION = "the gate's script holds a ${{ expression"
 """Every value of the event reaches the gate's script through the step's `env`; an expression in the script would
@@ -377,7 +387,14 @@ GATE_CONDITION = (
     "contains(github.event.comment.body, '\"defects\":0') && " + TRUSTED_POSTER + ")"
 )
 """The exact condition of the gate's job: every other comment gives a skipped job, which takes no runner."""
-GATE_PERMISSIONS = {"actions": "write", "contents": "read", "issues": "read", "pull-requests": "read"}
+GATE_PERMISSIONS = {
+    "actions": "write",
+    "contents": "read",
+    "issues": "read",
+    "pull-requests": "read",
+    "statuses": "write",
+}
+"""`statuses: write` for the `pending` (and, after a refused dispatch, `error`) status of each dispatch (ADR-2111)."""
 PR_EVENTS = frozenset(
     {
         "pull_request",
@@ -1443,12 +1460,50 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
         found.append(f"{where}: the fail-closed head check has the keys {sorted(first)}, not {sorted(RACE_STEP_KEYS)}")
     if "continue-on-error" in job:
         found.append(f"{where}: continue-on-error on a light job")
-    # no later step runs after a failed first step: no always(), failure() or !cancelled() in its condition (a cleanup
-    # step that must run would be pinned here exactly; these jobs have none)
-    for index, step in enumerate((job.get("steps") or [])[1:], start=1):
+    # no later step runs after a failed first step: no always(), failure() or !cancelled() in its condition. The one
+    # step that must run is pinned here exactly: the last step, which posts a dispatched run's result as its commit
+    # status (ADR-2111) and runs no code of the head; any other text, key or place of it is a breach
+    steps = job.get("steps") or []
+    final = _light_final(where)
+    for index, step in enumerate(steps[1:], start=1):
+        if index == len(steps) - 1 and final is not None and step == final:
+            continue
         if "if" in step and runs_after_failure(step["if"]):
             found.append(f"{where}: step {index} runs after a failure ({step.get('if')!r})")
     return found
+
+
+def _light_final(where: str) -> dict[str, Any] | None:
+    """The pinned last step of the light job `<file>/<job>` (ADR-2111), or None for a job without one."""
+    name, _, job_name = where.partition("/")
+    if (name, job_name) not in dispatch_status.LIGHT_CONTEXTS:
+        return None
+    return dispatch_status.light_final(name, job_name)
+
+
+FINAL_STEP_EDITS: tuple[tuple[str, Any], ...] = (
+    ("runs-code", lambda steps: steps[-1].update({"run": steps[-1]["run"] + "make platform-web-check\n"})),
+    ("other-context", lambda steps: steps[-1]["env"].update({"CONTEXT": "check"})),
+    ("any-event", lambda steps: steps[-1].update({"if": "always()"})),
+    ("not-last", lambda steps: steps.append({"name": "after", "run": "true"})),
+    ("twice", lambda steps: steps.insert(-1, dict(steps[-1]))),
+    ("before-the-checks", lambda steps: steps.insert(3, steps.pop())),
+    ("continue-on-error", lambda steps: steps[-1].update({"continue-on-error": True})),
+)
+"""Changes of the one step a light job may run after a failure (ADR-2111): each is a breach, since the step is allowed
+only exactly as pinned and only as the last step."""
+
+
+@pytest.mark.parametrize(("name", "job"), sorted(LIGHT_JOBS))
+@pytest.mark.parametrize(("label", "edit"), FINAL_STEP_EDITS, ids=[label for label, _edit in FINAL_STEP_EDITS])
+def test_the_status_step_after_a_failure_is_allowed_only_exactly_as_pinned(
+    name: str, job: str, label: str, edit: Any
+) -> None:
+    workflows = committed()
+    assert _light_job_breaches(f"{name}/{job}", workflows[name]["jobs"][job], LIGHT_GATE) == []
+    edit(workflows[name]["jobs"][job]["steps"])
+    found = violations(workflows)
+    assert any(f"{name}/{job}: step " in line and "runs after a failure" in line for line in found), (label, found)
 
 
 def _light_job_surroundings(where: str, job: dict[str, Any]) -> list[str]:
@@ -3664,6 +3719,15 @@ if args[:2] == ["workflow", "run"]:
         log.write(json.dumps(args) + "\n")
     sys.exit(0)
 assert args[0] == "api", args
+if "-X" in args:
+    # the only write through `gh api`: a commit status (ADR-2111)
+    assert args[1:4] == ["-X", "POST", args[3]] and "/statuses/" in args[3], args
+    if state.get("refuse_status"):
+        sys.stderr.write("gh: Server Error (HTTP 500)\n")
+        sys.exit(1)
+    with open(os.environ["FAKE_LOG"], "a") as log:
+        log.write(json.dumps(args) + "\n")
+    sys.exit(0)
 paginate = "--paginate" in args
 path = [arg for arg in args[1:] if not arg.startswith("--") and arg not in (".[] | tojson", ".[].filename | tojson")][0]
 if path.endswith("/pulls/7"):
@@ -3935,11 +3999,15 @@ def run_gate(
     ok: bool = True,
     output: list[str] | None = None,
     script: str | None = None,
+    writes: list[list[str]] | None = None,
+    refuse_status: bool = False,
 ) -> list[list[str]]:
     """The gate's step as GitHub runs it (`python3 -I <file>`), its `gh` a fake that serves the pull request, the
     comments and the files and records each `gh workflow run` it accepts; `refuse` makes it refuse a dispatch (with
     inputs only, unless `inputs_only` is False) with `message`; `ok` is whether the gate must succeed, `output`
-    collects its stdout and stderr; `script` replaces the committed script (a mutation under test)."""
+    collects its stdout and stderr; `script` replaces the committed script (a mutation under test). `writes` collects
+    every accepted write in order, the commit statuses (`gh api -X POST .../statuses/<sha>`, ADR-2111) included;
+    `refuse_status` makes the fake refuse every status. The answer lists the dispatches only."""
     step = load(WORKFLOWS / GATE_FILE)["jobs"][GATE_JOB]["steps"][0]
     assert step["shell"] == "python3 -I {0}"
     (tmp_path / "gate.py").write_text(step["run"] if script is None else script, encoding="utf-8")
@@ -3957,6 +4025,7 @@ def run_gate(
         "workflow_files": {name: (WORKFLOWS / name).read_text(encoding="utf-8") for name in LIGHT_FILES}
         | (workflow_files or {}),
         "permissions": PERMISSIONS if permissions is None else permissions,
+        "refuse_status": refuse_status,
     }
     (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
     log = tmp_path / "log"
@@ -3967,6 +4036,7 @@ def run_gate(
         "REPO": "DFXswiss/agent",
         "PR": "7",
         "COMMENT_ID": comment_id,
+        "RUN_URL": GATE_RUN_URL,
     }
     done = subprocess.run(
         [sys.executable, "-I", str(tmp_path / "gate.py")], env=env, capture_output=True, text=True, check=False
@@ -3974,7 +4044,78 @@ def run_gate(
     assert (done.returncode == 0) is ok, done.stderr
     if output is not None:
         output.append(done.stdout + done.stderr)
-    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    if writes is not None:
+        writes += calls
+    return [call for call in calls if call[:2] == ["workflow", "run"]]
+
+
+GATE_RUN_URL = "https://github.com/DFXswiss/agent/actions/runs/42"
+"""The link of the gate's run in its step's env (`RUN_URL`), which every status it posts carries."""
+
+
+def _status(workflow: str, state: str, description: str) -> list[str]:
+    """The `gh` call of the commit status the gate posts for `workflow` on `HEAD` (ADR-2111)."""
+    context = dispatch_status.GATE_CONTEXTS[workflow]
+    return [
+        "api", "-X", "POST", f"repos/DFXswiss/agent/statuses/{HEAD}", "-f", f"state={state}",
+        "-f", f"context={context}", "-f", f"description={description}", "-f", f"target_url={GATE_RUN_URL}",
+    ]  # fmt: skip
+
+
+PENDING = "dispatched after Review 1; waiting for the run"
+REFUSED = "the gate's dispatch failed"
+
+
+def test_each_dispatch_posts_pending_right_before_it_on_the_head(tmp_path: Path) -> None:
+    """ADR-2111: the gate marks the head `pending` with the light job's context right before each dispatch, so the pull
+    request shows the check from the start; the dispatched run then posts its own result under the same context."""
+    writes: list[list[str]] = []
+    calls = run_gate(tmp_path, comments=[review_comment()], writes=writes)
+    assert _dispatched(calls) == sorted(LIGHT_FILES)
+    expected: list[list[str]] = []
+    for call in calls:
+        expected += [_status(call[2], "pending", PENDING), call]
+    assert writes == expected
+
+
+def test_a_refused_dispatch_posts_error_and_fails_the_gate(tmp_path: Path) -> None:
+    writes: list[list[str]] = []
+    refuse = {"message": "HTTP 403: Resource not accessible by integration", "inputs_only": False}
+    assert run_gate(tmp_path, comments=[review_comment()], refuse=refuse, ok=False, writes=writes) == []
+    first = sorted(LIGHT_FILES)[0]
+    assert writes == [_status(first, "pending", PENDING), _status(first, "error", REFUSED)]
+
+
+def test_a_refused_status_fails_the_gate_before_its_dispatch(tmp_path: Path) -> None:
+    writes: list[list[str]] = []
+    assert run_gate(tmp_path, comments=[review_comment()], refuse_status=True, ok=False, writes=writes) == []
+    assert writes == []
+
+
+def test_an_already_dispatched_workflow_gets_no_status(tmp_path: Path) -> None:
+    run = {
+        "event": "workflow_dispatch",
+        "head_repository": {"full_name": "DFXswiss/agent"},
+        "head_branch": "feature",
+        "head_sha": HEAD,
+        "display_title": f"platform-pr-check for {HEAD}",
+    }
+    writes: list[list[str]] = []
+    calls = run_gate(tmp_path, comments=[review_comment()], dispatches={"platform-pr-check.yml": [run]}, writes=writes)
+    assert _dispatched(calls) == ["platform-static.yml"]
+    assert writes == [_status("platform-static.yml", "pending", PENDING), calls[0]]
+
+
+def test_a_skipped_workflow_and_a_stopped_gate_post_no_status(tmp_path: Path) -> None:
+    writes: list[list[str]] = []
+    (tmp_path / "a").mkdir()
+    run_gate(tmp_path / "a", comments=[review_comment()], workflow_files={"platform-static.yml": None}, writes=writes)
+    assert [call for call in writes if call[0] == "api"] == [_status("platform-pr-check.yml", "pending", PENDING)]
+    writes.clear()
+    (tmp_path / "b").mkdir()
+    run_gate(tmp_path / "b", comments=[review_comment(OLDER)], writes=writes)
+    assert writes == []
 
 
 def _dispatched(calls: list[list[str]]) -> list[str]:
@@ -6695,7 +6836,9 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
         ),
     }
     static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
-    assert static[-1] == {
+    # the last step after the checks posts a dispatched run's result as its commit status (ADR-2111)
+    assert static[-1] == dispatch_status.light_final("platform-static.yml", "static")
+    assert static[-2] == {
         "name": "Static checks for this branch",
         "run": "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint",
     }
