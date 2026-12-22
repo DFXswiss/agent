@@ -116,6 +116,12 @@ It looks only at the head the link's state marks readied (its head key), never a
 head at the Ready that wrote, else at one that may have written, else at one still being written, else at the newest
 other (`readying.READIED_BEFORE`); a Ready only recorded, not claimed yet, keeps the look open for at most
 `store.LIVE_WINDOW`.
+For a Ready the job closed (`done`, `failed`, `refused:github_5xx`) the fallback records nothing of its own: the job
+records in the outcome's transaction the compensation of every answer with another head or none and of every unclear
+outcome, so a closed Ready whose compensation `readying.REVERT_RECORDED` finds under neither key was answered with
+exactly its own head - no race - and is `settled` (Review 1 of c8ead03).
+The fallback records a compensation only for a Ready that may have written and that the job has not closed yet: a
+claim older than `readying.CLAIM_WINDOW` without an outcome, before `prflow.ready._unsettled` closes it.
 
 A Ready whose answer or outcome does not say whether it reached a newer head counts as an answer without the head:
 `done` answered without the head (a 2xx whose body names none), `failed` (a timeout or a transport error after the
@@ -143,7 +149,11 @@ It is `stale` as well when another hub Ready of another head of the same pull re
 after the readied Ready's claim (`prflow.ready.OTHER_READY`): the App's event may then be that Ready's legitimate write
 of a reviewed newer head, which an unclear Ready that never wrote must not undo.
 A retry of the readied head itself - auto-merge's next attempt after `readying.failed`, or H3e and auto-merge on the
-same head - is no such Ready: it readies the same head, so the race's newer head stays unreviewed and is written back.
+same head - is no such Ready while it has not written: it readies the same head, so the race's newer head stays
+unreviewed and is written back.
+A retry of the readied head that ended `done` is such a Ready (Review 1 of c8ead03): it is a legitimate Ready of the
+reviewed head, and the App's event and a draft change of a later push read together with it are its own, so the
+compensation is `stale` and the session's later push is never set back to draft.
 The job owns its claims: it holds the advisory lock of a Ready's key for the whole write (`prflow.ready._held_write`,
 session-level on a connection idle outside every transaction, with the server's TCP keepalives so a backend whose
 client is gone ends, and its lock with it, within `readying.CLAIM_WINDOW`; an error of the unlock is logged and never

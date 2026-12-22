@@ -558,6 +558,37 @@ def test_a_retry_of_the_readied_head_is_no_other_ready(
     assert [(write.kind, write.head_sha) for write in lifecycle.written] == [("draft_hold", NEXT)]
 
 
+def test_a_retry_of_the_readied_head_that_wrote_is_another_ready(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Review 1 of c8ead03, defect 1: the hub's Ready of `HEAD` ends `failed` (an unclear compensation); a retry of the
+    same head ends `done` with GitHub answering `HEAD` - a legitimate Ready of the reviewed head. Then the session
+    pushes `NEXT`, and the reader records the head and the draft change in one read. The App's event and that draft
+    change are the retry's, not the readied Ready's (`ready.OTHER_READY` counts a retry of the readied head once it
+    ended `done`): the compensation ends `stale` and nothing is written."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    ended = clock() + timedelta(seconds=3)
+    failing, _ = writers(Lifecycle(RuntimeError("read timed out after the POST")))
+    assert ready.run_pass(hub_pool, clock(), failing, lambda: ended) == {"failed": 1}
+    expected, _ = ready.compensation(REPO, 7, HEAD, key, unclear=True)
+    retry = _intent(owner, repo, "ready", ended + timedelta(seconds=4), mode="hub")  # the same head
+    for outcome, seconds in ((live.CLAIMED, 5), ("done", 6)):
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+            (uuid4(), ORG, retry, outcome, ended + timedelta(seconds=seconds)),
+        )
+    read = ended + timedelta(seconds=20)  # one read of the push and of the retry's draft change
+    _head_change(owner, repo, HEAD, NEXT, read)
+    _change(owner, repo, "false", read)
+    owner.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false WHERE repo_id = %s", (NEXT, repo))
+    Fixed.found = _readied_by("hub", ended + timedelta(seconds=6))  # the retry's write, within the first's window
+    orgs, lifecycle = writers()
+    assert ready.run_pass(hub_pool, ended + timedelta(seconds=30), orgs) == {"stale": 1}
+    assert _runs(owner)[expected] == "stale"
+    assert lifecycle.written == []
+
+
 def test_the_evidence_of_the_hubs_own_write(hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock) -> None:
     """Review 1 of f98a351: an unclear compensation writes back only when the kept timeline fact of the current head
     names the coordinator role's App as who took the pull request out of draft last, at or after the readied Ready's

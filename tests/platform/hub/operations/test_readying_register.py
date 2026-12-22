@@ -667,33 +667,28 @@ READS: dict[str, tuple[tuple[str, int], ...]] = {
 
 
 @pytest.mark.parametrize("case", list(READS))
-def test_a_ready_that_reached_a_newer_head_is_compensated_once(ops: Ops, facts: Any, case: str) -> None:
+def test_a_ready_that_may_have_reached_a_newer_head_is_compensated_once(ops: Ops, facts: Any, case: str) -> None:
     """Review 1 of #1939 (ADR-1298: no unreviewed head may leave draft): `markPullRequestReadyForReview` takes no
-    expected head. When the hub's Ready of `HEAD` was written and the reader's row then shows a newer head out of
-    draft without the reader ever having seen `HEAD` out of draft before the newer head - one read saw both, or the
-    delivery of the Ready came right after the head's -, the hub records one `draft_hold` intent of the mode `hub` for
-    the newer head (`readying.revert`), once. When the reader saw `HEAD` out of draft first, the newer head is a later
-    push; when a draft change back to draft or a Ready later than the hub's claim followed the newer head (Review 1 of
-    c1d150c), it is a person's or a session's Ready: nothing is recorded."""
+    expected head. When the hub's Ready of `HEAD` may have written - a claim older than `CLAIM_WINDOW` the job has not
+    closed yet (Review 1 of c8ead03: a Ready the job closed has its compensation recorded by the job, or none) - and
+    the reader's row then shows a newer head out of draft without the reader ever having seen `HEAD` out of draft
+    before the newer head - one read saw both, or the delivery of the Ready came right after the head's -, the hub
+    records one `draft_hold` intent of the mode `hub` for the newer head (`readying.revert`), once. When the reader saw
+    `HEAD` out of draft first, the newer head is a later push; when a draft change back to draft or a Ready later than
+    the hub's claim followed the newer head (Review 1 of c1d150c), it is a person's or a session's Ready: nothing is
+    recorded."""
     recorded = case in ("one_read", "delivered_after_the_head")
     task, session = ops.session()
     repo = seed(ops, task, session)
     now = ops.hub.clock()
     newer = "b" * 40
-    with ops.hub.pool.connection() as connection:
-        assert readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now) == readying.RECORDED
-        key = connection.execute("SELECT org_id, key FROM hub.core_pull_intent").fetchone()
-        assert key is not None
-        connection.execute(
-            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'done', %s)",
-            (new_id(), key[0], key[1], now),
-        )
+    _readied(ops, repo, now, "claimed")
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", newer)
-    later = now + timedelta(seconds=30)
     for to, seconds in READS[case]:
         old = "true" if to == "false" else "false"
         _change(ops, repo, "draft", old=old, new=to, at=now + timedelta(seconds=seconds))
-    _change(ops, repo, "head", old=HEAD, new=newer, at=later)
+    _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=30))
+    later = now + readying.CLAIM_WINDOW + timedelta(seconds=30)  # the claim is stuck: it may have written
     found = readying.OPEN if recorded else readying.SETTLED  # recorded now, told only once it is written
     with ops.hub.pool.connection() as connection:
         assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=later) == found
@@ -705,6 +700,32 @@ def test_a_ready_that_reached_a_newer_head_is_compensated_once(ops: Ops, facts: 
         )  # no Ready of another head
     reverts = [row for row in intents(ops) if row[0] == "draft_hold"]
     assert reverts == ([("draft_hold", "hub", newer, "revert")] if recorded else [])
+
+
+@pytest.mark.parametrize("outcome", ["done", "failed", "refused:github_502"])
+@pytest.mark.parametrize("case", ["one_read", "delivered_after_the_head"])
+def test_a_ready_the_job_closed_without_a_compensation_is_settled(
+    ops: Ops, facts: Any, case: str, outcome: str
+) -> None:
+    """Review 1 of c8ead03, defect 2: the job records in the outcome's transaction the compensation of every hub Ready
+    GitHub answered with another head or none and of every unclear outcome (`prflow.ready._reverted`, Review 1 of
+    3879e59). So a Ready of the marked head the job closed, whose compensation `REVERT_RECORDED` finds under neither
+    key, was answered with exactly its own head: a push 20 s later, read together with the draft change, is the
+    task's own and legitimate Ready - `SETTLED`, and no compensation is recorded for a pass to write."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    newer = "b" * 40
+    _readied(ops, repo, now, "claimed", outcome)
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", newer)
+    for to, seconds in READS[case]:
+        _change(ops, repo, "draft", old="true", new=to, at=now + timedelta(seconds=seconds - 10))
+    _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=20))
+    later = now + timedelta(seconds=30)
+    with ops.hub.pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=later) == readying.SETTLED
+        assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=later) == readying.SETTLED
+    assert [row for row in intents(ops) if row[0] == "draft_hold"] == []
 
 
 def _readied(ops: Ops, repo: UUID, now: Any, *outcomes: str) -> tuple[Any, Any]:
@@ -723,15 +744,15 @@ def _readied(ops: Ops, repo: UUID, now: Any, *outcomes: str) -> tuple[Any, Any]:
 
 def test_the_fallback_keeps_looking_while_the_reader_cannot_tell(ops: Ops, facts: Any) -> None:
     """Review 1 of 8340779, defect 1: the reader may process the push's delivery before the Ready's, so its row shows
-    the newer head still a draft. `revert` answers `OPEN` then (auto-merge keeps its mark); once the reader shows the
-    head out of draft the compensation is recorded and stays `OPEN` until it is written; a Ready still in flight
-    (claimed without an outcome) is `OPEN` as well, one that ended without the write `SETTLED`, and a look older than
-    `store.LIVE_WINDOW` ends `SETTLED`."""
+    the newer head still a draft. `revert` answers `OPEN` then (auto-merge keeps its mark) while the compensation the
+    job recorded for its Ready answered without the head has no outcome, also once the reader shows the head out of
+    draft, and records none of its own (Review 1 of c8ead03); a Ready still in flight (claimed without an outcome) is
+    `OPEN` as well, and a look older than `store.LIVE_WINDOW` ends `SETTLED`."""
     task, session = ops.session()
     repo = seed(ops, task, session)
     now = ops.hub.clock()
     newer = "b" * 40
-    _readied(ops, repo, now, "claimed")
+    _, readied_key = _readied(ops, repo, now, "claimed")
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = true", newer)
     _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=1))
     soon, late = now + timedelta(seconds=5), now + pull_store.LIVE_WINDOW + timedelta(seconds=10)
@@ -741,6 +762,7 @@ def test_the_fallback_keeps_looking_while_the_reader_cannot_tell(ops: Ops, facts
         )  # the write is in flight
         assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=late) == readying.SETTLED
     _readied_outcome(ops, "done", now + timedelta(seconds=2))
+    _job_compensated(ops, repo, str(readied_key), now + timedelta(seconds=2))  # answered without the head
     with ops.hub.pool.connection() as connection:
         assert (
             readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=soon) == readying.OPEN
@@ -750,7 +772,7 @@ def test_the_fallback_keeps_looking_while_the_reader_cannot_tell(ops: Ops, facts
     _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=3))
     with ops.hub.pool.connection() as connection:
         assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=soon) == readying.OPEN
-    assert [row for row in intents(ops) if row[0] == "draft_hold"] == [("draft_hold", "hub", newer, "revert")]
+    assert [row for row in intents(ops) if row[0] == "draft_hold"] == [("draft_hold", "hub", HEAD, "revert")]
 
 
 def _readied_outcome(ops: Ops, outcome: str, at: Any) -> None:
@@ -766,6 +788,25 @@ def _readied_outcome(ops: Ops, outcome: str, at: Any) -> None:
     )
 
 
+def _job_compensated(ops: Ops, repo: UUID, readied_key: str, at: Any) -> str:
+    """The unclear compensation the job records in the outcome's transaction of a hub Ready of `HEAD` answered without
+    the head, `failed` or `refused:github_5xx` (`prflow.ready._reverted` with `unsure`, Review 1 of 3879e59): one
+    `draft_hold` intent of the mode `hub` for the readied head, keyed per Ready, without a run yet. Its key."""
+    key, detail = ready_job.compensation(REPO, 7, HEAD, readied_key, unclear=True)
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, 7, %s, 'draft_hold', %s, 'hub', %s, %s)",
+        new_id(),
+        ops.desk.org,
+        repo,
+        HEAD,
+        key,
+        json.dumps(detail),
+        at,
+    )
+    return key
+
+
 @pytest.mark.parametrize("later", ["stale", "failed"])
 @pytest.mark.parametrize("path", ["fallback", "job"])
 def test_a_second_ready_of_the_head_that_ended_after_the_write_never_hides_it(
@@ -773,9 +814,9 @@ def test_a_second_ready_of_the_head_that_ended_after_the_write_never_hides_it(
 ) -> None:
     """Review 1 of f6fa9fe: auto-merge's Ready of `HEAD` wrote (the race reached the newer head), and a session's Ready
     of the same head, accepted meanwhile, ended `stale` or `failed` later. `READIED_BEFORE` takes the newest readied
-    head and of it the Ready that wrote, so the fallback records the compensation with that Ready's key (`OPEN` until
-    it is written) and a compensation the job recorded from GitHub's answer is told once written (`REVERTED`) - never
-    `SETTLED` for the second Ready's outcome."""
+    head and of it the Ready that wrote, so the fallback finds the job's unclear compensation of that Ready's key
+    (`OPEN` until it is written) and a compensation the job recorded from GitHub's answer is told once written
+    (`REVERTED`) - never `SETTLED` for the second Ready's outcome."""
     task, session = ops.session()
     repo = seed(ops, task, session)
     now = ops.hub.clock()
@@ -822,6 +863,8 @@ def test_a_second_ready_of_the_head_that_ended_after_the_write_never_hides_it(
             key,
             now + timedelta(seconds=20),
         )
+    else:  # answered without the head: the job's unclear compensation, not written yet (Review 1 of c8ead03)
+        _job_compensated(ops, repo, str(wrote), now + timedelta(seconds=2))
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = %s", newer, path == "job")
     _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=1))
     _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=3))
@@ -829,14 +872,16 @@ def test_a_second_ready_of_the_head_that_ended_after_the_write_never_hides_it(
         found = readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=now + timedelta(seconds=30))
     assert found == (readying.REVERTED if path == "job" else readying.OPEN)
     reverts = ops.desk.rows("SELECT head_sha, detail FROM hub.core_pull_intent WHERE kind = 'draft_hold'")
-    assert [(str(row[0]), row[1]["readied_key"]) for row in reverts] == [(newer, str(wrote))]
+    expected = newer if path == "job" else HEAD
+    assert [(str(row[0]), row[1]["readied_key"]) for row in reverts] == [(expected, str(wrote))]
 
 
 def test_a_ready_still_writing_is_never_hidden_by_a_later_ended_ready_of_its_head(ops: Ops, facts: Any) -> None:
     """Review 1 of 7b80dee: auto-merge's Ready of `HEAD` is claimed and still being written while a session's Ready of
     the same head already ended `stale` with a newer run row. `READIED_BEFORE` takes the Ready that wrote, else one in
     flight, else the newest that ended: the fallback answers `OPEN` (auto-merge keeps its mark) instead of `SETTLED`;
-    once the first one ends `done` - the race reached the newer head - the compensation is recorded with its key."""
+    once the first one ends `done` answered without the head, the fallback finds the job's compensation of its key
+    (`OPEN` until it is written)."""
     task, session = ops.session()
     repo = seed(ops, task, session)
     now = ops.hub.clock()
@@ -877,6 +922,7 @@ def test_a_ready_still_writing_is_never_hidden_by_a_later_ended_ready_of_its_hea
         writing,
         now + timedelta(seconds=12),
     )
+    _job_compensated(ops, repo, str(writing), now + timedelta(seconds=12))  # answered without the head
     _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=13))  # the race's own
     with ops.hub.pool.connection() as connection:
         assert (
@@ -884,7 +930,7 @@ def test_a_ready_still_writing_is_never_hidden_by_a_later_ended_ready_of_its_hea
             == readying.OPEN
         )
     reverts = ops.desk.rows("SELECT head_sha, detail FROM hub.core_pull_intent WHERE kind = 'draft_hold'")
-    assert [(str(row[0]), row[1]["readied_key"]) for row in reverts] == [(newer, str(writing))]
+    assert [(str(row[0]), row[1]["readied_key"]) for row in reverts] == [(HEAD, str(writing))]
 
 
 UNCLEAR = {
@@ -904,10 +950,12 @@ def test_a_ready_whose_outcome_does_not_say_whether_it_wrote_counts_as_one_witho
 ) -> None:
     """Review 1 of 72ab7f8 (ADR-1298): after `failed` (a timeout after the POST), `refused:github_5xx` (a gateway status
     after the mutation) or a claim older than `CLAIM_WINDOW` without an outcome (the hub stopped after the write)
-    GitHub may have carried the Ready out. The fallback sends such a Ready through the reader's checks like one that
-    wrote without naming the head: the reader shows the newer head out of draft by the race, so the compensation is
-    recorded (`OPEN` until it is written, keyed for that Ready). A clear refusal (4xx, `graphql_error`) or `stale`
-    stays `SETTLED`, at once and later."""
+    GitHub may have carried the Ready out. The job records the unclear compensation of `failed` and
+    `refused:github_5xx` in the outcome's transaction, which the fallback finds; for a claim the job has not closed yet
+    the fallback sends the Ready through the reader's checks like one that wrote without naming the head: the reader
+    shows the newer head out of draft by the race, so the compensation is recorded (Review 1 of c8ead03). Either is
+    `OPEN` until it is written, keyed for that Ready. A clear refusal (4xx, `graphql_error`) or `stale` stays
+    `SETTLED`, at once and later."""
     task, session = ops.session()
     repo = seed(ops, task, session)
     now = ops.hub.clock()
@@ -926,12 +974,15 @@ def test_a_ready_whose_outcome_does_not_say_whether_it_wrote_counts_as_one_witho
     _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=1))
     _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=4))  # the race's own
     written = case in ("failed", "refused:github_502", "claim_without_an_outcome")
+    by_job = case in ("failed", "refused:github_502")
+    if by_job:
+        _job_compensated(ops, repo, str(readied_key), now + timedelta(seconds=3))
     at = now + readying.CLAIM_WINDOW + timedelta(seconds=10)  # the claim alone is older than the claim's window
     with ops.hub.pool.connection() as connection:
         found = readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=at)
     assert found == (readying.OPEN if written else readying.SETTLED)
     reverts = ops.desk.rows("SELECT head_sha, detail FROM hub.core_pull_intent WHERE kind = 'draft_hold'")
-    expected = [(newer, str(readied_key), True)] if written else []
+    expected = [(HEAD if by_job else newer, str(readied_key), True)] if written else []
     assert [(str(row[0]), row[1]["readied_key"], row[1].get("unclear")) for row in reverts] == expected
     key, _ = ready_job.compensation(REPO, 7, HEAD, str(readied_key), unclear=True)
     assert ops.desk.rows("SELECT count(*) FROM hub.core_pull_intent WHERE key = %s", key) == [(1 if written else 0,)]

@@ -223,15 +223,17 @@ OTHER_READY = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id"
     " AND r.key = i.key AND r.outcome IN ('claimed', 'done') AND r.ran_at > %s"
     " WHERE i.repo_id = %s AND i.number = %s AND i.recorded_at >= %s AND i.kind = 'ready' AND i.mode = 'hub'"
-    " AND i.key <> %s AND i.head_sha <> %s)"
+    " AND i.key <> %s AND (i.head_sha <> %s OR r.outcome = 'done'))"
 )
-"""Another hub Ready of another head of the pull request claimed or written after the readied Ready's claim (Review 1
-of 0ba7ad6): the App's `ready_for_review` may be that one's legitimate write of a reviewed newer head, so it is no
-evidence of the readied Ready's own write. A retry of the readied head itself (auto-merge's next attempt after
-`readying.failed`, or H3e and auto-merge on the same head) is no such Ready: it readies the same head, and the race's
-newer head stays unreviewed (Review 1 of 463c859). Bounded by `store.LIVE_WINDOW` before the claim (an intent is claimed
-at most that long after its record); `core_pull_intent_pull` with repository and number, `recorded_at` checked in the
-index, then the run's key."""
+"""Another hub Ready of the pull request claimed or written after the readied Ready's claim (Review 1 of 0ba7ad6): the
+App's `ready_for_review` may be that one's legitimate write, so it is no evidence of the readied Ready's own write. A
+Ready of another head counts once claimed; a retry of the readied head itself (auto-merge's next attempt after
+`readying.failed`, or H3e and auto-merge on the same head) counts only once it ended `done` (Review 1 of 463c859 and
+c8ead03): while it is only claimed it readies the same head and the race's newer head stays unreviewed, but a retry that
+wrote is a legitimate Ready of the reviewed head, and the App's event and the draft change of a later push read
+together with it are that retry's, not the readied Ready's. Bounded by `store.LIVE_WINDOW` before the claim (an intent
+is claimed at most that long after its record); `core_pull_intent_pull` with repository and number, `recorded_at`
+checked in the index, then the run's key."""
 
 
 def _hub_wrote(connection: Any, row: Sequence[Any], ready_hold: object) -> str | None:
@@ -241,7 +243,7 @@ def _hub_wrote(connection: Any, row: Sequence[Any], ready_hold: object) -> str |
     at or after the readied Ready's claim (to GitHub's whole second, less `CLOCK_SKEW_LIMIT`) and no later than
     `readying.CLAIM_WINDOW` after its newest run row, while no other hub Ready of another head of the pull request
     was claimed or written after that claim (`OTHER_READY`: the App's event may be that one's, Review 1 of 0ba7ad6; a
-    retry of the readied head is none, Review 1 of 463c859). `DEFERRED`
+    retry of the readied head counts only once it ended `done`, Review 1 of 463c859 and c8ead03). `DEFERRED`
     while the fact does not read (a build before it, a timeline that did not read: the intent waits, at most
     `store.LIVE_WINDOW`); `stale` when a person, another bot or app, or an event outside that window took it out of
     draft - the hub's Ready never wrote, so it never undoes that Ready; None with the evidence."""
@@ -261,7 +263,8 @@ def _hub_wrote(connection: Any, row: Sequence[Any], ready_hold: object) -> str |
         return "stale"
     claimed, last = times
     # the readied Ready's own write: from its claim (GitHub's whole seconds, `CLOCK_SKEW_LIMIT`) up to `CLAIM_WINDOW`
-    # after its newest run row, and no other hub Ready of another head claimed or written meanwhile
+    # after its newest run row, and no other hub Ready of another head claimed or written meanwhile, nor a retry of the
+    # readied head that wrote
     if not claimed.replace(microsecond=0) - CLOCK_SKEW_LIMIT <= at <= last + readying.CLAIM_WINDOW:
         return "stale"
     since = claimed - store.LIVE_WINDOW

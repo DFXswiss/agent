@@ -314,8 +314,11 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
     - `SETTLED` (conclusive): the pull request is closed or not in the reader's row, no hub Ready of the marked head is
       recorded within the window, it ended clearly without the write (`stale`, a refusal other than a gateway status),
       the reader saw someone else's Ready (`SEEN_READY`), or the compensation ended without its write (`stale`,
-      `refused:<code>`, `failed`); also once the newest row of that Ready, or its record while it is not claimed yet,
-      is older than `store.LIVE_WINDOW` while it still cannot be told.
+      `refused:<code>`, `failed`); a Ready the job closed (`done`, `failed`, `refused:github_5xx`) whose compensation
+      `REVERT_RECORDED` finds under neither key (the job records it in the outcome's transaction for every answer with
+      another head or none and every unclear outcome, so GitHub answered exactly the readied head: no race, Review 1 of
+      c8ead03); also once the newest row of that Ready, or its record while it is not claimed yet, is older than
+      `store.LIVE_WINDOW` while it still cannot be told.
     - A Ready that may have written (`failed`, `refused:github_5xx`, a claim older than `CLAIM_WINDOW` without an
       outcome) counts as one that wrote without naming the head (Review 1 of 72ab7f8): it goes through the reader's
       checks below like `done`.
@@ -324,8 +327,9 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
     - `OPEN`: the Ready is recorded but not claimed yet, or still in flight (a claim younger than `CLAIM_WINDOW`), the
       reader's row does not show `head_sha` yet,
       or still shows the draft (the delivery of the push came before the one of the Ready), or the compensation is
-      recorded - by the job, or now: one `draft_hold` intent of the mode `hub` for `head_sha`, keyed by the readied
-      head (`prflow.ready.compensation`, so once, whatever head a later push brought) - and has no outcome yet: looked
+      recorded - by the job, or now, only for a claim older than `CLAIM_WINDOW` the job has not closed yet (before
+      `prflow.ready._unsettled` runs): one `draft_hold` intent of the mode `hub` for `head_sha`, keyed as an unclear
+      one (`prflow.ready.compensation`, so once, whatever head a later push brought) - and has no outcome yet: looked
       at again on the next report.
 
     At most five indexed statements, only for a link whose state marks another head readied than its current one."""
@@ -363,6 +367,12 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
         if recorded[1]:
             return REVERTED  # written back to draft: told now
         return SETTLED if recorded[2] else waiting  # it ended without the write, or waits for its run
+    if ended:
+        # the job closed that Ready (`done`, `failed`, `refused:github_5xx`) and records in the outcome's transaction
+        # the compensation of every answer with another head or none and of every unclear outcome (Review 1 of
+        # 3879e59): none under either key proves GitHub answered exactly the readied head - no race (Review 1 of
+        # c8ead03)
+        return SETTLED
     if pull.view.draft:
         return waiting
     if seen_ready(connection, repo_id, number, start, ran):
