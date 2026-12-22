@@ -1,4 +1,4 @@
-"""U-RUN-metrics (WORKVM-CAP): the runner cuts its `metrics` items at 1,000 samples and at 128 distinct work VMs
+"""U-RUN-metrics (WORKVM-CAP): the runner cuts its `metrics` items at 1,000 samples and at 256 distinct work VMs
 (`agent_runner.metrics.outbox.items_of`), in order, without losing or repeating a sample."""
 
 from __future__ import annotations

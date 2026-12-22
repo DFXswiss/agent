@@ -88,7 +88,7 @@ def route_statements() -> dict[str, tuple[int, float, float]]:
 
 
 @pytest.mark.timing
-def test_a_metrics_push_of_a_thousand_work_vms(seeded: tuple[Outbox, str], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_metrics_push_of_a_thousand_samples(seeded: tuple[Outbox, str], monkeypatch: pytest.MonkeyPatch) -> None:
     outbox, session = seeded
     timer = Timer(outbox.hub.app.middleware_stack)
     monkeypatch.setattr(outbox.hub.app, "middleware_stack", timer)
