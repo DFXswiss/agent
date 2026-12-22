@@ -1677,6 +1677,48 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("longest_background", INT),
     ],
     "github_budget_window": [("identity", T), ("resource", T), ("reset_at", TS), ("sessions", A)],
+    # the hours of the capacity view and the count of every GitHub quota wait (ADR-1914, 20261221151506_github_capacity)
+    "github_budget_hour": [
+        ("identity", T),
+        ("resource", T),
+        ("hour", TS),
+        ("rate_limit", INT),
+        ("remaining_min", INT),
+        ("counted_write", BI),
+        ("counted_read", BI),
+        ("counted_background", BI),
+        ("held_write", BI),
+        ("held_read", BI),
+        ("held_background", BI),
+        ("longest_write", INT),
+        ("longest_read", INT),
+        ("longest_background", INT),
+        ("limit_live", BOOL),
+    ],
+    "github_limit_change": [("identity", T), ("resource", T), ("at", TS), ("rate_limit", INT)],
+    # the executors' reports held until their fold deletes them (ADR-1914 section 2b and gap G6,
+    # 20261221151506_github_capacity)
+    "github_budget_report": [("id", BI), ("device_id", U), ("received_at", TS), ("budgets", J)],
+    # the breakdown per caller, endpoint, outcome and task (ADR-1914 addendum, 20261221151507_github_breakdown)
+    "github_call_hour": [
+        ("identity", T),
+        ("resource", T),
+        ("hour", TS),
+        ("kind", T),
+        ("endpoint", T),
+        ("outcome", T),
+        ("calls", BI),
+    ],
+    "github_task_hour": [("identity", T), ("resource", T), ("hour", TS), ("task_id", U), ("calls", BI)],
+    "github_quota_wait": [
+        ("identity", T),
+        ("resource", T),
+        ("lane", T),
+        ("waits", BI),
+        ("longest_s", INT),
+        ("first_at", TS),
+        ("last_at", TS),
+    ],
     "github_app_word": [("device_id", U), ("slug", T), ("events", A), ("received_at", TS)],
     "github_owner_word": [("device_id", U), ("owner", T), ("open_changes", INT), ("received_at", TS)],
     # the central repository overview (ADR-1035, migration 20261212121117_repo_overview): names and pull request
@@ -3558,6 +3600,12 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "github_budget_word": ("identity", "resource", "device_id"),
     "github_budget_count": ("identity", "resource", "minute"),
     "github_budget_window": ("identity", "resource", "reset_at"),
+    "github_budget_hour": ("identity", "resource", "hour"),  # ADR-1914
+    "github_quota_wait": ("identity", "resource", "lane"),  # ADR-1914
+    "github_limit_change": ("identity", "resource", "at"),  # ADR-1914
+    "github_budget_report": ("id",),  # ADR-1914 section 2b
+    "github_call_hour": ("identity", "resource", "hour", "kind", "endpoint", "outcome"),  # ADR-1914 addendum
+    "github_task_hour": ("identity", "resource", "hour", "task_id"),  # ADR-1914 addendum
     "github_app_word": ("slug", "device_id"),
     "github_owner_word": ("owner", "device_id"),
     "agent_profile": ("scope", "scope_id", "name"),
@@ -4580,6 +4628,18 @@ def _privileges(connection: psycopg.Connection[Any], role: str, table: str) -> s
     }
 
 
+SINGLE_GRANTS: dict[str, set[str]] = {
+    # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
+    "job_memory": {"SELECT", "INSERT"},
+    # a report is inserted once, never changed, and deleted by the fold pass that folded it: the owner's explicit
+    # exception to E-66 of 2026-12-22 for exactly these rows (ADR-1914 gap G6, KONZEPT part D); UPDATE only of the
+    # identity `id`, for the row lock of the fold's FOR UPDATE SKIP LOCKED, which no table right shows; the trigger
+    # `github_budget_report_no_update` refuses every UPDATE (tests/platform/hub/monitoring/test_github_capacity.py)
+    "github_budget_report": {"SELECT", "INSERT", "DELETE"},
+}
+"""Tables whose writer grant `test_writer_rights` names one by one."""
+
+
 def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> None:
     for table in EXPECTED:
         granted = _privileges(owner, migrated_db.writer_role, table)
@@ -4649,6 +4709,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "github_budget_word",
             "github_budget_count",
             "github_budget_window",
+            "github_budget_hour",  # only added to (E-66, ADR-1914, 20261221151506_github_capacity)
+            "github_quota_wait",  # only added to (E-66, ADR-1914, 20261221151506_github_capacity)
+            "github_limit_change",  # only appended (E-66, ADR-1914, 20261221151506_github_capacity)
+            "github_call_hour",  # only added to (E-66, ADR-1914 addendum, 20261221151507_github_breakdown)
+            "github_task_hour",  # only added to (E-66, ADR-1914 addendum, 20261221151507_github_breakdown)
             "github_app_word",
             "github_owner_word",
             "direct_message",
@@ -4681,9 +4746,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # the decisions of a session's model access (E-66; ADR-818 section 8, migration
             # 20261210100509_access_decisions)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table == "job_memory":
-            # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
-            assert granted == {"SELECT", "INSERT"}, table
+        elif table in SINGLE_GRANTS:
+            assert granted == SINGLE_GRANTS[table], table
         elif table in (
             "github_delivery",
             "task_mention",
