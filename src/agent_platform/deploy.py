@@ -958,16 +958,18 @@ def _find(account: Account, request_id: str, wg: str | None, now: datetime) -> t
     refused it, `not_found` when no target the user reads has it. A target whose entries were cut is never signed for
     (`mailbox_cut`): a newer proposal, a deployed status or this key's signature may lie past the cut. Nothing is
     signed when a workgroup's list of targets was cut (`targets_cut`), or when more than one target holds the request
-    (`request_ambiguous`: the request ID names the text, not the target)."""
+    (`request_ambiguous`: the request ID names the text, not the target), or when another target of the same mapping
+    has a cut mailbox (`mailbox_cut`: a second copy of the text may lie past that cut)."""
     refusal: approval.Refused | None = None
-    cut = False
+    cut: list[Place] = []
     places, targets_cut = _places(account, wg)
     if targets_cut:
         raise PlatformError("deploy_refused", reason="targets_cut")
     matches: list[tuple[Place, approval.RequestState, bool]] = []
     for place in places:
         box, was_cut = _mailbox(account, place)
-        cut = cut or was_cut
+        if was_cut:
+            cut.append(place)
         try:
             matches.append((place, approval.state_of(box, request_id, now), was_cut))
         except approval.Refused as error:
@@ -981,7 +983,7 @@ def _find(account: Account, request_id: str, wg: str | None, now: datetime) -> t
             # a release is approved with an approval passkey on the pull request page and counted by the hub
             # (ADR-1821 sections 4 and 5); a signature stored here would never count
             raise PlatformError("deploy_refused", reason="release_request")
-        if was_cut:
+        if was_cut or any(_same_mapping(other, state.request) for other in cut):
             raise PlatformError("deploy_refused", reason="mailbox_cut")
         return place, state
     if refusal is not None:
@@ -991,16 +993,25 @@ def _find(account: Account, request_id: str, wg: str | None, now: datetime) -> t
     raise PlatformError("not_found", reason="request")
 
 
-def _recheck(account: Account, place: Place, request_id: str, fingerprint: str, now: datetime) -> approval.RequestState:
+def _same_mapping(place: Place, request: gate.Request) -> bool:
+    """Whether the target's repository, environment, branch and gate target are the request's."""
+    shown = place.target.shown
+    mapping = (shown["repository"], shown["environment"], shown["branch"], shown["target"])
+    return mapping == (request.repository, request.environment, request.branch, request.target)
+
+
+def _recheck(
+    account: Account, place: Place, request_id: str, fingerprint: str, *, wg: str | None, now: datetime
+) -> approval.RequestState:
     """The target and the request read again at `now` and checked as before signing: the target not retired, the
-    request still open, not cut, and not signed by this key meanwhile; `deploy_refused` otherwise."""
+    whole scan of `_find` again (`targets_cut`, `request_ambiguous`, a cut mailbox of the same mapping) with the same
+    target as its answer, the request still open and not signed by this key meanwhile; `deploy_refused` otherwise."""
     if _target(account, place.org, place.wg, str(place.target.shown["id"])).shown["retired_at"] is not None:
         raise PlatformError("deploy_refused", reason="target_retired")
-    box, was_cut = _mailbox(account, place)
-    if was_cut:
-        raise PlatformError("deploy_refused", reason="mailbox_cut")
+    found, state = _find(account, request_id, wg, now)
+    if found.target.shown["id"] != place.target.shown["id"]:
+        raise PlatformError("deploy_refused", reason="request_ambiguous")
     try:
-        state = approval.state_of(box, request_id, now)
         approval.check_signable(state, fingerprint)
     except approval.Refused as error:
         raise _refused(error) from None
@@ -1099,14 +1110,14 @@ def deploy_sign(
     if not _confirm(context, place, state, fingerprint):
         raise PlatformError("deploy_refused", reason="not_confirmed")
     # the confirmation and ssh-keygen may take minutes: read the mailbox again before signing and before storing
-    state = _recheck(account, place, request_id, fingerprint, now or _now())
+    state = _recheck(account, place, request_id, fingerprint, wg=wg, now=now or _now())
     armored = sign_text(key, state.request.text)
     try:
         if approval.verify_approval(armored, state.request.text) != fingerprint:
             raise approval.Refused("signature_invalid")
     except approval.Refused as error:
         raise _refused(error) from None
-    state = _recheck(account, place, request_id, fingerprint, now or _now())
+    state = _recheck(account, place, request_id, fingerprint, wg=wg, now=now or _now())
     shown = place.target.shown
     header = {
         "enc_alg": deploy_mailbox.ENC_ALG,

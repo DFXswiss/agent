@@ -465,6 +465,91 @@ def test_a_request_two_targets_hold_is_never_signed(
     assert stored_signatures(hub) == []
 
 
+@pytest.mark.usefixtures("terminal")
+def test_a_second_copy_past_a_cut_mailbox_is_never_signed(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another target of the same mapping whose mailbox was cut may hold the same text past the cut: `deploy sign`
+    refuses with `mailbox_cut` before `ssh-keygen` reads the key."""
+    first = Device(tool, hub, account, label="First")
+    second = Device(tool, hub, account, label="Second", sig=first.sig)
+    text = request_text()
+    first.propose(text)
+    second.propose(request_text())
+    second.propose(text)
+    monkeypatch.setattr(deploy, "PAGE", 1)
+    monkeypatch.setattr(deploy, "ENTRY_PAGES", 1)
+
+    def no_keygen(key: str) -> tuple[str, str]:
+        raise AssertionError("ssh-keygen ran although a copy may lie past a cut")
+
+    monkeypatch.setattr(deploy, "key_fingerprint", no_keygen)
+    code, refused = sign(tool, mailbox.request_id(text), tmp_path / "no-key")
+    assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "mailbox_cut")
+    assert stored_signatures(hub) == []
+
+
+@pytest.mark.usefixtures("terminal")
+def test_a_second_holder_while_confirming_or_signing_is_seen(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The re-checks repeat the whole scan: a second target that receives the same text during the confirmation
+    stops `ssh-keygen`, and one that receives it during signing stops the store."""
+    key = make_key(tmp_path)
+    confirm, signer = deploy._confirm, deploy.sign_text
+    signed: list[str] = []
+    first = Device(tool, hub, account, label="First")
+    second = Device(tool, hub, account, label="Second", sig=first.sig)
+    text = request_text()
+    first.propose(text)
+
+    def doubling(*args: Any) -> bool:
+        second.propose(text)
+        return confirm(*args)
+
+    def recording(*args: Any) -> str:
+        signed.append("signed")
+        return signer(*args)
+
+    monkeypatch.setattr(deploy, "_confirm", doubling)
+    monkeypatch.setattr(deploy, "sign_text", recording)
+    code, refused = sign(tool, mailbox.request_id(text), key)
+    assert (code, refused["error"], refused["reason"]) == (1, "deploy_refused", "request_ambiguous")
+    assert signed == []
+    monkeypatch.setattr(deploy, "_confirm", confirm)
+    third = Device(tool, hub, account, label="Third")
+    fourth = Device(tool, hub, account, label="Fourth", sig=third.sig)
+    other = request_text()
+    third.propose(other)
+
+    def doubling_while_signing(*args: Any) -> str:
+        fourth.propose(other)
+        return recording(*args)
+
+    monkeypatch.setattr(deploy, "sign_text", doubling_while_signing)
+    code, refused = sign(tool, mailbox.request_id(other), key)
+    assert (code, refused["reason"]) == (1, "request_ambiguous")
+    assert signed == ["signed"]
+    monkeypatch.setattr(deploy, "sign_text", recording)
+    fifth = Device(tool, hub, account, label="Fifth")
+    sixth = Device(tool, hub, account, label="Sixth", sig=fifth.sig)
+    last = request_text()
+    fifth.propose(last)
+
+    def moving(*args: Any) -> bool:
+        # the confirmed target's record stops opening and another target holds the text: never sign for that one
+        row = state_of(hub).targets[fifth.id]
+        row["record"] = {**row["record"], "ct": b64u_encode(bytes(32))}
+        sixth.propose(last)
+        return confirm(*args)
+
+    monkeypatch.setattr(deploy, "_confirm", moving)
+    code, refused = sign(tool, mailbox.request_id(last), key)
+    assert (code, refused["reason"]) == (1, "request_ambiguous")
+    assert signed == ["signed"]
+    assert stored_signatures(hub) == []
+
+
 def stored_signatures(hub: HubFake) -> list[str]:
     return [name for name, _body in state_of(hub).bodies if name == "signature"]
 
