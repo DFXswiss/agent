@@ -1,12 +1,15 @@
-"""U-HUB-automerge (timing, ADR-695 section 10 point 9, ADR-1191): the one statement the hub's own decision of finished
-links adds (`hubdecide._FINISHED_LINKS`) runs within 100 ms each time in the hub's process, on a real PostgreSQL, over
+"""U-HUB-automerge (timing, ADR-695 section 10 point 9, ADR-1191): the two statements the hub's own decision of finished
+links adds (`hubdecide._FINISHED_PULLS`, `_LINKS_OF`) run within 100 ms each time in the hub's process, also the first
+cold call after the seed, on a real PostgreSQL, over
 the volume of the core pull requests' own timing test (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50
 repositories with 1,000 open pull requests each, 500,000 changes, about 303,000 task links of 2,000 tasks), with kept
 facts for every pull request, a quarter of them finished by the reader's rows (12,500, far more than are ever open), and
 an involvement and a link for every task link.
 
-Each of `CALLS` calls of the statement - every finished pull request, and the pull requests of one build - is timed
-around the hub's own call (`hubdecide._candidates`) and asserted below 100 ms; the maximum, 99th percentile and median
+Each of `CALLS` calls - every finished pull request, and the pull requests of one build - is timed around the hub's own
+call (`hubdecide._candidates`, both statements) and asserted below 100 ms, and every hub statement of the test, the
+first cold one included, is held to 100 ms by `tests/platform/hub/statement_budget.py`; the maximum, 99th percentile and
+median
 are printed only as an aid for reports. The rest of the decision is the report's own (`store.prefetch`, `store.decide`),
 whose statements the report route's timing tests measure (`test_merge_orders_timing.py`)."""
 

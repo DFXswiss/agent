@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.automerge import hubdecide, hubfacts, jobs, store
+from agent_hub.automerge import hubdecide, jobs, store
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.merging import policy
 from tests.platform.hub.automerge.support import NUMBER, kept_facts
@@ -23,6 +23,7 @@ from tests.platform.hub.automerge.test_decision import facts, full, merge_item, 
 from tests.platform.hub.automerge.test_executor_handover import core_repo, kept, request_of
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import BUILT, Scene, built
 from tests.platform.hub.automerge.test_merge_orders import UNCLASSED, order, owner
+from tests.platform.hub.automerge.test_opt_out_per_pull import other_link
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.contexts.test_pr_watch import item, report
@@ -189,6 +190,20 @@ def test_every_rule_of_the_report_holds(checkpoints: Checkpoints, held: str) -> 
     assert hub_rows(checkpoints) == []
 
 
+def test_an_off_of_another_link_of_the_pull_request_holds_the_hubs_path(checkpoints: Checkpoints) -> None:
+    """ADR-695 section 1 (amendment of 2026-12-22, #2085): an `off` of any link of the pull request - here an older
+    session's link of the same task - holds it on the hub's path as on the report's, also under a merge order."""
+    task, _session, _identity = ready(checkpoints)
+    core_repo(checkpoints)
+    status, body = order(checkpoints, person_id=owner(checkpoints, task), repo="dfxswiss/agent")
+    assert status == 200, body
+    finished(checkpoints, facts())
+    other_link(checkpoints, task, epoch=2, value="off")
+    assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 0
+    assert hub_rows(checkpoints) == []
+
+
 def test_a_merge_order_covers_a_head_in_no_class_on_the_hubs_path(checkpoints: Checkpoints) -> None:
     """The person's merge order (ADR-1433) is the same level on the hub's path: it lifts the class, nothing else."""
     task, _session, _identity = ready(checkpoints)
@@ -291,4 +306,5 @@ def test_the_memory_of_decisions_without_an_order_is_bounded(monkeypatch: pytest
     hubdecide._remember(second, stamp)  # a key it holds never empties it
     assert set(hubdecide.TRIED) == {first, second}
     hubdecide._remember(third, stamp)
-    assert hubdecide.TRIED == {third: stamp}
+    remembered = dict(hubdecide.TRIED)
+    assert remembered == {third: stamp}

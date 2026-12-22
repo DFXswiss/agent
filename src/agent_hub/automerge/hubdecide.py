@@ -10,11 +10,11 @@ Now the hub also decides a link whose pull request may be finished by its own re
 - **When** (`decide_finished`): right after a facts build that finds the pull request finished (`hubfacts.build_due`,
   `finished_of`), and in a short sweep (`SWEEP_SECONDS`, the job `automerge.hub_decide`), only while the hub hands
   attempts to its merge executor (`merging.policy.hands_over`; otherwise nothing is read).
-- **Which links** (`_FINISHED_LINKS`): a link without an outcome, without a live attempt (no state, or `waiting`), of an
-  open pull request that is no draft and may be finished by the reader's rows (`hubfacts.FINISHED`: Review 1 and
-  Review 2 of exactly its head without a defect, no failed check), in a listed, coordinated repository, whose kept facts
-  are of that head, without a failure, at most `hubfacts.MAX_AGE_S` old and built after the reader's newest change. This
-  only chooses what to decide: the decision itself is the report's.
+- **Which links** (`_FINISHED_PULLS`, then `_LINKS_OF`): a link without an outcome, without a live attempt (no state,
+  or `waiting`), of an open pull request that is no draft and may be finished by the reader's rows
+  (`hubfacts.FINISHED`: Review 1 and Review 2 of exactly its head without a defect, no failed check), in a listed,
+  coordinated repository, whose kept facts are of that head, without a failure, at most `hubfacts.MAX_AGE_S` old and
+  built after the reader's newest change. This only chooses what to decide: the decision itself is the report's.
 - **The same decision** (`_decide_one`): one transaction per link with the report's locks in the report's order - a
   key share of the link's row, then the audit lock (`agent_hub.contexts.watch._lock`), then the link's state `FOR
   UPDATE` (`store.prefetch`) - and the report's `store.decide` with no attempt reported: the same conditions, merge
@@ -27,8 +27,8 @@ Now the hub also decides a link whose pull request may be finished by its own re
   other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it alone
   delivers is marked delivered. The draft's Ready stays with the device's report until WP-29b (#1939) moves it to the
   hub. A link decided without an order is not decided again on the same build of its facts (`TRIED`).
-- **Bounds**: at most `SCAN_LIMIT` pull requests and links are read and `DECIDE_PER_PASS` decided per pass, the newest
-  build first, and
+- **Bounds**: at most `SCAN_LIMIT` pull requests and links are read - of each pull request its `ROWS_PER_PULL` newest
+  task links - and `DECIDE_PER_PASS` decided per pass, the newest build first, and
   at most `HAND_OVERS_PER_PASS` hand-overs are tried per pass (the hub's own bound in place of a report's
   `store.HAND_OVERS_PER_REPORT`). Each link's transaction holds the audit lock only for its own decision.
 - **Audit**: the rows `pr.auto_merge` of such a decision name the actor `hub`, no device and no session.
@@ -55,8 +55,13 @@ Key = store.Key
 
 SWEEP_SECONDS = 5.0
 """The period of the job `automerge.hub_decide` (`agent_hub.automerge.jobs`)."""
-SCAN_LIMIT = 200
-"""The most links one pass reads (`_FINISHED_LINKS`), the oldest build first."""
+SCAN_LIMIT = 40
+"""The most pull requests one pass reads (`_FINISHED_PULLS`), the newest build first, and the most links it reads of
+them (`_LINKS_OF`)."""
+ROWS_PER_PULL = 10
+"""The newest task links of a pull request `_LINKS_OF` reads (`core_pull_task_pull`): they name the links of the
+sessions that work on it now, and the executor keeps one live request per pull request whichever link orders it, so a
+pull request's older links are never needed and its history never makes the statement slower."""
 DECIDE_PER_PASS = 20
 """The most links one pass decides (one transaction each)."""
 HAND_OVERS_PER_PASS = 10
@@ -68,26 +73,32 @@ TRIED: dict[Key, datetime] = {}
 """The links of this process the hub decided without an order, with the build time of the facts it decided on: not
 decided again by the hub on the same build. Memory only; a miss costs one decision that is rolled back."""
 
-_FINISHED_LINKS = (
-    "WITH finished AS (SELECT p.repo_id, p.number, f.built_at FROM hub.core_pull p"
+_FINISHED_PULLS = (
+    "SELECT p.repo_id, p.number, f.built_at FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     f" WHERE p.state = 'open' AND NOT p.draft AND {hubfacts.FINISHED}"
     " AND r.unlisted_at IS NULL AND r.coordinated"
     " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at >= %(fresh)s"
     " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at){pulls}"
-    " ORDER BY f.built_at DESC LIMIT %(limit)s)"
-    " SELECT i.wg_id, i.epoch, i.tag, max(d.built_at) AS built FROM finished d"
-    " JOIN hub.core_pull_task ct ON ct.repo_id = d.repo_id AND ct.number = d.number"
+    " ORDER BY f.built_at DESC, p.repo_id, p.number LIMIT %(limit)s"
+)
+"""The pull requests that may be finished by the hub's own records (module docstring, "Which links"): at most
+`SCAN_LIMIT`, the newest build first - a pull request that has just become finished has the newest build."""
+_LINKS_OF = (
+    "SELECT i.wg_id, i.epoch, i.tag, max(d.built) AS built"
+    " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[], %(builts)s::timestamptz[]) d(repo, number, built)"
+    " CROSS JOIN LATERAL (SELECT ct.id FROM hub.core_pull_task ct WHERE ct.repo_id = d.repo AND ct.number = d.number"
+    f" ORDER BY ct.at DESC LIMIT {ROWS_PER_PULL}) ct"
     " JOIN hub.pr_involvement i ON i.id = ct.id"
     " JOIN hub.pr_link l ON l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag"
     " LEFT JOIN hub.auto_merge_state s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
     " WHERE l.outcome IS NULL AND (s.state IS NULL OR s.state = 'waiting')"
     " GROUP BY i.wg_id, i.epoch, i.tag ORDER BY built DESC, i.wg_id, i.epoch, i.tag LIMIT %(limit)s"
 )
-"""The links whose pull request may be finished by the hub's own records (module docstring, "Which links"): at most
-`SCAN_LIMIT` pull requests, the newest build first - a pull request that has just become finished has the newest
-build -, then their links, so the statement's work is bounded by the limit and not by the open pull requests."""
+"""The links of the pull requests of `_FINISHED_PULLS` without an outcome and without a live attempt, by their
+`ROWS_PER_PULL` newest task links each: at most `SCAN_LIMIT` times `ROWS_PER_PULL` index rows, whatever the number of
+open pull requests or of a pull request's task links (a second statement, so each stays within 100 ms)."""
 _PULLS = " AND (p.repo_id, p.number) IN (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) u(repo, number))"
 """Only the pull requests a facts build found finished (`decide_finished` with `pulls`)."""
 _KEY_SHARE = "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE"
@@ -125,15 +136,25 @@ def _remember(key: Key, built: datetime) -> None:
 def _candidates(
     connection: Connection, now: datetime, pulls: Collection[tuple[UUID, int]] | None
 ) -> list[tuple[Key, datetime]]:
-    """The links to decide (`_FINISHED_LINKS`), without those decided without an order on the same build (`TRIED`)."""
+    """The links to decide (`_FINISHED_PULLS`, `_LINKS_OF`), without those decided without an order on the same build
+    (`TRIED`)."""
     params: dict[str, Any] = {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": SCAN_LIMIT}
-    statement = _FINISHED_LINKS.replace("{pulls}", "" if pulls is None else _PULLS)
+    statement = _FINISHED_PULLS.replace("{pulls}", "" if pulls is None else _PULLS)
     if pulls is not None:
         wanted = sorted(set(pulls), key=lambda pull: (str(pull[0]), pull[1]))
         params["repos"] = [repo for repo, _number in wanted]
         params["numbers"] = [number for _repo, number in wanted]
+    pulled = connection.execute(statement, params).fetchall()
+    if not pulled:
+        return []
+    of = {
+        "repos": [row[0] for row in pulled],
+        "numbers": [row[1] for row in pulled],
+        "builts": [row[2] for row in pulled],
+        "limit": SCAN_LIMIT,
+    }
     found: list[tuple[Key, datetime]] = []
-    for wg, epoch, tag, built in connection.execute(statement, params).fetchall():
+    for wg, epoch, tag, built in connection.execute(_LINKS_OF, of).fetchall():
         key = (str(wg), int(epoch), str(tag))
         if TRIED.get(key) != built:
             found.append((key, built))
