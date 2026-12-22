@@ -73,7 +73,7 @@ export function QueryBar({
   /** The applied query (the address's `q`; "" for none). */
   readonly text: string;
   /** The names the completion offers (those the query is resolved with). */
-  readonly names: Names | null;
+  readonly names: Names;
   readonly problem: QueryProblem | null;
   /** The browser evaluates a part of the applied query over the loaded rows. */
   readonly scanning: boolean;
@@ -92,16 +92,11 @@ export function QueryBar({
     setCaret(text.length);
   }
   const problemText = useProblemText(problem);
-  const completion = useMemo(
-    () => (names === null ? null : complete(draft, Math.min(caret, draft.length), names)),
-    [draft, caret, names],
-  );
+  const completion = useMemo(() => complete(draft, Math.min(caret, draft.length), names), [draft, caret, names]);
+  // an option replaces the word at the caret; the text after it stays as it is
   const insert = (option: string) => {
-    if (completion === null) return;
     const before = draft.slice(0, completion.start);
-    const after = draft.slice(completion.end);
-    const next = `${before}${option}${after.startsWith(' ') || after === '' ? '' : ' '}${after}`;
-    setDraft(next);
+    setDraft(`${before}${option}${draft.slice(completion.end)}`);
     setCaret(before.length + option.length);
     input.current?.focus();
   };
@@ -133,9 +128,9 @@ export function QueryBar({
           aria-invalid={problemText !== null}
           onChange={(event) => {
             setDraft(event.target.value);
-            setCaret(event.target.selectionStart ?? event.target.value.length);
+            setCaret(Number(event.target.selectionStart));
           }}
-          onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? draft.length)}
+          onSelect={(event) => setCaret(Number(event.currentTarget.selectionStart))}
           data-testid="query.input"
         />
         <button type="submit" className={BUTTON} data-testid="query.apply">
@@ -147,7 +142,7 @@ export function QueryBar({
           </button>
         )}
       </form>
-      {completion !== null && completion.options.length > 0 && (
+      {completion.options.length > 0 && (
         <div
           role="group"
           aria-label={t('query.suggestions')}

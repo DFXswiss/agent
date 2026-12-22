@@ -84,8 +84,8 @@ export function useQuery(org: string, text: string, userId: string | null, on: b
     let stopped = false;
     void Promise.all(
       keysText.split(',').map(async (key): Promise<[string, string] | null> => {
-        const match = KEY.exec(key);
-        if (match === null) return null;
+        // a key of the parser's form (`writtenKeys`): upper-case letters and digits, a hyphen, digits
+        const match = KEY.exec(key)!;
         const found = await resolveKey(app.tasks, org, work, match[1]!, Number(match[2]));
         return found.status === 'found' ? [found.task, key] : null;
       }),

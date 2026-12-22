@@ -884,7 +884,8 @@ export function OverviewScreen() {
           org={org}
           userId={userId}
           text={queryText}
-          names={query.names}
+          // the names of the route's organization: read while the hub has work management on (`useQuery`)
+          names={query.names!}
           problem={query.problem}
           scanning={query.part !== null && query.part.where !== null}
           onApply={(next) => write({ [QUERY]: next })}
