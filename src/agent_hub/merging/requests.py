@@ -417,18 +417,24 @@ pushed, rebased, resolved its conflicts, or a person asked the task to work on i
 the rule by which `agent_hub.pulls.tasks` finds the responsible task; a `read`, `commented`, `reviewed`, `updated` or
 `merged` row alone, which a session writes when it only reads or comments on another task's pull request, never makes
 it the task's own (Review 2 of 1dc41ba)."""
+NEWEST_ROWS = 50
+"""The newest involvement rows of a link `NEWEST_PULL` looks at for one with a task link."""
 NEWEST_PULL = (
     "SELECT {alias}ct.repo_id::text || ':' || {alias}ct.number"
-    " FROM (SELECT {alias}i.id FROM hub.pr_involvement {alias}i"
+    " FROM (SELECT {alias}i.id, {alias}i.at FROM hub.pr_involvement {alias}i"
     " WHERE {alias}i.wg_id = {wg} AND {alias}i.epoch = {epoch} AND {alias}i.tag = {tag}"
-    " ORDER BY {alias}i.at DESC, {alias}i.id DESC LIMIT 1) {alias}newest JOIN hub.core_pull_task {alias}ct"
-    " ON {alias}ct.id = {alias}newest.id"
+    f" ORDER BY {{alias}}i.at DESC, {{alias}}i.id DESC LIMIT {NEWEST_ROWS}) {{alias}}newest"
+    " JOIN hub.core_pull_task {alias}ct ON {alias}ct.id = {alias}newest.id"
+    " ORDER BY {alias}newest.at DESC, {alias}newest.id DESC LIMIT 1"
 )
-"""The core pull request of a link as `<repo_id>:<number>`: that of its newest involvement row alone - one probe of
-`pr_involvement_pull` and one of the primary key of `hub.core_pull_task`, whatever the number of the link's rows; none
-when that row has no task link (a repository the hub does not keep as core, another organization), so such a link
-neither holds nor is held (Review 2 of #2085 at 2791950c: walking the rows until one had a task link cost one probe per
-row). `{alias}` prefixes the aliases, `{wg}`, `{epoch}` and `{tag}` name the link."""
+"""The core pull request of a link as `<repo_id>:<number>`: that of its newest involvement row with a task link, as the
+decision ties a link to its pull request (`agent_hub.automerge.hubfacts.kept_many`, `agent_hub.automerge.reads`) - a
+person's `asked` row (`pr fix-conflicts`) or a row of a device with an older core list has none, so the newest row alone
+would lose an opt-out (Review 2 of #2085 at 561cbb31). It looks at the link's `NEWEST_ROWS` newest rows only, one
+probe of `pr_involvement_pull` and at most `NEWEST_ROWS` of the primary key of `hub.core_pull_task`, whatever the number
+of the link's rows (Review 2 of #2085 at 2791950c: walking every row cost one probe per row); a link with no task link
+among them (a repository the hub does not keep as core, another organization) neither holds nor is held. `{alias}`
+prefixes the aliases, `{wg}`, `{epoch}` and `{tag}` name the link."""
 OFF_PULLS = (
     "SELECT ("
     + NEWEST_PULL.format(alias="o", wg="os.wg_id", epoch="os.epoch", tag="os.tag")

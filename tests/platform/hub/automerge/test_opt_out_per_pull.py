@@ -29,10 +29,17 @@ OTHER_TAG = "B" * 42 + "A"
 
 
 def other_link(
-    checkpoints: Checkpoints, task: str, *, epoch: int, value: str | None, wg: str | None = None
+    checkpoints: Checkpoints,
+    task: str,
+    *,
+    epoch: int,
+    value: str | None,
+    wg: str | None = None,
+    mapped: bool = True,
 ) -> tuple[str, int, str]:
     """Another link of the scene's pull request (`support.core`): of `task` under the key epoch `epoch` in the
-    workgroup `wg` (the scene's by default), as a session's `pushed` involvement maps it, with its own setting `value`
+    workgroup `wg` (the scene's by default), as a session's `pushed` involvement maps it - without its task link of the
+    core pull request when not `mapped` (a repository the hub does not keep as core) -, with its own setting `value`
     (None: none, `inherit`). Its key."""
     desk = checkpoints.outbox.desk
     group = str(desk.wg) if wg is None else wg
@@ -58,17 +65,18 @@ def other_link(
         session,
         SEALED,
     )
-    desk.execute(
-        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
-        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', now())",
-        involvement,
-        desk.org,
-        repo,
-        NUMBER,
-        task,
-        session,
-        involvement,
-    )
+    if mapped:
+        desk.execute(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role,"
+            " source, at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', now())",
+            involvement,
+            desk.org,
+            repo,
+            NUMBER,
+            task,
+            session,
+            involvement,
+        )
     if value is not None:
         desk.execute(
             "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
@@ -103,17 +111,35 @@ def test_a_persons_inherit_takes_back_the_off_of_another_link_of_the_pull_reques
     assert found["state"] == "merging", found
 
 
-@pytest.mark.parametrize(("bound", "holds"), [("merged", False), ("closed", True), ("unmapped", False)])
+def asked(checkpoints: Checkpoints, key: tuple[str, int, str], task: str) -> None:
+    """A person's `asked` row as the link's newest involvement (`contexts.involvement.ask`, `pr fix-conflicts`): it
+    writes no task link of the core pull request."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, user_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'asked', %s, now() + interval '1 hour', now())",
+        uuid7(),
+        *key,
+        task,
+        checkpoints.scene.writer.id,
+        SEALED,
+    )
+
+
+@pytest.mark.parametrize(
+    ("bound", "holds"),
+    [("merged", False), ("closed", True), ("asked_on_off", True), ("asked_on_held", True), ("not_core", False)],
+)
 def test_an_off_holds_from_every_link_but_a_merged_one_of_the_same_core_pull_request(
     checkpoints: Checkpoints, bound: str, holds: bool
 ) -> None:
-    """Review 2 of #2085 at 2791950c and Review 1 at e06df2f9: the pull requests held `off` are those of links set
-    `off` that are not `merged`, each taken from the link's newest involvement row alone. An `off` link booked `merged`
-    holds nothing any more; one booked `closed` still holds - its pull request may have been reopened since, and the
-    link keeps `closed` until its device reads it again; and a link whose newest involvement has no task link of the
-    core pull request (a repository the hub does not keep as core) neither holds nor is held."""
+    """Review 2 of #2085 at 2791950c and 561cbb31, Review 1 at e06df2f9: the pull requests held `off` are those of
+    links set `off` that are not `merged`, each the pull request of the link's newest involvement row with a task link,
+    as the decision ties a link to it. An `off` link booked `merged` holds nothing any more; one booked `closed` still
+    holds - its pull request may have been reopened since, and the link keeps `closed` until its device reads it again;
+    a person's `asked` row as the newest row of the `off` link or of the held link changes nothing (it has no task
+    link); and a link without any task link (a repository the hub does not keep as core) neither holds nor is held."""
     task = covered(checkpoints)
-    key = other_link(checkpoints, task, epoch=2, value="off")
+    key = other_link(checkpoints, task, epoch=2, value="off", mapped=bound != "not_core")
     desk = checkpoints.outbox.desk
     if bound in ("merged", "closed"):
         desk.execute(
@@ -122,16 +148,10 @@ def test_an_off_holds_from_every_link_but_a_merged_one_of_the_same_core_pull_req
             bound,
             *key,
         )
-    else:
-        desk.execute(
-            "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s, 'read', %s, now() + interval '1 hour', now())",
-            uuid7(),
-            *key,
-            task,
-            uuid7(),
-            SEALED,
-        )
+    elif bound == "asked_on_off":
+        asked(checkpoints, key, task)
+    elif bound == "asked_on_held":
+        asked(checkpoints, (str(desk.wg), 1, TAG), task)
     [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
     if holds:
         assert found == {"state": "waiting", "reason": None, "attempt": None}
