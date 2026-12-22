@@ -827,18 +827,23 @@ RELEASE_COMMIT_RULE = (
 RELEASE_CONFLICT_RULE = (
     "For the same reason a newer commit of `develop` or `staging` that leaves a release pull request with a merge "
     "conflict starts no `pull_request` run: the run of the older head goes on to its end, and its check runs stay on "
-    "the older head. No workflow closes this "
-    "gap: a canceller on the push of `develop` or `staging` would race the new `pull_request` run of a release pull "
-    "request without a conflict and could cancel that newer run instead. The light checks of a release pull request "
+    "the older head. So the new head has no run of `release source branch`, and where the branch protection requires "
+    "that check, the missing check blocks the merge until the conflict is resolved and a newer commit starts a run; a "
+    "missing required check never passes. The light checks of a release pull request "
     "are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` replaces "
     "the pending run and a push on `staging` cancels the older run."
 )
 """A review of another repository of the rule: GitHub starts no `pull_request` run while a pull request has a merge
 conflict, so a conflicted
-release pull request starts no newer run and its older head keeps the only run; a push canceller would race the newer
-run, so no workflow changes."""
+release pull request starts no newer run and its older head keeps the only run; its new head lacks the required check
+`release source branch`, which blocks the merge (a missing required check never passes) until a newer commit without a
+conflict starts a run, so no workflow changes."""
 RELEASE_WRONG = (
     "each newer commit starts a newer run in the same group",
+    # Review 1 of #2001: not cancelling is the rule for every release pull request, not a gap of the conflicted one
+    "No workflow closes this gap",
+    "a newer commit that leaves a release pull request with a merge conflict, a commit with a skip",
+    "a conflicted release pull request, a skip instruction",
     # the testing spec without the conflict limit (Review 1 at 6d03e219)
     "runs both on every commit, also",
     "runs it on every commit,",
@@ -5469,13 +5474,15 @@ def test_adr_889_s_consequence_on_the_label_ci_refers_to_adr_902() -> None:
 
 def test_adr_889_no_longer_says_the_release_source_check_cancels_per_pull_request() -> None:
     """Review 1 of #2001 (D3): the release source check has no concurrency group since #2001 (ADR-902 section 1 point
-    3), so ADR-889 names that change instead of its former group per pull request."""
+    3), so ADR-889 names that change instead of its former group per pull request; `a38-pr-event`, which ADR-871 phase
+    3 removed (`GUARD_REMOVED`), stands in the past tense as well."""
     text = _doc("docs/platform/adr/889-one-ci-start-rule.md")
-    assert "`a38-pr-event` and `platform-release-source` already cancel per pull request" not in text
+    assert "already cancel" not in text
     assert (
         normal(
-            "`platform-release-source` did so until #2001, since which it has no concurrency group, so GitHub cancels "
-            "none of its runs ([ADR-902](902-no-ci-before-review-1.md) section 1 point 3)"
+            "`a38-pr-event` cancelled per pull request until ADR-871 phase 3 removed it, and `platform-release-source` "
+            "did so until #2001, since which it has no concurrency group, so GitHub cancels none of its runs "
+            "([ADR-902](902-no-ci-before-review-1.md) section 1 point 3)"
         )
         in text
     )
@@ -5640,8 +5647,10 @@ def test_the_workflow_comments_state_that_a_bot_s_association_never_counts(relat
 
 CANCEL_EXCEPTIONS_RULE = (
     "A newer commit or the close of a pull request cancels nothing in five cases, each stated below: the close of a "
-    "pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge "
-    "conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), a "
+    "pull request that GitHub reports as conflicting, a newer commit of a release pull request (the `pull_request` "
+    "runs of `release source branch` and the release gate have no concurrency group and are never cancelled; with a "
+    "merge conflict no newer run starts at all), a commit with a skip instruction (`[skip ci]` and the like, or the "
+    "trailer `skip-checks: true`), a "
     "newer commit pushed to a branch created before this rule, until `develop` is merged into it once, and a push that "
     "changes no file (an empty commit, or a forced push to a commit with the same tree)."
 )
@@ -5671,7 +5680,9 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "A newer commit cancels everything of the older one at once, without a runner (`ci-cancel.yml`, one run per "
         "push, [ADR-957](platform/adr/957-fewer-ci-runs-per-head.md)), apart from the "
         "five cases CONTRIBUTING.md states: the close of a pull request that GitHub reports as conflicting, a newer "
-        "commit that leaves a release pull request with a merge conflict, a commit with a skip instruction "
+        "commit of a release pull request (the `pull_request` runs of `release source branch` and the release gate "
+        "have no concurrency group and are never cancelled; with a merge conflict no newer run starts at all), a "
+        "commit with a skip instruction "
         "(`[skip ci]` and the like, or the trailer `skip-checks: true`), a newer commit pushed to a branch created "
         "before this rule, until `develop` is merged into it once, and a push that changes no file (an empty commit, "
         "or a forced push to a commit with the same tree).",
@@ -5685,7 +5696,8 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "The label `ci` does not lift that gate, and a new commit voids it.",
         "Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; "
         "a newer commit cancels everything of the older one at once without a runner, apart from the five cases of "
-        "section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a "
+        "section 1 point 3 (a conflicted close, a newer commit of a release pull request, a skip instruction, a push "
+        "to a "
         "branch created before this rule, a push that changes no file); a heavy suite a person started by hand on "
         "develop, staging or main runs to its end; the deploy workflows keep their serialization.",
         "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
