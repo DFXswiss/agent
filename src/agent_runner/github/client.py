@@ -987,6 +987,39 @@ class GitHubClient:
             raise self._refusal(status, answer_headers, None, None)
         return GitHubResponse(status, _parse(raw), answer_headers)
 
+    async def location(self, path: str, *, allowed: Callable[[str, str], bool] = codeload_allowed) -> str:
+        """The target of an API redirect (`GET path`, never followed): GitHub answers a tarball with a short-lived link
+        of its codeload host that carries its own grant for that one archive (ML-20: the device a CI check is placed
+        on downloads the head itself, and no token of this client leaves it). A target `allowed` refuses, or an answer
+        that is no redirect, is `invalid_response`; it is counted like `download`."""
+        lane = self._admit("core", "GET")
+        await self._gate_wait("core", lane)
+        request = self._client.build_request("GET", self.api_url + path, headers=self._headers(read=True))
+        try:
+            response = await self._client.send(request, stream=True)
+            try:
+                self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
+                self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
+                exhausted = self._note_limit(response.headers)
+                self._owned(quota.owner_of(self._relative(str(request.url)), b""))
+                if response.status_code in REDIRECTS:
+                    location = response.headers.get("location", "")
+                    if not allowed(self.web_url, location):
+                        raise GitHubError("invalid_response", status=response.status_code)
+                    return str(location)
+                raw = await response.aread()
+                if 200 <= response.status_code < 300:
+                    raise GitHubError("invalid_response", status=response.status_code)
+                refused = self._refusal(response.status_code, response.headers, _safe(raw[:MAX_BODY_BYTES]), exhausted)
+                if refused.kind == "rate_limited":
+                    self.gate.budget("core").waited(lane, refused.retry_after or 0.0)
+                raise refused
+            finally:
+                await response.aclose()
+        except httpx.HTTPError as error:
+            quota.unavailable()
+            raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
+
     async def download(
         self,
         path: str,

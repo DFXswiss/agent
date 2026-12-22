@@ -2408,6 +2408,28 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # 20261219213156_work_start_granted_at)
         ("granted_at", TS),
     ],
+    # a CI check the hub placed on a device with room (ML-20, migration 20261222190103_ci_placement)
+    "ci_placement": [
+        ("id", U),
+        ("source_id", U),
+        ("ticket", T),
+        ("session_id", U),
+        ("wg_id", U),
+        ("epoch", INT),
+        ("cpus", INT),
+        ("memory_mib", INT),
+        ("order_sealed", T),
+        ("target_id", U),
+        ("refused", A),
+        ("state", T),
+        ("reason", T),
+        ("cancel", T),
+        ("result_sealed", T),
+        ("created_at", TS),
+        ("placed_at", TS),
+        ("started_at", TS),
+        ("ended_at", TS),
+    ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
         ("device_id", U),
@@ -3592,6 +3614,7 @@ PLAINTEXT_ALLOWED = {
     # (ADR-1088 section 8, migration 20261214082911_pr_auto_fix)
     ("pr_fix", "error_code"),
     ("monitor_run", "result_sealed"),  # the run's result sealed under the workgroup key; the hub never opens it
+    ("ci_placement", "result_sealed"),  # a placed CI check's result sealed under the workgroup key (ML-20)
     ("audit", "result"),  # closed list ok/denied/rejected/duplicate/failed
     ("audit_read_wait", "result"),  # the same closed list: the row of `audit` a read appends once chained
     ("session", "agent_path"),  # ordinals joined by dots, a subagent's place below its main agent (ADR-095)
@@ -4072,6 +4095,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # 0105_handed_runs (ADR-631 section 8): the runs and checks booked on a device
         ("operation", "(handed_to) WHERE (handed_to IS NOT NULL)"),
         ("ci_handover", "(target_id) WHERE (state = ANY (ARRAY['booked'::text, 'running'::text]))"),
+        # ML-20, migration 20261222190103_ci_placement: the open placements of a device (its desired state, occupancy)
+        ("ci_placement", "(target_id) WHERE (state = ANY (ARRAY['placed'::text, 'running'::text]))"),
         ("context_object", "(org_id) WHERE ((kind = 'workspace'::text) AND (released_at IS NULL))"),
         ("audit", "(wg_id, seq DESC) WHERE (wg_id IS NOT NULL)"),
         ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
@@ -4544,6 +4569,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "test_vm",  # derived, never deleted (E-66, ADR-1836, migration 20261219183000_test_vm)
             "work_start",  # a closed or lapsed ticket stays (E-66, migration 20261217193407_work_start_queue)
+            "ci_placement",  # ended, never deleted (E-66, ML-20, migration 20261222190103_ci_placement)
             "task_combination",
             "wg_agent_default",
             "host_bridge",
@@ -4727,6 +4753,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         ("ci_handover", "session_id"),
         ("ci_handover", "source_id"),
         ("ci_handover", "target_id"),
+        ("ci_placement", "session_id"),
+        ("ci_placement", "source_id"),
+        ("ci_placement", "target_id"),
     ],
 )
 def test_handed_rows_never_go_with_a_device_or_session(owner: psycopg.Connection[Any], table: str, column: str) -> None:

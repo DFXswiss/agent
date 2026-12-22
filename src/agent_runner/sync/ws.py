@@ -73,7 +73,7 @@ WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
-RUNNER_VERSION = 11
+RUNNER_VERSION = 12
 """The runner version of this release (KONZEPT E-89, ADR-1299, ADR-1932), named in `VERSION_HEADER` on every
 connection: a release raises it when its runner carries out something an older runner does not (2 since ADR-1316 P5:
 the hub orders attempts with its own head key and the head in the clear, which a runner of version 1 never carries
@@ -88,7 +88,9 @@ amendment of 2026-12-22: an active admin's click into the check for humans of an
 and its `vnc.open` of that login count, which a runner of version 8 drops; 10 since ADR-1316 P3: the conflict watch
 reports the hub's state of a covered core pull request (`pull`, `unbound`, `core_repos` of `GET /v1/device/pr-watch`),
 which a runner of version 9 ignores and reads from GitHub; 11 since ADR-2054: the device state names the scope `run`
-among the capped scopes, which a runner of version 10 already caps but whose sentences still offer larger work VMs).
+among the capped scopes, which a runner of version 10 already caps but whose sentences still offer larger work VMs; 12
+since ML-20: the device state names `ci_placements`, the CI checks the hub placed on the device from another device's
+controller, which a runner of version 11 ignores).
 The hub gives a
 device whose running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, never above
 this, and raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew
@@ -202,6 +204,9 @@ def _ci_area(home: Any) -> bool:
 CENTRAL_BUILD = "ci.central_build"
 """Announced by a device with a CI area: it builds the central images the hub places on it (`features`;
 `agent_runner.ci.central_build.FEATURE`)."""
+PLACED_CHECK = "ci.placed_check"
+"""Announced by a device with a CI area: it runs the CI checks the hub places on it (ML-20, `features`;
+`agent_runner.ci.placed.FEATURE`)."""
 CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.revocation")
 """What a central executor of this release takes (ADR-538 steps P2 and P4; the hub's
 `agent_hub.central.store.FEATURES`): the device requests that need a credential (`claude.login`, `credential.check`,
@@ -318,6 +323,9 @@ def features(context: Any) -> tuple[str, ...]:
         # VMs and the device's end of the archive channel, D-538-6); the hub places one only for a rule the root
         # signed and an executor that announced `central.builds`
         found.append(CENTRAL_BUILD)
+        # ML-20: it runs the CI checks the hub places on it from another device's controller (`ci.placed`), in its CI
+        # VMs as its own; the hub places one only while the switch `ci_check_anywhere` is on
+        found.append(PLACED_CHECK)
     from agent_runner.relay.tasks import configured  # noqa: PLC0415 - the relay's task imports the model area
 
     if configured(context):

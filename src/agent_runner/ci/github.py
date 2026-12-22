@@ -796,6 +796,17 @@ class AppGitHub:
             raise
         return written
 
+    async def archive_url(self, repository: Repository, sha: str) -> str:
+        """The short-lived codeload link of the tarball of `sha` (`GET /repos/{repo}/tarball/<sha>`, the redirect not
+        followed): the download of a CI check the hub placed on another device (ML-20). The link carries GitHub's own
+        grant for that one archive for a few minutes; the installation token stays here."""
+
+        async def read(client: GitHubClient) -> str:
+            return await client.location(f"/repos/{repository.repo}/tarball/{sha}")
+
+        found: str = await self._call(repository, read)
+        return found
+
     async def status(
         self,
         repository: Repository,

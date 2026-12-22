@@ -78,6 +78,7 @@ ALL = frozenset(
         "pulls_one_page",
         "e93_agent_db_authority",
         "pulls_age_filter",
+        "ci_check_anywhere",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -173,6 +174,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "pulls_one_page",
         "e93_agent_db_authority",
         "pulls_age_filter",
+        "ci_check_anywhere",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -247,6 +249,14 @@ def test_the_age_filter_feature_names_no_sealed_event_kind() -> None:
     assert features.PULLS_AGE_FILTER not in features.KIND_FEATURES.values()
 
 
+def test_a_ci_check_anywhere_is_a_feature_without_an_event_kind() -> None:
+    """ML-20: the placement of a CI check on another device with room is a switch of its own; it names no sealed event
+    kind."""
+    assert features.CI_CHECK_ANYWHERE == "ci_check_anywhere"
+    assert features.CI_CHECK_ANYWHERE in features.FEATURES
+    assert features.CI_CHECK_ANYWHERE not in features.KIND_FEATURES.values()
+
+
 def test_the_head_read_installation_is_a_feature_without_an_event_kind() -> None:
     """ADR-1778 section 9: the head read installation is a known feature and names no sealed event kind."""
     assert features.HEAD_READ_INSTALLATION == "head_read_installation"
@@ -316,7 +326,8 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: ai_value, auto_fix_conflicts, coordinator_base_merge, coordinator_check_triage,"
+            "features misses keys: ai_value, auto_fix_conflicts, ci_check_anywhere, coordinator_base_merge,"
+            " coordinator_check_triage,"
             " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
             " fleet_device_hardware, head_read_installation, hub_pr_live, hub_pr_merge_handoff,"

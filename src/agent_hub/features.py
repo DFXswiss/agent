@@ -184,6 +184,11 @@ off, and `work_cap_scopes` adds the scope `run`; the hub's admission of work sta
 refuses a ticket of the kind `work` above one core with the final answer `impossible` and the reason `cap`, whatever the
 device asks. The rule does not touch the VM of one CI check (kind `ci`), which keeps its cores, or the login VMs. Off,
 the cap is that of `work_vm_one_core` alone. No route is behind it."""
+CI_CHECK_ANYWHERE = "ci_check_anywhere"
+"""A CI check whose controller's device has no room runs on another eligible device of the pull request's workgroup with
+room (ML-20 of docs/platform/runner-host-inventory.md, ADR-2020 D-2020-14, `agent_hub.ciplace`): the four routes of
+`agent_hub.ciplace.routes` and the field `ci_placements` of the device state. Off, none of the routes exists, the device
+state names no placement, and every check waits on its controller's device as before; the table stays."""
 MERGE_REQUESTS = "merge_requests"
 """Merge grants, merge requests, merge managers and the merge freeze of the hub (ADR-1660, `agent_hub.merging`): the
 eleven routes of `agent_hub.merging.routes` that name it and the filter `target` of `GET /v1/orgs/{org}/audit`
@@ -321,6 +326,7 @@ FEATURES = (
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
     PULLS_AGE_FILTER,
+    CI_CHECK_ANYWHERE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

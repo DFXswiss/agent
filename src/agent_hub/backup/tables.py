@@ -401,6 +401,9 @@ RULES: tuple[TableRule, ...] = (
     # the work VM starts of the org's sessions, waiting, granted and closed (WORK-START, migration
     # 20261217193407_work_start_queue): their own record, never deleted; after session and device (foreign keys)
     TableRule("work_start", SESSION_ROWS),
+    # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
+    # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
+    TableRule("ci_placement", SESSION_ROWS),
     # instructions of a child on another device than its parent (ADR-631 section 7): they go with their child
     TableRule("child_prompt", SESSION_ROWS),
     TableRule("child_jobs", SESSION_ROWS),

@@ -108,6 +108,12 @@ RAISES: dict[int, Raise] = {
         RULE,
         "a runner of version 10 caps the scope run by the hub's list; its texts still offer larger work VMs",
     ),
+    12: Raise(
+        "ADR-2020",
+        RULE,
+        "a runner of version 11 ignores ci_placements and runs no CI check another device's controller handed to"
+        " the hub (ML-20); the hub places none on it, since it does not announce ci.placed_check",
+    ),
 }
 """The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are
 history, which the minimum of 6 covers anyway. A new runner version adds its entry here; the test of the rule refuses a
