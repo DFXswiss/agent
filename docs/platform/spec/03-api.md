@@ -1381,11 +1381,11 @@ none of the subscriptions the session may run on - the organization's released o
 also the owner's own API key - is no candidate while another candidate that is online, holds the keys, meets the
 minimum runner version, is paid and runs the task's model opens one (the session then waits for room there rather than
 fail on a device that opens none); a device opens a record when it holds its owner's key by the rule of the access
-decision (`eligibility.eligible_owners`) and its runner has not refused it: an own record while the hub keeps the
-refusal of an order of it (`runner_refused`), a released record since the device's current connection while its
-current version is the one refused - in an order (`runner_refused` with that version, no time ends it) or when the
-runner fetched the record in the last 15 minutes (`runner.inbound_rejected` with the source `credential`, e.g.
-`wrap_unauthorized`); a platform device that reports token files counts as one that opens one; when no candidate opens one, all
+decision (`eligibility.eligible_owners`) and its runner has not refused it since the device's current connection and
+since the record's current version - in an order (`runner_refused`: for a released record with that version as
+`identity`, for an own record stored after the record's `updated_at`; no time ends it) or when the runner fetched the
+record in the last 15 minutes (`runner.inbound_rejected` with the source `credential` and the target of the record:
+its ID, or `<owner>:<kind>` for the owner's own subscription or API key; e.g. `wrap_unauthorized`); a platform device that reports token files counts as one that opens one; when no candidate opens one, all
 stay as they are; (3) **paid** - not a platform device of an organization whose
 credit is used up; (4) **a fresh score** - its stored score was measured at most 30 seconds, two heartbeat intervals,
 before the hub's clock (`LOAD_FRESH_SECONDS`); the hub never falls back to an older score, another figure or a

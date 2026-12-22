@@ -9,7 +9,9 @@ The estate: the one of `test_runner_version_timing.py` (`DEVICES` online devices
 `RECORDS` subscription records of the session owner, `HISTORY` audit rows of the devices without an organization over a
 week - half of them `runner.inbound_rejected` of those records, half other rows of the devices -, and the refusals of
 `REFUSING` devices at the incident's rate over the last two hours (`BURST`), and `LIMITS` refused orders of the
-records over a week; every device connected before that week, so every refusal counts as one of its current runner.
+records over a week; every device connected before that week, so every refusal counts as one of its current runner. The
+writer also holds an own subscription and an own API key, with `OWN_LIMITS` refused orders of them over a week and the
+refusals of their fetches by the refusing devices at the incident's rate (`reach._OWN_REFUSED`, measured on its own).
 Measured (the slowest of `TRIES` calls each): the start failures of every candidate (`health.failures` with the
 devices), of every device (the textfile, `health.failures` without), the owners each candidate opens
 (`eligibility.owners_by_device`), the subscriptions a session may run on (`reach.subscriptions`), whether it needs one
@@ -18,6 +20,7 @@ calls `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` at the hub (`Hub
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 import psycopg
@@ -120,6 +123,38 @@ SELECT {V7}, r.a[1 + i %% cardinality(r.a)], 'runner_refused', '1', %(now)s - ma
   %(now)s
 FROM r, d, generate_series(1, %(count)s) i
 """
+_OWN_RECORDS = f"""
+INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,
+  is_primary)
+SELECT {V7}, %(owner)s, k, 1, 1, '{{}}', '\\x00', decode(repeat('00', 64), 'hex'), %(now)s - interval '1 day',
+  %(now)s - interval '1 day', true
+FROM unnest(ARRAY['claude_subscription', 'anthropic_api_key']) k
+"""
+"""The writer's own subscription and API key (Review 1 of #1992 at a5bd2696: `reach._OWN_REFUSED` reads them)."""
+OWN_LIMITS = 5_000
+"""Refused orders of the writer's own subscription and API key over a week, spread over the devices."""
+_OWN_LIMITS = f"""
+WITH d AS (SELECT array_agg(id) AS a FROM hub.device)
+INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)
+SELECT {V7}, CASE WHEN i %% 2 = 0 THEN 'own:' ELSE 'apikey:' END || %(owner)s, 'runner_refused',
+  %(now)s - make_interval(secs => i * 120), %(now)s - make_interval(secs => i * 120) + interval '5 minutes', %(org)s,
+  {V7}, d.a[1 + i %% cardinality(d.a)], %(now)s
+FROM d, generate_series(1, %(count)s) i
+"""
+_OWN_AUDIT = """
+WITH d AS (SELECT array_agg(id ORDER BY id) AS a FROM (SELECT id FROM hub.device ORDER BY id LIMIT %(devices)s) x)
+INSERT INTO hub.audit (seq, at, actor_kind, actor_id, device_id, action, result, target_kind, target_id, detail,
+  prev_hash, hash)
+SELECT %(head)s + i,
+  date_trunc('milliseconds', %(at)s - make_interval(secs => %(count)s - i) * %(span)s / %(count)s), 'device',
+  d.a[1 + i %% cardinality(d.a)], d.a[1 + i %% cardinality(d.a)], 'runner.inbound_rejected', 'rejected', 'credential',
+  %(owner)s || CASE WHEN i %% 2 = 0 THEN ':claude_subscription' ELSE ':anthropic_api_key' END,
+  '{"source": "credential", "code": "wrap_unauthorized"}'::jsonb,
+  CASE WHEN i = 1 THEN %(hash)s ELSE encode(sha256(convert_to((%(head)s + i - 1)::text, 'UTF8')), 'hex') END,
+  encode(sha256(convert_to((%(head)s + i)::text, 'UTF8')), 'hex')
+FROM d, generate_series(1, %(count)s) i
+"""
+"""The refusals of the writer's own records by the refusing devices at the incident's rate over the last two hours."""
 SEEDED_HERE = (*SEEDED, "hub.access_decision", "hub.credential", "hub.audit", "hub.access_limit")
 
 
@@ -148,6 +183,13 @@ def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -
         assert last is not None
         burst = {"head": int(last[0]), "hash": str(last[1]), "at": head["at"]}
         owner.execute(_AUDIT, {**values, **burst, "count": BURST, "span": 7200, "devices": REFUSING, "every": 1})
+        # the writer's own records and their refusals (`reach._OWN_REFUSED`)
+        owner.execute(_OWN_RECORDS, values)
+        owner.execute(_OWN_LIMITS, {**values, "org": desk.org, "count": OWN_LIMITS})
+        tail = owner.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
+        assert tail is not None
+        own = {"head": int(tail[0]), "hash": str(tail[1]), "at": head["at"], "count": BURST, "span": 7200}
+        owner.execute(_OWN_AUDIT, {**values, **own, "devices": REFUSING})
         owner.execute("ANALYZE hub.session, hub.access_decision, hub.credential, hub.audit, hub.access_limit")
 
 
@@ -186,8 +228,21 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
                 ).fetchall()
             ),
             writer,
+            writer,
         )
         assert len(records.released) == RECORDS
+        assert (found.own, found.api_key) == (writer, writer)
+        own = records.own_keys()
+        mine = {
+            "devices": devices,
+            "since": now - timedelta(seconds=reach.REJECTED_SECONDS),
+            "owner": writer,
+            "keys": [key for key, _owner, _kind in own],
+            "kinds": [kind for _key, _owner, kind in own],
+        }
+        refusing = {str(row[0]) for row in connection.execute(reach._OWN_REFUSED, mine).fetchall()}
+        assert len(refusing) > REFUSING  # the refused orders and the burst both count
+        figures["reach._OWN_REFUSED"] = _slowest(lambda: connection.execute(reach._OWN_REFUSED, mine).fetchall())
         figures["eligibility.owners_by_device"] = _slowest(
             lambda: owners_by_device(connection, devices, records.owners())
         )
@@ -198,7 +253,6 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
         figures["load.with_reach"] = _slowest(
             lambda: load.with_reach(connection, candidates, desk.wg, writer, task=task, now=now)
         )
-        assert found.own is None
     stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
