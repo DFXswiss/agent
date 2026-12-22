@@ -152,7 +152,8 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   not reachable` or `runner refused capacity (<code>)`, and after a `check` call without an answer `runner did not
   answer check in time` or `runner not reachable`, `waiting for GitHub (quota)` (the head's archive could not be
   fetched: GitHub's kind of failure), `owner of the pull request not known yet`, or `an earlier pull request waits for
-  room first` (the strict order below). Another reason replaces the shown one only after `poll_seconds`, and an
+  room first` (the strict order below; behind an earlier head whose `capacity` the runner did not answer, the runner's
+  reason under `runner`). Another reason replaces the shown one only after `poll_seconds`, and an
   unchanged text is not posted again, so a waiting check costs GitHub one status per change. The check starts on the
   first tick on which `capacity` answers `fits`.
   Started (`check`, with a key of repository, pull request, head, digest of the definition and name, so a restarted
@@ -738,8 +739,10 @@ class Head:
         if state == "success" and unstarted:
             return "pending", aggregate.shorten(f"{description}; {len(unstarted)} light not started: {PAUSED}")
         # a held head has no waiting check: `Controller._wait` runs only for a check of a reviewed head, and `reviewed`
-        # never goes back to False (`Controller._advance_runs`), so the held aggregate never gets a reason
-        why = next((run.waiting[1] for run in self.runs if run.state == "queued" and run.waiting is not None), None)
+        # never goes back to False (`Controller._advance_runs`), so the held aggregate never gets a reason. Only a queued
+        # check has a `waiting`: `_wait` sets it on a queued check alone, and every start and end clears it (`_start`,
+        # `_take_end`); the cancels of `_end_head` end every check of the head, so its aggregate is not pending.
+        why = next((run.waiting[1] for run in self.runs if run.waiting is not None), None)
         if state == "pending" and why is not None:
             return state, fitted(f"{description}: {why}")
         return state, description
@@ -2635,22 +2638,28 @@ class Controller:
         self.ending = ending
         fits: dict[int, tuple[str, str] | None] = {}
         # by rank, then by the time of the Review 1 comment (`Head.order`); `sorted` keeps the order of acceptance. Once
-        # a check of a head found no room, no later head starts a check in this tick: a smaller check of a lower rank
-        # never takes the room a larger one ahead of it waits for (ADR-817); the head's own other checks may start.
-        waiting = False
+        # a check of a head found no room, or no answer of the runner's `capacity`, no later head starts a check in this
+        # tick: a smaller check of a lower rank never takes the room a larger one ahead of it waits for (ADR-817); the
+        # head's own other checks may start. `ahead` is that first check's wait, which the later heads' checks name.
+        ahead: tuple[str, str] | None = None
         for head in sorted(self.heads.values(), key=lambda found: found.order):
             if any(head.held(run) for run in head.runs):
                 await self._review(head)
-            waiting = await self._advance_runs(head, fits, waiting) or waiting
+            found = await self._advance_runs(head, fits, ahead)
+            ahead = ahead or found
             await self._post(head)
             if head.done:
                 self._drop_archive(head)
 
-    async def _advance_runs(self, head: Head, fits: dict[int, tuple[str, str] | None], waiting: bool) -> bool:
-        """Hold, start or follow each check of the head (`advance`); `waiting`: a check of an earlier head found no
-        room, so none of this head starts. Whether a check of this head found no room. A queued check that may start
-        but does not names why in its status (`_wait`)."""
-        deferred = False
+    async def _advance_runs(
+        self, head: Head, fits: dict[int, tuple[str, str] | None], ahead: tuple[str, str] | None
+    ) -> tuple[str, str] | None:
+        """Hold, start or follow each check of the head (`advance`); `ahead`: the wait `(WAITS code, text)` of a check
+        of an earlier head that found no room or no answer of the runner, so none of this head starts. The wait of the
+        first check of this head that found either, else None. A queued check that may start but does not names why in
+        its status (`_wait`): behind an earlier head's wait for the runner the same runner reason (`WAIT_RUNNER`) - the
+        runner is away for every head alike -, behind its wait for room `WAIT_BEHIND`."""
+        deferred: tuple[str, str] | None = None
         for run in head.runs:
             if run.awaiting is not None:
                 self._judge(head, run, run.awaiting)
@@ -2668,11 +2677,15 @@ class Controller:
                     run.want = ("pending", "queued")  # Review 1 or the label is there: it waits for capacity only
                 if run.not_before is not None and self.clock() < run.not_before:
                     continue  # the hub's schedule queued it again: it waits out its backoff, holding no room
-                if waiting:
+                if ahead is not None:
                     self.metrics.deferred += 1
-                    self._wait(run, WAIT_BEHIND, "an earlier pull request waits for room first")
-                elif not await self._start(head, run, fits):
-                    deferred = True
+                    if ahead[0] == WAIT_RUNNER:
+                        self._wait(run, *ahead)
+                    else:
+                        self._wait(run, WAIT_BEHIND, "an earlier pull request waits for room first")
+                else:
+                    kept = await self._start(head, run, fits)
+                    deferred = deferred or kept
             elif run.state == "running":
                 await self._follow(head, run)
         return deferred
@@ -2744,10 +2757,12 @@ class Controller:
         reason = answer.get("reason")
         return WAIT_ROOM, room_text(cpus, reason if isinstance(reason, str) else None)
 
-    async def _start(self, head: Head, run: Run, fits: dict[int, tuple[str, str] | None]) -> bool:
-        """Start the check when a VM of its cores fits; False when it waits for room or for the runner's answer
-        (`advance` then starts no check of a later head in this tick). A check that does not start names why
-        (`_wait`)."""
+    async def _start(
+        self, head: Head, run: Run, fits: dict[int, tuple[str, str] | None]
+    ) -> tuple[str, str] | None:
+        """Start the check when a VM of its cores fits; its wait `(WAITS code, text)` when it waits for room or for the
+        runner's answer to `capacity` (`advance` then starts no check of a later head in this tick, and their status
+        names it, `_advance_runs`), else None. A check that does not start names why (`_wait`)."""
         cpus = run.check.cpus
         # a former size name goes to the runner as it is: it reads it by its device's class (ADR-1085 D10)
         size: dict[str, Any] = {"cpus": cpus} if run.check.size is None else {"size": run.check.size}
@@ -2757,14 +2772,14 @@ class Controller:
         if kept is not None:
             self.metrics.deferred += 1
             self._wait(run, *kept)
-            return False
+            return kept
         if head.archive is None or head.attribution is None:
             self.metrics.deferred += 1
             if head.attribution is None:
                 self._wait(run, WAIT_OWNER, "owner of the pull request not known yet")
             else:
                 self._wait(run, WAIT_GITHUB, github_text(head.archive_error))
-            return True  # nothing this head could start: it holds no room the heads after it need
+            return None  # nothing this head could start: it holds no room the heads after it need
         fits.pop(cpus)  # this check takes the room: the next one asks again
         check = run.check
         try:
@@ -2786,12 +2801,12 @@ class Controller:
             # the runner is away or did not answer in time: asked again on the next tick under the same key, which joins
             # a check the runner did take meanwhile (the area joins a key that runs or ran)
             self._wait(run, WAIT_RUNNER, runner_text("check", error))
-            return True
+            return None
         except LinkRefused as refused:
             self.metrics.failures[refused.code] += 1
             self.log(f"ci.check_refused number={head.number} check={check.name} code={refused.code}")
             await self._ended(head, run, {"state": "error", "reason": refused.code})
-            return True
+            return None
         self._unwait(run)
         run.check_id, run.started_at, run.state = str(answer["check_id"]), self.clock(), "running"
         run.cpus = _reported_cpus(answer)
@@ -2800,7 +2815,7 @@ class Controller:
         run.want = ("pending", "running")
         self.metrics.observe(self.metrics.pickup, run.started_at - run.queued_at)
         self.log(f"ci.check_started number={head.number} check={check.name} check_id={run.check_id}")
-        return True
+        return None
 
     async def _follow(self, head: Head, run: Run) -> None:
         try:

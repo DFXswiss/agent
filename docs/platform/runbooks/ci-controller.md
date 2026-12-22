@@ -562,6 +562,7 @@ A check whose Review 1 comment is there but that does not start says why in its 
   After room was found, the start itself can wait the same way: `queued: runner did not answer check in time` or `queued: runner not reachable` (the `check` call); the next tick starts it again under the same key, which joins a check the runner took meanwhile.
   `/var/agent-ci/log/agent-ci.log` shows `ci.link_timeout op=<op> wait_s=<s>` for each call without an answer in time, and `agent_ci_link_failures_total{op}` counts them.
   Check that `agent-runner` runs and answers; the controller goes on by itself once it does, and every other head keeps being served meanwhile.
+  When the first head's `capacity` gets no answer, the checks of the later heads wait in that tick as well (the strict order of ADR-817) and name the same runner reason under `runner`, not `behind`.
 - `queued: waiting for GitHub (quota)` or `queued: waiting for GitHub (<kind>)` (`github`): the head's archive could not be fetched (GitHub's rate limit, or another failure of GitHub by its kind); the next poll fetches it again by itself.
 - `queued: an earlier pull request waits for room first` (`behind`): the strict order of ADR-817 holds the checks of later heads while a check of an earlier head waits for room.
 - `queued: owner of the pull request not known yet` (`owner`): the head has no owner the controller could start it for.

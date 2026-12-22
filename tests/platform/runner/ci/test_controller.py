@@ -2502,7 +2502,7 @@ def test_a_check_waits_visibly_for_its_archive_or_its_owner(tmp_path: Path) -> N
     run = head.runs[0]
     Controller._unwait(run)
     head.attribution = None
-    assert asyncio.run(control._start(head, run, {})) is True
+    assert asyncio.run(control._start(head, run, {})) is None  # holds no room: no later head waits behind it
     assert run.waiting == ("owner", f"owner of the pull request not known yet since {SINCE}")
     assert link.ops("check") == []
 
@@ -2635,6 +2635,95 @@ def test_the_checks_of_a_later_head_name_the_earlier_one_that_waits_for_room(tmp
     text = control.metrics.render(list(control.heads.values()), clock[0])
     assert 'agent_ci_checks_waiting_by_reason{reason="behind"} 1' in text
     assert 'agent_ci_checks_waiting_by_reason{reason="room"} 1' in text
+
+
+def _sha_status(github: FakeGitHub, sha: str, context: str) -> tuple[str, str]:
+    """The newest `(state, description)` of `context` on the commit `sha`, without the digest in front."""
+    found = [(state, text) for at, name, state, text, _url in github.statuses if at == sha and name == context]
+    return found[-1][0], re.sub(r"^\[[0-9a-f]{12}\] ", "", found[-1][1])
+
+
+def test_the_checks_of_a_later_head_name_the_runner_an_earlier_one_waits_for(tmp_path: Path) -> None:
+    """Review 1 of #2009: when the earlier head's `capacity` gets no answer of the runner, the later heads' checks wait
+    as well (no check starts behind it in the tick), but their status names the runner, as the earlier head's does,
+    and `agent_ci_checks_waiting_by_reason{reason="runner"}` counts them - not "an earlier pull request waits for room
+    first" under `behind`, which would be wrong for exactly the incident the runner's wait reports. With no room
+    instead, the later head waits `behind` again. On the code before the fix the later head says `behind` at once."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    link.pulls = {3: PR_OWNER, 4: PR_OWNER}
+    github.files["develop"] = json.dumps(
+        {"checks": [{"name": "platform", "kind": "light", "command": "pytest", "cpus": 12}]}
+    ).encode()
+    later, earlier = "3" * 40, "4" * 40
+    github.open = [
+        Pull(3, later, "develop", title="Feature three"),
+        Pull(4, earlier, "develop", title="Unblocks develop: repair"),
+    ]
+    link.fail["capacity"] = [LinkDown("x")]  # the runner is away for the earlier head's look
+    _tick(control)
+    assert link.ops("check") == []
+    assert len(link.ops("capacity")) == 1  # the earlier head's look only: the later head asked nothing more
+    away = f"runner not reachable since {SINCE}"
+    assert _sha_status(github, earlier, "agent/platform") == ("pending", f"queued: {away}")
+    assert _sha_status(github, later, "agent/platform") == ("pending", f"queued: {away}")
+    assert _sha_status(github, later, "agent/ci") == ("pending", f"0 of 1 running, 1 queued: {away}")
+    text = control.metrics.render(list(control.heads.values()), clock[0])
+    assert 'agent_ci_checks_waiting_by_reason{reason="runner"} 2' in text
+    assert 'agent_ci_checks_waiting_by_reason{reason="behind"} 0' in text
+    link.fits[12] = False  # the runner answers again: no room
+    clock[0] += control.config.poll_seconds
+    _tick(control, poll=False)
+    assert _sha_status(github, earlier, "agent/platform") == (
+        "pending",
+        f"queued: no room for a 12-core CI VM on this device since {SINCE}",
+    )
+    behind = f"an earlier pull request waits for room first since {SINCE}"
+    assert _sha_status(github, later, "agent/platform") == ("pending", f"queued: {behind}")
+    text = control.metrics.render(list(control.heads.values()), clock[0])
+    assert 'agent_ci_checks_waiting_by_reason{reason="runner"} 0' in text
+    assert 'agent_ci_checks_waiting_by_reason{reason="behind"} 1' in text
+    assert 'agent_ci_checks_waiting_by_reason{reason="room"} 1' in text
+
+
+def test_a_failed_aggregate_names_no_wait_of_a_check_still_queued(tmp_path: Path) -> None:
+    """Review 1 of #2009: the aggregate names the wait of a queued check only while it is `pending`; once another
+    check failed it is `failure` and says which check did not pass, without the reason a queued check waits for.
+    Without `state == "pending"` in `Head.summary` the failure's description carries "no room ... since"."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    link.fits[8] = False  # `unit` (4 cores) starts, `lint` (8 cores) waits for room
+    _tick(control)
+    assert [body["check"]["name"] for body in link.ops("check")] == ["unit"]
+    assert _statuses(github, "agent/lint")[-1] == (
+        "pending",
+        f"queued: no room for a 8-core CI VM on this device since {SINCE}",
+    )
+    link.finish("ck-000000000001", "failed", duration_ms=1000, summary=None)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    head = control.heads[(REPO, 7)]
+    assert [run.state for run in head.runs] == ["failed", "queued"]
+    assert head.runs[1].waiting is not None  # `lint` still waits for room
+    state, description = _statuses(github, "agent/ci")[-1]
+    assert state == "failure"
+    assert description.startswith("1 of 2 not passed: unit")
+    assert "since" not in description
+    assert "no room" not in description
+
+
+def test_a_check_waiting_for_room_keeps_its_first_since(tmp_path: Path) -> None:
+    """Review 1 of #2009: a check that keeps waiting names the time it began to wait, also when the reason is shown
+    again after `poll_seconds` an hour later. Without the `wait_since is None` guard of `Controller._wait` every tick
+    takes the wall clock anew and the status turns to "since 14:46 UTC"."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    link.fits[4] = link.fits[8] = False
+    _tick(control)
+    room = f"queued: {ROOM_4} since {SINCE}"
+    assert _statuses(github, "agent/unit")[-1] == ("pending", room)
+    control.wall = lambda: 1_000_000.0 + 3600.0  # an hour later
+    clock[0] += control.config.poll_seconds + 1
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", room)
+    assert control.heads[(REPO, 7)].runs[0].wait_since == 1_000_000.0
 
 
 def test_a_check_the_runner_does_not_take_names_why(tmp_path: Path) -> None:
