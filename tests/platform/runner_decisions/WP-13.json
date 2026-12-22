@@ -1,5 +1,5 @@
 {
-  "ceiling": 3,
+  "ceiling": 4,
   "names": {
     "agent_guest.orchestrator": {
       "TRANSCRIPT_KEEP_MAX_S": "EC-04"
@@ -7,6 +7,9 @@
     "agent_guest.transcribe": {
       "CPU_MAX_PERCENT": "EC-02",
       "TIMEOUT_SECONDS": "EC-02"
+    },
+    "agent_runner.orchestrator.work": {
+      "TAKEOVER_SECONDS": "MI-45"
     }
   },
   "settings": {}
