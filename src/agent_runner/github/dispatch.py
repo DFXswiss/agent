@@ -277,7 +277,10 @@ async def _held(github: GitHubClient, repo: str, basehead: str, since: str, name
     direction) lists what the default branch did since the same merge base `since`. The file not among its files is
     the file of the default branch's tip. Otherwise the merge base must be on the default branch's first-parent chain:
     from the tip, the first parent of each listed commit leads to `since`. A merge base off that chain is a commit of a
-    branch merged into the default branch, a state the default branch never held. A list of files that may be
+    branch merged into the default branch, a state the default branch never held. The walk assumes that every commit
+    on that chain was a state of the default branch, which holds for merge commits and squashes; a rebase merge, a
+    fast-forward or a direct push of several commits breaks it, and the comparisons cannot tell such a commit apart
+    without another read (rule E-93): ADR-1259, amendment of 2026-12-21, names that risk. A list of files that may be
     cut leads to the walk. More commits than one page lists (`total_commits` above `MAX_COMMITS`) fail `size_exceeded`
     (`UNTOLD`); a count that does not match the list, an answer without a unique tip, a first-parent chain that cycles,
     or another merge base fail `invalid_response`."""
