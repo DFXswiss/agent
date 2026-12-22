@@ -6010,9 +6010,10 @@ Outbox `metrics` items and, if configured, the textfile.
 
 Version pinned in `images/versions.json` (`claude_code`, tarball sha256).
 An update is a PR that changes the pin
-and MUST pass: model-double E2E (`07-testing.md`), the attack suite ATK (scripted adversary, hook fault mode,
-poisoned settings, OS probe) on a golden built with the new version, and a check that no new routes/headers are
+and MUST pass the gate of `runbooks/claude-code-upgrade-gate.md`, among it the model-double E2E (`07-testing.md`) on a
+golden built with the new version, and a check that no new routes/headers are
 unknown to the model double (double fails on unknown routes).
+The attack suite is not required (ADR-008, amendment of 2026-12-22).
 Then `agent-runner image build`; running VMs move
 per §3.5.
 
