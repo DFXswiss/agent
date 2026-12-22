@@ -280,7 +280,7 @@ async def pull(
         if client.cache.generation(f"/repos/{repo.lower()}") != found.generation:
             return None  # a write of this daemon to the repository meanwhile: REST again
     answer = found.pulls[number]
-    client.meter.count("POST /graphql", "batched")
+    client.count("graphql", "POST /graphql", "batched")
     return copy.deepcopy(answer)
 
 
@@ -291,5 +291,5 @@ async def ref(client: GitHubClient, repo: str, branch: str) -> str | None:
     found = None if batch is None else await batch.facts(client, repo)
     if found is None or branch not in found.refs:
         return None
-    client.meter.count("POST /graphql", "batched")
+    client.count("graphql", "POST /graphql", "batched")
     return found.refs[branch]
