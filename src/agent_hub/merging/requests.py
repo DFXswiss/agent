@@ -417,12 +417,18 @@ pushed, rebased, resolved its conflicts, or a person asked the task to work on i
 the rule by which `agent_hub.pulls.tasks` finds the responsible task; a `read`, `commented`, `reviewed`, `updated` or
 `merged` row alone, which a session writes when it only reads or comments on another task's pull request, never makes
 it the task's own (Review 2 of 1dc41ba)."""
+OFF_PULLS = (
+    "SELECT op.pull FROM hub.pr_link_auto_merge os CROSS JOIN LATERAL (SELECT oct.repo_id::text || ':' || oct.number"
+    " AS pull FROM hub.pr_involvement oi JOIN hub.core_pull_task oct ON oct.id = oi.id WHERE oi.wg_id = os.wg_id"
+    " AND oi.epoch = os.epoch AND oi.tag = os.tag ORDER BY oi.at DESC, oi.id DESC LIMIT 1) op WHERE os.setting = 'off'"
+)
+"""The core pull requests of every link set `off`, each as `<repo_id>:<number>`: a link's pull request is that of its
+newest involvement (as `agent_hub.automerge.hubfacts.kept_many` takes it), one index probe per link set `off`.
+Uncorrelated, so a statement builds it once as a hashed set, whatever the number of links it decides (Review 2 of #2085:
+joined per link, it cost the square of a pull request's involvement rows)."""
 PULL_OFF = (
-    "EXISTS (SELECT 1 FROM hub.core_repo r"
-    " JOIN hub.core_pull_task ct ON ct.repo_id = r.id AND ct.number = %(number)s"
-    " JOIN hub.pr_involvement i ON i.id = ct.id"
-    " JOIN hub.pr_link_auto_merge s ON s.wg_id = i.wg_id AND s.epoch = i.epoch AND s.tag = i.tag AND s.setting = 'off'"
-    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s)"
+    "EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s"
+    f" AND r.id::text || ':' || %(number)s::text IN ({OFF_PULLS}))"
 )
 """Whether any link the hub keeps for the pull request `repo` (its full name as the hub keeps it) `number` of the
 organization `org` is set `off`: of every session and task, under every key epoch it was tagged with (a key rotation

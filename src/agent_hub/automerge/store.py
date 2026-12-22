@@ -455,19 +455,19 @@ class Link:
         return self.state is not None and self.state.state == MERGING
 
 
+OFF_PULLS = merge_requests.OFF_PULLS
 PULL_OFF = (
-    "EXISTS (SELECT 1 FROM hub.pr_involvement mi JOIN hub.core_pull_task mct ON mct.id = mi.id"
-    " JOIN hub.core_pull_task oct ON oct.repo_id = mct.repo_id AND oct.number = mct.number"
-    " JOIN hub.pr_involvement oi ON oi.id = oct.id"
-    " JOIN hub.pr_link_auto_merge os ON os.wg_id = oi.wg_id AND os.epoch = oi.epoch AND os.tag = oi.tag"
-    " AND os.setting = 'off'"
-    " WHERE mi.wg_id = {link}.wg_id AND mi.epoch = {link}.epoch AND mi.tag = {link}.tag)"
+    "COALESCE((SELECT mct.repo_id::text || ':' || mct.number FROM hub.pr_involvement mi"
+    " JOIN hub.core_pull_task mct ON mct.id = mi.id"
+    " WHERE mi.wg_id = {link}.wg_id AND mi.epoch = {link}.epoch AND mi.tag = {link}.tag"
+    f" ORDER BY mi.at DESC, mi.id DESC LIMIT 1) IN ({OFF_PULLS}), false)"
 )
 """Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`,
-`WAITING_SQL`): every link of every session and task the hub keeps for the same core pull request, under every key epoch
-(the pull request's side of `merging.requests.PULL_OFF`). An opt-out holds for the pull request, the strictest setting
-wins (incident of 2026-12-22: DFXswiss/app#1981 was merged under a merge order through an older session's link left
-`inherit` while the newest one was `off`)."""
+`WAITING_SQL`): the link's pull request (its newest involvement, one index probe) is one of `OFF_PULLS` - every link of
+every session, task and workgroup the hub keeps for the same core pull request, under every key epoch (the pull
+request's side of `merging.requests.PULL_OFF`); false for a link the hub keeps no core pull request of. An opt-out
+holds for the pull request, the strictest setting wins (incident of 2026-12-22: DFXswiss/app#1981 was merged under a
+merge order through an older session's link left `inherit` while the newest one was `off`)."""
 _LINKS = (
     "SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
     " l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged', s.setting, s.conditions,"
@@ -1793,16 +1793,21 @@ def restarts(state: State | None) -> bool:
     return state.state != WAITING or state.refusals > 0 or state.facts_key is not None
 
 
+_NEWEST_PULL = (
+    "SELECT {alias}ct.repo_id::text || ':' || {alias}ct.number FROM hub.pr_involvement {alias}i"
+    " JOIN hub.core_pull_task {alias}ct ON {alias}ct.id = {alias}i.id WHERE {alias}i.wg_id = {wg}"
+    " AND {alias}i.epoch = {epoch} AND {alias}i.tag = {tag} ORDER BY {alias}i.at DESC, {alias}i.id DESC LIMIT 1"
+)
+"""The core pull request of a link as `<repo_id>:<number>`: that of its newest involvement (as `OFF_PULLS`)."""
 _TAKE_BACK = (
     "UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
     " FROM hub.pr_link ol WHERE ol.wg_id = os.wg_id AND ol.epoch = os.epoch AND ol.tag = os.tag"
     " AND os.setting = 'off' AND os.wg_id = %(wg)s AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
-    " AND (os.wg_id, os.epoch, os.tag) IN (SELECT oi.wg_id, oi.epoch, oi.tag FROM hub.pr_involvement mi"
-    " JOIN hub.core_pull_task mct ON mct.id = mi.id"
-    " JOIN hub.core_pull_task oct ON oct.repo_id = mct.repo_id AND oct.number = mct.number"
-    " JOIN hub.pr_involvement oi ON oi.id = oct.id"
-    " WHERE mi.wg_id = %(wg)s AND mi.epoch = %(epoch)s AND mi.tag = %(tag)s)"
-    " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
+    " AND ("
+    + _NEWEST_PULL.format(alias="o", wg="os.wg_id", epoch="os.epoch", tag="os.tag")
+    + ") = ("
+    + _NEWEST_PULL.format(alias="m", wg="%(wg)s", epoch="%(epoch)s", tag="%(tag)s")
+    + ") RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
 )
 """A person's `on` or `inherit` of a link takes back every `off` of the other links of the same pull request in the same
 workgroup (`PULL_OFF`): an `off` holds for the pull request, so the person's newer word for it holds for it as well, and
