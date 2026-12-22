@@ -75,6 +75,25 @@ describe('useTaskCounts', () => {
     expect(result.current).toEqual({ counts: expect.objectContaining({ total: 3 }), failed: false });
   });
 
+  it('reads nothing while its tab is hidden and reads at once when it is shown (ADR-1191)', async () => {
+    const visibility = (state: 'visible' | 'hidden') =>
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    const t = await taskWorld();
+    t.client.on('GET /v1/orgs/a/tasks/counts', () => ANSWER);
+    visibility('hidden');
+    try {
+      const { result } = renderHook(() => useTaskCounts(['a'], null, [], []), { wrapper: wrapper(t) });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(counted(t)).toEqual([]);
+      visibility('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await waitFor(() => expect(result.current.counts?.total).toBe(3));
+      expect(counted(t)).toHaveLength(1);
+    } finally {
+      visibility('visible');
+    }
+  });
+
   it('keeps the counters pending while more than 100 organizations are unverified, then asks once', async () => {
     const t = await taskWorld();
     t.client.on('GET /v1/me/tasks/counts', () => ANSWER);
