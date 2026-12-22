@@ -20,9 +20,10 @@
   exchange (the caller queues its reads; only writes from a payload go on), and the reader is `throttled` with
   `reset_at`. Readings of concurrent answers are monotonic (`RateGuard.observe`): within one window the lowest
   `remaining` counts, a later window replaces it and an earlier one is ignored.
-- The hub's meter (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): every answer's rate headers (one
-  counted request of the lane `read`, a `304` none) and every held request - refused `throttled` by the guard or
-  `rate_limited` by GitHub - are measured there, so the installation appears in the capacity view and each hold is a
+- The hub's meter (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): every request names its credential, so
+  ADR-2032 S0's counter counts it under it (`github_calls.identified`, the one count of the hub's requests); every
+  answer's rate headers and every held request - refused `throttled` by the guard or `rate_limited` by GitHub - are
+  measured in the meter, so the installation appears in the capacity view and each hold is a
   recorded defect; the token exchange, a request with the App's JWT, counts in the App's own bucket (`app:<id>`),
   never in the installation's - its answer, its rate limit and the guard's refusal before it alike.
 
@@ -461,7 +462,10 @@ class GitHubApp:
         method: str = "POST",
         params: Mapping[str, str | int] | None = None,
         etag: str | None = None,
+        identity: str | None = None,
     ) -> tuple[int, httpx.Headers, bytes]:
+        """One request; `identity` is the credential it spends, named on the request so ADR-2032 S0's counter counts
+        it there (`github_calls.identified`, the one count of the hub's requests, `hub_meter`)."""
         headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": authorization,
@@ -480,7 +484,14 @@ class GitHubApp:
                         httpx.AsyncClient(timeout=TIMEOUT_SECONDS, transport=self._transport, follow_redirects=False),
                         github_calls.READER,
                     ) as client,
-                    client.stream(method, url, headers=headers, json=body, params=dict(params or {})) as response,
+                    client.stream(
+                        method,
+                        url,
+                        headers=headers,
+                        json=body,
+                        params=dict(params or {}),
+                        extensions=github_calls.identified(identity),
+                    ) as response,
                 ):
                     return response.status_code, response.headers, await _body(response)
         except (TimeoutError, httpx.TimeoutException):
@@ -518,11 +529,10 @@ class GitHubApp:
         path = f"/app/installations/{self._app.installation_id}/access_tokens"
         permissions = self._permissions
         payload = None if permissions is None else {"permissions": dict(permissions)}
-        status, headers, body = await self._send(path, f"Bearer {app_jwt(self._app, now)}", payload)
-        # the App's JWT: the answer names the App's own bucket, never the installation's (`hub_meter`)
-        hub_meter.METER.headers(
-            self._app_identity(), headers, lane=hub_meter.READ, counted=True, default=hub_meter.CORE
-        )
+        # the App's JWT: the request spends and the answer names the App's own bucket, never the installation's
+        identity = self._app_identity()
+        status, headers, body = await self._send(path, f"Bearer {app_jwt(self._app, now)}", payload, identity=identity)
+        hub_meter.METER.headers(identity, headers, default=hub_meter.CORE)
         if not 200 <= status < 300:
             raise self._refusal(status, headers, body, app=True)  # a rate limit here is a wait on the App's bucket
         found = _json(body)
@@ -564,12 +574,10 @@ class GitHubApp:
             if self._token is not None and self._token.value == failed:
                 self._token = None
 
-    def _observe(self, headers: httpx.Headers, *, counted: bool = True, resource: str = hub_meter.CORE) -> None:
-        """Take the rate headers of an answer into the guard and the hub's meter (`hub_meter`: one counted request of
-        the lane `read` unless `counted` is False, a `304` that costs no quota)."""
-        hub_meter.METER.headers(
-            getattr(self, "meter_identity", None), headers, lane=hub_meter.READ, counted=counted, default=resource
-        )
+    def _observe(self, headers: httpx.Headers, *, resource: str = hub_meter.CORE) -> None:
+        """Take the rate headers of an answer into the guard and GitHub's word into the hub's meter (`hub_meter`; the
+        request itself ADR-2032 S0 counts, `_send`)."""
+        hub_meter.METER.headers(getattr(self, "meter_identity", None), headers, default=resource)
         remaining, reset = _int(headers.get("x-ratelimit-remaining")), _int(headers.get("x-ratelimit-reset"))
         self.guard.limit = _int(headers.get("x-ratelimit-limit")) or self.guard.limit
         if remaining is not None and reset is not None:
@@ -610,7 +618,8 @@ class GitHubApp:
         token = await self.token()
         self._admitted(hub_meter.GRAPHQL)  # another call may have met a rate limit while this one waited
         payload = {"query": query, "variables": dict(variables or {})}
-        status, headers, body = await self._send("/graphql", f"Bearer {token}", payload)
+        identity = getattr(self, "meter_identity", None)
+        status, headers, body = await self._send("/graphql", f"Bearer {token}", payload, identity=identity)
         self._observe(headers, resource=hub_meter.GRAPHQL)
         if not 200 <= status < 300:
             if status == 401:
@@ -636,9 +645,15 @@ class GitHubApp:
         key = (path, tuple(sorted((name, str(value)) for name, value in (params or {}).items())))
         kept = self.etags.get(key) if keep else None
         status, headers, body = await self._send(
-            path, f"Bearer {token}", None, method="GET", params=params, etag=None if kept is None else kept[0]
+            path,
+            f"Bearer {token}",
+            None,
+            method="GET",
+            params=params,
+            etag=None if kept is None else kept[0],
+            identity=getattr(self, "meter_identity", None),
         )
-        self._observe(headers, counted=status != 304)
+        self._observe(headers)
         if status == 304 and kept is not None:
             self.etags.move_to_end(key)
             return RestAnswer(kept[1], kept[2], cached=True)

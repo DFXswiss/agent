@@ -387,8 +387,9 @@ def test_every_answer_and_every_rate_limit_of_the_writer_is_in_the_hub_meter(mon
     taken = {(item.identity, item.resource): item for item in meter.drain()}
     core = taken[("installation:6080269", "core")]
     assert (core.limit, core.remaining, core.reset) == (5000, 0, int(reset))
-    assert (dict(core.counted), dict(core.held)) == ({"write": 1}, {"write": 1})
-    graphql = taken[("installation:6080269", "graphql")]
+    # the `403` of GitHub's rate limit is no counted request (ADR-2032 S0, the one count the meter takes), but a hold
+    assert (dict(core.counted), dict(core.held)) == ({}, {"write": 1})
+    graphql = taken[("installation:6080269", "graphql")]  # a `200` with `RATE_LIMITED`: counted, and a hold
     assert (dict(graphql.counted), dict(graphql.held)) == ({"write": 1}, {"write": 1})
     # a token source without an installation (a test's fake) is measured nowhere
     github.on("PUT", MERGE, httpx.Response(200, json={"sha": MERGED}))

@@ -16,9 +16,11 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 import psycopg
 import pytest
 
+from agent_hub import github_calls
 from agent_hub.github_budgets import capacity, defects, hub_meter, jobs, store
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
@@ -29,6 +31,16 @@ from tests.platform.hub.monitoring.test_github_budgets import SESSION_A, SESSION
 
 CAPACITY = "/v1/platform/github-capacity"
 NO_CONTRACT = {"contract": False}
+
+
+def sent(calls: github_calls.Calls, identity: str, resource: str = "core", lane: str = "read", times: int = 1) -> None:
+    """`times` requests of a hub client that GitHub counted, in ADR-2032 S0's counter: the one count of the hub's
+    requests, which the meter takes its counted requests from (ADR-1914 section 2a; the meter counts none)."""
+    exit_name = github_calls.MERGE_WRITER if lane == "write" else github_calls.READER
+    method, path = ("POST", "/graphql") if resource == "graphql" else ("GET", "/repos/o/n")
+    for _ in range(times):
+        request = httpx.Request(method, f"https://api.github.test{path}", extensions=github_calls.identified(identity))
+        calls.count(exit_name, request, "ok")
 
 
 def fold(watch: Watch) -> int:
@@ -180,9 +192,11 @@ def test_a_fold_and_a_meter_pass_with_holds_on_one_hour_both_commit(watch: Watch
         except BaseException as error:  # the test reports it
             failures.append(error)
 
-    meter = hub_meter.Meter()
+    calls = github_calls.Calls()
+    meter = hub_meter.Meter(calls)
     reset = int(watch.now().timestamp()) + 600
-    meter.reading("installation:2", "core", limit=6750, remaining=3800, reset=reset, lane="read", counted=True)
+    sent(calls, "installation:2")
+    meter.reading("installation:2", "core", limit=6750, remaining=3800, reset=reset)
     meter.held("installation:2", "core", lane="read", seconds=5)
     with watch.hub.pool.connection() as connection, connection.transaction():
         connection.execute(
@@ -467,9 +481,11 @@ def test_the_hub_meter_takes_an_old_word_into_no_later_hour_and_no_limit_from_a_
     """The same for the hub's meter: a pass with only holds carries the newest word of a window that ended; the hour
     takes the holds, not the old remaining, and no change of the limit comes from it (Review 2 findings 1 and 2)."""
     _hour(watch, 0)
-    meter = hub_meter.Meter()
+    calls = github_calls.Calls()
+    meter = hub_meter.Meter(calls)
     reset = int(watch.now().timestamp()) + 600
-    meter.reading(HUB_APP, "core", limit=5000, remaining=200, reset=reset, lane="read", counted=True)
+    sent(calls, HUB_APP)
+    meter.reading(HUB_APP, "core", limit=5000, remaining=200, reset=reset)
     jobs.flush_hub_meter(watch.hub, meter)
     _hour(watch, 2)
     meter.held(HUB_APP, "core", lane="read", seconds=30)  # a pass of a hold alone, with the word of hour 0
@@ -604,15 +620,18 @@ def test_the_hub_s_own_clients_reach_the_capacity_view_and_every_hold_of_theirs_
     `GET /v1/platform/github-capacity` with GitHub's limit, the counted and held requests of its lanes and its margin,
     and each hold writes the audit row with `source: hub`, the counter and the textfile line the alert fires on. Red
     before: the hub's own clients were measured nowhere, so a throttled reader made auto-merge wait unseen."""
-    meter = hub_meter.Meter()
+    calls = github_calls.Calls()
+    meter = hub_meter.Meter(calls)
     monkeypatch.setattr(hub_meter, "METER", meter)
     _hour(watch, 0)
     reset = int(watch.now().timestamp()) + 1800
     for remaining in (4000, 3900, 3800):
-        meter.reading(HUB_APP, "graphql", limit=5000, remaining=remaining, reset=reset, lane="read", counted=True)
+        sent(calls, HUB_APP, "graphql")
+        meter.reading(HUB_APP, "graphql", limit=5000, remaining=remaining, reset=reset)
     meter.held(HUB_APP, "graphql", lane="read", seconds=600)
     meter.held(HUB_APP, "graphql", lane="read", seconds=900)
-    meter.reading(HUB_APP, "core", limit=15000, remaining=14990, reset=reset, lane="write", counted=True)
+    sent(calls, HUB_APP, "core", "write")
+    meter.reading(HUB_APP, "core", limit=15000, remaining=14990, reset=reset)
     meter.held("installation:9", "core", lane="read", seconds=30)  # held before GitHub named any limit
     assert jobs.flush_hub_meter(watch.hub, meter) == 3
     assert jobs.flush_hub_meter(watch.hub, meter) == 0  # nothing new: the next pass writes nothing
@@ -664,10 +683,11 @@ def test_the_hub_s_own_requests_never_change_the_executors_view_or_floors(watch:
         before = store.views(connection, watch.now())
     minutes = watch.desk.rows("SELECT * FROM hub.github_budget_count ORDER BY identity, resource, minute")
     shown_before = admin(watch).browser.get("/v1/platform/github-budgets").json()["budgets"]
-    meter = hub_meter.Meter()
+    calls = github_calls.Calls()
+    meter = hub_meter.Meter(calls)
     reset = int(watch.now().timestamp()) + 1800
-    for _ in range(500):
-        meter.reading("installation:31", "core", limit=6750, remaining=4000, reset=reset, lane="read", counted=True)
+    sent(calls, "installation:31", times=500)
+    meter.reading("installation:31", "core", limit=6750, remaining=4000, reset=reset)
     for _ in range(30):
         meter.held("installation:31", "core", lane="read", seconds=60)
     assert jobs.flush_hub_meter(watch.hub, meter) == 1
@@ -688,11 +708,13 @@ def test_the_hub_s_own_requests_never_change_the_executors_view_or_floors(watch:
 
 
 def test_a_failed_write_of_the_hub_meter_keeps_its_figures_for_the_next_pass() -> None:
-    """`Meter.restore` puts back everything a failed pass drained - the counted requests of a reading as well as the
-    holds - and later requests add to what came back."""
-    meter = hub_meter.Meter()
-    meter.reading(HUB_APP, "core", limit=5000, remaining=4000, reset=200, lane="write", counted=True)
-    meter.reading(HUB_APP, "core", limit=5000, remaining=3990, reset=200, lane="read", counted=True)
+    """`Meter.restore` puts back everything a failed pass drained - the counted requests, by going back to S0's counts
+    of the last pass that wrote, as well as the holds - and later requests add to what came back."""
+    calls = github_calls.Calls()
+    meter = hub_meter.Meter(calls)
+    sent(calls, HUB_APP, lane="write")
+    sent(calls, HUB_APP)
+    meter.reading(HUB_APP, "core", limit=5000, remaining=3990, reset=200)
     meter.held(HUB_APP, "core", lane="write", seconds=5)
 
     class Broken:
@@ -702,7 +724,8 @@ def test_a_failed_write_of_the_hub_meter_keeps_its_figures_for_the_next_pass() -
 
     with pytest.raises(AttributeError):
         jobs.flush_hub_meter(Broken(), meter)
-    meter.reading(HUB_APP, "core", limit=5000, remaining=3980, reset=200, lane="read", counted=True)  # after it
+    sent(calls, HUB_APP)  # after it
+    meter.reading(HUB_APP, "core", limit=5000, remaining=3980, reset=200)
     [kept] = meter.drain()
     assert (dict(kept.held), dict(kept.longest)) == ({"write": 1}, {"write": 5})
     assert dict(kept.counted) == {"write": 1, "read": 2}  # the restored one and the later one add up
@@ -710,17 +733,48 @@ def test_a_failed_write_of_the_hub_meter_keeps_its_figures_for_the_next_pass() -
 
 
 def test_the_meter_keeps_github_s_newest_word_and_names_only_installations() -> None:
-    meter = hub_meter.Meter()
-    meter.reading(HUB_APP, "core", limit=5000, remaining=10, reset=200, lane="read", counted=True)
-    meter.reading(HUB_APP, "core", limit=5000, remaining=50, reset=100, lane="read", counted=False)  # earlier window
-    meter.reading(HUB_APP, "core", limit=5000, remaining=20, reset=200, lane="read", counted=False)  # higher, same
-    meter.reading(None, "core", limit=5000, remaining=1, reset=300, lane="read", counted=True)  # no identity
-    meter.reading(HUB_APP, "core", limit=5000, remaining=1, reset=300, lane="other", counted=True)  # no lane
+    calls = github_calls.Calls()
+    meter = hub_meter.Meter(calls)
+    sent(calls, HUB_APP)
+    meter.reading(HUB_APP, "core", limit=5000, remaining=10, reset=200)
+    meter.reading(HUB_APP, "core", limit=5000, remaining=50, reset=100)  # earlier window
+    meter.reading(HUB_APP, "core", limit=5000, remaining=20, reset=200)  # higher, same
+    meter.reading(None, "core", limit=5000, remaining=1, reset=300)  # no identity
+    meter.held(HUB_APP, "core", lane="other", seconds=5)  # no lane
     [taken] = meter.drain()
-    assert (taken.remaining, taken.reset, dict(taken.counted)) == (10, 200, {"read": 1})
-    meter.reading(HUB_APP, "core", limit=None, remaining=None, reset=None, lane="read", counted=False)
+    assert (taken.remaining, taken.reset, dict(taken.counted), dict(taken.held)) == (10, 200, {"read": 1}, {})
+    meter.reading(HUB_APP, "core", limit=None, remaining=None, reset=None)
     [again] = meter.drain()
     assert (again.limit, again.remaining, again.counted) == (5000, 10, {})  # the word stays, the counts start again
+
+
+def test_the_meter_counts_no_request_and_takes_the_counted_ones_from_s0() -> None:
+    """The owner's rule of 2026-12-22 (one counter per fact): the meter's counted requests are exactly ADR-2032 S0's
+    `counted` ones of the credential since the last pass - a `304` and a refusal for GitHub's rate limit count in
+    neither, a request with the App's JWT counts for the App's own bucket under `core`, the merge writer's in `write`,
+    and a meter counts from its start. Red before: every client counted into the meter as well (a second count of the
+    same requests, which counted a rate-limit refusal that S0 does not)."""
+    calls = github_calls.Calls()
+    sent(calls, "installation:31", times=7)  # before the meter: not its
+    meter = hub_meter.Meter(calls)
+    sent(calls, "installation:31", "graphql", times=2)
+    sent(calls, "installation:31", lane="write")
+    refused = httpx.Request("GET", "https://api.github.test/repos/o/n", extensions=github_calls.identified(HUB_APP))
+    calls.count(github_calls.READER, refused, "rate_limited")
+    calls.count(github_calls.READER, refused, "not_modified")
+    minted = httpx.Request(
+        "POST",
+        "https://api.github.test/app/installations/31/access_tokens",
+        extensions=github_calls.identified("app:9"),
+    )
+    calls.count(github_calls.INSTALLATION, minted, "ok")
+    taken = {(item.identity, item.resource): dict(item.counted) for item in meter.drain()}
+    assert taken == {
+        ("app:9", "core"): {"read": 1},
+        ("installation:31", "core"): {"write": 1},
+        ("installation:31", "graphql"): {"read": 2},
+    }
+    assert meter.drain() == []  # nothing new
     assert hub_meter.identity_of(77) == "installation:77"
     assert [hub_meter.identity_of(value) for value in (0, "07", "x", None, "1" * 21)] == [None] * 5
     assert hub_meter.resource_of("graphql", "core") == "graphql"

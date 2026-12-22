@@ -19,10 +19,12 @@ import time
 
 import pytest
 
+from agent_hub import github_calls
 from agent_hub.github_budgets import hub_meter, jobs
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring import github_capacity_volume as volume
 from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring.test_github_capacity import sent
 
 HUB_IDENTITIES = 4
 """The hub's own installations a pass writes (ADR-1914 section 2a): the reader's, the DFX App's and two more."""
@@ -33,15 +35,15 @@ def _hub_meter_passes(watch: Watch) -> list[float]:
     reset = int(watch.now().timestamp()) + 1800
     seconds: list[float] = []
     for run in range(volume.RUNS):
-        meter = hub_meter.Meter()
+        calls = github_calls.Calls()
+        meter = hub_meter.Meter(calls)
         for number in range(1, HUB_IDENTITIES + 1):
             identity = f"installation:{number}"
             for resource in ("core", "graphql"):
                 for lane in ("read", "write"):
                     remaining = 4000 - run
-                    meter.reading(
-                        identity, resource, limit=5000, remaining=remaining, reset=reset, lane=lane, counted=True
-                    )
+                    sent(calls, identity, resource, lane)  # S0 counts the request, the meter takes it from there
+                    meter.reading(identity, resource, limit=5000, remaining=remaining, reset=reset)
                     meter.held(identity, resource, lane=lane, seconds=30 + run)
                 meter.held(identity, resource, lane="background", seconds=5)
         begun = time.perf_counter()

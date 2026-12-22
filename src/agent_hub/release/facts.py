@@ -220,14 +220,21 @@ class Reader:
             "query": QUERY,
             "variables": {"owner": owner, "name": name, "number": number, "main": "refs/heads/main"},
         }
+        from agent_hub import github_calls  # noqa: PLC0415 - as in `__init__`, so the module's imports stay as they are
+
         token = self._token(org)
+        named = github_calls.identified(getattr(self._tokens, "meter_identity", None))  # S0 counts it under it
         try:
-            answer = self._client.post("/graphql", json=payload, headers={"Authorization": f"token {token}"})
+            answer = self._client.post(
+                "/graphql", json=payload, headers={"Authorization": f"token {token}"}, extensions=named
+            )
             if answer.status_code == 401:
                 self._measure(answer, None)
                 self._tokens.drop(REPO, READ, token, org=org)
                 token = self._token(org)
-                answer = self._client.post("/graphql", json=payload, headers={"Authorization": f"token {token}"})
+                answer = self._client.post(
+                    "/graphql", json=payload, headers={"Authorization": f"token {token}"}, extensions=named
+                )
         except httpx.TimeoutException:
             raise FactError("timeout") from None
         except httpx.TransportError:
@@ -242,9 +249,10 @@ class Reader:
         return parse_answer(body)
 
     def _measure(self, answer: httpx.Response, body: Any) -> None:
-        """The answer in the hub's meter (`hub_meter.measure`, lane `read`, ADR-1914 section 2a): one counted request
-        with GitHub's rate headers, and a held one for GitHub's rate limit - a `403`/`429` naming it or a GraphQL
-        `RATE_LIMITED` -, so a refusal that the job keeps only as `facts_missing` is a recorded defect."""
+        """The answer in the hub's meter (`hub_meter.measure`, lane `read`, ADR-1914 section 2a): GitHub's rate
+        headers, and a held request for GitHub's rate limit (the request itself ADR-2032 S0 counts, `read_one`) - a
+        `403`/`429` naming it or a GraphQL `RATE_LIMITED` -, so a refusal that the job keeps only as `facts_missing` is
+        a recorded defect."""
         errors = body.get("errors") if isinstance(body, dict) else None
         rate = isinstance(errors, list) and any(isinstance(e, dict) and e.get("type") == "RATE_LIMITED" for e in errors)
         identity = getattr(self._tokens, "meter_identity", None)

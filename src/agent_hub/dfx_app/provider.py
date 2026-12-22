@@ -45,9 +45,10 @@ the merge writer, the coordination writes and the approval check - takes its tok
   answer holds every operation until the time GitHub names, and nothing is retried here - the callers keep their own
   retry rules (the merge executor never retries an unclear write, ADR-1660 section 4). The merge executor's writer
   sends its requests with its own client (`writer_token`), so the guard holds and observes only its mints. Every
-  answer's rate headers (one counted request of the lane `read`, a `304` none) and every held request go into the
-  hub's meter as well (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): an answer to a request with an
-  installation token under that installation (the head read installation's under its own, `_meter_of`), one to a
+  request names its credential, so ADR-2032 S0's counter counts it under it (`github_calls.identified`, the one count
+  of the hub's requests), and every answer's rate headers and every held request go into the hub's meter
+  (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): a request with an installation token under that
+  installation (the head read installation's under its own, `_meter_of`), one to a
   request with the App's JWT (the mints, `GET /app...`) under the App's own bucket (`app:<id>`), so the installation
   appears in the capacity view, the buckets never mix and each hold is a recorded defect.
 
@@ -439,13 +440,12 @@ class DfxAppProvider:
         self,
         headers: httpx.Headers,
         *,
-        counted: bool = True,
         resource: str = hub_meter.CORE,
         app: bool = False,
         installation: int | None = None,
     ) -> None:
         identity = self._meter_of(app, installation)
-        hub_meter.METER.headers(identity, headers, lane=hub_meter.READ, counted=counted, default=resource)
+        hub_meter.METER.headers(identity, headers, default=resource)  # GitHub's word; S0 counted the request
 
         def number(name: str) -> int | None:
             value = headers.get(name)
@@ -465,9 +465,13 @@ class DfxAppProvider:
         headers: Mapping[str, str],
         json: Any,
         params: Mapping[str, str | int] | None,
+        *,
+        identity: str | None = None,
     ) -> tuple[int, httpx.Headers, bytes]:
-        """One request with bounded time and size: the connect, the send, the wait for the headers and the wait for
-        each piece of the body are each bounded by the client's `TIMEOUT_SECONDS` (httpx's timeout per phase), and the
+        """One request with bounded time and size, naming `identity`, the credential it spends, so ADR-2032 S0's counter
+        counts it there (`github_calls.identified`; the meter counts no request, `hub_meter`): the connect, the send,
+        the wait for the headers and the wait for each piece of the body are each bounded by the client's
+        `TIMEOUT_SECONDS` (httpx's timeout per phase), and the
         body as a whole by one deadline of `TIMEOUT_SECONDS` from the request's start, checked after each piece, so a
         body that trickles ends with `timeout` instead of lasting as long as its pieces keep coming. The body is read
         piece by piece and refused as soon as it passes `MAX_BODY_BYTES`, never held whole first. A timeout is
@@ -479,7 +483,14 @@ class DfxAppProvider:
         try:
             with (
                 timing.outbound_call(),
-                self._http.stream(method, path, headers=dict(headers), json=json, params=dict(params or {})) as answer,
+                self._http.stream(
+                    method,
+                    path,
+                    headers=dict(headers),
+                    json=json,
+                    params=dict(params or {}),
+                    extensions=github_calls.identified(identity),
+                ) as answer,
             ):
                 for chunk in answer.iter_bytes():
                     body += chunk
@@ -514,8 +525,10 @@ class DfxAppProvider:
         headers = {"Authorization": authorization}
         if etag:
             headers["If-None-Match"] = etag
-        status, answer_headers, body = self._exchange(method, path, headers, json, params)
-        self._observe(answer_headers, counted=status != 304, resource=resource, app=app, installation=installation)
+        status, answer_headers, body = self._exchange(
+            method, path, headers, json, params, identity=self._meter_of(app, installation)
+        )
+        self._observe(answer_headers, resource=resource, app=app, installation=installation)
         now = self._clock()
         until = _hold_until(status, answer_headers, body, now)
         if until is not None and status in (403, 429):

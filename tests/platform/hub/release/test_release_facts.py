@@ -106,7 +106,8 @@ def test_every_read_of_the_release_facts_is_in_the_hub_meter(monkeypatch: pytest
         5000,
         3000,
     )
-    assert (dict(taken.counted), dict(taken.held), dict(taken.longest)) == ({"read": 3}, {"read": 2}, {"read": 120})
+    # the `403` of GitHub's rate limit is no counted request (ADR-2032 S0, the one count the meter takes), but a hold
+    assert (dict(taken.counted), dict(taken.held), dict(taken.longest)) == ({"read": 2}, {"read": 2}, {"read": 120})
     # a token source without an installation (a test's fake) is measured nowhere
     reader(Tokens("o"), answer()).read_one("o", NUMBER)
     assert meter.drain() == []

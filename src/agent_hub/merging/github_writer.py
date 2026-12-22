@@ -170,13 +170,20 @@ class AppWriter:
     ) -> httpx.Response:
         """One call with a token of the request's repository and `scope`; a 401 drops that token at the provider and
         asks once more."""
+        from agent_hub import github_calls  # noqa: PLC0415 - as in `__init__`, so the module's imports stay as they are
+
         token = self._token(request, scope)
-        answer = self._client.request(method, path, headers={"Authorization": f"token {token}"}, **options)
+        named = github_calls.identified(self._identity())  # S0 counts the request under its credential
+        answer = self._client.request(
+            method, path, headers={"Authorization": f"token {token}"}, extensions=named, **options
+        )
         self._measure(path, answer)
         if answer.status_code == 401:
             self._tokens.drop(request.repo, scope, token, org=request.org)
             token = self._token(request, scope)
-            answer = self._client.request(method, path, headers={"Authorization": f"token {token}"}, **options)
+            answer = self._client.request(
+                method, path, headers={"Authorization": f"token {token}"}, extensions=named, **options
+            )
             self._measure(path, answer)
         return answer
 
@@ -184,8 +191,8 @@ class AppWriter:
         return getattr(self._tokens, "meter_identity", None)
 
     def _measure(self, path: str, answer: httpx.Response) -> None:
-        """The answer in the hub's meter (`hub_meter`, lane `write`, ADR-1914 section 2a): one counted request with
-        GitHub's rate headers, and a held one when GitHub refused it for its rate limit."""
+        """The answer in the hub's meter (`hub_meter`, lane `write`, ADR-1914 section 2a): GitHub's rate headers, and a
+        held request when GitHub refused it for its rate limit; the request itself ADR-2032 S0 counts (`_call`)."""
         resource = hub_meter.GRAPHQL if path == "/graphql" else hub_meter.CORE
         identity, now = self._identity(), time.time()
         hub_meter.measure(

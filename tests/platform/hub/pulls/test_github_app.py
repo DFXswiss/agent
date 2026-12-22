@@ -771,7 +771,8 @@ def test_a_rate_limited_exchange_is_a_wait_on_the_app_s_bucket_not_the_installat
     found = {(item.identity, item.resource): item for item in meter.drain()}
     assert set(found) == {("app:42", "core")}
     taken = found[("app:42", "core")]
-    assert (dict(taken.counted), dict(taken.held), dict(taken.longest)) == ({"read": 1}, {"read": 1}, {"read": 600})
+    # a refusal for GitHub's rate limit is no counted request (ADR-2032 S0, the one count the meter takes), but a hold
+    assert (dict(taken.counted), dict(taken.held), dict(taken.longest)) == ({}, {"read": 1}, {"read": 600})
 
 
 def test_the_guard_s_refusal_of_an_exchange_counts_in_the_app_s_bucket(

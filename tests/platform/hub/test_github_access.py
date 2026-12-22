@@ -288,7 +288,8 @@ def test_the_installation_s_own_client_is_in_the_hub_meter(monkeypatch: pytest.M
     assert set(taken) == {own_identity, app_identity}
     own = taken[own_identity]
     assert (own.resource, own.limit, own.remaining, own.reset) == ("core", 15000, 0, 1800000600)
-    assert (dict(own.counted), dict(own.held), dict(own.longest)) == ({"read": 2}, {"read": 1}, {"read": 600})
+    # the `403` of GitHub's rate limit is no counted request (ADR-2032 S0, the one count the meter takes), but a hold
+    assert (dict(own.counted), dict(own.held), dict(own.longest)) == ({"read": 1}, {"read": 1}, {"read": 600})
     app = taken[app_identity]
     assert (app.resource, app.limit, app.remaining, app.reset) == ("core", 5000, 4999, 1800003000)
     assert (dict(app.counted), dict(app.held)) == ({"read": 1}, {})
