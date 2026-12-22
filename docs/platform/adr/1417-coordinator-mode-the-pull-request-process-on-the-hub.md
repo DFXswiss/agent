@@ -335,6 +335,30 @@ DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and
 - A decision keeps the global audit lock behind every read (ADR-1191 section 3): every pull request of the task is read and decided first, then the pass's one wake (a start audits its session), then the state's write and the audit rows of every pull request.
 - No new rule, refusal or gate: each pull request goes through the steps of section 3 as before, except that only the newest gets new carry-over judgements and scopes (above).
 
+## Addendum 2026-12-22: the hand-back
+
+The machine drives only the pull requests of section 2 (a link of role `created` or by the title, in a listed, coordinated repository).
+A task in the mode that takes part in another pull request - one it pushed to, rebased, resolved, adopted or was asked to work on, or one of a repository the hub does not coordinate - got no job for it and sat in `start`, while its brief told it to end its turn and wait for jobs: a silent stall.
+This addendum is one rule on the outcome, not on the kind of pull request or role.
+
+- **The rule.**
+  When the task's newest main session has ended its turn (`idle`, `suspended`) or is gone (addendum "No silent stall"), every open pull request the task takes part in that the machine does not drive for it gets exactly one job `hand_back` (`store.hand_backs`).
+  "Takes part in" is a row of the task in `hub.pr_involvement` in a working role (`agent_hub.contexts.watch.WORKING_ROLES`), one pull request per opaque place `(epoch, tag)`; "open" is a link (`hub.pr_link`), if any, without an outcome, and a pull request the hub keeps that is open.
+  The job names the reason: the machine's start reason of that pull request (`store.start_reason_of`) where a row of the place names it in the clear (`hub.core_pull_task`, written only for a listed, coordinated core repository), else `not_core` - the hub does not coordinate its repository.
+  A pull request of the task's own `created` or title link in a coordinated repository is the machine's once the reader read it, so a reason of the reader (`read_failed`, `read_throttled`, `not_read_yet`) counts only `READ_BOUND` (the supervision's bound of an unread pull request, ADR-1490, reused) after the task's newest working row of it; `not_tied` and `not_core` count at once.
+- **Once.**
+  The hand-back is kept in the driver state's `others` under the place's opaque key `link:<epoch>:<tag>`, never by repository and number, with the repository and number where the hub knows them; a later pass gives no second job, also once the machine drives that pull request, and the state drops out once the link has an outcome or the hub keeps the pull request closed.
+  It is one job of the task like every other: after the machine's own jobs, one job whose turn may still run at a time (`store._one_job`), offered again and woken as every job (addendum "No silent stall"), and audited `task.mode_driver {mode, step: handed_back, job: hand_back, head?, number?}` with its reason on the row after it.
+- **The job.**
+  Its text (`texts.hand_back`) names the pull request - by repository and number where the hub knows them, else by the task's rows of it, whose ID is that of their operation - and the reason, and tells the session to run that pull request's process itself as without the mode (the repository's rules, Review 1, the light checks, Review 2, Ready), waiting for what it starts inside its turn.
+  The session's brief (images/harness/RULES.md, "Working mode: coordinator", point 4) says the same.
+- **A normal task from then on.**
+  ADR-1517's guard (its rule 2, also the listing of its notices) and the supervision (ADR-1490, `facts.coordinator`) count the task as a normal one for a core pull request it handed back and the machine does not drive (`store.handed_back`); its other pull requests stay the hub's.
+- **Limits.**
+  A row that carries no pull request in the clear (a person's row, a row of an older device) is tied through another row of the same place where one carries it; a place no row names is `not_core`, also for a coordinated repository whose pull request the task names only by its title.
+  A pull request of a workgroup gets a new place with a new epoch, and with it a hand-back of its own.
+- No new switch, bound or refusal: the sweep (`coordinator.sweep`, not a route) reads one indexed statement more per task.
+
 ## Later
 
 One line each, for separate tasks after the comparison with established systems:

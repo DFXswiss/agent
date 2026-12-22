@@ -1250,7 +1250,12 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    you see them with your next prompt.
 3. Never close or replace the pull request, never open a second one for the same change, and request no
    `github.merge` unless a job names it: in this mode the hub decides the merge.
-4. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it; then the sections above
+4. A job `hand_back` hands one pull request back to you: the hub gives no job for it and names why (for example
+   `not_core`: the hub does not coordinate its repository).
+   Run that pull request's process yourself as without this mode - the repository's rules, Review 1, the light checks,
+   Review 2 and Ready - and wait for what you start inside your turn; points 1 to 3 no longer hold for it, and the hub
+   counts this task as a normal one for it.
+5. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it; then the sections above
    apply again.
 
 ## Process analysis

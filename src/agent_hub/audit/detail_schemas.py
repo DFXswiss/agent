@@ -4485,6 +4485,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "closing",
                         "ask",
                         "write_back",
+                        "hand_back",
                     ],
                 }
             ],

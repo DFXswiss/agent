@@ -57,7 +57,7 @@
       "$ref": "../common.json#/$defs/time"
     },
     "job": {
-      "description": "ADR-1417: only from the hub's driver of the mode coordinator - the kind of the job the row is about",
+      "description": "ADR-1417: only from the hub's driver of the mode coordinator - the kind of the job the row is about; hand_back hands a pull request the task takes part in and the hub gives no job for back to the session, once (addendum The hand-back, step handed_back, its reason on the row after it)",
       "type": "string",
       "enum": [
         "review_1",
@@ -68,16 +68,17 @@
         "conflict",
         "closing",
         "ask",
-        "write_back"
+        "write_back",
+        "hand_back"
       ]
     },
     "head": {
-      "description": "ADR-1417: with job - the head SHA of the pull request the job is for",
+      "description": "ADR-1417: with job - the head SHA of the pull request the job is for; none on a hand_back row of a pull request the hub keeps no head of",
       "type": "string",
       "pattern": "^[0-9a-f]{40}$"
     },
     "number": {
-      "description": "ADR-1417: only on a row of a pull request of the task besides its newest one, also its last row closed once it is merged or closed - that pull request's number (addendum Every open pull request)",
+      "description": "ADR-1417: only on a row of a pull request of the task besides its newest one, also its last row closed once it is merged or closed - that pull request's number (addendum Every open pull request); on a handed_back row only for a pull request the hub ties to a core repository",
       "type": "integer",
       "minimum": 1
     }

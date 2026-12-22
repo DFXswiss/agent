@@ -1,0 +1,313 @@
+"""ADR-1417 addendum "The hand-back": a task in the working mode `coordinator` that has ended its turn and takes part in
+an open pull request the machine gives no job for gets exactly one job `hand_back` naming why, and ADR-1517's guard and
+the supervision count it as a normal task for that pull request from then on.
+
+One table drives every case: every start reason of the machine (`agent_hub.automerge.reads.READ_REASONS`) by every
+working role (`agent_hub.contexts.watch.WORKING_ROLES`), each through the real paths - the operation registered and
+finished through the device API, the involvement through `POST /v1/device/pr-involvement` (a person's row through
+`POST /v1/workgroups/{wg}/pr-involvement`), the sweep (`coordinator.jobs.sweep`) and the job through
+`GET /v1/device/notices`. A new reason or role without its entry fails the table's own test."""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.automerge import reads
+from agent_hub.contexts.watch import WORKING_ROLES
+from agent_hub.coordinator import machine, store, texts
+from agent_hub.db.pool import transaction
+from agent_hub.openpulls import store as openpulls
+from agent_hub.sessions.effects import Effects
+from agent_hub.supervision import facts as supervision
+from agent_hub.supervision.facts import HEAD_ROLES
+from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
+from tests.platform.hub.contexts.test_pr_involvement import REPO, TAG, ask, done, involve
+from tests.platform.hub.coordinator.test_coordinator import _driver, _jobs, _now, _on, _post, _session, _sweep
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.support import audit_rows
+
+__all__ = ["core_org"]
+
+CORE = REPO.lower()
+NUMBER = 544
+PULL = {"repo": REPO, "number": NUMBER}
+ELSEWHERE = {"repo": "example-org/unlisted", "number": 7}
+"""A pull request of a repository the hub does not list: the device's row writes no task link (`link_operation`)."""
+HEAD = "d" * 40
+LATER = store.HAND_BACK_AFTER + timedelta(seconds=1)
+KEY = store.hand_key(1, TAG)
+
+
+def _repo(ops: Ops, **columns: Any) -> str:
+    """A listed, coordinated core repository of the hub's state (the hub's list, ADR-1137), its reader as `columns`."""
+    repo = new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, %s, now(), 'ok', 60, false)",
+        repo,
+        ops.desk.org,
+        CORE,
+    )
+    if columns:  # in one statement: the reader's columns are checked together
+        named = ", ".join(f"{name} = %s" for name in columns)
+        ops.desk.execute(f"UPDATE hub.core_repo SET {named} WHERE id = %s", *columns.values(), repo)
+    return repo
+
+
+def _read(ops: Ops, repo: str) -> None:
+    """The reader's row of the pull request (`hub.core_pull`): the hub keeps it open at `HEAD`."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
+        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile')",
+        new_id(),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        HEAD,
+    )
+
+
+OPERATIONS = {
+    "created": "github.create_pull_request",
+    "adopted": "github.create_pull_request",
+    "pushed": "github.push",
+    "rebased": "github.rebase",
+    "resolved_conflicts": "github.merge_base",
+    "asked": None,
+}
+"""How a task takes part in each working role: the operation of a device's row, or a person's row (`asked`)."""
+
+
+def _take_part(ops: Ops, task: str, session: str, role: str, pull: dict[str, Any]) -> str:
+    """The task's row in `role` (`OPERATIONS`), naming `pull` in the clear where a device's row does (a person's row
+    names none); its ID."""
+    op_type = OPERATIONS[role]
+    if op_type is None:
+        row = new_id()
+        assert ask(ops, task, id=row)[0] == 201
+        return row
+    operation = done(ops, session, op_type)
+    assert involve(ops, session, operation, role, pull=pull) == (200, {"replayed": False})
+    return operation
+
+
+@dataclass(frozen=True)
+class Case:
+    """How a reason comes about for a pull request the task takes part in with `role`: `setup` makes the repository and
+    the task's rows and answers the hub's row of the repository (None: none); `read` is whether the hub keeps the pull
+    request (its guard and the supervision only decide such ones)."""
+
+    setup: Callable[[Ops, str, str, str], str | None]
+    read: bool = False
+
+
+def _not_core(ops: Ops, task: str, session: str, role: str) -> str | None:
+    _take_part(ops, task, session, role, ELSEWHERE)
+    return None
+
+
+def _not_tied(ops: Ops, task: str, session: str, role: str) -> str | None:
+    # the pull request is read, and the task's row names it, but the task neither opened it nor names it in its title
+    repo = _repo(ops)
+    _read(ops, repo)
+    if role == "asked":  # a person's row names no pull request: the task's read of it does
+        operation = done(ops, session, "github.get_pull_request")
+        assert involve(ops, session, operation, "read", pull=PULL)[0] == 200
+    _take_part(ops, task, session, role, PULL)
+    return repo
+
+
+def _reader(**columns: Any) -> Callable[[Ops, str, str, str], str | None]:
+    """The task opened the pull request in a coordinated repository whose reader has not read it (`columns`): only a
+    reason of the reader, which counts `HAND_BACK_AFTER` after the task's newest row of it."""
+
+    def setup(ops: Ops, task: str, session: str, role: str) -> str | None:
+        repo = _repo(ops, **columns)
+        _take_part(ops, task, session, "created", PULL)
+        if role != "created":
+            _take_part(ops, task, session, role, PULL)
+        return repo
+
+    return setup
+
+
+CASES: dict[str, Case] = {
+    "not_core": Case(_not_core),
+    "not_tied": Case(_not_tied, read=True),
+    "read_failed": Case(_reader(reader="not_configured", reconcile_seconds=None)),
+    "read_throttled": Case(
+        _reader(reader="throttled", reconcile_seconds=None, reader_reset_at=datetime(2026, 12, 22, 23, 0, tzinfo=UTC))
+    ),
+    "not_read_yet": Case(_reader()),
+}
+"""Every start reason of the machine (`reads.READ_REASONS`) with how it comes about."""
+IMPOSSIBLE = {("not_tied", "created")}
+"""A `created` row of the task ties the pull request to it (`store._PULLS`): it is never `not_tied`."""
+
+
+def test_the_table_names_every_reason_and_every_role() -> None:
+    """A new reason or working role fails here until the table has its entry."""
+    assert set(CASES) == set(reads.READ_REASONS)
+    assert set(OPERATIONS) == set(WORKING_ROLES)
+    assert set(texts.HAND_BACK_REASON) == set(reads.READ_REASONS)
+    assert set(store.LASTING) <= set(reads.READ_REASONS)
+
+
+def _hand_backs(ops: Ops) -> list[dict[str, Any]]:
+    return [item for item in _jobs(ops) if item["text"].startswith("Platform job hand_back ")]
+
+
+def _guard(ops: Ops, repo: str, now: datetime) -> openpulls.Step:
+    with transaction(ops.hub.pool) as connection:
+        return openpulls.step(
+            connection,
+            UUID(repo),
+            NUMBER,
+            now,
+            online_seconds=ops.hub.app.state.hub.config.device_online_seconds,
+            effects=Effects(),
+        )
+
+
+def _supervised(ops: Ops, task: str, now: datetime) -> list[tuple[int, bool]]:
+    with transaction(ops.hub.pool) as connection:
+        found = supervision.read(connection, UUID(task), now)
+    assert found is not None
+    return [(pull.number, pull.handed) for pull in found.pulls]
+
+
+@pytest.mark.parametrize(
+    ("reason", "role"),
+    [pair for pair in itertools.product(reads.READ_REASONS, WORKING_ROLES) if pair not in IMPOSSIBLE],
+)
+def test_one_hand_back_per_pull_request_the_machine_gives_no_job_for(
+    ops: Ops, core_org: CoreOrg, reason: str, role: str
+) -> None:
+    core_org(ops.scene.org)
+    case = CASES[reason]
+    task, session = _on(ops)
+    assert ops.desk.prompt(ops.scene.writer, task).status_code == 200  # a person's input: the supervision decides
+    repo = case.setup(ops, task, session, role)
+    now = _now(ops)
+    # the session's turn runs: no hand-back
+    _sweep(ops, now)
+    assert store.HANDED not in str(_driver(ops, task))
+    _session(ops, session, "idle")
+    if case.read and role != "asked":  # the mode leaves the pull request to the hub: so does the guard (its rule 2)
+        assert _guard(ops, str(repo), now + LATER) == openpulls.Step("left", why="working")
+    if reason not in store.LASTING:
+        # a reason of the reader counts only after the bound: the machine may still drive the pull request
+        _sweep(ops, now + timedelta(minutes=1))
+        assert _hand_backs(ops) == []
+    _sweep(ops, now + LATER)
+    [job] = _hand_backs(ops)
+    assert f"({reason}: {texts.HAND_BACK_REASON[reason]})" in job["text"]
+    assert texts.HAND_BACK_STEPS[1] in job["text"]
+    kept = _driver(ops, task)[store.OTHERS][KEY]
+    assert (kept["step"], kept["order"]["kind"], kept["order"]["reason"]) == ("handed_back", "hand_back", reason)
+    assert role in [entry[1] for entry in kept["order"]["involved"]]
+    if case.read:
+        assert job["text"].startswith(
+            f"Platform job hand_back of the working mode coordinator for pull request {CORE}#"
+        )
+    elif reason == "not_core":
+        assert "the pull request this task took part in through " in job["text"]
+    # a repeat gives no second job, also once the first one was delivered
+    _sweep(ops, now + LATER + timedelta(minutes=1))
+    assert [item["id"] for item in _hand_backs(ops)] == [job["id"]]
+    assert _post(ops, job["id"], session).status_code == 200
+    _sweep(ops, now + LATER + timedelta(minutes=2))
+    assert _hand_backs(ops) == []
+    # audited once: the job's row, then its reason's row (with the failed read of a reason of the reader)
+    handed = [
+        row[3]
+        for row in audit_rows(ops.desk, "task.mode_driver")
+        if row[0] == "hub" and row[3]["step"] == "handed_back"
+    ]
+    number = {} if reason == "not_core" else {"number": NUMBER}
+    first = {"mode": "coordinator", "step": "handed_back"}
+    assert handed[0] == {**first, "job": "hand_back", **({"head": HEAD} if case.read else {}), **number}
+    assert len(handed) == 2
+    assert {key: handed[1][key] for key in ("mode", "step", "reason")} == {**first, "reason": reason}
+    assert handed[1].get("number") == number.get("number")
+    if case.read and role != "asked":
+        # from now on a normal task for this pull request: the guard tells its session, the supervision decides it
+        assert _guard(ops, str(repo), now + LATER + timedelta(minutes=3)).kind == "notice"
+        if role in HEAD_ROLES:
+            assert _supervised(ops, task, now + LATER + timedelta(minutes=3)) == [(NUMBER, True)]
+
+
+def test_a_pull_request_the_machine_drives_is_not_handed_back(ops: Ops, core_org: CoreOrg) -> None:
+    """The task opened the pull request and the hub reads it: the machine drives it (`store._PULLS`), so it gets the
+    machine's jobs and no hand-back; the guard and the supervision leave it to the mode."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    repo = _repo(ops)
+    _take_part(ops, task, session, "created", PULL)
+    _take_part(ops, task, session, "pushed", PULL)
+    _read(ops, repo)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now + LATER)
+    [job] = _jobs(ops)
+    assert job["text"].startswith(f"Platform job review_1 of the working mode coordinator for pull request {CORE}#")
+    assert store.OTHERS not in _driver(ops, task)
+    assert _guard(ops, repo, now + LATER) == openpulls.Step("left", why="working")
+    assert _supervised(ops, task, now + LATER) == []
+
+
+def test_a_hand_back_drops_out_once_its_pull_request_has_an_outcome(ops: Ops, core_org: CoreOrg) -> None:
+    """The link of the pull request (written by the row of `github.create_pull_request`) got an outcome: the hand-back
+    is no longer kept, and no new one comes."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    _take_part(ops, task, session, "created", ELSEWHERE)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now)
+    assert _driver(ops, task)[store.OTHERS][KEY]["order"]["reason"] == "not_core"
+    ops.desk.execute(
+        "UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now() WHERE tag = %s", TAG
+    )
+    _sweep(ops, now + timedelta(minutes=1))
+    assert store.OTHERS not in _driver(ops, task)
+    _sweep(ops, now + timedelta(minutes=2))
+    assert _hand_backs(ops) == []
+
+
+def test_the_hand_back_text_names_the_pull_request_as_far_as_the_hub_can() -> None:
+    order = machine.Order(
+        id=UUID(int=7),
+        kind=machine.HAND_BACK,
+        head="",
+        at=datetime(2026, 12, 22, 12, 0, tzinfo=UTC),
+        reason="not_core",
+        involved=(("0193002d-0000-7000-8000-000000000042", "pushed"),),
+    )
+    unnamed = texts.text(order, None, None)
+    assert unnamed.splitlines()[0] == (
+        "Platform job hand_back of the working mode coordinator for the pull request this task took part in through"
+        " 0193002d-0000-7000-8000-000000000042 (pushed) (the ID of an operation, or of a person's request for the role"
+        f" asked) (job {order.id}):"
+    )
+    assert machine.Order.of(order.json()) == order
+    named = texts.text(order, CORE, NUMBER).splitlines()
+    assert (
+        named[0]
+        == f"Platform job hand_back of the working mode coordinator for pull request {CORE}#{NUMBER} (job {order.id}):"
+    )
+    assert named[1:] == [
+        texts.HAND_BACK_STEPS[0].format(reason="not_core", why=texts.HAND_BACK_REASON["not_core"]),
+        *texts.HAND_BACK_STEPS[1:],
+        texts.HAND_BACK_END,
+    ]
