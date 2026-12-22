@@ -1055,3 +1055,38 @@ def test_a_report_that_meets_a_poll_of_its_ticket_waits_for_it_and_never_deadloc
         connection.execute("SELECT 1 FROM hub.run_placement WHERE id = %s FOR UPDATE", (pid,))
     reporter.join(10)
     assert answers == [200]
+
+
+def test_a_poll_of_a_run_that_places_nothing_never_waits_for_the_placement_lock(scene: Moves) -> None:
+    """Review 2 of #1776 on 35a511f: the poll of a run ticket with a live attempt (every 2 s while the workspace
+    streams) and of a closed one (every 5 s while the run runs) place nothing, so they answer without the placement lock
+    (`starts._unjudged_run`), as develop's polls of kinds `work` and `ci` do since #1850; asserted while another
+    transaction holds the global audit lock that a judgement would wait for."""
+    import threading  # noqa: PLC0415
+
+    from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
+
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    assert answer["state"] == "placed"
+    _, other = scene.task(state="working")
+    other_op = operation(scene, other)
+    assert poll(scene, other, other_op).status_code == 200  # placed or waiting: the close below ends it either way
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=run(other, other_op, action="close")).json()["state"] == "closed"
+
+    def under_the_lock(body: dict[str, Any]) -> dict[str, Any]:
+        found: list[dict[str, Any]] = []
+        asker = threading.Thread(target=lambda: found.append(client.post(PATH, json=body).json()))
+        with scene.desk.hub.pool.connection() as writer, writer.transaction():
+            writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            asker.start()
+            asker.join(10)  # answered while the lock is still held: the poll never asked for it
+            assert found, body
+        return found[0]
+
+    live = under_the_lock(run(session, op))
+    assert (live["state"], live["placement_id"]) == ("placed", answer["placement_id"])
+    assert live["placement_state"] == "placed"
+    assert under_the_lock(run(other, other_op))["state"] in {"closed", "placed"}

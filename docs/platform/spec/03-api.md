@@ -4888,12 +4888,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The hub weighs the disk of the size with the device's disk figures (contracts/changes/WORK-DISK.md): no grant while it does not fit the caller's device now, no move to a target where it does not fit now.
     The answer `impossible` is `{state, reason, need_mib, max_mib, message}`.
     `impossible` with `reason` `disk`: no device the session may use can ever hold the disk; with `wait`: the ticket waited for the disk or the move of its task longer than 300 s; the ticket is closed with it.
+    A run ticket ends `impossible` with `wait` also when it waited `ineligible` longer than 300 s from the end of its last attempt, or when five of its attempts ended before their start (`starts.attempts`, ADR-1776 section 6).
     A work grant belongs to the session's device; a run's grant names the device its attempt is placed on until that device accepts it and holds its VM.
     A CI caller on another device needs a workgroup assignment and a pull-request link of the session.
     Each device can collect and close only its own tickets.
     The hub derives the RAM from the device class and the requested cores.
     Only a judgement, which may grant, takes the placement lock (the global audit lock), before the task and session rows, and takes those rows `SKIP LOCKED` (`agent_hub.capacity.starts`, "Lock order"); a new ticket, a due `poll` and every `refuse` are judged.
     A `close` answers without that lock and without either row; the `poll` of a live grant, of a ticket before its retry time and of a ticket whose task's release was asked answers without that lock and takes the same rows `SKIP LOCKED` and the ticket (`starts._unjudged`, ADR-1191).
+    The `poll` of a run ticket that places nothing - a closed ticket, one with a live attempt, one before its retry time - answers without that lock the same way (`starts._unjudged_run`); a new run ticket and a due one without a live attempt are judged under it.
     While another writer holds either row, a `poll` or `refuse` answers `503 unavailable` with `Retry-After: 1` and changes nothing; the runner sends the same action again, and a `close` needs neither row.
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`), a run's attempts in `hub.run_placement`; see 13-work-vm.md §2, §7 and §12.2a.
 - Endpoint: `POST /v1/device/run-placements/report` **(ADR-1776)**

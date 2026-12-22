@@ -25,7 +25,10 @@ is serialized by the session row it holds, as in the judged path, and a grant is
 placement lock, so the one open grant of a device and the order of its tickets hold. A new ticket and a ticket the
 unlocked read finds due (no live grant, no release asked, its retry time passed) go to the judged path at once,
 which reads every row again under the lock; one that became due after that read is handed over as well, after the
-savepoint of `_unjudged` is rolled back, so the request takes the placement lock while it holds no row. Before this,
+savepoint of `_unjudged` is rolled back, so the request takes the placement lock while it holds no row. A poll of a
+ticket of kind `run` (ADR-1776) takes the same way through `_unjudged_run`: a closed ticket, a ticket with a live
+attempt (placed, accepted or running) and a ticket before its retry time answer without the placement lock; a new run
+ticket and a due one without a live attempt are judged under it (`_dispatch_run`). Before this,
 every poll queued behind every audit writer (production 2026-12-19: 6090 of 6093 work starts over 100 ms in four
 minutes, the advisory lock their slowest statement).
 
@@ -443,7 +446,7 @@ def _run_sizes(cpus: int, classes: tuple[str, ...]) -> tuple[int, int]:
     return max(memory_mib(cpus, name) for name in classes), max(disk.need_mib(cpus, name) for name in classes)
 
 
-def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting and ended tickets answer apart
+def _dispatch_run(  # noqa: PLR0911, PLR0912 - closed, duplicate, placed, waiting, ended and unjudged answer apart
     db: room.Connection,
     device: UUID,
     req: Request,
@@ -452,8 +455,11 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting and end
     *,
     task: TaskRow,
     key: tuple[Any, ...],
+    judge: bool = True,
 ) -> dict[str, Any]:
-    """The admission of a `test.run` (kind `run`): never the legacy path of `_dispatch_legacy`.
+    """The admission of a `test.run` (kind `run`): never the legacy path of `_dispatch_legacy`. With `judge` False
+    (`_unjudged_run`, without the placement lock) it answers only what places nothing and raises `_Judge` where a
+    judgement is due: a new ticket, or an open ticket without a live attempt whose retry time has passed.
 
     The operation is verified first (`runplace.check_operation`: a `test.run` of the authenticated session, its task
     and its device, accepted or executing, and the cores every earlier ticket of it named). The ticket is bound to it
@@ -475,6 +481,8 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting and end
     if row is None:
         if req.action != "poll":
             return {"state": "closed"}
+        if not judge:
+            raise _Judge  # a new ticket is judged at once
         inserted = db.execute(
             "INSERT INTO hub.work_start(session_id,ticket,caller,kind,cpus,memory_mib,disk_mib,created_at,"
             "expires_at,retry_at,operation_id) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING seq",
@@ -498,6 +506,8 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting and end
     )
     if retry > now:
         return {"state": "unplaced", "reason": judged or PENDING}
+    if not judge:
+        raise _Judge  # due: judged under the placement lock, after `_unjudged_run`'s savepoint is rolled back
     failed, last_ended = runplace.failed_attempts(db, seq)
     # the backstop counts a wait without an attempt: from the end of the ticket's last attempt
     waiting_since = created if last_ended is None else max(created, last_ended)
@@ -661,8 +671,8 @@ def _unjudged(
     without a live grant whose retry time has passed. The rows are taken in the order and with the `SKIP LOCKED` of
     the judged path; the branches are those of `dispatch` after the lock, so the answer is the one the judged path
     would give - except for a closed ticket, which answers `closed` before the size and session checks (it is final
-    either way). A ticket of kind `run` is always judged: its size, grant and attempt follow its target, which only the
-    judged path reads (`_dispatch_run`, ADR-1776)."""
+    either way). A ticket of kind `run` has its own form (`_unjudged_run`, ADR-1776): its size, grant and attempt
+    follow its target."""
     key = (req.session_id, req.ticket, device, req.kind)
     if req.action != "poll" or req.kind == "run":
         return None
@@ -741,6 +751,45 @@ def _unjudged_locked(
     return {"state": "waiting"}
 
 
+RUN_PEEK = (
+    "SELECT w.closed_at IS NOT NULL, w.retry_at > %s, EXISTS (SELECT 1 FROM hub.run_placement p"
+    " WHERE p.work_start = w.seq AND p.state IN ('placed','accepted','running'))"
+    " FROM hub.work_start w WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
+)
+"""The unlocked read of a run ticket (`_unjudged_run`): closed, before its retry time, with a live attempt (the
+primary key and the unique index `run_placement_live`)."""
+
+
+def _unjudged_run(
+    db: room.Connection, device: UUID, req: Request, now: datetime, online: int, *, task_id: UUID
+) -> dict[str, Any] | None:
+    """The answer to a poll of a run ticket that places nothing, without the placement lock (module docstring,
+    "Without the placement lock", ADR-1776), or None when it is to be judged. A closed ticket answers its attempt, a
+    ticket with a live attempt that attempt (its lease settled, its ticket's time renewed), a ticket before its retry
+    time its wait: none of them grants or places, as the report and the cancel of an attempt write its rows without
+    that lock. A new ticket, and an open one without a live attempt whose retry time has passed, go to the judged path
+    (`_dispatch_run` under the lock); one that became due after the unlocked read is handed over the same way, after the
+    savepoint is rolled back, so the request takes the placement lock while it holds no row."""
+    if req.action != "poll":
+        return None
+    key = (req.session_id, req.ticket, device, req.kind)
+    peek = db.execute(RUN_PEEK, (now, *key)).fetchone()
+    if peek is None:
+        return None  # a new ticket is judged at once
+    closed, early, live = peek
+    if not (closed or early or live):
+        return None  # due without a live attempt by the unlocked read: judged at once
+    try:
+        with db.transaction():
+            task, session = _lock_owner(db, device, req, task_id)
+            _task_id, state, task_state, _depth, _moved, _held = session
+            if state in runplace.SESSION_ENDED or task_state == "closed":
+                return _close(db, key, now, operation=req.operation_id)
+            return _dispatch_run(db, device, req, now, online, task=task, key=key, judge=False)
+    except _Judge:
+        return None
+
+
 def dispatch(
     db: room.Connection, device: UUID, req: Request, now: datetime, online: int, *, effects: Effects
 ) -> dict[str, Any]:
@@ -751,7 +800,10 @@ def dispatch(
     if req.action == "close":
         # only ends the caller's own ticket (and a run's live attempt): no placement lock (module docstring)
         return _close(db, key, now, operation=req.operation_id)
-    unjudged = _unjudged(db, device, req, now, task_id=task_id, vm_class=vm_class)
+    if req.kind == "run":
+        unjudged = _unjudged_run(db, device, req, now, online, task_id=task_id)
+    else:
+        unjudged = _unjudged(db, device, req, now, task_id=task_id, vm_class=vm_class)
     if unjudged is not None:
         return unjudged
     occupancy.lock(db)  # the audit lock while the request holds no row (module docstring, "Lock order")
