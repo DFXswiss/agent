@@ -55,8 +55,9 @@ def _first_pass() -> None:
 
 @pytest.fixture(autouse=True)
 def _accepted(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The release accepts the preferred model's program and every device takes the decision
-    (`policy.gates_take_decision`, ADR-1932 section 2): the hub decides the preferred model for `develop`."""
+    """The release accepts the preferred model's program and every device the hub gives gate work takes the decision
+    (`policy.gates_take_decision`, ADR-1932 section 2 as amended on 2026-12-22): the hub decides the preferred model
+    for `develop`."""
     monkeypatch.setattr(acceptance, "accepted", lambda program: program == DEVELOP.review2_program)
     monkeypatch.setattr(policy, "gates_take_decision", lambda: True)
 

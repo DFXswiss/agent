@@ -60,6 +60,7 @@ LISTED = {
         "tests/platform/doubles/model/test_packaged.py",
         "tests/platform/guest/mcp_tools/test_vmsize.py",
         "tests/platform/guest/test_schema.py",
+        "tests/platform/hub/automerge/rules/test_review2_gates_central.py",
         "tests/platform/hub/core/test_vm_size.py",
         "tests/platform/hub/mergepolicy/test_golden.py",
         "tests/platform/hub/outbox/test_cut_bodies.py",
