@@ -584,7 +584,7 @@ Every write of this part, with the reads it does before and after itself:
 - R-063, patch the title or the text: before R-037, R-035, [R-038], R-062; after R-062.
 - R-064, patch the labels: before [R-054, R-055, R-056], R-062; after R-062.
 - R-065, convert to draft: before R-062; after R-062.
-- R-066, mark ready: before R-037, R-057, R-059, R-060, R-061, then the whole Ready rule again and R-062; after R-062.
+- R-066, mark ready: before R-037, R-057, [R-058], R-059, R-060, R-061, then the whole Ready rule again and R-062; after R-062.
 - R-067, dispatch the gate: before the second R-062; after none.
 - R-071, create an issue: before P; after none.
 - R-073, patch an issue: before [R-054], R-072; after none.
