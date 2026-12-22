@@ -114,7 +114,7 @@ def test_every_link_of_an_open_task_goes_to_the_device_of_its_newest_main_sessio
         assert (entry["state"], entry["told_key"], entry["checked_at"]) == (None, None, None)
     assert found["notices"] == []
     # another device holds no session of the task: nothing for it, and its report changes nothing
-    assert watched(checkpoints, scene_.other_device) == {"items": [], "notices": []}
+    assert watched(checkpoints, scene_.other_device) == {"items": [], "notices": [], "core_repos": []}
     assert report(checkpoints, item(), device=scene_.other_device) == (200, {"items": [answer(found=False)]})
     # a failed newest main session is still watched by its device
     state(checkpoints, session, "failed")

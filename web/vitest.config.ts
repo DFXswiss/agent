@@ -8,6 +8,11 @@ import { vitestCoverage } from './e2e/fixtures/coverage-options.ts';
 
 const FULL = { lines: 100, branches: 100, functions: 100, statements: 100 };
 
+// Every run in UTC, the time zone of the CI runners: a time the page formats in the local zone (a `title` with the
+// exact time, a date near midnight) then reads the same on a developer's machine as in CI, and a reference written
+// locally cannot hold the local zone's hour (the markup references of `tests/ui/task-page`). The workers inherit it.
+process.env.TZ = 'UTC';
+
 export default defineConfig({
   plugins: [react()],
   // The production JSX transform, as in the build: the browser's coverage ranges of JSX branches then line up with

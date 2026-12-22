@@ -132,6 +132,19 @@ def reason_of(read: Read) -> tuple[str, Detail]:
     return _built(read)
 
 
+def hold(read: Read) -> Detail:
+    """What keeps the reader from keeping the repository current, as a detail of the rules 3 to 6 above, also for the
+    newest failed read with the code `rate_limited` while the reader no longer throttles: the conflict watch serves no
+    state until a read succeeds (`agent_hub.contexts.watch._reader`, its reason `reader`)."""
+    unreadable = _unreadable(read)
+    if unreadable is not None:
+        return {"source": "hub", "code": unreadable}
+    if read.reader == "throttled":
+        failure = _failure(read) if read.failure is not None else {}
+        return _kept({"source": "hub", **failure, "reset_at": _time(read.reader_reset_at)})
+    return _kept({"source": "hub", **_failure(read)})
+
+
 def _built(read: Read) -> tuple[str, Detail]:
     """The pull request is read: its build of the facts failed (8), or none of its head was built yet (9)."""
     if read.build_failure is not None:

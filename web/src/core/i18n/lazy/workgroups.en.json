@@ -56,7 +56,7 @@
   "vm-switch.session.none": "–",
   "vm-switch.open": "Switch now",
   "vm-switch.title": "Switch {vm} to the new version",
-  "vm-switch.body": "Paused sessions move along and continue from their saved state with their next message. A VM with a working session is never switched; nothing is deleted before the new VM runs.",
+  "vm-switch.body": "Paused sessions move along and continue from their saved state with their next message. A VM with a working session is never switched; a VM with paused sessions is deleted only once its new VM exists, which starts with their next message. A VM without paused sessions gets no new one: the next session of the workgroup makes it.",
   "vm-switch.sessions": "Paused sessions that move along: {count} ({ids})",
   "vm-switch.sessions.none": "No paused session moves along.",
   "vm-switch.without": "Continue without the state of this VM (what happened there since their last save is lost):",

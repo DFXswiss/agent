@@ -16,7 +16,7 @@ import type { ScopeEvents } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
 import { isRecord } from '../registry';
-import { pullOnce, type TasksContext } from '../tasks/pull';
+import { pullEvents, pullOnce, type TasksContext } from '../tasks/pull';
 
 export const TOPIC_KEY_KIND = 'topic.key';
 export const TYPE_KIND = 'type.profile';
@@ -96,18 +96,27 @@ export const selectWorkNames =
     return scope === undefined ? NO_NAMES : namesOf(scope);
   };
 
+/** Whether the signed-in person can open the sealed events of `org` (invariant 16), told apart from not knowing yet:
+ *  `unknown` while the person or the verified log is not read, `readable` with the organization scope, `none` without
+ *  it (a support person of a released workgroup). The one check of it; `orgSealed` is its yes-or-no form. */
+export const orgScope =
+  (org: string) =>
+  (state: StoreState): 'unknown' | 'readable' | 'none' => {
+    const user = state.me.userId;
+    const log = orgEntry(state.orgs, org).log;
+    if (user === null || log === null) return 'unknown';
+    return log.state.canRead(user, ORG, org) ? 'readable' : 'none';
+  };
+
 /**
  * Whether the signed-in person can open the sealed events of `org` (invariant 16): a member whose verified log gives
  * them the organization scope. A support person of a released workgroup, a person whose log is not verified yet and a
- * signed-out browser cannot.
+ * signed-out browser cannot (`orgScope` `readable`).
  */
 export const orgSealed =
   (org: string) =>
-  (state: StoreState): boolean => {
-    const user = state.me.userId;
-    const log = orgEntry(state.orgs, org).log;
-    return user !== null && log !== null && log.state.canRead(user, ORG, org);
-  };
+  (state: StoreState): boolean =>
+    orgScope(org)(state) === 'readable';
 
 /**
  * Pulls the key prefixes, the names of the own types and the names of the workflows' statuses of `org` once per
@@ -115,6 +124,13 @@ export const orgSealed =
  */
 export function loadWorkNames(context: TasksContext, org: string): Promise<number> {
   return pullOnce(context, org, org, { kinds: [TOPIC_KEY_KIND, TYPE_KIND, WORKFLOW_KIND], pages: NAME_PAGES });
+}
+
+/** Reads the key prefixes of the topics of `org` again (newest pages first): at every visit of a page that shows them -
+ *  the list of topics and the shell of a topic (WM-18; 06-web.md section 12.2a). Only while the hub has work management
+ *  on and only for a reader of the organization's scope. */
+export function readTopicKeys(context: TasksContext, org: string): Promise<number> {
+  return pullEvents(context, org, org, { kinds: [TOPIC_KEY_KIND], pages: NAME_PAGES });
 }
 
 /** The name of a resolution of the organization (ADR-906 section 1): read only by the status button (WM-08). */
