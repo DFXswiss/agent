@@ -103,6 +103,8 @@ def test_no_answer_is_a_timeout_unreachable_or_failed_and_not_known_as_counted()
     assert failure_of(httpx.ReadTimeout("slow")) == "timeout"
     assert failure_of(httpx.ConnectError("gone")) == "unreachable"
     assert failure_of(ValueError("odd")) == "failed"
+    assert failure_of(asyncio.CancelledError()) == "timeout"  # the caller's asyncio.timeout ended the wait
+    assert failure_of(KeyboardInterrupt()) == "failed"
     assert {outcome_of(status) for status in github_calls.NO_ANSWER_STATUSES} == {github_calls.NO_ANSWER}
 
 
@@ -307,3 +309,60 @@ def test_the_counter_leaves_the_route_through_the_environment_s_proxy_as_httpx_b
 def test_only_a_known_exit_is_counted() -> None:
     with pytest.raises(ValueError, match="unknown exit"):
         counted(httpx.Client(), "somewhere")
+
+
+class Slow(httpx.AsyncBaseTransport):
+    """An answer after one second (Review 1 of #2065, second pass)."""
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(1.0)
+        return httpx.Response(200)
+
+
+def test_a_request_the_caller_s_asyncio_timeout_ends_counts_once_as_no_answer(job: None) -> None:
+    """E1 sends inside `asyncio.timeout`: when it fires while `send` waits, the request left and GitHub may have
+    counted it - it counts once as `no_answer`, and the caller still gets its `TimeoutError`."""
+    calls = Calls()
+
+    async def run() -> None:
+        async with counted(httpx.AsyncClient(transport=Slow()), github_calls.READER, calls=calls) as client:
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0.1):
+                    await client.post("https://api.github.test/graphql", headers={"Authorization": TOKEN})
+
+    asyncio.run(run())
+    assert calls.snapshot() == {("reader", "job pulls.read", "graphql", "POST /graphql", "no_answer", "timeout"): 1}
+
+
+def test_a_task_cancelled_from_outside_during_send_is_counted_and_the_cancellation_goes_on(job: None) -> None:
+    calls = Calls()
+
+    async def run() -> None:
+        async with counted(httpx.AsyncClient(transport=Slow()), github_calls.DFX_APP, calls=calls) as client:
+            task = asyncio.create_task(client.get("https://api.github.test/repos/o/n"))
+            await asyncio.sleep(0.1)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert task.cancelled()
+
+    asyncio.run(run())
+    assert calls.snapshot() == {("dfx_app", "job pulls.read", "core", "GET /repos/{r}", "no_answer", "timeout"): 1}
+
+
+class Interrupted(httpx.BaseTransport):
+    """A send that a `KeyboardInterrupt` ends, a `BaseException` that is no `Exception`."""
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        raise KeyboardInterrupt
+
+
+def test_a_sync_send_ended_by_a_base_exception_is_counted_and_the_very_same_exception_goes_on(job: None) -> None:
+    calls = Calls()
+    client = counted(httpx.Client(transport=Interrupted()), github_calls.MERGE_WRITER, calls=calls)
+    with client, pytest.raises(KeyboardInterrupt) as raised:
+        client.get("https://api.github.test/repos/o/n/pulls/7")
+    assert type(raised.value) is KeyboardInterrupt
+    assert calls.snapshot() == {
+        ("merge_writer", "job pulls.read", "core", "GET /repos/{r}/pulls/*", "no_answer", "failed"): 1
+    }

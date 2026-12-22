@@ -135,9 +135,10 @@ def test_a_conditional_read_answered_not_modified_counts_no_owner() -> None:
 
 def meters(tree: ast.AST) -> list[str]:
     """Per `GitHubClient(...)` of a module - also a qualified call such as `client.GitHubClient(...)` - what it counts
-    into: `shared` for `meter=<...>.meter` or `meter=meter` (a meter the daemon or the controller keeps and a textfile
-    shows), else what is wrong: `no meter` (the client makes one of its own) or `meter of its own` (a meter built in
-    the call, such as `meter=quota.Meter()`, which nobody reads)."""
+    into: `shared` for `meter=<...>.meter` (the meter the daemon's settings, the controller or the central builds keep
+    and a textfile shows), else what is wrong: `no meter` (the client makes one of its own) or `meter of its own`
+    (anything else - a meter built in the call such as `meter=quota.Meter()`, or a plain name, which may be a local
+    `meter = quota.Meter()` nobody reads)."""
     found = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -148,9 +149,7 @@ def meters(tree: ast.AST) -> list[str]:
         given = next((keyword.value for keyword in node.keywords if keyword.arg == "meter"), None)
         if given is None:
             found.append("no meter")
-        elif (isinstance(given, ast.Attribute) and given.attr == "meter") or (
-            isinstance(given, ast.Name) and given.id == "meter"
-        ):
+        elif isinstance(given, ast.Attribute) and given.attr == "meter":
             found.append("shared")
         else:
             found.append("meter of its own")
@@ -182,7 +181,7 @@ def test_every_github_client_of_the_runner_counts_into_a_meter_a_textfile_shows(
         ("GitHubClient(meter=None)", ["meter of its own"]),
         ("GitHubClient(meter=self.meter)", ["shared"]),
         ("client.GitHubClient(meter=settings.meter)", ["shared"]),
-        ("GitHubClient(meter=meter)", ["shared"]),
+        ("meter = quota.Meter()\nGitHubClient(meter=meter)", ["meter of its own"]),
         ("OtherClient(api_url=u)", []),
     ],
 )

@@ -42,12 +42,13 @@ The labels:
 - `outcome`: whether GitHub counted the request against the quota, in the words of the runner's
   `agent_runner_github_requests_total`: `counted` (every answer GitHub gave but a `304`, a `404` and a refusal
   included), `not_modified` (a `304` to a conditional request, which GitHub does not count) and `no_answer` (a timeout,
-  a connection that failed or any other error before an answer: whether GitHub counted it is not known, so it is kept
-  apart from both).
+  a cancellation, a connection that failed or any other error before an answer: whether GitHub counted it is not
+  known, so it is kept apart from both).
 - `status`: the answer itself: `ok` (any `2xx` or `3xx` but `304`), `not_modified` (`304`), `unauthorized` (`401`),
   `not_found` (`404`), `rate_limited` (a `403` or `429` naming GitHub's rate limit), `refused` (any other `4xx`),
-  `server_error` (`5xx`), and without an answer `timeout`, `unreachable` (any other error of httpx's transport) or
-  `failed` (any other error).
+  `server_error` (`5xx`), and without an answer `timeout` (httpx's timeout, or a cancellation of the waiting call such
+  as the caller's `asyncio.timeout`), `unreachable` (any other error of httpx's transport) or `failed` (any other
+  exception, a `KeyboardInterrupt` or `SystemExit` included); the exception itself always goes on unchanged.
 
 The counts live in the hub process only, like `agent_hub.pulls.metrics`: cumulative since the start, no database
 statement, nothing in any request path. The job `storage.textfile` writes them every minute as
@@ -65,6 +66,7 @@ S7 changes those queries (ADR-2032 plan, section 11, F4).
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import re
 import threading
@@ -205,9 +207,10 @@ def status_of(status: int, headers: Mapping[str, str]) -> str:
 
 
 def failure_of(error: BaseException) -> str:
-    """The `status` label of a request that got no answer: `timeout`, `unreachable` (another error of httpx's
-    transport) or `failed`."""
-    if isinstance(error, httpx.TimeoutException):
+    """The `status` label of a request that got no answer: `timeout` (httpx's timeout, or `asyncio.CancelledError`:
+    the caller's `asyncio.timeout` or another cancellation ended the wait), `unreachable` (another error of httpx's
+    transport) or `failed` (anything else, a `KeyboardInterrupt` or `SystemExit` included)."""
+    if isinstance(error, httpx.TimeoutException | asyncio.CancelledError):
         return "timeout"
     return "unreachable" if isinstance(error, httpx.TransportError) else "failed"
 
@@ -313,7 +316,7 @@ def counted[ClientT: (httpx.Client, httpx.AsyncClient)](
     def send(request: httpx.Request, *args: Any, **kwargs: Any) -> httpx.Response:
         try:
             response = original(request, *args, **kwargs)
-        except Exception as error:
+        except BaseException as error:  # counted, then the very same exception goes on: nothing is swallowed
             into.count(exit_name, request, failure_of(error))
             raise
         into.count(exit_name, request, status_of(response.status_code, response.headers))
@@ -326,10 +329,11 @@ def counted[ClientT: (httpx.Client, httpx.AsyncClient)](
 async def _measured(
     into: Calls, exit_name: str, request: httpx.Request, sending: Awaitable[httpx.Response]
 ) -> httpx.Response:
-    """Await the asynchronous `send` of `request` and count it (`counted`)."""
+    """Await the asynchronous `send` of `request` and count it (`counted`); a cancellation - the caller's
+    `asyncio.timeout` firing while `send` waits - counts as `no_answer` and goes on unchanged."""
     try:
         response = await sending
-    except Exception as error:
+    except BaseException as error:  # counted, then the very same exception goes on: nothing is swallowed
         into.count(exit_name, request, failure_of(error))
         raise
     into.count(exit_name, request, status_of(response.status_code, response.headers))

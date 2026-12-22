@@ -347,8 +347,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_hub_github_requests_total` (every request of the hub to GitHub, by exit of `github-request-inventory/hub.md`, the job or other work it belongs to, the limit it is counted against, the endpoint with every name replaced, the outcome and the status of the answer;
   kept in the hub process, hub textfile, ADR-2032 S0) / `agent_hub_github_request_count_failures_total` (requests that counter could not count)
   - Resource: `app` (a request with the App's own JWT or below `/app`: the token exchange, `GET /app`, `GET /app/installations...`, `GET /repos/{r}/installation`), `graphql` (`POST /graphql`), `core` (every other request)
-  - Outcome: `counted` (every answer but a `304`, a `404` included), `not_modified` (a `304`, not counted by GitHub), `no_answer` (a timeout, a failed connection or another error before an answer)
-  - Status: `ok`, `not_modified`, `unauthorized`, `not_found`, `rate_limited`, `refused`, `server_error`, `timeout`, `unreachable`, `failed`
+  - Outcome: `counted` (every answer but a `304`, a `404` included), `not_modified` (a `304`, not counted by GitHub), `no_answer` (a timeout, a cancellation such as the caller's `asyncio.timeout`, a failed connection or another error before an answer; the exception goes on unchanged)
+  - Status: `ok`, `not_modified`, `unauthorized`, `not_found`, `rate_limited`, `refused`, `server_error`, `timeout` (httpx's timeout or a cancellation), `unreachable`, `failed` (any other exception, a `KeyboardInterrupt` or `SystemExit` included)
   - Type: counter
   - Labels: `exit`, `caller`, `resource`, `endpoint`, `outcome`, `status` / –
 - Metric: `agent_hub_github_delivery_bytes_total` / `agent_hub_github_delivery_stored_total` (bytes of the stored GitHub deliveries' bodies and their number since the hub process started, by event; hub textfile, ADR-2032 S0, W4 of ADR-1937; Grafana rule `agent-hub-github-deliveries-fill-disk`)
