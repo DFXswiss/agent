@@ -1221,3 +1221,28 @@ describe('"My tasks" of the task overview', () => {
     expect(within(own).getByTestId('dashboard.count.status.todo')).toHaveTextContent('To do–');
   });
 });
+
+const deployItem = (wg: string) => ({
+  target: '0190f000-0000-7000-8000-0000000000d1',
+  request: 'ab'.repeat(32),
+  wg,
+  category: 'needs_decision',
+  reason: 'approval',
+  ref: `deploy:0190f000-0000-7000-8000-0000000000d1:${'ab'.repeat(32)}`,
+  link: `/deploy/0190f000-0000-7000-8000-0000000000d1/${'ab'.repeat(32)}`,
+  since: '2026-12-21T09:00:00.000Z',
+  not_after: '2099-12-22T09:00:00.000Z',
+});
+
+describe('the open deploy requests at the head of "Waiting for me" (ADR-849 section 7)', () => {
+  it('lists them first and counts them as entries, so the list does not say nothing waits', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/attention`, () => ({ items: [], next_before: null }));
+    t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({ items: [deployItem(t.wg)], next_before: null }));
+    mount(t, 'en', '?situation=mine&filters=1');
+    const row = await screen.findByTestId('tasks.situation.deploys.list.item');
+    expect(within(row).getByTestId('home.deploys.open')).toHaveAttribute('href', deployItem(t.wg).link);
+    await waitFor(() => expect(screen.getByTestId('attention.group.needs_decision')).toBeInTheDocument());
+    expect(screen.queryByTestId('attention.empty')).toBeNull();
+  });
+});
