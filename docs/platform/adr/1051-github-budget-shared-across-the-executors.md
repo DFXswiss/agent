@@ -224,6 +224,7 @@ Each report has a time limit of its own
 runner or the hub.
 A runner without the operation, a hub out of reach or a report over its time limit leaves the
 controller on its own word, as for every executor.
+Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes that the controller's poll ends and its inputs come from the hub's stored deliveries (package S10), and that the hub counts its own requests (package S0), which this decision's view does not hold.
 
 ### 7. Webhook alarms
 

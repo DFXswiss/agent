@@ -42,9 +42,10 @@ export function levelOf(row: TaskRow, own: OwnType | null): Level {
 
 const BUILT_IN = Object.entries(BUILT_IN_LEVEL) as [BuiltInType, Level][];
 
-/** The hub part of a query: the tasks of `level` other than `task`, with the number `number` when one is given. */
+/** The hub part of a query: the tasks of `level` other than `task` (every one of them for a task not captured yet, the
+ *  capture form's: null), with the number `number` when one is given. */
 export function parentQuery(
-  task: string,
+  task: string | null,
   level: Level,
   own: Readonly<Record<string, OwnType>>,
   number: number | null = null,
@@ -70,9 +71,10 @@ export function parentQuery(
             },
           ],
         };
-  const clauses: unknown[] = [{ field: 'task', op: '!=', value: task }, ofLevel];
+  const clauses: unknown[] = task === null ? [ofLevel] : [{ field: 'task', op: '!=', value: task }, ofLevel];
   if (number !== null) clauses.push({ field: 'number', op: '=', value: number });
-  return JSON.stringify({ where: { and: clauses } });
+  // a single clause stands alone (an `and` names two or more)
+  return JSON.stringify({ where: clauses.length === 1 ? clauses[0] : { and: clauses } });
 }
 
 /** A number the person typed (`12`, `#12`), null for any other text. */

@@ -3,25 +3,30 @@
 PostgreSQL, with 100 coordinator jobs listed (the list's maximum) beside the volume of the monitor notices' timing test
 (`tests/platform/hub/monitorops/test_notices_timing.py`: 100 listed monitor notices, 220,000 delivered ones, 202,000
 ended main sessions and 2,000 hosted orchestrators of other users), measured by the same timer around the hub app's
-whole ASGI stack. `delivered` is measured from an undelivered job each time: the reset sets it undelivered again
-outside the timer. The reason of `start` is measured per statement and per decision of the sweep (its own test)."""
+whole ASGI stack. Each task also keeps an older open pull request with an undelivered job of its own under the driver
+state's `others` (ADR-1417 addendum "Every open pull request"), so the listing reads 200 jobs and the outcome finds a
+job there too. `delivered` is measured from an undelivered job each time: the reset sets it undelivered again outside
+the timer. The reason of `start` is measured per statement and per decision of the sweep (its own test), and so are
+the statements and the decision of a task with several open pull requests (the addendum's own test)."""
 
 from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
-from agent_hub.coordinator import store
+from agent_hub.coordinator import carry, machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.coordinator.test_coordinator import _now, _on, _session, _sweep, _tied
+from tests.platform.hub.coordinator.test_coordinator import REPO, _now, _on, _session, _sweep, _tied
 from tests.platform.hub.monitorops.test_notices_timing import SEEDED, _measure, _seed
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
@@ -67,12 +72,26 @@ def _jobs(ops: Ops) -> None:
     assert _sweep(ops, _now(ops)) == JOBS
 
 
+def _others(ops: Ops) -> None:
+    """Each of the `JOBS` tasks also keeps an older open pull request with an undelivered job of its own under the
+    driver state's `others` (ADR-1417 addendum "Every open pull request"): the listing and the delivery read them."""
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = driver_state || jsonb_build_object('others', jsonb_build_object("
+        " 'invented-org/invented-volume#' || ((driver_state ->> 'number')::int + 1000),"
+        " jsonb_set(jsonb_set(driver_state, '{number}', to_jsonb((driver_state ->> 'number')::int + 1000)),"
+        # a UUIDv7 of its own: the newest job's time and version bits, a new random tail
+        " '{order,id}', to_jsonb(substr(driver_state -> 'order' ->> 'id', 1, 24) || substr(md5(random()::text), 1,"
+        " 12))))) WHERE mode = 'coordinator'"
+    )
+
+
 @pytest.mark.timing
 def test_the_coordinator_jobs_stay_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed(ops, owner, monkeypatch)
     _jobs(ops)
+    _others(ops)
     owner.execute("ANALYZE hub.task_mode")
     # the seed's checkpoints and autovacuum before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING):
     # without it the x86_64 release runners measured `delivered (repeated)` at about 109 ms (staging a97edc83, run
@@ -82,15 +101,17 @@ def test_the_coordinator_jobs_stay_below_100_ms(
     device = ops.fleet.client(ops.device)
     notices = ok(device.get("/v1/device/notices"))["notices"]
     listed = [item for item in notices if item["kind"] == "coordinator"]
-    # one answer holds at most 100 notices: the monitor's one prompt and 99 of the 100 jobs
+    # one answer holds at most 100 notices: the monitor's one prompt and 99 of the 200 jobs (each task's newest pull
+    # request's and its older one's)
     assert (len(notices), len(listed)) == (100, JOBS - 1)
-    job = listed[0]
-    path = f"/v1/device/notices/{job['id']}"
+    newest = {str(row[0]) for row in ops.desk.rows("SELECT driver_state -> 'order' ->> 'id' FROM hub.task_mode")}
+    job = next(item for item in listed if item["id"] in newest)
+    other = next(item for item in listed if item["id"] not in newest)  # a job of an older pull request of its task
 
-    def post(outcome: str, state: str) -> Callable[[], Any]:
+    def post(outcome: str, state: str, item: dict[str, Any]) -> Callable[[], Any]:
         def call() -> None:
-            body = {"kind": "coordinator", "outcome": outcome, "session_id": job["session_id"], "covers": [job["id"]]}
-            assert ok(device.post(path, json=body)) == {"state": state}
+            body = {"kind": "coordinator", "outcome": outcome, "session_id": item["session_id"], "covers": [item["id"]]}
+            assert ok(device.post(f"/v1/device/notices/{item['id']}", json=body)) == {"state": state}
 
         return call
 
@@ -101,11 +122,26 @@ def test_the_coordinator_jobs_stay_below_100_ms(
             job["id"],
         )
 
+    def other_undelivered() -> None:
+        ops.desk.execute(
+            "UPDATE hub.task_mode tm SET driver_state = jsonb_set(tm.driver_state, ARRAY['others', o.key, 'order',"
+            " 'delivered_at'], 'null') FROM hub.task_mode t, jsonb_each(t.driver_state -> 'others') o"
+            " WHERE tm.task_id = t.task_id AND tm.mode = 'coordinator' AND o.value -> 'order' ->> 'id' = %s",
+            other["id"],
+        )
+
     routes: dict[str, tuple[Callable[[], Any], Callable[[], Any]]] = {
         "GET /v1/device/notices (coordinator)": (lambda: ok(device.get("/v1/device/notices")), lambda: None),
-        "POST /v1/device/notices/{id} coordinator held": (post("held", "open"), lambda: None),
-        "POST /v1/device/notices/{id} coordinator delivered": (post("delivered", "delivered"), undelivered),
-        "POST /v1/device/notices/{id} coordinator delivered (repeated)": (post("delivered", "delivered"), lambda: None),
+        "POST /v1/device/notices/{id} coordinator held": (post("held", "open", job), lambda: None),
+        "POST /v1/device/notices/{id} coordinator delivered": (post("delivered", "delivered", job), undelivered),
+        "POST /v1/device/notices/{id} coordinator delivered (repeated)": (
+            post("delivered", "delivered", job),
+            lambda: None,
+        ),
+        "POST /v1/device/notices/{id} coordinator delivered (older pull request)": (
+            post("delivered", "delivered", other),
+            other_undelivered,
+        ),
     }
     _measure(ops, monkeypatch, routes)
 
@@ -165,6 +201,11 @@ def test_the_start_reason_stays_below_100_ms(
         ("start_reason_of", reason, kept),
         ("step (start, written)", decision, cleared),
     )
+    _timed(measured)
+
+
+def _timed(measured: tuple[tuple[str, Callable[[], None], Callable[[], None]], ...]) -> None:
+    """Each call of `measured` `CALLS` times after its reset, outside the timer; every one below `BOUND_S`."""
     for name, call, reset in measured:
         spent: list[float] = []
         for _ in range(CALLS):
@@ -175,3 +216,199 @@ def test_the_start_reason_stays_below_100_ms(
         spent.sort()
         print(f"\n{name}: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms over {CALLS} calls")
         assert spent[-1] < BOUND_S, f"{name} took {spent[-1] * 1000:.1f} ms"
+
+
+OPEN = 5
+"""Open pull requests of the measured task (the sweep's timing test of the addendum "Every open pull request")."""
+
+
+@pytest.mark.timing
+def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The sweep's statements of the addendum "Every open pull request" (Review 1 of #1958): the open pull requests of
+    the task (`store.others`, `_OPEN`), the reason of a wait of exactly one of them (`store.start_reason_of` with
+    `pull`, `_WHY` narrowed) and the whole decision of a task with `OPEN` open pull requests whose session's turn has
+    ended, each decided with its own facts and kept under `others` (`store.step`), each below 100 ms in every one of
+    `CALLS` calls,
+    beside `LINKS` links of other tasks in the repository and a reader that cannot read it (no facts: each wait reads
+    its own reason). The state is cleared outside the timer before each measured decision, so each one decides every
+    pull request afresh and writes."""
+    task, session = _on(ops)
+    _session(ops, session, "idle")
+    repo = _tied(ops, task)  # the link of the task's pull request 41
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, %s, n, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature',"
+        " lpad(to_hex(n), 40, '0'), now(), now(), 'draft', true, false, false, now(), 'reconcile'"
+        " FROM generate_series(41, %s) n ON CONFLICT DO NOTHING",
+        (ops.desk.org, repo, 40 + OPEN),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, n, %s, 'title', now() FROM generate_series(42, %s) n",
+        (ops.desk.org, repo, task, 40 + OPEN),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, 1000 + n, gen_random_uuid(), 'title', now()"
+        " FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, LINKS),
+    )
+    ops.desk.execute("UPDATE hub.core_repo SET reader = 'not_configured', reconcile_seconds = NULL WHERE id = %s", repo)
+    quiet(migrated_db, *(f"hub.{table}" for table in ("core_pull_task", "core_repo", "core_pull", "task_mode")))
+    pool, task_id, now = ops.hub.pool, UUID(task), _now(ops)
+    with transaction(pool) as connection:
+        newest = cast(tuple[Any, Any], store.facts(connection, task_id, None, now))[0]
+    repo_id = UUID(repo)
+
+    def opened() -> None:
+        with transaction(pool) as connection:
+            assert len(store.others(connection, task_id, None, now, newest)) == OPEN - 1
+
+    def reason() -> None:
+        with transaction(pool) as connection:
+            assert store.start_reason_of(connection, task_id, (repo_id, 42))[:2] == ("read_failed", "not_configured")
+
+    def decision() -> None:
+        with transaction(pool) as connection:
+            stepped = store.step(connection, task_id, now, None)
+        assert stepped is not None
+        assert stepped.step == "review_1"
+
+    def cleared() -> None:
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = NULL WHERE task_id = %s", task)
+
+    def kept() -> None:
+        return None
+
+    _timed(
+        (
+            ("others (_OPEN)", opened, kept),
+            ("start_reason_of (one pull request)", reason, kept),
+            (f"step ({OPEN} open pull requests, written)", decision, cleared),
+        )
+    )
+    [(value,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
+    assert len(value[store.OTHERS]) == OPEN - 1  # every older one decided and kept
+    _kept_and_started(ops, owner, (task, repo), value, now)
+
+
+def _kept_and_started(
+    ops: Ops, owner: psycopg.Connection[Any], ids: tuple[str, str], value: dict[str, Any], now: Any
+) -> None:
+    """The decisions of `test_a_task_with_several_open_pull_requests_stays_below_100_ms` beyond its open pull requests:
+    a kept one closed, a kept one whose link is gone (each from the decided state `value`), and a pass whose wake starts
+    a main session."""
+    task, repo = ids
+    pool, task_id = ops.hub.pool, UUID(task)
+    online = ops.hub.app.state.hub.config.device_online_seconds
+    elsewhere, _elsewhere_session = ops.session()
+
+    def started() -> None:
+        with transaction(pool) as connection:
+            stepped = store.step(connection, task_id, now, None, online_seconds=online, effects=Effects())
+        assert stepped is not None
+        assert stepped.step == "review_1"
+
+    def without_session() -> None:
+        # the task's main sessions, the started one too, move to another task: the next decision starts one again
+        ops.desk.execute("UPDATE hub.session SET task_id = %s WHERE task_id = %s AND depth = 0", elsewhere, task)
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = NULL WHERE task_id = %s", task)
+
+    # beside the decided state, a kept one whose link is gone: a pull request the hub does not keep for the task (the
+    # links are append-only, so a kept state of a pull request without a link stands for it)
+    gone = "invented-org/invented-gone#7"
+    before = {**value, store.OTHERS: {**value[store.OTHERS], gone: value[store.OTHERS][store.key_of(REPO, 42)]}}
+
+    def restored() -> None:
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(before), task)
+
+    def kept_one() -> None:
+        with transaction(pool) as connection:
+            assert store.step(connection, task_id, now, None) is not None
+
+    # a kept one merged or closed (`_ONE`, then its facts and its decision `closed`) and one whose link is gone (`_ONE`
+    # alone, dropped), decided afresh from the state before each time (Review 1, round 6)
+    owner.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s AND number = 42", (repo,))
+    _timed(((f"step ({OPEN} pull requests, a kept one closed, one whose link is gone)", kept_one, restored),))
+    [(after,)] = ops.desk.rows("SELECT driver_state FROM hub.task_mode WHERE task_id = %s", task)
+    assert machine.State.of(after[store.OTHERS][store.key_of(REPO, 42)]).step == "closed"
+    assert gone not in after[store.OTHERS]
+    # a pass whose wake starts a session: every read before it, only the write and the rows after it (Review 1, round 5)
+    _timed(((f"step ({OPEN} open pull requests, a start)", started, without_session),))
+    [(woken,)] = ops.desk.rows("SELECT driver_state -> 'order' ->> 'woken' FROM hub.task_mode WHERE task_id = %s", task)
+    assert woken is not None
+
+
+KEPT = 20
+"""Pull requests kept under the driver state's `others` of the measured task (the carried runs' timing test)."""
+_CARRIED_BEFORE = (
+    "SELECT tm.driver_state->'carry' FROM hub.core_pull p JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id"
+    " AND ct.number = p.number JOIN hub.task_mode tm ON tm.task_id = ct.task_id AND tm.mode = %s"
+    " WHERE p.repo_id = %s AND p.number = %s AND tm.driver_state->>'head' = p.head_sha"
+    " AND tm.driver_state->>'number' = p.number::text"
+)
+"""`carry._CARRIED` before #1958 (the driver state's own pull request only), measured beside it for the figures before
+and after of the call behind it (`POST /v1/device/pr-outcomes`, V9 of `docs/platform/hub-call-inventory.md`)."""
+
+
+@pytest.mark.timing
+def test_the_carried_runs_of_a_kept_pull_request_stay_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """`carry.carried_runs` (`carry._CARRIED`, behind `POST /v1/device/pr-outcomes` through `carry.covered` and
+    `agent_hub.tasks.obligations`, V9) of a merged pull request kept under `others` of a task in the mode with `KEPT`
+    kept pull requests, each with two carried runs, beside `LINKS` links of other tasks in the repository: below 100 ms
+    in every one of `CALLS` calls, and the statement before #1958 (`_CARRIED_BEFORE`, which reads the driver state's own
+    pull request only) measured the same way for comparison (ADR-1191 section 6)."""
+    task, _session_id = _on(ops)
+    repo = _tied(ops, task)  # the link of the task's pull request 41, the measured one
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 41,"
+        " 'Invented change', 'dev-one', false, 'merged', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile')",
+        (str(uuid7()), ops.desk.org, repo, "c" * 40),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, 1000 + n, gen_random_uuid(), 'title', now()"
+        " FROM generate_series(1, %s) n",
+        (ops.desk.org, repo, LINKS),
+    )
+    now = _now(ops)
+    carried = [
+        machine.Carry(run, "carried", "a" * 40, 300 + run, store.in_ms(now), "tree", "1" * 40).json() for run in (1, 2)
+    ]
+
+    def kept(number: int, head: str) -> dict[str, Any]:
+        state = machine.State(step="closed", repo=REPO, number=number, head=head, since=store.in_ms(now))
+        return {**state.json(now), "carry": carried}
+
+    others = {store.key_of(REPO, 41 + n): kept(41 + n, f"{41 + n:040x}") for n in range(1, KEPT)}
+    others[store.key_of(REPO, 41)] = kept(41, "c" * 40)
+    newest = machine.State(step="review_1", repo=REPO, number=99, head="9" * 40, since=store.in_ms(now))
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s",
+        Jsonb({**newest.json(now), store.OTHERS: others}),
+        task,
+    )
+    quiet(migrated_db, *(f"hub.{table}" for table in ("core_pull_task", "core_repo", "core_pull", "task_mode")))
+    pool, repo_id = ops.hub.pool, UUID(repo)
+
+    def runs() -> None:
+        with transaction(pool) as connection:
+            assert carry.carried_runs(connection, repo_id, 41) == frozenset({1, 2})
+
+    def before() -> None:
+        with transaction(pool) as connection:
+            assert connection.execute(_CARRIED_BEFORE, (store.MODE, repo_id, 41)).fetchall() == []  # kept: not found
+
+    def unchanged() -> None:
+        return None
+
+    _timed(
+        (("carried_runs (before #1958)", before, unchanged), ("carried_runs (a kept pull request)", runs, unchanged))
+    )
