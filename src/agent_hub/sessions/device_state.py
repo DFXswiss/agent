@@ -1,5 +1,6 @@
-"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `warm_pool`, `sessions`, `pending_prompts`,
-`delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of `GET /v1/device/state`
+"""The sections `vm_class`, `default_cpus`, `session_vm_order`, `test_rule`, `warm_pool`, `run_vm_lifetime`,
+`sessions`, `pending_prompts`, `delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of
+`GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
 
 - `session_vm_order` (ADR-1872): the hub's decision which running session VMs of the device take a new session of a
@@ -26,6 +27,8 @@
   `work_vm_one_core` is on, else null, and `work_cap_scopes`, the scopes it holds for (null while off);
   `report_vm_purpose` (always true): this hub takes the purpose of a work VM in its
   metric samples.
+- `run_vm_lifetime` (ADR-1849): the hard lifetime of a test or CI VM from its allocation and its windows for the output
+  and the deletion (`agent_hub.sessions.run_lifetime.policy`); null while the switch `run_vm_lifetime` is off.
 
 - `review2_models` (ADR-1882): the hub's decision of the Review 2 model of every base of the approval policy that names
   a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
@@ -59,11 +62,12 @@
   keeps that model as a required model on its device, which drops a listed binding
   (`agent_runner.prompts.resume.requested`, also after a resume). A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
-    was created, **on any device** (a session still `stopping` is never resumed from); a session that ended before
-    it ever worked with a reason meaning no agent ran in it - refused for lack of capacity (KOR-14), ended for the
-    task's chosen model (`model_outdated`, ADR-641 section 2 as amended) or moved off a failed device while it still
-    started (`device_failed`) - is skipped: the session before it counts, none for a new task
-    (`agent_hub.sessions.derive.ran_no_agent_sql`, also `agent_hub.contexts.start_failures.refused`);
+    was created, **on any device** (a session still `stopping` is never resumed from); a session that ended before it
+    ever worked with a reason meaning no agent ran in it - refused for lack of capacity (KOR-14), ended for the task's
+    chosen model (`model_outdated`, ADR-641 section 2 as amended) or moved off a failed device while it still started
+    (`device_failed`) or off a device not updated in time (`runner_not_updated`) - is skipped: the session before it
+    counts, none for a new task (`agent_hub.sessions.derive.ran_no_agent_sql`, also
+    `agent_hub.contexts.start_failures.refused`);
   - `context`: the newest complete context checkpoint of the task's main sessions `{object_id, session_id,
     created_at, size}` (`agent_hub.contexts.store.newest`) - for the successor of a session lost with its device the
     checkpoint the hub pinned at the move while it is complete (`session.restore_object`, ADR-087 section 3) -, from
@@ -156,7 +160,7 @@ from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.placement import density
 from agent_hub.scheduler import load
-from agent_hub.sessions import controls, prompts, review2, test_rule, work_cap
+from agent_hub.sessions import controls, prompts, review2, run_lifetime, test_rule, work_cap
 from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
@@ -457,6 +461,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "work_max_cpus": work_cap.work_max_cpus(request.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(request.config.features),
         "report_vm_purpose": work_cap.REPORT_VM_PURPOSE,
+        # ADR-1849: the hard lifetime of a test or CI VM (null while `run_vm_lifetime` is off)
+        "run_vm_lifetime": run_lifetime.policy(request.config.features),
         # ADR-1882: the hub's Review 2 model of every base with a preferred one, for the device's gates
         review2.FIELD: review2.models(),
         "sessions": sessions,
@@ -480,6 +486,7 @@ SECTION = Section(
         "work_max_cpus",
         "work_cap_scopes",
         "report_vm_purpose",
+        "run_vm_lifetime",
         review2.FIELD,
         "sessions",
         "pending_prompts",

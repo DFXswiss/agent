@@ -611,8 +611,9 @@ ORCHESTRATOR_DECIDES = [
     " irreversible or outward-facing action, or instructions of the user that contradict each other.",
     "one question at a time, and name the option you recommend and why.",
     "The safety rules stay: you never let a task merge into `main` or release to production without the user's"
-    " explicit order, a repository's own merge rules still apply (for example: only the owner merges into `main`, an"
-    " agent never merges), and a risky or destructive action needs the user's confirmation first.",
+    " explicit order, a repository's own merge rules still apply (for example: only the owner merges into `main`; an"
+    " agent asks the hub's executor for a merge and never writes one itself), and a risky or destructive action needs"
+    " the user's confirmation first.",
 ]
 
 
@@ -629,14 +630,34 @@ def test_the_hosted_orchestrator_decides_obvious_choices_itself(text: str, state
 
 def test_the_hosted_orchestrator_tells_the_hub_to_merge_on_its_users_order(text: str) -> None:
     """ADR-1822 (the owner's order of 2026-12-19): the hosted orchestrator asks the hub to merge with `pr merge`, the
-    hub merges; its own merge operation stays refused."""
+    hub merges; the operation `github.merge` is not its route (it asks with `pr merge`, ADR-1905)."""
     section = orchestrator_section(text)
     assert (
         "On your user's order to merge you tell the hub to merge (ADR-1822): `pr merge <owner>/<name>#<n>`" in section
     )
     assert "`pr merge --all --repo <owner>/<name>` for every ready one of a repository" in section
     assert "never into `staging` or `main`" in section
-    assert "merges of your own (`github.merge`)" in section
+    assert "the operation `github.merge` (you ask for a merge with `pr merge`)" in section
+
+
+def test_a_session_marks_ready_and_asks_the_hub_to_merge(text: str) -> None:
+    """ADR-1905 (the owner's decision of 2026-12-21): no rule of the harness keeps a session from taking its finished
+    draft out of draft or from asking the hub to merge it; the old refusals are gone."""
+    flat = " ".join(text.split())
+    assert "no session merges" not in flat
+    assert "the hub refuses every `github.merge` of a session" not in flat
+    assert "always where the repository's trusted `.github/pr-guard.json` gives Ready to its guard" not in flat
+    assert "so take your own finished draft out of draft yourself" in flat
+    assert "ask the hub to merge a finished pull request of your own task at exactly `head_sha` (ADR-1905)" in flat
+    assert "never try to grant it yourself" in flat
+    # operator review of 24028e9: an agent may ask without a person's extra step, but only on an instruction that asks
+    # for the merge; a Ready-only order (`pr ready`) asks for none, and the task's instructions stay binding
+    assert "Ask when your task's instructions ask for the change to be merged" in flat
+    assert "no extra step of a person is needed for it" in flat
+    assert (
+        "an instruction that says draft only, no merge or Ready only (the hand-off of `pr ready`) asks for no merge"
+        in flat
+    )
 
 
 def test_the_hosted_orchestrator_asks_no_longer_for_every_decision(text: str) -> None:
@@ -661,8 +682,11 @@ TASK_ORCHESTRATOR_SECTION = [
     "Have every result reviewed by review subagents (`profile` `review`)",
     "you never fix them yourself.",
     "Post review comments and give `review.verdict` as the repository's rules say",
-    "Never merge and never have a subagent merge: no session merges (ADR-1433)",
-    "the hub merges a finished pull request,",
+    # ADR-1905: the orchestrator session marks a finished pull request ready and asks the hub's executor to merge it
+    "Mark a finished pull request ready (`github.update_pull_request` with `draft` false) and, when the task's"
+    " instructions ask for the merge, ask the hub to merge it (`github.merge`, ADR-1905)",
+    "A draft-only, no-merge or Ready-only instruction asks for no merge.",
+    "the hub's executor merges, under the grant of the person you act for, and nothing else merges.",
     "Ask the person with `human.question` or `human.approval` when only a person can decide",
     "A refused operation or tool is no defect: give the work to a subagent instead, never look for a way around it.",
 ]
@@ -709,8 +733,9 @@ def test_the_guide_of_the_agent_tool_says_the_same() -> None:
         " briefly what you decided.",
         "one question at a time, with your recommendation.",
         "Never let a task merge into `main` or release to production without your user's explicit order, keep a"
-        " repository's own merge rules (for example: only the owner merges into `main`, an agent never merges), and"
-        " confirm a risky or destructive action with your user first.",
+        " repository's own merge rules (for example: only the owner merges into `main`; an agent asks the hub's"
+        " executor for a merge and never writes one itself), and confirm a risky or destructive action with your user"
+        " first.",
     ):
         assert statement in guide, statement
     assert "never decide for them." not in guide

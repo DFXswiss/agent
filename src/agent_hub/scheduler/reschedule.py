@@ -30,7 +30,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import health, load, occupancy
-from agent_hub.scheduler.core import Candidate, Decision, NoPlacement, Placement, choose
+from agent_hub.scheduler.core import Candidate, Decision, NoPlacement, Placement
 from agent_hub.sessions import child_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import place
@@ -91,6 +91,8 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
             running = load.with_runtime(connection, owned, runtime)
             # a task whose model is chosen goes only to a device that runs it (ADR-641 section 2)
             running = load.with_model(connection, running, load.task_model(connection, task_id))
+            # task 01a29cae: both choices below go only where the session can open a subscription it may run on, while
+            # a device can (`load.choose_reaching`)
             # a child's attempt after a refusal for capacity: never on its parent's device, only on a device that runs
             # its own program when it has one (a review child of ADR-1882 on a first-program task, whose task's
             # runtime above names none), and only a placement (`agent_hub.sessions.child_retry`); waiting changes
@@ -98,18 +100,25 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
             child = child_retry.candidates(connection, session_id, running, now)
             decision: Decision
             if child is not None:
-                decision = choose(child, now=now) if child else load.without_device(connection, wg)
+                decision = (
+                    load.choose_reaching(connection, child, wg, task.owner_id, task=task_id, now=now)
+                    if child
+                    else load.without_device(connection, wg)
+                )
                 if isinstance(decision, Placement):
                     child_retry.place(connection, task, session_id, UUID(decision.device_id), now=now, effects=effects)
                     placed += 1
             else:
                 pick, preferred = load.pinned(running, load.task_pin(connection, task_id))
-                # the platform's attempt after a failed start avoids the device it failed on (rule E-78 point 6)
+                # the platform's attempt after a failed start, or after a resume the watchdog ended, avoids the device
+                # it failed on (rule E-78 point 6, `health.avoided`)
                 avoid = health.avoided(connection, session_id)
                 if owned and not running:
                     decision = load.no_runtime(cast(str, runtime))
                 elif pick:
-                    decision = choose(pick, now=now, preferred=preferred, avoid=avoid)
+                    decision = load.choose_reaching(
+                        connection, pick, wg, task.owner_id, task=task_id, now=now, preferred=preferred, avoid=avoid
+                    )
                 else:
                     decision = load.without_device(connection, wg)
                 if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:

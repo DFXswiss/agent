@@ -4,6 +4,7 @@ Status: Proposed (2026-12-19, on the owner's order of the same day).
 Builds on [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) (merge requests, grants, one executor) and [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (sessions never merge).
 The hosted orchestrator acts for its user as [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) and [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) say.
 It weakens no condition of ADR-1660 sections 4 and 5, [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) or [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md).
+Amended by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21): `pr merge` of a draft names its step out of draft, `pr ready`, which hands it to the pull request's task; a platform session asks for its own task's merge with `github.merge`, while `pr merge` itself stays refused to an agent acting as a session.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -70,7 +71,7 @@ A refused request named only its first reason.
 
 - "Merge every ready pull request of the agent repository" is one command of the orchestrator, and its answer names what merged and what blocks each other one.
 - Nothing merges that ADR-1660 would not merge: the executor decides at the current head, right before its single write.
-- Until a merge manager grants the person merges of a repository and base, `pr merge` answers `no_grant`; that grant is a person's decision.
+- Until a merge manager grants the person merges of a repository and base, `pr merge` answers `no_grant`; that grant is a merge manager's decision, which the merge manager's local agent or hosted orchestrator may carry out on their word ([ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), amendment of 2026-12-22).
 - The web client still shows the request's state and reason; showing `blockers` there is a later step of the web client.
 
 ## Alternatives considered

@@ -136,6 +136,7 @@ import { CapacityBadge } from '../devices/CapacityBadge';
 import { wholeGib } from '../devices/Capacity';
 import { LoadFigure } from '../devices/LoadFigure';
 import { RunnerBelow } from '../devices/RunnerBelow';
+import { StartFailing } from '../devices/StartFailing';
 import { NotAvailable } from '../errors/pages';
 import { ActionDialog, BUTTON, DANGER } from '../members/ActionDialog';
 import { MemoryBadge, MemoryInside } from '../monitoring/memory';
@@ -455,6 +456,8 @@ function DeviceState({ device }: { readonly device: FleetDevice }) {
         <StateLabel label={t('platform-fleet.paused')} tone="warn" testId="platform-fleet.device.paused" />
       )}
       <RunnerOutdated device={device} />
+      {/* rule E-78 point 6: its starts keep failing, the hub places no new session there - the device card's badge */}
+      <StartFailing failures={device.start_failures} testId="platform-fleet.device.start-failing" />
       {device.state !== 'active' && (
         <StateLabel
           label={t(

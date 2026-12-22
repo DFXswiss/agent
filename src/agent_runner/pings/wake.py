@@ -12,7 +12,9 @@ hands it a prompt when the thing it waits for is done:
    migration `20261210102738_wait_wake`: the end of a child whose VM moved, `FinishedPing.wake` - the ping of its last
    turn told the parent of that turn already), one of an operation of the class `ask` (`ASK`: the person's answer
    comes as a prompt anyway), one whose wake the guest accepted, or one of an operation a working mode's driver
-   requested and wakes for itself (`modes.drivers.wake`, `_driven`).
+   requested and wakes for itself (`modes.drivers.wake`, `_driven`). Nor one the hub's turn rules of a mode on for the
+   task leave quiet (`runner.task_mode.turns`: an operation it named quiet, a child the session stopped itself;
+   `_CANDIDATES`): in the coordinator mode the hub's next job is the session's next turn.
 2. **Hand over** (`hand_over`): at once by the notifiers (`expect`, after `subagent_finished.notify` and
    `op_finished.notify` stored the ping) only to an `idle` session; else - and again - by each reconcile run
    (`run_once`), so a `suspended` session is resumed only there and the notifiers' loops (the subagent controller's
@@ -87,9 +89,22 @@ _CANDIDATES = (
     " AND s.depth = 0 AND s.state = ANY(%(free)s) AND g.created_at > now() - make_interval(secs => %(window)s)"
     " AND NOT EXISTS (SELECT 1 FROM runner.operation o WHERE g.kind = %(operation)s AND o.id = g.ref"
     " AND o.type = ANY(%(ask)s))"
+    " AND NOT EXISTS (SELECT 1 FROM runner.task_mode m WHERE m.task_id = s.task_id AND m.turns IS NOT NULL"
+    " AND (EXISTS (SELECT 1 FROM runner.operation q WHERE g.kind = %(operation)s AND q.id = g.ref"
+    " AND m.turns->'quiet_operations' ? q.type)"
+    " OR (g.kind = %(subagent)s AND m.turns->>'wake_on_stopped_child' = 'false' AND EXISTS (SELECT 1"
+    " FROM runner.operation q WHERE q.session_id = g.session_id AND q.type = 'subagent.stop'"
+    " AND q.params->>'session_id' = g.ref::text AND NOT q.state = ANY(%(refused)s)))))"
 )
 """The pings that may wake their session (module docstring, step 1): a ping of a wanted kind that may wake, not
-delivered, younger than `WINDOW_S`, of an idle or suspended main session, and not of an operation of the class `ask`."""
+delivered, younger than `WINDOW_S`, of an idle or suspended main session, and not of an operation of the class `ask`.
+Nor, as the hub's turn rules of a mode on for the task say (`runner.task_mode.turns`, `agent_hub.coordinator.turns`,
+ADR-1417 addendum of 2026-12-21), the end of an operation the hub named quiet (`quiet_operations`) or, with
+`wake_on_stopped_child` false, the end of a child the session stopped itself: in the coordinator mode such a turn
+would only hold back the hub's next job (task 01a2977e, 2026-12-21 07:43Z). The ping stays and the session sees it
+with its next prompt."""
+REFUSED = ("rejected", "denied", "duplicate", "failed", "expired")
+"""Operation states that did nothing: a refused `subagent.stop` stopped no child."""
 
 
 def _params(**extra: object) -> dict[str, object]:
@@ -98,7 +113,9 @@ def _params(**extra: object) -> dict[str, object]:
         "free": sorted(FREE),
         "window": WINDOW_S,
         "operation": OPERATION,
+        "subagent": SUBAGENT,
         "ask": sorted(ASK),
+        "refused": list(REFUSED),
         **extra,
     }
 
