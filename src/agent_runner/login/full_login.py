@@ -1,9 +1,9 @@
 """What the full login of a further subscription reads (05-runner.md section 11.6, ADR-092 section 1, KOR-71).
 
 `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) runs like the setup-token relay (`relay.py`), with
-three differences. Against Claude Code `setup_token.CHECKED_VERSION` (the golden's pin) on the test device, the
-link and input field were checked up to the code input; keychain behavior was checked past it with a real account
-on 2026-11-30:
+three differences. Against Claude Code `setup_token.CHECKED_VERSION` (the golden's pin), the link and input field
+were checked up to the code input (CLI-355, without an account); keychain behavior was checked past it with a real
+account against 2.1.330 on 2026-11-30 and not again since:
 
 - **The link.** The URL the program hands to `BROWSER` redirects to `http://localhost:<port>/callback`, which a user
   who is not at the device cannot reach. The link for the code page is on the screen, on the rows after
