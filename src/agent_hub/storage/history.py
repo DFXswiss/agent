@@ -819,6 +819,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the sums of runner_usage_hour per workgroup, UTC hour and kind, replaced only by their recomputation"
             " (monitoring.rollup.HOUR_KINDS_FILL)",
         ),
+        "runner_usage_person_hour": (
+            "3c",
+            "the sums of runner_usage_hour per workgroup, UTC hour and person, replaced only by their recomputation"
+            " (monitoring.rollup.PERSON_HOURS_FILL)",
+        ),
         "runner_usage_person_day": (
             "3c",
             "the sums of runner_usage_hour per workgroup, UTC day and person, replaced only by their recomputation"
