@@ -532,3 +532,11 @@ def test_a_continuation_after_a_model_error_is_in_progress_with_its_time() -> No
     assert derive.derive(_inputs("scheduling", main_id=None, retry_until=until)).reason != "model_retry"
     assert derive.MODEL_RETRY[1] in derive.CATEGORIES[derive.MODEL_RETRY[0]][1]
     assert derive.overview_of(*derive.MODEL_RETRY) == derive.OVERVIEW_WORKING
+
+
+def test_a_session_that_stands_still_until_its_continuation_is_paused_not_working() -> None:
+    """P1 of 2026-12-22: tasks stopped by a `429` showed `working` while nothing ran until a person pushed them; the
+    task's state word says `paused` while the platform's continuation of the turn is due."""
+    assert derive.agent_state(*derive.MODEL_RETRY) == "paused"
+    assert derive.SINCE_KINDS[derive.agent_state(*derive.MODEL_RETRY)] == "paused"
+    assert derive.agent_state(derive.WORKING, "working") == "working"

@@ -1,0 +1,515 @@
+# The macOS of a runner device: inventory and moves
+
+Status: working basis, 2026-12-22, read at `develop` 5c5a013.
+Owner's rule [E-96](KONZEPT.md#e-96) (2026-12-22, [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)): on the macOS of a runner device runs at most one very small program that starts, stops and deletes Lima VMs for the hub.
+All other agent logic runs on the hub wherever possible and inside a Lima VM where it must be on the device, never on macOS; the worst case of a failure is one blocked VM.
+This inventory lists everything the platform runs or changes on the macOS of a runner device today, read from the code: processes and daemons, databases, accounts, packet filter, sudo rules, volumes, files, periodic jobs, and every place where code on the host looks up a user or a group or starts a process.
+Each item names where to verify it (path below `src/agent_runner` unless the path says otherwise, with the function or constant) and its target: the hub, inside a Lima VM, or the launcher of ADR-2020 section 3.
+It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) (decisions, E-76) and [runner-coordination-inventory.md](runner-coordination-inventory.md) (coordination, E-88) for the operating system of the device; where those inventories hold the item already, this one names their package instead of repeating it.
+
+## Targets
+
+- `launcher`: one of the functions of the launcher (ADR-2020 section 3): start, stop or delete a Lima VM, or report.
+- `in VM`: runs inside a Lima VM, the VM of the session or the work it belongs to (ADR-2020 D-2020-5).
+- `hub`: runs on the hub; for content the hub must not read, at the central executor of ADR-538.
+- `removed`: has no successor; the function ends with the item.
+- `install`: done once by the installation of the launcher, never by a process at run time.
+- `owner`: waits for an open decision of ADR-2020 section 9.
+
+## Processes and daemons
+
+| Item | Where | Today on macOS | Target |
+|---|---|---|---|
+| Runner daemon | `service.py` `plist_data`, `install/daemons.py` `runner_plist` | LaunchDaemon `swiss.dfx.agent-runner`, Python 3.12, about 49 processes | removed (ML-12) |
+| Daemon tasks of the runner | `<area>/tasks.py:TASKS`, `supervisor.py` | 42 asyncio tasks in the runner process: 34 of `execution.json`, 8 of P8 to P12 | by class, next rows |
+| Tasks of class `execution:VM` | runner-coordination-inventory.md, "Daemon tasks" | `vm-pool`, `vm-idle`, `vm-class`, `workvm`, `workvm_health`, `workvm_disk`, `mac` | launcher (start, stop, delete, report); choices hub (WP-01, WP-03, WP-05) |
+| Tasks of class `execution:session` | runner-coordination-inventory.md, "Daemon tasks" | `operations`, `prompts`, `guestlink`, `subagents`, `agent_liveness`, `model_fallback`, `usage_merge` | in VM (guest) and hub (ML-06, ML-11) |
+| Tasks of class `execution:support` | `tests/platform/runner_coordination/execution.json` | 16 tasks: `sync`, `ws`, `inbox`, `metrics`, `self-check`, `github_fix_orders` and more | launcher report (load, capacity, health); the rest hub |
+| Tasks of class `credential` | `tests/platform/runner_coordination/execution.json` | `operator_subscriptions`, `quota`, `model_relay`, `dfx_keys` | hub (central executor, ADR-538 P5 to P7) |
+| Coordination tasks of P8 to P11a | `tests/platform/runner_coordination/P8.json` to `P11a.json` | `contexts` (P8), `github_branch_keeper` (P9), `github_approval_gate` (P10), `ci` (P11a) | hub (P8 to P11a) |
+| Coordination tasks of P12 | `tests/platform/runner_coordination/P12.json` | `github_budgets`, `github_events`, `github_operator_users`, `telegram` | hub (P12) |
+| Maintenance daemon | `install/daemons.py` `maintenance_plist`, `install/root.py` `maintain` | LaunchDaemon `swiss.dfx.agent-runner.maintenance`, root, every 15 minutes | removed; updates by the release (ADR-2020 section 5) |
+| Updates of an own device | `install/update.py` | root downloads, `installer -pkg`, store clone, way back | removed; owner for own devices (O-2020-4) |
+| Watcher of the packet filter | `workvm/firewall.py` `watch_script`, `DAEMON_LABEL` | LaunchDaemon `swiss.dfx.agent-runner.pf`, root, every 2 seconds | owner (O-2020-2); target: no process |
+| CI controller | `ci/install.py` `LABEL`, `ci/controller.py` | LaunchDaemon `swiss.dfx.agent-ci` on a pool device | hub (P11a, P11b, ADR-538 P4) |
+| Lima host agents | `vm/lima.py` | one `limactl hostagent` per running VM, as the runner or a slot account | launcher's account, one per VM (L2) |
+| Short `limactl` calls | `vm/lima.py`, `workvm/shell.py` `SlotCommand` | per VM call, through `sudo -n -u <slot account>` for work VMs | launcher, at most 4 at a time (L2) |
+| PostgreSQL cluster | `store/cluster.py` `ensure_device_cluster`, `start_store` | `pg_ctl`, `initdb`, `postgres` processes under the runner's home | removed (D-2020-3); data hub or in VM |
+| Guest control channel | `guestlink/client.py` | HTTP over the socket Lima forwards from each guest | in VM: the guest speaks to the hub (ML-06) |
+| Commands in a work VM | `workvm/shell.py` `VmShell` | `limactl shell` through `sudo -u <slot account>` | in VM: the guest takes its jobs from the hub (ML-06) |
+| Image builds on the device | `vm/golden.py` `build`, `workvm/image.py` `Builder` | build VMs and stopped image instances in the runner's Lima home | hub orders a build VM; launcher fetches by digest (ML-05) |
+| Login programs on the host | `install/hosttools.py`, `login/` | Claude Code, the second program, Playwright with Chromium | hub (central executor, ADR-538) |
+| Host profiler | `profiling/install.py` `ensure`, `profiling/host.py` | py-spy, its wrapper, run by root through `sudo -n` | removed (D-2020-10) |
+| Controller of dedicated Macs | `mac/` | SSH to the Macs, the MDM connector | hub (WP-05), owner (O-2020-4) |
+| Telegram bridge | `telegram/` | bot token in memory, calls to Telegram | hub (P12, WP-34) |
+| Release step | `scripts/release/runner_update.py` | root through the operator's `sudo -n`, bare clone, worktrees, `.venv` | install: replaces the launcher's binary (ADR-2020 section 5) |
+
+## Databases
+
+| Item | Where | Today on macOS | Target |
+|---|---|---|---|
+| The runner's store | `store/cluster.py`, `store/migrate.py`, `store/pool.py` | database `agent_runner` in the cluster under `$AGENT_RUNNER_HOME/pg` | removed (D-2020-3) |
+| Its synchronization | `sync/`, the outbox of 05-runner.md section 2.3 | the store's rows pushed to the hub | in VM: each VM's own journal (D-2020-4) |
+| Its password file | `store/cluster.py`, `pg/pgpass` | 0600 below the runner's home | removed |
+| Store clone of an update | `install/update.py` | APFS clone of the store during an update | removed |
+
+## Accounts and groups
+
+| Item | Where | Today on macOS | Target |
+|---|---|---|---|
+| Runner account | `service.py` `install`, runbook runner-installation.md section 1 | one unprivileged account that owns the Lima instances | install: one fixed launcher account (L6) |
+| Owner account of an own device | `install/owner.py` | the runner runs as the Mac's owner | owner (O-2020-4) |
+| Slot accounts | `workvm/accounts.py` `create_commands`, `slot_accounts` | `<prefix>wvm00` and up, at most 250, `dscl` records | removed (L6); boundary owner (O-2020-2) |
+| Slot group | `workvm/accounts.py` `group_name`, `group_commands` | `<prefix>workvm`, primary group of the slots | removed |
+| Retired slot accounts | `workvm/cli.py` `_stop_slots`, 13-work-vm.md section 6.2 | kept, with block-all rules in the anchor | removed |
+| CI account | `ci/install.py` `ACCOUNT` | `agentci`, its base `/var/agent-ci` | removed with P11a and P11b |
+
+## Packet filter
+
+| Item | Where | Today on macOS | Target |
+|---|---|---|---|
+| Anchor | `workvm/firewall.py` `ANCHOR`, `render` | `com.apple/000.agent.workvm`, rules per slot account | owner (O-2020-2); one anchor by interface, install |
+| Anchor files | `workvm/firewall.py` `ANCHOR_PATH`, `ANCHOR_UP_PATH`, `WATCH_PATH` | `/etc/pf.anchors/agent.workvm` and three siblings | owner (O-2020-2) |
+| Watcher state and lock | `workvm/firewall.py` `STATE_PATH`, `LOCK_PATH` | `/var/run/agent.workvm.state`, `/var/run/agent.workvm.lock` | removed |
+| Boundary check | `workvm/firewall.py` `check`, `READ_COMMANDS` | six `pfctl` reads as root through `sudo -n`, every minute | removed; launcher reports a missing boundary only |
+| Egress client | operator, 13-work-vm.md section 6.3 | the Cloudflare client and `warp-cli` | owner (O-2020-1, O-2020-2) |
+
+## Sudo rules and wrappers
+
+| Item | Where | Today on macOS | Target |
+|---|---|---|---|
+| Work VM sudo rule | `workvm/accounts.py` `SUDOERS_PATH`, `sudoers` | `/etc/sudoers.d/agent-runner-workvm` | removed (L6) |
+| `limactl` wrapper | `workvm/accounts.py` `WRAPPER_PATH`, `wrapper_script` | `/usr/local/libexec/agent-runner-workvm-limactl`, root-owned | removed |
+| Profiler sudo rule | `profiling/install.py` `RULE_PATH` | `/etc/sudoers.d/agent-runner-profile` | removed |
+| Profiler wrapper | `profiling/host.py` `LIBEXEC`, `WRAPPER` | `/usr/local/libexec/agent-runner-profile/` | removed |
+| Administrator step | `install/admin.py` `SUDO` | `sudo -n` or one dialog for install and removal | install, once |
+
+## Volumes, quotas and mounts
+
+| Item | Where | Today on macOS | Target |
+|---|---|---|---|
+| VM volume | `workvm/accounts.py` `VOLUME_NAME`, `HOME_ROOT`, `apfs_volume_commands` | APFS volume `AgentWorkVM` at `/var/agent-workvm` | install: the volume of the launcher's Lima home |
+| Mount at boot | `workvm/volume.py` `repair` | `/etc/fstab` entry by UUID | install |
+| Remount at run time | `workvm/volume.py`, 13-work-vm.md section 6.1 | the runner remounts through `sudo diskutil` | removed; launcher reports the volume missing (statfs) |
+| Quota move | `workvm/unquota.py` | moves the homes off a volume with a quota | removed with the slot homes |
+
+## Files and directories
+
+| Item | Where | Today on macOS | Target |
+|---|---|---|---|
+| Runner home | `config.py` `DEFAULT_HOME_RELATIVE`, 05-runner.md section 1.4 | `device.json`, `keys/`, `pg/`, `golden/`, `log/`, `tmp/` | device key: launcher; the rest removed |
+| Lima homes | `vm/lima.py`, `workvm/accounts.py` | the runner's `~/.lima` and one per slot below `/var/agent-workvm` | install: one Lima home of the launcher's account |
+| Payload of an own device | `install/layout.py` `Layout.payload` | `/Library/Application Support/DFXAgentRunner` with Python | owner (O-2020-4) |
+| Release layout | `scripts/release/runner_update.py` `RELEASE_BASE` | bare clone, worktrees, `.venv` per release | removed; one signed binary |
+| LaunchDaemon plists | `install/layout.py`, `ci/install.py` `PLIST` | four plists in `/Library/LaunchDaemons` | install: one plist of the launcher |
+| launchd limit key of HOT-61 | `service.py` `plist_data`, `install/daemons.py` `runner_plist` | `SoftResourceLimits.NumberOfFiles` of the runner | removed (ML-02, #2031); a removed risk, below |
+| Host prerequisites | runbook runner-installation.md section 1 | Python 3.12, PostgreSQL binaries, Node.js with npm, the repository | removed; Lima stays, pinned |
+| Logs | `service.py`, `install/daemons.py` | `runner.out.log`, `runner.err.log`, `maintenance.log`, unbounded | launcher: one log of fixed size (L9) |
+
+The launchd limit key is a removed risk, not only a removed file entry.
+launchd.plist(5) documents that `NumberOfFiles` and `NumberOfProcesses` of `SoftResourceLimits` or `HardResourceLimits` in a system daemon also set `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and `kern.maxprocperuid` for the whole machine.
+The runner's plist carried `SoftResourceLimits.NumberOfFiles` since HOT-61, so by that reading every device installed since then may run with a machine-wide cap of open files for every process, root included: a candidate contributor to the stall of 2026-12-22, not proven.
+Pull request #2031 (ML-02) removes every launchd limit key of the platform's plists and lets each daemon lower its own limits with `setrlimit` at its start; no plist of the launcher carries one either (ADR-2020 D-2020-12).
+
+## Periodic jobs
+
+| Item | Where | Today on macOS | Target |
+|---|---|---|---|
+| Maintenance round | `install/daemons.py` `MAINTENANCE_INTERVAL_S` | every 900 seconds, root | removed |
+| Watcher round | `workvm/firewall.py` `WATCH_SECONDS` | every 2 seconds, root, starts `pfctl`, `warp-cli`, `route`, `pkill` | owner (O-2020-2); target none |
+| Work VM round | `workvm/tasks.py` `INTERVAL`, `run_workvm` | every 60 s and after a pool assignment: volume, guard, idle, pressure, slot, sweep, pool | hub decides; launcher start, stop, delete, report |
+| Boundary check of the runner | `workvm/manager.py` `guard_pass`, in the work VM round | every minute, six `pfctl` reads through `sudo -n` | removed |
+| Work VM health | `workvm/tasks.py` `HEALTH_INTERVAL`, `WorkVms.health_pass` | every 30 s one `limactl shell` per running work VM through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
+| Work VM disk | `workvm/tasks.py` `DISK_INTERVAL`, `service.SlotAllocations.refresh` | every 15 s per slot `sudo -n -u <slot account>`, the wrapper and `du` | launcher report by `fstatat` of each VM disk (ADR-2020 section 3, no process) |
+| Test run poll | `workvm/testrun.py` `POLL_SECONDS` | every 5 s per running test run one `limactl shell` through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
+| CI check poll | `ci/area.py` `POLL_S`, `_execute` (`jobs.wait_argv` through `shell_for(vm)`) | every 5 s per running CI check one `limactl shell` through `sudo -n -u` | in VM: the guest reports (ML-06); ML-20 |
+| VM pool, health and idle | `vm/tasks.py` `POOL_INTERVAL_S`, `HEALTH_INTERVAL_S`, `IDLE_INTERVAL_S` | pool pass every 60 s, health every 5 s, idle stop every 60 s, each with `limactl` | hub decides (WP-01, WP-03); launcher carries out |
+| Golden clean-up | `vm/golden_cleanup.py` `INTERVAL_S` | at most every 600 s in `vm-pool`, `limactl delete` per retired golden | hub orders the delete (ML-05) |
+| Golden switch | `vm/golden_switch.py`, inside the `vm-pool` pass | no period of its own; its decisions are VM-32 to VM-35 of runner-logic-inventory.md | hub, by those items' packages |
+| Class look | `vm/device_class.py` `INTERVAL_S` | every 15 s, restarts the runner on a new class | removed: each start order names its size |
+| Self-check | `selfcheck/check.py` `PROBE_S`, `TRUE` | every 15 s, starts `/usr/bin/true` to probe process creation | launcher health by its own counters (L2, L3) |
+| CPU sample of the admission | `admission.py` `CPU_SAMPLE_S`, `TOP_ARGV` | `top -l 2` at most every 5 s while a start or the heartbeat asks | launcher report by `host_statistics` (ADR-2020 section 3, no process) |
+| Dedicated Macs round | `mac/tasks.py` `INTERVAL` | every 30 s, idle and erase passes over SSH | hub (WP-05), owner (O-2020-4) |
+| Metrics sampler | `metrics/tasks.py` `INTERVAL_S`, `metrics/probes.py` | every 15 seconds, `top` twice, `vm_stat`, `df`, `netstat`, `sysctl`, `lsof`, `ps`, `nettop` | launcher report by `sysctl` and `host_statistics` (ADR-2020 section 3, no process) |
+| Volume look | `workvm/manager.py` `VOLUME_POLL`, `volume_pass`, 13-work-vm.md section 6.1 | every minute, every 10 seconds while away, `diskutil list` | launcher report (statfs, no process) |
+| Supervisor rounds | `supervisor.py`, the 42 tasks | their own periods inside the runner | by class (Processes and daemons) |
+| Heartbeat | `sync/`, E-71 | every 15 seconds with the load | launcher report (section 3 point 4) |
+| Health wait of the release step | `scripts/release/runner_update.py` `HEALTH_POLL_S` | every 5 s during a release, root | install: the release's device step (ADR-2020 section 5) |
+
+Every other period the grep below finds (merged develop 042e8bc), with whether its round starts a process on macOS; "no" means its module calls no `subprocess`, `spawner` or `shell_for`, and all go with the runner (ML-12):
+
+| Constant | Where | Period | Starts a process |
+|---|---|---|---|
+| `POLL_S` | `assignments/tasks.py` | 2 s | no; asks the hub |
+| `POLL_S` | `contexts/tasks.py` | 15 s | no; the `multiprocessing` workers of `contexts/offload.py` start once |
+| `POLL_S` | `dfxkeys/issuer.py` | 60 s | no |
+| `PERIOD_S` | `github/budgets.py` | 10 s | no |
+| `PERIOD_S` | `inbox/pull.py` | 30 s | no |
+| `QUEUE_POLL` | `mac/manager.py` | 5 s | no in the poll; the passes use SSH to the Macs (`shell_for(box)`) |
+| `MEMORY_EVERY_S` | `metrics/loopwatch.py` | 5 s | no; `getrusage` |
+| `PERIOD_S`, `WAITING_EVERY_S` | `operations/pipeline.py` | 5 s, 60 s | no in the round; an operation it runs may |
+| `PERIOD_S` | `prompts/deliver.py` | 5 s | no; HTTP over the socket Lima forwards |
+| `POLL_S` | `quota/operator.py`, `quota/subscription.py` | 900 s each | no |
+| `PERIOD_S` | `reconcile/engine.py` | 30 s | no in the engine; a step may call `limactl` through its area |
+| `REFRESH_INTERVAL_S` | `requests/service.py` | 2 s | no in the refresh; a request's handler may |
+| `INTERVAL_S` | `retention/tasks.py` | 600 s | no |
+| `POLL_S` | `sessions/service.py` | 5 s | no |
+| `PROBE_EVERY_S` | `sync/http.py` | 60 s | no |
+| `IDLE_POLL_S`, `MIN_INTERVAL_S` | `sync/push.py` | 5 s, 0.1 s | no |
+| `TICK_SECONDS` | `workvm/lifetime.py` | 5 s | only at a VM's end of life, its deletion with `limactl` |
+| `QUEUE_POLL` | `workvm/manager.py` | 2 s | no in the poll; a start it admits does |
+| `KEEPALIVE_SECONDS` | `workvm/browser_live.py` | 10 s per live view | no; the live view's one `limactl shell` stays open |
+| `CHECK_SECONDS` | `vnc/requests.py` | 5 s per open screen | no |
+| `POLL_SECONDS` | `terminal/requests.py` | 1 s per open terminal | no; its `ssh` and `tmux` start once per attach |
+| `POLL_TIMEOUT_S` | `telegram/bridge.py` | a long poll of 25 s | no |
+
+The grep also finds constants that are no period of the daemon:
+
+- Waits of one call or one flow, first part: `HEALTH_POLL_S` of `install/update.py`, the `*_POLLS` and `*_POLL_S` of `install/root.py` and `workvm/firewall.py`, `LOCK_POLL_S`, `DUPLICATE_POLL_S`, `READY_POLL_S`, `URL_POLL`, `DFU_POLL`, `WAIT_POLL_S`, `DURABLE_POLL_S` and `_EXIT_POLL_S`.
+- Waits of one call or one flow, second part: the `POLL_S` of `ci/setup.py`, `operations/cli.py`, `model/ordered.py` and `model/relay.py`, `POLL_SECONDS` of `mail/executors.py`, `POLL_SECONDS` of `workvm/firewall.py` (the 1 s spacing of its wait, also serving `ci.install`), and `HEALTH_POLL_S` and `SELFTEST_POLL_S` of `vm/golden.py` and `vm/pool.py`.
+- Bounds, first part: `TIMEOUT_SECONDS`, `WINDOW_SECONDS`, `JWT_DEFAULT_SECONDS`, the intervals of `github/device_flow.py`, `SWITCH_INTERVAL_S`, `FUTURE_SECONDS`, `MAX_SPAN_SECONDS`, `RECENT_SECONDS`, `TAKEOVER_SECONDS`, `STOP_SECONDS`, `*_FAILOVER_SECONDS`, `POLL_MARGIN_S`, `MAX_POLL_TIMEOUT_S`, `VOICE_MAX_SECONDS` and `POLL_OPTIONS_MAX`.
+- Bounds, second part: `GRACE_SECONDS`, `WAKE_SECONDS`, `HOST_KEY_SECONDS`, `IDLE_SECONDS`, `PAIR_SECONDS`, `MARGIN_SECONDS`, `GIVE_UP_SECONDS`, `CLIENT_SECONDS`, `STATE_FRESH_SECONDS`, `MAX_INTERVAL_MS`, `CANCEL_GRACE_SECONDS`, `UNCLAIMED_SECONDS`, `START_JOIN_SECONDS`, `UNRESPONSIVE_SECONDS`, `SLOW_QUEUE_SECONDS`, `READY_SECONDS` and `LOST_SECONDS`.
+Found with `grep -rnE '^[A-Z_]*(INTERVAL|POLL|EVERY|PERIOD|SECONDS)[A-Z_]* *(: *[a-z]+ *)?= *[0-9.]+' src/agent_runner scripts/release` and a read of the loop of every daemon task, which adds `selfcheck/check.py` `PROBE_S` and `admission.py` `CPU_SAMPLE_S`.
+Constants of one call's wait or deadline (`*_POLLS`, `UNLOAD_POLL_S`, `HEALTH_POLL_S` of an own device's update) are no period of their own.
+
+## Directory lookups on the host
+
+Every place where code that runs on macOS looks up a user or a group, directly or by a process that does.
+`sudo` resolves the calling account and its groups to match its rules on every call, also a plain `sudo -n` without `-u`, and `chown` and `install -o` resolve every name they are given.
+Pull request #2019 removes the ones of the runtime per VM call first (ML-01); the target of every row is that it is gone with its module.
+Found with `grep -rnE 'sudo|SUDO|chown|install.*-o|pgrep|pkill|getpw|getgr|getgrouplist|getpass|expanduser|/usr/bin/id|dscl' src/agent_runner scripts/release`; a `sudo` inside a VM (after `limactl shell`, or the `HELPER` of a guest) is not on macOS and not listed.
+
+| Item | Where | Lookup | Target |
+|---|---|---|---|
+| Account of the runner | `host.py` `lookup_account` | `pwd.getpwnam` | removed |
+| Groups of the runner | `host.py` `account_groups` (line 86) | `grp.getgrgid`, `os.getgrouplist` | removed |
+| Current user | `host.py` `Host.user` (default) | `getpass.getuser` | removed |
+| A home without `HOME` | `config.py` (line 564), `metrics/device.py` `lima_home` (line 35) | `os.path.expanduser` reads `pwd` when `HOME` is unset | removed |
+| Boundary status | `workvm/service.py` `boundary_status` | `/usr/bin/id -u <account>` | removed (ML-01 first) |
+| Slots installed | `workvm/service.py` `installed` | `/usr/bin/id -u <slot account>` | removed (ML-01 first) |
+| Account of a UID | `workvm/service.py` `_account_of` | `pwd.getpwuid` | removed (ML-01 first) |
+| Every work VM call | `workvm/shell.py` `SlotCommand.prefix` | `sudo -n -u <slot account>` resolves the account | removed (L6) |
+| The wrapper per `limactl` call | `workvm/accounts.py` `wrapper_script` (line 270) | `/usr/bin/id -un`; #2019 makes it a numeric `id -u` compare | removed (L6) |
+| Boundary reads every minute | `workvm/firewall.py` `sudo_run` (line 678), from `workvm/service.py` (line 367) | `sudo -n` of the six `READ_COMMANDS` | removed (ML-07, L6) |
+| The same reads by hand | `workvm/cli.py` `_boundary` (line 268), for `firewall check` and `status` | `sudo -n` of the six `READ_COMMANDS` | removed |
+| Remount of the volume | `workvm/volume.py` `keep_in_place` (line 232) | `sudo -n diskutil unmount` and `mount` | removed; launcher reports the volume (statfs) |
+| Busy slots of the quota move | `workvm/unquota.py` `running` (line 494) | `pgrep -l -u <slot account>` per slot | removed with the slot homes |
+| Profiler | `profiling/host.py` `command` (line 36) | `sudo -n <wrapper>` | removed (D-2020-10) |
+| Administrator step | `install/admin.py` `direct_argv` (line 106) | `sudo -n` of the install script | install, once |
+| Release step | `scripts/release/runner_update.py` (lines 336, 582, 1740) | `pwd.getpwnam`, `sudo -u <runner account> -H`, `sudo -u <administrator> -H` | install: one binary as root, no account switch |
+| Watcher kill of the slots | `workvm/firewall.py` `watch_script` (lines 449, 474) | `pkill -KILL -u <account>` per slot, every 2 s while the hook or order is lost | ML-07, owner (O-2020-2) |
+| Owners at install | `workvm/accounts.py` `create_commands` (lines 176 to 180), `workvm/cli.py` (line 509) | `install -o <account> -g <group>`, `chown <account>` by name | removed (L6) |
+| Root owner by name | `workvm/accounts.py` (line 386), `workvm/unquota.py` (line 799), `install/admin.py` (line 41) | `chown root:wheel` | install by numeric IDs (`0:0`), or removed with its module |
+| Uninstall as root | `lifecycle.py` `_uninstall_as_root` (line 462) | `sudo -u <account>` with `env -i` | removed |
+| Install of work VMs | `workvm/cli.py` `_uid`, `_ids`, `_group_gid` | `id -u`, `dscl` reads | removed |
+| Stop of slot processes | `workvm/cli.py` `_stop_slots` | `pkill -u <account>` | removed |
+| Owner of an own device | `install/owner.py` `DSCL`, `install/runnerctl.py` | `dscl`, `sudo -u <owner>` | owner (O-2020-4) |
+| Restore of a dedicated Mac | `mac/restore.py` (line 102) | `sudo -n macvdmtool dfu` on the controller | owner (O-2020-4) |
+| CI account | `ci/install.py` `DSCL` | `dscl` reads and writes | removed with P11a and P11b |
+| Login profile | `login/profile.py` `install_steps` | `sudo -u <user> -H` | hub (central executor) |
+| Login container group | `login/container.py` `own_account` | `grp.getgrgid` | central executor's Linux host only, no runner device |
+
+## Process starts on the host
+
+- Most helpers of the running runner start through `spawner.py` (`posix_spawn`, never `fork`).
+- The starts that stay on `subprocess` and `fork` (the docstring of `spawner.py`, lines 36 to 41): `vm/tasks.py` `start_build`, `login/pty.py`, `contexts/offload.py` (the workers of `multiprocessing`), the cluster's `initdb`, start and stop (`store/cluster.py`, `agent_cli.pg`) and the Playwright driver (`login/sandbox.py`).
+- Count at 5c5a013: 46 lines in 28 modules, with `grep -rEn 'subprocess\.(run|Popen|check_output|check_call|call)\(|create_subprocess_exec\(|spawner\.(run|spawn|popen|start)[a-z_]*\(' --include=*.py src/agent_runner` (`grep -rEl` for the modules).
+- The modules, first part: `admission.py`, `central/external.py`, `dfxdebug/hardware_key.py`, `doctor/checks.py`, `hardware.py`, `host.py`, `install/root.py`, `install/system.py`, `login/container.py`, `login/profile.py`, `login/pty.py`, `mac/box.py`, `mac/cli.py`, `mac/restore.py`.
+- The modules, second part: `metrics/probes.py`, `profiling/host.py`, `selfcheck/check.py`, `spawner.py`, `store/cluster.py`, `terminal/requests.py`, `vm/golden.py`, `vm/lima.py`, `vm/tasks.py`, `workvm/browser_live.py`, `workvm/cli.py`, `workvm/service.py`, `workvm/shell.py`, `workvm/volume.py`.
+- Modules that start a process only through such a helper (an injected `run`, `Host` or `System`) are not in that count; the programs list covers them.
+- The programs they start on macOS, first part: `limactl`, `sudo`, `ssh`, `ssh-keygen`, `tmux`, `launchctl`, `pg_ctl`, `initdb`, `diskutil`, `pfctl`, `id`, `dscl`, `pkill`, `visudo`, `installer`, `pkgutil`, `cp`, `du`, `stat`, `lsof`, `pgrep`, `ps`, `top`, `vm_stat`, `df`, `netstat`, `sysctl`, `nettop`.
+- The programs they start on macOS, second part: `system_profiler`, `sw_vers`, `osascript`, `tmutil`, `sfltool`, `logger`, `nc`, `cfgutil`, `macvdmtool`, `true`, `chown`, `chmod`, `mkdir`, `mv`, `rm`, `rmdir`, `install`, `touch`, `sh`, `env`, `git`, `npm` and the login programs.
+- Where the less obvious ones start, first part: `top` in `admission.py`, `system_profiler` in `hardware.py`, `sw_vers` in `install/preflight.py`, `ssh-keygen` in `workvm/accounts.py` and `mac/cli.py`, `osascript`, `tmutil`, `sfltool`, `logger` and `pkgutil` in `install/root.py`.
+- Where the less obvious ones start, second part: `nc` in `mac/screen.py`, `cfgutil` and `macvdmtool` in `mac/restore.py` (`mac/cli.py` names `cfgutil` only in a docstring), `stat` in `install/owner.py`, `true` in `selfcheck/check.py`, the metrics programs in `metrics/probes.py`.
+- File tools by absolute path: `chown`, `chmod`, `mkdir`, `rm`, `rmdir`, `install` and `sh` in `install/admin.py`, `install/root.py`, `workvm/accounts.py`, `workvm/cli.py`, `workvm/unquota.py` and `workvm/volume.py`; `cp`, `mv` and `rm` in `install/update.py`.
+- `env` in `lifecycle.py` (line 460), `install/runnerctl.py` and `login/profile.py`; `git` in `install/build.py`.
+- The release step `scripts/release/runner_update.py` starts as root `git`, `launchctl`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `sh`, `env` and `npm` (through `sudo -u`).
+- `docker` starts only on the central executor's Linux host (`login/container.py`), never on a runner device.
+- The watcher of the packet filter starts `pfctl`, `warp-cli`, `route` and `pkill` every 2 seconds as root, outside the runner.
+- Target: the launcher starts only `limactl`, at most 4 at a time and 60 per minute (ADR-2020 L2); everything else is gone from macOS with its module.
+
+## Outside this repository
+
+Seen on the device of the stall, not installed by this repository; ADR-2020 O-2020-1 decides them.
+
+- The operator's metrics exporter.
+- The Cloudflare client of E-10 (13-work-vm.md section 6.3).
+- Scripts of the operator.
+- Remote login (SSH) and the operating system itself (A25 point 4).
+
+## Placement of work on any device (E-78 point 6)
+
+Rule [E-78](KONZEPT.md#e-78) point 6 (2026-12-11, „Keine Arbeit hängt an einem Gerät“) says that sessions, work VMs, tests, CI checks and image builds run on any device.
+The built state contradicts it: "A work VM never runs on another device than its session" ([05-runner.md](spec/05-runner.md) section 3.7, [ADR-059](adr/059-work-vm-on-request.md) decision 11 and addendum 4 point 9: the workspace mirror is local).
+[KONZEPT part D](KONZEPT.md#d-offen) lists it in the row of E-78, and [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) names it as its gaps V1 (work VM), V2 (test run), V3 (admission), V4 (browser VM) and V5 (child session); this section adds what it costs today and the packages that end it, and repeats neither.
+
+What it cost on 2026-12-22, read with read-only queries of the production hub and the device logs (no device is named):
+
+- From 13:00 to 14:00 UTC the hub opened 221 work start tickets (`hub.work_start`); 41 waited more than 60 seconds for their grant, and 58 never got one.
+- In two hours 102 tickets got no grant, open for up to 53 minutes; at one moment 91 tickets waited across twelve devices.
+- One device had 578 GiB free in its container against 558 GiB of promised growth, with 7 session VMs, 11 to 14 work VMs and 27 active sessions.
+- A device with a container of 228 GiB was full with two session VMs (120 GiB free, 116 GiB promised) and started no work VM; 43 of its tickets got no grant in two hours.
+- Every one of these tickets could be granted only on the device of its session.
+
+How free the devices were at 13:44 UTC, read from the Agent API's device list (`load.cpu_pct`, `load.memory_pct`, `load.score_pct`, `capacity.disk_container_free_mib`, `capacity.disk_container_growth_mib`):
+
+- On all twelve devices the disk bound: the share of the measured free disk not yet promised was 0.00 to 0.09 on nine devices and 0.19, 0.28 and 0.37 on three.
+- These disk shares are `(free - growth) / free` of the container, shares of the measured free space, not of the device's disk; the share of the whole container that D-2020-15 defines needs the container's size, which only ML-21 reports, and is smaller still.
+- CPU free was 0.78 to 0.96 and memory free 0.23 to 0.84 on the same devices.
+- The load score of E-71 counts CPU and memory only, so it called the largest device 81 % free while only a share of 0.02 of its measured free disk was not yet promised, and new sessions kept going to devices where no work VM could start.
+- E-71's yes-or-no question "room for the VM" asks only for the session's own VM, not for the work VMs the session will need.
+- The owner decided on 2026-12-22 that the Agent API serves one figure of how free a device is, the disk included (E-71 as changed that day, ADR-2020 D-2020-15): ML-21 and ML-22.
+
+Defects found with these figures, each with its package:
+
+- (a) An unused work VM keeps its disk promise for its whole idle time (600 seconds, `WORKVM_IDLE_SECONDS`) while other tickets of the device wait for disk (`agent_hub/capacity/disk.py`): ML-15.
+- (b) The hub grants one work start per device at a time, and each grant is held 10 to 15 seconds (`agent_hub/capacity/starts.py`, the `NOT EXISTS` of an open grant of the same device): ML-15.
+- (c) The device logs `held_back=none` (`workvm/manager.py` `_measured`, from its own queue), and the session sees only "Waiting for central VM assignment", though the ticket waited with the reason `disk` (`hub.work_start.reason`): ML-16.
+- (d) The job `capacity.rebalance` waits 150 ms to 2.1 s for its advisory lock (`agent_hub/capacity/rebalance.py` `_locked`, `pg_advisory_xact_lock` of the audit lock), above the 100 ms bound of every statement ([E-87](KONZEPT.md#e-87), ADR-1191), a priority 1 defect: ML-14, a bug fix of its own and never behind a switch.
+
+The owner sharpened E-78 point 6 on 2026-12-22, verbatim: „die anforderung ist klar! alle VM müssen austauschbar sein, es muss vollständig egal sein auf welchem gerät die vm läuft, sowas wie "ich starte nur auf meinem bestehenden gerät" darf es nicht geben“ (ADR-2020 D-2020-14).
+So the deviation ends first: ML-19 (test run, #1776), ML-17 (child session, #2046 with its open points), ML-18 (work VM and browser VM) and ML-20 (CI check) come right after ML-01, together with ML-21 and ML-22 (the free figure and the placement by it), before every other package.
+They take up the open pull requests of ADR-1774 instead of repeating them (Work in progress elsewhere).
+
+Texts and code comments that still state the binding as a rule; each is corrected with the package named, or marked here as today's state:
+
+- [05-runner.md](spec/05-runner.md) section 3.7, [13-work-vm.md](spec/13-work-vm.md) (note at its head, section 12.2a), [03-api.md](spec/03-api.md) (`test.run`) and [16-ci-runners.md](spec/16-ci-runners.md) (note at its head: sections 6.6, 17.3, 18.1 and 18.6, "no check is handed to another device"): marked in this pull request as today's state, an open deviation.
+- ADR-059, ADR-471 ("Work, browser and test VMs of a session run on the session's device"), ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284, ADR-1452 and ADR-1882 (its amendment of 2026-12-21, "the reviewer never starts on its parent's device"): marked the same way by a line of their status.
+- The docstring of `agent_hub.capacity.starts` ("a session that cannot leave its device (a CI check, a subagent ...)", lines 19 to 32) and its comment in `_admit` (line 154): ML-18 rewrites them with the code.
+- `agent_hub/capacity/stuck.py` (line 58, "a work VM stays on its session's device, so the session moves"): ML-18.
+- `agent_runner/workvm/testrun.py` (line 61, "A run executes on the device of its session"): ML-19.
+- The texts the revert #2036 restored, a subagent's preference for or fallback to its parent's device: [key-model.md](key-model.md) (subagent), [03-api.md](spec/03-api.md) (the closed parent device and the hub's terms of room), [05-runner.md](spec/05-runner.md) section 13 and [device-certification.md](runbooks/device-certification.md) ("What does not change").
+  They are marked in this pull request as today's state, ended by ML-17 (and by ML-18 and ML-19 for the work VMs, test runs and browsers that stay).
+- The comments of `agent_hub/operations/placement.py` (module docstring line 8, `_bound`, `device_for` lines 182 to 190, "the child stays with its parent"): ML-17.
+- Code comments change in the pull request that changes their code; this pull request changes documents only.
+
+Acceptance of every placement package:
+
+- A test starts the VM on a device other than the session's and shows that the work goes on unchanged: the same workspace byte for byte with file modes and uncommitted changes, the same outputs, exit codes and files back, each command exactly once (ADR-1774 section 6, the same scenario once on one device and once on two).
+- After its release the production figure falls to zero: the tickets of `hub.work_start` of its kind that waited more than 60 seconds or got no grant while another eligible device had room (`hub.work_start.room_elsewhere`, recorded by ML-18 at every judgement).
+- No package introduces or keeps a start that is possible only on the caller's own device.
+
+## Work packages
+
+Each package is one pull request; production keeps working after each.
+The order (the owner's decisions of 2026-12-22 on E-78 and E-71, D-2020-14 and D-2020-15): ML-01; then ML-21 (the free figure, #2059), ML-19 (#1776, built) and ML-17 (#2046); then ML-18 (work VM and browser VM), ML-22 (placement by the free figure) and ML-20 (CI check); then ML-14, ML-15, ML-16, ML-02, ML-03, ML-04, ML-05, ML-06, ML-07, ML-08, ML-09, ML-10, ML-11, ML-12 and ML-13.
+ML-21, ML-19 and ML-17 need no other package and may go side by side; ML-18 is the first placement package of a VM with new code, and its brief follows the packages; ML-22 changes the order of every placement, those of ML-17, ML-18 and ML-19 included, so it follows them.
+ML-14 is a priority 1 bug fix ([E-87](KONZEPT.md#e-87)) that changes no placement, and a pull request already open (ML-02, #2031) waits for no placement package; neither holds a placement package back.
+No package introduces or keeps a start that is possible only on the caller's own device.
+"Release first" says whether a release must bring the devices first (E-89, [platform-release.md §1.2](runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); "Owner" says whether the package waits for a decision of ADR-2020 section 9.
+
+- Package: ML-01
+  - Title: The first safeguard in today's runner: no directory lookup and bounded process creation per VM call
+  - Covered by: pull request #2019
+  - Depends on: none
+  - Release first: yes, a runner release; no raise of the minimum
+  - Owner: no
+- Package: ML-02
+  - Title: Today's daemons on a runner device lower their own limits with `setrlimit` at start (processes of their account, open files, no core files), and no plist carries a launchd limit key, the HOT-61 key of the runner included
+  - Covered by: pull request #2031
+  - Depends on: none; its process limit counts the spawner bound of ML-01
+  - Release first: yes, a runner release, `workvm install` on each device with work VMs, and `agent-runner service install` once per device to take the HOT-61 key out of its plist
+  - Owner: no
+- Package: ML-03
+  - Title: The launcher's contract and the hub's side: order, result and report schemas, the device routes and the hub's order queue per device, behind a switch that is off
+  - Depends on: none
+  - Release first: no, the hub only
+  - Owner: no
+- Package: ML-04
+  - Title: The launcher program with the limits L1 to L10 and their tests (ADR-2020 section 6), built and signed by the release, installed nowhere
+  - Depends on: ML-03
+  - Release first: no
+  - Owner: no; the language is D-2020-1
+- Package: ML-05
+  - Title: Images are built in a build VM the hub orders and fetched by their digest (`vm/golden.py`, `workvm/image.py` leave the device)
+  - Depends on: ML-03; with ADR-538 section 4c and WP-02
+  - Release first: yes
+  - Owner: no
+- Package: ML-06
+  - Title: The guest speaks to the hub itself: control, jobs, outbox and results of a VM no longer pass the runner (`guestlink/client.py`, `workvm/shell.py` `VmShell`)
+  - Depends on: ML-03; with ADR-538 section 4a, WP-10, WP-11 and the gaps of ADR-1774; may be split by VM kind
+  - Release first: yes, golden, runner and hub
+  - Owner: no
+- Package: ML-07
+  - Title: The network boundary of the VMs without slot accounts, rehearsed on a test device, loaded once at installation, no watcher process
+  - Depends on: ML-04
+  - Release first: yes, the installation on each device; the minimum rises (kind `vm`, connecting a VM)
+  - Owner: yes, O-2020-2 (and O-2020-1 for the egress client)
+- Package: ML-08
+  - Title: The launcher installed beside the runner on every device, reporting only; the hub compares its report with the runner's
+  - Depends on: ML-04, ML-07
+  - Release first: yes, the installation on each device
+  - Owner: no
+- Package: ML-09
+  - Title: Work, test-run, CI and browser VMs are started, stopped and deleted by the launcher on the hub's order
+  - Depends on: ML-05, ML-06, ML-08; WP-03, WP-04, P11b (WP-20)
+  - Release first: yes; the minimum rises (kind `vm`)
+  - Owner: no
+- Package: ML-10
+  - Title: Session VMs are started, stopped and deleted by the launcher on the hub's order
+  - Depends on: ML-09; WP-01, WP-06, WP-07, WP-11, WP-13
+  - Release first: yes; the minimum rises (kind `vm`)
+  - Owner: no
+- Package: ML-11
+  - Title: Transition: what is left of the runner runs in one Lima VM of the device, not on macOS (D-2020-5)
+  - Depends on: ML-10
+  - Release first: yes
+  - Owner: no; the device VM stays a gap until the packages of the two other inventories and ADR-538 P5 to P7 have emptied it
+- Package: ML-12
+  - Title: The strip of macOS: runner, maintenance and CI daemons, PostgreSQL, slot accounts and group, sudo rules, wrappers, host tools, profiler and release layout go; the runbooks install the launcher only
+  - Depends on: ML-11; P11a and P11b for the CI controller
+  - Release first: yes, the installation on each device; `SERVICES` of `tests/platform/test_runner_only_hosts_vms.py` shrinks to the launcher
+  - Owner: O-2020-1 for what of the operator's base operation stays
+- Package: ML-13
+  - Title: Recovery of a device without a login
+  - Depends on: none
+  - Release first: no
+  - Owner: yes, O-2020-3
+- Package: ML-14
+  - Title: Bug fix: the job `capacity.rebalance` waits for no lock; it takes its advisory lock without waiting and skips the round while another holder has it, with a timing test of ADR-1191 (defect d)
+  - Covered by: pull request #2058 (open)
+  - Depends on: none
+  - Release first: no, the hub only; never behind a switch
+  - Owner: no
+- Package: ML-15
+  - Title: The hub's work start grants: an unused work VM gives its disk promise back to a waiting ticket instead of holding it for its idle time (defect a), and a device gets several grants at once within its free room (defect b)
+  - Depends on: none
+  - Release first: no, the hub only; a fix of the admission, not behind a switch
+  - Owner: no
+- Package: ML-16
+  - Title: The reason of a waiting ticket reaches the device's log and the session: the hub names it (`disk`, `memory`, `cores`, with the figures), the device writes it as `held_back`, the session sees it instead of "Waiting for central VM assignment" (defect c)
+  - Depends on: none
+  - Release first: yes, a runner release for the log line and the session's message; the hub sends the reason first as an added field
+  - Owner: no
+- Package: ML-17
+  - Title: A child session is placed by the hub's order alone on any eligible device with room, never preferred on or bound to its parent's device or its parent's shared VM (ADR-1774 V5)
+  - Covered by: #2046 (open, draft), which brings back #1845 after its revert on develop by #2036 (d5d3322): `agent_hub/operations/placement.py` with a new `order` beside `device_for`, both without the parent, and `other_mover`, the waiting child of `agent_hub/sessions/child_retry.py` and the sweep of `agent_hub/scheduler/reschedule.py`; develop b50f61f has none of them
+  - Left, first part: the acceptance of ADR-1774 section 6 on two devices; (a) a runner feature that starts a hub-placed child from the request its device holds, so the parent's device is a candidate like any other; (b) the child of a test workgroup's shared task VM (ADR-112)
+  - Left, second part: (c) a parent whose runner lacks `capacity.move`; (d) a review subagent of its own program never starts on its parent's device (#1988, stated as a rule by the amendment of 2026-12-21 of ADR-1882), which ends with (a)
+  - Depends on: none; a child needs no workspace of its parent
+  - Release first: no for the hub part; yes for point (a), a runner release
+  - Owner: no
+- Package: ML-18
+  - Title: A work VM and a browser VM start on any eligible device with room: the hub grants the start on the best device by the occupancy order, the caller's own device only as one candidate among the others, and the session's calls and changed files reach the VM through the stream of ML-19 (ADR-1774 V1, V3 and V4, ADR-2020 D-2020-13)
+  - Code, hub: `agent_hub/capacity/starts.py` (`_admit`, `pinned`, `_move`, `dispatch`, the answer with the placement), `agent_hub/runplace/` of #1776 (a placement of kind `work`), `agent_hub/scheduler/load.py`, the desired state of the target
+  - Code, runner: `agent_runner/workvm/service.py` (`HubLink.start_request`), `agent_runner/workvm/manager.py` (`_central_start`, `Deps.shell_for`), `agent_runner/runplace/` of #1776, a new `agent_runner/workvm/remote.py`; the brief follows the packages
+  - Depends on: ML-01 and ML-19 (its placement store and stream); takes up #1894 (the device state's children)
+  - Release first: yes, the runner and the hub; the minimum rises for VM operation (ADR-1932), and the hub places a start elsewhere only between devices that announce the feature
+  - Owner: no; the design keeps E-67, E-87, E-92 and E-96 (D-2020-13, D-2020-14)
+- Package: ML-19
+  - Title: Every test run starts on the least loaded eligible device, and its sealed workspace and result pass between the devices as frames on their device sockets with credit flow control, nothing kept at the hub (ADR-1774 V2, V3 for runs, V9)
+  - Covered by: #1776 (open, draft): `_dispatch_run` and `_admit_run` of `agent_hub/capacity/starts.py`, `agent_hub/runplace/` (store, routes, stream), `hub.run_placement`, `agent_runner/runplace/source.py` and `target.py`
+  - Left: the physical acceptance of ADR-1774 section 6 on two devices (a person's decision is requested in #1776); its P1 findings over 100 ms (`POST /v1/device/run-placements/cancel` and `report`, violation V60, and a `COMMIT` of `POST /v1/device/work-start`, V23); a merge of the newest develop and its reviews
+  - Depends on: ML-01
+  - Release first: yes, the hub first, then the runners
+  - Owner: no; the physical acceptance needs a person's decision of an environment
+- Package: ML-20
+  - Title: A CI check starts on any eligible device with room: its head archive reaches the CI VM through the stream of ML-19 and its calls through the remote shell of ML-18, never only on its controller's device (ADR-1774 V6)
+  - Code: runner `agent_runner/ci/area.py` (`_execute`, `_copy_image` through the remote shell), `agent_runner/ci/controller.py`; hub `agent_hub/capacity/starts.py` (the kind `ci`, which `_admit` pins to the controller today)
+  - Depends on: ML-18; with P11a and P11b, which take the controller off the devices
+  - Release first: yes, the runner and the hub
+  - Owner: no
+
+- Package: ML-21
+  - Title: The hub computes, stores and serves every device's free capacity, the smallest free share of CPU, memory and disk (ADR-2020 D-2020-15, E-71 as changed on 2026-12-22)
+  - Covered by: pull request #2059 (open)
+  - Code, runner: `agent_runner/workvm/service.py` `disk_measured_of` passes the container's total, which `volume_bytes` reads already, to `agent_runner/vm/diskfit.py` `figures`, and `Figures` reports `disk_container_size_mib`; measured only (E-76)
+  - Code, hub, report: `agent_hub/stream/ws.py` accepts `disk_container_size_mib` in a heartbeat beside the other disk figures, `agent_hub/scheduler/core.py` reads it among the optional counters, and a new `core.free_share` computes the figure
+  - Code, hub, store: `agent_hub/stream/presence.py` `record_load` computes it with the reservations of that device (`diskroom.reservations`, `diskroom.session_room_mib`) in the transaction of the score and writes `hub.device_load` and `hub.device`; the migration is made with `scripts/new_migration.py`
+  - Code, hub, serve: `agent_hub/scheduler/load.py` `LOAD_COLUMNS`, `stored_load` and `load_json`, and `agent_hub/scheduler/core.py` `core.Load` (`free`, `free_binding`, `free_shares`), served by `agent_hub/platform/fleet.py` and `agent_hub/workgroups/read.py`; the device row contract and 03-api.md section 4.5 name the fields
+  - Acceptance: `tests/platform/hub/scheduler/test_free_share.py` (the minimum, the binding resource, the clamp to 0..1, null without the size or the disk figures, the hub's reservations counted); `tests/platform/hub/stream/test_presence_free.py` (stored with every measured heartbeat, in the history and on the device, never moved back)
+  - Acceptance, API and time: the device lists give `free`, `free_binding` and `free_shares` from stored columns; the heartbeat's handling and both device lists stay within 100 ms at production volume, before and after (ADR-1191 section 6); a runner test that `disk_container_size_mib` is the container's size
+  - Depends on: none
+  - Release first: yes, a runner release for the size figure; the hub serves null for a device that does not report it yet, and no minimum rises
+  - Owner: no
+- Package: ML-22
+  - Title: The placement of sessions, work VMs, test runs and child sessions goes by the free figure: the yes-or-no question "room for the VM" also counts the work VM a new session lets expect, and among devices of equal occupancy the freest comes first (D-2020-15)
+  - Code, hub: `agent_hub/scheduler/core.py` (`Candidate.fit` with the expected work VM, `choose` and `room_key` with the free figure in the place of the score, `STRAIN_DISK` on the same room), `agent_hub/scheduler/diskroom.py` (`Reserved` with the expected work VMs of placed sessions without a work VM, inside `RESERVED_SQL`'s bound)
+  - Code, hub, the other placements: `agent_hub/operations/placement.py` (`device_for` on develop; `order`, which #2046 adds), the run placement of #1776 (`_admit_run`), `agent_hub/capacity/starts.py` (the order of ML-18) and `agent_hub/scheduler/reschedule.py`, all through the same order
+  - Expected work VM: one of 1 core per new session, the size of a start that names none (E-84 point 2), its disk and memory by the device's class (`vm_size.disk_gib`, `vm_size.memory_mib`); it stops counting with the session's first work start or its end; once ML-18 places work VMs anywhere it counts against the room of the workgroup's devices together, not against the session's device alone
+  - Acceptance: a device with CPU and memory 81 % free whose disk room cannot hold the session VM and the expected work VM gets no new session while another has room for the session VM and the expected work VM; among devices of equal occupancy the freer one comes first; a child session, a test run and a work VM are placed by the same order
+  - Acceptance, time and production: `POST /v1/device/work-start`, the session placement and `GET /v1/device/state` within 100 ms at production volume, before and after; after the release no new session goes to a device whose disk cannot hold its session VM and the expected work VM, and the figure of ML-18 (tickets that waited over 60 s or got no grant while another device had room) falls
+  - Depends on: ML-21, and ML-17, ML-18 and ML-19, whose placements it orders; the `room_elsewhere` figure and its acceptance stay with ML-18
+  - Release first: no, the hub only
+  - Owner: no
+
+Devices of an organization and the controller of dedicated Macs get no package until O-2020-4 is decided.
+
+## Brief of ML-18: a work VM on any device
+
+The first placement package with new code; it builds on the placement store and the stream of #1776 (ML-19) and changes nothing of how a session works with its VM.
+
+Hub:
+
+- `agent_hub/capacity/starts.py` `_admit`, kind `work`: the caller's device is one candidate of `judge(load.refreshed(...))` like every other, without the preference of `stay()` and of `stays` in `_move`.
+- The first candidate by that order that offers the size and holds no open grant (`_offering`), has room by `room.has_room` with `room.booked_mib` and whose disk fits by `disk.judge` with `disk.reservations` of that device gets the grant; at most `WEIGHED` devices are weighed, as today.
+- No work start calls `rebalance.consider` any more: no session or task moves to place one of its VMs (ADR-1774 section 3); `agent_hub/capacity/stuck.py` places a stuck start anew instead of moving the session.
+- `pinned` keeps only the kind `ci` until ML-20; `depth != 0` goes, so a subagent's work VM is placed like any other.
+- A grant on another device than the caller creates a placement of kind `work` in the store of #1776 (`agent_hub/runplace/store.py`: source, target, ticket, lease, state) and sets `hub.work_start.target` to the target.
+- The answer is `{state: "placed", placement, target}`, and only to a runner that announced the feature `work.placed`; every other runner keeps today's answers, and the hub places no start on a target without the feature.
+- Every judgement without a grant records `room_elsewhere` on the ticket, true when another candidate passed the tests of size, room and disk: a new column, its migration made with `scripts/new_migration.py`.
+- `_ever_elsewhere` needs no `capacity.move` for a work start; `impossible` stays the answer only when no candidate can ever hold the disk.
+- The docstring of the module and the comment in `_admit` lose "a session that cannot leave its device".
+- The desired state of the target (`GET /v1/device/state`) lists its placements of kind `work` beside the `run_placements` of #1776, metadata only, measured against V1.
+
+Stream (ADR-2020 D-2020-13):
+
+- The frames of #1776 on `GET /v1/device/ws` get four kinds for calls: `call.open` (call ID, the kind of the call, its arguments, timeout and limit), `call.data` (input fragments), `call.out` (output fragments) and `call.close` (exit code, truncated).
+- Fragments of at most 40 KiB with the credit window of #1776; the hub checks once that both ends belong to the placement, hands the frames on in memory and never stores or reassembles them (E-67).
+- The frames are sealed end to end, as #1776 seals its workspace; where #1776 seals to a device key, D-2020-13's key pair per relay replaces it.
+
+Runner, the session's device (source):
+
+- `agent_runner/workvm/service.py` `HubLink.start_request` returns the state `placed` with its placement.
+- `agent_runner/workvm/manager.py` `_central_start`: on `placed` no local `attempt()`; the work VM's record names the target and the placement, and the start waits for the target's report `started` within the queue's deadline.
+- `Deps.shell_for(vm)` returns a `RemoteShell` for a placed VM, so every call through `shell(...)` works unchanged: `jobs.start_argv` of `workvm_exec`, `_wait`, `_kill`, `_jobs`, the `HELPER apply` of `push` and `_mirror`, the `HELPER pack` of `_sync` and `pack_into`, `packfile` of `fetch_file` and the browser helper.
+- `stop` and `release` of a placed VM end its placement at the hub, and the target deletes the VM; the mirror's manifests (`records.mirror`, `records.set_mirror`) stay with the source, which holds the session's workspace anyway.
+
+Runner, the target device, a new `agent_runner/workvm/remote.py`:
+
+- `RemoteServer` obtains the VM of each placement of its desired state through `WorkVms._obtain` (slot, admission, `limactl`), sized by the target's class table.
+- It runs a `call.open` only when its kind is one of the closed list (the shapes of `jobs.*_argv`, of `HELPER pack`, `apply` and `packfile` and of `browser_helper`) and its arguments match that shape; anything else is refused `call_refused` (the zero-trust check of ADR-820 section 3).
+- It keeps the result of a call ID for the life of the placement and answers a repeated `call.open` of the same ID from it, so a lost answer never runs a command twice.
+- Its idle pass treats the placed VM like its own, by the time of the last call it served; nothing new is decided on the device.
+- `RemoteShell` maps an argv to its call kind, sends `call.open` and the input, collects `call.out` into `out` or memory up to `limit`, and returns the result type of `shell(...)`.
+- Nothing new on macOS: frames over the WebSocket of `agent_runner/sync/ws.py` that the runner already holds, no process, account, sudo rule, file or lookup (D-2020-14).
+
+The workspace keeps E-67:
+
+- The source exports from the session's guest as today (`_export`), plans against the manifest (`sync.plan_push`) and writes the push archive (`sync.write_push_tar`); the archive is the input of `HELPER apply`, sent as sealed `call.data` frames.
+- The hub passes ciphertext through a bounded buffer in memory and keeps no copy in any form; `workvm_sync` from the VM goes back the same way as the output of `HELPER pack`.
+- A reassignment before the start repeats the transfer, never a command (ADR-1774 section 1 point 6).
+
+Tests:
+
+- `tests/platform/hub/capacity/test_work_start_placed.py`, first part: a caller whose disk is full and another device with room gives `placed` there; a caller with room but more occupied than another device is not preferred; a subagent's start is placed; `ci` stays pinned.
+- `tests/platform/hub/capacity/test_work_start_placed.py`, second part: a runner without the feature gets today's answers; `room_elsewhere` is recorded; `impossible` only when no device can ever hold the disk; no `rebalance.consider`.
+- `tests/platform/hub/capacity/test_work_start_placed_timing.py`: `POST /v1/device/work-start` at production volume (300 devices, 200,000 tickets), before and after, every call and statement within 100 ms, its `COMMIT` included (ADR-1191 section 6).
+- `tests/platform/runner/workvm/test_remote_shell.py`: `RemoteShell` and `RemoteServer` over an in-memory stream: exec, wait, kill and list; `push` and `workvm_sync` from the VM byte for byte with file modes; `limit` and `truncated`; a call outside the list refused; a repeated call ID run once; the hub's side sees ciphertext only.
+- An end-to-end test like the one of #1776, each device a process on the real hub over the device socket: a session on A whose disk is held by two work VMs of 50 GiB gets its work VM on B.
+- In it `workvm_exec`, `workvm_output` and `workvm_sync` both ways give the same outputs, the same workspace with its uncommitted changes and modes and the same records as the same scenario forced onto A; a B that refuses hands the start to C, and every command runs once.
+- After the release: the tickets of kind `work` of `hub.work_start` that waited more than 60 seconds or got no grant while `room_elsewhere` was true are zero.
+
+## Work in progress elsewhere
+
+The packages above take up this work instead of repeating it.
+
+State of the pull requests read on 2026-12-22.
+
+- Pull request #2019: ML-01, open.
+- Pull request #2031: ML-02, open.
+- Pull request #2058: ML-14, open.
+- Pull request #2059: ML-21, open.
+- ADR-1932 section 2 and section 3: the gates RG-01 to RG-04 leave the runner (WP-29); #1939 (WP-29b) is open, #1938 (WP-29a) and #1967 (WP-29c) are closed; the minimum rises for VM operation only, which is all the launcher does.
+- runner-coordination-inventory.md P1 to P12: P3 (#1968), P9a (#1965) and P9b (#1970) are open; P11a and P11b take the CI controller off the device (#2009, open, changes it meanwhile).
+- runner-logic-inventory.md WP-00 to WP-34: WP-00 (#1966) is open.
+- ADR-1774: #1776 (open, draft) places every test run on the least loaded eligible device and streams its sealed workspace and result over the device sockets; it is ML-19, and what is left of it is named there.
+- ADR-1774 V5: #1845 placed a subagent's VM by the central order alone and let a child wait without a device; it was merged and then reverted on develop by #2036 (d5d3322), and #2046 (open, draft) brings it back; ML-17 is #2046 with the acceptance and four open points.
+- The device state's children (#1894, open) go into ML-18.
+- Pull request #1865 (disk use of every VM, open) changes the runner's VM handling that ML-09 moves; #1849 (a hard lifetime of every test and CI VM) is closed.
+
+## Limits of this inventory
+
+- It lists what the code of this repository installs or runs on macOS and what was seen on the device of the stall; what an operator installed by hand beyond that is not known here.
+- The counts of processes and call sites are those of 5c5a013 and change with every pull request to `src/agent_runner`.
+- The figures of the placement section are those of 2026-12-22 (the hour from 13:00 UTC and a window of two hours that day); they show the size of the deviation, not a measurement of a fix.
