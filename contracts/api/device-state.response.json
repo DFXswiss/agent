@@ -136,6 +136,43 @@
           ],
           "description": "ADR-1594 (the switch tests_in_run_vm): the commands that run tests, which run in a test VM of test.run and never in the development VM of workvm_exec - programs (each a list of words: the program's base name, then the next words that are no option; a word ending in * is a prefix), valued_options (options whose value is the next word) and exempt (words that make a matched command no test run); the runner refuses a workvm_exec of such a command with params_invalid and has no rule of its own; null while the switch is off and absent from an older hub, and then the runner checks nothing; a value the runner cannot read is refused visibly (decision_missing test_rule), never ignored"
         },
+        "run_vm_lifetime": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "limit_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5400,
+                  "description": "the bound from the VM's allocation; this hub names 5400"
+                },
+                "finalize_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600,
+                  "description": "the most time the output tail and the memory timeline of the ended job take"
+                },
+                "teardown_seconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3600,
+                  "description": "the time kept before the deadline for the deletion of the VM"
+                }
+              },
+              "required": [
+                "limit_seconds",
+                "finalize_seconds",
+                "teardown_seconds"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1849 (the switch run_vm_lifetime): the hard lifetime of the VM of one test.run and of one CI check or central build, from its allocation (its start, transfer and setup included, its wait in the device's queue not), and its two windows before the deadline; the runner ends setup and job by the deadline minus both windows on its own monotonic clock, bounds the collection of the output to finalize_seconds and deletes the VM at once; null while the switch is off and absent from an older hub, and then the runner keeps its behaviour of before; a value the runner cannot read refuses the run or check visibly (decision_missing run_vm_lifetime), never a bound of the device's own"
+        },
         "warm_pool": {
           "type": "boolean",
           "description": "ADR-1824 (the switch warm_vm_pool): true, the device keeps its warm reserve VMs - the warm session VM and the warm work VMs - ready before any demand; false, it creates a VM only for a request, clones, refills and pre-starts no reserve and gives back the ready reserve VMs it holds (goldens, work VM bases and assigned VMs stay); absent from an older hub, which the runner reads as false; a value that is no boolean is kept off and reported visibly (decision_missing), never ignored"
@@ -1670,7 +1707,7 @@
               },
               "reason": {
                 "$ref": "../common.json#/$defs/error_code",
-                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted). Listed only to a device that announced subagent.retry"
+                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted for the hub's next attempt; for a first child that waits since its registration because no usable eligible device had room, rule E-92, the scheduler's typed reason: capacity_exhausted, device_outdated, device_offline, load_unknown, credit_exhausted or keys_pending). Listed only to a device that announced subagent.retry"
               }
             },
             "required": [

@@ -52,7 +52,9 @@ those of the hub - and the steps:
   and no fix pull request merged yet;
 - `met`: both reviews are there and, when Review 2 found a defect, a fix pull request merged (`fixed`).
 
-The hub's facts know no model. Where the base of the merged pull request names the model of Review 2 (`MODEL_BASES`,
+The facts this module reads name no model (the result of the run only; `hub.core_pull.review2_result` counts the newest
+Review 2 under the policy's model since the ADR-1417 addendum of 2026-12-21, but the obligation stays conservative).
+Where the base of the merged pull request names the model of Review 2 (`MODEL_BASES`,
 `review2_model` of the approval policy) and no device reported facts, they open an obligation or keep it open but never
 let it close on a Review 2 without a defect: it stays `review` until a device's facts - which read the model - say
 `clean`. After a Review 2 defect, a merged fix pull request closes it from either source.
@@ -127,7 +129,7 @@ REVIEWED_BASES = ("develop",)
 `reviews: a38`; the hub may not import the runner, a test keeps both equal)."""
 MODEL_BASES = ("develop",)
 """The bases the shipped approval policy names the model of Review 2 for (`review2_model` of `bases`; a test keeps both
-equal): there the hub's facts, which know no model, never close an obligation (module docstring, "State")."""
+equal): there the hub's facts, which name no model, never close an obligation (module docstring, "State")."""
 LOOKBACK = timedelta(days=1)
 """How far back the job looks for a merge the hub recorded (`hub.core_pull_change` `merged`)."""
 LOCK_KEY = 1153_0001

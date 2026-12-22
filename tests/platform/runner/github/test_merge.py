@@ -19,7 +19,7 @@ from agent_runner.ci.definition import stamped, version_of
 from agent_runner.github.executors import EXECUTORS as GITHUB_EXECUTORS
 from agent_runner.github.merge import checks_state
 from agent_runner.github.op_prechecks import PRECHECKS as GITHUB_PRECHECKS
-from agent_runner.operations import records
+from agent_runner.operations import records, results
 from agent_runner.orgs.db import session as store_session
 from agent_runner.reviews import gate_facts, store
 from agent_runner.reviews.criteria import SEPARATE
@@ -73,6 +73,86 @@ def verdict(head: str, outcome: str = "passed") -> dict[str, Any]:
 
 def merge(head: str) -> dict[str, Any]:
     return {"repo": REPO, "number": 1, "head_sha": head}
+
+
+def test_list_reviews_names_the_task_s_verdicts_of_another_device(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Second live test of the coordinator mode (2026-12-21): two verdicts of head `bf04fbf` were recorded by review
+    subagents on another device and `github.list_reviews` listed none. The task's verdicts of every device of its
+    workgroup (`results.task_verdicts`) are listed beside this device's, each once, oldest first, with their session,
+    profile and time; one of another pull request is not. A verdict that could not be read - one without a time, or
+    the hub's answer incomplete - makes the answer `truncated` (Review 1 of #1947 on 429f29c: never a silent gap)."""
+    with_reviews(monkeypatch)
+    github = start_github()
+    head = feature(github)
+    reviewed = "0193f000-0000-7000-8000-00000000a001"
+    plain = "0193f000-0000-7000-8000-00000000a004"
+    other = "0193f000-0000-7000-8000-00000000a002"
+    timeless = "0193f000-0000-7000-8000-00000000a003"
+    base = {"repo": REPO.upper(), "number": 1, "head_sha": head.upper(), "outcome": "passed"}
+
+    def attested(op: str, at: str, **changes: Any) -> results.AttestedResult:
+        result = {"verdict_id": op, **base, "profile": "review", **changes}
+        return results.AttestedResult(op, "review.verdict", result, "0193f000-0000-7000-8000-0000000000b1", at)
+
+    remote = [
+        attested(reviewed, "2026-01-01T00:00:00.000Z"),
+        attested(plain, "2026-01-01T00:00:02.000Z", profile=None),
+        attested(other, "2026-01-01T00:00:01.000Z", number=2),
+    ]
+    answer = [results.TaskVerdicts(remote, complete=True)]
+
+    async def elsewhere(*_args: Any, **_kwargs: Any) -> results.TaskVerdicts:
+        return answer[0]
+
+    monkeypatch.setattr(results, "task_verdicts", elsewhere)
+
+    async def body(r: R10) -> None:
+        reviewer, reader = await r.session(1), await r.session(2)
+        await profiles(r, {reviewer: REVIEW})
+        op = await r.run(reviewer, "review.verdict", verdict(head, "rejected"))
+        assert op.state == "succeeded", op.answer
+        listed = await r.run(reader, "github.list_reviews", {"repo": REPO, "number": 1})
+        assert listed.result is not None, listed.answer
+        session = remote[0].session_id
+        assert listed.result["verdicts"][:2] == [
+            {
+                "verdict_id": reviewed,
+                "session_id": session,
+                "profile": "review",
+                "outcome": "passed",
+                "head_sha": head,
+                "created_at": "2026-01-01T00:00:00.000Z",
+            },
+            {
+                "verdict_id": plain,
+                "session_id": session,
+                "profile": None,
+                "outcome": "passed",
+                "head_sha": head,
+                "created_at": "2026-01-01T00:00:02.000Z",
+            },
+        ]
+        assert [item["verdict_id"] for item in listed.result["verdicts"]] == [reviewed, plain, op.id]  # oldest first
+        assert listed.result["truncated"] is False
+
+        # the hub names this device's verdict too: listed once; a verdict without a time is not listed: truncated
+        answer[0] = results.TaskVerdicts(
+            [attested(op.id, "2026-01-01T00:00:00.000Z"), attested(timeless, "")], complete=True
+        )
+        listed = await r.run(reader, "github.list_reviews", {"repo": REPO, "number": 1}, key="again")
+        assert listed.result is not None, listed.answer
+        assert [item["verdict_id"] for item in listed.result["verdicts"]] == [op.id]
+        assert listed.result["truncated"] is True
+
+        answer[0] = results.TaskVerdicts([], complete=False)  # the hub could not be read: this device's, truncated
+        listed = await r.run(reader, "github.list_reviews", {"repo": REPO, "number": 1}, key="unread")
+        assert listed.result is not None, listed.answer
+        assert [item["verdict_id"] for item in listed.result["verdicts"]] == [op.id]
+        assert listed.result["truncated"] is True
+
+    run10(store_dsn, github, tmp_path, body)
 
 
 def test_verdicts_reviews_and_checks(store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: Any) -> None:
