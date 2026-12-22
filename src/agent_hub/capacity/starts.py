@@ -372,7 +372,8 @@ def _unjudged(
     "Without the placement lock"), or None when the ticket is to be judged: a new ticket, a refusal, or a ticket
     without a live grant whose retry time has passed. The rows are taken in the order and with the `SKIP LOCKED` of
     the judged path; the branches are those of `dispatch` after the lock, so the answer is the one the judged path
-    would give."""
+    would give - except for a closed ticket, which answers `closed` before the size and session checks (it is final
+    either way)."""
     key = (req.session_id, req.ticket, device, req.kind)
     if req.action != "poll":
         return None
