@@ -2543,12 +2543,12 @@
    "LIMIT": "page"
   },
   "src/agent_hub/ciplace/store.py": {
+   "DUE_MAX": "page",
    "ORDER_MAX": "size",
    "POLL_MAX": "answer",
    "RESULT_MAX": "size"
   },
   "src/agent_runner/ci/placed.py": {
-   "ARCHIVE_MAX": "size",
    "URL_MAX": "size"
   }
  },
