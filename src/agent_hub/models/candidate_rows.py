@@ -47,7 +47,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.credentials.records import IDENTITY_COLUMNS, SUBSCRIPTION, identity_of
+from agent_hub.credentials.records import IDENTITY_COLUMNS, ORG, SUBSCRIPTION, identity_of
 from agent_hub.log.platform import PlatformState
 from agent_hub.models.verdict_key import VerdictKey
 from agent_hub.orgs.logs import platform_state
@@ -78,7 +78,9 @@ BASIS = (
     "SELECT o.owner_id, sha256(convert_to(coalesce(encode(i.sig_pub, 'hex'), '') || '|' || array_to_string(ARRAY("
     "SELECT g.id::text || ':' || g.log_head_seq || ':' || g.log_head_hash FROM hub.org_member m"
     " JOIN hub.org g ON g.id = m.org_id WHERE m.principal_id = o.owner_id AND m.removed_seq IS NULL ORDER BY g.id),"
-    " ',') || '|' || array_to_string(ARRAY(SELECT e.epoch FROM hub.scope_epoch e WHERE e.scope = 'cred'"
+    " ',') || '|' || coalesce((SELECT g.id::text || ':' || g.log_head_seq || ':' || g.log_head_hash FROM hub.org g"
+    " WHERE g.id = o.owner_id), '') || '|' || array_to_string(ARRAY(SELECT e.epoch FROM hub.scope_epoch e"
+    " WHERE e.scope = 'cred'"
     " AND e.scope_id = o.owner_id ORDER BY e.epoch), ',') || '|' || coalesce(CASE WHEN %(platform)s THEN "
     + PLATFORM_TEXT
     + " END, ''), 'UTF8')), ARRAY(SELECT e.epoch FROM hub.scope_epoch e WHERE e.scope = 'cred'"
@@ -87,9 +89,10 @@ BASIS = (
 )
 """Per owner of `{owners}`: the basis of its records' verdicts (ADR-1963 section 3) - the SHA-256 of its registered
 identity key (hex), the heads `org:seq:hash` of the organizations it is an active member of (`orgs.logs.member_orgs`,
-sorted), the epochs of its `CK` (sorted) and the platform log's head, separated by `|` and `,`, none of which their
-texts hold: the author's key is derived from exactly these, every log is fixed by its hash chain up to its head, and the
-epochs decide step 4 of the verdict - and those epochs."""
+sorted), the head of the owner's own log when the owner is an organization (ADR-1892: the readers of its own `cred`
+scope write its records), the epochs of its `CK` (sorted) and the platform log's head, separated by `|` and `,`, none
+of which their texts hold: the author's key is derived from exactly these, every log is fixed by its hash chain up to
+its head, and the epochs decide step 4 of the verdict - and those epochs."""
 HEAD = (
     "SELECT (SELECT o.log_head_seq FROM hub.org o WHERE o.id = %(org)s),"
     " CASE WHEN %(platform)s THEN (SELECT p.seq FROM hub.platform_entry p ORDER BY p.seq DESC LIMIT 1) END,"
@@ -361,7 +364,7 @@ def _judge(
         use_set, digest, basis, epochs, windows, unreadable, fetched_at, device, needs = row[width:]
         owner = identity.owner.id
         if owner not in writers:
-            writers[owner] = verdict_rule.Writers(connection, owner, platform)
+            writers[owner] = verdict_rule.Writers(connection, owner, platform, org=identity.owner.kind == ORG)
         verdict, author_key = verdict_rule.judged(identity, set(epochs or []), writers[owner])
         reading = None if fetched_at is None else further_reading(windows, unreadable, fetched_at, device)
         found[release.id] = (release, verdict, reading, bool(needs))
@@ -427,11 +430,12 @@ their basis and versions."""
 OF_ORG_LOG = (
     "SELECT l.org_id, l.platform FROM hub.access_candidate_list l WHERE l.org_id = %(org)s"
     " UNION SELECT a.org_id, a.platform FROM hub.access_candidate a"
-    " JOIN hub.org_member m ON m.principal_id = a.owner_id AND m.org_id = %(org)s ORDER BY 1, 2"
+    " JOIN hub.org_member m ON m.principal_id = a.owner_id AND m.org_id = %(org)s"
+    " UNION SELECT a.org_id, a.platform FROM hub.access_candidate a WHERE a.owner_id = %(org)s ORDER BY 1, 2"
 )
 """The lists an entry of the organization's membership log moves: the organization's own (its log head is a version
-of its list), and every list with a row of a record whose owner is or was a member of it (the head is in the owner's
-basis)."""
+of its list), every list with a row of a record whose owner is or was a member of it, and every list with a record
+the organization owns (the head is in the owner's basis)."""
 OF_PLATFORM = "SELECT l.org_id, l.platform FROM hub.access_candidate_list l WHERE l.platform ORDER BY 1, 2"
 """The lists a platform log entry moves: those of the mode with the verified platform state; without it neither the
 rule nor a verdict depends on that log."""
