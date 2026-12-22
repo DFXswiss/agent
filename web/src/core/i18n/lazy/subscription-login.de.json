@@ -85,5 +85,11 @@
   "mailbox.valid": "Das Postfach ist erreichbar und die Anmeldung gelingt.",
   "mailbox.invalid": "Der Mailserver lehnt die Anmeldung ab.",
   "mailbox.check-failed": "Die Prüfung ist fehlgeschlagen: {reason}",
-  "mailbox.of": "Postfach: {email}"
+  "mailbox.of": "Postfach: {email}",
+  "org.title": "Wartet als Admin der Organisation auf deine Anmeldung oder Prüfung",
+  "org.mailbox": "Eigenes Postfach",
+  "org.unopened": "In diesem Browser nicht lesbar: {reason}.",
+  "org.load-failed": "Die Abos der Organisation konnten nicht gelesen werden: {reason}",
+  "org.rotation-due": "Der Schlüssel der Organisation wartet auf eine Rotation, weil ein früherer Inhaber ihn noch hat; Anmeldungen und Prüfungen gehen derweil weiter. Ein Admin rotiert ihn mit dem Agent-Tool.",
+  "org.rotation-copy": "Befehl für die Rotation kopieren"
 }
