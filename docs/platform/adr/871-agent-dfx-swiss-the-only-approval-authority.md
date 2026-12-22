@@ -12,7 +12,7 @@ Amended on 2026-12-19 by the owner's rule that DEV and STG never reach a real DF
 Amended on 2026-12-21 by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): the required check `agent/approval` is withdrawn for the `develop` rulesets of every repository of section 2.
 No instruction applies a required status check to a `develop` branch, and a person can always merge into `develop` by hand; `staging` and `main` stay as decided.
 
-- [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19)
+- [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
 - Summary: A pull request may be merged only when the check run `agent/approval` of the GitHub App "DFX Agent" (App 6080269, slug `dfx-agent`; "DFX agent CI", `dfx-agent-ci`, until 2026-12-10) is green on its current head; the rulesets require that check from that App alone.
   No ruleset of a `develop` branch requires it (withdrawn on 2026-12-21 by the owner's order, ADR-1921 correction): a person can always merge into `develop` by hand.
@@ -940,7 +940,7 @@ The App holds no permission Variables read, so the gate cannot read `A38_ATTRIBU
   Without the entry (the shipped policy) a 403 fails closed.
   This pull request does not set it: it is the decision of a person with access.
 - Evidence (decision of 2026-12-22): the evidence for the entry needs a central synchronization of `A38_ATTRIBUTION_PATTERNS` into the Agent DB by the hub, which does not exist yet, and the App lacks the permission Variables read.
-  KONZEPT E-93 allows no GitHub read outside the hub's central synchronizer and knows no exception, so this pull request adds no command or sweep that reads the variable on its own.
+  [KONZEPT E-93](../KONZEPT.md#e-93) allows no GitHub read outside the hub's central synchronizer and knows no exception, so this pull request adds no command or sweep that reads the variable on its own.
   Until that synchronization exists no entry can be recorded, and a 403 of the organization's variable fails closed.
 - Verdicts and patterns: the gate keeps the SHA-256 of the exact pattern value, with the state of an unverifiable or acknowledged source, with each verdict (`Facts.patterns_version`, the third field of `Gate.judged`).
   Every judgment reads the patterns anew; the sweep reads no variable and covers only repositories an event named, as before.
