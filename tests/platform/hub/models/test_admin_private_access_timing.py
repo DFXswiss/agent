@@ -26,13 +26,12 @@ call still must stay below `BOUND`.
 
 **The state before the job.** `test_a_new_task_of_the_private_organization_before_the_signature_job` measures that
 state on its own: `BEFORE_JOB` requests of `POST /v1/tasks`, each right after `_restart` of #1942's timing test (the
-hub's process caches emptied, the kept signature checks among them, and new connections), without the job. It is part
-of the known violation V7 that #1942 records for that state (`docs/platform/hub-call-inventory.md`; the owner's
-decisions on #1942 of 2026-12-21 and 2026-12-22: measured and recorded, an open priority 1 defect, never called solved,
-no limit raised; follow-up #1963), so its row in `KNOWN_OVER` makes it decide no verdict of this test: every request is
-measured and printed with its count at 100 ms or more. `tests/platform/test_access_candidates_known_over.py` keeps the
-row honest (its entry and evidence word for word in the inventory), and this test checks the row as the process holds
-it (`known_rows_hold`). No other call or state is listed."""
+hub's process caches emptied, the kept signature checks among them, and new connections), without the job. The bound
+is asserted on every one of them by the hub's measure, strict, as on every other timed request of this file: no
+request of that state ever went over it in this test (42.1 to 88.7 ms by the hub's measure on 3a2fc45 and 43c0321).
+This file lists nothing as a known violation. The cold first request of a scene that was never warmed (174dbc0, the
+client's measure, 84.3 to 202.9 ms) stays recorded in V7 of `docs/platform/hub-call-inventory.md` as a violation with
+its figures; it is not the state this test measures."""
 
 from __future__ import annotations
 
@@ -54,13 +53,12 @@ from agent_hub.operations import placement
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import shared, verdict
 from agent_hub.urgency import store as urgency_store
-from tests.platform import test_access_candidates_known_over as known_check
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
-from tests.platform.hub.models.test_access_candidates_timing import HUB_LINE, Known, _restart
+from tests.platform.hub.models.test_access_candidates_timing import HUB_LINE, _restart
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import usage_body
 from tests.platform.hub.quiet import quiet
@@ -84,19 +82,6 @@ SEEDED = ("hub.org", "hub.org_member", "hub.credential", "hub.subscription_use",
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 BEFORE_JOB = 3
 """Requests of the series right after a restart before the job (module docstring, "The state before the job")."""
-CALLS = {"POST /v1/tasks": "V7"}
-"""The call of this test that `KNOWN_OVER` may list (`METHOD route`, as the inventory's section "Routes" lists it) with
-its entry in `docs/platform/hub-call-inventory.md`."""
-KNOWN_OVER: dict[tuple[str, str], Known] = {
-    ("POST /v1/tasks", "after a restart before the job"): Known(
-        "V7",
-        "2026-12-22, 174dbc0, 3 of 10 after a restart before the job (the client's measure, the first POST /v1/tasks of"
-        " the private organization's scene before any signature check, ten runs; slowest 202.9 ms)",
-    ),
-}
-"""The one known violation of this test (module docstring, "The state before the job"): the state before the job of
-#1942's recorded known violation V7, an open priority 1 defect, not solved; its follow-up is #1963. Checked by
-`tests/platform/test_access_candidates_known_over.py`."""
 
 _NOISE = """
 WITH o AS (
@@ -422,18 +407,6 @@ def test_a_new_task_of_the_private_organization_is_measured(
     assert figure < BOUND, f"POST /v1/tasks of the private organization: slowest {figure * 1000:.1f} ms (hub)"
 
 
-def known_rows_hold() -> None:
-    """The rows of `KNOWN_OVER` as this process holds them pass the light check's row check (`row_problems` of
-    `tests/platform/test_access_candidates_known_over.py`), as in #1942's timing test."""
-    text = known_check.INVENTORY.read_text(encoding="utf-8")
-    problems = [
-        problem
-        for key, row in KNOWN_OVER.items()
-        for problem in known_check.row_problems(key, row.entry, row.evidence, CALLS, text)
-    ]
-    assert problems == [], f"rows of KNOWN_OVER that stand for no known violation: {problems}"
-
-
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_a_new_task_of_the_private_organization_before_the_signature_job(
@@ -441,11 +414,9 @@ def test_a_new_task_of_the_private_organization_before_the_signature_job(
 ) -> None:
     """`POST /v1/tasks` in the private organization's workgroup right after a restart before the job
     `subscriptions.warm_signatures` has run (module docstring, "The state before the job"): each of `BEFORE_JOB`
-    requests after `_restart`, so its decision checks every candidate's signature itself. Listed in `KNOWN_OVER` as
-    part of #1942's known violation V7 of that state: measured and printed, deciding no verdict; were it not listed, a
-    request at 100 ms or more would fail. As in the warm test, the other device is offline and each request's decision
-    must have the source `shared`."""
-    known_rows_hold()
+    requests after `_restart`, so its decision checks every candidate's signature itself. Each request is judged by the
+    hub's own measure and must stay below `BOUND`, strict, as every other timed request of this file. As in the warm
+    test, the other device is offline and each request's decision must have the source `shared`."""
     writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
     kinds: list[str] = []
 
@@ -456,21 +427,13 @@ def test_a_new_task_of_the_private_organization_before_the_signature_job(
 
     _only_scene_device(keys)
     found = _hub_each(created, caplog, BEFORE_JOB, lambda: _restart(keys), _each_decided_shared(keys))
-    call, state = "POST /v1/tasks", known_check.STATES[2]
-    count, slowest = sum(1 for hub, _client in found if hub >= BOUND), max(hub for hub, _client in found) * 1000
-    row = KNOWN_OVER.get((call, state))
+    figure = max(hub for hub, _client in found)
     print(
-        f"\nE-87 {call} (private organization), {state}: hub {slowest:.1f} ms (slowest); every request hub ms"
-        f" {_ms(found, 0)}, client ms {_ms(found, 1)}"
+        f"\nE-87 POST /v1/tasks (private organization), after a restart before the job: hub {figure * 1000:.1f} ms"
+        f" (slowest); every request hub ms {_ms(found, 0)}, client ms {_ms(found, 1)}"
     )
-    if row is not None:
-        print(
-            f"E-87 known violation {row.entry} (open priority 1 defect, not solved; follow-up #1963) {call}, {state}:"
-            f" {count} of {len(found)} at 100 ms or more in this run, slowest {slowest:.1f} ms"
-        )
     assert set(kinds) == {"subscription"}
-    known_rows_hold()  # again right before the verdict: the rows that decide what it leaves out, as held now
-    assert row is not None or count == 0, f"{call}, {state}: {count} of {len(found)} at 100 ms or more"
+    assert figure < BOUND, f"POST /v1/tasks after a restart before the job: slowest {figure * 1000:.1f} ms (hub)"
 
 
 def _ended(keys: Keys) -> str:
