@@ -208,7 +208,6 @@ async def retire_target(id: str, body: EmptyBody, context: Context, principal: C
     auth="anon_or_browser",
     right=("anon", "wg:read"),
     read_resource="deploy_target.entries",
-    read_cursor=("after",),
 )
 async def get_entries(
     id: str,

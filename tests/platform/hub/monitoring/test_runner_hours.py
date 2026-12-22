@@ -270,9 +270,15 @@ def test_an_hour_with_a_session_a_work_vm_and_a_ci_run_has_three_kinds(watch: Wa
     assert found["session"] > 0
     assert found["workvm"] == pytest.approx(found["session"] * (2.0 + 3.0) / 1.25)
     assert found["ci"] == pytest.approx(found["session"] * 1.0 / 1.25)
-    # in the hour of the samples every kind has its own part, none 0
+    # in the hour of the samples each of the three kinds has its own part, none 0; the answer names every kind
+    # (`HOUR_KINDS`, ADR-1836), and `test_run`, of which this hour has no VM, holds nothing
+    assert [kind["kind"] for kind in body["kinds"]] == ["session", "workvm", "ci", "test_run"]
     for kind in body["kinds"]:
-        assert any(value is not None and value > 0 for value in kind["core_seconds"]), kind["kind"]
+        if kind["kind"] == "test_run":
+            assert found["test_run"] == 0
+            assert all(not value for value in kind["core_seconds"]), kind["kind"]
+        else:
+            assert any(value is not None and value > 0 for value in kind["core_seconds"]), kind["kind"]
     assert_adds_up(body)
 
 

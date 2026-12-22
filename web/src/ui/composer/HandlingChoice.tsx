@@ -26,7 +26,8 @@ export interface HandlingState {
   readonly failed: string | null;
   /** Reads the preselection again. */
   readonly retry: () => void;
-  readonly choose: (value: Handling) => void;
+  /** The person's choice; null takes it back (the preselection again, or none). */
+  readonly choose: (value: Handling | null) => void;
 }
 
 type Outcome = { readonly kind: 'read'; readonly value: Handling } | { readonly kind: 'failed'; readonly code: string };
