@@ -1,0 +1,195 @@
+"""The hub decides a finished link itself (ADR-695 section 10 point 9, the owner's words of 2026-12-22: "ich will das
+agent die offenen pr selber merged").
+
+Before, auto-merge was decided only inside a device's report (`POST /v1/device/pr-watch`,
+`agent_hub.contexts.watch.report`): the device of the task's newest main session reports once per tick of its keeper
+(two minutes after the previous one ended), so a finished pull request waited up to two minutes after its facts were
+fresh, and for ever without such a device.
+Now the hub also decides a link whose pull request may be finished by its own records, without a device:
+
+- **When** (`decide_finished`): right after a facts build that finds the pull request finished (`hubfacts.build_due`,
+  `finished_of`), and in a short sweep (`SWEEP_SECONDS`, the job `automerge.hub_decide`), only while the hub hands
+  attempts to its merge executor (`merging.policy.hands_over`; otherwise nothing is read).
+- **Which links** (`_FINISHED_LINKS`): a link without an outcome, without a live attempt (no state, or `waiting`), of an
+  open pull request that is no draft and may be finished by the reader's rows (`hubfacts.FINISHED`: Review 1 and
+  Review 2 of exactly its head without a defect, no failed check), in a listed, coordinated repository, whose kept facts
+  are of that head, without a failure, at most `hubfacts.MAX_AGE_S` old and built after the reader's newest change. This
+  only chooses what to decide: the decision itself is the report's.
+- **The same decision** (`_decide_one`): one transaction per link with the report's locks in the report's order - a
+  key share of the link's row, then the audit lock (`agent_hub.contexts.watch._lock`), then the link's state `FOR
+  UPDATE` (`store.prefetch`) - and the report's `store.decide` with no attempt reported: the same conditions, merge
+  orders, settings (`off` wins), classes, workgroup switch, freeze and hand-over to the merge executor. Nothing is
+  easier to merge, and the default rules of the workgroup and a person's merge orders stay two separate levels
+  (`orders.COVERING`). Never two orders for one head: the audit lock serializes this decision with every report, and
+  `decide` orders nothing for a link in `merging`; the executor's queue keeps one live request per pull request.
+- **Only an order is kept**: the hub keeps the decision only when it handed an attempt to the executor and carries
+  nothing a device must carry out or say - no Ready, no start of the light checks, no notice (`_ordered_only`). Any
+  other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it alone
+  delivers is marked delivered. The draft's Ready stays with the device's report until WP-29b (#1939) moves it to the
+  hub. A link decided without an order is not decided again on the same build of its facts (`TRIED`).
+- **Bounds**: at most `SCAN_LIMIT` pull requests and links are read and `DECIDE_PER_PASS` decided per pass, the newest
+  build first, and
+  at most `HAND_OVERS_PER_PASS` hand-overs are tried per pass (the hub's own bound in place of a report's
+  `store.HAND_OVERS_PER_REPORT`). Each link's transaction holds the audit lock only for its own decision.
+- **Audit**: the rows `pr.auto_merge` of such a decision name the actor `hub`, no device and no session.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Collection
+from dataclasses import replace
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.automerge import hubfacts, metrics, store
+from agent_hub.merging import policy as merging_policy
+
+LOG = logging.getLogger("agent_hub.automerge")
+Connection = psycopg.Connection[Any]
+Key = store.Key
+
+SWEEP_SECONDS = 5.0
+"""The period of the job `automerge.hub_decide` (`agent_hub.automerge.jobs`)."""
+SCAN_LIMIT = 200
+"""The most links one pass reads (`_FINISHED_LINKS`), the oldest build first."""
+DECIDE_PER_PASS = 20
+"""The most links one pass decides (one transaction each)."""
+HAND_OVERS_PER_PASS = 10
+"""The most hand-overs to the merge executor one pass tries, in place of a report's `store.HAND_OVERS_PER_REPORT`."""
+TRIED_MAX = 20_000
+"""The memory bound of `TRIED` (`tests/platform/fixed_limits.json`): at the bound it is emptied, which costs only a
+decision again."""
+TRIED: dict[Key, datetime] = {}
+"""The links of this process the hub decided without an order, with the build time of the facts it decided on: not
+decided again by the hub on the same build. Memory only; a miss costs one decision that is rolled back."""
+
+_FINISHED_LINKS = (
+    "WITH finished AS (SELECT p.repo_id, p.number, f.built_at FROM hub.core_pull p"
+    " JOIN hub.core_repo r ON r.id = p.repo_id"
+    " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    f" WHERE p.state = 'open' AND NOT p.draft AND {hubfacts.FINISHED}"
+    " AND r.unlisted_at IS NULL AND r.coordinated"
+    " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at >= %(fresh)s"
+    " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at){pulls}"
+    " ORDER BY f.built_at DESC LIMIT %(limit)s)"
+    " SELECT i.wg_id, i.epoch, i.tag, max(d.built_at) AS built FROM finished d"
+    " JOIN hub.core_pull_task ct ON ct.repo_id = d.repo_id AND ct.number = d.number"
+    " JOIN hub.pr_involvement i ON i.id = ct.id"
+    " JOIN hub.pr_link l ON l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag"
+    " LEFT JOIN hub.auto_merge_state s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
+    " WHERE l.outcome IS NULL AND (s.state IS NULL OR s.state = 'waiting')"
+    " GROUP BY i.wg_id, i.epoch, i.tag ORDER BY built DESC, i.wg_id, i.epoch, i.tag LIMIT %(limit)s"
+)
+"""The links whose pull request may be finished by the hub's own records (module docstring, "Which links"): at most
+`SCAN_LIMIT` pull requests, the newest build first - a pull request that has just become finished has the newest
+build -, then their links, so the statement's work is bounded by the limit and not by the open pull requests."""
+_PULLS = " AND (p.repo_id, p.number) IN (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) u(repo, number))"
+"""Only the pull requests a facts build found finished (`decide_finished` with `pulls`)."""
+_KEY_SHARE = "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE"
+"""The key share of the link's row a report takes first (`agent_hub.contexts.watch._KEY_SHARE`)."""
+
+
+class _Undo(Exception):
+    """The decision is not kept: its savepoint is rolled back (`_decide_one`)."""
+
+
+def finished_of(built: hubfacts.Built) -> bool:
+    """Whether a facts build finds its pull request finished (`hubfacts.build_due`): no draft, Review 1 and Review 2 of
+    the head clean. The decision checks every condition again."""
+    facts = built.facts
+    return facts.get("draft") is False and facts.get("review1") == "clean" and facts.get("review2") == "clean"
+
+
+def _ordered_only(answer: dict[str, Any], events: list[str]) -> bool:
+    """Whether the decision handed an attempt to the executor and carries nothing a device must carry out or say."""
+    return (
+        "ordered" in events
+        and answer.get("state") == store.MERGING
+        and answer.get("ready") is None
+        and answer.get("dispatch") is None
+        and answer.get("tell") is None
+    )
+
+
+def _remember(key: Key, built: datetime) -> None:
+    if len(TRIED) >= TRIED_MAX and key not in TRIED:
+        TRIED.clear()
+    TRIED[key] = built
+
+
+def _candidates(
+    connection: Connection, now: datetime, pulls: Collection[tuple[UUID, int]] | None
+) -> list[tuple[Key, datetime]]:
+    """The links to decide (`_FINISHED_LINKS`), without those decided without an order on the same build (`TRIED`)."""
+    params: dict[str, Any] = {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": SCAN_LIMIT}
+    statement = _FINISHED_LINKS.replace("{pulls}", "" if pulls is None else _PULLS)
+    if pulls is not None:
+        wanted = sorted(set(pulls), key=lambda pull: (str(pull[0]), pull[1]))
+        params["repos"] = [repo for repo, _number in wanted]
+        params["numbers"] = [number for _repo, number in wanted]
+    found: list[tuple[Key, datetime]] = []
+    for wg, epoch, tag, built in connection.execute(statement, params).fetchall():
+        key = (str(wg), int(epoch), str(tag))
+        if TRIED.get(key) != built:
+            found.append((key, built))
+    return found[:DECIDE_PER_PASS]
+
+
+def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[bool]) -> list[str] | None:
+    """Decide one link as a report decides it (module docstring, "The same decision"), inside the caller's
+    transaction; the events of a kept order, None when the decision was rolled back. `tried`: the hand-overs this pass
+    tried so far, shared by its links."""
+    connection.execute(_KEY_SHARE, key)
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    prefetched = replace(store.prefetch(connection, [key], now), hand_overs=HAND_OVERS_PER_PASS, tried=tried)
+    if key not in prefetched.links:
+        return None
+    try:
+        with connection.transaction():
+            answer, events = store.decide(
+                connection, key, store.Report(None), store.Scope(None, None), now=now, prefetched=prefetched
+            )
+            if not _ordered_only(answer, events):
+                raise _Undo
+    except _Undo:
+        return None
+    return events
+
+
+def decide_finished(pool: Any, clock: Any, *, pulls: Collection[tuple[UUID, int]] | None = None) -> int:
+    """One pass (module docstring): the number of attempts handed to the merge executor. `pulls`: only these pull
+    requests (a facts build that found them finished), else every finished one."""
+    if not merging_policy.hands_over():
+        return 0
+    from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubfacts.build_due`
+
+    now = clock()
+    with transaction(pool) as connection:
+        found = _candidates(connection, now, pulls)
+    tried: list[bool] = []
+    handed = 0
+    for key, built in found:
+        if len(tried) >= HAND_OVERS_PER_PASS:
+            break
+        with transaction(pool) as connection:
+            events = _decide_one(connection, key, now, tried)
+        if events is None:
+            _remember(key, built)
+            continue
+        TRIED.pop(key, None)
+        handed += 1
+        for event in events:
+            metrics.count(event)
+    if handed:
+        LOG.info("automerge.hub_decide handed=%d", handed)
+    return handed
+
+
+def sweep(context: Any) -> int:
+    """The job `automerge.hub_decide` (`agent_hub.automerge.jobs`)."""
+    return decide_finished(context.pool, context.clock)
