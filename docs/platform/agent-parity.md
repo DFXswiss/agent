@@ -467,7 +467,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `release keys` (the registered release keys with the fingerprints and allowed-signers lines the tool computes as the client does, and how many of the two count)
   - State: done
 - Action: release-keys-add
-  - Screen: screens/pulls (the two key steps in the card "Production release", ADR-1821 section 2)
+  - Screen: screens/pulls (the two key steps in the card "Production release", ADR-1821 section 2) and screens/deploy (the same key steps on the approval page of a production deploy request while fewer than two approval keys are active, ADR-849 section 7)
   - Command: (none: an approval key needs the person's authenticator and gesture, ADR-849 section 5, ADR-1528 section 3)
   - State: n/a
 - Action: release-request-show
