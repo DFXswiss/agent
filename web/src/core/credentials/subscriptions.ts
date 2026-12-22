@@ -33,12 +33,19 @@
 //   `verify`, `reason` and the new stages). `setSubscriptionMailbox` sets or removes the mailbox of an existing one. A
 //   login that needs the new path (own mailbox, record first, registration) is refused for an older device
 //   (`no_device_available`); otherwise the single login of KOR-69 stays (no record first, no slot).
+// - ADR-1892: an active admin manages the organization's subscriptions like its own. `openSubscription`,
+//   `changeSubscription` and `setSubscriptionMailbox` take the organization (`org`): opened and sealed with its key
+//   (`orgkeys.ts`), the user the author; `orgLoginDevices` names the devices that hold its key and
+//   `startSubscriptionLogin` with `org` sends the login that names the organization (`owner`, `org_id`), whose
+//   check for humans the admin answers with its own identity like an own one (`login.ts`).
 import { uuid7 } from '../encoding/ids';
 import { bodyJson, parseJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import { newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
+import type { Identity } from '../crypto/keys';
 import { currentKey, listOwnKeys, type OwnKey, ownKeys, sealingKey } from './records';
+import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -254,21 +261,28 @@ export interface OpenedSubscription {
   readonly body: Record<string, unknown>;
 }
 
-/** Verifies and opens the hub's answer for the own subscription `id` (module comment). */
+/** Verifies and opens the hub's answer for the own subscription `id` (module comment), or with `org` for one of that
+ *  organization the user is an active admin of (ADR-1892): owned by the organization, written by a reader of its key
+ *  (`orgAuthorKey`), opened with its key (`keys` of `orgKeys`). */
 export async function openSubscription(
   context: RequestsContext,
   id: string,
   answer: unknown,
-  keys: readonly OwnKey[],
+  keys: readonly { readonly epoch: number; readonly key: OwnKey['key'] }[],
+  org?: string,
 ): Promise<OpenedSubscription> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
+  const owner = org ?? userId;
   const found = isRecord(answer) ? answer : {};
   const record = found.record;
   const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : {};
-  if (found.owner_id !== userId || header.id !== id || header.owner !== userId || header.kind !== KIND)
+  if (found.owner_id !== owner || header.id !== id || header.owner !== owner || header.kind !== KIND)
     refuse('header_invalid');
-  const sigKey = authorKey(context.store, userId, identity, header.author) ?? refuse('author_not_writer');
+  const sigKey =
+    (org === undefined
+      ? authorKey(context.store, userId, identity, header.author)
+      : orgAuthorKey(context.store, org, header.author)) ?? refuse('author_not_writer');
   const checked = await verifyCredential(record, sigKey);
   const secret = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
   const body = parseJson(await openCredential(secret, record, sigKey));
@@ -489,13 +503,51 @@ export async function createSubscription(context: RequestsContext, id: string, i
   });
 }
 
-/** Seals and posts `claude.login` for a further subscription to `device` (module comment). */
+/** The devices that may log in a subscription of `org` (ADR-1892): those the hub names for an active admin's login of
+ *  the organization's subscription (`GET /v1/me/devices?purpose=…&org=`, the devices that hold its key now) whose keys
+ *  the organization's verified log confirms (`orgDeviceKeys`), its preferred one preselected; with `parallel` the
+ *  purpose of a login with the subscription's own mailbox. Without one, why: `login_cli_missing` or
+ *  `device_outdated` when a device of the key cannot serve it, else null (none of them is online, or none holds the key
+ *  - an admin rotates it, `agent-platform subscriptions org-rotate`). */
+export async function orgLoginDevices(
+  context: RequestsContext,
+  org: string,
+  parallel: boolean,
+): Promise<{
+  readonly devices: readonly DeviceChoice[];
+  readonly preselected: string | null;
+  readonly parallel: boolean;
+  readonly cause: NoDeviceCause;
+}> {
+  const purpose = parallel ? PARALLEL : LOGIN;
+  const listed = await devicesFor(context, purpose, { org });
+  const devices: DeviceChoice[] = [];
+  for (const item of listed.devices) {
+    if (devices.some((known) => known.device === item.device_id)) continue;
+    if (!item.can.includes(purpose) || orgDeviceKeys(context.store, org, item.device_id) === null) continue;
+    devices.push({ device: item.device_id, kind: item.kind, online: item.online, defaultWg: false, can: item.can });
+  }
+  const preselected = devices.some((item) => item.device === listed.preferred) ? listed.preferred : null;
+  const chosen = devices.find((item) => item.device === preselected);
+  let cause: NoDeviceCause = null;
+  if (preselected === null && listed.devices.length > 0 && devices.length === 0)
+    cause = listed.devices.some((item) => item.features?.includes(LOGIN_CLI_MISSING) === true)
+      ? 'login_cli_missing'
+      : 'device_outdated';
+  return { devices, preselected, parallel: chosen?.can.includes(PARALLEL) === true, cause };
+}
+
+/** Seals and posts `claude.login` for a further subscription to `device` (module comment); with `org` the login of
+ *  that organization's subscription by an active admin (ADR-1892: the request names the organization, its device holds
+ *  the organization's key; no new record is written here, the organization's subscription exists). */
 export async function startSubscriptionLogin(
   context: RequestsContext,
   device: string,
   input: LoginInput,
   parallel = false,
+  org?: string,
 ): Promise<PreparedRequest> {
+  if (org !== undefined && (input.create !== undefined || input.account !== undefined)) refuse('invalid_argument');
   // a subscription with its own mailbox, a record written first and a registration need a device that reads them
   const extended = input.ownMailbox === true || input.create !== undefined || input.account !== undefined;
   if (extended && !parallel) refuse('no_device_available');
@@ -507,7 +559,7 @@ export async function startSubscriptionLogin(
     if (value !== undefined && (field !== 'email' || mode === 'automatic')) body[field] = value;
   }
   if (mode === 'automatic' && input.account !== undefined) body.account = accountBody(input.account);
-  const request = { device, kind: 'claude.login' as const, body };
+  const request = { device, kind: 'claude.login' as const, body, ...(org !== undefined && { org }) };
   // the body is checked and sealed before the record is written, so a refused body leaves no empty record
   const prepared = await prepareRequest(context, parallel ? { ...request, slot: input.subscriptionId } : request);
   if (input.create !== undefined) await createSubscription(context, input.subscriptionId, input.create);
@@ -619,25 +671,42 @@ export async function addSubscriptions(
 
 // --- changes by the owner ---
 
+/** The keys a change opens and seals with: the own `CK`s (`sealingKey` the newest the browser builds on), or for an
+ *  organization's subscription its key, sealed under its newest epoch (ADR-1892). */
+async function changeKeys(
+  context: RequestsContext,
+  userId: string,
+  identity: Identity,
+  org: string | undefined,
+): Promise<{ readonly opening: readonly OrgKey[]; readonly latest: OrgKey }> {
+  if (org !== undefined) {
+    const keys = await orgKeys(context, org);
+    return { opening: keys, latest: keys[0] ?? refuse('org_key_missing') };
+  }
+  const owned = await listOwnKeys(context, userId, identity);
+  return { opening: owned.keys, latest: sealingKey(context.store, owned) };
+}
+
 async function changeOnce(
   context: RequestsContext,
   id: string,
   edit: (body: Record<string, unknown>) => void,
+  org?: string,
 ): Promise<boolean> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const answer = (await fetchSubscription(context, id)) ?? refuse('not_found');
-  const owned = await listOwnKeys(context, userId, identity);
-  const opened = await openSubscription(context, id, answer, owned.keys);
+  const keys = await changeKeys(context, userId, identity, org);
+  const opened = await openSubscription(context, id, answer, keys.opening, org);
   if (opened.primary || (answer as Record<string, unknown>).primary !== false) refuse('invalid_argument');
   const body = { ...opened.body };
   edit(body);
-  const latest = sealingKey(context.store, owned);
+  const latest = keys.latest;
 
   const version = opened.header.version as number;
   const header = newHeader({
     id,
-    owner: userId,
+    owner: org ?? userId,
     kind: KIND,
     version: version + 1,
     epoch: latest.epoch,
@@ -657,14 +726,16 @@ async function changeOnce(
   }
 }
 
-/** Changes an own further subscription (module comment). */
+/** Changes an own further subscription (module comment), or with `org` one of that organization the user is an
+ *  active admin of (ADR-1892: sealed under the organization's newest epoch, the user its author). */
 export async function changeSubscription(
   context: RequestsContext,
   id: string,
   edit: (body: Record<string, unknown>) => void,
+  org?: string,
 ): Promise<void> {
-  if (await changeOnce(context, id, edit)) return;
-  if (!(await changeOnce(context, id, edit))) refuse('version_conflict');
+  if (await changeOnce(context, id, edit, org)) return;
+  if (!(await changeOnce(context, id, edit, org))) refuse('version_conflict');
 }
 
 export function renameSubscription(context: RequestsContext, id: string, name: string): Promise<void> {
@@ -693,13 +764,24 @@ export function logoutSubscription(context: RequestsContext, id: string): Promis
   });
 }
 
-/** Sets the own mailbox of a further subscription, or removes it (`null`). */
-export function setSubscriptionMailbox(context: RequestsContext, id: string, mailbox: Mailbox | null): Promise<void> {
+/** Sets the own mailbox of a further subscription, or removes it (`null`); with `org` of that organization's
+ *  subscription (ADR-1892: every active admin changes it alike). */
+export function setSubscriptionMailbox(
+  context: RequestsContext,
+  id: string,
+  mailbox: Mailbox | null,
+  org?: string,
+): Promise<void> {
   if (mailbox !== null && !isMailbox(mailbox)) refuse('invalid_argument');
-  return changeSubscription(context, id, (body) => {
-    delete body.mailbox;
-    if (mailbox !== null) body.mailbox = { ...mailbox };
-  });
+  return changeSubscription(
+    context,
+    id,
+    (body) => {
+      delete body.mailbox;
+      if (mailbox !== null) body.mailbox = { ...mailbox };
+    },
+    org,
+  );
 }
 
 /** The use of a further subscription; `null` or nothing allowed = measure only. */

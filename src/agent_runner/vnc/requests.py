@@ -12,6 +12,9 @@ The owner asks for a VNC connection to the screen of a sandbox that waits for a 
 Only the owner's **own identity** opens a screen: a request of the owner's agent is answered `failed` `forbidden`
 (`runner.vnc refused reason=agent`), so an agent never takes over a check that is meant for a person (E-39); the hub
 refuses the agent's end of the tunnel as well. No sandbox of the owner with a screen under that target is `no_screen`.
+The login of an organization's subscription (ADR-1892) offers its screen under the organization; an active admin's
+`vnc.open` names the organization as `owner` (`agent_runner.requests.service.ORG_KINDS`), so the request acts for it and
+finds that offer, and only the admin's own identity counts as the person (`Incoming.person`).
 
 Otherwise the device starts the sandbox's VNC server with a one-time password, draws a fresh tunnel key and answers
 `{step: "vnc", key, password, idle_seconds}` (sealed to the requester like every response, never logged). It joins the
@@ -209,8 +212,11 @@ async def vnc_open(flow: Flow) -> None:
     if found is None:
         await _fail(flow, "upstream_error")
         return
-    if flow.requester != flow.user:
-        _line(flow, "refused reason=agent")  # a screen that waits for a human is taken over by the person only
+    if not flow.request.person:
+        # a screen that waits for a human is taken over by the person only: the owner, or for the login of an
+        # organization's subscription an active admin of it with its own identity (ADR-1892), whose `owner` names the
+        # organization the login's screen is offered under
+        _line(flow, "refused reason=agent")
         await _fail(flow, "forbidden")
         return
     kind, target_id = found

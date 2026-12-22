@@ -48,7 +48,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, modes
 from agent_platform import browser
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
-from agent_platform.devicereq import Keys, device_keys, finish, resume, submit, wait
+from agent_platform.devicereq import Keys, device_keys, finish, org_device_keys, resume, submit, wait
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
@@ -360,9 +360,15 @@ async def join(
         await close_writer(writer)
 
 
-def request(account: Account, device: str, keys: Keys, kind: str, target: str) -> dict[str, Any]:
-    """Send `vnc.open {kind, id}` to the device (slot = the target)."""
-    return submit(account, (device, keys), KIND, {"kind": kind, "id": target}, slot=target)
+def request(
+    account: Account, device: str, keys: Keys, kind: str, target: str, org: str | None = None
+) -> dict[str, Any]:
+    """Send `vnc.open {kind, id}` to the device (slot = the target); `org`: the login of that organization's
+    subscription (ADR-1892), which the request names (`owner`, `org_id`), so the device of its key serves it."""
+    body: dict[str, Any] = {"kind": kind, "id": target}
+    if org is not None:
+        body["owner"] = org
+    return submit(account, (device, keys), KIND, body, slot=target, org=org)
 
 
 def connect_offered(
@@ -384,10 +390,12 @@ def take_over(
     seconds: int = DEFAULT_WAIT_S,
     opener: Opener | None = None,
     connect: Connect | None = None,
+    org: str | None = None,
 ) -> dict[str, Any]:
-    """Ask the device for the screen, bridge it until it ends and read the device's reason (module docstring)."""
+    """Ask the device for the screen, bridge it until it ends and read the device's reason (module docstring); `org`:
+    the login of that organization's subscription (`request`)."""
     human_only(account)
-    prepared = request(account, device, keys, kind, target)
+    prepared = request(account, device, keys, kind, target, org)
     found = wait(account, prepared, seconds, STEPS)
     if found["step"] != "vnc":
         return finish(prepared, found)
@@ -411,31 +419,33 @@ def _open_browser_session(account: Account, task: str) -> str:
     raise PlatformError("device_request_failed", failure="no_screen")
 
 
-def target_of(account: Account, args: Any) -> tuple[str, str, str]:
-    """`(kind, id, device)` of the options (module docstring point 2)."""
+def target_of(account: Account, args: Any) -> tuple[str, str, str, str | None]:
+    """`(kind, id, device, org)` of the options (module docstring point 2): `org` the organization whose
+    subscription's login it is (ADR-1892, the hub names it with the request: `devicereq.resume`), else None."""
     given = [name for name in ("login", "session", "task", "mac") if getattr(args, name, None) is not None]
     if len(given) != 1:
         raise PlatformError("invalid_argument", reason="vnc_target")
     if args.login is not None:
         prepared = resume(account, args.login, ("claude.login",))
-        return "login", str(prepared["id"]), str(prepared["device"])
+        return "login", str(prepared["id"]), str(prepared["device"]), prepared.get("org")
     if getattr(args, "mac", None) is not None:
         session = uuid_argument(args.mac)
-        return "mac", session, _session_device(account, session)
+        return "mac", session, _session_device(account, session), None
     session = uuid_argument(args.session) if args.session is not None else _open_browser_session(account, args.task)
-    return "session", session, _session_device(account, session)
+    return "session", session, _session_device(account, session), None
 
 
 def command(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    """`agent-platform vnc` (module docstring)."""
+    """`agent-platform vnc` (module docstring); the login of an organization's subscription goes to the device of the
+    organization's key, as its login did (ADR-1892)."""
     human_only(account)
     if not 1 <= args.wait <= 600:
         raise PlatformError("invalid_argument")
-    kind, target, device = target_of(account, args)
-    keys = device_keys(account, device)
+    kind, target, device, org = target_of(account, args)
+    keys = device_keys(account, device) if org is None else org_device_keys(account, org, device)
     if keys is None:
         raise PlatformError("no_device", reason="device_not_assigned")
-    return take_over(account, kind, target, device, keys, seconds=args.wait)
+    return take_over(account, kind, target, device, keys, seconds=args.wait, org=org)
 
 
 def register(tree: Tree) -> None:

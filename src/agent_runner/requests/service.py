@@ -196,9 +196,9 @@ class RequestClosed(Exception):
         self.expected_seq = expected_seq
 
 
-ORG_KINDS = frozenset({"claude.login", "mailbox.check"})
+ORG_KINDS = frozenset({"claude.login", "mailbox.check", "vnc.open"})
 """The kinds whose sealed body may name an organization as `owner` (ADR-1892): the login and the mailbox check of the
-organization's subscription, by an active admin."""
+organization's subscription, and the screen of the check for humans of its login, by an active admin."""
 
 
 @dataclass(frozen=True)
@@ -216,6 +216,11 @@ class Incoming:
     """The requester's X25519 key (the responses are sealed to it)."""
     owner: str
     """The user the request acts for (`acting(user)`): whose `CK` and connections a handler uses."""
+    person: bool = False
+    """The requester is a person with its own identity acting for the owner, never an agent (ADR-100 section 4, E-39):
+    the owner itself, or for a request about an organization's subscription (ADR-1892) an active admin of that
+    organization - the only senders whose click into a check for humans, whose consents and whose screen take-over
+    count."""
 
     @property
     def slot(self) -> object:
@@ -613,8 +618,12 @@ class RequestService:
         if org is not None:
             # the handlers see the request of the organization as its owner's: the body without the field
             owner, body = org, {key: value for key, value in body.items() if key != "owner"}
+            # an admin's own identity is a person of the organization; an admin's agent is not (`Incoming.person`)
+            person = principal.kind == USER
         elif not owner:
             raise Refused("device_not_assigned", log_dependent=True)
+        else:
+            person = principal.id == owner
         return Incoming(
             id=request_id,
             user=str(header["user"]),
@@ -624,6 +633,7 @@ class RequestService:
             body=cast(dict[str, Any], body),
             user_kem=b64u_decode(principal.kem),
             owner=owner,
+            person=person,
         )
 
     # --- dispatch ----------------------------------------------------------------------------------------------

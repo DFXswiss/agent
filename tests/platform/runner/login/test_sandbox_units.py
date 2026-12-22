@@ -587,8 +587,13 @@ class Flow:
         return None
 
 
-def follow(body: dict[str, Any], *, agent: bool = False) -> Any:
-    return SimpleNamespace(request=SimpleNamespace(body=body, user="agent" if agent else "alice", owner="alice"))
+def follow(body: dict[str, Any], *, agent: bool = False, org: bool = False) -> Any:
+    """A follow-up of the owner `alice` (`agent`: of her agent); with `org` of a login of the organization's
+    subscription (ADR-1892), sent by its admin `alice` (`agent`: by her agent), which acts for the organization."""
+    owner = "org" if org else "alice"
+    return SimpleNamespace(
+        request=SimpleNamespace(body=body, user="agent" if agent else "alice", owner=owner, person=not agent)
+    )
 
 
 def check_human(flow: Flow, box: Scripted, *, extended: bool = True, opts: LoginOptions = FAST) -> list[str]:
@@ -627,6 +632,22 @@ def test_a_click_of_the_owner_passes_the_check_and_an_agent_click_or_a_bad_follo
         },
         {"step": "verify", "frame": 1},
     ]
+
+
+def test_an_admin_answers_the_check_of_the_organizations_login_and_an_admins_agent_does_not() -> None:
+    """ADR-1892: the login of an organization's subscription acts for the organization (its owner), so the requester
+    is never the owner; the click of an active admin with its own identity (`Incoming.person`) is clicked like the
+    owner's, the click of an admin's agent is refused."""
+    flow = Flow(
+        [
+            follow({"click": {"x": 0.5, "y": 0.5}}, agent=True, org=True),
+            follow({"click": {"x": 0.1, "y": 0.25}}, org=True),
+        ]
+    )
+    box = Scripted([page("challenge"), page("email")], picture=SHOT)
+    assert check_human(flow, box) == ["verified"]
+    assert box.actions == ["click_at 128.0 200.0"]
+    assert any("click_refused" in line for line in flow.lines)
 
 
 @pytest.mark.parametrize(

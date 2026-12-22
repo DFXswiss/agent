@@ -51,6 +51,10 @@
 // subscription" leads to the page "Manage subscriptions", the one place of its form (ADR-642). "Who used how much"
 // (ADR-103) is the page `/subscriptions/usage`, linked below the heading; these pages do not read that overview
 // (`GET /v1/me/subscriptions/usage`), only the hub's hourly sums of the bar chart (`HoursChart`).
+// ADR-1892 (switch `org_subscriptions`): an active admin of an organization also finds, on the landing page and on the
+// full list of the waiting ones (`?waiting=1`), the organization's subscriptions that wait for an admin's login or
+// check (`OrgSubscriptions`) - exactly the ones the tile "Needs a decision" adds for the admin -, with "Log in now"
+// (whose check for humans is answered here with the admin's own identity) and the own mailbox.
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
@@ -83,6 +87,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
 import { WindowedList } from '../../lists/WindowedList';
 import { NetFreeChart, useSubscriptionsRead } from '../../subscriptions/NetFree';
+import { OrgSubscriptions } from '../../subscriptions/OrgSubscriptions';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { type OnLogin, SectionList, shownEntries, useOwnerNames } from '../../subscriptions/ProviderList';
@@ -593,6 +598,9 @@ export function SubscriptionsScreen() {
       )}
       {/* the login stays while a variant just switched to is read: it depends on the rows, not on a variant */}
       {state.listed && <LoginSection state={state} />}
+      {/* the subscriptions of the user's organizations that wait for an admin's login or check (ADR-1892): the first
+          ten, then the way to the full list of the waiting ones */}
+      <OrgSubscriptions now={state.now} limit={OVERVIEW_LIMIT} />
       {page !== null && page.entries.size > 0 && (
         // owner, 2026-12-11 (amends ADR-796 C6 for this page): the figures, then the charts open at the top, then only
         // the subscriptions that need an action; the list itself is closed (`?charts=1` of older links is ignored)
@@ -692,6 +700,8 @@ function WaitingBody({ state, view }: { readonly state: PageState; readonly view
     <>
       <SubscriptionsLoadState {...state.load} />
       {state.listed && <LoginSection state={state} />}
+      {/* every subscription of the user's organizations that waits for an admin's login or check (ADR-1892) */}
+      <OrgSubscriptions now={now} limit={null} />
       {page !== null && (
         <OwnerNames.Provider value={owners}>
           <p className="text-sm text-gray-600" role="status" data-testid="subscriptions.waiting.count">
