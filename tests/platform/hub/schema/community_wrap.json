@@ -1,0 +1,11 @@
+{
+  "columns": [
+    ["epoch", "integer"],
+    ["user_id", "uuid"],
+    ["wrap", "bytea"],
+    ["sig", "bytea"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["epoch", "user_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

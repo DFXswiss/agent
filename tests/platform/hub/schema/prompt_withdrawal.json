@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["event_id", "uuid"],
+    ["task_id", "uuid"],
+    ["requested_by", "uuid"],
+    ["requested_at", "timestamp with time zone"],
+    ["withdrawn_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

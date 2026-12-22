@@ -1,0 +1,35 @@
+{
+  "columns": [
+    ["hook", "text"],
+    ["kind", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"],
+    ["lease_until", "timestamp with time zone"],
+    ["lease_holder", "uuid"],
+    ["compared_through", "timestamp with time zone"],
+    ["compared_at", "timestamp with time zone"],
+    ["walk_cursor", "text"],
+    ["walk_top_at", "timestamp with time zone"],
+    ["walk_started_at", "timestamp with time zone"],
+    ["walk_missing", "integer"],
+    ["walk_floor", "timestamp with time zone"],
+    ["accepted_at", "timestamp with time zone"],
+    ["listed_at", "timestamp with time zone"],
+    ["error", "text"],
+    ["error_at", "timestamp with time zone"],
+    ["import_reason", "text"],
+    ["import_at", "timestamp with time zone"],
+    ["open_failed", "integer"],
+    ["open_signature", "integer"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the health of every webhook whose list of deliveries the hub compares (ADR-2032 S1, migration",
+      "20261222182000_github_delivery_ledger): keys, times, codes and counts"
+    ],
+    "writer": [
+      "the ledger of GitHub's deliveries replaces a hook's row, never deletes it (E-66, ADR-2032 S1)"
+    ]
+  }
+}

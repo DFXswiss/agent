@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["day", "date"],
+    ["version", "text"],
+    ["view", "text"],
+    ["slot", "smallint"],
+    ["reports", "bigint"],
+    ["blocks", "bigint"],
+    ["blocked_ms", "bigint"],
+    ["max_bucket", "smallint"]
+  ],
+  "primary_key": ["day", "version", "view", "slot"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "... and their slots, which concurrent reports add to (migration 20261219013056_ui_health_slot)"
+    ]
+  }
+}

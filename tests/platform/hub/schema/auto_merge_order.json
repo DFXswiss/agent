@@ -1,0 +1,32 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["person_id", "uuid"],
+    ["repo", "text"],
+    ["base", "text"],
+    ["until", "timestamp with time zone"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"],
+    ["ended_by", "uuid"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "repo"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the merge orders of a person (ADR-1433, migration 20261216200512_auto_merge_orders): ended, never deleted"
+    ],
+    "plaintext_allowed": [
+      "the repository a merge order names (ADR-1433, migration 20261216200512_auto_merge_orders): `owner/name` in lower",
+      "case, which the hub matches against the core pull requests it reads in the clear (ADR-1137 section 8) - a name,",
+      "never a file or a text of the repository"
+    ],
+    "writer": [
+      "ended, never deleted (E-66, migration 20261216200512_auto_merge_orders)"
+    ]
+  }
+}

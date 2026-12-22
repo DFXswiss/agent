@@ -41,7 +41,8 @@ Requests the devices counted in the hour 11:00 to 12:00 UTC (`hub.github_budget_
 - The hours 07:00 to 13:00 UTC look alike: 5 800 to 8 400 counted `core` requests of the installation, lowest remaining 361 to 1 579.
 - These figures hold only what the central executors and the CI controller report.
 - The hub counts none of its own requests: `store.record` of `agent_hub.github_budgets` is called only by the device route, so the reader, the merge facts, the release facts and the merge executor are in no figure ([hub.md](github-request-inventory/hub.md), first finding).
-  Amended on 2026-12-22: package S0 (#2065) counts every request of the hub in memory, per exit, caller, resource (`core`, `graphql`, `app`), endpoint, outcome (`counted`, `not_modified`, `refused`, `no_answer`) and status (`agent_hub_github_requests_total`, `agent_hub.github_calls`); the figures of this section come from production once it is released (section 11).
+  Amended on 2026-12-22: package S0 (#2065) counts every request of the hub in memory, per exit, credential (`identity`, since ADR-1914), caller, resource (`core`, `graphql`, `app`), endpoint, outcome (`counted`, `not_modified`, `refused`, `no_answer`) and status (`agent_hub_github_requests_total`, `agent_hub.github_calls`).
+  The figures of this section come from production once it is released (section 11).
 - The session operations of the measured hour in the platform's main workgroup were 614 succeeded GitHub operations.
 - By type: `get_pull_request` 158, `bundle` 71, `commit` 64, `checkout` 63, `push` 60, `update_pull_request` 37, `get_checks` 29, `comment` 28, `get_job_logs` 21, `list_pull_requests` 16, `merge_base` 16, `get_issue` 15, `create_pull_request` 14, `create_branch` 10, others 12.
 
@@ -782,7 +783,7 @@ What the packages add before anything is removed:
 - A `push` is the exception: its commit rows are written 200 per statement for each of the two commit tables, so the largest `push` of 2 048 commits takes 22 such statements beside the fixed ones, each within the bound.
 - At the measured peak of 6 417 deliveries an hour the projector applies 1.8 deliveries a second; the relay already walks the same rows at that pace.
 - Every statement of the projector and of the synchronizer is timed as a job's statement and alarmed above 100 ms (`hub.statement`), and each package shows its timing at production-like volume.
-  Amended on 2026-12-22: S1's job closes at most 50 gaps per statement and reads every gap by `hook` through a partial index of the open gaps (the plans asserted); at 250 000 open gaps of one hook, 98 000 of 49 others and 500 000 closed ones its slowest statement took 10.9 ms and its route 4.4 ms on one core, measured on the code of #2090's head 4183be67 (`hub-call-inventory.md`, M69).
+  Amended on 2026-12-22: S1's job closes at most 50 gaps per statement and reads every gap by `hook` through a partial index of the open gaps (the plans asserted); at 250 000 open gaps of one hook, 98 000 of 49 others and 500 000 closed ones its slowest statement took 10.9 ms and its route 4.4 ms on one core, measured on the code of #2090's head 4183be67 (`hub-call-inventory/M73.md`).
 - No derived column is computed by a scan: each has an index on the key it is recomputed for, as `hub.core_pull (head_sha)` today.
 - The Agent API routes of the mirror read by key or by a partial index over open rows, and each is measured with 50 repositories and 50 000 pull requests before it is used.
 - A text is never parsed out of a stored body inside a route that also answers facts; the text route of section 4.4 is bounded by bytes per page and measured by itself.

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-launcher-report.response.json",
+  "title": "POST /v1/device/launcher/report response",
+  "description": "open_orders: the calling device's queued orders whose expires_at has not passed (at most 32), so the launcher fetches them at once when there are some",
+  "type": "object",
+  "properties": {
+    "open_orders": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 32
+    }
+  },
+  "required": [
+    "open_orders"
+  ],
+  "additionalProperties": false
+}

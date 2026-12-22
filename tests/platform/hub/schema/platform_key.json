@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["epoch", "integer"],
+    ["kem", "bytea"],
+    ["seq", "bigint"],
+    ["sig", "bytea"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the platform key (ADR-470, migration 0071_platform_key)"
+    ]
+  }
+}

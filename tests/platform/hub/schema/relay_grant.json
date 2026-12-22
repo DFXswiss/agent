@@ -1,0 +1,11 @@
+{
+  "columns": [
+    ["grant_id", "uuid"],
+    ["session_id", "uuid"],
+    ["executor_id", "uuid"],
+    ["boot_key", "bytea"],
+    ["sealed", "bytea"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT"]
+}

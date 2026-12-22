@@ -1,0 +1,11 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["position", "integer"],
+    ["created_by", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["archived_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

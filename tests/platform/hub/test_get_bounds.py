@@ -99,6 +99,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/pulls/auto-fix": "capped:50",
     # ADR-1088 section 13: the open orders of the device's sessions, the query's LIMIT 100 (`autofix.delivery`)
     "/v1/device/fix-orders": "capped:100",
+    # ADR-2020 section 4 (ML-03): the device's queued orders, at most `agent_hub.launcher.orders.QUEUE_MAX` (32)
+    "/v1/device/launcher/orders": "capped:32",
     # ADR-1316 P4: the open notices of the device's sessions, cut at `agent_hub.monitorops.notices.LIST_MAX`
     "/v1/device/notices": "capped:100",
     # ADR-1137 section 6: the listed core repositories of the one core organization (`pulls.tasks.device_list`)
@@ -294,6 +296,8 @@ BOUNDS: dict[str, str] = {
     # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items
     "/v1/orgs/{org}/milestones/{milestone}": "capped:100",
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
+    # inventory V39, agent_hub.workitems.follow: the one follow of the task with two counts, no list
+    "/v1/tasks/{task}/follow": ONE,
     # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/watchers": "paged",
     # ADR-906 section 9 (WM-16b), agent_hub.worklogs.store: `before` and `limit` (LIST_MAX 200)
@@ -324,6 +328,10 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/github-hooks": "capped:100",  # ADR-798 A1.2: the newest hundred hooks
     "/v1/platform/github-mirror": "capped:100",  # ADR-2032 S1: at most 50 hooks and the newest 50 open gaps
     "/v1/platform/github-budgets": "structural: one row per GitHub identity and resource the executors report",
+    # ADR-1914: at most 168 hours (capacity.MAX_HOURS) of each GitHub identity and resource the executors report
+    "/v1/platform/github-capacity": "structural: at most 168 hours per GitHub identity and resource",
+    # ADR-1914 addendum: one identity, at most 24 hours with at most 25 endpoints, callers and tasks each
+    "/v1/platform/github-capacity/breakdown": "capped:1800",
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",

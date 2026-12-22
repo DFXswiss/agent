@@ -1,0 +1,6 @@
+{
+  "schema": "launcher-result/v1",
+  "outcome": "failed",
+  "fault": "deadline",
+  "tail": null
+}

@@ -281,6 +281,24 @@ GITHUB_DELIVERY_LEDGER = "github_delivery_ledger"
 deliveries every 30 seconds, asks GitHub to redeliver each missing one and writes `hub.gh_hook_health` and
 `hub.gh_delivery_gap`, and the route `GET /v1/platform/github-mirror` shows them. Off, the job sends nothing and writes
 nothing, and the route does not exist; the rows written while it was on stay stored."""
+PLACEMENT_FREE_FIGURE = "placement_free_figure"
+"""The placement goes by the free figure of the devices (ADR-2020 D-2020-15, package ML-22, KONZEPT E-71 as changed on
+2026-12-22, `agent_hub.scheduler.load.free_placement`): among devices of equal occupancy the one with the higher
+stored free figure comes first instead of the one with the lower score, while every eligible device has a figure; and
+the room of a new session on a device with a figure also holds the work VM of 1 core each session placed there lets
+expect, its disk and its RAM. Off, every placement orders and judges the room as before. No route is behind it."""
+COORDINATOR_DEFAULT = "coordinator_default"
+"""The working mode `coordinator` as the chosen default of a new task (ADR-1417, addendum "The chosen default", the
+owner's order of 2026-12-21): the web client's field "Working modes" of a new task starts with `coordinator` ticked, and
+the agent tool's `task create` names it unless `--no-coordinator` is given; the person sees it, may untick it, and the
+mode is switched on as that person's choice (ADR-098 sections 2 and 3, ways `web` and `tool`). Off, the field starts
+empty and the tool names only the modes given. The hub only publishes it: no route, no default of the hub."""
+VM_LAUNCHER = "vm_launcher"
+"""The hub's side of the minimal VM launcher of a runner device (ADR-2020 section 4, package ML-03 of
+docs/platform/runner-host-inventory.md, contracts/changes/ML-03.md): the three routes of `agent_hub.launcher.routes`
+(`GET /v1/device/launcher/orders`, `POST /v1/device/launcher/orders/{id}/result`, `POST /v1/device/launcher/report`)
+and the job `launcher.expire`. Off, none of the routes exists and the job reads and writes nothing; the tables stay.
+No producer queues an order yet (ML-09 and ML-10 will), and no launcher calls the routes yet (ML-04, ML-08)."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -328,6 +346,9 @@ FEATURES = (
     E93_AGENT_DB_AUTHORITY,
     PULLS_AGE_FILTER,
     GITHUB_DELIVERY_LEDGER,
+    PLACEMENT_FREE_FIGURE,
+    COORDINATOR_DEFAULT,
+    VM_LAUNCHER,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

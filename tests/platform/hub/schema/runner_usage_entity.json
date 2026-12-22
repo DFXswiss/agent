@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["entity_kind", "text"],
+    ["entity_id", "text"],
+    ["session_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["first_at", "timestamp with time zone"],
+    ["last_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["entity_kind", "entity_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "per session and work VM that measured CPU: the session it counts for, its owner and workgroup, the first and the",
+      "last measured 5-minute bucket (20261215032233_runner_usage)"
+    ],
+    "primary_key": [
+      "migration 20261215032233_runner_usage"
+    ],
+    "writer": [
+      "derived, never deleted (E-66, migration 20261215032233_runner_usage)"
+    ]
+  }
+}

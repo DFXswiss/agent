@@ -1,0 +1,46 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["hook", "text"],
+    ["delivery_id", "text"],
+    ["attempt_id", "bigint"],
+    ["event", "text"],
+    ["action", "text"],
+    ["repository_id", "bigint"],
+    ["installation_id", "bigint"],
+    ["http_status", "integer"],
+    ["reason", "text"],
+    ["delivered_at", "timestamp with time zone"],
+    ["listed_at", "timestamp with time zone"],
+    ["asks", "smallint"],
+    ["asked_at", "timestamp with time zone"],
+    ["closed_at", "timestamp with time zone"],
+    ["closed_by", "text"]
+  ],
+  "unique": [
+    "hook, delivery_id"
+  ],
+  "indexes": [
+    "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'failed'::text))",
+    "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'signature'::text))",
+    "(hook, asked_at) WHERE ((closed_at IS NULL) AND (asked_at IS NOT NULL))",
+    "(hook, listed_at) WHERE ((closed_at IS NULL) AND (reason = 'failed'::text))"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "every listed GitHub delivery the hub did not hold, per webhook (ADR-2032 S1, migration",
+      "20261222182000_github_delivery_ledger): keys, GitHub's IDs, times, codes and counts"
+    ],
+    "unique": [
+      "one gap per webhook and delivery (ADR-2032 S1, migration 20261222182000_github_delivery_ledger)"
+    ],
+    "indexes": [
+      "the open gaps of one hook by reason, the asked ones and the failed ones by their listing: every read of the",
+      "ledger's job and route goes by hook (ADR-2032 S1, Review 1 finding 9)"
+    ],
+    "writer": [
+      "a gap is appended once and closed once, never deleted (E-66, ADR-2032 S1)"
+    ]
+  }
+}
