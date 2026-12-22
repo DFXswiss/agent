@@ -148,37 +148,20 @@ starting services and containers are allowed there without asking.
    `mcp__platform__workvm_exec`.
    Neither is recorded nor watched by the user; for what a person would do in a
    browser use the platform browser (below).
-4. A VM comes in packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: its size is the number of CPU cores N, one of
-   1, 2, 4, 8 or 12; RAM (2 x N GiB) and disk (15 x N GiB) come with the cores, so a VM of 12 cores has 24 GiB RAM.
-   There are no size names any more.
-   The sizes depend on the class of the device the VM runs on: these are the sizes of the class sold; the operator's
-   own devices offer 1, 2, 4, 8 or 16 cores instead, and a refused size names the device's class and its sizes.
-   One core is enough for editing and building in the work VM: name more cores only when the work needs them.
-   A script that needs more
-   states it in a comment line within its first 20 lines, `agent-resources: cpus=8` (optionally
-   `memory=16GiB` and `disk=120GiB`, each exactly what the cores give, or leave them out); in a `package.json` the key
-   `"agent-resources": {"test": "cpus=8"}` next to `"scripts"`, in a Makefile the comment directly above the target.
-   A test suite's declaration sizes its test run, never the work VM.
-   The platform reads it before it chooses the
-   VM (also behind `cd`, `npm run`, `make` and `pytest`) and replaces a smaller VM when no job runs in it.
-   A request without a declaration names the cores itself: `cpus` (1, 2, 4, 8 or 12) in `workvm.request`, `test.run`,
-   `workvm_exec` and `workvm_browse`; with both, the larger number of cores is taken.
-   Without a size and without a declaration you get 1 core (2 GiB RAM, 15 GiB disk); it never replaces a VM you
-   already have.
-   Any other number of cores (3, for example), a RAM or disk other than the cores give and an old size name
-   (`standard`, `large`, `xlarge`) is refused at once with `vm_size_invalid`.
+4. A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk, and no larger work VM is offered (the owner's
+   decision of 2026-12-22: "es sollen nur 1 core arbeits vm erlaubt sein, grössere arbeits vm dürfen gar nicht
+   angeboten werden", KONZEPT E-96, ADR-2054).
+   That holds for every work VM: `workvm_exec`, `workvm_browse`, `workvm.request`, a subagent's own VM, the platform
+   browser and the test VM of `test.run`.
+   Name no size: `cpus`, when you name it, is 1, and any other value or an old size name (`standard`, `large`,
+   `xlarge`) is refused at once with `vm_size_invalid`.
+   A resource declaration (`agent-resources`) in a script, a `package.json` or a Makefile needs no more than
+   `agent-resources: cpus=1`; one above 1 core is refused with its file and line (`params_invalid` of `workvm_exec` and
+   `workvm_browse`, `vm_size_invalid` of `workvm.request` and `test.run`): lower it to `cpus=1` or remove it.
+   The context of your session names the rule in a line `Work VM size: ...`.
+   A test that cannot run on 1 core and 2 GiB of RAM is an open decision of the owner: report it instead of looking
+   for a larger VM.
    The result's `resources` says which size you got and why.
-   An invalid declaration is refused with its file and line: fix it.
-   While the platform's one-core rule for work VMs is on, the context of your session says so in a line `Work VM
-   size: ...`: then every work VM - `workvm_exec`, `workvm_browse`, `workvm.request`, a subagent's own VM and the
-   platform browser - has exactly 1 core, and only that size is offered.
-   A larger `cpus` or resource declaration is then refused (`params_invalid` of `workvm_exec` and `workvm_browse`,
-   `vm_size_invalid` of `workvm.request`): name no size and lower or remove the declaration; `test.run` keeps its sizes
-   for tests that need more cores.
-   When that line names `test.run` as well (the owner's decision of 2026-12-22, ADR-2054: every work VM has exactly 1
-   core), the same cap holds for the test VM of `test.run`: a larger `cpus` or resource declaration is refused there
-   with `vm_size_invalid` too, so name no size and lower the declaration to `cpus=1` or remove it; a test that cannot
-   run on 1 core and 2 GiB of RAM is an open decision of the owner, so report it instead of looking for a larger VM.
    A larger work VM from before the rule starts no new job: collect its jobs and files with `workvm_output` and
    `workvm_sync` direction `from_vm`, then release it with `workvm.release`; the next call gets a 1-core work VM.
    Request a VM
@@ -409,24 +392,23 @@ Operation types and parameter examples:
 - `task.mode` – switch a working mode of this task on or off (section "Working modes"); `on: true` needs `quote`,
   the words of the person's instruction of this turn that ask for the mode:
   `{"type": "task.mode", "params": {"mode": "test", "on": true, "quote": "nutze den Testmodus"}}`
-- `workvm.request` – obtain a work VM of `cpus` cores (1, 2, 4, 8 or 12, RAM and disk follow; 1 core when neither `cpus`
-  nor the `agent-resources` declaration of the script `command` names states the cores) or, for a subagent, one of its own, or return
-  the one you already have when it is large enough (`command`, `cwd` and `scope` optional):
+- `workvm.request` – obtain a work VM of exactly 1 core (2 GiB RAM, 15 GiB disk; `cpus`, when named, is 1) or, for a
+  subagent, one of its own, or return the one you already have (`command`, `cwd` and `scope` optional):
   `{"type": "workvm.request", "params": {"scope": "session"}}`
 - `workvm.release` – tear down your work VM when you no longer need it (`scope` optional):
   `{"type": "workvm.release", "params": {}}`
 - `test.run` – run tests, lint or formatting checks of a private repository in a fresh VM with a copy of your
-  workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cpus` 1, 2, 4, 8 or 12, 1 core when
-  neither it nor the command's script declares the cores; `cwd`, `timeout_seconds` up to 86400 and `vault` - items of the agent
-  vault, as for `workvm_exec` below - optional).
+  workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; its test VM is a work VM of exactly
+  1 core, so `cpus`, when named, is 1; `cwd`, `timeout_seconds` up to 86400 and `vault` - items of the agent vault, as
+  for `workvm_exec` below - optional).
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
   part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
   be `pending` first.
   While the platform's lifetime rule for test VMs is on, the result also names `lifetime`: the run's VM lives at most
   90 minutes from its start, so a longer `timeout_seconds` is cut and such a run ends `timed_out` with the reason
   `lifetime`; split a longer suite into several runs.
-  While the line `Work VM size: ...` of your context names `test.run`, its test VM has exactly 1 core like every work
-  VM and a larger size is refused with `vm_size_invalid` (section "Your work VM", point 4):
+  Its test VM has exactly 1 core like every work VM, and a larger size is refused with `vm_size_invalid` (section
+  "Your work VM", point 4):
   `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
   `idle_seconds` 60-3600 optional); it returns the open one when there is one:

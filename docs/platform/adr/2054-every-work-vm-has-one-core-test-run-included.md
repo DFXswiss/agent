@@ -41,7 +41,7 @@ Where ADR-1836 holds, such tickets can come only from the scope it leaves out: t
 4. **The device applies what the hub names.**
    The runner already sizes the test VM of `test.run` with its scope `run` (`agent_runner.workvm.testrun._choice` through `WorkVms.size_for`, and `WorkVms.obtain` through `within_cap`), so a runner of every version that knows `work_cap_scopes` (6 and later) caps the scope `run` as soon as the hub names it, before the run's VM starts.
    An explicit `cpus` and a resource declaration (`agent-resources`, with or without `memory` and `disk`) above one core are refused with `vm_size_invalid`, naming each source and its cores.
-   The only change on the device is the wording: while the hub names `run`, the refusal, the sentence of a drained VM and the context line `Work VM size: ...` name this rule instead of pointing to `test.run` for more cores (`work_cap.tests`, `session_request.harness_line`).
+   The changes on the device are texts: the refusal, the sentence of a drained VM and the context line `Work VM size: ...` name this rule and never point to `test.run` for more cores (`work_cap.tests`, `session_request.harness_line`), and every refusal of a work VM size names `work_vm.message` (section "No larger work VM is offered").
 5. **Other paths.**
    - Resize of a running VM: `WorkVms.request` sizes through `size_for` first, so a larger size is refused before a replacement is weighed.
    - Resume of a larger VM: `drained` holds for every capped scope, as ADR-1836 says; a test VM is never resumed.
@@ -50,12 +50,43 @@ Where ADR-1836 holds, such tickets can come only from the scope it leaves out: t
    - Platform browser: `cores_for` starts it with the cap, as ADR-1836 says.
    - Subagents: their VMs have the scope `session` and are capped as before; the Claude session hosts (`session_vm_cpus`) are no work VM and stay outside, as in ADR-1836.
 6. **The runner version.**
-   `RUNNER_VERSION` rises to 9 with the kind `rule` (`runner_version.RAISES`): a runner of version 8 sizes correctly but its sentences still say that `test.run` keeps its sizes.
+   `RUNNER_VERSION` rises to 9 with the kind `rule` (`runner_version.RAISES`): a runner of version 8 sizes correctly but its sentences still offer larger work VMs (`test.run` keeps its sizes, the sizes of a class in a refusal).
    `MINIMUM` does not rise (ADR-1932): no runner of the minimum or later starts a larger VM of the scope `run` once the hub names it, and the hub's refusal in `work_start` holds whatever a runner asks.
 7. **What a session sees.**
-   The context line `Work VM size: ...` names the rule and the open decision while the hub names `run`; the harness rules (`images/harness/RULES.md`) and the description of `workvm_exec` say that `test.run` is held to the cap when that line names it, and the description of `workvm_browse` points to that line.
+   The context line `Work VM size: ...` names the rule and the open decision whenever the hub caps the work VMs; the harness rules (`images/harness/RULES.md`) and the descriptions of `workvm_exec` and `workvm_browse` offer 1 core only (section "No larger work VM is offered").
    The guest's texts are static, since one golden serves every environment; they name the rule and point to the context line, never to an environment.
    The Agent API names the switch in `GET /v1/config` (`features.work_vm_one_core_all`), the scopes in the device state and the reason `cap` in the answer of `POST /v1/device/work-start` (`contracts/changes/ADR-2054.md`).
+
+## No larger work VM is offered (the owner's sharpening of 2026-12-22)
+
+The owner sharpened the decision the same day, in the owner's words: "es sollen nur 1 core arbeits vm erlaubt sein, grössere arbeits vm dürfen gar nicht angeboten werden".
+It is not enough that the hub refuses a larger request: no surface offers a work VM above 1 core, and this part is no switch.
+
+1. **The catalogue separates the work-VM offer.**
+   `contracts/vm/packages.json` (and its byte copies `src/agent_hub/vm_packages.json` and `src/agent_runner/vm_packages.json`) holds `work_vm`: `cpus` `[1]` and `message`, the fixed first sentence of a refused work VM size.
+   The class table (`classes`, `message`) stays the offer of the session VM of a workgroup, of a CI check and of history.
+   The readers are `agent_hub.vm_size.WORK_CPUS` and `WORK_SENTENCE`, `agent_runner.vm_size.WORK_CPUS`, `WORK_SENTENCE` and `work_message`, and the guest's `agent_guest.vmsize`, which serves only work-VM calls and holds the work-VM view (`SIZES` `{1}`, `SENTENCE` `work_vm.message`).
+2. **The inputs take only 1.**
+   `common.json#/$defs/work_vm_cpus` (`enum [1]`) is the `cpus` of the request definitions: `params_workvm_request` and `params_test_run` (`ops/objects.json`) and `input_workvm_exec` and `input_workvm_browse` (`mcp/objects.json`), so the advertised input schema of `workvm_exec` and `workvm_browse` names `enum [1]`.
+   The stored forms (`stored_params_workvm_request`, `stored_params_test_run`) and the results keep `vm_cpus`, so a record keeps the size its VM really had (E-66); the whole parameters of events written before 2026-12-12 named no `cpus` yet.
+   A new guest refuses a `cpus` other than 1 before it forwards or journals a call; an older guest checks against its own bundled contracts, and the hub's cap refuses it at run time.
+3. **The texts name one size.**
+   The descriptions of `workvm_exec` and `workvm_browse`, the harness rules (`images/harness/RULES.md`, point 4 and the entries of `workvm.request` and `test.run`) and the context line `Work VM size: ...` offer 1 core only.
+   So do the refusal and drain sentences of the runner (`work_cap.tests` no longer points to `test.run` for more cores), the declaration hints and the limit sentence of `agent_runner.workvm.resources`, the guide of the agent tool and the specs.
+   Every `vm_size_invalid` of a work VM starts with `work_vm.message` and names no size of a class (`VmSizeInvalid.work_reason`).
+4. **The parameter per surface.**
+   - `cpus` of `workvm_exec`, `workvm_browse`, `workvm.request` and `test.run`: kept, with the one value 1, because running sessions and the operation contracts of older guests name it; removing it would turn a session's `cpus: 1` into `params_invalid`.
+   - The resource declaration `agent-resources`: kept as a format, `cpus=1` is valid, because repositories hold declarations the runner must keep reading strictly; a larger one is refused by the hub's cap naming the rule.
+   - `--session-vm-cpus` of the agent tool, `session_vm_cpus` of the API and the web's size select: unchanged, the session VM is no work VM.
+   - `.agent/ci.json` and the CI definitions: unchanged, a CI check is no work VM; its legacy names stay as history of the transition.
+5. **Where the line runs.**
+   A work VM is a VM of the scopes `task`, `session`, `browser` and `run` of `agent_runner.workvm.manager.WorkVms` that a session asks for (`request`, `call`, `agent_runner.workvm.testrun.TestRuns`, `agent_runner.workvm.browser`), and every ticket of the kind `work` of `POST /v1/device/work-start`.
+   The session VM of a workgroup (`agent_hub.workgroups.session_vm`, `vm_cpus` of the device state, `agent_runner.vm.pool`) and a CI check (scope `ci`, `agent_runner.ci.area`, `.agent/ci.json`, the kind `ci` of the admission) are no work VMs and keep the class table; a login VM (scope `login`) keeps `LOGIN_CPUS`.
+6. **The switch.**
+   The offer is gone without a switch: for the ordinary work VMs the cap of `work_vm_one_core` already holds wherever it is on, so nothing runs differently there.
+   One part changes running behaviour without a switch: a session of a new guest that names `cpus` above 1 for `test.run` is refused by the guest's schema and size check, while an older guest and a repository declaration are refused only while `work_vm_one_core_all` is on.
+   The static schema cannot depend on a switch, so the consistent option in the sense of the owner's sentence is that no input offers more; the pull request therefore declares no auto-merge class.
+   The hub's refusal in `work_start` and the runtime refusal of a `test.run` declaration stay behind `work_vm_one_core_all`.
 
 ## Open decision of the owner
 

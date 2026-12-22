@@ -925,7 +925,7 @@ def _size_check(params: Mapping[str, Any]) -> None:
         vm_size.requested(params)
     except vm_size.VmSizeInvalid as error:
         name = "size" if "size" in params else "cpus"
-        raise CheckFailed(error.code, pointers=[_pointer(name)], message=error.message) from None
+        raise CheckFailed(error.code, pointers=[_pointer(name)], message=error.work_message) from None
 
 
 def _paths_check(params: Mapping[str, Any]) -> None:

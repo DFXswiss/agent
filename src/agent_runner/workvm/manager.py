@@ -1471,7 +1471,7 @@ class WorkVms:
             raise OperationFailed("limit_exceeded", message=_ascii(f"{SIZE_LIMIT} {error}")) from None
         except vm_size.VmSizeInvalid as error:
             # a size, RAM or disk that is not one of the table of the device's class (ADR-1085 D15)
-            raise OperationFailed(error.code, message=error.message) from None
+            raise OperationFailed(error.code, message=error.work_message) from None
         if choice is not None:
             cap = self.work_cap(scope)
             if cap is not None and choice.cpus > cap.cpus:
@@ -1481,10 +1481,7 @@ class WorkVms:
                 if need is not None and need.cpus > cap.cpus:
                     sources = ", ".join(need.sources)
                     asked.append(f"the resource declaration {sources} ({need.text()}) asks for {need.cpus}")
-                raise OperationFailed(
-                    vm_size.CODE,
-                    message=work_cap.refusal(cap.cpus, " and ".join(asked), run=cap.holds(work_cap.RUN)),
-                )
+                raise OperationFailed(vm_size.CODE, message=work_cap.refusal(cap.cpus, " and ".join(asked)))
         return choice
 
     def work_cap(self, scope: str) -> work_cap.Cap | None:
@@ -1509,10 +1506,7 @@ class WorkVms:
         cap = self.work_cap(scope)
         if cap is not None and cpus > cap.cpus:
             raise OperationFailed(
-                vm_size.CODE,
-                message=work_cap.refusal(
-                    cap.cpus, f"a work VM of scope {scope} asks for {cpus}", run=cap.holds(work_cap.RUN)
-                ),
+                vm_size.CODE, message=work_cap.refusal(cap.cpus, f"a work VM of scope {scope} asks for {cpus}")
             )
 
     def cores_for(self, scope: str, cpus: int) -> int:
@@ -1527,7 +1521,7 @@ class WorkVms:
         cap = self.work_cap(vm.scope)
         if cap is None or vm.cpus <= cap.cpus:
             return None
-        return work_cap.drain(cap.cpus, vm.id, vm.cpus, run=cap.holds(work_cap.RUN))
+        return work_cap.drain(cap.cpus, vm.id, vm.cpus)
 
     def default_cpus(self) -> int:
         """The cores the hub names in the device state for a VM request that names no size (`default_cpus`, 1 core:
@@ -1535,7 +1529,7 @@ class WorkVms:
         `vm_size.DEFAULT_MISSING`: the runner chooses no size itself (ADR-820)."""
         found = self.deps.default_cpus()
         if found is None:
-            raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.DEFAULT_MISSING))
+            raise OperationFailed(vm_size.CODE, message=vm_size.work_message(vm_size.DEFAULT_MISSING))
         return found
 
     def _ran(self, need: Need | None, vm: WorkVm, previous: int | None, command: Any = True) -> Choice | None:
@@ -5591,7 +5585,7 @@ def requested_cpus(params: Mapping[str, Any]) -> int | None:
     try:
         return vm_size.requested(params)
     except vm_size.VmSizeInvalid as error:
-        raise OperationFailed(error.code, message=error.message) from None
+        raise OperationFailed(error.code, message=error.work_message) from None
 
 
 def _cores(cpus: int, vm_class: str | None = None) -> int:

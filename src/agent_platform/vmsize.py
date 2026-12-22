@@ -11,6 +11,11 @@ request: anything else is `vm_size_invalid`, whose message is the fixed `SENTENC
 The size names `standard`, `large` and `xlarge` are gone from every input; stored records keep them as history, and
 every reader still shows them (`OLD_SIZES`: standard 4 cores, large 8, xlarge 12). A record written since names
 `cpus`, `memory_mib` and `disk_gib` without a size name.
+
+`SIZES` is the offer of the session VM of a workgroup only, the one VM the tool sizes. The tool offers no work VM
+size: a work VM, the test VM of `test.run` included, has exactly 1 core and no larger one is offered (`work_vm` of the
+catalogue, owner decision of 2026-12-22, KONZEPT E-96, ADR-2054); the records of work VMs keep the size they really had
+(`STORED_SIZES`).
 """
 
 from __future__ import annotations
@@ -36,7 +41,8 @@ equal to the catalogue)."""
 MAX_STORED_CPUS = max(STORED_SIZES)
 """The largest size of any class (16 cores of class M5): the bound of the cores a record of the platform names."""
 SIZES = (1, 2, 4, 8, 12)
-"""The sizes on offer in cores (`sizes` of the catalogue, owner decision of 2026-12-14): only these are taken."""
+"""The sizes of the session VM of a workgroup on offer in cores (`sizes` of the catalogue, owner decision of
+2026-12-14): only these are taken; no work VM is sized with them (module docstring)."""
 ALLOWED = SIZES
 MIB_PER_CPU = 2048
 GIB_PER_CPU = MIB_PER_CPU // 1024

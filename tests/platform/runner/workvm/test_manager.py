@@ -1695,7 +1695,7 @@ def test_a_request_with_an_invalid_size_is_vm_size_invalid(world: World, params:
     failed = world.run(body)
     assert (failed.code, failed.message, failed.retryable) == (
         "vm_size_invalid",
-        f"{vm_size.SENTENCE} {reason}.",
+        f"{vm_size.WORK_SENTENCE} {reason}.",
         False,
     )
     assert rows(world) == []
@@ -1732,7 +1732,7 @@ def test_a_call_that_must_start_a_vm_with_an_invalid_size_is_refused(
 
     failed = world.run(body)
     # the closed tool error list has no `vm_size_invalid`: `params_invalid` with the fixed sentence and the reason
-    assert (failed.error, failed.message) == ("params_invalid", f"{vm_size.SENTENCE} {reason}.")
+    assert (failed.error, failed.message) == ("params_invalid", f"{vm_size.WORK_SENTENCE} {reason}.")
     assert manager_module.TOOL_SIZE_ERROR == "params_invalid"
     assert rows(world) == []
     assert world.started == []

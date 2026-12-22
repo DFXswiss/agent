@@ -219,7 +219,7 @@ def test_a_size_that_is_no_package_is_vm_size_invalid(
     base = {"kind": "unit", "command": "pytest"} if op_type == "test.run" else {}
     failed = refused(op_type, {**base, **change})
     assert (failed.code, failed.pointers) == ("vm_size_invalid", [f"/params/{pointer}"])
-    assert failed.message == f"{vm_size.SENTENCE} {reason}."
+    assert failed.message == f"{vm_size.WORK_SENTENCE} {reason}."
     assert checks.check(request(op_type, base)) == checks.effective(op_type, base, SETTINGS)
 
 

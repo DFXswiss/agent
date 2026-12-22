@@ -1947,8 +1947,8 @@
           "$ref": "#/$defs/workvm_target"
         },
         "cpus": {
-          "$ref": "../common.json#/$defs/vm_cpus",
-          "description": "the size of the work VM in packages of 1 CPU core and 2 GiB RAM when the call must obtain one (13-work-vm.md section 2): an implicit start without cpus and without a resource declaration of the command gets 1 core (KONZEPT E-84 point 2); with both the larger number is taken; an invalid size is refused at once with vm_size_invalid"
+          "$ref": "../common.json#/$defs/work_vm_cpus",
+          "description": "optional and, when named, 1: a work VM has exactly 1 core, 2 GiB RAM and 15 GiB disk (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054); any other value is refused at once with vm_size_invalid"
         },
         "command": {
           "type": "string",
@@ -2644,8 +2644,8 @@
       "type": "object",
       "properties": {
         "cpus": {
-          "$ref": "../common.json#/$defs/vm_cpus",
-          "description": "the size of the work VM in packages of 1 CPU core and 2 GiB RAM when the call must obtain one (13-work-vm.md section 2): an implicit start without cpus gets 1 core (KONZEPT E-84 point 2); an invalid size is refused at once with vm_size_invalid"
+          "$ref": "../common.json#/$defs/work_vm_cpus",
+          "description": "optional and, when named, 1: a work VM has exactly 1 core, 2 GiB RAM and 15 GiB disk (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054); any other value is refused at once with vm_size_invalid"
         },
         "url": {
           "type": "string",

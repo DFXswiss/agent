@@ -28,10 +28,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_hub import vm_size
 from agent_hub.features import WORK_VM_ONE_CORE, WORK_VM_ONE_CORE_ALL, Switches
 
-WORK_MAX_CPUS = 1
-"""The cores of a work VM while a switch of the cap is on."""
+WORK_MAX_CPUS = max(vm_size.WORK_CPUS)
+"""The cores of a work VM while a switch of the cap is on: the work-VM view of the catalogue (`work_vm.cpus`), 1."""
 REPORT_VM_PURPOSE = True
 """The value of `report_vm_purpose` in every device state of this hub."""
 
@@ -92,8 +93,7 @@ def start_refused(cpus: int, cap: int) -> dict[str, Any]:
         "reason": CAP,
         "cpus": cpus,
         "max_cpus": cap,
-        "message": f"Every work VM has exactly {cap} CPU core, the test VM of test.run included ({RULE}); this start"
-        f" asks for {cpus}. Ask again without a size or with cpus {cap}, and lower a resource declaration"
-        f" (agent-resources) to cpus={cap} or remove it. A test that cannot run on {cap} core and its 2 GiB of RAM"
-        " is an open decision of the owner.",
+        "message": f"{vm_size.WORK_SENTENCE} This start asks for {cpus}; the test VM of test.run is a work VM too. Ask"
+        f" again without a size or with cpus {cap}, and lower a resource declaration (agent-resources) to cpus={cap}"
+        f" or remove it. A test that cannot run on {cap} core and its 2 GiB of RAM is an open decision of the owner.",
     }

@@ -73,7 +73,9 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Class `M6`, sold to every organization: 1/2048 MiB/15 GiB, 2/4096/30, 4/8192/60, 8/16384/120 and 12 cores with all the VM memory of the device and 180 GiB (the runner gives the 12-core VM 24576 MiB today, ADR-1085 "What stays open").
   Class `M5`, the operator's own workspace devices (never sold, never charged, handed out several times over as before): 1/2048/15, 2/4096/30, 4/8192/60, 8/16384/120 and 16/49152/240 (15 GiB of disk per core as on `M6`, ADR-1085 addendum of 2026-12-19).
   The class is the device's, as the hub names it (the class of the chip of the device's hardware name, or the one a platform operator chose; 05-runner.md §1.3); a request names only cores - 12 cores only on M6, 16 only on M5 - and a declaration (§2.1) may name only the RAM and disk of that size in its device's table.
-  The catalogue stays the list of what a VM can be; which of its sizes a work VM may have is a rule of the hub on top of it: one core for the ordinary work VMs while `work_vm_one_core` is on (§12.0a), and one core for every work VM, the test VM of `test.run` included, while `work_vm_one_core_all` is on (§12.0b, the owner's decision of 2026-12-22).
+  The class table is the offer of the session VM of a workgroup (`session_vm_cpus`), of a CI check and of history; a work VM is offered in one size only, the work-VM view `work_vm` of the catalogue: exactly 1 core, 2 GiB RAM and 15 GiB disk (§12.0b, [KONZEPT E-96](../KONZEPT.md#e-96), owner decision of 2026-12-22).
+  No text, schema, example or error message offers a larger work VM: the inputs `cpus` of `workvm.request`, `test.run`, `workvm_exec` and `workvm_browse` take only 1 (`common.json#/$defs/work_vm_cpus`), and a refused work VM size names the sentence `work_vm.message`.
+  The hub's cap enforces it at run time for every request and declaration (§12.0a, §12.0b).
   The size names `standard`, `large` and `xlarge` are no input any more; stored rows and events keep them, readers still show them.
   Every invalid size is `vm_size_invalid` at once, whose message starts with the fixed sentence of `vm_size.SENTENCE` and ends with one reason (`cores missing` for a declaration without cores or while the hub names no default, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from the cores`, `size names are gone: <name>`).
   More cores than `AGENT_RUNNER_WORKVM_MAX_CPUS` (1-16, default 8) is `limit_exceeded`.
@@ -160,17 +162,17 @@ that **before** it chooses or obtains the VM (`agent_runner.workvm.resources`).
 **Format** – one line, the same in every language:
 
 ```text
-agent-resources: cpus=8 memory=16GiB disk=120GiB
+agent-resources: cpus=1 memory=2GiB disk=15GiB
 ```
 
 - Where: a script file (shell, Python, JS/TS, Ruby, …; also `pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg`)
   - How: a comment line in the first 20 lines: comment marker (`#`, `//`, `--`, `;`, `%`, `/*`, `*`, `<!--`, `'`, `rem`), then `agent-resources:`; a closing `*/` or `-->` is allowed; a shebang may come first
 - Where: `package.json`
-  - How: top-level key `"agent-resources": {"<script name>": "cpus=8 memory=16GiB"}` next to `"scripts"`
+  - How: top-level key `"agent-resources": {"<script name>": "cpus=1"}` next to `"scripts"`
 - Where: Makefile
   - How: a comment line in the comment block directly above the target's rule line (a recipe line, which starts with a tab, is shell and no part of it); a declaration in the first 20 lines that is not directly above a rule (a `.PHONY` line does not count as one) applies to every target without its own
 
-`cpus` (a size of the table of the device's class, §2) is required; `memory` (`<n>MiB` or `<n>GiB`) is optional and exactly the RAM of that row; `disk` (`<n>GiB`) is optional and exactly the disk of that row (§2);
+`cpus` is required and, since a work VM has exactly 1 core (§2, §12.0b), `cpus=1`: a declaration above 1 core is refused naming the rule; `memory` (`<n>MiB` or `<n>GiB`) is optional and exactly the RAM of that row; `disk` (`<n>GiB`) is optional and exactly the disk of that row (§2);
 every key at most once, nothing else.
 **Strict**: a line that starts like a declaration but does not follow the
 format (also a missing colon, `agent-resources=` or another casing such as `Agent-Resources:`), two declarations in
@@ -183,24 +185,24 @@ Examples:
 
 ```bash
 #!/usr/bin/env bash
-# agent-resources: cpus=8 memory=16GiB
+# agent-resources: cpus=1
 set -euo pipefail
 npx jest --coverage
 ```
 
 ```python
-# agent-resources: cpus=4 memory=8GiB disk=60GiB
+# agent-resources: cpus=1 memory=2GiB disk=15GiB
 import pytest
 ```
 
 ```makefile
-# agent-resources: cpus=12 memory=24GiB
+# agent-resources: cpus=1
 test-all:
-	pytest -n 12
+	pytest
 ```
 
 ```json
-{"scripts": {"test": "vitest run"}, "agent-resources": {"test": "cpus=8 memory=16GiB"}}
+{"scripts": {"test": "vitest run"}, "agent-resources": {"test": "cpus=1"}}
 ```
 
 **Which file** – the command is split like the shell splits it (quotes, lines, `;`, `&&`, `||`, `|`, `&`, also written
@@ -237,14 +239,15 @@ A file that exists only in the VM has no declaration.
 > no longer reads the script or the command.
 > Until then this section describes today's state.
 
-**Format of the size** – `cpus` (a size of a class's table) is required; `memory` is optional and, when given, exactly the RAM of that size (`memory=16GiB` with `cpus=8`); `disk` is optional and, when given, exactly the disk of that size (`disk=120GiB` with `cpus=8` on M6, `disk=100GiB` on M5).
+**Format of the size** – `cpus` is required; `memory` is optional and, when given, exactly the RAM of that size (`memory=2GiB` with `cpus=1`); `disk` is optional and, when given, exactly the disk of that size (`disk=15GiB` with `cpus=1`).
+The parser reads every size of a class's table, so a declaration above 1 core of a repository is judged and refused by the hub's cap naming the rule (§12.0b), never silently rounded.
 The file is read before the device's class is applied, so the format accepts the RAM and disk of any class that offers the size, and the choice (below) checks them against the device's class.
 Cores of no table, a declaration without `cpus`, and a RAM or disk that does not follow from the cores are `vm_size_invalid` of the operations naming the file and line; every other format error, and every refused size of a tool call (whose closed error list has no `vm_size_invalid`), is `params_invalid` with the same sentence.
 
 **Choice** – the larger of the declared cores and the cores the request or the call names (`cpus`), recorded `declared` when the declaration chose them (also when both name the same) and `requested` when the request's cores did; `not_declared` is history only.
 With neither, a VM that must start gets the default of 1 core the hub names (`default_cpus`, KONZEPT E-84 point 2, §2).
 More cores than the device gives (`WORKVM_MAX_CPUS`) fail: `params_invalid` of `workvm_exec`, `limit_exceeded` of `workvm.request` and `test.run`, with the sentence of a size above the limit followed by the declaration: "This work VM size is above the limit of the device.
-The resource declaration <path:line> (<values>) needs 12 CPU / 24 GiB, more than the largest work VM of the device, 8 CPU / 16 GiB."
+The resource declaration <path:line> (<values>) needs 12 CPU / 24 GiB, more than this device gives one work VM." followed by the sentence `work_vm.message`.
 
 - **Implicit start** (`workvm_exec` or `workvm_browse` without a VM): the VM starts with the chosen cores - the call's optional `cpus` or the declaration, the larger of both; without either the call is the tool error `vm_size_invalid`.
   An implicit start of the scope in flight that has fewer cores is cancelled (what it left is deleted with reason `resized`, log `implicit_start_failed error=resized`) and started again with more cores; a call without `cpus` and declaration joins a start in flight.
@@ -1324,8 +1327,10 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   applies both and has neither of its own (`workvm/work_cap.py`).
   Absent (an older hub) or null: the class table applies; a value in another form, or no device state yet: every
   start and job but a login VM's is refused visibly (`decision_missing work_max_cpus`).
-- The hub caps the scopes `task`, `session` and `browser`; the test VM of one `test.run` (scope `run`) and the VM of
-  one CI check (scope `ci`) keep the class table's sizes; login VMs are not touched.
+- The hub caps the scopes `task`, `session` and `browser`; the VM of one CI check (scope `ci`) keeps the class
+  table's sizes, and login VMs are not touched.
+- The test VM of one `test.run` (scope `run`) is capped at run time while `work_vm_one_core_all` is on (§12.0b); no
+  text, schema or example offers it a larger size in either case.
 - A larger `cpus` or resource declaration of a capped request is refused naming each source and its cores, before any
   VM is used: `params_invalid` of `workvm_exec` and `workvm_browse`, `vm_size_invalid` of `workvm.request`; `obtain`
   and every try of the capacity queue check the cap again.
@@ -1340,6 +1345,12 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 ### 12.0b Every work VM at one core, test.run included (E-96, ADR-2054)
 - The owner's decision of 2026-12-22, in the owner's words: "das ist ein problem, es sollen nur 1 core arbeits vm
   erlaubt sein".
+- The owner sharpened it the same day, in the owner's words: "es sollen nur 1 core arbeits vm erlaubt sein, grössere
+  arbeits vm dürfen gar nicht angeboten werden".
+- No surface offers a larger work VM, whatever the switches say: the tool descriptions and input schemas, the operation
+  contracts (`work_vm_cpus`), the harness rules, the guide of the agent tool, the error messages (`work_vm.message` of
+  the catalogue) and the examples of §2.1.
+  The guest refuses a `cpus` other than 1 before it forwards a call; records keep the size their VM really had (E-66).
 - While the switch `work_vm_one_core_all` is on, the device state names `work_max_cpus` 1 also when
   `work_vm_one_core` is off, and `work_cap_scopes` names `task`, `session`, `browser` and `run`
   (`agent_hub.sessions.work_cap`); never `ci` or `login`.

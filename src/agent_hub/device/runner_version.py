@@ -95,7 +95,7 @@ RAISES: dict[int, Raise] = {
     9: Raise(
         "ADR-2054",
         RULE,
-        "a runner of version 8 caps the scope run by the hub's list; its texts still say test.run keeps its sizes",
+        "a runner of version 8 caps the scope run by the hub's list; its texts still offer larger work VMs",
     ),
 }
 """The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are

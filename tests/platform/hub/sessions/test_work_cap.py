@@ -12,6 +12,7 @@ from typing import Any
 import jsonschema
 import pytest
 
+from agent_hub import vm_size
 from agent_hub.features import OFF, TESTS_IN_RUN_VM, WORK_VM_ONE_CORE, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.sessions import work_cap
 
@@ -101,7 +102,8 @@ def test_the_refusal_names_the_rule_and_follows_the_contract(cpus: int) -> None:
     assert "owner decision of 2026-12-22" in message
     assert "KONZEPT E-96" in message
     assert "ADR-2054" in message
-    assert f"this start asks for {cpus}" in message
+    assert f"This start asks for {cpus}" in message
+    assert message.startswith(vm_size.WORK_SENTENCE)
     assert "cpus=1" in message
     assert "open decision of the owner" in message
     assert message.isascii()

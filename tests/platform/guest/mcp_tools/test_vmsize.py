@@ -1,8 +1,9 @@
-"""The size of a VM in the requests of a session (owner rules of 2026-12-14, `agent_guest.vmsize`) against the package
-catalogue `contracts/vm/packages.json`, the single source: `cpus` within its bounds is the only size input; a size
-name or `cpus` outside them is `vm_size_invalid` with its sentence and one reason, before anything is forwarded
-(`workvm_exec`, `workvm_browse`) or as the local check of `request_operation` (`workvm.request`, `test.run`). No size
-is typed here: they all come from the catalogue."""
+"""The size of a work VM in the requests of a session (`agent_guest.vmsize`) against the work-VM view of the package
+catalogue `contracts/vm/packages.json`, the single source (owner decision of 2026-12-22, KONZEPT E-96, ADR-2054: a work
+VM has exactly 1 core and no larger one is offered): `cpus` 1 is the only size input; a size name or any other `cpus` is
+`vm_size_invalid` with the work-VM sentence and one reason, before anything is forwarded (`workvm_exec`,
+`workvm_browse`) or as the local check of `request_operation` (`workvm.request`, `test.run`). No size is typed here:
+they all come from the catalogue."""
 
 from __future__ import annotations
 
@@ -27,10 +28,12 @@ Runner = Callable[..., FakeRunner]
 CATALOGUE: dict[str, Any] = json.loads(
     (Path(__file__).resolve().parents[4] / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8")
 )
-SIZES = tuple(sorted({int(size["cpus"]) for found in CATALOGUE["classes"].values() for size in found["sizes"]}))
+SIZES = tuple(int(cpus) for cpus in CATALOGUE["work_vm"]["cpus"])
 LOW, HIGH = min(SIZES), max(SIZES)
-NOT_OFFERED = tuple(cpus for cpus in range(LOW, HIGH + 1) if cpus not in SIZES)
-SENTENCE = str(CATALOGUE["message"])
+CLASS_SIZES = tuple(sorted({int(size["cpus"]) for found in CATALOGUE["classes"].values() for size in found["sizes"]}))
+NOT_OFFERED = tuple(cpus for cpus in range(1, max(CLASS_SIZES) + 1) if cpus not in SIZES)
+"""Every size up to the largest of a class table that a work VM is not offered: 2 to 16, also 2, 4, 8, 12 and 16."""
+SENTENCE = str(CATALOGUE["work_vm"]["message"])
 TEST_RUN = {"kind": "unit", "command": "pytest tests/test_x.py"}
 REQUEST = {"command": "bash scripts/ci.sh"}
 REFUSED: list[tuple[dict[str, Any], str]] = [
@@ -49,6 +52,9 @@ REFUSED: list[tuple[dict[str, Any], str]] = [
     ({"size": "xlarge"}, "size names are gone: xlarge"),
     ({"size": "session"}, "size names are gone: session"),
     ({"size": "large", "cpus": 8}, "size names are gone: large"),
+    # ADR-2054: no work VM above 1 core, whatever a class table offers
+    ({"cpus": 2}, "cores not offered: 2"),
+    ({"cpus": 12}, "cores not offered: 12"),
 ]
 
 
@@ -64,9 +70,12 @@ def test_the_guest_is_the_catalogue() -> None:
     assert expected == (vmsize.MIB_PER_CPU, vmsize.CODE)
     assert vmsize.SENTENCE == SENTENCE
     assert vmsize.message("cores missing") == f"{SENTENCE} cores missing"
-    assert set(SIZES) == vmsize.SIZES
+    assert set(SIZES) == vmsize.SIZES == {1}
     assert 3 in NOT_OFFERED
-    assert {12, 16} <= set(SIZES)  # 12 of class M6, 16 of class M5: the runner judges the device's class
+    # ADR-2054: the sizes of the class tables above 1 core are no work VM size, and the sentence names none of them
+    assert {2, 4, 8, 12, 16} <= set(NOT_OFFERED)
+    assert str(CATALOGUE["message"]) != vmsize.SENTENCE
+    assert "1, 2, 4" not in vmsize.SENTENCE
 
 
 @pytest.mark.parametrize("cpus", SIZES)

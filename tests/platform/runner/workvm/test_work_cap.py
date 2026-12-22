@@ -333,39 +333,38 @@ def test_the_scopes_of_every_work_vm_come_from_the_device_state() -> None:
     }
 
 
-def test_the_sentences_name_the_rule_while_test_run_is_capped_too() -> None:
-    """With the scope `run` among the hub's scopes no sentence points to test.run for more cores any more; each names
-    the rule and the open decision instead. Without it they stay as they were."""
-    refused = work_cap.refusal(1, "cpus 4 asks for 4", run=True)
-    drain = work_cap.drain(1, "wvm-0123abcd", 4, run=True)
-    line = harness_line(1, run=True)
+def test_no_sentence_offers_a_larger_work_vm() -> None:
+    """The owner's decision of 2026-12-22 ("grössere arbeits vm dürfen gar nicht angeboten werden"): no sentence points
+    to test.run or anything else for more cores, whether the hub caps the scope `run` yet or not; each names the rule
+    and the open decision."""
+    refused = work_cap.refusal(1, "cpus 4 asks for 4")
+    drain = work_cap.drain(1, "wvm-0123abcd", 4)
+    line = harness_line(1)
     for text in (refused, drain, line):
         assert RULE in text
         assert "keeps its sizes" not in text
+        assert "need more cores" not in text
         assert "open decision of the owner" in text
         assert text.isascii()
         assert text.isprintable()
         assert len(text) <= 1024
     assert "cpus 4 asks for 4" in refused
-    assert "vm_size_invalid there as well" in line
+    assert "test.run" in line
     assert "cpus=1" in line
-    for text in (work_cap.refusal(1, "x"), work_cap.drain(1, "wvm-0123abcd", 4), harness_line(1)):
-        assert "keeps its sizes" in text
-        assert RULE not in text
-    assert work_cap.tests(1, True) == work_cap.all_tests(1)
-    assert work_cap.tests(1, False) == work_cap.TESTS
+    assert work_cap.tests(1) in refused
 
 
-def test_a_session_learns_that_test_run_is_capped_too(world: World) -> None:
+@pytest.mark.parametrize("cap", [ONE, ALL], ids=["ordinary", "every"])
+def test_a_session_learns_the_one_rule_from_its_context(world: World, cap: work_cap.Cap) -> None:
     async def body(vms: WorkVms) -> str:
         context = SimpleNamespace()
         install(context, vms)
-        capped(vms, ALL)
+        capped(vms, cap)
         request: dict[str, Any] = {"harness": {"context_markdown": "Context.\n"}}
         await amender.amend(context, session(), request)
         return str(request["harness"]["context_markdown"])
 
-    assert world.run(body) == "Context.\n" + harness_line(1, run=True)
+    assert world.run(body) == "Context.\n" + harness_line(1)
 
 
 @pytest.mark.parametrize("cpus", [2, 4, 8, 12])
