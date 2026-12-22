@@ -674,7 +674,15 @@ class Deliverer:
             elif state == WORKING and head.state == "registered" and head.channel == "prompt":
                 if await self._holds_while_working(session):
                     await self._send(session, head)
-            elif state in RESUMABLE and head.channel == "prompt" and head.state in ("registered", "typed"):
+            elif (
+                state in RESUMABLE
+                and head.channel == "prompt"
+                and (head.state == "registered" or (head.state == "typed" and state == "suspended"))
+            ):
+                # a `typed` row of a `resuming` session is the one this delivery (or the resume of a pause) has just
+                # handed over: the guest holds it until its agent is ready, and resuming and sending it again would say
+                # it twice (2026-12-22, release suites of staging 5067207e); once the session is ready a prompt the
+                # guest never took is sent again by the rule of `TYPED_RETRY_S` above
                 if head.state == "typed":
                     # the guest held it for a working session and let it go with the suspension (a credit or model
                     # pause, a device restart): to be handed over again, whoever resumes the session and whatever

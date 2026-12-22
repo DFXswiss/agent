@@ -36,6 +36,7 @@ from agent_runner.github import (
     pull_update,
     ready_rule,
     ready_shapes,
+    review2_decision,
     review_rule,
 )
 from agent_runner.github.a38 import Transient
@@ -686,20 +687,30 @@ def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
 
 def test_a_review_2_of_another_model_than_the_policy_names_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1153 (#1087): the shipped policy names the model of Review 2 for `develop`; a clean second run of another
-    model does not count - `missing`, also for a one-review opener. A base it names none for takes any."""
+    model does not count - `missing`, also for a one-review opener. A base it names none for takes any.
+
+    Since ADR-1882 `develop` also names a preferred model, so the device takes the model from the hub's decision in its
+    device state (`review2_decision`); the test hands it the decision for the policy's model of `FABLE_LANES`, as the
+    parity test does (`test_review_parity`); without it the frozen reader names no model (`central_model`), and the
+    device's gates refuse instead (`review2_decision.MISSING`)."""
     guard_world(monkeypatch)
     other = [{**lane, "model_number": "claude-opus-5-5"} for lane in FABLE_LANES]
     monkeypatch.setattr(
         a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "head": HEAD, "lanes": other}
     )
     api: Any = StubApi()
-    assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "missing"
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review2 == "missing"
-    guard_world(monkeypatch, fetch_pull=replace(SNAP, base_ref="feature-base"))
-    monkeypatch.setattr(
-        a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "head": HEAD, "lanes": other}
-    )
-    assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "clean"
+    review2_decision.forget()
+    try:
+        review2_decision.take({"review2_models": {"develop": FABLE_LANES[0]["model_number"]}})
+        assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "missing"
+        assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review2 == "missing"
+        guard_world(monkeypatch, fetch_pull=replace(SNAP, base_ref="feature-base"))
+        monkeypatch.setattr(
+            a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "head": HEAD, "lanes": other}
+        )
+        assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "clean"
+    finally:
+        review2_decision.forget()
 
 
 def test_a_one_review_opener_has_no_review_2_waived(monkeypatch: pytest.MonkeyPatch) -> None:
