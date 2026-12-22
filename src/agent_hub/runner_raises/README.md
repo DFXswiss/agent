@@ -6,4 +6,5 @@ The name is the decision record or the pull request: `ADR-<n>.json`, or `PR-<n>.
 The content is exactly `{"kind": "vm" | "rule", "reason": "<one sentence>"}`, with no number.
 The runner version of a release is 11 plus the number of these files, so two pull requests that each add a file merge without a conflict.
 A raise name is never reused: a new file takes neither a name develop ever added nor a decision record or name of `RAISES`.
+The one exception is a restore: a file that brings back the bytes develop last added under its name, which no frozen raise holds, repairs a slip.
 A file is never removed or renamed; only the pull request that raises the hub's `MINIMUM` freezes files into `RAISES` (`agent_hub.device.runner_version`).

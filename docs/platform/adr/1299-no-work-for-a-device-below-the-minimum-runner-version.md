@@ -125,6 +125,7 @@ Nine open pull requests each raised `RUNNER_VERSION` to the next number in `runn
 - Version N is the first N raises in merge order; a raise is only ever added, so a released number never changes its meaning, and two pull requests that each add a file merge without a conflict and count the same in either order.
 - A raise file is never removed or renamed, also not by a revert.
 - A raise name is never reused: a new raise file takes neither a name develop ever added nor a decision record or name of `RAISES`.
+  The one exception is a restore: a file that brings back the bytes develop last added under its name, which no frozen raise holds, repairs a slip.
 - The guard `scripts/runner_raises.py` checks this on every head of the light check: `scripts/light_consistency.py platform` runs it before its tests, after it fetched develop's history without file contents into the shallow checkout.
   It checks the state of the tree against the merge order: every raise file develop's first-parent history added up to the merge base (`git log --first-parent --diff-filter=A`, a name added again at its last addition), then the tree's new raise files.
   The tree must hold the oldest of them frozen in `RAISES` as 12, 13, ... with their kind and reason and every later one as a raise file with the bytes it was added with, must not reuse a name, and must not fall below the base's runner version.

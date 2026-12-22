@@ -13,7 +13,8 @@ check compares the state of the tree with that order, not commit by commit:
   every later one as a raise file with the bytes it was added with (a raise file is never rewritten, removed or
   renamed);
 - a raise file of the tree that the base lacks must not reuse a name: neither one develop ever added (also after the
-  base) nor a decision record or name of `RAISES` - a name is never used twice;
+  base) nor a decision record or name of `RAISES` - a name is never used twice; the one exception is a restore, the
+  bytes develop last added under a name no frozen raise holds, which repairs a slip;
 - the runner version must not fall below the base's.
 
 A slip that reached develop (a removed raise file, a freeze out of order) therefore fails every check until a change
@@ -214,13 +215,18 @@ def frozen_numbers(head: Raises) -> list[int]:
     return sorted(number for number in head.frozen if number > FROZEN_BASE)
 
 
-def check(base: Base, head: Raises, here: Mapping[str, str], develop: set[str], read: Mapping[str, str]) -> list[str]:
+def check(
+    base: Base, head: Raises, here: Mapping[str, str], develop: Mapping[str, str], read: Mapping[str, str]
+) -> list[str]:
     """The findings of the tree `head` (module docstring). `here` holds the blob ids of its raise files, `develop` the
-    names develop ever added, `read` the contents of the blobs of the raises the tree freezes."""
+    names develop ever added with the blob of their last addition, `read` the contents of the blobs of the raises the
+    tree freezes."""
     findings: list[str] = []
     names = {entry[0] for entry in head.frozen.values()}
     for name in sorted(name for name in head.files if name not in base.files):
-        if name in develop or name.removesuffix(".json") in names:
+        frozen = name.removesuffix(".json") in names
+        # a restore: the bytes develop last added under the name, which no frozen raise holds, repair a slip
+        if frozen or develop.get(name, here[name]) != here[name]:
             findings.append(f"{name} reuses a raise name: a name is never used twice, take PR-<n>.json")
     order = [*base.order, *new_files(head, base.files, base.order, here)]
     numbers = frozen_numbers(head)
@@ -257,7 +263,7 @@ def run_check(root: Path) -> list[str]:
     # a raise file new in this tree is in no commit yet: its bytes are the working tree's
     read.update({added.blob: (root / HUB_DIR / added.name).read_text(encoding="utf-8") for added in new})
     version = max(frozen_of(read[source])) + len(files)
-    develop = {added.name for added in merge_order(root, BASE_REF)}
+    develop = {added.name: added.blob for added in merge_order(root, BASE_REF)}
     return check(Base(files, version, order), head, here, develop, read)
 
 

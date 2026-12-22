@@ -211,6 +211,17 @@ def test_a_slip_on_develop_fails_every_change_until_a_repair_clears_it(repo: Pat
     assert findings(repo, OLD, {FILE_A: A, FILE_V: V}) == []  # an unrelated change passes again
 
 
+def test_the_repair_itself_passes_with_the_original_bytes_only(repo: Path) -> None:
+    """The repair branch, based on the slipped develop: restoring V with the bytes develop last added is no reuse;
+    other bytes under the name are."""
+    merge(repo, "slip", OLD, {FILE_A: A})
+    assert findings(repo, OLD, {FILE_A: A, FILE_V: V}) == []
+    assert findings(repo, OLD, {FILE_A: A, FILE_V: ("PR-2059", "vm", "another reason")}) == [
+        "PR-2059.json reuses a raise name: a name is never used twice, take PR-<n>.json",
+        "PR-2059.json was rewritten: a merged raise file is never changed",
+    ]
+
+
 def test_a_raise_name_is_never_used_twice(repo: Path) -> None:
     merge(repo, "freeze", {**OLD, 12: A}, {FILE_V: V})
     merge(repo, "b", {**OLD, 12: A}, {FILE_V: V, FILE_B: B})
@@ -226,13 +237,16 @@ def test_a_raise_name_is_never_used_twice(repo: Path) -> None:
 
 
 def test_a_name_develop_added_after_the_base_is_reused(repo: Path) -> None:
-    """Two changes add the same name: the second, not merged with develop, finds it in develop's history."""
+    """Two changes add the same name: the second, not merged with develop, finds it in develop's history. With the same
+    bytes it is a restore and passes, and the two raises are one (a reviewer sees the same name and reason twice)."""
     git(repo, "checkout", "-q", "-b", "second", "develop")
     merge(repo, "first", OLD, {FILE_A: A, FILE_V: V, FILE_B: B})
     git(repo, "checkout", "-q", "second")
-    assert findings(repo, OLD, {FILE_A: A, FILE_V: V, FILE_B: B}) == [
+    other = ("PR-2070", "rule", "a runner of version 13 drops another hint")
+    assert findings(repo, OLD, {FILE_A: A, FILE_V: V, FILE_B: other}) == [
         "PR-2070.json reuses a raise name: a name is never used twice, take PR-<n>.json"
     ]
+    assert findings(repo, OLD, {FILE_A: A, FILE_V: V, FILE_B: B}) == []
 
 
 def test_main_checks_the_tree_against_develop(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
