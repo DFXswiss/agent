@@ -483,6 +483,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the due days the job reached, the record of "once" and the event of the rules (ADR-906 section 9, migration
     # 20261216091853_work_dates); append-only by grant
     "task_due_day": [("task_id", U), ("day", "date"), ("org_id", U), ("wg_id", U), ("at", TS)],
+    # the follow of a parent's sub-tasks after its move to another topic, one row per parent (inventory V39, migration
+    # 20261222125420_task_follow)
+    "task_follow": [
+        ("task_id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("topic_id", U),
+        ("requested_by", U),
+        ("requested_at", TS),
+        ("state", T),
+        ("attempts", INT),
+        ("next_at", TS),
+        ("finished_at", TS),
+        ("reason", T),
+        ("frames", BOOL),
+        ("generation", BI),
+    ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     # ... and the last head of its tasks with how far its heads run ahead of the clock, the source of the rank of a new
     # task (ADR-906 section 3, migration 20261214072649_boards)
@@ -4186,6 +4203,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("task", "(wg_id, start_date) WHERE (start_date IS NOT NULL)"),
         ("task", "(due_date, id) WHERE ((due_date IS NOT NULL) AND (status <> 'completed'::text))"),
         ("task_due_day", "(at, task_id)"),
+        # inventory V39, migration 20261222125420_task_follow: the running follows in the order the job takes them
+        ("task_follow", "(next_at, task_id) WHERE (state = 'running'::text)"),
         # ADR-818, migration 20261210100509_access_decisions: the placements on a subscription, and the decisions of an
         # organization by time
         ("session_access", "(key) WHERE ((key IS NOT NULL) AND applied)"),
@@ -4739,6 +4758,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "topic_type",
             "topic_key_counter",
             "task_key",
+            "task_follow",
             "board",
             "board_column",
             "board_column_status",
@@ -4770,7 +4790,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # 20261215193222_minted_handover);
             # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);
             # an own issue type is archived, a type a topic offers is hidden, a key is ended and a topic's counter only
-            # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types);
+            # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types); the follow of a
+            # parent's sub-tasks is overwritten by the next move and its end, every version kept by hub.keep_row()
+            # (E-66; inventory V39, migration 20261222125420_task_follow);
             # workflows, statuses, transitions and resolutions are archived and a topic's workflow is replaced, never
             # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a

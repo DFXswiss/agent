@@ -342,6 +342,9 @@ RULES: tuple[TableRule, ...] = (
     # the due days the job reached for the org's tasks (ADR-906 section 9): the record of "once" and the event of the
     # rules, never changed
     TableRule("task_due_day", ORG_ROWS, append_only=True),
+    # the follow of a parent's sub-tasks after its move to another topic (V39): after the task rows it names (foreign
+    # key); a restored running follow is finished by the job of the restored hub
+    TableRule("task_follow", ORG_ROWS),
     # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
     # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended
     # links and removed items are rows too (E-66).

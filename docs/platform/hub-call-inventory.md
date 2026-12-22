@@ -29,10 +29,11 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Routes: 581 rows (route and method, the five WebSockets included, recounted by #1863 from the route table of this file after its merge of `develop` c4647440, whose eleven new rows of [P9](#p9) and [M61](#m61) the counts did not hold yet, the three rows added by #1828 and the row of #1831), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 132 rows - 93 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 39 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
-- Since #1914: the new route `GET /v1/platform/github-capacity` holds as [M69](#m69), the new route `GET /v1/platform/github-capacity/breakdown` is the violation [V63](#v63) (its earlier code went over 100 ms), and the changed `POST /v1/device/github-budgets`, until then not measured, is with its job `github_budgets.fold` the violation [V65](#v65); the counts above leave the three rows out.
-- #1914 named its entry M65 until it took `develop` (#1948 had taken M65 first), then M66 until it took `develop` 0427410 (#1811 had taken M66 first), then M67 until it took `develop` 6019ed7 (#1840 had taken M67 first), then M68 until it took `develop` 68a2256 (#2021 had taken M68 first); the ID is M69.
+- Since #1914: the new route `GET /v1/platform/github-capacity` holds as [M70](#m70), the new route `GET /v1/platform/github-capacity/breakdown` is the violation [V63](#v63) (its earlier code went over 100 ms), and the changed `POST /v1/device/github-budgets`, until then not measured, is with its job `github_budgets.fold` the violation [V65](#v65); the counts above leave the three rows out.
+- #1914 named its entry M65 until it took `develop` (#1948 had taken M65 first), then M66 until it took `develop` 0427410 (#1811 had taken M66 first), then M67 until it took `develop` 6019ed7 (#1840 had taken M67 first), then M68 until it took `develop` 68a2256 (#2021 had taken M68 first); then M69 until it took `develop` 791c104 (#1957 had taken M69 first); the ID is M70.
 - #1914 named its violation of the report route and the fold V60 until it took `develop` 68a2256 (#1851 had taken V60 first), then V62 until it took `develop` 7a2c4ba (#2025 had taken V60 to V62 first); then V64 until it took `develop` 517ef08 (#2052 had given V64 to `GET /v1/monitoring/runner-hours`); the ID is V65, and its violation of the breakdown, V61 until then, is V63.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
+- Since #1957: the new route `GET /v1/tasks/{task}/follow` holds as [M69](#m69) (one row more than the counts above, held); `PUT /v1/tasks/{task}/fields` is repaired for its sub-tasks with #1957's figures in [V39](#v39); its state stays `violation V39` only for the CI cells of a status change of a supervised task, which #1957 does not change, until a run of CI measures them within the bound.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
@@ -1460,8 +1461,31 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Call: `PUT /v1/tasks/{task}/fields` (until #1734 P6).
 - Cells over 100 ms: on GitHub's runners in release suites run 50334678209 (staging, job timing 3/19, 2026-12-18), a status change of a supervised task 107.9, 364.4, 246.9, 104.3 and 153.2 ms; on a work VM (#1393, run 6) a `sprint_id` of a story with 49 sub-tasks 194.1 ms, its `COMMIT` 163.7 ms during a checkpoint.
 - At 100 tasks per sprint (WM-07's first value, an earlier measurement of #1393 in [V31](#v31)) a parent with 99 sub-tasks planned into a sprint went over 100 ms in 3 of 1,000 requests; #1393 bounds a sprint to 50 tasks since.
-- Repair: none yet.
+- Repair: #1957 (open on 2026-12-22), by the owner's decision of 2026-12-22 ("Every request stays within 100 ms, longer work moves out of the request path and its status is exposed through the Agent API"): repaired for every cell of sub-tasks, with the figures below - none of 21,063 requests and no statement over 100 ms at 0, 50 and 500 sub-tasks.
+- A move of a task with sub-tasks answers first, and the sub-tasks follow in the hub's job `workitems.follow` (`agent_hub.workitems.follow`, migration `20261222125420_task_follow`), whose state `GET /v1/tasks/{task}/follow` answers ([M69](#m69)).
+- The request writes the task and one row of `hub.task_follow`, whatever the number of sub-tasks; the job gives them the parent's topic in steps of at most 10 (each with its audit row and frame) and sends the frames of a move under another epic in chunks of 50, with a pause of 10 ms after each step and chunk.
+- No bound of a parent's children was lowered (`CHILDREN_MAX` stays 500), no bound was raised, and no cell is kept as a recorded violation; the set-based trigger of #1957's earlier step (migration `20261221202327_task_followers_set_based`) is dropped, since nothing moves the sub-tasks in the request any more.
 - Measured: by the runs above and #1393; until #1734 partly measured as P6.
+- Measured by #1957 on 2026-12-22 on a work VM with 1 core, 2 GiB and PostgreSQL 16.16, with `tests/platform/hub/volume/test_fields_subtasks_at_volume.py` (marker `volume`): 100,000 tasks in the topic, `VACUUM (ANALYZE)` of the database as the superuser, the served hub (`freeze_start_heap`, its jobs off), the hub's own `agent_hub.http.timing`.
+- Each cell 3 first requests on a hub started for it and 1,000 warm ones, each request and statement judged; a story with 0, 50 and 500 sub-tasks (500 is `CHILDREN_MAX`); figures are warm median, p99 and slowest in ms, then requests over 100 ms of 1,003; a cell `-job` runs the job without a pause of its own beside the requests on a pool of its own in the same process.
+- Before, `develop` ea4135da, topic move: 1 sub-task 5.7, 8.1, 12.5 (0); 49: 63.7, 113.1, 185.3 (17); 99: 99.3, 173.3, 235.0 (478); 500: 555.9, 870.0, 1,709.1 (1,003); parent move (under another epic): 1 sub-task 4.4, 7.9, 15.1 (0); 49: 27.0, 37.6, 66.8 (0); 99: 48.5, 95.4, 177.0 (9); 500: 227.3, 339.3, 521.6 (1,003).
+- After, head d26c70a, topic move: 0 sub-tasks 5.5, 7.9, 17.7 (0); 50: 6.4, 11.1, 21.1 (0); 500: 7.0, 12.0, 19.2 (0).
+- After, topic move with the job beside it: 0 sub-tasks 11.4, 16.3, 27.1 (0); 50: 8.9, 21.1, 35.4 (0); 500: 12.9, 22.2, 49.2 (0), its longest statement 11.1 ms.
+- After, parent move: 0 sub-tasks 5.4, 13.3, 24.4 (0); 50: 6.6, 16.7, 27.4 (0); 500: 8.8, 18.1, 40.6 (0); with the job beside it 9.4, 15.8, 28.2 (0); 7.7, 24.1, 28.9 (0); 13.2, 30.5, 34.8 (0).
+- After, status (completed and reopened) at most 28.6 ms slowest and sprint (into the sprint and back, from 50 tasks the refusal `413`) at most 34.6 ms slowest at every count, none over 100 ms; the read of the follow in [M69](#m69).
+- After, no statement of any cell over 100 ms; 37 statements per request of the topic move and 35 of the parent move at 50 and 500 sub-tasks.
+- After, the job's steps (the story moved 5 times, every step until the follow ended): 50 sub-tasks 30 steps, median 7.1, slowest 17.2 ms; 500 sub-tasks 255 steps, median 7.0, p99 17.1, slowest 18.8 ms; 15 statements per step, the longest 8.3 ms.
+- Measured again on head e3ecad62 (with develop 2f74032b and the watchers of WM-17 in the fields route), same scene and method: 0 of 21,063 requests over 100 ms, no statement over 100 ms (the longest 15.0 ms, the trees' advisory lock beside the job).
+- On e3ecad62, topic move: 0 sub-tasks 3.5, 6.3, 10.6; 50: 4.2, 7.8, 11.6; 500: 4.1, 11.9, 18.9; with the job beside it 8.5, 16.6, 26.8; 5.6, 18.7, 41.6; 6.6, 14.8, 28.3 (0 over 100 ms in each).
+- On e3ecad62, parent move: 0 sub-tasks 4.0, 6.2, 25.6; 50: 3.7, 8.2, 11.1; 500: 5.2, 7.7, 11.7; with the job beside it 6.2, 10.8, 20.7; 4.0, 9.4, 13.3; 8.1, 14.5, 23.5 (0 over 100 ms in each).
+- On e3ecad62, status at most 31.9 ms slowest and sprint at most 12.0 ms slowest at every count; the job's steps: 50 sub-tasks 30 steps, median 4.9, slowest 11.8 ms; 500 sub-tasks 255 steps, median 4.4, p99 6.3, slowest 12.2 ms; 15 statements per step, the longest 5.9 ms.
+- A topic move of a story planned in a sprint takes its sub-tasks out of the sprint inside the request (`agent_hub.workplan.task_fields._follow`, at most 49 by the sprint's capacity of 50).
+- Measured on the code of head 73bf77f5 with the cell `topic-sprint` of the same test (`AGENT_HUB_V39_COUNTS=49`), the story to topic B, leaving the sprint, and back into topic A and the sprint: 18.2, 29.0, 57.0 (0 of 1,003 over 100 ms), 40 statements per request, the longest 15.9 ms.
+- In the same run at 49 sub-tasks every other cell held as well (slowest 46.6 ms, the topic move with the job beside it; 0 of 7,021 requests of those seven cells over 100 ms), and the job's 30 steps took at most 13.8 ms.
+- Measured again on the code of head 3695da36 (the follow's generation and the end of the frames that locks the follow's row before it checks the sub-tasks), 500 sub-tasks: 0 of 8,024 requests over 100 ms; with the job beside them the topic move 8.4, 16.0, 25.0 and the move under another epic 9.1, 15.0, 27.3; the longest statement 11.6 ms; the job's 255 steps at most 12.8 ms.
+- Before these bounds, on the same scene at head b3c266a: a step of 50 sub-tasks held the trees' lock up to 137.3 ms beside the requests (6 of 1,003 topic moves over 100 ms, the longest wait 122.6 ms), and the parent move that read and sent its 500 frames in the request had 3 of 1,003 over 100 ms.
+- At head 3dae1b6, with the frames in the job and a step of 10, still 1 of 1,003 parent moves over 100 ms (105.7 ms) while the job read 500 frames at once beside it; hence the chunks and the pause.
+- Left of this entry after #1957: only the five CI cells of a status change of a supervised task (run 50334678209, above), which no sub-task causes and #1957 does not change (on the work VM the status cell holds at every count); for them alone the state stays `violation V39` by the owner order of 2026-12-19 ([Held](#held)) until a run of CI measures the call within the bound.
 - Until #1734 this entry was P6 (partly measured); its record follows.
 - Call: `PUT /v1/tasks/{task}/fields`, only in the cases #1393 (WM-07) adds or changes, on the scene and with the method of [V31](#v31), run 6, 1,000 warm requests each (median, p99, slowest), the first five and 20 on fresh connections besides.
 - With `points` 9.9, 17.6, 24.6 ms; with `sprint_id` of one task, into a sprint and back, 13.1, 19.3, 26.7 ms; with `sprint_id` of a story refused because its 99 sub-tasks do not fit (`413`) 11.0, 18.1, 24.4 ms.
@@ -2149,7 +2173,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `GET /v1/platform/github-capacity/breakdown` (ADR-1914 addendum, new with #1914), the requests of one GitHub credential per hour by outcome, endpoint, caller and task.
 - Cells over 100 ms: on #1914's code before 7aad3acb, whose breakdown read up to 168 hours (never pushed, so no head of the branch holds it; 7aad3acb, the breakdown's first commit, records the figure), the first, cold statement over 168 hours took 271.2 ms (the outcomes over 50,400 rows of `hub.github_call_hour`), on a work VM with 1 core; its other figures were not recorded.
-- Measured: 2026-12-21 (the 271.2 ms, and cd7eda0) and 2026-12-22 (12a0c96) by #1914 at the hub (`agent_hub.http.timing`) on a work VM with 1 core and PostgreSQL 16; today's code reads at most 24 hours (`breakdown.MAX_HOURS`), at the volume of [M69](#m69) (20 budgets with 300 labels in each of 720 hours, 4,320,000 rows; 288,000 task rows).
+- Measured: 2026-12-21 (the 271.2 ms, and cd7eda0) and 2026-12-22 (12a0c96) by #1914 at the hub (`agent_hub.http.timing`) on a work VM with 1 core and PostgreSQL 16; today's code reads at most 24 hours (`breakdown.MAX_HOURS`), at the volume of [M70](#m70) (20 budgets with 300 labels in each of 720 hours, 4,320,000 rows; 288,000 task rows).
   100 requests a run, median / p99 / slowest in ms, none over 100 ms: on cd7eda0 42.29 / 51.58 / 59.31, 42.62 / 48.49 / 68.54, 43.34 / 67.15 / 67.95, 42.17 / 57.64 / 60.75; on 12a0c96 serially under coverage (`tests/platform/hub/monitoring/test_github_breakdown_read_timing.py`) 48.46 / 65.93 / 86.79, 43.58 / 48.13 / 65.78.
 - Repair: #1914 (open), the cap of the window to 24 hours (`breakdown.MAX_HOURS`, the request's `hours` 1 to 24), in its commit 7aad3acb; no run on CI yet.
   The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
@@ -2158,7 +2182,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `POST /v1/device/github-budgets` (ADR-1914 section 2b, changed by #1914) and every pass of its hub job `github_budgets.fold` (new with #1914).
   A pass is one transaction that takes the oldest budget reports the route kept, deletes them (gap G6, the owner's exception to E-66 of 2026-12-22) and writes the hours, the changes of the limit, the breakdown, the wait counters and last the audit rows of their holds.
-- The route itself on its current code: every request within 100 ms in every run of [M69](#m69) (slowest 59.74 ms).
+- The route itself on its current code: every request within 100 ms in every run of [M70](#m70) (slowest 59.74 ms).
   On earlier code of #1914 it went over: on 2ea9666, whose request wrote the hours, the limit changes, the breakdown and the defects itself, the slowest of four runs were 151.31, 72.88, 64.86 and 59.48 ms (one request of 800 over).
   With one statement per budget (fac9a7e) it took 107.89 ms, in pipeline mode single reports 106 to 139 ms, and a report of 3,200 labels 126 ms in one statement or 220 to 500 ms as one statement per budget.
   So that work left the request, and a report carries at most 400 labels and 200 session counts.
@@ -2256,7 +2280,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The job `pulls.open_history` at the same volume, every statement of its pass: the counts (`overview.counts`) at most 3.3 ms, each page of 250 open pull requests with their responsible person (`history.PERSONS`) at most 2.8 ms.
 - Measured: 2026-12-19 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/pulls/routes/test_open_history_timing.py` on a work VM with 2 cores and PostgreSQL 16; the test asserts every request and every statement within 100 ms.
 
-### M69
+### M70
 
 - Calls of #1914 (ADR-1914): `GET /v1/platform/github-capacity?hours=168` and every pass of the job `github_budgets.hub_meter`.
 - `GET /v1/platform/github-capacity/breakdown` (24 hours, top 25), measured with them, is the violation [V63](#v63): its earlier code went over 100 ms; its figures below share this entry's scene.
@@ -2584,6 +2608,14 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Two runs on a work VM with 1 core and PostgreSQL 16, slowest request at the client / at the hub / longest statement in ms: 19.0 / 18.3 / 13.6 and 21.3 / 20.6 / 16.3 (the statement of the page and its total); 0 of 612 over 100 ms.
 - Per age, slowest request at the client in the two runs: `24h` alone 5.7 and 6.2, with a person 18.8 and 19.9; `3d` alone 5.4 and 5.6, with a person 19.0 and 17.7; `7d` alone 5.4 and 5.1, with a person 18.2 and 21.3.
 - Measured: 2026-12-22 by #2045 on its head after `develop` b4610e73, in `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py`.
+
+### M69
+
+- Call: `GET /v1/tasks/{task}/follow` (#1957, the repair of [V39](#v39)), the state of the sub-tasks that follow a moved task after the request: one read of the follow and two counts of the task's sub-tasks (index `task_parent`).
+- Volume and method of [V39](#v39) (100,000 tasks in the topic, the served hub), 3 first and 1,000 warm requests per cell, warm median, p99 and slowest in ms: a story with 0 sub-tasks 2.0, 5.8, 9.9; 50: 2.3, 3.5, 8.2; 500: 3.0, 7.4, 11.4; 0 of 3,009 over 100 ms, 7 statements per request, the longest 3.0 ms.
+- Measured: 2026-12-22 at the hub's own timing (`agent_hub.http.timing`) on a work VM with 1 core and PostgreSQL 16.16, in `tests/platform/hub/volume/test_fields_subtasks_at_volume.py`, which asserts every request and every statement within 100 ms.
+- Measured again on head e3ecad62 by the same test: 0 sub-tasks 1.4, 3.6, 5.6; 50: 1.4, 2.4, 2.9; 500: 1.7, 2.5, 3.6; 0 of 3,009 over 100 ms, 7 statements per request, the longest 1.8 ms.
+- #1957 named it M65, which #1948 took on develop first; the ID is M69.
 
 ## Partly measured
 
@@ -3291,7 +3323,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/platform/enrollments` | root | plain | not measured |
 | GET | `/v1/platform/fleet` | browser | plain | violation [V43](#v43) |
 | GET | `/v1/platform/github-budgets` | browser | plain | not measured |
-| GET | `/v1/platform/github-capacity` | browser | plain | holds [M69](#m69) |
+| GET | `/v1/platform/github-capacity` | browser | plain | holds [M70](#m70) |
 | GET | `/v1/platform/github-capacity/breakdown` | browser | plain | violation [V63](#v63) |
 | GET | `/v1/platform/github-hooks` | browser | plain | not measured |
 | POST | `/v1/platform/github-hooks` | browser | plain | not measured |
@@ -3335,6 +3367,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/tasks/{task}/consumption` | browser | plain | not measured |
 | GET | `/v1/tasks/{task}/contexts` | browser | plain | not measured |
 | PUT | `/v1/tasks/{task}/fields` | browser | plain | violation [V39](#v39) |
+| GET | `/v1/tasks/{task}/follow` | browser | plain | holds [M69](#m69) |
 | PUT | `/v1/tasks/{task}/github-identity` | browser | plain | not measured |
 | GET | `/v1/tasks/{task}/glance` | browser | plain | partly measured [P2](#p2) |
 | PUT | `/v1/tasks/{task}/handling` | browser | plain | not measured |
