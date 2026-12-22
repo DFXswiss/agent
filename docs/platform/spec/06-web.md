@@ -2193,6 +2193,21 @@ The stored situation choice and grouping remain unchanged while board mode suppr
 them, and apply again after another mode is chosen.
 The board and list cards share the bounded `WindowedList`.
 
+**The query field** (work package WM-11a, [ADR-906](../adr/906-work-management.md) §6) stands under the filter card while the hub has work management on, and nowhere while it is off.
+Its text is a query of the query language and stays in the address's fragment (`#query=`), as the search text does (D-796-4): it names sealed names and title words, and a browser never sends the fragment; "Reset" of the filter card clears it with every other filter, and a saved view keeps none.
+While the field or one of its controls has the focus, it offers what may stand at the caret (`query.suggestion`): a field, an operator the field takes, a code, a name of the organization's sealed profiles or a function of the field's kind, at most 20 at once.
+After `IN` it offers only the list's `(` and the functions that give a list, inside the list the values of the field; at rest the page shows no options (ADR-796, C3 and C8).
+Applying the query (Enter or "Apply query") and Escape close the options, so nothing covers a refusal; the next input or move of the caret opens them again.
+"Apply query" sends the hub part as the list key's filter `query`, with the reader's zone, to the list and to the counters, and the browser evaluates the rest over the loaded rows in the bounded scan of the title search; an order of the query orders the loaded rows.
+The browser evaluates its part for the day the hub answered for: the reader's zone, or UTC once the hub refused that zone and the page read again without it.
+A text that is no query applies nothing, and the field says why, with the character or the field it concerns (`query.problem`); on a phone the field has a row of its own above its buttons.
+Rows a lock passed over - a field the query reads that the browser cannot open - are counted above the list and the table (`query.locked`), because they may belong to the result.
+Below the field stand the saved filters of the organization (`filter.profile`): the reader's own ones and those other members share, by name, in the shared `Picker`.
+Choosing one applies its query; "Save query as filter" saves the applied query under a name, private or shared with the organization.
+It is offered only for a query without a refusal whose keys the hub has resolved (anything else is refused `query_invalid`, as by the agent tool); the reader's own applied filter can be renamed, shared or made private and deleted after a confirmation, a named alert dialog.
+A name is 1-100 characters on one line, and one person's filters never share a name in the rule of case of the query language.
+The query in the header search follows with WM-11b.
+
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
 Below the task header, `ContextNotice` reads `context_restore`/`context_reason` of the task's current main session
