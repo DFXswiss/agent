@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-poll-post.response.json",
   "title": "POST /v1/device/ci-placements/poll response",
-  "description": "The caller's placements with their states, read only: requested until the job ciplace.place placed it (target_id null), gone with no_room when no device had room; the job places a placed check whose target is offline for 120 s anew (or gone with lost) and ends a running one whose target is offline for 900 s (gone with vm_lost); result_sealed only with ended.",
+  "description": "The caller's placements with their states, read only: requested until the job ciplace.place placed it (target_id null), gone with no_room when no device had room, gone with unplaced when the job could not place it within 30 s or the switch ci_check_anywhere is off (its source runs it then); served whatever the switch; the job places a placed check whose target is offline for 120 s anew (or gone with lost) and ends a running one whose target is offline for 900 s (gone with vm_lost); result_sealed only with ended.",
   "type": "object",
   "properties": {
     "placements": {

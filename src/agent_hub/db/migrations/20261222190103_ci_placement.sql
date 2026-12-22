@@ -4,8 +4,8 @@
 -- device has no room runs on another eligible device of the pull request's workgroup that has room
 -- (`agent_hub.ciplace`). One row per such check:
 --
--- - `source_id` the controller's device that asked, `ticket` the digest of the check's key there (one row per check and
---   source: a repeated request of the same check finds its row);
+-- - `source_id` the controller's device that asked, `ticket` the digest of the check's key and the run nonce there (one
+--   row per run of a check and source: a repeated request of the same run finds its row, a re-run gets a new one);
 -- - `session_id` the session that bears the check's VM (D-13), `wg_id` and `epoch` the workgroup key the two parts are
 --   sealed under; `cpus` and `memory_mib` the size, `memory_mib` by the class of the device it was placed on (null
 --   until it is placed);
@@ -18,8 +18,8 @@
 -- - `state` `requested` (stored by the request, not placed yet: the job `ciplace.place` places it, outside the
 --   request), `placed` (listed to the target), `running` (the target claimed it, before it obtains the VM), `ended`
 --   (the target reported the result, or the controller cancelled it before it started) or `gone` (no device took it,
---   the source withdrew the request, or the target was lost: `reason`); `cancel` the controller's reason
---   (`withdrawn`: the source withdrew a request the job had not placed yet);
+--   the job could not place the request in time or the switch is off (`unplaced`), or the target was lost: `reason`);
+--   `cancel` the controller's reason;
 -- - `result_sealed`: the result the target reported, sealed under the same key (state, exit code, times, counts, the
 --   log reference, the masked failure tail of a red check, ADR-080); at most 32 KiB.
 --
@@ -44,7 +44,7 @@ CREATE TABLE hub.ci_placement (
   refused uuid[] NOT NULL DEFAULT '{}',
   state text NOT NULL CHECK (state IN ('requested', 'placed', 'running', 'ended', 'gone')),
   reason text NULL CHECK (reason ~ '^[a-z][a-z0-9_]{0,63}$'),
-  cancel text NULL CHECK (cancel IN ('superseded', 'closed', 'stopped', 'withdrawn')),
+  cancel text NULL CHECK (cancel IN ('superseded', 'closed', 'stopped')),
   result_sealed text NULL CHECK (length(result_sealed) BETWEEN 1 AND 32768),
   created_at timestamptz NOT NULL,
   placed_at timestamptz NULL,

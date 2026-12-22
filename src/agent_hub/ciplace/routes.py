@@ -1,5 +1,7 @@
 """The routes of a CI check the hub places on any device with room (ML-20, `agent_hub.ciplace.store`; 03-api.md
-section 6.1), all behind the switch `ci_check_anywhere`:
+section 6.1). Only the two routes of a new placement, `room` and `place`, are behind the switch `ci_check_anywhere`;
+`poll`, `cancel` and `report` are always served, so a placement made while the switch was on finishes and is reported
+after it was switched off (`store` "The switch", Review 2 defect 3):
 
 - `POST /v1/device/ci-placements/room` (the controller's device): `{session_id, cpus}` -> `{room}`, whether a device
   of the session's workgroup has room for the check now; decides and writes nothing.
@@ -8,8 +10,7 @@ section 6.1), all behind the switch `ci_check_anywhere`:
   (`agent_hub.ciplace.jobs`). A repeated request of the same ticket answers its row as it stands.
 - `POST /v1/device/ci-placements/poll` (the controller's device): `{ids}` -> `{placements}`, the states of its
   placements (`requested` until the job placed it); reads only.
-- `POST /v1/device/ci-placements/cancel` (the controller's device): `{id, reason}` -> the placement; `withdrawn` ends
-  only a request the job did not place yet.
+- `POST /v1/device/ci-placements/cancel` (the controller's device): `{id, reason}` -> the placement.
 - `POST /v1/device/ci-placements/report` (the device the check is placed on): `{id, state, result_sealed?}` with
   `running` (the claim, before the target obtains the VM), `ended` (with the sealed result) or `refused` ->
   `{state, cancel, claimed}`; the target starts the command only after `claimed` true.
@@ -71,7 +72,7 @@ class Poll(Closed):
 
 class Cancel(Closed):
     id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
-    reason: Literal["superseded", "closed", "stopped", "withdrawn"]
+    reason: Literal["superseded", "closed", "stopped"]
 
 
 class Report(Closed):
@@ -123,13 +124,13 @@ async def post_place(context: Context, principal: ActiveDevice, body: Place) -> 
     return await _run(context, lambda db: (store.place(db, device_id(principal), body.model_dump(), now), []))
 
 
-@router.post(BASE + "/poll", auth="device", right="device", feature=CI_CHECK_ANYWHERE)
+@router.post(BASE + "/poll", auth="device", right="device")
 async def post_poll(context: Context, principal: ActiveDevice, body: Poll) -> dict[str, Any]:
     """The states of the caller's placements (module docstring)."""
     return await _run(context, lambda db: ({"placements": store.poll(db, device_id(principal), body.ids)}, []))
 
 
-@router.post(BASE + "/cancel", auth="device", right="device", feature=CI_CHECK_ANYWHERE)
+@router.post(BASE + "/cancel", auth="device", right="device")
 async def post_cancel(context: Context, principal: ActiveDevice, body: Cancel) -> dict[str, Any]:
     """The controller cancels its check (module docstring)."""
     now = context.clock()
@@ -141,7 +142,7 @@ async def post_cancel(context: Context, principal: ActiveDevice, body: Cancel) -
     return await _run(context, work)
 
 
-@router.post(BASE + "/report", auth="device", right="device", feature=CI_CHECK_ANYWHERE)
+@router.post(BASE + "/report", auth="device", right="device")
 async def post_report(context: Context, principal: ActiveDevice, body: Report) -> dict[str, Any]:
     """The target's report of a check placed on it (module docstring)."""
     now = context.clock()

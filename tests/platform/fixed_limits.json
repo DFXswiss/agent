@@ -2769,7 +2769,7 @@
    "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
   },
   "src/agent_runner/ci/placed.py": {
-   "hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]": "integer"
+   "hashlib.sha256(key.encode('utf-8') + b'\\x00' + nonce.encode('utf-8')).hexdigest()[:32]": "integer"
   }
  },
  "sql": {

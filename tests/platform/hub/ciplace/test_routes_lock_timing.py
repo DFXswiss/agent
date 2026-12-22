@@ -14,10 +14,13 @@ waits.
 Measured at the hub (`agent_hub.http.timing`), each route with its own figures and every statement of the routes and
 of the job: `room`; `place` (new requests); `place` again with the same tickets; `poll` (until the job placed them);
 `report` `running`, `ended` and `refused` (a refused check is placed anew by the job); `cancel` of placed checks and
-`cancel` `withdrawn` of new requests. Afterwards, without a holder, the read log's passes (`readwait.chain_all`) append
-every waiting row and the chain verifies. `under_the_lock` takes the scene, so a measurement at production volume runs
-it on the estate of `test_routes_timing.py` (docs/platform/hub-call-inventory.md M71); this test runs it on the small
-scene of `test_routes.py`. Synthetic data only.
+of new requests; new requests the job cannot place within its bound (`store.UNPLACED_AFTER`, here zero), which its step
+without the placement lock ends `gone` `unplaced` (Review 2 defect 1); and new requests while the switch
+`ci_check_anywhere` is off for the job, which it ends `unplaced` at once (Review 2 defect 3). Afterwards, without a
+holder, the read log's passes (`readwait.chain_all`) append every waiting row and the chain verifies. `under_the_lock`
+takes the scene, so a measurement at production volume runs it on the estate of `test_routes_timing.py`
+(docs/platform/hub-call-inventory.md M71); this test runs it on the small scene of `test_routes.py`. Synthetic data
+only.
 
 The hold and the gap are those of `tests/platform/hub/github/test_head_read_installation_lock_timing.py` (500 ms,
 20 ms apart), so the routes are measured alike.
@@ -25,10 +28,12 @@ The hold and the gap are those of `tests/platform/hub/github/test_head_read_inst
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
 import psycopg
@@ -37,6 +42,7 @@ import pytest
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
 from agent_hub.ciplace import jobs, store
+from agent_hub.features import CI_CHECK_ANYWHERE
 from agent_hub.http import limits, timing
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.ciplace.test_routes import FULL, linked, scene
@@ -207,8 +213,21 @@ def under_the_lock(  # noqa: PLR0915 - every path in turn, each sent into a hold
             for item in again:
                 post("/cancel", {"id": item["id"], "reason": "superseded"})
             for ident in requested(CALLS):
-                answer = post("/cancel", {"id": ident, "reason": "withdrawn"})
-                assert answer["state"] in ("gone", "placed"), answer  # withdrawn, or placed by the job just before
+                answer = post("/cancel", {"id": ident, "reason": "closed"})
+                assert (answer["state"], answer["reason"]) == ("ended", "cancelled"), answer
+            # the hub's own bound (zero here): a request whose step finds the lock held is ended `unplaced` without it
+            monkeypatch.setattr(store, "UNPLACED_AFTER", timedelta(0))
+            bounded = settled(requested(CALLS), lambda item: item["state"] in ("placed", "gone"))
+            assert all(item["reason"] == store.UNPLACED for item in bounded if item["state"] == "gone"), bounded
+            for item in bounded:
+                if item["state"] == "placed":
+                    post("/cancel", {"id": item["id"], "reason": "superseded"})
+            # the switch off for the job: every new request ends `unplaced` at once, none is placed
+            context = background.context
+            off = dataclasses.replace(context.config.features, on=context.config.features.on - {CI_CHECK_ANYWHERE})
+            background.context = dataclasses.replace(context, config=dataclasses.replace(context.config, features=off))
+            unplaced = settled(requested(CALLS), lambda item: item["state"] == "gone")
+            assert all(item["reason"] == store.UNPLACED for item in unplaced), unplaced
         finally:
             background.done.set()
             worker.join(60)

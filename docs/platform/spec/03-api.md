@@ -4692,7 +4692,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `builds?` for a central executor that announced `central.builds` (ADR-538 §4c point 2, `agent_hub.centralbuilds.store.executor_orders`): its running image builds `[{build_id,rule,head,state,step,attempt,device,placement,size,sha256}]`.
     In it `rule` is the rule's item of the build's version as the root signed it, `step` the step the build orders (`judge`, `fetch`, `publish`, null while the device builds) and `attempt` the retries so far.
     `build_rules?` next to `builds`: the newest signed item of every build rule, removed ones included (`executor_section`, at most 1000), which the executor verifies and judges a rule's conflict with the other rules against.
-  - `ci_placements?` (ML-20, `agent_hub.ciplace.store.device_orders`, spec 16 §18.1a): while the feature `ci_check_anywhere` is on, for a device that announced `ci.placed_check`, the CI checks the hub placed on it from another device's controller that have not ended, `[{id,wg_id,epoch,ticket,cpus,state,cancel,order_sealed}]`.
+  - `ci_placements?` (ML-20, `agent_hub.ciplace.store.device_orders`, spec 16 §18.1a): for a device that announced `ci.placed_check`, while the feature `ci_check_anywhere` is on or, with it off, while checks placed on the device have not ended, the CI checks the hub placed on it from another device's controller that have not ended, `[{id,wg_id,epoch,ticket,cpus,state,cancel,order_sealed}]`.
     The order is sealed under the workgroup key (04-crypto.md section 4.11e) and opened by the device only; absent for every other device.
   - `central_builds?` (ADR-538 §4c point 3, `agent_hub.centralbuilds.store.device_orders`): for a platform device that announced `ci.central_build`, the builds placed on it that it builds or uploads, `[{build_id,executor,channel,task_id,org_id,wg_id,session_id,kind,cpus,timeout_seconds,max_bytes,head,placement,state}]` - `kind` `branch` or `external` names the fixed command.
     No repository, branch, path, image or tag; absent for every other device.
@@ -5051,7 +5051,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device
   - Request → Response: `{session_id, cpus, ticket, epoch, order_sealed}` → `{id, state, reason, target_id, result_sealed}`: the controller's device hands a CI check to the hub, which stores the request (`requested`, `target_id` null) and answers it.
     The hub's job `ciplace.place` places it on the first eligible device with room (ADR-1452 order), outside the request, or ends it `gone` with `no_room` when none has room (spec 16 §18.1a, `agent_hub.ciplace.jobs`).
-    `ticket` is the digest of the check's key, `order_sealed` the order under the workgroup key of `epoch` (04-crypto.md section 4.11e, at most 16 KiB); a repeated ticket answers its row as it stands, so a device whose answer was lost asks again with the same ticket.
+    `ticket` is the digest of the check's key and the run nonce of that run of the check, `order_sealed` the order under the workgroup key of `epoch` (04-crypto.md section 4.11e, at most 16 KiB).
+    A repeated ticket answers its row as it stands, so a device whose answer was lost asks again with the same ticket; a re-run gets a new nonce, so it never adopts an earlier run's placement.
     The job tells the target `reconcile {}` once it placed the check.
     No route of a placed check takes or waits for the global audit lock (ADR-1191); their write log rows wait for their place in the audit chain while another transaction holds it (`agent_hub.audit.readwait`).
 - Endpoint: `POST /v1/device/ci-placements/poll` **(ML-20, ADR-2020)**
@@ -5060,11 +5061,13 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The job places a `placed` check whose target has been offline for 120 s anew (or ends it `gone` with `lost`) and ends a `running` (claimed) one whose target has been offline for 900 s `gone` with `vm_lost`, never placing it anew.
     Both bounds count from the time the target went offline (its `disconnected_at`, or its last heartbeat when that is stale), never from the placement's age or before the claim.
     Each round selects only the rows whose bound has passed; the job decides each row under its row lock and checks it again there, so a report that came in between is never overwritten.
+    A request the job could not place within 30 s (`UNPLACED_AFTER`, while another transaction held the placement lock for every try) ends `gone` with `unplaced`, and so does every `requested` one at once while the feature `ci_check_anywhere` is off.
+    Its source runs the check itself only on such an answer of the hub (`no_room`, `refused`, `lost`, `unplaced`) and keeps no deadline of its own (E-76).
+    Served whatever the feature, like `cancel` and `report`: a placement made while it was on finishes and is reported after it was switched off.
 - Endpoint: `POST /v1/device/ci-placements/cancel` **(ML-20, ADR-2020)**
   - Right: device
-  - Request → Response: `{id, reason}` (`superseded`, `closed`, `stopped`, `withdrawn`) → the placement: a `requested` or `placed` check ends at once (`ended`, reason `cancelled`), a `running` one is cancelled by its target, which reads the cancel in its order.
-    `withdrawn` (the source's own fallback after a request was not placed in time) ends only a `requested` check (`gone`, reason `withdrawn`) and leaves any other as it is.
-    `404 not_found` for a placement that is not the caller's.
+  - Request → Response: `{id, reason}` (`superseded`, `closed`, `stopped`) → the placement: a `requested` or `placed` check ends at once (`ended`, reason `cancelled`), a `running` one is cancelled by its target, which reads the cancel in its order.
+    `404 not_found` for a placement that is not the caller's; served whatever the feature `ci_check_anywhere`.
 - Endpoint: `POST /v1/device/ci-placements/report` **(ML-20, ADR-2020)**
   - Right: device
   - Request → Response: `{id, state, result_sealed?}` → `{state, cancel, claimed}`: the target's report - `running` (the claim, sent before the target obtains the VM), `ended` with the sealed result (at most 32 KiB, only with `ended`), or `refused`.

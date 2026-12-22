@@ -15,11 +15,13 @@ OTHER_WG = "0193000c-0000-7000-8000-0000000000c3"
 KEY = bytes(range(32, 64))
 CHECK_KEY = "example-org/example-repo#7@" + "a" * 40 + "/unit"
 OWNER = {"org_id": "o", "wg_id": WG, "task_id": "t", "session_id": "s"}
+NONCE = "1e" * 16
+"""The run nonce of the source's record of the check (`agent_runner.ci.area.Check.nonce`)."""
 
 
 def order(**changes: object) -> dict[str, object]:
-    ticket = placed.ticket_of(CHECK_KEY)
-    body: dict[str, object] = {"key": CHECK_KEY, "owner": OWNER, "url": "https://codeload.github.com/x"}
+    ticket = placed.ticket_of(CHECK_KEY, NONCE)
+    body: dict[str, object] = {"key": CHECK_KEY, "nonce": NONCE, "owner": OWNER, "url": "https://codeload.github.com/x"}
     body.update(changes)
     return {
         "id": "p",
@@ -46,6 +48,9 @@ def test_an_order_opens_only_for_its_workgroup_ticket_and_kind() -> None:
         )
     with pytest.raises(placed.SealError):
         placed.open_order(KEY, order(owner={**OWNER, "wg_id": OTHER_WG}))
+    # an order of another run of the same check (its nonce gives another ticket) is refused as well
+    with pytest.raises(placed.SealError):
+        placed.open_order(KEY, order(nonce="2f" * 16) | {"ticket": found["ticket"]})
     # a result never opens as an order, nor for another placement
     result = placed.seal(KEY, 3, {"state": "passed"}, kind=placed.RESULT, wg_id=WG, ref="p")
     assert placed.open_(KEY, result, kind=placed.RESULT, wg_id=WG, ref="p") == {"state": "passed"}
@@ -56,11 +61,13 @@ def test_an_order_opens_only_for_its_workgroup_ticket_and_kind() -> None:
 
 
 def test_the_sealed_text_is_what_the_hub_takes() -> None:
-    """base64url without padding (the routes' pattern), and the ticket is the key's digest, never the key."""
+    """base64url without padding (the routes' pattern), and the ticket is the digest of the key and the run nonce,
+    never the key; another run of the same key gets another ticket (Review 2 defect 2)."""
     found = order()
     assert set(str(found["order_sealed"])) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
     assert len(str(found["ticket"])) == 32
     assert "example" not in str(found["ticket"])
+    assert placed.ticket_of(CHECK_KEY, NONCE) != placed.ticket_of(CHECK_KEY, "2f" * 16)
     with pytest.raises(placed.SealError):
         placed.epoch_of("not sealed")
 
@@ -110,7 +117,7 @@ async def _no_key(wg_id: str, epoch: int | None) -> tuple[int, bytes] | None:
 
 def _place(hub: _Hub, keys: placed.Keys = _key) -> dict[str, object] | None:
     placer = placed.Placer(hub, keys, lambda _line: None)
-    return asyncio.run(placer.place(WG, "s", CHECK_KEY, 2, {"key": CHECK_KEY, "owner": OWNER}))
+    return asyncio.run(placer.place(WG, "s", CHECK_KEY, 2, {"key": CHECK_KEY, "nonce": NONCE, "owner": OWNER}))
 
 
 def test_place_says_it_does_not_know_when_the_answer_was_lost() -> None:
@@ -123,12 +130,12 @@ def test_place_says_it_does_not_know_when_the_answer_was_lost() -> None:
     hub = _Hub(dict(answer), dict(answer))
     assert _place(hub) == answer
     assert _place(hub) == answer
-    # the same check asks with the same ticket every time, so the hub answers the row it already made
+    # the same run of the check asks with the same ticket every time, so the hub answers the row it already made
     [(first_target, first), (second_target, second)] = hub.calls
     assert first_target == second_target == placed.BASE
     assert isinstance(first, dict)
     assert isinstance(second, dict)
-    assert first["ticket"] == second["ticket"] == placed.ticket_of(CHECK_KEY)
+    assert first["ticket"] == second["ticket"] == placed.ticket_of(CHECK_KEY, NONCE)
     # without a key of the workgroup nothing is asked: the check stays on its device
     quiet = _Hub()
     assert _place(quiet, _no_key) == {"state": placed.NO_ROOM}

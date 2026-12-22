@@ -4483,7 +4483,7 @@ def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, def
         ("ci_handover", "state", ["booked", "running", "ended", "gone"]),  # ADR-631, migration 0105_handed_runs
         # ML-20, migration 20261222190103_ci_placement: a request is stored, the job `ciplace.place` places it
         ("ci_placement", "state", ["requested", "placed", "running", "ended", "gone"]),
-        ("ci_placement", "cancel", ["superseded", "closed", "stopped", "withdrawn"]),
+        ("ci_placement", "cancel", ["superseded", "closed", "stopped"]),
         ("ci_handover", "cancel", ["superseded", "closed", "stopped"]),
         ("attachment_object", "state", ["uploading", "complete"]),
         ("vm", "state", ["pool", "assigning", "running", "stopping", "stopped", "deleted"]),

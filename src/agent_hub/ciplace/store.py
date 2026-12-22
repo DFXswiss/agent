@@ -49,17 +49,28 @@ Every decision is the job's (`decide`, the job `ciplace.place`, `agent_hub.cipla
   section 18.1 step 5, counted the same way and never before the claim): `gone` with `vm_lost` - a check that may have
   run is never started again by itself (D-14).
 
+- a `requested` check the job could not place within `UNPLACED_AFTER` (counted from the request, or from its last
+  placement for one a target refused) because another transaction held the placement lock for every try of its steps
+  ends `gone` with `unplaced` (E-76, Review 2 defect 1: the bound is the hub's, the device keeps no deadline of its
+  own); ending it takes no placement lock, so a held lock never keeps a request waiting longer.
+
+**The switch** (`ci_check_anywhere`, Review 2 defect 3): only a new placement needs it - the routes `room` and `place`
+and the job's placing. While it is off the job still runs over the open rows (`decide` with `place` false): every
+`requested` row ends `gone` with `unplaced` at once, so its source runs the check itself; a `placed` row whose target
+is lost ends `gone` `lost` instead of being placed anew; a `running` one ends `vm_lost` as before. `poll`, `cancel`,
+`report` and the targets' `ci_placements` stay served whatever the switch, so a placed or running check finishes and
+is reported and its occupancy ends with it.
+
 The job selects only the rows past their bound (`due`), so rows within their bound never hold back one past it.
 
 The job locks each row it decides (`FOR UPDATE SKIP LOCKED`) and reads it again under that lock, and every report and
 cancel locks the row too: a report of the target that came in between is never overwritten, and a row a request holds
 is left to the next round.
 
-A `gone` check that never ran (`no_room`, `refused`, `lost`, `withdrawn`) goes back to its controller's device, which
-runs it there as before (the area's fallback, `agent_runner.ci.placed`); one that ran ends `error`. The controller
-cancels with `cancel`: a check that has not started (`requested` or `placed`) ends `ended` at once, a running one is
-cancelled by its target, which reports the end. The source withdraws a request the job did not place in time
-(`cancel` with `withdrawn`): only a `requested` row ends so (`gone`, `withdrawn`); a placed one stays placed.
+A `gone` check that never ran (`no_room`, `refused`, `lost`, `unplaced`) goes back to its controller's device, which
+runs it there as before, only on that answer of the hub (`agent_runner.ci.placed`); one that ran ends `error`. The
+controller cancels with `cancel`: a check that has not started (`requested` or `placed`) ends `ended` at once, a running
+one is cancelled by its target, which reports the end.
 
 **No code at the hub** (E-67, ADR-631 addendum of 2026-12-12): the order is sealed under the workgroup key by the source
 and opened by the target only (04-crypto.md section 4.11e); it names the head and a short-lived download link of the
@@ -118,8 +129,11 @@ OPEN = ("placed", "running")
 FINAL = ("ended", "gone")
 REQUESTED = "requested"
 REFUSED, LOST, VM_LOST, NO_ROOM, CANCELLED = "refused", "lost", "vm_lost", "no_room", "cancelled"
-WITHDRAWN = "withdrawn"
-"""The source's cancel of a request the job did not place in time (`cancel`): only a `requested` row ends so."""
+UNPLACED = "unplaced"
+"""The reason of a request the job did not place: not within `UNPLACED_AFTER`, or the switch is off (`decide`)."""
+UNPLACED_AFTER = timedelta(seconds=30)
+"""How long a request may stay `requested` while the job cannot take the placement lock before it ends `gone`
+`unplaced` and its source runs it (module docstring, "Lifecycle"): fifteen rounds of the job."""
 SAMPLED_SQL = (
     f"LEAST(d.updated_at, CASE WHEN d.capacity ? '{diskroom.MEASURED_AT}'"
     f" THEN to_timestamp((d.capacity->>'{diskroom.MEASURED_AT}')::bigint) - make_interval(secs => %(skew)s)"
@@ -383,14 +397,26 @@ def _lost(db: Connection, found: Placement, now: datetime, online_seconds: int) 
     return (*found.refused, target), LOST
 
 
-def decide(db: Connection, ident: str, now: datetime, online_seconds: int) -> list[str]:
+def decide(
+    db: Connection,
+    ident: str,
+    now: datetime,
+    online_seconds: int,
+    *,
+    place: bool = True,
+    unplaced_after: timedelta = timedelta(0),
+) -> list[str]:
     """One step of the job (module docstring, "Lifecycle" and "Time") in the caller's transaction: the row `ident`
     locked without waiting (`FOR UPDATE SKIP LOCKED`: a row a request or another hub process holds is left to the next
     round) and read again under that lock; a `requested` one that carries a cancel `ended` with `cancelled` (its source
     told), any other `requested` one placed or `gone`, a `placed` one whose target has been
     offline for `PLACED_LOST` placed anew or `gone` `lost`, a `running` one whose target has been offline for
     `RUNNING_LOST` `gone` `vm_lost`. Only a placement tries the placement lock (`try_audit_lock`, `AuditHeld` while
-    another transaction holds it: the caller rolls the step back). The devices to tell (`reconcile`)."""
+    another transaction holds it: the caller rolls the step back). The devices to tell (`reconcile`).
+
+    `place` false (the switch is off, or the job could not take the placement lock for this row) places nothing and
+    takes no placement lock: a `requested` row that waited `unplaced_after` ends `gone` `unplaced` (one that waited
+    less stays), a lost `placed` one ends `gone` `lost` (module docstring, "The switch")."""
     row = db.execute(
         f"SELECT {COLUMNS} FROM hub.ci_placement WHERE id = %s"
         " AND state IN ('requested', 'placed', 'running') FOR UPDATE SKIP LOCKED",
@@ -412,15 +438,24 @@ def decide(db: Connection, ident: str, now: datetime, online_seconds: int) -> li
         if lost is None:
             return []
         refused, reason = lost
-    try_audit_lock(db)  # a decision: the placement lock, only tried (module docstring, "Time")
-    targets = eligible(db, found.wg, found.cpus, now, online_seconds, refused=refused, locked=True)
+    elif not place:
+        # requested again after a refusal: counted from its last placement, the latest time the row names
+        if now - max(found.created_at, found.placed_at or found.created_at) < unplaced_after:
+            return []
+        reason = UNPLACED
+    if not place:
+        targets: list[tuple[str, str]] = []  # nothing is placed: no placement lock (module docstring, "The switch")
+    else:
+        try_audit_lock(db)  # a decision: the placement lock, only tried (module docstring, "Time")
+        targets = eligible(db, found.wg, found.cpus, now, online_seconds, refused=refused, locked=True)
     if not targets:
         db.execute(
             "UPDATE hub.ci_placement SET state = 'gone', reason = %s, refused = %s::uuid[], ended_at = %s"
             " WHERE id = %s",
             (reason, list(refused), now, ident),
         )
-        return [] if found.target is None else [found.target]
+        # an unplaced request: its source is told, it runs the check (module docstring, "Lifecycle")
+        return [found.source] if reason == UNPLACED else [] if found.target is None else [found.target]
     target, vm_class = targets[0]
     db.execute(
         "UPDATE hub.ci_placement SET state = 'placed', target_id = %s, memory_mib = %s, refused = %s::uuid[],"
@@ -475,9 +510,7 @@ def _reread(db: Connection, ident: str) -> Placement:
 def cancel(db: Connection, source: UUID, ident: str, reason: str, now: datetime) -> tuple[dict[str, Any], str | None]:
     """The controller cancels its check: a `requested` or `placed` one ends at once (nothing ran), a `running` one keeps
     running until its target reports the end, which it cancels at its next read of the order; the target to tell, if
-    any. `withdrawn` (the source's own fallback, module docstring) ends only a `requested` row (`gone`) and changes
-    nothing else, so the source runs a check itself only once no placement of it can exist. Locks only its own row.
-    `404 not_found` for a placement that is not the source's."""
+    any. Locks only its own row. `404 not_found` for a placement that is not the source's."""
     row = db.execute(
         f"SELECT {COLUMNS} FROM hub.ci_placement WHERE id = %s AND source_id = %s FOR UPDATE", (ident, source)
     ).fetchone()
@@ -486,14 +519,6 @@ def cancel(db: Connection, source: UUID, ident: str, reason: str, now: datetime)
     found = _placement(row)
     if found.state in FINAL or found.cancel is not None:
         return found.answer(), None
-    if reason == WITHDRAWN:
-        if found.state != REQUESTED:
-            return found.answer(), None  # placed meanwhile: the source follows the placement
-        db.execute(
-            "UPDATE hub.ci_placement SET cancel = %s, state = 'gone', reason = %s, ended_at = %s WHERE id = %s",
-            (WITHDRAWN, WITHDRAWN, now, ident),
-        )
-        return _reread(db, ident).answer(), None
     if found.state in (REQUESTED, "placed"):
         db.execute(
             "UPDATE hub.ci_placement SET cancel = %s, state = 'ended', reason = %s, ended_at = %s WHERE id = %s",

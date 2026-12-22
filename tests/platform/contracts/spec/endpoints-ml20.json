@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by ML-20 of runner-host-inventory.md (ADR-2020 D-2020-14): a CI check whose controller's device has no room is placed by the hub on another eligible device with room; the controller's device asks, places, polls and cancels, the target reports (03-api.md section 6.1; only while the feature ci_check_anywhere is on).",
+  "description": "Endpoints added by ML-20 of runner-host-inventory.md (ADR-2020 D-2020-14): a CI check whose controller's device has no room is placed by the hub on another eligible device with room; the controller's device asks, places, polls and cancels, the target reports (03-api.md section 6.1; room and the request only while the feature ci_check_anywhere is on, poll, cancel and report always).",
   "rights": [
     "device"
   ],

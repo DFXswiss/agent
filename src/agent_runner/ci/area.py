@@ -175,9 +175,6 @@ from agent_runner.workvm.testrun import ANSWER_MARGIN, LOST_SECONDS, NOWHERE, TA
 POLL_S = 5.0
 LOST_S = LOST_SECONDS
 """A check ends `error` (`vm_lost`) only when its VM gave no answer at all for this long (HOT-45, like a test run)."""
-PLACE_S = 30.0
-"""How long a check handed to the hub may stay `requested` (the hub's job `ciplace.place` places it every 2 s) before
-the area withdraws it and, once the hub confirmed that, runs it here (ML-20, `_remote`)."""
 KEEP_S = 3600.0
 NUMBER_MAX = 2**31 - 1
 UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --strip-components=1 -f - -C "$1"'
@@ -192,7 +189,8 @@ order's short-lived codeload link itself, from inside the VM (the link on stdin,
 `ARCHIVE_MAX` bytes, no redirect followed, only HTTPS), and unpacks it as `UNPACK_SCRIPT` does. The runner on the host
 neither downloads it nor keeps a copy (D-2020-14)."""
 FETCH_SECONDS = int(SYNC_TIMEOUT) - 30
-"""The download's own bound inside the VM, below the shell call's (`SYNC_TIMEOUT`)."""
+"""The download's own bound inside the VM, below the shell call's (`SYNC_TIMEOUT`): transport
+(`tests/platform/runner_decisions/not-decisions.json`)."""
 ARCHIVE = re.compile(r"[A-Za-z0-9_-]{1,120}\.tar\.gz")
 CHECK_ID = re.compile(r"ck-[0-9a-f]{12}")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -517,6 +515,10 @@ class Check:
     """The head's short-lived download link the controller named (ML-20): the check may run on another device."""
     placement: str | None = None
     """The hub's placement of a check that runs on another device (`agent_runner.ci.placed`); None: on this one."""
+    nonce: str = field(default_factory=lambda: secrets.token_hex(16))
+    """The run nonce of this record, made when the check starts: with the key it gives the ticket of the hub's placement
+    (`agent_runner.ci.placed.ticket_of`), reused only for the repeats of a request whose answer was lost (`_remote`), so
+    a re-run of the same key never adopts the placement of an earlier run (Review 2 defect 2)."""
     fetch: str | None = None
     """A check the hub placed on this device (ML-20, `Area.placed_check`): the head's short-lived codeload link, which
     its CI VM downloads itself (`FETCH_SCRIPT`)."""
@@ -581,8 +583,6 @@ class Area:
     placer: Any = None
     """The hub's placement of a check on another device with room (`agent_runner.ci.placed.Placer`, ML-20); None:
     every check runs on this device."""
-    place_s: float = PLACE_S
-    """How long a check handed to the hub may stay `requested` before the area withdraws it (`_remote`)."""
 
     def _anywhere(self) -> bool:
         """A check may go to another device: a placer, and the hub names `ci_placements` in the newest device state
@@ -906,18 +906,18 @@ class Area:
     async def _remote(self, found: Check, head: dict[str, Any] | None) -> None:
         """A check on another device (ML-20, `agent_runner.ci.placed`): handed to the hub and followed there; its record
         takes the placement's states and the opened result, so `result`, `cancel` and `report` answer as for a check of
-        this device. The hub stores the request (`requested`) and its job places it; the area polls until it is placed.
-        A request still `requested` after `place_s` is withdrawn (`cancel` with `placed.WITHDRAWN`), asked again every
-        `poll_s` until the hub answers; the hub ends only a request it has not placed (`gone` with `withdrawn`), and a
-        check placed meanwhile is followed as placed. Without a placement (the hub refused the request, or the hub
-        found no device with room), or when the placement came back before it ran (`placed.BACK`: also the confirmed
-        withdrawal), the check runs here as before, from the archive the controller holds. A request whose answer was
-        lost is asked again with the same ticket every `poll_s` until the hub answers definitely (`placed.Placer.place`
-        None): the check never runs here while a placement of it may exist."""
+        this device. The hub stores the request (`requested`) and its job places it; the area polls until the hub
+        answers otherwise and keeps no deadline of its own (E-76): a request the hub could not place it ends itself
+        (`gone` with `unplaced`). Without a placement (the hub refused the request, or the hub found no device with
+        room), or when the placement came back before it ran (`placed.BACK`), the check runs here as before, from the
+        archive the controller holds - only on that answer of the hub. A request whose answer was lost is asked again
+        with the same order (the same run nonce, so the same ticket) every `poll_s` until the hub answers definitely
+        (`placed.Placer.place` None): the check never runs here while a placement of it may exist."""
         from agent_runner.ci import placed  # noqa: PLC0415 - the placement module imports this one
 
         order = {
             "key": found.key,
+            "nonce": found.nonce,
             "owner": found.owner.body(),
             "check": {
                 "name": found.spec.name,
@@ -944,26 +944,13 @@ class Area:
             return
         found.placement = ident
         self.log(f"runner.ci placed check_id={found.check_id} placement={ident}")
-        asked, withdrawn, heard = False, False, self.clock()
-        requested_since, state = heard, answer.get("state")
+        asked, heard = False, self.clock()
         while True:
             if found.cancel is not None and not asked:
                 asked = await self.placer.cancel(ident, found.cancel)
-            elif (
-                found.cancel is None
-                and state == placed.REQUESTED
-                and not withdrawn
-                and self.clock() - requested_since >= self.place_s
-            ):
-                # not placed in time: withdrawn at the hub; the check runs here only once the hub confirmed it
-                self.log(f"runner.ci placement_withdraw check_id={found.check_id} placement={ident}")
-                withdrawn = await self.placer.cancel(ident, placed.WITHDRAWN)
             current = await self.placer.poll(ident)
-            before, state = state, None if current is None else current.get("state")
-            if state == placed.REQUESTED and before not in (placed.REQUESTED, None):
-                requested_since, withdrawn = self.clock(), False  # back from a target that refused it: anew
-                if found.state == "running":
-                    found.state = "queued"  # claimed there, its VM refused before it existed: nothing ran
+            if current is not None and current.get("state") == placed.REQUESTED and found.state == "running":
+                found.state = "queued"  # claimed there, its VM refused before it existed: nothing ran
             if current is not None:
                 heard = self.clock()
             elif self.clock() - heard >= self.lost_s:

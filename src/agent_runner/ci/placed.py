@@ -12,13 +12,18 @@ short-lived download link (`agent_runner.ci.github.AppGitHub.archive_url`) with 
 check to the hub (`place`) instead of waiting. The order - the head, the check, the owner and the link - is sealed under
 the workgroup key; the hub stores ciphertext only. The hub stores the request (`requested`) and its job places it
 outside the request; the area follows it (`poll`), maps it onto its own record of the check, so `result`, `cancel` and
-`report` answer the controller exactly as for a check of its own device, and opens the result. A request the hub did
-not place within `agent_runner.ci.area.PLACE_S` is withdrawn (`cancel` with `withdrawn`, which the hub applies only to
-a request it has not placed). A check the hub refused to take, or that went back before it ran (`gone` with
-`no_room`, `refused`, `lost` or the confirmed `withdrawn`), runs on the controller's device as before, from the archive
-the controller already holds. A request whose answer was lost (the hub not reached, or a server error) is asked again
-with the same ticket, which the hub answers idempotently, until a definite answer: the check never runs here while a
-placement of it may exist at the hub.
+`report` answer the controller exactly as for a check of its own device, and opens the result. The device keeps no
+deadline of its own for a request (E-76, Review 2 defect 1): the hub ends one it could not place within its own bound,
+or at once while the switch is off, `gone` with `unplaced`. A check the hub refused to take, or that went back before it
+ran (`gone` with `no_room`, `refused`, `lost` or `unplaced`: `BACK`), runs on the controller's device as before, from
+the archive the controller already holds - only on that answer of the hub. A request whose answer was lost (the hub not
+reached, or a server error) is asked again with the same ticket, which the hub answers idempotently, until a definite
+answer: the check never runs here while a placement of it may exist at the hub.
+
+**The ticket** (Review 2 defect 2): the digest of the check's key and the run nonce of the area's record of the check
+(`Check.nonce`), made when the check starts and reused only for the repeats of a request whose answer was lost. A
+re-run of the same key (after `superseded` or `stopped`) is a new record with a new nonce, so it gets a new ticket and
+a new row at the hub and never adopts the ended placement of the earlier run.
 
 **The target** (`device_step`, reconcile step 77): for each order of `ci_placements` the device opens the order with the
 workgroup key of its epoch, checks that its link points to GitHub's codeload host (`allowed`), and runs the check in a
@@ -80,9 +85,9 @@ _HEAD = len(MAGIC) + 4
 NO_ROOM = "no_room"
 REQUESTED = "requested"
 """The state of a check the hub stored and has not placed yet (its job `ciplace.place` places it)."""
-WITHDRAWN = "withdrawn"
-"""The source's cancel of a request the hub did not place in time (`agent_runner.ci.area.PLACE_S`)."""
-BACK = frozenset({"refused", "lost", NO_ROOM, WITHDRAWN})
+UNPLACED = "unplaced"
+"""The hub's reason for a request its job did not place: not within the hub's bound, or the switch is off."""
+BACK = frozenset({"refused", "lost", NO_ROOM, UNPLACED})
 """The reasons of a `gone` placement that never ran: the check goes back to its controller's device."""
 RUNNER_RESTARTED = "runner_restarted"
 """The reason a target ends a listed `running` check it knows nothing of (its runner restarted, D-14): never run
@@ -94,7 +99,8 @@ URL_MAX = 4096
 STOPPED = "stopped"
 """The reason a target cancels a check with when the hub no longer lists its order (`agent_runner.ci.area.STOPPED`)."""
 CLAIM_RETRY_S = 2.0
-"""How long a target waits before it asks again for a claim whose answer was lost (`_claim`)."""
+"""How long a target waits before it asks again for a claim whose answer was lost (`_claim`): transport, the claim
+itself and its answer are the hub's (`tests/platform/runner_decisions/not-decisions.json`)."""
 
 
 class SealError(Exception):
@@ -140,10 +146,10 @@ def open_(workgroup_key: bytes, sealed: str, *, kind: str, wg_id: str, ref: str)
     return json.loads(plain.decode("utf-8"))
 
 
-def ticket_of(key: str) -> str:
-    """The ticket of a check at the hub: the first 32 hex digits of the SHA-256 of its key (the key names the
-    repository, which the hub never sees)."""
-    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+def ticket_of(key: str, nonce: str) -> str:
+    """The ticket of one run of a check at the hub (module docstring, **The ticket**): the first 32 hex digits of the
+    SHA-256 of its key and its run nonce (the key names the repository, which the hub never sees)."""
+    return hashlib.sha256(key.encode("utf-8") + b"\x00" + nonce.encode("utf-8")).hexdigest()[:32]
 
 
 class Hub(Protocol):
@@ -215,13 +221,13 @@ class Placer:
     ) -> dict[str, Any] | None:
         """Hand the check to the hub: its row (`requested` until the hub's job placed it), or `{state: no_room}` when
         the hub refused the request or this device holds no key of the workgroup (nothing stored); None when the
-        answer was lost - a row of the ticket may exist, so the caller asks again with the same ticket (the hub answers
-        a known ticket with its row)."""
+        answer was lost - a row of the ticket may exist, so the caller asks again with the same order (the hub answers
+        a known ticket with its row). The ticket binds the run: `order` names the run nonce (**The ticket**)."""
         found = await self.keys(wg_id, None)
         if found is None:
             return {"state": NO_ROOM}
         epoch, key_bytes = found
-        ticket = ticket_of(key)
+        ticket = ticket_of(key, str(order["nonce"]))
         sealed = seal(key_bytes, epoch, dict(order), kind=ORDER, wg_id=wg_id, ref=ticket)
         body = {"session_id": session_id, "ticket": ticket, "cpus": cpus, "epoch": epoch, "order_sealed": sealed}
         try:
@@ -341,7 +347,7 @@ RESTARTED_RESULT: dict[str, Any] = {**ERROR_RESULT, "reason": RUNNER_RESTARTED}
 
 def open_order(workgroup_key: bytes, order: Mapping[str, Any]) -> dict[str, Any]:
     """The opened order of a placement (`SealError` `sealed_invalid` when it does not open, names another workgroup or
-    its key does not give its ticket)."""
+    its key and run nonce do not give its ticket)."""
     wg_id, ticket = str(order["wg_id"]), str(order["ticket"])
     body = open_(workgroup_key, str(order["order_sealed"]), kind=ORDER, wg_id=wg_id, ref=ticket)
     owner = body.get("owner") if isinstance(body, dict) else None
@@ -349,7 +355,7 @@ def open_order(workgroup_key: bytes, order: Mapping[str, Any]) -> dict[str, Any]
         not isinstance(body, dict)
         or not isinstance(owner, dict)
         or owner.get("wg_id") != wg_id
-        or ticket_of(str(body.get("key"))) != ticket
+        or ticket_of(str(body.get("key")), str(body.get("nonce"))) != ticket
     ):
         raise SealError("sealed_invalid")
     return body

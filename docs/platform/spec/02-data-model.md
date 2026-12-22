@@ -761,11 +761,11 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     a row is kept with its outcome after the check ended (KONZEPT E-66: the writer has no `DELETE`), and `ci_handovers_out` of the source lists it only while open or for an hour after it ended
 - Table / column: `ci_placement`
   - Content: `id` uuid PK, `source_id` → `device` (the controller's device), `ticket` (the first 32 hex digits of the
-    SHA-256 of the check's key; unique with `source_id`), `session_id` → `session` (the session that bears the check's
+    SHA-256 of the check's key and the run nonce of that run; unique with `source_id`), `session_id` → `session` (the session that bears the check's
     VM), `wg_id`, `epoch`, `cpus`, `memory_mib` NULL (until placed), `order_sealed` (at most 16 KiB), `target_id` NULL →
     `device` (null while `requested`), `refused` uuid[] (the devices that refused its VM before it existed), `state`
     (`requested`, `placed`, `running`, `ended`, `gone`; a `placed` or `running` row has its target, `placed_at` and
-    `memory_mib`), `reason`, `cancel` (`superseded`, `closed`, `stopped`, `withdrawn`), `result_sealed` (at most
+    `memory_mib`), `reason`, `cancel` (`superseded`, `closed`, `stopped`), `result_sealed` (at most
     32 KiB), `created_at`, `placed_at` NULL, `started_at`, `ended_at`; every foreign key on delete restrict (migration
     `20261222190103_ci_placement`)
   - Notes: ML-20 (spec 16 §18.1a, `agent_hub.ciplace`): a CI check the hub placed on a device with room because its

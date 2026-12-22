@@ -26,7 +26,10 @@ contract check and is printed only):
 The job, each step on its own (`jobs.step`, one transaction: the row lock, the placement lock tried, the candidates,
 their occupancy and the open placements) and each round's read of the due rows (`store.due`): `job place` (the
 `TRIES` new requests), `job refused` (the refused ones placed anew) and `job lost targets` (one round over the lost
-device's placements: the running ones `vm_lost`, the placed ones placed anew).
+device's placements: the running ones `vm_lost`, the placed ones placed anew), and the end path without the
+placement lock (`job unplaced`: `TRIES` new requests ended `gone` `unplaced` by the step that places nothing, as the job
+does with a request past `store.UNPLACED_AFTER` whose lock stayed held, and with every request while the switch is off;
+Review 2 defects 1 and 3).
 
 The statements: `store.device_orders` of a device (`ci_placements` of its desired state) and the occupancy of every
 device (`occupancy.counts`, which counts the open placements since ML-20), each read by its index.
@@ -222,14 +225,20 @@ def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volum
     assert job("job lost targets") == store.DUE_MAX
     after = post("/poll", {"ids": lost})["placements"]
     assert sum(item["state"] == "gone" or item["target_id"] in roomy for item in after) == store.DUE_MAX
+    # the end path (Review 2 defects 1 and 3): requests the job ends `unplaced` without the placement lock
+    waiting = [placed(index, 3000 + index)["id"] for index in range(TRIES)]
+    assert _job(hub, figures, "job unplaced", place=False) == TRIES
+    ends = post("/poll", {"ids": waiting})["placements"]
+    assert all((item["state"], item["reason"]) == ("gone", store.UNPLACED) for item in ends), ends
     _statements(hub, figures)
     _report(figures, client)
     assert all(max(found) < BOUND for found in figures.values()), figures
 
 
-def _job(hub: Any, figures: dict[str, list[float]], name: str) -> int:
+def _job(hub: Any, figures: dict[str, list[float]], name: str, *, place: bool = True) -> int:
     """One round of the job `ciplace.place`: its read of the due rows (`job due`) and each step (`name`) timed on its
-    own; the number of rows it stepped through."""
+    own; the number of rows it stepped through. `place` false: the steps that place nothing (`store.decide`), each
+    request ended `unplaced` at once."""
     online = hub.app.state.hub.config.device_online_seconds
     figures.setdefault("job due", [])
     figures.setdefault(name, [])
@@ -239,7 +248,8 @@ def _job(hub: Any, figures: dict[str, list[float]], name: str) -> int:
         figures["job due"].append(time.perf_counter() - started)
     for item in due:
         started = time.perf_counter()
-        told = jobs.step(hub.pool, item.id, hub.clock, online, time.monotonic() + jobs.STEP_RETRY_SECONDS)
+        until = time.monotonic() + jobs.STEP_RETRY_SECONDS
+        told = jobs.step(hub.pool, item.id, hub.clock, online, until, place=place)
         figures[name].append(time.perf_counter() - started)
         assert told is not None, "no other transaction holds the audit lock here"
     return len(due)

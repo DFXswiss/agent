@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-cancel-post.request.json",
   "title": "POST /v1/device/ci-placements/cancel request",
-  "description": "ML-20: the controller cancels its check with its reason, or its device withdraws a request the hub did not place in time (withdrawn); 404 not_found for a placement that is not the caller's.",
+  "description": "ML-20: the controller cancels its check with its reason; the device keeps no deadline of its own (a request the hub could not place ends gone with unplaced by the hub's job); served whatever the switch ci_check_anywhere; 404 not_found for a placement that is not the caller's.",
   "type": "object",
   "properties": {
     "id": {
@@ -13,8 +13,7 @@
       "enum": [
         "superseded",
         "closed",
-        "stopped",
-        "withdrawn"
+        "stopped"
       ]
     }
   },

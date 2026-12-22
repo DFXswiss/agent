@@ -4,7 +4,10 @@ ADR-027 section 3 (additive: every message that was valid stays valid).
 
 A CI check whose controller's device has no room for its VM runs on another eligible device of the pull request's
 workgroup with room (ML-20 of `docs/platform/runner-host-inventory.md`, ADR-2020 D-2020-14, spec 16 section 18.1a).
-Everything below exists only while the feature `ci_check_anywhere` is on.
+The feature `ci_check_anywhere` gates only new placements: the routes `room` and `place` and the placing of the
+hub's job.
+Switched off, `poll`, `cancel`, `report` and `ci_placements` of a device with open placements stay served and the job
+ends every `requested` row `gone` with `unplaced` at once, so no placement is stranded.
 
 ## Hub routes (03-api.md section 6.1)
 
@@ -12,9 +15,9 @@ Everything below exists only while the feature `ci_check_anywhere` is on.
 - `POST /v1/device/ci-placements`: `api/device-ci-placements-post.request.json` -> the request, stored `requested`
   (`target_id` null); the hub's job `ciplace.place` places it outside the request.
 - `POST /v1/device/ci-placements/poll`: `{ids}` -> `{placements}`, states `requested`, `placed`, `running`, `ended`,
-  `gone` (`gone` with `no_room` when no device had room).
-- `POST /v1/device/ci-placements/cancel`: `{id, reason}` -> the placement; the reason `withdrawn` ends only a request
-  the job has not placed yet.
+  `gone` (`gone` with `no_room` when no device had room, `unplaced` when the job could not place it within 30 s or the
+  switch is off).
+- `POST /v1/device/ci-placements/cancel`: `{id, reason}` (`superseded`, `closed`, `stopped`) -> the placement.
 - `POST /v1/device/ci-placements/report`: `{id, state, result_sealed?}` -> `{state, cancel, claimed}`; `running` is
   the target's claim, sent before it obtains the VM, and `claimed` true (the check is `running` on the caller) is the
   acknowledgement without which the target starts nothing; after `refused` (also after the claim) the check is
@@ -30,7 +33,7 @@ in the audit chain while another transaction holds it (`agent_hub.audit.readwait
 
 - `api/device-state.response.json`, active device: the optional array `ci_placements` (at most 1000) of
   `{id, wg_id, epoch, ticket, cpus, state, cancel, order_sealed}`, only for a device that announced `ci.placed_check`
-  while the feature is on; absent otherwise, so an older runner's parser never sees it.
+  while the feature is on or, with it off, while checks placed on the device have not ended; absent otherwise, so an older runner's parser never sees it.
 
 ## Device feature and runner version
 
@@ -59,8 +62,13 @@ in the audit chain while another transaction holds it (`agent_hub.audit.readwait
   placement's age or before the claim; a claimed (`running`) check is never placed anew or ended `lost`.
   Each row is decided in its own transaction under its row lock (`FOR UPDATE SKIP LOCKED`), the placement lock only
   tried.
-- The source polls a `requested` check for at most `place_s` (30 s), then withdraws it and runs the check itself only
-  once the hub confirmed the withdrawal (`gone` with `withdrawn`); a check placed meanwhile is followed as placed.
+- A request the job could not place within `UNPLACED_AFTER` (30 s; the placement lock held for every try) ends `gone`
+  with `unplaced` by a step that places nothing and takes no placement lock; switched off, every `requested` row ends
+  so at once.
+- The source keeps no deadline of its own and runs a check itself only on the hub's answer (`no_room`, `refused`,
+  `lost`, `unplaced`).
+- The ticket is the digest of the check's key and the run nonce of the source's record of that run of the check: a
+  re-run of the same key gets a new row and never adopts the ended placement of an earlier run.
 
 ## Sealed parts
 

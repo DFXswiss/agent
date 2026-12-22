@@ -1743,7 +1743,7 @@
         "ci_placements": {
           "type": "array",
           "maxItems": 1000,
-          "description": "ML-20 (agent_hub.ciplace, only while the feature ci_check_anywhere is on and the runner announced ci.placed_check): the CI checks the hub placed on this device from another device's controller that have not ended - ID, workgroup, key epoch, the ticket the order is bound to, cores, state, the controller's cancel and the order sealed under the workgroup key (04-crypto.md section 4.11e); absent otherwise",
+          "description": "ML-20 (agent_hub.ciplace, only for a runner that announced ci.placed_check, while the feature ci_check_anywhere is on or, with it off, while checks placed on the device have not ended): the CI checks the hub placed on this device from another device's controller that have not ended - ID, workgroup, key epoch, the ticket the order is bound to, cores, state, the controller's cancel and the order sealed under the workgroup key (04-crypto.md section 4.11e); absent otherwise",
           "items": {
             "type": "object",
             "properties": {

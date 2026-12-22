@@ -1038,13 +1038,13 @@ controller's device opens the result; the hub stores both and opens neither:
   `AAD = P‖"ci-placement\0"‖kind‖"\0"‖wg_id‖"\0"‖epoch‖"\0"‖ref` (epoch in decimal; `kind` `order` with the ticket as
   `ref`, `result` with the placement's ID as `ref`), so an order never opens as a result and a result opens only for
   its placement;
-- the order `{"key", "owner", "check", "head", "url"}`: the check's key, its owner (organization, workgroup, task,
+- the order `{"key", "nonce", "owner", "check", "head", "url"}`: the check's key, the run nonce, its owner (organization, workgroup, task,
   session), the check of `.agent/ci.json` (name, command, directory, cores, time limit), the head (repository, number,
   SHA, base) and the head's download link at GitHub - a codeload link that carries GitHub's own short-lived grant for
   that one archive; never a token of the controller;
-- the ticket the hub keys the placement by is the first 32 hex digits of the SHA-256 of the check's key; the device the
-  check runs on refuses an order whose key does not give the ticket it was listed with, or whose owner names another
-  workgroup;
+- the ticket the hub keys the placement by is the first 32 hex digits of the SHA-256 of the check's key, a zero byte and
+  the run nonce of that run of the check (the order names both); the device the check runs on refuses an order whose
+  key and nonce do not give the ticket it was listed with, or whose owner names another workgroup;
 - the result: state, reason, exit code, times, the summary counts, the log reference and the masked failure tail of a
   red check (ADR-080), the VM and job IDs.
 
@@ -2321,7 +2321,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: the schedule of the runs, which hits are new, changed or cleared, the wakes, the brakes (degraded, wake cap, cost cap, pause), the monitor of the monitors and their notices (`monitor.alert`), the notices to the owner's hosted orchestrator and when they are delivered, the restart of a failed monitor session and the dead-man alert to the owner's Telegram chats (ADR-1495)
 - Data: Placed CI checks (ML-20; `hub.ci_placement`): the controller's device, the device the check runs on and the
   devices that refused its VM, the session, workgroup and key epoch, the cores, the ticket (a digest of the check's
-  key), the state, the reason of a check that went back or was lost, the controller's cancel and the times.
+  key and the run's nonce), the state, the reason of a check that went back or was lost, the controller's cancel and the times.
   The order (head, check, owner, download link) and the result are sealed under the workgroup key (§4.11e); the hub
   stores them and never opens them
   - Purpose: placing the check on a device with room, the device's desired state, the occupancy of the devices, the

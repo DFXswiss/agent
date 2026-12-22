@@ -1,6 +1,7 @@
 """A CI check on another device with room (ML-20, `agent_runner.ci.area` and `agent_runner.ci.placed`), every branch of
 the runner's side: the source's `capacity`, its hand-over to the hub (`Area._remote`) with each answer of the hub - a
-stored request it polls until the hub's job placed it, withdrawn after `place_s` - its fallback to this device and
+stored request it polls, without a deadline of its own, until the hub's job placed it or ended it - its fallback to this
+device only on the hub's answer, the ticket bound to the run (a re-run gets a new one), and
 `Area.close`; the target's `placed.carry` and `placed.step` with its CI VM downloading the head itself (D-2020-14), and
 a listed `running` check a restarted runner ends without a VM (D-14). Real PostgreSQL, fake Lima and job helper
 (`tests/platform/runner/workvm/kit.py`); the hub is a scripted double of `placed.Placer` (source) and of the hub client
@@ -39,6 +40,8 @@ WAITING = "sleep 600"
 TAIL = b"collected 3 items\n...\n============ 3 passed in 0.12s ============\n"
 URL = "https://codeload.github.com/example-org/example-repo/legacy.tar.gz/" + SHA + "?token=short-lived"
 KEY = f"{REPO}#7@{SHA}/unit"
+NONCE = "0f" * 16
+"""The run nonce of the source's record of the check the target's orders name (`Check.nonce`)."""
 FILES = {"example-repo-aaaaaaa/README.md": b"hello", "example-repo-aaaaaaa/app.py": b"x = 1\n"}
 RESULT = {
     "state": "passed",
@@ -295,7 +298,7 @@ def test_a_placed_check_takes_the_opened_result(world: World, spool: Path) -> No
 
 def test_a_stored_request_is_polled_until_the_hub_s_job_placed_it(world: World, spool: Path) -> None:
     """The hub stores the request (`requested`) and its job places it outside the request: the area polls until then
-    and follows the placement; nothing is withdrawn within `place_s`, nothing runs here."""
+    and follows the placement; nothing is cancelled, nothing runs here."""
     placer = Placer(
         places=(REQUESTED,),
         polls=(
@@ -313,44 +316,85 @@ def test_a_stored_request_is_polled_until_the_hub_s_job_placed_it(world: World, 
     assert world.started == []
 
 
-def test_a_request_not_placed_in_time_is_withdrawn_and_runs_here_only_after_the_hub_confirmed(
+def test_a_request_waits_for_the_hub_s_answer_without_a_deadline_of_its_own_and_runs_here_on_unplaced(
     world: World, spool: Path
 ) -> None:
-    """The bounded wait: still `requested` after `place_s`, the area withdraws it; the first answer to the withdrawal
-    is lost (the hub applied nothing), so it is asked again; the check runs here once, and only after the hub said
-    `gone` `withdrawn`."""
-    ticks = iter(range(10_000))
+    """Review 2 defect 1 (E-76): the device keeps no deadline for a stored request. However long it stays `requested`
+    (the clock runs far past the former 30 s), the area neither cancels nor runs it; only the hub's answer `gone`
+    `unplaced` (its job could not place it within its own bound, or the switch is off) sends it back here, once."""
+    ticks = iter(range(0, 1_000_000, 7))
 
-    def confirmed(double: Placer) -> dict[str, Any]:
-        assert world.started == []  # nothing runs here while the request may still be placed
-        if len(double.cancels) >= 2:
-            return {"state": "gone", "reason": placed.WITHDRAWN}
+    def hub(double: Placer) -> dict[str, Any]:
+        assert world.started == []  # nothing runs here while the hub holds the request
+        if len(double.polled) >= 40:
+            return {"state": "gone", "reason": placed.UNPLACED}
         return {"state": "requested"}
 
-    placer = Placer(places=(REQUESTED,), polls=(confirmed,))
-    placer.cancel_answers = [False]
-    _check_id, answer = _source(world, spool, placer, _checked, place_s=3.0, clock=lambda: float(next(ticks)))
+    placer = Placer(places=(REQUESTED,), polls=(hub,))
+    _check_id, answer = _source(world, spool, placer, _checked, clock=lambda: float(next(ticks)))
     assert answer["state"] == "passed"
-    assert placer.cancels == [("p1", placed.WITHDRAWN), ("p1", placed.WITHDRAWN)]
-    assert len(world.started) == 1  # here, once, after the confirmation
-    assert any(line.startswith("runner.ci placement_withdraw") for line in world.logs)
-    assert any(line.startswith("runner.ci placement_back") and "reason=withdrawn" in line for line in world.logs)
+    assert placer.cancels == []
+    assert len(placer.polled) == 40
+    assert len(world.started) == 1  # here, once, after the hub's answer
+    assert any(line.startswith("runner.ci placement_back") and "reason=unplaced" in line for line in world.logs)
 
 
-def test_a_request_placed_while_it_is_withdrawn_is_followed_and_never_runs_here(world: World, spool: Path) -> None:
-    """The job placed the check just before the withdrawal reached the hub: the hub leaves a placed check as it is,
-    and the area follows it to its end; the check never runs on this device."""
-    ticks = iter(range(10_000))
+class ByTicket(Placer):
+    """The hub as it answers `place`: one row per ticket (`agent_hub.ciplace.store.place`), a known ticket answered
+    with its row as it stands. The first run's row is placed and ended by the controller's cancel; any later ticket
+    finds no room."""
 
-    def after_withdrawal(double: Placer) -> dict[str, Any]:
-        return {"state": "ended", "result_sealed": SEALED} if double.cancels else {"state": "requested"}
+    def __init__(self) -> None:
+        super().__init__(polls=(self._row,))
+        self.tickets: list[str] = []
+        self.rows: dict[str, dict[str, Any]] = {}
 
-    placer = Placer(places=(REQUESTED,), polls=(after_withdrawal,))
-    placer.results[SEALED] = RESULT
-    _check_id, answer = _source(world, spool, placer, _checked, place_s=3.0, clock=lambda: float(next(ticks)))
-    assert answer["state"] == "passed"
-    assert placer.cancels == [("p1", placed.WITHDRAWN)]
-    assert world.started == []
+    async def place(
+        self, wg_id: str, session_id: str, key: str, cpus: int, order: Mapping[str, Any]
+    ) -> dict[str, Any] | None:
+        await asyncio.sleep(0)
+        assert (wg_id, session_id, key, cpus) == (WG, PR_SESSION, KEY, 4)
+        self.placed.append(dict(order))
+        ticket = placed.ticket_of(key, str(order["nonce"]))
+        self.tickets.append(ticket)
+        if ticket in self.rows:
+            return dict(self.rows[ticket])  # the hub adopts: the row of the earlier run as it stands
+        if not self.rows:
+            self.rows[ticket] = dict(PLACED)
+            return dict(PLACED)
+        return {"state": placed.NO_ROOM}
+
+    def _row(self, double: Placer) -> dict[str, Any]:
+        del double
+        [row] = [row for row in self.rows.values() if row["id"] == "p1"]
+        if self.cancels:
+            row.update(state="ended", reason="cancelled", result_sealed=None)
+        return dict(row)
+
+
+def test_a_superseded_check_wanted_again_without_room_gets_a_new_ticket_and_runs(world: World, spool: Path) -> None:
+    """Review 2 defect 2: the ticket is bound to the run (`Check.nonce`). A check placed elsewhere is superseded (its
+    placement ends `cancelled`); the same key is wanted again while this device still has no room. The new run hands
+    the hub a new ticket, so it never adopts the ended placement of the first run: the hub has no room for it, and it
+    runs here."""
+    placer = ByTicket()
+
+    async def body(area: Area) -> tuple[dict[str, Any], dict[str, Any]]:
+        first = str((await area.handle("check", request()))["check_id"])
+        while area.checks[first].placement is None:
+            await asyncio.sleep(0)
+        await area.handle("cancel", {"check_id": first, "reason": "superseded"})
+        ended = await _ended(area, first)
+        return ended, (await _checked(area))[1]
+
+    first, second = _source(world, spool, placer, body)
+    assert (first["state"], first["reason"]) == ("cancelled", "superseded")
+    assert second["state"] == "passed"
+    assert len(placer.tickets) == 2
+    assert placer.tickets[0] != placer.tickets[1]
+    assert placer.placed[0]["key"] == placer.placed[1]["key"] == KEY
+    assert placer.placed[0]["nonce"] != placer.placed[1]["nonce"]
+    assert len(world.started) == 1  # the second run, here
 
 
 def test_a_result_that_does_not_open_ends_the_check_result_invalid(world: World, spool: Path) -> None:
@@ -533,9 +577,10 @@ async def _no_keys(wg_id: str, epoch: int | None) -> tuple[int, bytes] | None:
 
 
 def order(ident: str = "p1", *, url: str = URL, command: str = PASSING, cancel: str | None = None) -> dict[str, Any]:
-    ticket = placed.ticket_of(KEY)
+    ticket = placed.ticket_of(KEY, NONCE)
     body = {
         "key": KEY,
+        "nonce": NONCE,
         "owner": OWNER,
         "check": {"name": "unit", "command": command, "cwd": ".", "cpus": 4, "timeout_seconds": 600},
         "head": {"repo": REPO, "number": 7, "sha": SHA, "base_ref": "develop"},

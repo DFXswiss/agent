@@ -345,7 +345,7 @@
         },
         "ci_check_anywhere": {
           "type": "boolean",
-          "description": "ML-20 of runner-host-inventory.md (ADR-2020 D-2020-14, contracts/changes/ML-20-ci-check-anywhere.md): a CI check whose controller's device has no room runs on another eligible device of the pull request's workgroup with room - the routes /v1/device/ci-placements/room, /v1/device/ci-placements, /v1/device/ci-placements/poll, /v1/device/ci-placements/cancel and /v1/device/ci-placements/report and the field ci_placements of the device state; off, none of them exists and every check waits on its controller's device; absent from a hub older than the feature, which a client reads as off"
+          "description": "ML-20 of runner-host-inventory.md (ADR-2020 D-2020-14, contracts/changes/ML-20-ci-check-anywhere.md): a CI check whose controller's device has no room runs on another eligible device of the pull request's workgroup with room; it gates only new placements - the routes /v1/device/ci-placements/room and /v1/device/ci-placements and the placing of the hub's job; off, those two routes do not exist and every new check waits on its controller's device, the hub ends every placement not yet placed as gone with reason unplaced (its source runs it), and /v1/device/ci-placements/poll, /cancel and /report and the field ci_placements of a device with open placements stay served until the open placements ended; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
