@@ -703,8 +703,8 @@ EXCLUDED: Mapping[str, str] = {
     "github_app_word": "the executors' newest word on the webhook events of the platform's GitHub Apps: no org's data",
     "github_owner_word": "the executors' newest count of open pull requests of the hooked GitHub owners: no org's data",
     "github_budget_window": (
-        "the sessions that spent a request of the platform's GitHub budget per window, for the fair share: no org's"
-        " export, and a past window counts for nothing"
+        "the sessions that spent a read of their own of the platform's GitHub budget per window (neither background"
+        " work nor writes count), for the fair share: no org's export, and a past window counts for nothing"
     ),
     "org_member_span_fill": (
         "the hub-wide cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span),"
