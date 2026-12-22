@@ -4628,6 +4628,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `builds?` for a central executor that announced `central.builds` (ADR-538 §4c point 2, `agent_hub.centralbuilds.store.executor_orders`): its running image builds `[{build_id,rule,head,state,step,attempt,device,placement,size,sha256}]`.
     In it `rule` is the rule's item of the build's version as the root signed it, `step` the step the build orders (`judge`, `fetch`, `publish`, null while the device builds) and `attempt` the retries so far.
     `build_rules?` next to `builds`: the newest signed item of every build rule, removed ones included (`executor_section`, at most 1000), which the executor verifies and judges a rule's conflict with the other rules against.
+  - `ci_placements?` (ML-20, `agent_hub.ciplace.store.device_orders`, spec 16 §18.1a): while the feature `ci_check_anywhere` is on, for a device that announced `ci.placed_check`, the CI checks the hub placed on it from another device's controller that have not ended, `[{id,wg_id,epoch,ticket,cpus,state,cancel,order_sealed}]`.
+    The order is sealed under the workgroup key (04-crypto.md section 4.11e) and opened by the device only; absent for every other device.
   - `central_builds?` (ADR-538 §4c point 3, `agent_hub.centralbuilds.store.device_orders`): for a platform device that announced `ci.central_build`, the builds placed on it that it builds or uploads, `[{build_id,executor,channel,task_id,org_id,wg_id,session_id,kind,cpus,timeout_seconds,max_bytes,head,placement,state}]` - `kind` `branch` or `external` names the fixed command.
     No repository, branch, path, image or tag; absent for every other device.
     `org_id`, `wg_id` and `session_id` are the fixed task's organization, workgroup and newest main session (`store.with_owners`): the device checks and ends the build by that organization's credit and bills the CI VM to that session; a build whose task the hub no longer holds or that has no main session is not placed (a placed one stops) and ends `error` with `no_owner`.
@@ -4963,6 +4965,27 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Only from the build's device (else `404 not_found`); a report that does not fit changes nothing (`agent_hub.centralbuilds.store.device_report`).
     A `refused` of another placement than the build's current one does not fit either.
     A device sends `refused` only for an order of `central_builds` that names `replace_refused: true`; for an older hub it reports `error` as before.
+- Endpoint: `POST /v1/device/ci-placements/room` **(ML-20, ADR-2020)**
+  - Right: device
+  - Request → Response: `{session_id, cpus}` → `{room}`: whether an eligible device of the session's workgroup has room for a CI check of `cpus` cores now (spec 16 §18.1a, `agent_hub.ciplace.store.room`); decides and writes nothing.
+    Only from a device assigned to the session's workgroup for a session whose pull-request link is registered (else `403 forbidden`), only while the feature `ci_check_anywhere` is on (else the route does not exist).
+- Endpoint: `POST /v1/device/ci-placements` **(ML-20, ADR-2020)**
+  - Right: device
+  - Request → Response: `{session_id, cpus, ticket, epoch, order_sealed}` → `{id, state, reason, target_id, result_sealed}` or `{state: "no_room"}`: the controller's device hands a CI check to the hub, which places it on the first eligible device with room in the same call (ADR-1452 order); `no_room` writes nothing.
+    `ticket` is the digest of the check's key, `order_sealed` the order under the workgroup key of `epoch` (04-crypto.md section 4.11e, at most 16 KiB); a repeated ticket answers its placement.
+    The target is told `reconcile {}`.
+- Endpoint: `POST /v1/device/ci-placements/poll` **(ML-20, ADR-2020)**
+  - Right: device
+  - Request → Response: `{ids}` (1 to 50) → `{placements}`: the states of the caller's placements, `result_sealed` only with `ended`; another device's ID is left out.
+    A `placed` check whose target was offline for 120 s is placed anew (or `gone` with `lost`), a `running` one whose target was offline for 900 s ends `gone` with `vm_lost`.
+- Endpoint: `POST /v1/device/ci-placements/cancel` **(ML-20, ADR-2020)**
+  - Right: device
+  - Request → Response: `{id, reason}` (`superseded`, `closed`, `stopped`) → the placement: a `placed` check ends at once (`ended`, reason `cancelled`), a `running` one is cancelled by its target, which reads the cancel in its order.
+    `404 not_found` for a placement that is not the caller's.
+- Endpoint: `POST /v1/device/ci-placements/report` **(ML-20, ADR-2020)**
+  - Right: device
+  - Request → Response: `{id, state, result_sealed?}` → `{state, cancel}`: the target's report - `running`, `ended` with the sealed result (at most 32 KiB, only with `ended`), or `refused` (its VM was refused before it existed, ADR-1774 §1.4: the hub places the check on the next eligible device in the same transaction, else it is `gone` with `refused` and runs on its controller's device).
+    A report that does not fit the placement's state changes nothing; `404 not_found` for a check never placed on the caller (`agent_hub.ciplace.store.report`).
 - Endpoint: `GET /v1/device/pr-watch` **(ADR-608)**
   - Right: device:wg
   - Request → Response: → `{items:[{wg_id,epoch,tag,sealed,task_id,origin,session_id,session_state,state,told_key,checked_at}], notices:[{wg_id,epoch,tag,task_id,conflict_key,sealed,session_id}]}`: the central conflict watch (`agent_hub.contexts.watch`).

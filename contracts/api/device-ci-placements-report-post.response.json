@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-report-post.response.json",
+  "title": "POST /v1/device/ci-placements/report response",
+  "description": "The placement's state after the report and the controller's cancel the target reads (null for a device the check moved away from); a report that does not fit the state changes nothing.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "placed",
+        "running",
+        "ended",
+        "gone"
+      ]
+    },
+    "cancel": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "superseded",
+            "closed",
+            "stopped"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "state",
+    "cancel"
+  ],
+  "additionalProperties": false
+}

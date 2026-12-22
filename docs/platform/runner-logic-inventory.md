@@ -5131,10 +5131,14 @@ covers that.
   - Items: MQ-04
 - Module: `src/agent_runner/ci/migrations.py`
   - Items: MQ-14
+- Module: `src/agent_runner/ci/placed.py`
+  - Items: none - carries out a CI check the hub placed on this device and reports it, and hands a check without room here to the hub (ML-20); which device runs it comes from the hub, the format of the sealed parts is crypto
 - Module: `src/agent_runner/ci/publish.py`
   - Items: none - checks the format of an image archive and pushes it by the registry protocol (format, transport)
 - Module: `src/agent_runner/ci/signing.py`
   - Items: none - signs an image's digest and verifies the signature read back in the simple signing form of `cosign` (format, crypto); the central executor calls it on the hub's order, nothing is chosen
+- Module: `src/agent_runner/ci/reconcile.py`
+  - Items: none - registers the reconcile step of the checks the hub placed on this device (ML-20)
 - Module: `src/agent_runner/ci/repos.py`
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`

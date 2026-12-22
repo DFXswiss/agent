@@ -32,6 +32,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
+- Since #2098 (ML-20): the five new routes `POST /v1/device/ci-placements`, `/room`, `/poll`, `/cancel` and `/report` (behind the switch `ci_check_anywhere`) are not measured yet; their timing test `tests/platform/hub/ciplace/test_routes_timing.py` asserts every single call within 100 ms at production volume, and the counts above leave them out.
 - Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
@@ -2840,6 +2841,11 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/device/central-transfers/peek` | device | plain | violation [V20](#v20) |
 | POST | `/v1/device/central-transfers/redeliver` | device | plain | violation [V20](#v20) |
 | POST | `/v1/device/central-transfers/take` | device | plain | holds [M37](#m37) |
+| POST | `/v1/device/ci-placements` | device | plain | not measured |
+| POST | `/v1/device/ci-placements/cancel` | device | plain | not measured |
+| POST | `/v1/device/ci-placements/poll` | device | plain | not measured |
+| POST | `/v1/device/ci-placements/report` | device | plain | not measured |
+| POST | `/v1/device/ci-placements/room` | device | plain | not measured |
 | GET | `/v1/device/contexts/{object}` | device | plain | not measured |
 | GET | `/v1/device/contexts/{object}/chunks/{index}` | device | plain | open, section 5 |
 | PUT | `/v1/device/contexts/{object}/chunks/{index}` | device | plain | open, section 5 |

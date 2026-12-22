@@ -19,6 +19,9 @@ written anywhere and never leave the controller.
   (`read_definition`; the controller asks for the base branch of the pull request);
 - `archive`: `GET /repos/{repo}/tarball/<sha>` (one redirect to codeload, without the token) into a file of the spool
   (mode 0640), at most `ARCHIVE_MAX` bytes;
+- `archive_url` (ML-20): the same request with the redirect not followed: the short-lived codeload link of the head,
+  which carries GitHub's own grant for that one archive, for the device a check is placed on (spec 16 section 18.1a);
+  the installation token stays here;
 - `status`: `POST /repos/{repo}/statuses/<sha>` with `state` (`pending`, `success`, `failure`, `error`), `context`,
   `description` (cut to 140 characters) and the optional `target_url` - while the repository reports as statuses
   (`Repository.reports`), and as check run while it reports as check runs (`check_run`);

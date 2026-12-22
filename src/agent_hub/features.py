@@ -186,7 +186,7 @@ device asks. The rule does not touch the VM of one CI check (kind `ci`), which k
 the cap is that of `work_vm_one_core` alone. No route is behind it."""
 CI_CHECK_ANYWHERE = "ci_check_anywhere"
 """A CI check whose controller's device has no room runs on another eligible device of the pull request's workgroup with
-room (ML-20 of docs/platform/runner-host-inventory.md, ADR-2020 D-2020-14, `agent_hub.ciplace`): the four routes of
+room (ML-20 of docs/platform/runner-host-inventory.md, ADR-2020 D-2020-14, `agent_hub.ciplace`): the five routes of
 `agent_hub.ciplace.routes` and the field `ci_placements` of the device state. Off, none of the routes exists, the device
 state names no placement, and every check waits on its controller's device as before; the table stays."""
 MERGE_REQUESTS = "merge_requests"

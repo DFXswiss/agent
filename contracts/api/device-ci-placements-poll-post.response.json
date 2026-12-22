@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-poll-post.response.json",
+  "title": "POST /v1/device/ci-placements/poll response",
+  "description": "The caller's placements with their states; a placed check whose target is offline for 120 s is placed anew (or gone with lost), a running one whose target is offline for 900 s is gone with vm_lost; result_sealed only with ended.",
+  "type": "object",
+  "properties": {
+    "placements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "placed",
+              "running",
+              "ended",
+              "gone"
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "result_sealed": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32768,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "reason",
+          "target_id",
+          "result_sealed"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 50
+    }
+  },
+  "required": [
+    "placements"
+  ],
+  "additionalProperties": false
+}

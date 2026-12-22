@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-cancel-post.request.json",
+  "title": "POST /v1/device/ci-placements/cancel request",
+  "description": "ML-20: the controller cancels its check with its reason; 404 not_found for a placement that is not the caller's.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "superseded",
+        "closed",
+        "stopped"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "reason"
+  ],
+  "additionalProperties": false
+}

@@ -720,6 +720,18 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Notes: written until the ADR-631 addendum of 2026-12-12 only (nothing is handed since; the rows stay, E-66):
     a CI check a device short of room handed to a device with room; booked on the target while `booked` and, once `running`, until a heartbeat or connect of the target came 15 s after `started_at`; `handover.expire` ends one `booked` after 1 h or `running` without a report after 26 h as `gone`;
     a row is kept with its outcome after the check ended (KONZEPT E-66: the writer has no `DELETE`), and `ci_handovers_out` of the source lists it only while open or for an hour after it ended
+- Table / column: `ci_placement`
+  - Content: `id` uuid PK, `source_id` → `device` (the controller's device), `ticket` (the first 32 hex digits of the
+    SHA-256 of the check's key; unique with `source_id`), `session_id` → `session` (the session that bears the check's
+    VM), `wg_id`, `epoch`, `cpus`, `memory_mib`, `order_sealed` (at most 16 KiB), `target_id` → `device`, `refused`
+    uuid[] (the devices that refused its VM before it existed), `state` (`placed`, `running`, `ended`, `gone`), `reason`,
+    `cancel` (`superseded`, `closed`, `stopped`), `result_sealed` (at most 32 KiB), `created_at`, `placed_at`,
+    `started_at`, `ended_at`; every foreign key on delete restrict (migration `20261222190103_ci_placement`)
+  - Notes: ML-20 (spec 16 §18.1a, `agent_hub.ciplace`): a CI check the hub placed on a device with room because its
+    controller's device had none; the order and the result are sealed under the workgroup key (04-crypto.md §4.11e) and
+    never opened by the hub, so no code reaches it (E-67); an open placement counts in its target's occupancy
+    (`ci_placement_target`); a row is kept after the check ended (E-66: the writer has no `DELETE`), and a change of its
+    target, state or cancel is kept in `row_history` (`ci_placement_history`)
 - Table / column: `operation.triggered_by` NULL
   - Content: the person whose instruction the operation follows from (the runner's stamp of ADR-070; for a typed turn the attached writer, a guess - none for a typed `subagent.request` or `subagent.instruct`, whose person a child would take over, ADR-636 point 5, ADR-631 §7), for the audit only:
     it decides no right (KONZEPT E-72, ADR-636), and one that names no active member of the organization leaves the audit without a person

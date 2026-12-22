@@ -1740,6 +1740,74 @@
           "minItems": 0,
           "maxItems": 10000
         },
+        "ci_placements": {
+          "type": "array",
+          "maxItems": 1000,
+          "description": "ML-20 (agent_hub.ciplace, only while the feature ci_check_anywhere is on and the runner announced ci.placed_check): the CI checks the hub placed on this device from another device's controller that have not ended - ID, workgroup, key epoch, the ticket the order is bound to, cores, state, the controller's cancel and the order sealed under the workgroup key (04-crypto.md section 4.11e); absent otherwise",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "epoch": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "ticket": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              "cpus": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "placed",
+                  "running"
+                ]
+              },
+              "cancel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "superseded",
+                      "closed",
+                      "stopped"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "order_sealed": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              }
+            },
+            "required": [
+              "id",
+              "wg_id",
+              "epoch",
+              "ticket",
+              "cpus",
+              "state",
+              "cancel",
+              "order_sealed"
+            ],
+            "additionalProperties": false
+          }
+        },
         "ci_retry": {
           "type": "object",
           "description": "contracts/changes/CI-RETRY.md: the hub's retry schedule of the CI controller's checks (KONZEPT E-76, ADR-820 section 4). A check that ended error with one of reasons is queued again after backoff_s[n-1] seconds (the last value for every later retry) while it ran fewer than attempts times; the controller only carries it out. Absent (an older hub): no check is repeated",

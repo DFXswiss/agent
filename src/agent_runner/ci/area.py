@@ -7,8 +7,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 |---|---|---|
 | `pull` | `repo`, `number`, `org_id` (optional) | `owner`: task, workgroup, organization and creating session |
 | `review` | `repo`, `sha` | `first`: the defect-free Review 1 comment of the head was posted (`full_suite.reviewed`) |
-| `capacity` | `cpus` | `fits`: a CI VM would start now; else `reason` (`ROOM_REASONS`, `start_refusal`) |
-| `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, cpus, timeout_seconds), `head` | `check_id` |
+| `capacity` | `cpus`, `owner`? | `fits`: a CI VM would start (`elsewhere`: on another device); else `reason` |
+| `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, cpus, timeout), `head`, `fetch`? | `check_id` |
 | `result` | `check_id` | `state`; final: `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM, job |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
 | `audit` | `task_id`, `target_id` (opaque, `TARGET`), `result`, `detail` | an audit row `ci.job` through the outbox |
@@ -118,11 +118,15 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 - **browser** acts only for the open main session of a task that the workgroup's latest verified `settings.workgroup`
   names in `fixed_tasks` (CI-04) and that this device runs; any other `owner` is refused `owner_not_fixed`.
 
-**A device short of room**: a check runs on the device whose controller holds its head archive; it is never handed to
-another device (ADR-631, addendum of 2026-12-12: the hub stores no copy of code, and the head archive is one).
-`capacity` answers `fits` only when the admission would start a CI VM now, and otherwise what keeps it (`reason`: no
-ready image, no free slot, the admission's reason or the disk room); the controller keeps the other checks queued until
-it does and names that reason in their statuses. A controller before the reason reads only `fits`.
+**A device short of room** (ML-20, spec 16 section 18.1a, `agent_runner.ci.placed`): `capacity` answers `fits` when
+the admission would start a CI VM now, and otherwise what keeps it (`reason`: no ready image, no free slot, the
+admission's reason or the disk room). While the hub names `ci_placements` (the switch `ci_check_anywhere`) and the
+controller names the owner, a device without room asks the hub whether another device of the owner's workgroup has room
+and answers `elsewhere`; the controller then names the head's download link (`fetch`), and `check` hands the check to
+the hub (`_remote`), which places it on a device with room. That device fetches the head from GitHub itself and runs
+the check (`placed_check`): the hub stores no copy of code (ADR-631, addendum of 2026-12-12). Without room anywhere,
+and while the switch is off, the controller keeps the check queued here and names the reason in its status. A
+controller before the reason reads only `fits`.
 
 Every step is a log line with IDs only (`runner.ci ...`); refusals and failures never carry the request's content.
 """
