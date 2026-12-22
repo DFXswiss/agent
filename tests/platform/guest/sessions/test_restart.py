@@ -198,7 +198,11 @@ def test_a_stopped_agent_asks_systemd_nothing(
 ) -> None:
     manager.create(request())
     manager.start(SESSION)
+    status_file = manager._running[SESSION].status_file
+    fake_system.ends[UNIT] = {"runtime_limit": True}
     manager.stop(SESSION)
+    Path(status_file).write_text("143\n")  # the stopped run ends: the watcher sees it and reports nothing
+    wait_for(lambda: SESSION not in manager._running)
     assert "failed" not in states(context)
     assert fake_system.end_checked == []
 
@@ -321,6 +325,11 @@ def test_linux_system_reads_only_systemds_lines_of_the_unit() -> None:
     ]
     exited = f"{UNIT}.service: Main process exited, code=exited, status=1/FAILURE\n"
     assert sessions.LinuxSystem(run=Journalctl(exited)).unit_end(UNIT) == {"main_exit": "exited 1/FAILURE"}
+    # a status systemd has no name for is written `n/a` (`unit_log_process_exit`), a real-time signal with `+`
+    unnamed = f"{UNIT}.service: Main process exited, code=exited, status=143/n/a\n"
+    assert sessions.LinuxSystem(run=Journalctl(unnamed)).unit_end(UNIT) == {"main_exit": "exited 143/n/a"}
+    realtime = f"{UNIT}.service: Main process exited, code=killed, status=37/RTMIN+3\n"
+    assert sessions.LinuxSystem(run=Journalctl(realtime)).unit_end(UNIT) == {"main_exit": "killed 37/RTMIN+3"}
     assert sessions.LinuxSystem(run=Journalctl(lines, code=1)).unit_end(UNIT) == {}
     assert sessions.LinuxSystem(run=Journalctl(error=OSError("no journalctl"))).unit_end(UNIT) == {}
     timeout = subprocess.TimeoutExpired(["journalctl"], 10)
