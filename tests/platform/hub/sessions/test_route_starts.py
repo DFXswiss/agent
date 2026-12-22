@@ -30,6 +30,7 @@ import pytest
 
 from agent_hub.db import migrate
 from agent_hub.sessions import jobs, prompts
+from agent_hub.sessions.derive import RUNNER_NOT_UPDATED
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.tasks.support import Desk
 
@@ -378,7 +379,7 @@ def test_the_backfill_of_the_migration_stores_only_true_starts(
         assert _same(writer, history.tasks) == len(history.sessions)
 
 
-LATER_REASONS = (prompts.OPEN_PULL_REASON, prompts.RUNNER_NOT_UPDATED)
+LATER_REASONS = (prompts.OPEN_PULL_REASON, RUNNER_NOT_UPDATED)
 """The reasons of `prompts.RETRY_REASONS` added after the backfill ran: no session of the history the backfill read
 carries one (ADR-1517 came later, `runner_not_updated` with #1940 on 2026-12-22), and a migration on the base branch
 never changes."""
