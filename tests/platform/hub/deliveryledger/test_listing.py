@@ -189,6 +189,20 @@ def test_the_one_app_of_dfx_agent_is_listed_while_its_provider_is_verified(monke
     assert [hook.hook for hook in both] == ["app:4242", "app:6080269"]
 
 
+def test_an_organization_hook_joins_the_app_hooks_by_its_own_key(
+    no_provider: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The seam of O-3: what `organization_hooks` names is listed beside the App hooks, and never replaces one."""
+    org = sources.ProviderHook.__new__(sources.ProviderHook)
+    clash = sources.ProviderHook.__new__(sources.ProviderHook)
+    monkeypatch.setattr(sources.ProviderHook, "hook", property(lambda self: "app:4242" if self is clash else "org:x/1"))
+    monkeypatch.setattr(sources, "organization_hooks", lambda config: [org, clash])
+    found = sources.of(installation.config())
+    assert [hook.hook for hook in found] == ["app:4242", "org:x/1"]
+    assert isinstance(found[0], github_access.AppHookDeliveries)
+    assert found[1] is org
+
+
 def test_the_provider_lists_and_redelivers_with_the_app_jwt() -> None:
     double = GitHub()
     double.answers[("GET", listing.DELIVERIES_PATH)] = (200, [item()], {"link": '<x?cursor=v1_1>; rel="next"'})

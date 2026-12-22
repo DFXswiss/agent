@@ -762,7 +762,7 @@ What the packages add before anything is removed:
 - A `push` is the exception: its commit rows are written 200 per statement for each of the two commit tables, so the largest `push` of 2 048 commits takes 22 such statements beside the fixed ones, each within the bound.
 - At the measured peak of 6 417 deliveries an hour the projector applies 1.8 deliveries a second; the relay already walks the same rows at that pace.
 - Every statement of the projector and of the synchronizer is timed as a job's statement and alarmed above 100 ms (`hub.statement`), and each package shows its timing at production-like volume.
-  Amended on 2026-12-22: S1's job closes at most 50 gaps per statement and reads every row by key or through a partial index of the open gaps; at 250 000 open gaps of one hook and 500 000 closed ones its slowest statement took 43 ms and its route 3.3 ms on one core (`hub-call-inventory.md`, M69).
+  Amended on 2026-12-22: S1's job closes at most 50 gaps per statement and reads every row by key or through a partial index of the open gaps; at 250 000 open gaps of one hook and 500 000 closed ones its slowest statement took 21.5 ms and its route 6.6 ms on one core (`hub-call-inventory.md`, M69).
 - No derived column is computed by a scan: each has an index on the key it is recomputed for, as `hub.core_pull (head_sha)` today.
 - The Agent API routes of the mirror read by key or by a partial index over open rows, and each is measured with 50 repositories and 50 000 pull requests before it is used.
 - A text is never parsed out of a stored body inside a route that also answers facts; the text route of section 4.4 is bounded by bytes per page and measured by itself.

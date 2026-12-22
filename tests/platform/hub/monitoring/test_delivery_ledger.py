@@ -402,6 +402,15 @@ def test_the_operator_route_shows_each_hook_and_the_newest_open_gaps(scene: Scen
     assert "newest_delivery_at" in body
 
 
+def test_a_hook_whose_list_never_answered_shows_no_comparison(scene: Scene) -> None:
+    scene.source.failure = "unauthorized"
+    scene.run()
+    [hook] = admin(scene.watch).browser.get("/v1/platform/github-mirror").json()["hooks"]
+    assert hook["reasons"] == ["not_compared", "list_failed"]
+    assert hook["error"]["code"] == "unauthorized"
+    assert not {"through_at", "compared_at", "listed_at"} & set(hook)
+
+
 def test_the_route_is_for_platform_admins_only(watch: Watch) -> None:
     response = watch.member.browser.get("/v1/platform/github-mirror")
     assert response.status_code == 403
