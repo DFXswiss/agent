@@ -20,6 +20,7 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
+from agent_hub.automerge import hubfacts
 from agent_hub.db.pool import transaction
 from agent_hub.operations import readying
 from agent_hub.prflow import live, ready, store
@@ -379,7 +380,7 @@ def test_a_ready_github_answers_for_another_head_is_compensated_by_the_job_once(
     """Review 1 of 8340779: `markPullRequestReadyForReview` takes no expected head, so a push between the revalidation
     and the write marks the newer head ready. GitHub's answer names the head it marked (`live._READY`); when it is
     another head than the intent's, the job records one `draft_hold` intent of the mode `hub` for exactly that head in
-    the outcome's transaction, keyed by both heads (`ready.compensation`, the key of `readying.revert`), for any pull
+    the outcome's transaction, keyed for that Ready (`ready.compensation`, the key of `readying.revert`), for any pull
     request - no auto-merge link is involved here. The outcome is stamped at the end of the write. The answer of the
     intent's own head records nothing; an answer without a head (Review 1 of 3879e59) records the compensation of a
     Ready that does not say whether it reached the newer head (`detail.unclear`, keyed for that Ready), which follows
@@ -420,6 +421,54 @@ def test_a_ready_github_answers_for_another_head_is_compensated_by_the_job_once(
     assert ready.run_pass(hub_pool, later, again) == {"done": 1}
     assert [(write.kind, write.head_sha) for write in lifecycle.written] == [("draft_hold", NEXT)]
     assert _runs(owner)[expected] == "done"
+
+
+def test_a_second_ready_of_the_same_head_that_races_again_is_compensated_as_well(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """Review 1 of 9514847: the clear compensation is keyed per Ready, not per readied head. R1 of `HEAD` races to
+    `NEXT1` and its compensation C1 sets `NEXT1` back to draft; the session brings `HEAD` back and asks Ready again
+    (R2 of `HEAD`), and a push during R2's write makes GitHub answer `NEXT2`. R2 records its own compensation C2 for
+    `NEXT2` (a key per Ready: C1's key never swallows it), the fallback answers `open` from C2 - never `reverted` from
+    C1 - and, once C2 is written, `reverted`; a further pass and look record no second row for R2."""
+    first, second = "1" * 40, "2" * 40
+    repo = _seed(owner)
+    r1 = _intent(owner, repo, "ready", clock(), mode="hub")
+    racing, _ = writers(Lifecycle(answered=first))
+    assert ready.run_pass(hub_pool, clock(), racing) == {"done": 1}
+    c1, _ = ready.compensation(REPO, 7, HEAD, r1)
+    owner.execute(  # C1 set NEXT1 back to draft; the session brought HEAD back as a draft
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'done', %s)",
+        (uuid4(), ORG, c1, clock() + timedelta(seconds=10)),
+    )
+    at = clock() + timedelta(seconds=60)
+    r2 = _intent(owner, repo, "ready", at, mode="hub")
+    again, _ = writers(Lifecycle(answered=second))
+    ended = at + timedelta(seconds=3)
+    assert ready.run_pass(hub_pool, at, again, lambda: ended) == {"done": 1}
+    c2, detail = ready.compensation(REPO, 7, HEAD, r2)
+    assert c2 != c1
+    reverts = owner.execute(
+        "SELECT head_sha, key, detail FROM hub.core_pull_intent WHERE kind = 'draft_hold' ORDER BY recorded_at"
+    ).fetchall()
+    assert reverts == [(first, c1, ready.compensation(REPO, 7, HEAD, r1)[1]), (second, c2, detail)]
+    owner.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false WHERE repo_id = %s", (second, repo))
+    _head_change(owner, repo, HEAD, second, ended + timedelta(seconds=1))
+    _change(owner, repo, "false", ended + timedelta(seconds=2))  # the race's own
+    readied = hubfacts.head_key(repo, 7, HEAD)
+    look = ended + timedelta(seconds=5)
+    with hub_pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, second, readied=readied, now=look) == readying.OPEN
+    Fixed.found = dataclasses.replace(CLEAN, review2="missing")  # NEXT2 is unreviewed
+    orgs, lifecycle = writers()
+    assert ready.run_pass(hub_pool, look, orgs) == {"done": 1}
+    assert [(write.kind, write.head_sha) for write in lifecycle.written] == [("draft_hold", second)]
+    assert _runs(owner)[c2] == "done"
+    with hub_pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, second, readied=readied, now=look) == readying.REVERTED
+    assert ready.run_pass(hub_pool, look, orgs) == {}
+    counted = owner.execute("SELECT count(*) FROM hub.core_pull_intent WHERE key = %s", (c2,)).fetchone()
+    assert counted == (1,)
 
 
 def _head_change(owner: psycopg.Connection[Any], repo: UUID, old: str, new: str, at: datetime) -> None:

@@ -87,8 +87,13 @@ The Ready is therefore answered with the head GitHub marked (`prflow.live._READY
 `pullRequest { headRefOid isDraft }`: the write's own answer, no read of GitHub of its own, E-93), and
 `prflow.live.GitHubWriter` returns it.
 When that head is another one than the intent's, the job records, in the transaction of the Ready's outcome, one
-`draft_hold` intent of the mode `hub` for the answered head, keyed by the readied head (`prflow.ready.compensation`),
-so it is recorded once - for every pull request the hub readied, whether or not a link of auto-merge watches it.
+`draft_hold` intent of the mode `hub` for the answered head, keyed per Ready (`prflow.ready.compensation`, the
+attempt `revert:<key of the Ready>`), so it is recorded once - for every pull request the hub readied, whether or not
+a link of auto-merge watches it.
+A later Ready of the same head that races again records its own compensation (Review 1 of 9514847): after a first
+compensation set the first newer head back to draft and the session brought the readied head back and asked Ready
+again, a push during the second write is set back to draft as well, and the fallback answers from that Ready's own
+compensation.
 `prflow.ready` writes it through the same `pull.lifecycle` writer (`convertPullRequestToDraft`) against the reader's
 current head: any open head out of draft other than the readied one, so a second push after the race (B, then C)
 leaves C no more ready than B; the new head needs its own Review 1 and Review 2.

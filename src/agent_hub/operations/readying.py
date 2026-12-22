@@ -357,9 +357,9 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
         return SETTLED if ended else waiting
     if pull.view.head_sha != head_sha:
         return waiting
-    # the job records the compensation of a Ready that named the newer head under the readied head's key, and of one
-    # whose answer or outcome did not under the Ready's own; this look (no head in hand) finds either and records the
-    # latter, so one compensation per Ready (Review 1 of 3879e59)
+    # the job records the compensation of a Ready that named the newer head under its clear key, and of one whose
+    # answer or outcome did not under its unclear key, both of exactly that Ready (Review 1 of 9514847); this look (no
+    # head in hand) finds either and records the latter, so one compensation per Ready (Review 1 of 3879e59)
     named, _ = ready_job.compensation(pull.full_name, number, head, str(found[5]))
     key, detail = ready_job.compensation(pull.full_name, number, head, str(found[5]), unclear=True)
     recorded = connection.execute(REVERT_RECORDED, (pull.org_id, named, key)).fetchone()

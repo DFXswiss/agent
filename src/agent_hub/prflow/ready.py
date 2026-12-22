@@ -386,14 +386,16 @@ def unclear(outcome: str) -> bool:
 def compensation(
     full_name: str, number: int, readied: str, readied_key: str, *, unclear: bool = False
 ) -> tuple[str, dict[str, Any]]:
-    """The key and detail of the compensation of the hub's Ready of `readied` that reached another head: one per
-    readied head whatever head it reached or the reader shows later (Review 1 of ed870a6: a second push follows the
-    reader's current head, `_allowed_now`), the same key `readying.revert` records, so it is recorded once by whichever
-    finds it first. The detail names exactly the Ready that wrote (`readied_key`, Review 1 of 2c4f3cb), whose claim
-    `DRAFT_SINCE` counts the race's own change from."""
-    # one per readied head for a Ready that wrote; one per Ready for one whose outcome does not say whether it wrote, so
-    # a later Ready of the same head that writes and names another head still records its own
-    key = plan.intent_key(full_name, number, readied, REVERT, f"revert-unclear:{readied_key}" if unclear else "revert")
+    """The key and detail of the compensation of the hub's Ready of `readied` that reached another head: one per Ready
+    (`readied_key`) whatever head it reached or the reader shows later (Review 1 of ed870a6: a second push follows the
+    reader's current head, `_allowed_now`), the same key `readying.revert` looks up and records, so it is recorded once
+    by whichever finds it first, and a later Ready of the same head that races again records its own (Review 1 of
+    9514847: a compensation keyed per readied head made a second race's insert do nothing). The detail names exactly
+    the Ready that wrote (`readied_key`, Review 1 of 2c4f3cb), whose claim `DRAFT_SINCE` counts the race's own change
+    from."""
+    # one per Ready, clear or unclear (two keys apart, so the job's clear one and an unclear one never collide)
+    attempt = f"revert-unclear:{readied_key}" if unclear else f"revert:{readied_key}"
+    key = plan.intent_key(full_name, number, readied, REVERT, attempt)
     detail: dict[str, Any] = {"origin": "revert", "readied_head": readied, "readied_key": readied_key}
     if unclear:
         detail["unclear"] = True  # a Ready whose outcome does not say whether it wrote (`_reviewed`, `SEEN_READY`)
