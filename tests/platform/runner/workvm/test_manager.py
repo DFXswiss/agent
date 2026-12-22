@@ -3269,6 +3269,42 @@ def test_a_work_start_names_the_purpose_that_sizes_its_disk(
     assert vm.disk_gib == (cores_gib if purpose is None else vm_size.run_disk_gib(vm_size.DEFAULT_CLASS))
 
 
+def test_an_image_build_keeps_the_disk_of_its_cores_and_a_ci_check_of_the_same_cores_is_capped(world: World) -> None:
+    """ADR-1085 addendum of 2026-12-22 (`BUILD_DISK`): an image build runs in a VM of scope `ci` like a CI check, but
+    keeps the disk of its cores, since a rule's `max_bytes` may reach 64 GiB: on M6 a build of 4 cores is cloned at
+    60 GiB and its work start names no purpose (the hub needs the disk of its cores), while a CI check of 4 cores is
+    cloned at the class's `run_disk_gib` (15 GiB) and names `ci`."""
+    world.settings = manager_module.Settings(**{**world.settings.__dict__, "slots": 3})
+    bodies: list[dict[str, Any]] = []
+
+    async def body(vms: WorkVms) -> tuple[Any, Any]:
+        async def send(data: Any) -> str:
+            if data["action"] == "close":
+                return "closed"
+            bodies.append(dict(data))
+            return "grant"
+
+        vms.deps.start_request = send
+        scope = manager_module.CI_SCOPE
+        built = await vms.obtain(session(), scope=scope, cpus=4, kind="ci", build=True)
+        checked = await vms.obtain(session(CHILD, task_id=TASK_B), scope=scope, cpus=4, kind="ci")
+        return built, checked
+
+    built, checked = world.run(body)
+    cap_gib = vm_size.run_disk_gib(vm_size.DEFAULT_CLASS)
+    cores_gib = vm_size.CLASSES[vm_size.DEFAULT_CLASS].size(4).disk_gib  # type: ignore[union-attr]
+    assert (vm_size.DEFAULT_CLASS, cores_gib, cap_gib) == ("M6", 60, 15)
+    assert (built.scope, built.cpus, built.disk_gib) == ("ci", 4, cores_gib)  # sized by its scope: 15 GiB
+    assert f'.disk="{cores_gib}GiB"' in world.sets[built.lima_name]
+    assert (checked.scope, checked.cpus, checked.disk_gib) == ("ci", 4, cap_gib)
+    assert f'.disk="{cap_gib}GiB"' in world.sets[checked.lima_name]
+    by_ticket: dict[str, dict[str, Any]] = {item["ticket"]: item for item in bodies}
+    assert len(by_ticket) == 2
+    build_start, check_start = list(by_ticket.values())
+    assert ("purpose" in build_start, build_start["kind"]) == (False, "ci")  # the hub sizes it as `work`
+    assert (check_start.get("purpose"), check_start["kind"]) == ("ci", "ci")
+
+
 def test_a_test_or_ci_vm_of_the_pools_cores_is_cloned_fresh_and_the_pool_entry_stays(world: World) -> None:
     """ADR-1085 addendum of 2026-12-22 (`_from_pool`, `start_purpose`): a pool entry holds the disk of the pool's cores
     (60 GiB), more than the cap of a test or CI VM. A `test.run` and a CI check of `POOL_CPUS` cores with a ready entry

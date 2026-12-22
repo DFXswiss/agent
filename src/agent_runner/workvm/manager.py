@@ -426,6 +426,10 @@ OWNED_SCOPES = frozenset({RUN_SCOPE, BROWSER_SCOPE, LOGIN_SCOPE, CI_SCOPE})
 17): no `workvm.state` events, no per-task limit, not torn down by the idle pass or stopped by the credit stop of this
 manager (their owner ends them). CI VMs are admitted as kind `ci` (`agent_runner.admission.CI`), the others as
 `work`."""
+BUILD_DISK = "build"
+"""What sizes the disk of an image build's VM (`WorkVms.obtain` with `build`): its VM is of scope `ci`, but it keeps the
+disk of its cores, since a rule's `max_bytes` may reach 64 GiB (ADR-1085 addendum of 2026-12-22); no purpose
+(`start_purpose`), so its work start names none and the hub needs the disk of its cores."""
 
 
 def start_purpose(scope: str) -> str | None:
@@ -1693,10 +1697,12 @@ class WorkVms:
         kind: str = WORK,
         hub_placed: bool = False,
         wait: bool = True,
+        build: bool = False,
     ) -> WorkVm:
         """A new running VM of the scope (formal checks, warm pool, else the FIFO queue and a cold clone), admitted as
         `kind` by the device's admission. `wait` False: no wait for the volume of the slot homes (inside a tool call,
-        `_ready_image`). An ordinary scope is held to the hub's cap first (`within_cap`, ADR-1836)."""
+        `_ready_image`). An ordinary scope is held to the hub's cap first (`within_cap`, ADR-1836). `build`: the VM of
+        an image build, which keeps the disk of its cores whatever its scope (`BUILD_DISK`)."""
         self.within_cap(scope, cpus)
         image = await self.check_new(session, cpus=cpus, wait=wait)
         vm = await self._obtain(
@@ -1709,6 +1715,7 @@ class WorkVms:
             triggered_by=triggered_by,
             kind=kind,
             hub_placed=hub_placed,
+            build=build,
         )
         try:
             await self.open_volume(vm, session.task_id)
@@ -1771,6 +1778,7 @@ class WorkVms:
         triggered_by: str | None = None,
         kind: str = WORK,
         hub_placed: bool = False,
+        build: bool = False,
     ) -> WorkVm:
         requested = self.deps.now()
 
@@ -1815,12 +1823,14 @@ class WorkVms:
             )
 
         memory_mib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)][1]
-        # the disk the clone gets: the disk checks reserve it, its row books it; a pool entry holds its own clone's
-        disk_gib, pool_gib = await self._clone_disks(cpus, image, scope)
+        # the disk the clone gets: the disk checks reserve it, its row books it; a pool entry holds its own clone's;
+        # an image build keeps the disk of its cores and names no purpose (`BUILD_DISK`)
+        sized = BUILD_DISK if build else scope
+        disk_gib, pool_gib = await self._clone_disks(cpus, image, sized)
         waiter = Waiter(
             secrets.token_hex(8),
             kind=kind,
-            purpose=start_purpose(scope),
+            purpose=start_purpose(sized),
             hub_placed=hub_placed,
             task_id=_task_of(session.task_id),
             session_id=session.id,
@@ -2617,7 +2627,8 @@ class WorkVms:
         is unhealthy (then the request continues on the cold path). `requested`: when the request came
         (`self.requested`). None as well while the pool keeps no entry (`pool_target` 0: the hub names no warm reserve
         VMs, ADR-1824): the VM is cloned on demand, and an entry left from before goes with the next `pool_pass`. None
-        for a test or CI VM (`start_purpose`): a pool entry holds the disk of the pool's cores, more than their cap."""
+        for a test or CI VM (`start_purpose`): a pool entry holds the disk of the pool's cores, more than their cap; an
+        image build's VM, of scope `ci` as well, is cloned fresh too."""
         if self.pool_target() == 0 or cpus != POOL_CPUS or start_purpose(scope) is not None:
             return None
         disk_gib = self._clone_gib(cpus, await self.deps.base_disk_gib(image))

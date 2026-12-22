@@ -785,16 +785,42 @@ def test_a_check_that_ended_on_a_full_disk_names_it(  # noqa: PLR0917 - the fixt
     reason: str | None,
     looked: int,
 ) -> None:
-    """ADR-1085 addendum of 2026-12-22: the disk of a CI VM is a real cap, and a check that filled it says so."""
+    """ADR-1085 addendum of 2026-12-22: the disk of a CI VM is a real cap, and a check that filled it says so - in the
+    answer of `result`, in its `ci.check` event (`REPORT_REASONS` lists `disk_full`; off the list it would be `other`)
+    and in the `ci.job` audit row of its end, as the controller reports both with the answer's reason."""
     world.scripts[PASSING] = script
     world.df_answer = ShellResult(0, avail, False)
+    events, emit = _emitter()
+    target = target_of(b"k" * 32, REPO, 7, SHA)
 
-    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
-        return await _ended(area, (await area.handle("check", request()))["check_id"])
+    async def body(area: Area, audits: list[Mapping[str, Any]]) -> tuple[dict[str, Any], Mapping[str, Any]]:
+        check_id = str((await area.handle("check", request()))["check_id"])
+        answer = await _ended(area, check_id)
+        await area.handle("report", report(answer["state"], reason=answer["reason"], check_id=check_id))
+        detail = {
+            "stage": "ended",
+            "event": "pull_request",
+            "basis": "pull_request",
+            "reason": answer["reason"],
+            "result": answer["state"],
+            "cpus": area.checks[check_id].spec.cpus,
+            "duration_ms": 1000,
+            "workvm_id": None,
+            "check_id": check_id,
+        }
+        result = "ok" if answer["state"] == "passed" else "failed"
+        await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": result, "detail": detail})
+        return answer, audits[-1]
 
-    answer = _run(world, body, spool=spool)
+    answer, audit = _run(world, body, spool=spool, emit=emit)
     assert (answer["state"], answer["reason"]) == (state, reason)
     assert world.df_calls == looked
+    [(_who, _ref, event)] = events
+    assert (event["state"], event["reason"]) == (state, reason)  # without `disk_full` in `REPORT_REASONS`: `other`
+    contracts = Contracts.load()
+    contracts.validate("events/ci.check.json", event)
+    assert (audit["action"], audit["detail"]["result"], audit["detail"]["reason"]) == ("ci.job", state, reason)
+    contracts.validate("audit/ci.job.json", audit["detail"])
 
 
 def test_a_check_over_its_time_is_killed_on_the_host_clock(world: World, spool: Path) -> None:

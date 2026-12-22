@@ -562,3 +562,9 @@ A 120 GiB disk follows only from the cores of a check, not from what a check wri
    reserve named in the change.
 6. Ordinary work VMs, session VMs, browser and login VMs keep the disk of their cores (point 1 of the addendum of
    2026-12-19 stays for them).
+7. An image build keeps the disk of its cores, because a build rule's `max_bytes` may reach 64 GiB and its VM holds the
+   OCI archive, the builder's layers and, for an external rule, a second copy of the archive.
+   Its VM is of scope `ci` like a check's, but it is sized apart (`agent_runner.workvm.manager.BUILD_DISK`): the clone gets
+   the disk of its cores, and its work start names no purpose, so the hub needs the disk of its cores as well.
+   The build of a build rule and the central build (spec 16 section 18.8) both take this path; the cap of point 1 stays
+   for every CI check.

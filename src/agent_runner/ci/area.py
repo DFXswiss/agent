@@ -878,6 +878,7 @@ class Area:
                 cpus=found.spec.cpus,
                 kind=CI,
                 hub_placed=found.hub_placed,
+                build=found.image_max is not None,  # an image build keeps the disk of its cores (`BUILD_DISK`)
             )
         except asyncio.CancelledError:
             found.end("cancelled", reason=found.cancel or "stopped")

@@ -263,9 +263,9 @@ CPU and disk.
     It replaces the former `WORKVM_MAX_SIZE`, which is translated by its name (`standard` 4, `large` 8, `xlarge` 12) with the warning `runner.config_translated`; another name is `config_invalid` `WORKVM_MAX_SIZE:vm_size_invalid`.
 - Name: `VM_DISK_GIB`
   - Default: retired
-  - Notes: no longer read: the disk of every VM is 15 GiB per core (ADR-1085 D3), so a workgroup VM of 4 cores has 60 GiB.
+  - Notes: no longer read: the disk of every VM is 15 GiB per core (ADR-1085 D3), so a workgroup VM of 4 cores has 60 GiB, except a test or CI VM, whose disk is the class's `run_disk_gib` whatever its cores (ADR-1085 addendum of 2026-12-22); an image build keeps the disk of its cores.
     A golden is built with the disk of one package (15 GiB) and each clone grows it to the disk of its cores (`--set .disk`); a golden built before with a larger disk cannot give a VM of fewer packages than its disk holds, until it is built again.
-    A left-over setting is accepted and reported once at the start (`runner.config_ignored name=VM_DISK_GIB`); the billing of a VM's disk (`billing.meter`) names 15 GiB per core.
+    A left-over setting is accepted and reported once at the start (`runner.config_ignored name=VM_DISK_GIB`); the billing of a VM's disk (`billing.meter`) names the disk of its row: 15 GiB per core, but the class's `run_disk_gib` for a test or CI VM (ADR-1085 addendum of 2026-12-22) and the disk of its cores for an image build.
 - Name: `VM_DISK_FREE_MIN_MIB`
   - Default: 5120
   - Notes: a running workgroup VM takes a new session or a resume that may go elsewhere only while its guest's root file system has at least this free; below it the placement passes it over as `disk` and the alert `vm_disk_low` fires (§3.3.1, ADR-539; 256-1048576).

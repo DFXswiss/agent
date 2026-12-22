@@ -103,6 +103,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   The runner writes the base template `<image>.yaml` again whenever its `disk:` differs, and it deletes and creates again a base whose disk is larger than that (`runner.workvm.base.replaced`): the start that asks holds the slot, so no other clone from that base is in flight.
   A clone gets the larger of the disk of its cores and its base's disk (`WorkVms._clone_gib`): the disk checks reserve that disk before the clone, and the row records it (`disk_gib`).
   A test run VM and a CI VM get the class's `run_disk_gib` instead of the disk of their cores (15 GiB on both classes, `contracts/vm/packages.json`; ADR-1085 addendum of 2026-12-22), a real cap of their disk; they never take a pool entry, and their work start names its purpose (`test_run`, `ci`), so the hub's need is the same disk.
+  The VM of an image build, also of scope `ci`, keeps the disk of its cores and its work start names no purpose (point 7 of that addendum).
   A base larger than the cap gives its own disk, reported once per base (`runner.alert workvm_disk_over_cap`).
   A test run or check that ended `failed` or `timed_out` while its VM's root file system or task volume had no block left ends with the reason `disk_full` (`workvm.jobs.disk_full`).
   If a base is larger still (its deletion failed, or the image instance in self mode), the clone keeps that base's disk, which the runner reads from Lima before every clone and records (`WorkVms._clone_disk`, `runner.workvm clone_disk`).
