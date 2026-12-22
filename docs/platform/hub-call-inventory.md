@@ -29,8 +29,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Routes: 581 rows (route and method, the five WebSockets included, recounted by #1863 from the route table of this file after its merge of `develop` c4647440, whose eleven new rows of [P9](#p9) and [M61](#m61) the counts did not hold yet, the three rows added by #1828 and the row of #1831), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 132 rows - 92 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 40 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
-- Since #1914: the new route `GET /v1/platform/github-capacity` holds as [M67](#m67), the new route `GET /v1/platform/github-capacity/breakdown` is the violation [V61](#v61) (its earlier code went over 100 ms), and the changed `POST /v1/device/github-budgets`, until then not measured, is with its job `github_budgets.fold` the violation [V60](#v60); the counts above leave the three rows out.
-- #1914 named its entry M65 until it took `develop` (#1948 had taken M65 first), then M66 until it took `develop` 0427410 (#1811 had taken M66 first); the ID is M67.
+- Since #1914: the new route `GET /v1/platform/github-capacity` holds as [M68](#m68), the new route `GET /v1/platform/github-capacity/breakdown` is the violation [V61](#v61) (its earlier code went over 100 ms), and the changed `POST /v1/device/github-budgets`, until then not measured, is with its job `github_budgets.fold` the violation [V60](#v60); the counts above leave the three rows out.
+- #1914 named its entry M65 until it took `develop` (#1948 had taken M65 first), then M66 until it took `develop` 0427410 (#1811 had taken M66 first), then M67 until it took `develop` 6019ed7 (#1840 had taken M67 first); the ID is M68.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
@@ -1900,7 +1900,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `POST /v1/device/github-budgets` (ADR-1914 section 2b, changed by #1914) and every pass of its hub job `github_budgets.fold` (new with #1914).
   A pass is one transaction that takes the oldest budget reports the route kept, deletes them (gap G6, the owner's exception to E-66 of 2026-12-22) and writes the hours, the changes of the limit, the breakdown, the wait counters and last the audit rows of their holds.
-- The route itself on its current code: every request within 100 ms in every run of [M67](#m67) (slowest 59.74 ms).
+- The route itself on its current code: every request within 100 ms in every run of [M68](#m68) (slowest 59.74 ms).
   On earlier code of #1914 it went over: on 2ea9666, whose request wrote the hours, the limit changes, the breakdown and the defects itself, the slowest of four runs were 151.31, 72.88, 64.86 and 59.48 ms (one request of 800 over).
   With one statement per budget (fac9a7e) it took 107.89 ms, in pipeline mode single reports 106 to 139 ms, and a report of 3,200 labels 126 ms in one statement or 220 to 500 ms as one statement per budget.
   So that work left the request, and a report carries at most 400 labels and 200 session counts.
@@ -1925,7 +1925,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 - Call: `GET /v1/platform/github-capacity/breakdown` (ADR-1914 addendum, new with #1914), the requests of one GitHub credential per hour by outcome, endpoint, caller and task.
 - Cells over 100 ms: on #1914's code before 7aad3acb, whose breakdown read up to 168 hours (never pushed, so no head of the branch holds it; 7aad3acb, the breakdown's first commit, records the figure), the first, cold statement over 168 hours took 271.2 ms (the outcomes over 50,400 rows of `hub.github_call_hour`), on a work VM with 1 core; its other figures were not recorded.
-- Measured: 2026-12-21 (the 271.2 ms, and cd7eda0) and 2026-12-22 (12a0c96) by #1914 at the hub (`agent_hub.http.timing`) on a work VM with 1 core and PostgreSQL 16; today's code reads at most 24 hours (`breakdown.MAX_HOURS`), at the volume of [M67](#m67) (20 budgets with 300 labels in each of 720 hours, 4,320,000 rows; 288,000 task rows).
+- Measured: 2026-12-21 (the 271.2 ms, and cd7eda0) and 2026-12-22 (12a0c96) by #1914 at the hub (`agent_hub.http.timing`) on a work VM with 1 core and PostgreSQL 16; today's code reads at most 24 hours (`breakdown.MAX_HOURS`), at the volume of [M68](#m68) (20 budgets with 300 labels in each of 720 hours, 4,320,000 rows; 288,000 task rows).
   100 requests a run, median / p99 / slowest in ms, none over 100 ms: on cd7eda0 42.29 / 51.58 / 59.31, 42.62 / 48.49 / 68.54, 43.34 / 67.15 / 67.95, 42.17 / 57.64 / 60.75; on 12a0c96 serially under coverage (`tests/platform/hub/monitoring/test_github_breakdown_read_timing.py`) 48.46 / 65.93 / 86.79, 43.58 / 48.13 / 65.78.
 - Repair: #1914 (open), the cap of the window to 24 hours (`breakdown.MAX_HOURS`, the request's `hours` 1 to 24), in its commit 7aad3acb; no run on CI yet.
   The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
@@ -2040,7 +2040,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The job `pulls.open_history` at the same volume, every statement of its pass: the counts (`overview.counts`) at most 3.3 ms, each page of 250 open pull requests with their responsible person (`history.PERSONS`) at most 2.8 ms.
 - Measured: 2026-12-19 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/pulls/routes/test_open_history_timing.py` on a work VM with 2 cores and PostgreSQL 16; the test asserts every request and every statement within 100 ms.
 
-### M67
+### M68
 
 - Calls of #1914 (ADR-1914): `GET /v1/platform/github-capacity?hours=168` and every pass of the job `github_budgets.hub_meter`.
 - `GET /v1/platform/github-capacity/breakdown` (24 hours, top 25), measured with them, is the violation [V61](#v61): its earlier code went over 100 ms; its figures below share this entry's scene.
@@ -3025,7 +3025,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/platform/enrollments` | root | plain | not measured |
 | GET | `/v1/platform/fleet` | browser | plain | violation [V43](#v43) |
 | GET | `/v1/platform/github-budgets` | browser | plain | not measured |
-| GET | `/v1/platform/github-capacity` | browser | plain | holds [M67](#m67) |
+| GET | `/v1/platform/github-capacity` | browser | plain | holds [M68](#m68) |
 | GET | `/v1/platform/github-capacity/breakdown` | browser | plain | violation [V61](#v61) |
 | GET | `/v1/platform/github-hooks` | browser | plain | not measured |
 | POST | `/v1/platform/github-hooks` | browser | plain | not measured |
