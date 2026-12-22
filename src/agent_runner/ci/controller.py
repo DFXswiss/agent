@@ -101,12 +101,12 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
-   JSON pointer of the problem. The file is read again on every poll for each head the controller follows
-   (conditional requests): when the base changed it, the head's unfinished checks end (`superseded`, their statuses
-   `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again as a new one. The key
-   of each check carries a digest of the definition (`Head.version`), so the runner never joins a check of an
-   earlier definition. Statuses an earlier definition left on the head stay until its next head; the merge gate does
-   not count them.
+   JSON pointer of the problem. The file is read again on every poll, once per base branch for every head of that
+   base the poll handles (`definitions`; conditional requests): when the base changed it, the head's unfinished
+   checks end (`superseded`, their statuses `error` "superseded by a changed .agent/ci.json on the base") and the
+   head is checked again as a new one. The key of each check carries a digest of the definition (`Head.version`), so
+   the runner never joins a check of an earlier definition. Statuses an earlier definition left on the head stay
+   until its next head; the merge gate does not count them.
 4. **Archive**: the head's tarball into the spool (`<spool>/<random>.tar.gz`, `AppGitHub.archive`), deleted when every
    check of the head has ended. Each check gets the status `pending` ("queued") and the head is audited `accepted`.
 5. **Migration numbers** (HOT-54, `migrations.MigrationGate`): every open pull request of a base that declares
@@ -1132,6 +1132,10 @@ class Controller:
     light_config: dict[str, tuple[float, tuple[str, ...] | None]] = field(default_factory=dict)
     """Repository key -> when `_light_of` read its trusted `lifecycle.light_workflows` (its clock) and the answer;
     read again after `poll_seconds`."""
+    definitions: dict[tuple[str, str], bytes | None] = field(default_factory=dict)
+    """`(repository key, base)` -> `.agent/ci.json` on that base as this poll read it (None: the base has none), so
+    each base's definition is read once per poll, not once per pull request (`_definition`); emptied when a poll
+    begins. A failed read is not kept: the next pull request of the poll asks again."""
     ledger_loaded: bool = False
     ledger_text: str | None = None
     """The ledger as last written (`_save_ledger` writes only a change)."""
@@ -1212,6 +1216,7 @@ class Controller:
         heads (after a restart every head is new) never holds up a release. While the poll takes longer than a tick,
         the ticks go on between its heads (`_between`)."""
         self._load_ledger()
+        self.definitions.clear()  # every poll reads each base's definition anew (`_definition`)
         if self.advanced_at is None:
             self.advanced_at = self.clock()  # the first poll of a start, the longest, ticks after `TICK_S` as well
         complete = True
@@ -2081,13 +2086,20 @@ class Controller:
         self.log(f"ci.head_ended number={head.number} reason={reason}")
 
     async def _definition(self, repository: Repository, ref: str) -> tuple[bool, bytes | None]:
-        """`(read, file)`: `.agent/ci.json` on `ref`; a failed read is `(False, None)`, counted and asked again."""
+        """`(read, file)`: `.agent/ci.json` on `ref`, read at GitHub once per poll and base (`definitions`): every pull
+        request of that base in the poll is decided on the same file, as it was by a read per pull request while the
+        base did not move within the poll; a failed read is `(False, None)`, counted and asked again."""
+        key = (repository.key, ref)
+        if key in self.definitions:
+            return True, self.definitions[key]
         try:
-            return True, await self.github.definition(repository, ref)
+            found = await self.github.definition(repository, ref)
         except GitHubUnavailable as error:
             self.metrics.github["definition"] += 1
             self.log(f"ci.github_failed call=definition error={error.kind}")
             return False, None
+        self.definitions[key] = found
+        return True, found
 
     async def _pull(self, repository: Repository, pull: Pull) -> None:
         key = (repository.key, pull.number)
