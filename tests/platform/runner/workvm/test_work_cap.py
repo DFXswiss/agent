@@ -377,7 +377,7 @@ def test_a_test_run_above_the_cap_is_refused_before_its_vm(world: World, cpus: i
     async def body(vms: WorkVms) -> OperationFailed:
         capped(vms, ALL)
         with pytest.raises(OperationFailed) as caught:
-            await runs_for(vms).execute(ctx({"kind": "unit", "command": "jest", "cpus": cpus}))
+            await runs_for(vms).execute(ctx({"kind": "unit", "command": "make", "cpus": cpus}))
         return caught.value
 
     failed = world.run(body)
@@ -419,7 +419,7 @@ def test_a_test_run_without_a_size_or_of_one_core_runs_on_one_core(world: World,
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         capped(vms, ALL)
-        return await runs_for(vms).execute(ctx({"kind": "unit", "command": "jest", **params}))
+        return await runs_for(vms).execute(ctx({"kind": "unit", "command": "make", **params}))
 
     result = world.run(body)
     assert result["resources"]["cpus"] == 1
