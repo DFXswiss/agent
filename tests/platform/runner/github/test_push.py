@@ -75,11 +75,29 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
             f"GET /repos/{REPO}/git/ref/heads/work",
             f"GET /repos/{REPO}/compare/{first}...{second}",
             f"PATCH /repos/{REPO}/git/refs/heads/work",
-            f"GET /repos/{REPO}/commits/{second}",  # only the new commit: `first` was the branch's head
+            # no `GET .../commits/{second}`: the compare listed the new commit with its verification
         ]
         assert forward.result is not None
         assert forward.result["commits"] == [{"sha": second, "verification": valid}]
         assert refs(github)["refs/heads/work"] == second
+        third = await committed(r, sid, "work", "three\n", checkout=False)
+        refs(github)["refs/heads/side"] = third  # so the next commit's parent is `third`, which no push read yet
+        fourth = await committed(r, sid, "side", "four\n", checkout=False)
+        start = len(r.journal())
+        two = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": fourth})
+        assert two.state == "succeeded", two.answer
+        assert two.result is not None
+        assert two.result["commits"] == [
+            {"sha": fourth, "verification": valid},
+            {"sha": third, "verification": valid},
+        ]
+        # two brought commits, one compare and no read of a commit: before, each commit was read once more
+        assert [line for line in r.journal()[start:] if line.startswith("GET")] == [
+            f"GET /repos/{REPO}",
+            f"GET /repos/{REPO}/git/ref/heads/work",
+            f"GET /repos/{REPO}/compare/{second}...{fourth}",
+        ]
+        second = fourth
         start = len(r.journal())
         same = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": second})
         assert same.state == "succeeded"
@@ -111,9 +129,16 @@ def test_push_of_a_diverged_commit_and_of_a_foreign_commit(store_dsn: str, start
 
 
 def mocked(
-    store_dsn: str, tmp_path: Path, handle: Any, expect: tuple[str, str | None], *, html_url: str = PUBLIC + "/o/r"
+    store_dsn: str,
+    tmp_path: Path,
+    handle: Any,
+    expect: tuple[str, str | None],
+    *,
+    html_url: str = PUBLIC + "/o/r",
+    results: list[Any] | None = None,
 ) -> None:
-    """A push of a commit recorded as created by this task, against `handle` (None: a repository answer)."""
+    """A push of a commit recorded as created by this task, against `handle` (None: a repository answer); the
+    operation's result is appended to `results`."""
     sha = "c" * 40
 
     def route(request: httpx.Request) -> httpx.Response:
@@ -134,8 +159,53 @@ def mocked(
             )
         op = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": sha})
         assert (op.state, op.error_code) == expect, op.answer
+        if results is not None:
+            results.append(op.result)
 
     run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+VALID = {"verified": True, "reason": "valid"}
+READ = {"verified": False, "reason": "bad_email"}
+"""The verification the mock answers to a read of the commit itself, so a result shows where it came from."""
+LISTED = {"sha": "c" * 40, "commit": {"verification": VALID}, "parents": [{"sha": "b" * 40}]}
+
+
+@pytest.mark.parametrize(
+    ("commits", "reads", "verification"),
+    [
+        # the commit as GitHub's compare lists it: taken from there, no read of it
+        ([LISTED], 0, VALID),
+        # entries of another form are left out and the commit is read as before
+        ([{**LISTED, "sha": "C" * 40}], 1, READ),
+        ([{**LISTED, "commit": {}}], 1, READ),
+        ([{**LISTED, "parents": None}], 1, READ),
+        (["c" * 40], 1, READ),
+        (None, 1, READ),
+    ],
+)
+def test_the_verification_of_a_brought_commit_comes_from_the_compare(
+    store_dsn: str, tmp_path: Path, commits: Any, reads: int, verification: dict[str, Any]
+) -> None:
+    read: list[str] = []
+    results: list[Any] = []
+
+    def handle(request: httpx.Request) -> httpx.Response | None:
+        if request.url.path.endswith("/git/ref/heads/work"):
+            return ref_answer("b" * 40)
+        if "/compare/" in request.url.path:
+            answer: dict[str, Any] = {"status": "ahead"}
+            return httpx.Response(200, json=answer if commits is None else {**answer, "commits": commits})
+        if request.method == "PATCH":
+            return httpx.Response(200, json={"object": {"sha": "c" * 40}})
+        if "/commits/" in request.url.path:
+            read.append(request.url.path)
+            return httpx.Response(200, json={**LISTED, "commit": {"verification": READ}})
+        return None
+
+    mocked(store_dsn, tmp_path, handle, ("succeeded", None), results=results)
+    assert len(read) == reads
+    assert results[0]["commits"] == [{"sha": "c" * 40, "verification": verification}]
 
 
 def ref_answer(sha: str) -> httpx.Response:

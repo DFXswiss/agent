@@ -337,6 +337,14 @@
         "local": true
       }
     },
+    "e93_agent_db_authority": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "conflict_free_start": {
       "environments": {
         "dev": false,
