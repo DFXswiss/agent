@@ -885,6 +885,10 @@ def _is_uuids(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(item, UUID) for item in value)
 
 
+def _is_ints(value: object) -> bool:
+    return isinstance(value, list) and all(_is_int(item) for item in value)
+
+
 Encoder = tuple[Callable[[object], bool], Callable[[Any], object]]
 _ENCODERS: Mapping[str, Encoder] = {
     "uuid": (lambda value: isinstance(value, UUID), str),
@@ -913,6 +917,8 @@ _ENCODERS: Mapping[str, Encoder] = {
     "text[]": (_is_texts, _same),
     # the sessions of a vault item's VM use (ADR-904), the orgs a fill could not reach yet: the strings of their IDs
     "uuid[]": (_is_uuids, lambda value: [str(item) for item in value]),
+    # GitHub's IDs of the labels of a pull request of the mirror (ADR-2032 S3a; no export carries the mirror's tables)
+    "int8[]": (_is_ints, _same),
 }
 
 
@@ -1000,6 +1006,12 @@ def _uuids(value: object) -> list[UUID]:
     return [_uuid(item) for item in value]
 
 
+def _integers(value: object) -> list[int]:
+    if not isinstance(value, list):
+        raise _Invalid()
+    return [_integer(item) for item in value]
+
+
 _DECODERS: Mapping[str, Callable[[object], object]] = {
     "uuid": _uuid,
     "text": _text,
@@ -1017,6 +1029,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "numeric": _decimal,
     "text[]": _texts,
     "uuid[]": _uuids,
+    "int8[]": _integers,
 }
 
 
