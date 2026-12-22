@@ -23,8 +23,9 @@ Amended 2026-12-22 (merged and closed pull requests counted as open on the "Pull
 that the hub keeps as open, whose watch row names a pull request the hub's records tie to the task and the hub's
 reader keeps ended in a repository it keeps current, gets that end (`merged` or `closed`) on its watch row from the
 hub itself (`watch.reader_ended`, the job `contexts.pr_watch_outcomes`) - no device is asked and nothing is read at
-GitHub (KONZEPT E-88, E-93), the task stays closed; every other link of a closed task keeps its last state and stays
-open (§4).
+GitHub (KONZEPT E-88, E-93), the task stays closed; a stored `closed` the reader keeps open again (reopened) becomes
+`checking`, open again, and a stored `merged` is final; every other link of a closed task keeps its last state and
+stays open (§4).
 Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (2026-12-14): behind the feature switch `auto_fix_conflicts` the hub orders the fix of a conflict of a task's pull request as priority 1 (its sections 4 to 6), and the assignment item carries `auto_fix {open, fixing}`, whose pull requests get no conflict notice of the device's own (its sections 6 and 13).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
