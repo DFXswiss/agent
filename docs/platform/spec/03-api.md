@@ -4396,9 +4396,8 @@ In `deploy.target`, `by` is the person also when the person's own-identity agent
 A `deploy.entry` row of the device has the actor kind `anonymous`, a signature's row the actor kind `user`; an idempotent repeat of an entry writes no `deploy.entry` row, and the write log's `request.write` (`agent_hub.http.writelog`, ADR-063) is its audit.
 `deploy.auth_refused` names only the refusals after the target is known and active: `time_skew`, `signature_invalid` and `nonce_replayed`.
 A device request without its headers, with a malformed header or request line, or for an unknown or retired target writes no `deploy.auth_refused` row, nor does a refusal within the minute after one.
-Such a refused `POST .../proposals` or `PUT .../status` leaves the write log's `request.refused {method, route, status, code}`, and so does a `429` of the hourly limits of a write route (code `rate_limited`).
-A refused `GET .../entries` of the device, a `429` of the source's limit before the route and a `429` of the read limit for the device's `GET .../entries` leave no row.
-A member's refused or limited `GET .../entries` leaves its read row `read.deploy_target.entries` with the answer's status.
+Besides these rows the routes are audited like every route: a write by the write log of ADR-063 §1 (`request.write`, `request.refused` when the route committed no row of the outcome; refusals before a principal is known and the source's `429` not), and a member's read that reached the route by its read row (`read.deploy_target.entries` with the result of the answer).
+The device's requests are anonymous, so its reads leave no read row.
 No `deploy.*` audit row holds a text, a signature, a label or a repository.
 
 Not built yet (ADR-849 steps 6 to 8): the approval page `/deploy/<target>/<request ID>`, the agent tool's `deploy pending` and `deploy sign`, and the attention record of an open request with its notification `deploy.attention`.
