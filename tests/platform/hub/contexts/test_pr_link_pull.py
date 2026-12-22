@@ -544,9 +544,7 @@ def test_a_claim_another_process_holds_reads_nothing(ops: Ops, core_org: CoreOrg
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 2
 
 
-def test_the_settling_waits_for_no_link_and_no_watch_row_another_transaction_holds(
-    ops: Ops, core_org: CoreOrg
-) -> None:
+def test_the_settling_waits_for_no_link_and_no_watch_row_another_transaction_holds(ops: Ops, core_org: CoreOrg) -> None:
     """Review 1 of 2f6e4aef: a person's unlink or assignee change holds the link `FOR UPDATE` and waits for the audit
     lock, which a member's naming holds while it waits for the naming row; a settling that held that naming row and
     waited for the link closed the cycle. The settling now takes the link `FOR KEY SHARE SKIP LOCKED` first and the
@@ -567,8 +565,23 @@ def test_the_settling_waits_for_no_link_and_no_watch_row_another_transaction_hol
             with transaction(ops.hub.pool) as connection:
                 connection.execute("SET LOCAL lock_timeout = '1s'")
                 assert linked.settle(connection, at(ops)) == []
+    # Review 1 of 9eb24469: a device's report that inserted the missing watch row and has not committed holds the link
+    # `FOR KEY SHARE` (its foreign key); the settling locks such a link `FOR UPDATE SKIP LOCKED` before it inserts, so
+    # it does not wait for that insert either, and it settles the row the report committed in the next pass
+    with ops.hub.pool.connection() as report, report.transaction():
+        report.execute(
+            "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at) VALUES (%s, 1, %s,"
+            " 'checking', now(), now())",
+            (ops.scene.wg, TAG),
+        )
+        with transaction(ops.hub.pool) as connection:
+            connection.execute("SET LOCAL lock_timeout = '1s'")
+            assert [(row[2], row[3]) for row in linked.settle(connection, at(ops))] == [(OTHER, "merged")]
     with transaction(ops.hub.pool) as connection:
-        assert sorted(row[2] for row in linked.settle(connection, at(ops))) == sorted([TAG, OTHER])
+        assert [(row[2], row[3]) for row in linked.settle(connection, at(ops))] == [(TAG, "merged")]
+    assert ops.desk.rows("SELECT tag, state FROM hub.pr_link_watch ORDER BY tag") == sorted(
+        [(TAG, "merged"), (OTHER, "merged")]
+    )
 
 
 def linked_tag(number: int) -> str:

@@ -69,10 +69,13 @@ told. An open task's links stay the watching device's (ADR-608): this job never 
 **Locks** of every path that writes these rows, and why no two of them wait for each other in a cycle:
 
 - the settling (`_SETTLE`): the links (`hub.pr_link`) `FOR KEY SHARE`, then their naming rows (`hub.pr_link_pull`)
-  `FOR UPDATE`, then their existing watch rows (`hub.pr_link_watch`) `FOR UPDATE`, each in key order and
-  `SKIP LOCKED`, no audit lock: it never waits for a row another transaction holds (a link a person changes, a name a
-  member replaces or a watch row a report writes meanwhile is left to the next pass), so it is part of no cycle; the
-  state comes from the locked naming row;
+  `FOR UPDATE`, then their existing watch rows (`hub.pr_link_watch`) `FOR UPDATE`, then the links without a watch row
+  `FOR UPDATE`, each in key order and `SKIP LOCKED`, no audit lock. It updates only the watch rows it locked, and
+  inserts a missing one only under its link's `FOR UPDATE` (a transaction that inserted that row and has not committed
+  holds the link `FOR KEY SHARE` through the foreign key, so the link is skipped; a row committed meanwhile is not
+  overwritten, `ON CONFLICT DO NOTHING`). So it never waits for a row another transaction holds or inserts (a link a
+  person changes, a name a member replaces or a watch row a report writes meanwhile is left to the next pass) and is
+  part of no cycle; the pull request's state comes from the locked naming row, the watch's from the locked watch row;
 - a member's naming (`named_by_member`) and a device's involvement row (`agent_hub.contexts.involvement.register`):
   the audit lock, then the naming row (on a rename then its watch row, `_REOPENED`); neither locks a link row;
 - a person's unlink, assignee change or link (`agent_hub.contexts.store`, as on develop): the link `FOR UPDATE`, then
@@ -485,28 +488,40 @@ def _settle_sql() -> LiteralString:
         + ') ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" LIMIT %(max)s FOR KEY SHARE OF l SKIP LOCKED),'
         # 2. their naming rows, `FOR UPDATE` in key order without waiting (a member's rename is left to the next pass);
         # the state is taken from the locked row, so a rename committed meanwhile is read in its new, unread form
-        " named AS (SELECT p.wg_id, p.epoch, p.tag, "
+        " named AS MATERIALIZED (SELECT p.wg_id, p.epoch, p.tag, "
         + state1
-        + " AS pull, w.state AS kept FROM links k"
+        + " AS pull, w.tag IS NULL AS missing FROM links k"
         " JOIN hub.pr_link_pull p ON p.wg_id = k.wg_id AND p.epoch = k.epoch AND p.tag = k.tag"
         + _PULL.format(**second)
         + ' ORDER BY p.wg_id, p.epoch, p.tag COLLATE "C" FOR UPDATE OF p SKIP LOCKED),'
         # 3. their existing watch rows, `FOR UPDATE` in key order without waiting (one a device's report holds is left
-        # to the next pass); a link without a watch row gets one inserted
-        " watched AS (SELECT w.wg_id, w.epoch, w.tag FROM hub.pr_link_watch w"
+        # to the next pass); the state is read under that lock
+        " watched AS MATERIALIZED (SELECT w.wg_id, w.epoch, w.tag, w.state FROM hub.pr_link_watch w"
         " JOIN named n ON n.wg_id = w.wg_id AND n.epoch = w.epoch AND n.tag = w.tag"
         ' ORDER BY w.wg_id, w.epoch, w.tag COLLATE "C" FOR UPDATE OF w SKIP LOCKED),'
-        " due AS (SELECT n.wg_id, n.epoch, n.tag, CASE WHEN n.pull = 'open' THEN 'checking' ELSE n.pull END AS state"
-        " FROM named n LEFT JOIN watched v ON v.wg_id = n.wg_id AND v.epoch = n.epoch AND v.tag = n.tag"
-        " WHERE (n.kept IS NULL OR v.tag IS NOT NULL) AND n.kept IS DISTINCT FROM 'merged'"
-        " AND ((n.pull IN ('merged', 'closed') AND n.kept IS DISTINCT FROM n.pull)"
-        " OR (n.pull = 'open' AND n.kept = 'closed')))"
-        # 4. the writes of the watch rows, in key order
-        " INSERT INTO hub.pr_link_watch AS w (wg_id, epoch, tag, state, checked_at, polled_at)"
-        ' SELECT wg_id, epoch, tag, state, %(now)s, %(now)s FROM due ORDER BY wg_id, epoch, tag COLLATE "C"'
-        " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, checked_at = EXCLUDED.checked_at,"
-        " conflict_key = NULL, conflict_since = NULL, reason = NULL"
-        " RETURNING w.wg_id, w.epoch, w.tag, w.state",
+        # 4. the links without a watch row, `FOR UPDATE` in key order without waiting: a transaction that inserted
+        # their watch row and has not committed holds the link `FOR KEY SHARE` (the foreign key), so it is left to the
+        # next pass, and no other insert can start before this one commits
+        " fresh AS MATERIALIZED (SELECT l.wg_id, l.epoch, l.tag FROM hub.pr_link l"
+        " JOIN named n ON n.wg_id = l.wg_id AND n.epoch = l.epoch AND n.tag = l.tag"
+        " WHERE n.missing AND n.pull IN ('merged', 'closed')"
+        ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR UPDATE OF l SKIP LOCKED),'
+        # 5. the writes: the locked watch rows by their locked state, a missing one inserted (a row committed since
+        # the statement began is left to the next pass)
+        " updated AS (UPDATE hub.pr_link_watch w SET state = d.state, checked_at = %(now)s, conflict_key = NULL,"
+        " conflict_since = NULL, reason = NULL FROM (SELECT v.wg_id, v.epoch, v.tag,"
+        " CASE WHEN n.pull = 'open' THEN 'checking' ELSE n.pull END AS state FROM watched v"
+        " JOIN named n ON n.wg_id = v.wg_id AND n.epoch = v.epoch AND n.tag = v.tag"
+        " WHERE v.state IS DISTINCT FROM 'merged' AND ((n.pull IN ('merged', 'closed') AND v.state IS DISTINCT FROM"
+        " n.pull) OR (n.pull = 'open' AND v.state = 'closed'))) d"
+        " WHERE w.wg_id = d.wg_id AND w.epoch = d.epoch AND w.tag = d.tag"
+        " RETURNING w.wg_id, w.epoch, w.tag, w.state),"
+        " inserted AS (INSERT INTO hub.pr_link_watch AS w (wg_id, epoch, tag, state, checked_at, polled_at)"
+        " SELECT n.wg_id, n.epoch, n.tag, n.pull, %(now)s, %(now)s FROM named n"
+        " JOIN fresh f ON f.wg_id = n.wg_id AND f.epoch = n.epoch AND f.tag = n.tag"
+        ' ORDER BY n.wg_id, n.epoch, n.tag COLLATE "C" ON CONFLICT (wg_id, epoch, tag) DO NOTHING'
+        " RETURNING w.wg_id, w.epoch, w.tag, w.state)"
+        " SELECT wg_id, epoch, tag, state FROM updated UNION ALL SELECT wg_id, epoch, tag, state FROM inserted",
     )
 
 
@@ -514,7 +529,9 @@ _SETTLE: LiteralString = _settle_sql()
 """Settle the links of closed tasks by the state of their named pull request (module docstring, "Settling"): the
 reader's for a repository the hub keeps current, the hub's own read for every other one; at most `SETTLE_MAX`. Its
 locks (module docstring, "Locks"): the links `FOR KEY SHARE`, their naming rows `FOR UPDATE`, their existing watch rows
-`FOR UPDATE`, each in key order and `SKIP LOCKED`; it never waits for a row another transaction holds."""
+`FOR UPDATE`, the links without a watch row `FOR UPDATE`, each in key order and `SKIP LOCKED`; it updates only the watch
+rows it locked and inserts a missing one only under its link's lock, so it never waits for a row another transaction
+holds or inserts."""
 
 
 def settle(connection: Connection, now: datetime) -> list[tuple[UUID, int, str, str]]:

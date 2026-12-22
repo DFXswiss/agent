@@ -73,7 +73,7 @@ amendment 1 (`hub.core_pull_ignore`, a person's ignored core pull requests, #111
 and a listed core repository, `hub.core_pull_ignore` through its row of `hub.core_pull`.
 Everything else of this ADR stays: no other pull request table at the hub or in the runner store, and for every other
 repository the hub holds no plaintext pull request data (the link tables above keep only opaque tags, sealed bodies
-and states).
+and states); amended for `hub.pr_link_pull` below.
 `tests/platform/hub/operations/test_register.py::test_no_pull_request_table` pins both.
 
 ## Amendment (2026-12-22, ADR-1316 D-2)

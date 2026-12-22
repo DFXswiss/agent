@@ -238,6 +238,7 @@ The hub joins a core pull request to its task from three sources, the first that
 
 1. **Operation**: when a device registers a pull request involvement (`POST /v1/device/pr-involvement`, ADR-650) for an operation on a core repository, it adds `pull: {repo, number}` in the clear; the hub writes `hub.core_pull_task` (task, session, operation, role, time).
    The device learns the list of core repositories from `GET /v1/device/core-repos` (the hub decides, E-76); for every other repository nothing changes and only the sealed tag is sent.
+   Amended 2026-12-22 by decision D-2 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md): the list also names every repository the core organization's installation reaches, and the device sends `pull` for those too; the hub writes `hub.core_pull_task` only for a listed coordinated core repository and keeps every sent `pull` with the row's tag in `hub.pr_link_pull` (repository and number).
 2. **Title**: a title that starts with the first 8 hex digits of a task ID of the organization and ` - ` (the convention of the organization's pull requests), when exactly one task of the organization matches; `source: "title"`.
 3. **None**: the answer says `task: null`.
 
@@ -254,6 +255,7 @@ The first rule that applies decides, and the answer names it as `via`:
 A row whose task no longer exists is skipped.
 The answer carries the task's number, state, `last_activity_at` and `living` (ADR-1035 section 6) and `via`.
 Privacy effect: for the core repositories only, the hub sees which task worked on which pull request; for every other repository the link stays sealed as before.
+Amended 2026-12-22 by decision D-2 of ADR-1316: for a named link of another repository the installation reaches, `hub.pr_link_pull` keeps the repository, the number and the hub's own read of it (`open`, `merged`, `closed`), so the hub sees which link names which pull request there too; the tag and the sealed body stay sealed, and the hub keeps no title, branch, head or path of such a pull request.
 
 ### 7. The read: one indexed query, below 100 ms
 
@@ -323,6 +325,7 @@ Section 10 (the owner's checklist): retired as a whole; `agent-platform repo wat
 - **[ADR-538](538-a-runner-is-only-hardware.md)**: the read of the core repositories' pull requests is no function of the central executor; it runs in the hub.
 - **[ADR-798](798-github-limit-never-holds-up-work.md) addendum 1**: the event `pull_request_review_comment` is added, and the hub hands the routed fields of a core repository's delivery to its own reader besides the feed.
   The owner's option A of 2026-12-09 ("the hub stores no repository, SHA, number or state in plaintext", A1.3a) stays for the stored deliveries and for every other repository; for the core repositories the decision of 2026-12-14 is the younger one ([E-01](../KONZEPT.md#e-01)).
+  Amended 2026-12-22 by decision D-2 of ADR-1316: a linked pull request named into `hub.pr_link_pull` keeps its repository, number and state (`open`, `merged`, `closed`) in plaintext for every repository the installation reaches; option A still covers the stored deliveries, every SHA, title, branch and path of such a pull request and every pull request no link names.
 - **[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)** and [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md): a device's involvement row of a core repository carries the repository and number in the clear.
 - **[A25](../KONZEPT.md#a-25)** ("die Hub-Anwendung bleibt blind ..., bis der Auftraggeber anders entscheidet") and [§5 Punkt 2](../KONZEPT.md#k-5-b2): the owner decided otherwise for the pull requests of the core repositories.
   A25 carries the note "Geändert durch E-83"; §5 Punkt 2 belongs to Part A, whose wording stays as the owner wrote it (`tests/platform/test_konzept.py`), so E-83's "Bezug" records its change.
