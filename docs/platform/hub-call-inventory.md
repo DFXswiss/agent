@@ -2267,6 +2267,18 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Earlier figures of 2026-12-19 on a work VM with 4 cores (calls 18.0 and 17.2 ms, statements 3.3 ms, a step 10.6 ms) were taken with a join that did not require the joining entry.
 - #1811 named it M60, which #1751 took on develop first, then M61, which #1830 took on develop first (M62 to M64 by #1828 and #1831), then M65, which #1948 took on develop first; the ID is M66.
 
+### M67
+
+- Calls: the person's step confirmation of ADR-1750 gap G1 (behind `step_confirmation`), measured around the hub app's whole ASGI stack, 100 calls each after 10 warm ones, slowest / p99 / median in ms; 0 of 600 over 100 ms (`tests/platform/hub/stepconfirm/test_step_confirmation_timing.py`).
+- Volume: 200,000 rows of `hub.step_confirmation` of other users and agents, used, declined and expired, and 2,000 rows of the measured user and agent on other targets.
+- The gate refusing a new request of an agent (a new row with the decisive fields of its body, its audit and the refusal): 4.6 / 4.6 / 2.7; naming the same open request again: 4.3 / 4.3 / 1.5; consuming a confirmed request and admitting it: 5.3 / 5.3 / 3.2.
+- `GET /v1/me/step-confirmations` with 50 open confirmations, each with its decisive fields, and the cut: 2.2 / 2.2 / 1.5.
+- `POST /v1/me/step-confirmations/{confirmation_id}/confirm` with a fresh passkey assertion: 5.7 / 5.7 / 3.0.
+- `POST /v1/me/step-confirmations/{confirmation_id}/decline`: 3.2 / 3.2 / 2.2.
+- Statements on a new connection, first and warm execution in ms: the consumption 0.7 and 0.1, the lookup of the open or declined request 0.6 and 0.1, the insert 0.4 and 0.1, the person's open list 0.9 and 0.2.
+- Measured: 2026-12-21 on a work VM with 1 core and PostgreSQL 16, head of #1840 with the decisive fields of the body (after fa1dd32).
+- #1840 named it M62, then M65, which #1948 took on develop first, then M66, which #1811 took on develop first; the ID is M67.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only on a small scene, or only as a percentile, with no request or statement over 100 ms recorded: not held at a volume like production's; a recorded request or statement over 100 ms makes it a violation instead (owner order of 2026-12-19).
@@ -2785,6 +2797,9 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/me/recovery/begin` | browser | plain | not measured |
 | DELETE | `/v1/me/registration` | browser | plain | partly measured [P5](#p5) |
 | PUT | `/v1/me/settings` | browser | plain | violation [V25](#v25) |
+| GET | `/v1/me/step-confirmations` | browser | plain | holds [M67](#m67) |
+| POST | `/v1/me/step-confirmations/{confirmation_id}/confirm` | browser | plain | holds [M67](#m67) |
+| POST | `/v1/me/step-confirmations/{confirmation_id}/decline` | browser | plain | holds [M67](#m67) |
 | GET | `/v1/me/subscriptions` | browser | plain | violation [V10](#v10) |
 | GET | `/v1/me/subscriptions/summary` | browser | plain | violation [V11](#v11) |
 | GET | `/v1/me/subscriptions/usage` | browser | plain | not measured |
