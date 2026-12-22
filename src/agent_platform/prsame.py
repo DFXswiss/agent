@@ -73,8 +73,8 @@ def register(tree: Tree) -> None:
         group,
         "same",
         _same,
-        "count each open pull request of a workgroup once: name the tags of every pull request linked under several"
-        " key epochs, so the hub counts its oldest link only (--dry-run lists them)",
+        "count each open pull request of a workgroup once: name the tags of every pull request with more than one"
+        " open link, so the hub counts its oldest link only (--dry-run lists them)",
         writes=True,
         example="agent-platform pr same --wg <wg_id>",
         words="doppelt mehrfach gezählt duplikat pullrequest zählen schlüssel rotation pr same duplicate repeated"

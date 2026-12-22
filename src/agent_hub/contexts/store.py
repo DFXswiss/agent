@@ -1104,7 +1104,7 @@ def open_counts(
     as `_stale`) from the rows of every counted open link (`every`, index 6 the creation time) - the very rows and line
     of `stale_people`, so its numbers add up to `stale` exactly -, `conflict` (`watch`) and `waiting`
     (`automerge.WAITING_SQL`, the rule of `automerge.view`) from one aggregate and `untold` from `untold_count_of`
-    (the aggregate of `watch.untold_count` with `same.COUNTED`). No figure reads every open link's facts one by one
+    (the aggregate `watch._UNTOLD_COUNT` with `same.COUNTED`). No figure reads every open link's facts one by one
     (ADR-1191 section 6: before, the first page read the watch, untold and auto-merge facts of every open link,
     230-710 ms at 400). With `person` every figure counts only that responsible person's links (`person_filter`;
     `every` is filtered by the caller). With `opened_before` (the age filter) every figure counts only the links whose
@@ -1137,7 +1137,7 @@ def untold_count_of(
     person: UUID | None,
     keys: tuple[list[int], list[str]] | None = None,
 ) -> int:
-    """`untold` of `counts`: without `person` and `keys` the aggregate of `watch.untold_count` over the counted link of
+    """`untold` of `counts`: without `person` and `keys` the aggregate `watch._UNTOLD_COUNT` over the counted link of
     each pull request (`same.counted`, contracts/changes/PR-LINK-SAME.md); with `person` (the query `person`
     of the feature `pulls_one_page`) the same aggregate of `watch` (its statement unchanged, `watch._UNTOLD_COUNT`) with
     one more condition, the responsible person of the link `l` by the rule of `responsible_sql` over its task `t`, which
