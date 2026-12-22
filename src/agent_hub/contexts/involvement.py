@@ -224,9 +224,9 @@ def register(
             recorder.unchanged()
         return True
     # the rows of the pull request's links are locked before the audit lock (the lock order of the link writers,
-    # `watch._reread`); the second pass after the link takes only the row this request inserted
-    places = [(epoch, tag), *aliases]
-    early = same.record(connection, session.wg_id, places) if aliases else []
+    # `watch._reread`); under the audit lock only the link this request inserted is marked (`same.join`, the row the
+    # insert holds), no other link is locked
+    links = same.marked(connection, session.wg_id, [(epoch, tag), *aliases]) if aliases else None
     # the audit lock before the link: the link of a working role takes its task's lock and the repository's lock
     # (migration `20261214231556_core_pull_claimed`, its lock order), which a close or reopen of the task takes after
     # the audit lock - holding them while waiting for the audit lock would close a cycle with it
@@ -254,12 +254,16 @@ def register(
         session_id=session.session_id,
         device_id=device,
     )
+    inserted = False
     if role in LINKING:
         # a pull request the task works on that nothing links yet: the row's body (bound to the task and the session
         # as a device's link) becomes the task's link, so the conflict watch assigns it (ADR-608 amendment 2026-12-12)
-        store.new_link(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
-    if aliases:
-        _mark(connection, session, device, [*early, *same.record(connection, session.wg_id, places)], now=now)
+        inserted = store.new_link(
+            connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects
+        )
+    if links is not None:
+        joined = same.join(connection, session.wg_id, (epoch, tag), links) if inserted else []
+        _mark(connection, session, device, [*links.changes, *joined], now=now)
     return False
 
 

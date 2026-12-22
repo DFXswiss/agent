@@ -90,13 +90,29 @@ _MEMBERS = (
 request wait for each other instead of deadlocking): by the primary key and the partial index `pr_link_same`."""
 
 
+@dataclass(frozen=True)
+class Recorded:
+    """What `marked` did: the links it changed, the oldest link of the pull request it found (None: no link) and the
+    links it holds locked."""
+
+    changes: list[Change]
+    root: tuple[int, str] | None
+    held: frozenset[tuple[int, str]]
+
+
 def record(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]]) -> list[Change]:
     """Mark the links of one pull request among `places` (`(epoch, tag)` of the workgroup) with their oldest link
     (module docstring); the links changed, nothing for a pull request with fewer than two links or marked so already.
     The caller audits each change (`pr.same`)."""
+    return marked(connection, wg_id, places).changes
+
+
+def marked(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]]) -> Recorded:
+    """`record` with the oldest link it found and the links it locked, so a caller that inserts a link of the pull
+    request afterwards marks that one row alone (`join`) and locks no other link later."""
     named = list(dict.fromkeys((int(epoch), str(tag)) for epoch, tag in places))
     if len(named) < 2:
-        return []
+        return Recorded([], None, frozenset())
     params: dict[str, Any] = {"wg": wg_id, "epochs": [p[0] for p in named], "tags": [p[1] for p in named]}
     rows = connection.execute(_MEMBERS, params).fetchall()
     # the links marked before with a link found now belong to the same pull request: take their oldest link too
@@ -105,10 +121,13 @@ def record(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]
     if wider:
         params = {"wg": wg_id, "epochs": [p[0] for p in named + wider], "tags": [p[1] for p in named + wider]}
         rows = connection.execute(_MEMBERS, params).fetchall()
-    if len(rows) < 2:
-        return []
+    held = frozenset((int(row[0]), str(row[1])) for row in rows)
+    if not rows:
+        return Recorded([], None, held)
     oldest = min(rows, key=_age)
     root = (int(oldest[0]), str(oldest[1]))
+    if len(rows) < 2:
+        return Recorded([], root, held)
     changes: list[Change] = []
     for row in rows:
         key = (int(row[0]), str(row[1]))
@@ -121,18 +140,42 @@ def record(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]
             (None if target is None else target[0], None if target is None else target[1], wg_id, *key),
         )
         changes.append(Change(epoch=key[0], tag=key[1], task_id=row[2], same=target))
-    return changes
+    return Recorded(changes, root, held)
 
 
-def detach(connection: Connection, wg_id: UUID, root: tuple[int, str]) -> list[Change]:
-    """Before a person's link `root` is removed (`agent_hub.contexts.store.unlink`): the links marked with it take the
-    oldest of them as their counted link - it loses its mark, the others are marked with it -, so the pull request stays
-    in the open list; the links changed, nothing when no link is marked with `root`."""
-    rows = connection.execute(
-        "SELECT epoch, tag, task_id, created_at, same_epoch, same_tag FROM hub.pr_link WHERE wg_id = %s"
-        ' AND same_epoch = %s AND same_tag = %s ORDER BY epoch, tag COLLATE "C" FOR UPDATE',
-        (wg_id, *root),
-    ).fetchall()
+def join(connection: Connection, wg_id: UUID, key: tuple[int, str], found: Recorded) -> list[Change]:
+    """After `marked` found the pull request's links, the link `key` this transaction inserted (and so holds) is marked
+    with their oldest link: this one row only, so nothing else is locked once the audit lock is held. Nothing when
+    `marked` held `key` already (it marked it), found no other link, or `key` is the oldest."""
+    if found.root is None or key in found.held or key == found.root:
+        return []
+    row = connection.execute(
+        "UPDATE hub.pr_link SET same_epoch = %s, same_tag = %s WHERE wg_id = %s AND epoch = %s AND tag = %s"
+        " AND same_tag IS NULL RETURNING task_id",
+        (*found.root, wg_id, *key),
+    ).fetchone()
+    return [] if row is None else [Change(epoch=key[0], tag=key[1], task_id=row[0], same=found.root)]
+
+
+_HOLD = (
+    "SELECT epoch, tag, task_id, created_at, same_epoch, same_tag FROM hub.pr_link WHERE wg_id = %s"
+    " AND ((epoch = %s AND tag = %s) OR (same_epoch = %s AND same_tag = %s))"
+    ' ORDER BY epoch, tag COLLATE "C" FOR UPDATE'
+)
+"""A link and the links marked with it, locked in the one order of `_MEMBERS` (primary key and `pr_link_same`)."""
+
+
+def hold(connection: Connection, wg_id: UUID, root: tuple[int, str]) -> list[tuple[Any, ...]]:
+    """Lock the link `root` and every link marked with it in one statement, in the key order `record` locks in, before
+    anything of them changes (`agent_hub.contexts.store.unlink`): the links marked with `root`."""
+    rows = connection.execute(_HOLD, (wg_id, *root, *root)).fetchall()
+    return [row for row in rows if (int(row[0]), str(row[1])) != root]
+
+
+def detach(connection: Connection, wg_id: UUID, rows: Sequence[tuple[Any, ...]]) -> list[Change]:
+    """Before a person's link is removed (`agent_hub.contexts.store.unlink`): the links marked with it (`hold`) take
+    the oldest of them as their counted link - it loses its mark, the others are marked with it -, so the pull request
+    stays in the open list; the links changed, nothing when no link is marked with it."""
     if not rows:
         return []
     oldest = min(rows, key=_age)

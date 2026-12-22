@@ -730,14 +730,14 @@ def link_pr(
         raise _invalid("/epoch")
     places = [(epoch, tag), *aliases]
     # the rows of the pull request's links are locked before the audit lock of the link's own audit (the lock order of
-    # the link writers, `watch._reread`); the second pass takes only the row this request inserted, and the `pr.same`
-    # rows are appended after both
-    early = same.record(connection, session.wg_id, places) if aliases else []
+    # the link writers, `watch._reread`); after it only this request's link is marked (`same.join`: the row the insert,
+    # or `_link_pr`'s lock before its audit, holds), and the `pr.same` rows are appended last
+    found = same.marked(connection, session.wg_id, places) if aliases else None
     replayed = _link_pr(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
-    if aliases:
-        late = same.record(connection, session.wg_id, places)
+    if found is not None:
+        joined = same.join(connection, session.wg_id, (epoch, tag), found)
         actor = same.Actor("device", device, session.org_id, session_id=session.session_id, device_id=device)
-        same.audit(connection, session.wg_id, actor, [*early, *late], now=now)
+        same.audit(connection, session.wg_id, actor, [*found.changes, *joined], now=now)
     return replayed
 
 
@@ -1225,14 +1225,16 @@ def unlink(
     effects: Effects | None = None,
 ) -> None:
     """Remove a person's link (module docstring)."""
+    # the link and the links marked with it are locked in one statement, in the key order of `same.record`, before the
+    # audit lock (contracts/changes/PR-LINK-SAME.md)
+    marked = same.hold(connection, wg_id, (epoch, tag))
     row = _find(connection, wg_id, epoch, tag, lock=True)
     if row is None:
         raise HubError("not_found")
     if row[5] is None:
         raise HubError("id_conflict")
-    # the links marked with this one take the oldest of them as their counted link (contracts/changes/PR-LINK-SAME.md),
-    # their rows locked before the audit lock
-    moved = same.detach(connection, wg_id, (epoch, tag))
+    # the links marked with this one take the oldest of them as their counted link
+    moved = same.detach(connection, wg_id, marked)
     connection.execute("DELETE FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s", (wg_id, epoch, tag))
     org = _org_of(connection, wg_id)
     _user_audit(connection, user, (org, wg_id), now=now, action=UNLINKED, row=row)
