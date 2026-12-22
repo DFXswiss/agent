@@ -170,9 +170,13 @@ session ran on is gone), `blocked` and `deferred` (a central limit, or the devic
 (`quotas.subscription_state` with the family of the session's model, or a central limit, names a release),
 `not_released` (a subscription the session ran on that the rule no longer releases), and - for this session only,
 `limits.marks` - `refuses_model` (the access refused its model) and `runner_refused` (the runner of its device
-refused the order, `limits.refuse`). The runner's refusal also bars the owner's own
-record (`own_step`, and the second program's record in `program_step`) and DFX access (`platform_step`) on that device
-while it holds. A deferral holds for new
+refused the order, `limits.refuse`), and `rate_limited` (the access refused a request of this session with a `429`
+within `limits.DEFER`, `limits.rate_limited`; P1 of 2026-12-22: a deferral keeps every session on a crowded
+subscription and the answers of the others end every streak, so the refused session's continuation ran into the same
+refusal until a person wrote - it now takes the next candidate by the figure, or waits until the mark ends, staggered
+by `spread`; the hub decides again for it right after the push of the `429`, `agent_hub.models.outbox`). The
+runner's refusal also bars the owner's own record (`own_step`, and the second program's record in `program_step`)
+and DFX access (`platform_step`) on that device while it holds. A deferral holds for new
 placements only: the session that runs on a deferred subscription keeps it (`KEPT`), and a start whose candidates are
 all deferred waits until the first deferral ends (`WAITED`, `deferral`), as on a used-up one. A record on probation
 (`limits.probation`: a reading or an answered request ended its block, and no answered request on it was made after
@@ -278,16 +282,30 @@ OWN_CANDIDATE = "own"
 refused or needs a login, or eligible when it competed with the organization's subscriptions and lost."""
 NOT_ELIGIBLE, NOT_RELEASED, TOKEN, BLOCKED, DEFERRED = "not_eligible", "not_released", "token", "blocked", "deferred"
 REFUSES_MODEL, RUNNER_REFUSED = "refuses_model", "runner_refused"
-REASONS = (USED_UP, BLOCKED, DEFERRED, REFUSES_MODEL, TOKEN, NOT_RELEASED, NOT_ELIGIBLE, RUNNER_REFUSED)
+RATE_LIMITED = limits.RATE_LIMITED
+"""Excluded for this session only: it got a `429` on the subscription within `limits.DEFER` (`limits.rate_limited`).
+The session leaves it for the next eligible candidate by the selection figure, or waits until the mark ends."""
+REASONS = (
+    USED_UP,
+    BLOCKED,
+    DEFERRED,
+    REFUSES_MODEL,
+    TOKEN,
+    NOT_RELEASED,
+    NOT_ELIGIBLE,
+    RUNNER_REFUSED,
+    RATE_LIMITED,
+)
 """Why a candidate is excluded (ADR-818 section 3)."""
 STEP_WHY = {FREE: moves.RELEASED, USED_UP: moves.EXHAUSTED, MISSING: moves.REMOVED}
 REASON_WHY = {USED_UP: moves.EXHAUSTED, REFUSES_MODEL: moves.MODEL}
 """Why a session leaves the access of a step by its state, and a subscription of the organization by the reason it is
 excluded for (`agent_hub.models.moves.WHY`); anything else is `unusable`."""
-WAITED = frozenset({USED_UP, REFUSES_MODEL, DEFERRED})
+WAITED = frozenset({USED_UP, REFUSES_MODEL, DEFERRED, RATE_LIMITED})
 """The reasons with a release time a session without any other access waits for: a used-up subscription, one that
-refuses the session's model until the refusal's time has passed, and one that is deferred for new placements until
-its deferral ends."""
+refuses the session's model until the refusal's time has passed, one that is deferred for new placements until
+its deferral ends, and one that refused the session itself with a `429` until that mark ends (the wait is staggered by
+the session's own offset, `spread`)."""
 HELD = (USED_UP, BLOCKED, RUNNER_REFUSED)
 """The reasons of a subscription that exists and serves the session but cannot be used for a time nobody knows: used
 up without a known release, blocked by its provider until a new token or reading, refused by the runner of the device
@@ -973,6 +991,8 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     )
     marks = limits.marks_in(held, model=scope.model, device=scope.device)
     refusals = limits.refusals_in(held, model=scope.model)
+    # the subscriptions that refused this session itself with a `429` lately: it leaves them (`RATE_LIMITED`)
+    limited = limits.rate_limited(connection, scope.session, keys, scope.now)
     placed: dict[str, list[tuple[datetime, bool]]] = {}
     running: dict[str, list[tuple[datetime, bool]]] = {}
     for key, at, live, runs, since in connection.execute(PLACED, (keys, scope.session)).fetchall():
@@ -986,9 +1006,20 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     for draft in drafts:
         # what excludes it for this session only counts before a deferral, which a session on it would keep
         reason = marks.get(draft.key, draft.reason) if draft.reason in KEPT else draft.reason
+        if reason in KEPT and draft.key in limited:
+            # never kept: the session itself was refused on it, so its continuation must not run there again
+            reason = RATE_LIMITED
         # a subscription that refuses the session's model serves it again when the refusal's time has passed; a
         # refusal of the runner names no release here
-        until = refusals.get(draft.key) if reason == REFUSES_MODEL else draft.until if reason == draft.reason else None
+        until = (
+            refusals.get(draft.key)
+            if reason == REFUSES_MODEL
+            else limited[draft.key]
+            if reason == RATE_LIMITED
+            else draft.until
+            if reason == draft.reason
+            else None
+        )
         tried = _on_probation(unproven.get(draft.key), running.get(draft.key, ()))
         if reason is None and tried is not None and tried > scope.now:
             reason, until = DEFERRED, tried

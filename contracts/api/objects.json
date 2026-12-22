@@ -2088,6 +2088,7 @@
             "not_released",
             "not_eligible",
             "runner_refused",
+            "rate_limited",
             null
           ]
         },
