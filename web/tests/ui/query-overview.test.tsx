@@ -288,6 +288,8 @@ describe('the query field of the task overview (WM-11)', () => {
     fireEvent.click(screen.getByTestId('query.filters.keep'));
     expect(screen.queryByTestId('query.filters.confirm')).toBeNull();
     fireEvent.click(screen.getByTestId('query.filters.delete'));
+    // the confirmation is a named alert dialog (ADR-906 section 10, "Accessibility")
+    expect(screen.getByRole('alertdialog', { name: /^Delete the filter Ours\?/ })).toBeInTheDocument();
     await act(async () => {
       fireEvent.click(screen.getByTestId('query.filters.confirm-delete'));
     });

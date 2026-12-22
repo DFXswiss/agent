@@ -122,7 +122,8 @@ export function QueryBar({
         <input
           ref={input}
           id={`${id}-input`}
-          className={INPUT}
+          // a row of its own on a phone, so the query stays readable beside its buttons (ADR-906 section 10, "Phone")
+          className={`${INPUT} basis-full sm:basis-0`}
           value={draft}
           placeholder={t('query.placeholder')}
           spellCheck={false}
@@ -411,8 +412,15 @@ export function SavedFilters({
         </form>
       )}
       {confirm && own && (
-        <div className="flex flex-wrap items-center gap-2" role="alertdialog" data-testid="query.filters.confirm">
-          <p className="text-sm">{t('query.filters.confirm', { name: chosen.name })}</p>
+        <div
+          className="flex flex-wrap items-center gap-2"
+          role="alertdialog"
+          aria-labelledby={`${id}-confirm`}
+          data-testid="query.filters.confirm"
+        >
+          <p id={`${id}-confirm`} className="text-sm">
+            {t('query.filters.confirm', { name: chosen.name })}
+          </p>
           <button
             type="button"
             className={BUTTON}

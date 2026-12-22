@@ -1770,8 +1770,9 @@ What it settled:
 - **Parser, resolver, splitter, evaluator and the rule of days in the browser** (`web/src/core/query/parse.ts`, `plan.ts`, `days.ts`): the twins of `agent_platform.taskquery`, `queryplan` and `querydays`, tested against every file of `contracts/vectors/query/` but `extension.json` (which tests the hub, the agent tool and the schema) and against `contracts/query/fields.json`.
   A position counts code points of the normal form, never units of UTF-16; a sealed text is compared after Python's `str.strip`, whose white space the browser's `trim` does not share (`pythonStrip`); texts are ordered by their code points.
   A zone is read through the browser's time data (`Intl.DateTimeFormat`), and a wall time that does not exist or exists twice is read as `zoneinfo` reads it with `fold=0`.
-- **The zone a query names is the one the page sends** (`core/work/zone.ts` of WM-09): the browser's zone in the hub's form, UTC otherwise; the browser part is evaluated in the same zone.
+- **The zone a query names is the one the page sends** (`core/work/zone.ts` of WM-09): the browser's zone in the hub's form, UTC otherwise.
   The browser does not check a zone against the hub's list: a name the hub does not list is refused at `/tz` and read again without `tz`, for the UTC day, as the list of WM-09 does; the counters of a list with a query do the same.
+  The page remembers such a refusal (`markRefused`), and the browser part is evaluated in the zone the hub answered for (`servedZone`): the page's zone, or UTC once the hub refused it, so one query has one day.
 - **The query field** (`ui/screens/tasks/QueryBar.tsx`) stands on the task overview under the filter card, only while the hub has work management on, and keeps its text in the address (`?query=`), which a saved view does not keep.
   Its completion (`core/query/complete.ts`) offers what may stand at the caret - fields, operators, codes, names of the organization's sealed profiles, functions of the field's kind -, at most 20 at once; the parser and the resolver judge the text that is applied.
   A refusal names the character (counted from 1) or the field it concerns.
@@ -1782,6 +1783,8 @@ What it settled:
   A newest `task.fields` the browser cannot open locks the labels and the custom field values; the list and the table name the rows a lock passed over (`query.locked`).
 - **Names are those of the route's organization**: its workgroups, topics, people, labels, the statuses, resolutions and own types of work management and the custom fields of its topics; a key (`SEC-12`) is resolved by the hub to its task before the query is resolved (`core/work/keys.ts`), and a key it resolves to no task is a name the resolver does not know.
 - **Saved filters** (`core/query/filters.ts`): listed (own ones and shared ones of other members, by name) in the shared `Picker`, applied, saved as a new filter (private or shared), renamed, shared or made private and deleted by the rules of the agent tool's `task filter`; a name is compared as the names inside a query are.
+  Only a query the organization's names resolve now is saved, as the agent tool's `task filter save` refuses any other (`query_invalid`): the page offers "Save query as filter" only for an applied query without a refusal whose keys the hub has resolved, and a new query of a filter is checked the same way; a rename or a share keeps the stored query as it is.
+- **Design acceptance.** [design-acceptance/WM-11a](../design-acceptance/WM-11a/README.md).
 - **Left to WM-11b:** the query in the header search of WM-18 (`ui/shell/header`), which does not exist on develop yet.
 
 ### 7. Reports and dashboards
