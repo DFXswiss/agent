@@ -326,6 +326,10 @@
         "e93_agent_db_authority": {
           "type": "boolean",
           "description": "KONZEPT E-93, ADR-1869 part 1: the job evaluation.decide keeps one stored decision per open pull request of a core repository, read only from the Agent DB; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "github_hook_kinds": {
+          "type": "boolean",
+          "description": "ADR-1937 W2, ADR-2032 S2: the hub's webhook route accepts a delivery of an app hook for every installation of its App an organization of the platform has bound, and an operator may create an app hook (POST /v1/platform/github-hooks kind app); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

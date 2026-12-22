@@ -119,7 +119,9 @@ def record_apps(connection: Any, device: UUID, apps: Sequence[tuple[str, tuple[s
         )
 
 
-ACTIVE_HOOKS = "SELECT owner FROM hub.github_hook WHERE retired_at IS NULL OR retired_at > %s"
+ACTIVE_HOOKS = "SELECT owner FROM hub.github_hook WHERE kind = 'owner' AND (retired_at IS NULL OR retired_at > %s)"
+"""The owners of the active `owner` hooks: an `app` hook (ADR-1937 W2, ADR-2032 S2) names the account its App belongs
+to, no owner whose webhook is live."""
 
 
 def record_owners(connection: Any, device: UUID, owners: Sequence[tuple[str, int]], now: datetime) -> None:
@@ -150,7 +152,8 @@ def apps(connection: Any, now: datetime, slugs: Iterable[str] | None = None) -> 
 
 
 def owners(connection: Any, now: datetime, names: Iterable[str] | None = None) -> list[tuple[str, int, int]]:
-    """`(owner, open pull requests, seconds since its hooks' last delivery)` of every owner with an active hook and open
+    """`(owner, open pull requests, seconds since its hooks' last delivery)` of every owner with an active `owner` hook
+    (an `app` hook names no owner, `ACTIVE_HOOKS`) and open
     pull requests an executor named within `view.FRESH_S` (the most any executor named), ordered by owner; the seconds
     count from the newest of each active hook's last delivery (its creation while it has none), read through the index
     of the deliveries per hook, one row each. Only `names` when named."""
@@ -159,7 +162,7 @@ def owners(connection: Any, now: datetime, names: Iterable[str] | None = None) -
         " (SELECT max(coalesce(last.received_at, h.created_at)) FROM hub.github_hook h"
         "  LEFT JOIN LATERAL (SELECT d.received_at FROM hub.github_delivery d WHERE d.hook_id = h.id"
         "   ORDER BY d.seq DESC LIMIT 1) last ON true"
-        "  WHERE h.owner = w.owner AND (h.retired_at IS NULL OR h.retired_at > %s))"
+        "  WHERE h.kind = 'owner' AND h.owner = w.owner AND (h.retired_at IS NULL OR h.retired_at > %s))"
         " FROM hub.github_owner_word w WHERE w.received_at >= %s GROUP BY w.owner ORDER BY w.owner",
         (now, now - timedelta(seconds=view.FRESH_S)),
     ).fetchall()

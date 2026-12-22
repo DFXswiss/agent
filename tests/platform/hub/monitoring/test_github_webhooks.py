@@ -23,12 +23,14 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.crypto import platformkey
 from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.crypto.ids import uuid7
+from agent_hub.github_budgets import store as budget_store
 from agent_hub.http.limits import WEBHOOK_PER_MINUTE
 from agent_hub.http.routing import make_spec
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from agent_hub.stream import publish
-from agent_hub.webhooks import deliveries, relay, sizes, store
+from agent_hub.webhooks import deliveries, relay, routes, sizes, store
 from tests.platform.hub.feed_reads import feed_reads
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
@@ -160,7 +162,7 @@ def test_a_signed_delivery_is_stored_once_and_hints_the_platform_devices(
     assert set(hook["events"]) == deliveries.EVENTS - {"ping"}
     assert hook["rotated"] == []
     assert audit_rows(watch.desk, "github_hook.create") == [
-        ("user", UUID(operator.id), hook["id"], {"owner": "dfx-org", "rotated": 0})
+        ("user", UUID(operator.id), hook["id"], {"owner": "dfx-org", "rotated": 0, "kind": "owner"})
     ]
     platform = watch.world.device("platform")
     run = CheckRun(1, "test", SHA, "completed", "failure")
@@ -266,6 +268,188 @@ def test_a_hook_speaks_only_for_its_own_owner(watch: Watch) -> None:
     assert send(watch, gh.deliver("push", nameless, secret_of(hook)), checked=False).status_code == 403
     assert stored(watch) == []
     assert counts(watch) == {("refused", "owner"): 3}
+
+
+APP_ID = 6080269
+"""The App of the `app` hooks below (the one App of the Agent, ADR-1759)."""
+APP_ACCOUNT = "dfx-app-account"
+"""The account an `app` hook names as its owner: the account the App belongs to, no owner it is checked against."""
+BOUND = 4242
+"""An installation of `APP_ID` an organization of the platform has bound."""
+
+
+def create_app(user: Actor, app_id: int = APP_ID) -> dict[str, Any]:
+    response = user.browser.post(
+        "/v1/platform/github-hooks", json={"owner": APP_ACCOUNT, "kind": "app", "app_id": app_id}
+    )
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def bind(watch: Watch, installation: int, *, app_id: int = APP_ID) -> UUID:
+    """An organization of the platform holds a company GitHub record with the App and has chosen `installation` on it
+    (`hub.github_app`, as `PUT /v1/github-identities/{id}/installation` stores it); the organization's ID."""
+    org = UUID(str(watch.desk.rows("SELECT id FROM hub.org WHERE NOT private ORDER BY id LIMIT 1")[0][0]))
+    record = UUID(uuid7())
+    watch.desk.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, 'github', 1, 1, '{}', %s, %s, now(), 'org', now(), false)",
+        record,
+        org,
+        b"\x00" * 28,
+        b"\x00" * 64,
+    )
+    watch.desk.execute(
+        "INSERT INTO hub.github_app (identity_id, app_id, slug, set_by, set_at, installation_id, account_id)"
+        " VALUES (%s, %s, 'dfx-agent', %s, now(), %s, %s)",
+        record,
+        app_id,
+        UUID(uuid7()),
+        installation,
+        installation + 1,
+    )
+    return org
+
+
+def of_installation(payload: dict[str, Any], installation: int | None) -> dict[str, Any]:
+    """`payload` as GitHub sends it to an App's webhook: with the installation it is for."""
+    if installation is not None:
+        payload["installation"] = {"id": installation, "node_id": "x"}
+    return payload
+
+
+def app_push(owner: str, installation: int | None) -> dict[str, Any]:
+    return of_installation(gh.push(repo(owner), "refs/heads/main", "0" * 40, SHA, 1000), installation)
+
+
+def test_an_app_hook_stores_a_delivery_for_an_owner_without_an_own_hook(watch: Watch) -> None:
+    """ADR-2032 S2, ADR-1937 section 4.3: a delivery of the App's webhook for an installation an organization of the
+    platform has bound is stored, also for an owner that has no hook of its own - before, every such delivery was
+    refused with the reason `owner`. One of an installation nobody bound, without an installation or of another App's
+    installation stays refused with that reason."""
+    operator = admin(watch)
+    hook = create_app(operator)
+    assert (hook["owner"], hook["kind"], hook["app_id"]) == (APP_ACCOUNT, "app", APP_ID)
+    assert audit_rows(watch.desk, "github_hook.create")[-1][3] == {
+        "owner": APP_ACCOUNT,
+        "rotated": 0,
+        "kind": "app",
+        "app_id": APP_ID,
+    }
+    bind(watch, BOUND)
+    bind(watch, 777, app_id=APP_ID + 1)  # another App's installation
+    accepted = gh.deliver("push", app_push("Unhooked-Org", BOUND), secret_of(hook))
+    answer = send(watch, accepted)
+    assert (answer.status_code, answer.json()["status"]) == (200, "stored")
+    rows = watch.desk.rows("SELECT hook_id, owner, repository FROM hub.github_delivery_raw")
+    assert [tuple(row) for row in rows] == [(UUID(hook["id"]), "unhooked-org", "unhooked-org/agent")]
+    for installation in (999, None, 777):
+        refused = gh.deliver("push", app_push("Unhooked-Org", installation), secret_of(hook))
+        answer = send(watch, refused, checked=False)
+        assert (answer.status_code, answer.json()["error"]) == (403, "forbidden")
+    # an installation of the App's webhook is never one the hook's own account names: a delivery for that account
+    # without a bound installation is refused as well
+    unnamed = gh.deliver("push", app_push(APP_ACCOUNT, None), secret_of(hook))
+    assert send(watch, unnamed, checked=False).status_code == 403
+    assert counts(watch) == {("received", "push"): 1, ("refused", "owner"): 4}
+    listed = operator.browser.get("/v1/platform/github-hooks").json()["hooks"]
+    assert [(item["kind"], item.get("app_id")) for item in listed] == [("app", APP_ID)]
+
+
+def test_an_owner_hook_still_speaks_only_for_its_own_owner_beside_an_app_hook(watch: Watch) -> None:
+    """A delivery signed with an `owner` hook for another owner stays refused, also when it names an installation the
+    platform has bound: an `owner` hook never rides on the App's installations, and the `app` hook's secret is a
+    different one."""
+    operator = admin(watch)
+    owner_hook = create(operator, "dfx-org")
+    create_app(operator)
+    bind(watch, BOUND)
+    foreign = gh.deliver("push", app_push("victim-org", BOUND), secret_of(owner_hook))
+    answer = send(watch, foreign, checked=False)
+    assert (answer.status_code, answer.json()["error"]) == (403, "forbidden")
+    own = gh.deliver("push", app_push("dfx-org", None), secret_of(owner_hook))
+    assert send(watch, own).status_code == 200
+    assert counts(watch) == {("received", "push"): 1, ("refused", "owner"): 1}
+    listed = operator.browser.get("/v1/platform/github-hooks").json()["hooks"]
+    assert sorted(item["kind"] for item in listed) == ["app", "owner"]
+    assert next(item for item in listed if item["kind"] == "owner").get("app_id") is None
+
+
+def test_an_app_hook_s_installation_counts_only_while_a_public_organization_binds_it(watch: Watch) -> None:
+    """The installations come from the organizations' bindings as the App's provider reads them
+    (`agent_hub.dfx_app.binding`): one bound only by a private organization, or no longer bound, is no installation the
+    hook speaks for."""
+    hook = create_app(admin(watch))
+    org = bind(watch, BOUND)
+    watch.desk.execute("UPDATE hub.org SET private = true WHERE id = %s", org)
+    assert send(watch, gh.deliver("push", app_push("o1", BOUND), secret_of(hook)), checked=False).status_code == 403
+    watch.desk.execute("UPDATE hub.org SET private = false WHERE id = %s", org)
+    assert send(watch, gh.deliver("push", app_push("o1", BOUND), secret_of(hook))).status_code == 200
+    watch.desk.execute("UPDATE hub.github_app SET installation_id = NULL, account_id = NULL")
+    assert send(watch, gh.deliver("push", app_push("o2", BOUND), secret_of(hook)), checked=False).status_code == 403
+
+
+def test_without_the_switch_every_hook_is_checked_against_its_owner(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`github_hook_kinds` off: an `app` hook cannot be created, and one stored while it was on is checked as an
+    `owner` hook - a delivery for its own account is stored, one for a bound installation of another owner refused."""
+    operator = admin(watch)
+    hook = create_app(operator)
+    bind(watch, BOUND)
+    monkeypatch.setattr(routes, "GITHUB_HOOK_KINDS", "no_such_feature")  # an unknown feature is off
+    refused = operator.browser.post(
+        "/v1/platform/github-hooks", json={"owner": APP_ACCOUNT, "kind": "app", "app_id": APP_ID}
+    )
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    foreign = gh.deliver("push", app_push("unhooked-org", BOUND), secret_of(hook))
+    assert send(watch, foreign, checked=False).status_code == 403
+    own = gh.deliver("push", app_push(APP_ACCOUNT, BOUND), secret_of(hook))
+    assert send(watch, own).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"owner": "x", "kind": "app"},
+        {"owner": "x", "app_id": APP_ID},
+        {"owner": "x", "kind": "owner", "app_id": APP_ID},
+        {"owner": "x", "kind": "app", "app_id": 0},
+        {"owner": "x", "kind": "other"},
+    ],
+)
+def test_an_app_hook_names_its_app_and_an_owner_hook_none(watch: Watch, body: dict[str, Any]) -> None:
+    answer = admin(watch).browser.post("/v1/platform/github-hooks", json=body, extensions=NO_CONTRACT)
+    assert answer.status_code in (400, 422)
+    assert answer.json()["error"] == "request_invalid"
+
+
+def test_a_new_hook_rotates_only_hooks_of_its_own_kind(watch: Watch) -> None:
+    """A new `owner` hook rotates the older ones of its owner, a new `app` hook those of its App: never one of the
+    other kind, also when the `app` hook names the owner's login as the App's account."""
+    operator = admin(watch)
+    owner_hook = create(operator, APP_ACCOUNT)
+    first_app = create_app(operator)
+    assert first_app["rotated"] == []
+    second_app = create_app(operator)
+    assert second_app["rotated"] == [first_app["id"]]
+    other_app = create_app(operator, APP_ID + 1)
+    assert other_app["rotated"] == []
+    again = create(operator, APP_ACCOUNT)
+    assert again["rotated"] == [owner_hook["id"]]
+
+
+def test_the_feed_and_the_budgets_name_no_app_hook_s_account(watch: Watch) -> None:
+    """The feed's hooks and the budgets' hooked owners are those of `owner` hooks: an `app` hook names the account its
+    App belongs to, no owner whose webhook is live."""
+    operator = admin(watch)
+    create(operator, "dfx-org")
+    create_app(operator)
+    with watch.hub.pool.connection() as connection:
+        listed = store.feed(connection, None, watch.hub.clock())["hooks"]
+        hooked = {row[0] for row in connection.execute(budget_store.ACTIVE_HOOKS, (watch.hub.clock(),)).fetchall()}
+    assert [item["owner"] for item in listed] == ["dfx-org"]
+    assert hooked == {"dfx-org"}
 
 
 def test_a_user_account_s_hook_takes_its_own_repositories(watch: Watch) -> None:

@@ -17,7 +17,11 @@ failure is refused, counted per reason (`store.count`, outcome `refused`) and no
 2. the signature verifies with the secret of an active hook (`deliveries.signature_valid`; `signature`: `401
    signature_invalid`);
 3. the body is a JSON object (`body`: `400 request_invalid`);
-4. the GitHub owner it speaks for is the hook's owner (`deliveries.owner_of`; `owner`: `403 forbidden`);
+4. the hook may speak for it (`_speaks_for`; `owner`: `403 forbidden`): an `owner` hook for the GitHub owner the
+   delivery names (`deliveries.owner_of`), its own; since 2026-12-22, while the switch `github_hook_kinds` is on
+   (ADR-1937 W2, ADR-2032 S2), an `app` hook for the App installation the delivery names (`deliveries.installation_of`)
+   when an organization of the platform has bound it (`store.Hook.installations`, read in the same statement as the
+   hooks, so the request makes no statement more); while the switch is off every hook is checked as an `owner` hook;
 5. its delivery ID was not stored before (`replay`: `409 id_conflict`; GitHub's own redelivery of a delivery the hub
    kept is a replay as well: the hub has it already).
 
@@ -37,10 +41,13 @@ The feed carries repositories, commits and pull request numbers of every hooked 
 (`403 forbidden` for an organization's device): they run the GitHub steps of every organization (ADR-538). A malformed
 `after` is `400 request_invalid`.
 
-**Hooks**: `POST /v1/platform/github-hooks {owner}` creates one (`store.create_hook`) and answers `{id, owner, url,
-content_type, events, secret, rotated}` - `secret` the 64 hex characters to paste into GitHub, never shown again -,
-audited `github_hook.create {owner, rotated}`. The retire route ends one (`github_hook.retire {owner}`; an unknown or
-ended hook is `404 not_found`).
+**Hooks**: `POST /v1/platform/github-hooks {owner, kind?, app_id?}` creates one (`store.create_hook`) and answers
+`{id, owner, kind, app_id?, url, content_type, events, secret, rotated}` - `secret` the 64 hex characters to paste into
+GitHub, never shown again -, audited `github_hook.create {owner, rotated, kind, app_id?}`. `kind` is `owner` (the
+default) or `app`, which needs `app_id` - the App's numeric ID, `owner` then the account the App belongs to - and the
+switch `github_hook_kinds`; an `owner` hook with `app_id`, an `app` hook without it or while the switch is off is
+`400 request_invalid`. The retire route ends one (`github_hook.retire {owner}`; an unknown or ended hook is `404
+not_found`).
 """
 
 from __future__ import annotations
@@ -49,7 +56,7 @@ import asyncio
 import json
 import re
 from collections.abc import Callable
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
 from fastapi import Query, Request
@@ -59,6 +66,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.features import GITHUB_HOOK_KINDS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import REQUEST_BODY_BYTES, HubRouter
 from agent_hub.models.dfx import platform_device
@@ -90,6 +98,8 @@ class HookRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     owner: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
+    kind: Literal["owner", "app"] = "owner"
+    app_id: int | None = Field(default=None, gt=0, le=deliveries.MAX_BIGINT)
 
 
 class EmptyRequest(BaseModel):
@@ -110,6 +120,15 @@ async def _refuse(context: HubContext, reason: str) -> HubError:
     await _in_transaction(context, lambda c: store.count(c, "refused", reason, now))
     code, status = REFUSALS[reason]
     return HubError(code, status=status)
+
+
+def _speaks_for(hook: store.Hook, payload: dict[str, Any], owner: str | None, kinds: bool) -> bool:
+    """Whether the hook whose secret verified the delivery may speak for it (module docstring, step 4): an `app` hook
+    while the switch `github_hook_kinds` is on (`kinds`) for an installation of its App the platform's organizations
+    have bound, every other hook - an `owner` hook, and every hook while the switch is off - for its own owner only."""
+    if kinds and hook.kind == store.APP:
+        return deliveries.installation_of(payload) in hook.installations
+    return owner == hook.owner
 
 
 def _parse(body: bytes) -> tuple[object, bytes]:
@@ -149,7 +168,7 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise await _refuse(context, "body")
     owner = deliveries.owner_of(payload)
-    if owner != hook.owner:
+    if not _speaks_for(hook, payload, owner, context.config.features.enabled(GITHUB_HOOK_KINDS)):
         raise await _refuse(context, "owner")
     raw = store.Raw(
         delivery_id,
@@ -205,11 +224,16 @@ def _user(principal: Any) -> UUID:
 @router.post("/v1/platform/github-hooks", auth="browser", right="platform:operator")
 async def post_hook(body: HookRequest, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     user, now, owner = _user(principal), context.clock(), body.owner.lower()
+    if (body.kind == store.APP) != (body.app_id is not None):
+        raise HubError("request_invalid")  # an `app` hook names its App, an `owner` hook none
+    if body.kind == store.APP and not context.config.features.enabled(GITHUB_HOOK_KINDS):
+        raise HubError("request_invalid")  # the kind `app` exists only while the switch is on
+    named = {} if body.app_id is None else {"app_id": body.app_id}
 
     def work(connection: Any) -> tuple[UUID, bytes, list[UUID]]:
         if not is_admin(connection, user, OPERATOR_ROLES):
             raise HubError("forbidden")
-        made = store.create_hook(connection, owner, user, now)
+        made = store.create_hook(connection, owner, user, now, kind=body.kind, app_id=body.app_id)
         append_audit(
             connection,
             AuditRow(
@@ -220,7 +244,7 @@ async def post_hook(body: HookRequest, context: Context, principal: CurrentPrinc
                 result="ok",
                 target_kind="github_hook",
                 target_id=str(made[0]),
-                detail={"owner": owner, "rotated": len(made[2])},
+                detail={"owner": owner, "rotated": len(made[2]), "kind": body.kind, **named},
             ),
         )
         return made
@@ -229,6 +253,8 @@ async def post_hook(body: HookRequest, context: Context, principal: CurrentPrinc
     return {
         "id": str(hook_id),
         "owner": owner,
+        "kind": body.kind,
+        **named,
         "url": context.config.public.origin + PATH,
         "content_type": CONTENT_TYPE,
         "events": sorted(deliveries.EVENTS - {"ping"}),

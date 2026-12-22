@@ -30,9 +30,13 @@ the time the payload names (`sent_at`, for the lag). Everything else of the payl
 
 **Owner** (`owner_of`): the GitHub owner the delivery speaks for, in lower case - the owner part of
 `repository.full_name` (the name it is stored by) when `repository.owner.login` agrees, nobody when they differ;
-without a repository `organization.login` (an organization hook's `ping`), else `sender.login`. A hook accepts only
-deliveries of its own owner (`routes`), so whoever holds one hook's secret can speak only for that owner's
+without a repository `organization.login` (an organization hook's `ping`), else `sender.login`. An `owner` hook accepts
+only deliveries of its own owner (`routes`), so whoever holds one hook's secret can speak only for that owner's
 repositories.
+
+**Installation** (`installation_of`, since 2026-12-22, ADR-1937 W2, ADR-2032 S2): the App installation a delivery of
+an App's webhook names (`installation.id`); an `app` hook accepts a delivery only for an installation of its App that
+the platform's organizations have bound (`routes`).
 """
 
 from __future__ import annotations
@@ -79,6 +83,8 @@ _OWNER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}$")
 _REPO_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$")
 DELIVERY_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 MAX_NUMBER = 2**31 - 1
+MAX_BIGINT = 2**63 - 1
+"""The largest ID of an App installation the hub keeps (`hub.github_app.installation_id`, a PostgreSQL `bigint`)."""
 
 
 @dataclass(frozen=True)
@@ -170,6 +176,14 @@ def owner_of(payload: Mapping[str, Any]) -> str | None:
         if isinstance(found, str) and _OWNER_RE.fullmatch(found.lower()):
             return found.lower()
     return None
+
+
+def installation_of(payload: Mapping[str, Any]) -> int | None:
+    """The ID of the App installation a delivery of an App's webhook is for (`installation.id`, which GitHub puts into
+    every delivery to an App), None without a valid one: an `app` hook accepts a delivery only for an installation of
+    its App that the platform's organizations have bound (`agent_hub.webhooks.routes`, ADR-1937 section 4.3)."""
+    found = _obj(payload.get("installation")).get("id")
+    return found if isinstance(found, int) and not isinstance(found, bool) and 0 < found <= MAX_BIGINT else None
 
 
 def repo_of(payload: Mapping[str, Any]) -> str | None:

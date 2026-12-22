@@ -260,6 +260,12 @@ the web client `/o/:org/pulls` shows every view of the open pull requests and th
 hub takes the query `person` of `GET /v1/workgroups/{wg}/pr-links`, which keeps only the links of that responsible
 person in the rows, `counts` and `stale_people` (`agent_hub.contexts.store.list_links`). Off, the query is no parameter
 of the route and the pages are as before; nothing is recorded behind the switch."""
+GITHUB_HOOK_KINDS = "github_hook_kinds"
+"""The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
+route accepts a delivery signed with an `app` hook for every installation of its App that an organization of the
+platform has bound (`hub.github_app.installation_id`) instead of checking one owner, and an operator may create an
+`app` hook (`POST /v1/platform/github-hooks` with `kind` `app` and `app_id`). Off, every hook is checked against its own
+owner as before and an `app` hook cannot be created; a stored `app` hook stays stored. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -304,6 +310,7 @@ FEATURES = (
     HEAD_READ_INSTALLATION,
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
+    GITHUB_HOOK_KINDS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
