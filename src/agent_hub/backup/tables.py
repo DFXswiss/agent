@@ -680,6 +680,15 @@ EXCLUDED: Mapping[str, str] = {
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
         " failed by event (handoff_failed): no org's data"
     ),
+    "github_delivery_raw": (
+        "every GitHub delivery of every hooked owner in the clear (ADR-1937 section 4.4): no org's export carries"
+        " another owner's texts and code, and who may read which body per organization is step 2 of E-94 (ADR-1937"
+        " section 4.9); the hub's backup of its database holds them"
+    ),
+    "github_delivery_relay": (
+        "the relay's position in github_delivery_raw (ADR-1937 section 4.5), which no export carries: a restored hub"
+        " starts at 0 against an empty table"
+    ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
         " has it again within ten seconds"
@@ -726,9 +735,15 @@ EXCLUDED: Mapping[str, str] = {
     ),
 }
 
-EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery", "prompt_route_start"})
+EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery", "github_delivery_raw", "prompt_route_start"})
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
+
+EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay"})
+"""The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0): a
+restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
+as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
+table."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 

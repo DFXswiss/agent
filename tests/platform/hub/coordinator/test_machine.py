@@ -4,14 +4,21 @@
 from __future__ import annotations
 
 import itertools
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID
 
-from agent_hub.coordinator import machine, texts
+from agent_hub.audit.detail_schemas import DETAIL_SCHEMAS
+from agent_hub.automerge import declared
+from agent_hub.coordinator import machine, store, texts
 from agent_hub.coordinator.machine import Facts, Order, Review, State, decide
+from agent_hub.pulls import a38_reviews
+from agent_hub.supervision.rules import DELIVERY_BOUND
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+ROOT = Path(__file__).resolve().parents[4]
 HEAD = "a" * 40
 OTHER = "b" * 40
 REPO = "invented-org/invented-core"
@@ -106,6 +113,55 @@ def test_the_start_keeps_the_failed_read_and_starts_anew_only_for_a_new_reason_o
     assert step(facts(turn_ended=False), failed).start_read == ()  # observed: none
 
 
+def test_a_silent_wait_names_its_reason() -> None:
+    """Item 6b of the second live test: a step that waits without a job names why; a new reason or code is a new
+    state, a moved failed read alone only updates it, and a job, a new step or `closed` clears it."""
+    pending = facts(review1=clean(1), review2=clean(2), ci="pending", wait=("read_failed", "not_configured", ()))
+    waiting = step(pending, State())
+    assert (waiting.step, waiting.wait_reason, waiting.wait_code, waiting.order) == (
+        machine.CHECKS,
+        "read_failed",
+        "not_configured",
+        None,
+    )
+    assert step(pending, waiting, timedelta(minutes=5)) == waiting  # the same reason: nothing new
+    read = (("read_at", "2026-12-21T16:44:00.000Z"), ("read_status", 500))
+    moved = step(replace(pending, wait=("read_failed", "not_configured", read)), waiting, timedelta(minutes=6))
+    assert moved == replace(waiting, wait_read=read)  # the failed read moved: kept, no new reason
+    later = step(replace(pending, wait=(machine.CHECKS_PENDING, None, ())), moved, timedelta(minutes=7))
+    assert (later.step, later.wait_reason, later.wait_code, later.wait_read) == (
+        machine.CHECKS,
+        "checks_pending",
+        None,
+        (),
+    )
+    assert State.of(later.json(NOW)) == later
+    old = {key: value for key, value in later.json(NOW).items() if not key.startswith("wait_")}
+    assert State.of(old) == replace(later, wait_reason=None)  # a state stored before the wait reasons reads as before
+    closing = step(replace(pending, ci="success", wait=machine.NO_WHY), later, timedelta(minutes=8))
+    assert closing.order is not None
+    assert (closing.order.kind, closing.wait_reason) == ("closing", None)  # a job is the reason now
+    asked = step(pending, waiting, machine.CHECKS_WAIT * 2)
+    assert asked.order is not None
+    assert (asked.step, asked.wait_reason) == (machine.ASKED, None)
+    fixer = step(facts(mergeable="conflict", fixer=True), State())
+    assert (fixer.step, fixer.wait_reason, fixer.order) == (machine.CONFLICT, "auto_fix", None)
+    listing = step(facts(mergeable="conflict", overlap_pending=True), State())
+    assert (listing.step, listing.wait_reason) == (machine.CONFLICT, "conflict_list")
+    assert step(facts(mergeable="conflict", overlap_pending=True), listing, timedelta(minutes=1)) == listing
+    closed = step(facts(open=False), later)
+    assert (closed.step, closed.wait_reason, closed.wait_read) == (machine.CLOSED, None, ())
+    # the session's turn opens during the wait (Review 1 of #1944): the reason before may not hold, `turn_open`
+    busy = step(replace(pending, ci="success", turn_ended=False), later, timedelta(minutes=9))
+    assert (busy.step, busy.wait_reason, busy.order) == (machine.CHECKS, "turn_open", None)
+    unread = step(replace(pending, turn_ended=False), later, timedelta(minutes=9))
+    assert unread.wait_reason == "turn_open"  # unreadable facts too: nothing is decided while the turn runs
+    again = step(pending, busy, timedelta(minutes=10))  # the turn ended: the step names its own reason again
+    assert (again.step, again.wait_reason, again.wait_code) == (machine.CHECKS, "read_failed", "not_configured")
+    reviewing = delivered(step(facts(), State()))
+    assert step(facts(turn_ended=False), reviewing, timedelta(minutes=1)) == reviewing  # a job is its reason
+
+
 def test_a_new_head_starts_the_head_s_steps_and_waits_for_the_turn() -> None:
     state = step(facts(turn_ended=False), State())
     assert (state.step, state.head, state.repo, state.number, state.order) == (machine.OBSERVE, HEAD, REPO, 7, None)
@@ -131,6 +187,44 @@ def test_review_1_is_ordered_retried_once_and_then_asked() -> None:
     assert asked.order is not None
     assert (asked.step, asked.order.kind, asked.order.reason, asked.order.run) == ("asked", "ask", "no_verdict", 1)
     assert step(facts(), delivered(asked), timedelta(days=1)) == delivered(asked)  # asked: waits for a person
+
+
+def test_an_unconfirmed_job_counts_its_result_or_becomes_overdue_once() -> None:
+    """The second live test of the mode (2026-12-21): a job the device never confirmed holds the machine only for
+    `DELIVERY_BOUND`; then a review comment of its run posted after the job counts as its delivery, else it is
+    overdue."""
+    ordered = step(facts(), State())
+    order = ordered.order
+    assert order is not None
+    assert (order.overdue, order.woken) == (False, None)
+    answered = facts(review1=clean(1, NOW + timedelta(minutes=5)))
+    assert step(answered, ordered, DELIVERY_BOUND) == ordered  # within the wait: nothing
+    moved = step(answered, ordered, DELIVERY_BOUND + timedelta(seconds=1))
+    assert moved.order is not None
+    assert (moved.step, moved.order.kind, moved.order.run) == ("review_2", "review_2", 2)  # decided on
+    older = facts(review1=Review(machine.INVALID, 5, NOW - timedelta(minutes=1)))  # from before the job: no result
+    overdue = step(older, ordered, DELIVERY_BOUND + timedelta(seconds=1))
+    assert overdue.order is not None
+    assert (overdue.step, overdue.order.id, overdue.order.overdue, overdue.waiting) == (
+        "review_1",
+        order.id,
+        True,
+        True,
+    )
+    assert step(older, overdue, timedelta(hours=3)) == overdue  # overdue once; the job stays the same
+    assert State.of(overdue.json(NOW)) == overdue
+    woken = replace(overdue, order=replace(overdue.order, woken=UUID(int=9)))
+    assert State.of(woken.json(NOW)) == woken
+    old = {key: value for key, value in order.json().items() if key not in ("overdue", "woken")}
+    assert Order.of(old) == order  # a job stored before the delivery wait reads as before
+    fix = step(facts(review1=clean(1), review2=Review(machine.DEFECTS, 41, NOW + timedelta(minutes=1))), State())
+    fixed = step(facts(), fix, DELIVERY_BOUND * 2)  # a fix job's result is a new head: no answer read here
+    assert fixed.order is not None
+    assert (fixed.order.kind, fixed.order.overdue, fixed.waiting) == (
+        "fix_review",
+        True,
+        True,
+    )
 
 
 def test_an_invalid_record_after_the_job_starts_the_run_again_at_once() -> None:
@@ -189,6 +283,76 @@ def test_review_2_names_review_1_the_label_and_the_report() -> None:
     fixing = step(found, State())
     assert fixing.order is not None
     assert (fixing.order.kind, fixing.order.run, fixing.order.comment_id) == ("fix_review", 2, 52)
+
+
+def test_the_review_2_job_names_the_base_and_so_the_model() -> None:
+    """Second live test of the mode (2026-12-21): the job `review_2` named no model, because its order lacked the base
+    by which the text finds the policy's model (`texts.review2_model`); every Review 2 job of a head now names it."""
+    ordered = step(facts(review1=clean(1), base="develop"), State())
+    assert ordered.order is not None
+    assert (ordered.order.kind, ordered.order.base) == ("review_2", "develop")
+    assert Order.of(ordered.order.json()).base == "develop"
+    again = step(facts(review1=clean(1), base="develop"), delivered(ordered), machine.REVIEW_WAIT * 2)
+    assert again.order is not None
+    assert (again.order.kind, again.order.base, again.tries) == ("review_2", "develop", 2)  # the second start too
+    unknown = step(facts(review1=clean(1)), State()).order
+    assert unknown is not None
+    assert unknown.base is None  # no base known: the job asks for an explicit model as before
+    model = texts.review2_model("DFXswiss/agent", "develop")
+    assert model is not None  # the shipped policy names the model of Review 2 for develop
+    text = texts.text(ordered.order, "DFXswiss/agent", 7)
+    assert f'Request subagent.request with the model_id "{model}"' in text
+    assert "an explicit model_id" not in text
+
+
+def test_only_a_review_2_of_the_policy_s_model_counts() -> None:
+    """Second live test of the mode (2026-12-21): a Review 2 of another model than the base's moved the machine on.
+    Of the head's comments (`store._REVIEWS`, the newest of each run first) the newest Review 2 counts only with the
+    model the policy requires, and no older one stands in for it, as the guard and auto-merge choose it (ADR-1153
+    decision 3; Review 1 of #1947 on c8a6164); an invalid record still counts as the run's result (it starts the run
+    again), Review 1 names no model, and without a model of the policy every Review 2 counts as before."""
+    rows = [
+        (1, machine.NO_DEFECT, 11, NOW, None),
+        (2, machine.NO_DEFECT, 23, NOW, "claude-opus-5-5"),
+        (2, machine.DEFECTS, 22, NOW - timedelta(minutes=1), "claude-fable-5-2"),
+        (2, machine.NO_DEFECT, 21, NOW - timedelta(minutes=2), None),
+    ]
+    found = store.reviews_of(rows, "claude-fable-5-2")
+    assert found[1].comment_id == 11
+    assert 2 not in found  # the newest names another model: the older one of the model does not stand in
+    newest = store.reviews_of(rows[2:], "claude-fable-5-2")[2]  # the newest Review 2 is of the model: it counts
+    assert (newest.comment_id, newest.result) == (22, machine.DEFECTS)
+    assert store.reviews_of(rows, None)[2].comment_id == 23  # no model of the policy: the newest counts
+    invalid = [(2, machine.INVALID, 31, NOW, None), *rows[1:]]
+    assert store.reviews_of(invalid, "claude-fable-5-2")[2].result == machine.INVALID
+    # a valid Review 2 row stored before the column names no model: no Review 2 of the head (fail closed), while
+    # without a model of the policy it still counts
+    before = [(1, machine.NO_DEFECT, 11, NOW, None), (2, machine.NO_DEFECT, 21, NOW, None)]
+    assert 2 not in store.reviews_of(before, "claude-fable-5-2")
+    assert store.reviews_of(before, None)[2].comment_id == 21
+
+
+def test_a_review_2_whose_model_was_not_read_holds_the_machine() -> None:
+    """Review 1 of #1947 on e087fb9: a valid Review 2 row written before its model was read (`model_read` false) counts
+    as no Review 2 of the policy's model, but its model is unknown, not another one: the machine orders no Review 2 on
+    it and waits until the reader read the pull request once more (`store.review2_unread`)."""
+    model = "claude-fable-5-2"
+    unread = [(1, machine.NO_DEFECT, 11, NOW, None, True), (2, machine.NO_DEFECT, 21, NOW, None, False)]
+    assert store.review2_unread(unread, model)
+    assert not store.review2_unread(unread, None)  # no model of the policy: the row counts as before
+    read = [unread[0], (2, machine.NO_DEFECT, 21, NOW, None, True)]
+    assert not store.review2_unread(read, model)  # read, and the lanes name no model alike: no Review 2, ordered
+    older = [*unread, (2, machine.NO_DEFECT, 22, NOW - timedelta(minutes=1), model, True)]
+    assert store.review2_unread(older, model)  # the newest decides: an older one of the model does not stand in
+    newer = [unread[0], (2, machine.NO_DEFECT, 22, NOW, model, True), (2, machine.NO_DEFECT, 21, NOW, None, False)]
+    assert not store.review2_unread(newer, model)  # the newest is read and of the model
+    invalid = [unread[0], (2, machine.INVALID, 23, NOW, None, False)]
+    assert not store.review2_unread(invalid, model)
+    held = step(facts(review1=clean(1), base="develop", review2_unread=True), State())
+    assert (held.step, held.order) == (machine.OBSERVE, None)  # no job on unread data
+    ordered = step(facts(review1=clean(1), base="develop"), held)
+    assert ordered.order is not None
+    assert ordered.order.kind == "review_2"  # read: the model is another one, Review 2 is ordered
 
 
 def test_clean_reviews_wait_for_the_checks_and_close_once() -> None:
@@ -254,7 +418,8 @@ def test_a_red_run_is_re_run_once_before_the_fix_job() -> None:
         0,
     )
     handed = delivered(rerun)
-    assert step(facts(**reviewed, rerun=((5, 1),)), handed, timedelta(minutes=10)) == handed
+    waiting = step(facts(**reviewed, rerun=((5, 1),)), handed, timedelta(minutes=10))
+    assert waiting == replace(handed, wait_reason=machine.RERUN_PENDING)  # the re-run has not shown: named, no job
     late = step(facts(**reviewed, rerun=((5, 1),)), handed, machine.RERUN_WAIT + timedelta(seconds=1))
     assert late.order is not None
     assert (late.step, late.order.kind, late.rounds, late.reran) == ("fixing", "fix_checks", 1, ((5, 1),))
@@ -266,13 +431,291 @@ def test_a_red_run_is_re_run_once_before_the_fix_job() -> None:
     assert unread.order.kind == "fix_checks"
     pending = step(facts(**{**reviewed, "ci": "pending"}), handed, timedelta(minutes=2))
     assert (pending.step, pending.reran) == ("checks", ((5, 1),))
-    assert step(facts(**reviewed, rerun=((5, 1),)), pending, timedelta(minutes=3)) == pending  # within the wait
+    within = step(facts(**reviewed, rerun=((5, 1),)), pending, timedelta(minutes=3))
+    assert within == replace(pending, wait_reason=machine.RERUN_PENDING)  # within the wait, named
     green = step(facts(**{**reviewed, "ci": "success"}), pending, timedelta(minutes=4))
     assert green.order is not None
     assert green.order.kind == "closing"
     fresh = step(facts(**reviewed, rerun=((5, 1),), head=OTHER), handed)  # a new head gets its own re-run
     assert fresh.order is not None
     assert (fresh.head, fresh.order.kind, fresh.order.head, fresh.reran) == (OTHER, "rerun", OTHER, ((5, 1),))
+
+
+def test_the_hub_sets_the_label_ci_itself_while_it_writes_for_the_organization() -> None:
+    """The owner's decision of 2026-12-21 (ADR-1417 section 6): with the hub's writer the label `ci` of a draft before
+    Review 2 is the hub's own write of the head, recorded once, and the job names no label step for the session."""
+    found = facts(review1=clean(1), hub_writes=True)
+    ordered = step(found, State())
+    assert ordered.order is not None
+    assert (ordered.order.kind, ordered.order.labels, ordered.order.hub) == ("review_2", None, True)
+    [write] = ordered.writes
+    assert (write.kind, write.head, write.open, write.run) == (machine.LABEL_CI, HEAD, True, None)
+    prompt = texts.text(ordered.order, REPO, 7)
+    assert texts.HUB_LABEL in prompt
+    assert "github.update_pull_request" not in prompt
+    again = step(found, delivered(ordered), machine.REVIEW_WAIT + timedelta(seconds=1))  # the second try of the run
+    assert again.order is not None
+    assert (again.tries, again.order.hub, again.writes) == (2, True, (write,))  # recorded once per head
+    assert State.of(again.json(NOW)) == again
+    # a draft that carries the label, a pull request that is ready, or no writer: no write, the job as before
+    assert step(facts(review1=clean(1), hub_writes=True, labels=("ci",)), State()).writes == ()
+    assert step(facts(review1=clean(1), hub_writes=True, draft=False), State()).writes == ()
+    before = step(facts(review1=clean(1)), State())
+    assert before.order is not None
+    assert (before.order.labels, before.order.hub, before.writes) == (("platform", "ci"), False, ())
+    # a new head drops the write of the old one
+    moved = step(replace(found, head=OTHER, turn_ended=False), again)
+    assert (moved.head, moved.writes) == (OTHER, ())
+
+
+def test_the_hub_posts_the_closing_comment_itself_while_it_writes_for_the_organization() -> None:
+    reviewed = {"review1": clean(1), "review2": clean(2), "ci": "success", "hub_writes": True}
+    closing = step(facts(**reviewed), State())
+    assert closing.order is not None
+    assert (closing.step, closing.order.kind, closing.order.hub, closing.closed_head) == (
+        "closing",
+        "closing",
+        True,
+        True,
+    )
+    [write] = closing.writes
+    assert (write.kind, write.comments, write.carried) == (machine.CLOSING_COMMENT, (101, 102), (None, None))
+    prompt = texts.text(closing.order, REPO, 7)
+    assert texts.HUB_CLOSING in prompt
+    assert texts.READY in prompt
+    assert "Finished at head" not in prompt  # the session posts no closing comment
+    assert texts.hub_closing_comment(write, REPO, 7) == texts.closing_comment(closing.order, REPO, 7)
+    done = step(facts(**reviewed), delivered(closing))
+    assert (done.step, done.writes) == ("done", (write,))
+    assert State.of(done.json(NOW)) == done
+
+
+def test_a_write_the_hub_could_not_make_goes_back_to_the_session_once() -> None:
+    """Review 1 of #1950: a label or closing comment that ended without being written is given back to the session
+    once as the job `write_back`, in the same step; a stale one and a review comment are not; a later `review_2` job
+    of the head names the label again for the session."""
+    reviewed = {"review1": clean(1), "review2": clean(2), "ci": "success", "hub_writes": True}
+    closing = delivered(step(facts(**reviewed), State()))
+    [write] = closing.writes
+    failed = replace(closing, writes=(replace(write, claimed_at=NOW, outcome="refused:http_404"),))
+    back = step(facts(**reviewed), failed)
+    assert back.order is not None
+    assert (back.step, back.order.kind, back.order.reason, back.order.outcome) == (
+        "closing",
+        machine.WRITE_BACK,
+        machine.CLOSING_COMMENT,
+        "refused:http_404",
+    )
+    prompt = texts.text(back.order, REPO, 7)
+    assert texts.WRITE_BACK_CLOSING.split("(", 1)[0] in prompt
+    assert "Finished at head" in prompt
+    assert back.writes[0].back is True
+    assert State.of(back.json(NOW)) == back
+    assert step(facts(**reviewed), delivered(back)).order == delivered(back).order  # once
+    stale = replace(closing, writes=(replace(write, claimed_at=NOW, outcome="stale"),))
+    assert step(facts(**reviewed), stale).order == closing.order
+    # a closing comment that may have reached GitHub is never posted a second time
+    unclear = replace(closing, writes=(replace(write, claimed_at=NOW, outcome="unclear:http_502"),))
+    assert step(facts(**reviewed), unclear).order == closing.order
+    # the label: given back, and a second Review 2 job of the head names it for the session
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    refused = replace(labelled, writes=(replace(label, claimed_at=NOW, outcome="unclear:http_502"),))  # idempotent
+    given = delivered(step(found, refused))
+    assert given.order is not None
+    assert (given.step, given.order.kind, given.order.labels) == ("review_2", machine.WRITE_BACK, ("platform", "ci"))
+    assert '["platform", "ci"]' in texts.text(given.order, REPO, 7)
+    again = step(found, given, machine.REVIEW_WAIT + timedelta(seconds=1))
+    assert again.order is not None
+    assert (again.order.kind, again.order.labels, again.order.hub) == ("review_2", ("platform", "ci"), False)
+
+
+def test_every_job_kind_is_one_the_audit_takes() -> None:
+    """Review 1 of #1950: the hub audits every new job as `task.mode_driver {job}`, so the audit's enum of `job` - in
+    the hub's detail schema and in the contract - names exactly the machine's job kinds, `write_back` included."""
+    [schema] = DETAIL_SCHEMAS["task.mode_driver"]["properties"]["job"]
+    contract = json.loads((ROOT / "contracts/audit/task.mode_driver.json").read_text(encoding="utf-8"))
+    assert set(schema["enum"]) == set(machine.KINDS) == set(contract["properties"]["job"]["enum"])
+
+
+def test_a_review_comment_the_hub_could_not_post_goes_back_with_its_record() -> None:
+    """Review 2 of #1950: a recorded review comment that ended refused goes back to the session once as `write_back`,
+    carrying its write, so the job text rebuilds the record and the run never waits `REVIEW_WAIT` for it; an `unclear`
+    one is never given back."""
+    found = facts(base="develop")
+    review = delivered(step(found, State()))
+    assert review.order is not None
+    write = machine.Write(id=make_id(), kind=machine.REVIEW_COMMENT, head=HEAD, at=NOW, run=1, passes=1, model=_MODEL)
+    refused = replace(review, writes=(replace(write, claimed_at=NOW, outcome="refused:http_403"),))
+    back = step(found, refused, timedelta(minutes=1))
+    assert back.order is not None
+    assert (back.step, back.order.kind, back.order.reason, back.order.run, back.order.base) == (
+        "review_1",
+        machine.WRITE_BACK,
+        machine.REVIEW_COMMENT,
+        1,
+        "develop",
+    )
+    assert back.order.write is not None
+    assert State.of(back.json(NOW)) == back
+    prompt = texts.text(back.order, REPO, 7)
+    assert texts.WRITE_BACK_REVIEW.format(run=1, outcome="refused:http_403") in prompt
+    record = texts.review_record(back.order.write, REPO, 7, "develop")
+    assert record in prompt
+    assert a38_reviews.read_comment(record) == a38_reviews.Review(1, HEAD, "no_defect", 0)
+    unclear = replace(review, writes=(replace(write, claimed_at=NOW, outcome="unclear:http_502"),))
+    assert step(found, unclear, timedelta(minutes=1)).order == review.order
+
+
+def test_a_write_given_back_never_replaces_a_fix_job() -> None:
+    """Review 2 of #1950: the label claimed without an outcome, Review 2 with defects gives `fix_review`; after
+    `CLAIM_WAIT` the label ends `unclear:no_outcome`, but the fix job stays - no second `fix_review`, no second round -,
+    and the wait for the push goes on to `no_push`."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    claimed = replace(labelled, writes=(replace(label, claimed_at=NOW),))
+    defects = replace(found, review2=Review(machine.DEFECTS, 52, NOW))
+    fixing = delivered(step(defects, claimed, timedelta(minutes=1)))
+    assert fixing.order is not None
+    assert (fixing.step, fixing.order.kind, fixing.rounds) == ("fixing", "fix_review", 1)
+    later = step(defects, fixing, machine.CLAIM_WAIT + timedelta(minutes=2))
+    assert later.order == fixing.order  # no write_back, no second fix job
+    assert (later.rounds, later.writes[0].outcome, later.writes[0].back) == (1, machine.NO_OUTCOME, False)
+    asked = step(defects, later, machine.FIX_WAIT + timedelta(minutes=2))
+    assert asked.order is not None
+    assert (asked.order.kind, asked.order.reason) == ("ask", "no_push")
+
+
+def test_a_given_back_write_keeps_the_wait_of_the_running_review() -> None:
+    """Review 1 of #1950: the job `write_back` replaces a delivered `review_2` job, but the review's wait still counts
+    from that job's delivery, so no second `review_2` job comes before `REVIEW_WAIT` after it."""
+    found = facts(review1=clean(1), hub_writes=True)
+    ordered = step(found, State())
+    assert ordered.order is not None
+    late = NOW + timedelta(hours=3)
+    handed = replace(ordered, order=replace(ordered.order, delivered_at=late, session_id=UUID(int=7)))
+    [label] = handed.writes
+    failed = replace(handed, writes=(replace(label, claimed_at=NOW, outcome="refused:http_403"),))
+    back = step(found, failed, timedelta(hours=3, minutes=5))
+    assert back.order is not None
+    assert (back.order.kind, back.since) == (machine.WRITE_BACK, late)
+    given = replace(back, order=replace(back.order, delivered_at=late, session_id=UUID(int=7)))
+    assert step(found, given, timedelta(hours=6)) == given  # 3 hours after the review job's delivery: still waiting
+    again = step(found, given, timedelta(hours=7, seconds=1))
+    assert again.order is not None
+    assert (again.order.kind, again.tries) == ("review_2", 2)
+
+
+def test_review_2_s_record_carries_its_answering_prompt_where_the_policy_names_the_model() -> None:
+    """ADR-1882: where the central policy names Review 2's model for the base, the run's prompt that the record names
+    carries the answering sentence instead of the posting sentence, and the guard copy still reads it clean."""
+    repo = "DFXswiss/agent"
+    assert texts.review2_model(repo, "develop") is not None
+    prompt = texts.run_prompt(2, repo, 7, HEAD, "develop")
+    assert texts.REVIEW2_ANSWER.format(run=2) in prompt
+    assert texts.REVIEW2_POSTING.format(run=2) not in prompt
+    write = machine.Write(make_id(), machine.REVIEW_COMMENT, HEAD, NOW, run=2, passes=1, model=_MODEL)
+    body = texts.review_record(write, repo, 7, "develop")
+    assert body.count(texts.REVIEW2_ANSWER.format(run=2).strip()) >= 2  # both lanes' prompts
+    assert a38_reviews.read_comment(body) == a38_reviews.Review(2, HEAD, "no_defect", 0, "claude-fable-5-2")
+
+
+_MODEL = ("Anthropic", "Claude Fable 5.2", "claude-fable-5-2")
+
+
+def test_a_later_review_2_job_names_the_label_once_the_hub_s_write_ended() -> None:
+    """Review 1 of #1950: once the hub's one label write of the head ended - `done` and the label removed since, or
+    `stale` - a later `review_2` job of the head names the label for the session instead of telling it to set none."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    for outcome in ("done", "stale"):
+        ended = replace(labelled, writes=(replace(label, claimed_at=NOW, outcome=outcome),))
+        again = step(found, ended, machine.REVIEW_WAIT + timedelta(seconds=1))
+        assert again.order is not None
+        assert (again.order.kind, again.order.labels, again.order.hub, again.writes) == (
+            "review_2",
+            ("platform", "ci"),
+            False,
+            ended.writes,
+        )
+
+
+def test_a_failed_label_needs_no_job_once_the_pull_request_carries_ci_or_is_ready() -> None:
+    """Review 1 of #1950: a label the hub could not set is marked given back without a job when the draft carries
+    `ci` again or is no draft any more."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    failed = replace(labelled, writes=(replace(label, claimed_at=NOW, outcome="refused:http_403"),))
+    for now_facts in (replace(found, labels=("ci",)), replace(found, draft=False)):
+        quiet = step(now_facts, failed)
+        assert quiet.order == failed.order  # no job
+        assert quiet.writes[0].back is True
+
+
+def test_a_claim_without_its_outcome_is_ended_unclear_after_the_wait() -> None:
+    """Review 1 of #1950: a write claimed without a recorded outcome is never left open - after `CLAIM_WAIT` the
+    machine ends it `unclear:no_outcome`; the label goes back to the session, the closing comment is never posted
+    twice."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    claimed = replace(labelled, writes=(replace(label, claimed_at=NOW),))
+    assert step(found, claimed, timedelta(minutes=5)) == claimed  # within the wait: the outcome may still come
+    back = step(found, claimed, machine.CLAIM_WAIT + timedelta(seconds=1))
+    assert back.order is not None
+    assert (back.order.kind, back.order.outcome, back.writes[0].outcome) == (
+        machine.WRITE_BACK,
+        machine.NO_OUTCOME,
+        machine.NO_OUTCOME,
+    )
+    reviewed = {"review1": clean(1), "review2": clean(2), "ci": "success", "hub_writes": True}
+    closing = delivered(step(facts(**reviewed), State()))
+    [comment] = closing.writes
+    lost = replace(closing, writes=(replace(comment, claimed_at=NOW),))
+    ended = step(facts(**reviewed), lost, machine.CLAIM_WAIT + timedelta(seconds=1))
+    assert (ended.step, ended.order, ended.writes[0].outcome) == ("done", closing.order, machine.NO_OUTCOME)
+
+
+def test_a_state_without_writes_keeps_its_stored_form() -> None:
+    """A state and a job of a task without the hub's writes are stored as before (no `writes`, no `hub` key)."""
+    state = delivered(step(facts(), State()))
+    stored = state.json(NOW)
+    assert "writes" not in stored
+    assert "hub" not in stored["order"]
+    assert State.of(stored) == state
+
+
+def test_the_hub_s_review_record_is_a_clean_record_of_its_run_and_head() -> None:
+    """The record the hub posts for a review run without any defect (`texts.review_record`): the hub's copy of the A38
+    guard's parser reads it as a clean review of exactly that run and head, with the model of the reviewer's session
+    in the title and on both lanes, and the confirmed auto-merge class outside the machine block."""
+    model = ("Anthropic", "Claude Opus 5.5", "claude-opus-5-5")
+    for run, confirmed in ((1, None), (2, "bugfix")):
+        write = machine.Write(
+            id=make_id(),
+            kind=machine.REVIEW_COMMENT,
+            head=HEAD,
+            at=NOW,
+            run=run,
+            passes=2,
+            model=model,
+            confirmed=confirmed,
+        )
+        body = texts.review_record(write, REPO, 7, "develop")
+        assert a38_reviews.declaration_reasons(body) == []
+        # a Review 2 names its model (the parser's `model`, develop's ADR-1882 read); a Review 1 names none
+        named = "claude-opus-5-5" if run == 2 else None
+        assert a38_reviews.read_comment(body) == a38_reviews.Review(run, HEAD, "no_defect", 0, named)
+        title = ("First" if run == 1 else "Second") + " review with Claude Opus 5.5"
+        assert body.splitlines()[:2] == ["EN:", title]
+        assert body.count("Model number: claude-opus-5-5") == 2
+        assert texts.REMINDER in body
+        assert (declared.CONFIRMED_LINE.search(body) is not None) == (confirmed is not None)
+        assert State.of(replace(State(), writes=(write,)).json(NOW)).writes == (write,)
 
 
 def test_the_failures_of_an_older_head_are_counted_whatever_the_step() -> None:
@@ -401,9 +844,17 @@ def test_a_review_a_red_light_check_left_running_is_waited_for_not_ordered_again
     # the same attempts red again: the re-run's wait counts from the delivery of the job `rerun`, also after the
     # machine went back to the wait for Review 1, whose step began earlier
     late = replace(rerun, order=replace(rerun.order, delivered_at=NOW + timedelta(minutes=10)))
-    back_to_review = step(replace(red, ci="pending"), late, timedelta(minutes=12))
-    assert (back_to_review.step, back_to_review.since) == ("review_1", NOW)
-    assert step(red, back_to_review, timedelta(minutes=20)) == back_to_review  # 10 minutes after the re-run's delivery
+    waited = step(red, late, timedelta(minutes=11))
+    assert (waited.step, waited.wait_reason) == ("rerun", machine.RERUN_PENDING)
+    back_to_review = step(replace(red, ci="pending"), waited, timedelta(minutes=12))
+    # back to the review left running: a new step, so the reason of the re-run's wait is gone (Review 1 of #1944)
+    assert (back_to_review.step, back_to_review.since, back_to_review.wait_reason) == ("review_1", NOW, None)
+    # 10 minutes after the re-run's delivery: still waiting for it, named
+    named = step(red, back_to_review, timedelta(minutes=20))
+    assert named == replace(back_to_review, wait_reason=machine.RERUN_PENDING)
+    # the re-run has shown (pending, nothing to re-run): the machine waits for the review, no reason (Review 1 of #1944)
+    shown = step(replace(red, ci="pending", rerun=()), named, timedelta(minutes=21))
+    assert (shown.step, shown.wait_reason) == ("review_1", None)
     given_up = step(red, back_to_review, timedelta(minutes=10) + machine.RERUN_WAIT + timedelta(seconds=1))
     assert given_up.order is not None
     assert (given_up.order.kind, given_up.order.run, given_up.running) == ("fix_checks", 1, None)
@@ -433,7 +884,11 @@ def test_the_re_run_s_wait_counts_from_a_new_job_of_the_review_left_running() ->
     assert (retried.order.kind, retried.tries) == ("review_1", 2)
     handed = replace(retried, order=replace(retried.order, delivered_at=NOW + timedelta(minutes=9)))
     red_again = replace(red, review1=invalid)
-    assert step(red_again, handed, timedelta(minutes=20)) == handed  # 11 minutes after the delivery of the new job
+    # 11 minutes after the delivery of the new job: the re-run is still waited for, named
+    named = step(red_again, handed, timedelta(minutes=20))
+    assert named == replace(handed, wait_reason=machine.RERUN_PENDING)
+    shown = step(replace(red_again, ci="pending", rerun=()), named, timedelta(minutes=21))  # the re-run has shown
+    assert (shown.step, shown.wait_reason) == ("review_1", None)
     fixing = step(red_again, handed, timedelta(minutes=9) + machine.RERUN_WAIT + timedelta(seconds=1))
     assert fixing.order is not None
     assert (fixing.order.kind, fixing.order.run, fixing.running) == ("fix_checks", 1, None)
@@ -471,6 +926,16 @@ def test_a_conflict_is_resolved_by_the_session_or_left_to_auto_fix() -> None:
     left = step(facts(mergeable="conflict", fixer=True), State())
     assert (left.step, left.order, left.rounds) == ("conflict", None, 0)
     assert step(facts(mergeable="conflict", fixer=True), left) == left
+    # Review 1 of #1944: the conflict job is out and auto-fix goes on, then off again: the job is the reason, no other
+    handed = delivered(conflict)
+    fixer = step(facts(mergeable="conflict", fixer=True), handed, timedelta(minutes=1))
+    assert fixer.wait_reason == "auto_fix"
+    off = step(facts(mergeable="conflict"), fixer, timedelta(minutes=2))
+    assert (off.step, off.order, off.wait_reason) == ("conflict", handed.order, None)
+    busy = step(facts(mergeable="conflict", turn_ended=False), fixer, timedelta(minutes=3))
+    assert busy.wait_reason == "turn_open"
+    ended = step(facts(mergeable="conflict"), busy, timedelta(minutes=4))  # the turn ended, auto-fix off
+    assert (ended.step, ended.order, ended.wait_reason) == ("conflict", handed.order, None)
 
 
 def test_a_conflict_job_names_the_files_of_both_sides_and_waits_for_them_a_while() -> None:

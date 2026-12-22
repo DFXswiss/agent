@@ -1,7 +1,7 @@
 # Runbook: Claude Code upgrade gate
 
 Scope: changing the pinned Claude Code version of the golden image
-([05 §15](../spec/05-runner.md#15-claude-code-updates), [07 §2.3](../spec/07-testing.md), ADR-008, ADR-021, ADR-025).
+([05 §15](../spec/05-runner.md#15-claude-code-updates), [07 §2.1](../spec/07-testing.md#21-e2e-tests), [07 §2.2](../spec/07-testing.md#22-performance-tests-perf), [07 §2.4](../spec/07-testing.md#24-live-tests-live), ADR-008, ADR-021, ADR-025).
 The same gate applies to every change of the golden image, the managed settings, the harness, the sandbox code or the
 model gateway ([07 §8](../spec/07-testing.md#8-ci-definitions), last rule).
 Claude Code updates are never taken
@@ -48,9 +48,6 @@ automatically: the auto-updater is off in the golden (`DISABLE_AUTOUPDATER`, man
 - Step: Linux guest suite on that golden
   - Command: `make platform-ci-linux` (agent)
   - Pass: green, coverage data combined
-- Step: Attack suite ATK-01 … ATK-40, both modes (hooks; hook fault + poisoned settings) and OS probes
-  - Command: `scripts/run-atk.sh --prefix <prefix>` (agent; builds a TEST_MODE golden from the branch)
-  - Pass: every attack `pass` in both modes, detector controls fail exactly their injected criteria, no model request without a registered double; results file as in `docs/platform/atk/`
 - Step: Model-double E2E
   - Command: `e2e/platform/run.sh --topology t1` (full suite, desktop)
   - Pass: green; the model double fails on any unknown route or header, so a new upstream call of Claude Code shows here
@@ -61,8 +58,11 @@ automatically: the auto-updater is off in the golden (`DISABLE_AUTOUPDATER`, man
   - Command: LIVE-03 with a subscription access token, read-only (07 §2.4)
   - Pass: answer received
 
+The attack suite (`scripts/run-atk.sh`) is no step of this gate ([ADR-008](../adr/008-session-isolation-in-shared-vm.md#amendment-of-2026-12-22), owner decision of 2026-12-22); for a change this gate covers it runs only when a person orders it.
+A further agent program still needs its own acceptance run, for the program and for every upgrade of it ([ADR-021](../adr/021-single-agent-software-v1.md), [PROGRAMS.md](../atk/PROGRAMS.md), `images/atk-gate.json`); a change that keeps that program's pin needs none.
+
 Record the results (versions, run IDs, pass counts, PERF numbers) in the change's acceptance file under
-`docs/platform/acceptance/` and the ATK results under `docs/platform/atk/`.
+`docs/platform/acceptance/`.
 
 ## 3. Release
 
@@ -87,7 +87,7 @@ A device installed without the release command follows [golden-image-release.md]
 
 - A hook or settings change in Claude Code: adapt `agent_guest` (policy, hook handling, managed settings) in its
   own change with tests, then run the whole gate again.
-  Never relax the OS layer to make an attack pass.
+  Never relax the OS layer to make a step pass.
 - A new upstream route: add it to the model double only if the route is legitimate (documented by Anthropic), with
   a test; otherwise the version is refused.
 - PERF-01 regression: measure the TUI start in the build record; a slower start above the budget blocks the version.

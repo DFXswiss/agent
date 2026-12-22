@@ -49,7 +49,7 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   Exception: since the hub answers an org invitation lookup only with the proof of the code (`lookup_sig`, 03-api.md
   §4.1, `contracts/changes/LOOKUP-PROOF.md`), runners and `agent-platform` tools from before that change must be
   updated before they enroll in or join an org; their platform invitations are answered as before.
-  Exception: a release that raises the runner version releases its runners first, then its hub ([KONZEPT E-89](../KONZEPT.md#e-89), [platform-release.md §1.2](platform-release.md#12-a-release-that-raises-the-runner-version)).
+  Exception: a release that raises the minimum runner version (`MINIMUM`, since ADR-1932 only for VM operation) releases its runners first, then its hub ([KONZEPT E-89](../KONZEPT.md#e-89), [platform-release.md §1.2](platform-release.md#12-a-release-that-raises-the-runner-version)).
 
 ## 2. Configuration (`AGENT_HUB_*`, fail-closed)
 
@@ -172,7 +172,8 @@ The one exception is an operator's decision for a DEV or STG organization: a pro
    It must give only tokens of App 6080269's DFXswiss installation for exactly the asked repository and permissions.
    It needs `AGENT_HUB_DFX_APP_*` with the key over the secrets socket (ADR-1759, #1770) and `AGENT_HUB_CORE_REPOS_ORG`; it needs nothing of the reader App of §2.1 (no `AGENT_HUB_GITHUB_APP_*`, provisioning record or `AGENT_HUB_GITHUB_API_URL`).
    The writer merges only a repository the installation the organization chose reaches, as GitHub reports it to the provider (read in the job at most every 300 seconds), and the organization lists (ADR-1778 section 5); any other is refused `not_found` before a token.
-   Without a token source the writer stays `Unconfigured`, the executor claims nothing and auto-merge stays with the device.
+   Without a token source the writer stays `Unconfigured` and the executor claims nothing.
+   Every finished auto-merge link then waits `executor_unavailable`, since no device merges (WP-29a), and a person merges what cannot wait.
    With `merge_executor` on, the start then writes once `merging.writer_not_wired reason=<reason>`, never a value.
    The reasons: `provider_invalid` (`github_tokens` is no provider), `provider_no_organization` (`AGENT_HUB_CORE_REPOS_ORG` unset), `provider_no_scope`, `no_token_source` (neither the provider nor an installation of §2.1), `not_writer` (an installation of §2.1 without `writer=yes`).
 2. **GitHub's side** stays as it is: no ruleset, branch protection, role or installation is changed by this runbook.

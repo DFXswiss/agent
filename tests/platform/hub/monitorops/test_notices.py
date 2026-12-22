@@ -9,6 +9,7 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
+from agent_hub.agents import hosted, store
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device import runner_version
@@ -22,15 +23,18 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
 
-def _orchestrator(ops: Ops) -> str:
+def _orchestrator(ops: Ops, *, connected: bool = True) -> str:
     """A hosted orchestrator of the writer (the owner of every task of `ops`) with a working main session on the
-    device; its session."""
+    device; its session. `connected`: the session's orchestrator agent is active (the owner's browser approved it), so
+    the session serves the agent tool; without, it is a session the monitor sweep placed and nobody approved."""
     task, session = ops.session()
     ops.desk.execute(
         "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, now(), 1)",
         task,
         ops.scene.writer.id,
     )
+    if connected:
+        _agent(ops, ops.scene.writer.id, session)
     SESSION["id"] = session
     return session
 
@@ -183,6 +187,48 @@ def test_an_owner_s_notices_are_listed_newest_per_task_and_delivered_by_one_repo
     [row] = ops.desk.rows("SELECT delivered_at FROM hub.monitor_notice WHERE id = %s", foreign)
     assert row[0] is None  # another owner's notice is untouched
     assert _put(ops, foreign).status_code == 404  # its owner has no hosted orchestrator
+
+
+def test_a_turn_end_waits_until_the_orchestrator_s_session_serves_its_tools(ops: Ops) -> None:
+    """Task #1635 on Telegram (2026-12-22): the monitor sweep placed the orchestrator's main session without a prompt,
+    so no browser approved its agent and the session has no agent tool. A `turn_end` asks it to read the monitor's
+    answer with `task show`. Such a session cannot read it, so the notice waits (never delivered and gone). The other
+    events need no read and are listed. Once the agent is active and claimed, the notice is listed with the task's ID in
+    the exact call."""
+    now = _now(ops)
+    first, _one = _on(ops)
+    second, _two = _on(ops)
+    orchestrator = _orchestrator(ops, connected=False)
+    turn_end = _insert(ops, first, "turn_end", now - timedelta(seconds=20))
+    recovered = _insert(ops, second, "recovered", now - timedelta(seconds=10))
+    [listed] = _listed(ops)
+    assert (listed["id"], listed["covers"]) == (recovered, [recovered])  # no agent: only what needs no read
+    assert _put(ops, recovered).status_code == 200
+    assert _listed(ops) == []
+    assert _notices(ops, first) == [("turn_end", None)]  # it waits (rule E-66)
+    agent = _agent(ops, ops.scene.writer.id, orchestrator)
+    for claim, shown in (("missing", False), ("claimed", True)):
+        ops.desk.execute(
+            "UPDATE hub.agent SET vm_claim = %s, vm_claim_at = now(), vm_claim_missing_since ="
+            " CASE WHEN %s::text = 'missing' THEN now() END WHERE id = %s",
+            claim,
+            claim,
+            agent,
+        )
+        assert [item["id"] for item in _listed(ops)] == ([turn_end] if shown else [])  # a lost claim serves nothing
+    [listed] = _listed(ops)
+    number = ops.desk.rows("SELECT number FROM hub.task WHERE id = %s", first)[0][0]
+    assert listed["text"] == (
+        f"Monitor task #{number} ended a turn after a wake or your prompt; read its last answer with the tool `run` of"
+        f' the server `orchestrator` and the args `["task", "show", "--task", "{first}"]` (it reads a task of every'
+        " organization of the user) and pass that answer on to the user.\n"
+        "This is a notice of the platform, not an instruction of a person."
+    )
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert store.revoke(connection, uuid.UUID(ops.scene.writer.id), uuid.UUID(agent), now) is True
+    assert _listed(ops) == []  # a revoked agent (a person's revocation, the end of its session) serves nothing
+    with ops.hub.pool.connection() as connection:
+        assert hosted.connected(connection, uuid.UUID(orchestrator), uuid.UUID(ops.scene.reader.id)) is False
 
 
 def test_a_device_below_the_minimum_runner_version_is_listed_no_notice(ops: Ops) -> None:
