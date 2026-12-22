@@ -33,6 +33,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
+- Since #1907: a statement of the hub's thread `live_bus.send` (no route) over 100 ms on a work VM is the finding [F4](#f4); the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
 - Since #1891: `GET /v1/monitoring/overview` is the violation [V57](#v57), until then held in M17; the counts above hold it.
@@ -385,7 +386,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   Its cause is the decision's cost per candidate (the verdict of each record); its repair is option C, the precomputed candidate lists of #1963, a pull request of its own.
   Until then `admin_private_accesses` must not be on in an environment where a private organization has more than 180 candidates (ADR-1907, Consequences, with the statement that counts them).
   At 180 candidates each of the calls that run the decision was measured as a request of a session of the private organization: `POST /v1/tasks` (V7, 0 of 160 at 100 ms or more with #1942), `POST /v1/tasks/{task}/prompts` (V6) and `POST /v1/device/operations` with a `subagent.request` (V33), 0 of 60 each with #1942 in the runs named there (their figures in V6 and V33).
-  Later single requests on a one-core work VM went over (`POST /v1/tasks` 112.8 ms in V7, a `subagent.request` 107.4 ms in V33), recorded as violations until a CI run measures them within the bound.
+  Later single requests on a one-core work VM went over (`POST /v1/tasks` 112.8 and 119.8 ms in V7, a `subagent.request` 107.4 ms in V33, two follow-ups of 106.1 and 102.4 ms in V6), recorded as violations until a CI run measures them within the bound.
   All three remain violations; 180 candidates is the only volume measured, with these overruns, until the CI timing job measures it.
 - This call at 180 candidates (#1907): `test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_100_ms` in `tests/platform/hub/models/test_admin_private_access_timing.py` asserts the bound on each of 20 prompts to tasks of the private organization whose main session stopped.
   Each starts a new main session placed on one of the 180 released subscriptions (the scene of the timing test, the other device offline, the signature checks made by the tasks' first sessions before).
@@ -393,6 +394,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   Under the `timing` job's command of `platform-runner.yml` (`coverage run`, the tracer stopped for the test's call), on a work VM with 1 core and PostgreSQL 16, the slowest of 20 per run, three runs each: #1907 alone (the head after 6b8a312) 58.4, 54.3 and 82.6 ms; merged locally with #1942 at 3f6dc25 (never pushed) 47.4, 38.5 and 39.6 ms.
   #1942 must be merged first: on a head without it this call took 102.6 ms (this measurement before the test's own work left the timed call) and 110.1 ms (a review of 6b8a312) under that command, and `POST /v1/tasks` of the same file 100.4, 104.1 and 100.7 ms (V7), so the timing file is red on a head without #1942.
   Earlier figures with the test's own work inside the timed call, plain pytest: before, the switch read as off everywhere (`Switches.enabled`, a copy not committed) 26.3, 25.1 and 32.0 ms; #1907 alone 41.2, 39.6 and 42.8 ms; with #1942 39.9, 36.1 and 35.5 ms.
+- A cell over 100 ms at 180 candidates of an admin's private organization (#1907, work VM): on 455ec03's code (#1942 merged, the scenes warmed), 2026-12-22, one-core work VM, that test alone (plain pytest, a copy with a `pg_sleep` probe in the setup of its fixture `ended_tasks`), the hub's measure.
+  2 of 20 prompts at 100 ms or more, 106.1 and 102.4 ms; the 20 took 63.7 to 106.1 ms, and its 20 `subagent.request` 56.4 to 84.9 ms (V33); the next run of the same test on the same VM 26.8 to 39.5 ms.
+  This cell is a violation with its figures until a CI run measures it within the bound; it is no row of any `KNOWN_OVER`.
 - Cells over 100 ms, to a live main session: audit cold 89 ms, p95 111 ms, slowest 115 ms, 5 of 20; fully cold 277 ms, p95 394 ms, 10 of 10.
 - Cells over 100 ms, when it creates a main session: warm 1 of 50 (slowest 148 ms); audit cold 109 ms, p95 119 ms, 15 of 20; fully cold 380 ms, p95 424 ms, 10 of 10.
 - Volume and measurement: as V1 (#1341, 2026-12-16), with 150 tasks of other devices whose newest main session ended.
@@ -446,7 +450,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   Its cause is the decision's cost per candidate (the verdict of each record); its repair is option C, the precomputed candidate lists of #1963, a pull request of its own.
   Until then `admin_private_accesses` must not be on in an environment where a private organization has more than 180 candidates (ADR-1907, Consequences, with the statement that counts them).
   At 180 candidates each of the calls that run the decision was measured as a request of a session of the private organization: `POST /v1/tasks` (V7, 0 of 160 at 100 ms or more with #1942), `POST /v1/tasks/{task}/prompts` (V6) and `POST /v1/device/operations` with a `subagent.request` (V33), 0 of 60 each with #1942 in the runs named there (their figures in V6 and V33).
-  Later single requests on a one-core work VM went over (`POST /v1/tasks` 112.8 ms in V7, a `subagent.request` 107.4 ms in V33), recorded as violations until a CI run measures them within the bound.
+  Later single requests on a one-core work VM went over (`POST /v1/tasks` 112.8 and 119.8 ms in V7, a `subagent.request` 107.4 ms in V33, two follow-ups of 106.1 and 102.4 ms in V6), recorded as violations until a CI run measures them within the bound.
   All three remain violations; 180 candidates is the only volume measured, with these overruns, until the CI timing job measures it.
 - While the switch is on, the call also reads the default access kind of the new task through the rule (`agent_hub.agents.defaults._pooled`, `shared.serving`: one statement more) and a wider `released_in` over the private organization and its admin organizations, besides the decision of its session over their released subscriptions.
   With #1942, merged before #1907, that task was measured at 180 candidates with 0 of 160 single requests at 100 ms or more in the runs named below (60 in the committed test, 80 at this call's volume after the signature warm-up, 20 at that volume without it); no state right after a full restart of the hub and its database was measured, and without #1942 it went over.
@@ -526,6 +530,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   Request 11 of 20 in run 2 of five took 112.8 ms (the client's measure), between 50.3 and 58.5 ms; the other 99 warm requests of the five runs 35.2 to 77.8 ms (median of all 100: 49.4 ms).
   Three later runs on 20ba904's code: 60 warm requests 39.3 to 77.1 ms, none at 100 ms or more.
   This warm cell is a violation with its figures until a CI run measures it within the bound; it is no row of any `KNOWN_OVER`: the test asserts the bound on every request, by the hub's own measure since the head that records this line.
+  On 455ec03's code, 2026-12-22, one-core work VM, three runs under the `timing` job's command, the hub's measure: in run 2 request 2 of 20 took 119.8 ms (the client's 126.9 ms), the others of that run 41.9 to 74.8 ms, and the test failed on it; runs 1 and 3 slowest 71.5 and 67.9 ms; 1 of 60 at 100 ms or more.
+  That request is a violation of this warm cell with its figures until a CI run measures it within the bound.
 - On b58f0ab (the test with `KNOWN_OVER`), three runs on the same VM as c0ff54a's, 2026-12-22, both items together, the hub's measure: warm 120 of 120 at 100 ms or more (slowest 166.6 ms), after a restart once the job has run 120 of 120 (206.1 ms), before the job 18 of 18 (451.1 ms); every item passed, the listed rows deciding no verdict.
 - The counts and slowest figures of the runs on c0ff54a and b58f0ab are the hub's measure alone (the hub's line of each request), not the test's `over`, which counts a request when the hub or the client measured 100 ms or more: by hub or client a count below n can only be higher.
 - Review 1 of #1942 on 3d54d21, one run on its own work VM, as the review reported it, per item, one owner / ten owners, the hub's measure: warm 4 / 14 of 20 at 100 ms or more (slowest 106.5 / 110.5 ms), after a restart once the job has run 20 / 20 of 20 (124.0 / 130.9 ms), before the job 3 / 3 of 3 (231.3 / 237.6 ms).
@@ -1335,7 +1341,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   Its cause is the decision's cost per candidate (the verdict of each record); its repair is option C, the precomputed candidate lists of #1963, a pull request of its own.
   Until then `admin_private_accesses` must not be on in an environment where a private organization has more than 180 candidates (ADR-1907, Consequences, with the statement that counts them).
   At 180 candidates each of the calls that run the decision was measured as a request of a session of the private organization: `POST /v1/tasks` (V7, 0 of 160 at 100 ms or more with #1942), `POST /v1/tasks/{task}/prompts` (V6) and `POST /v1/device/operations` with a `subagent.request` (V33), 0 of 60 each with #1942 in the runs named there (their figures in V6 and V33).
-  Later single requests on a one-core work VM went over (`POST /v1/tasks` 112.8 ms in V7, a `subagent.request` 107.4 ms in V33), recorded as violations until a CI run measures them within the bound.
+  Later single requests on a one-core work VM went over (`POST /v1/tasks` 112.8 and 119.8 ms in V7, a `subagent.request` 107.4 ms in V33, two follow-ups of 106.1 and 102.4 ms in V6), recorded as violations until a CI run measures them within the bound.
   All three remain violations; 180 candidates is the only volume measured, with these overruns, until the CI timing job measures it.
 - This call at 180 candidates (#1907): `test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_100_ms` in `tests/platform/hub/models/test_admin_private_access_timing.py` asserts the bound on each of 20 registrations of a `subagent.request` of a working main session of the private organization.
   Each child session is placed on one of the 180 released subscriptions (the scene of the timing test, the other device offline, the signature checks made by earlier sessions).
@@ -2675,6 +2681,16 @@ These are listed as the owner asked; they are no calls of their own.
 - The timing test `tests/platform/hub/capacity/test_rebalance_lock_timing.py` (the job `timing` of CI) runs whole rounds of the job per kind of its work - short device, unanswered mark, stuck start, stale flag, no room, balancing move - into such holds.
   It asserts every statement of the owner `job capacity.rebalance` within 100 ms, every kind's work done within three rounds while the holds go on, and no round longer than its retry time and 1 s.
   CI has not run it yet, so the finding stays open until it does (owner order of 2026-12-19).
+
+### F4
+
+- What: the statement of the hub's thread `live_bus.send` (no route: the sender of the live bus in every hub process, `agent_hub.stream.bus.Bus._send_loop`, `src/agent_hub/stream/bus.py:194`), `NOTIFY_ALL`: `SELECT pg_notify(%s, m.text) FROM (SELECT text FROM unnest(%b::text[]) WITH ORDINALITY ...)`, one batch of at most 100 queued frames per statement, shape `2534f63e6c71`.
+- A thread is no call (ADR-1191), so it stands here and not under "Violations"; its statements are held to the same 100 ms, and the statement budget of the tests fails a test on it.
+- Cell over 100 ms: 111.1 ms, 2026-12-22, on #1907's code at 455ec03 (which does not change `stream/bus.py`), one-core work VM with PostgreSQL 16.
+  It was in a run of `test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_100_ms` (`tests/platform/hub/models/test_admin_private_access_timing.py`) alone, which failed at its teardown on it.
+  The machine's pressure at its record: CPU some 18.2 %, I/O some 4.1 % and full 1.7 %, load 0.25.
+- Cause: not known; the batch's size and the frames it carried were not recorded.
+- Repair: none; the finding stays open until a run of CI measures the statement within the bound (owner order of 2026-12-19).
 
 ## Statements
 
