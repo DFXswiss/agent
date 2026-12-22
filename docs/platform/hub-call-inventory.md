@@ -382,7 +382,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured: 2026-12-16 by #1382, the volume test runs above; runs 1 to 7 and, since #1382's seventh round, every run create the tasks in the scene's workgroup, and since that round V7 is measured last, so its tasks reach no other call's object.
 - The scheduler reads the workgroup's devices (`hub.wg_device`) and each device's sessions: in runs 1 to 11 the workgroup had two devices, with the sessions of 31 and 3 tasks (the other copies ran on device IDs no device row had); since #1382's Review 2 at 57c58a1 it has 42 devices, which carry every session of the scene (asserted).
 - Runs 6 and 7 are the evidence of its row in `KNOWN_OVER`: the call ran in the scene's workgroup with every device online, and the only new tasks its requests met were its own earlier ones, as in production.
-- Repair: none yet.
+- #1963 (ADR-1963) reads the organization's releases and record verdicts from prepared candidate rows under a MAC of the hub's key, in one statement, instead of judging every candidate in the request.
+- Measured with `tests/platform/hub/models/test_access_candidate_rows_timing.py` at 1,000 candidates of one owner, 20 requests per series, on a one-core work VM with PostgreSQL 16, the hub's measure, 2026-12-22.
+- Before, #1942's head b58f0ab with its timing test on the same VM: warm 71.7 to 144.7 ms, after a restart and its signature job 106.0 to 155.0 ms (20 of 20 over), after a restart before that job 172.8 to 203.0 ms (3 of 3 over).
+- After, #1963 at 87295e0, four runs: warm 47.7 to 71.9 ms, with one request of 134.8 ms; after a restart before the job 70.8 to 94.4 ms, with single requests of 114.7, 117.9 and 146.0 ms; after a restart and the job 71.8 to 90.9 ms, with one request of 138.3 ms.
+- The requests over 100 ms spent 71 to 92 ms in the database against about 45 to 54 ms in their series, with the same statements; with the organization's reads taking no time at all (a measurement that kept them in memory) the same call took 47.9 to 59.5 ms warm and 70.6 to 101.3 ms after a restart on this VM.
+- Repair: partial (#1963); single requests over 100 ms remain on a one-core VM, so this entry stays open.
 
 ### V8
 
@@ -1068,6 +1073,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Call: `POST /v1/device/operations` (until #1734 M31).
 - Cells over 100 ms (work VMs): about 118 ms with every operation in one task (#1384); one refused light dispatch 149.3 ms and `github.comment` registrations up to 385 ms (#1478); base 11 and head 6 of 4,200 requests of 100 ms or more, slowest 182.5 and 135.5 ms.
 - Repair: none yet.
+- `subagent.request` at 1,000 candidates (ADR-1963, `tests/platform/hub/models/test_access_candidate_rows_timing.py`, one-core work VM, the hub's measure, 2026-12-22): before, #1942's head b58f0ab on the same VM, warm 64.3 to 81.5 ms, after a restart and its signature job 83.2 to 92.4 ms, before that job 149.3 to 160.2 ms (3 of 3 over).
+- After, #1963 at 87295e0, four runs: warm 44.8 to 64.2 ms; after a restart before the job 59.8 to 84.1 ms, with one request of 109.3 ms; after a restart and the job 65.6 to 89.2 ms, with requests of 103.9 and 104.5 ms in one run; the requests over 100 ms spent their extra time in the database, as in [V7](#v7).
 - Measured: by #1384, #1478 and #1842; until #1734 held as M31.
 - Until #1734 this entry was M31 (held); its record follows.
 - Call: `POST /v1/device/operations`, the registration of an operation (#1371: with `handover` it reads the operation's newest route and the executors that may take it, `agent_hub.central.store.route_operation`), at one million operations spread over 8,680 sessions in 620 tasks as in [V1](#v1).
