@@ -32,13 +32,16 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
+- Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
 - Since #1891: `GET /v1/monitoring/overview` is the violation [V57](#v57), until then held in M17; the counts above hold it.
 - Since #1900: `GET /v1/monitoring/series` is the violation [V58](#v58), until then held in M16; the counts above hold it.
+- Since #2025: `GET /v1/monitoring/runner-hours` is the violation [V64](#v64) (V60 until #2052), until then held in M18; `POST /v1/device-requests`, until then not measured, is the violation [V61](#v61);
+  `PUT /v1/tasks/{task}/modes/{mode}`, until then partly measured in [P8](#p8), is the violation [V62](#v62); all three measured on CI in release suites run 51039713383, and the counts above leave them out.
 - Since #1851: `GET /v1/tasks/{task}` is the violation [V60](#v60), until then held in M26 (its figures now in V60), because its newest model switch (statement 283a68a9c3df) went over 100 ms on a work VM and in production; #1851 repairs it; the counts above hold it.
 - Partly measured: 25 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2), [P5](#p5) and [P9](#p9) without a request over 100 ms).
-- Not measured: 311 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 321 rows (recounted by #2052 from the route table at its head, five of them its pages of [C4](#c4)) besides the 113 open calls without a figure here, among them the 21 pages of [C4](#c4).
 - #1863 named its entries V50 to V52 until it took `develop` 9a84415c (#1844 and #1807 had taken those IDs first), then V53 to V55 until it took `develop` c4647440 (#1762 had taken V53).
 - Since #1863: six device reads that were not measured are the violation [V54](#v54), and the held entries M21 and M33 are the violations [V55](#v55) and [V56](#v56), all measured under one mixed device load on a work VM.
 - These counts are the rows of the section [Routes](#routes) by their state, one block counted by #1745 after the merges of #1496, #1608, #1632, #1697, #1738 and #1741 on 2026-12-19 had left stale blocks of counts beside the one of #1734 and given the IDs V22 to V24 and M53 to more than one entry each.
@@ -270,6 +273,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - #1504 gives both an index (hub migration `20261217172331_quota_push_indexes`) and the election of one owner a statement of its own; 20 pushes each on one 4-core work VM with PostgreSQL 16, base 250e7d1: slowest 35.3 → 18.1 ms, median about 25 → 11 ms; a push that shows the subscription used up slowest 43.0 → 24.8 ms.
 - Changed by #1384 (open on 2026-12-16): the new item `central_channel {url, at}` of a central executor, appended to `hub.central_channel` after the role check `agent_hub.central.store.is_executor`; no other item changes.
 - Its figures with #1384, from the timing test named in V1 (200 pushes of the item `central_channel` per run, 10,000 addresses seeded, three runs): median 7.5 to 10.7 ms, p99 15.8 to 19.4 ms, slowest 40.8 ms, 0 over 100 ms; measured as in V1.
+- Release suites run 51039713383 (staging 5067207e, job `platform timing 14/27`, 2026-12-22), recorded by #2025: in `tests/platform/hub/urgency/test_timing_held.py::test_change_decision_call` the push with a reading of the subscription 15 sessions run on, 30 calls, median 36.4 ms, slowest 114.8 ms.
+- That test measures each call from the client (`measured` of `tests/platform/hub/urgency/test_timing.py`), with the test's own statements of `desk.online` before the push.
+- In the same job `test_steady_decision_calls_with_every_session_held` failed on seven `COMMIT`s of the notification worker's decisions after the pushes (`agent_hub/models/pending.py:292`, owner `signal notifications`) of 100.1 to 180.7 ms; `tests/platform/hub/coordinator/test_coordinator_timing.py` in that job logged nine `COMMIT`s of 105.4 to 229.4 ms, two of them in a route ([V62](#v62)).
+- Cause of the 114.8 ms: not determined; the route's own statements were not split by that run.
 - A `metrics` item of 1,000 work VM samples of one session, measured 2026-12-21 by #1912 (`tests/platform/hub/outbox/test_metrics_push_timing.py`, 12,000 work VMs with 20 stored samples each, 1-core work VM, PostgreSQL 16; per case a first push and 10 pushes, VMs with a stored sample and new VMs, every request and statement at the hub).
   - Before, develop 6d9ffc6, four runs: first push 115.1-140.5 ms, median 119.4-131.4 ms, slowest 123.8-152.7 ms, 10 of 10 over in every case; the entity checks 2,000 statements (32-37 ms per push), the sample insert one statement per sample (52-69 ms), `metric_latest` one per entity (10-14 ms).
   - Entity checks set-based only (36817083), three runs: first push 82.1-102.9 ms, median 83.9-96.7 ms, slowest 92.7-119.1 ms, 0 or 1 of 10 over.
@@ -290,6 +297,11 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
     At production's row counts (2,580,000 rows of `metric_sample`, 303,000 of `metric_latest`; scratch, 1 core) the timing test's three cases with 4 rounds of 250 work VMs per push, on f6ee3c9 (the final lock), two runs: first push 33.7-70.9 ms, median 36.6-41.0 ms, slowest 39.4-43.5 ms, 0 over.
     The owner read took at most 6.3 ms, the read of known work VMs 1.3 ms, the lock 0.5 ms, the sample insert 15.9 ms, the newest upsert 3.8 ms.
     Earlier steps: the waiting lock (5ee7db2) first push up to 87.2 ms; 512 work VMs a push: slowest 93.8 ms, owner read 48.7 ms (one run).
+- #2078 (P1 of 2026-12-22) leaves the `access_observation` push as it was: a `429` of a subscription of the organization still decides nobody again in the push; the refused session leaves the subscription at the periodic review (`limits.rate_limited`, `occasions.review`).
+- Its figures in `tests/platform/hub/models/test_rate_limited_timing.py` (500,000 observations of 20,000 sessions, 1,000 candidate keys; 20 pushes of a `429` per run, the hub's own measure; three runs per source on one 1-core work VM with PostgreSQL 16, 2026-12-22).
+  - Base develop 24887cfa: slowest 24.3, 20.0 and 17.1 ms, medians 3.7, 3.2 and 3.4 ms.
+  - #2078: slowest 19.0, 21.8 and 19.6 ms, medians 3.5, 3.5 and 3.7 ms; 0 of 120 pushes over 100 ms.
+- An earlier head of #2078 that decided again for the refused session right after the push measured medians of about 10 ms and one run with a request of 97.3 ms at the hub (115.7 ms at the client), so #2078 moves that decision to the periodic review.
 - The cell of the metrics item holds on 1 core at the test's volume and at production's; the other cells of this entry are unchanged and not measured on 4 cores or in CI, so the call stays a violation until a run of CI decides.
 
 ### V3
@@ -727,6 +739,14 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With the statement of 70c6e629 put back it measured 16.3 to 20.0 ms in executions 1 to 10, 80.8 to 90.7 ms from the eleventh on and 82.3 to 95.4 ms forced generic in two runs, and failed on its generic plan (`Index Cond: (task_id = ANY ($1))`, `Filter: (target_id = ANY ($2))`); its times stayed under the bound there, so the plan check is what holds the shape.
 - Before and after #1725 on one 4-core work VM with PostgreSQL 16 (WAL read with `pg_walinspect`), per pass after the first over 401 links: durable commits 403 → 0, WAL about 39,300 B → 0 B (the about 700 B left in the window are the report's own commit), links re-read and locked 401 → 0.
   The first pass is unchanged (it audits each of the 401 links in a commit of its own, 807 commits in its window); the report keeps its one commit (`checked_at`); its slowest, p99 and median 16.3, 22.3, 7.5 → 16.2, 24.9, 5.8 ms (the slowest is the first pass's in both).
+- #1968 (ADR-1316 P3, the watch's state from the hub's reader) adds no statement per link: `GET /v1/device/pr-watch` joins each link to its reader's row and checks the tie of its pull request to the watching task (`hub.core_pull_task`, a lateral lookup on `core_pull_task_pull`)
+  inside the assignment's one statement (`watch._PULL_STATE`) and reads the core repositories once per read for a device of the core organization (`_CORE_REPOS`);
+  `POST /v1/device/pr-watch` keeps a named pull request in its two set-based writes of the watch (`_POLLED_MANY`, `_UPSERT_MANY` with `_CORE_PULL`), item by item with the same two statements for one link (`_POLLED`, `_UPSERT`), and the hub's text mark in the statement that keeps the text (`_text`); the report's durable `COMMIT` stays its one commit.
+- Measured again after Review 1 (head after 2dbac02, the tie of the seed's links in `hub.core_pull_task`), same machine class and method: `GET` 13.5 / 12.6 / 5.2, the report of one named item 14.6 / 9.6 / 6.8, of 50 named items 19.5 / 19.3 / 11.2, of one link named twice (item by item) with a judgement under the hub's mark 8.0 / 7.9 / 5.6; none over 100 ms.
+- Measured by #1968 on one 1-core work VM, PostgreSQL 16 on its own disk, slowest / p99 / median in ms of 200 requests after 20 warm ones, on the seed of `reasons_timing.py`:
+  with `tests/platform/hub/contexts/test_pr_watch_pull_timing.py` (core organization set, every link joined to a pull request of the seed) `GET` 22.0 / 20.5 / 4.9, the report of one item naming its pull request 9.3 / 9.0 / 5.9, of 50 such items 19.8 / 19.1 / 10.9.
+- The same machine, develop ae85d97 against the head, without a core organization: `GET` of `test_read_reasons_watch_timing.py` develop 12.1 / 6.2 / 4.5 and 36.9 / 32.1 / 5.1, head 14.3 / 12.8 / 5.6 and 21.8 / 12.1 / 8.4; the 50-candidate report of `test_read_reasons_candidates_timing.py` develop 20.1 / 20.0 / 10.8, head 21.7 / 18.1 / 9.2;
+  none of these requests over 100 ms. V17 itself (the stall of the report's `COMMIT` on GitHub's runners, #1959) is not changed by #1968.
 - Review 2 of #1938 measured `POST /v1/device/pr-watch` over 100 ms in 1 of 11,400 reports (107.8 ms) of the 50-candidate report with 24 finished links decided anew at every report, each time with the report's own `COMMIT` as the slow statement (130.1 ms, `agent_hub/contexts/routes.py` `_device_work`).
 - #1959 holds that scene in `tests/platform/hub/automerge/test_decided_report_timing.py`: 24 states removed before each call, so every report writes 24 state rows and 24 audit rows, about 84 KB of WAL.
 - Measured by #1959 on develop 97075b4, one 1-core work VM, PostgreSQL 16 with its defaults on the VM's device-mapper disk, 10,000 reports per run after 20, slowest / p99 / median in ms: 139.1 / 32.1 / 16.6, 84.1 / 34.3 / 17.4, 75.8 / 32.9 / 17.7 and 137.3 / 32.2 / 16.7; 2 of 40,000 over 100 ms, both by their `COMMIT` (122.4 and 120.6 ms).
@@ -870,6 +890,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Same test, work VM with 2 cores, three runs each, before (develop e1de2001) and after (1f7434f), the slowest at the hub: renewal 5.0, 4.8, 5.1 and 5.8, 7.5, 5.2 ms; waiting poll 4.2, 7.0, 4.4 and 4.0, 4.1, 3.4 ms; admission with grant 22.4, 33.9, 21.7 and 23.0, 24.1, 25.1 ms.
 - Admission with move 30.5, 28.3, 29.2 and 25.1, 32.8, 34.7 ms; booked full 26.0, 25.1, 24.8 and 25.5, 30.5, 28.7 ms; the three disk paths 12.3 to 16.7 and 14.9 to 18.3 ms; medians 3.0 to 23.1 ms after; 0 of 480 over 100 ms.
 - A start whose task or session row another writer holds answers `503` at once (`errors.busy`, `Retry-After: 1`) instead of waiting under the audit lock.
+- #2054 (ADR-2054) adds a ninth path: while the switch `work_vm_one_core_all` is on, a new ticket of the kind `work` above one core ends with `impossible` and the reason `cap` after the session check and the close of the caller's own ticket, with no placement lock and no task or session row lock; the grant paths add only a comparison in memory, no statement.
+- Same test (the new path with the switch on for its 20 requests), work VM with 1 core and 2 GiB, one run each, before (develop 6019ed73) and after (#2054 head with develop 6019ed73 merged), max / median at the hub in ms: renewal 4.2/2.7 and 4.6/3.3, waiting poll 2.7/2.3 and 4.5/3.3, admission with grant 55.0/47.6 and 55.1/47.8.
+- Admission with move 65.7/50.8 and 63.8/48.4, booked full 73.2/47.9 and 59.9/51.1, disk later elsewhere 31.7/23.0 and 30.1/22.7, disk impossible 23.0/21.7 and 25.2/22.4, grant with the pool's disk 30.8/22.7 and 30.1/22.8.
+- The new path refused by the cap: 3.0/1.9 ms; 0 of 180 requests over 100 ms after, 0 of 160 before.
 - State: a violation, because requests over 100 ms were measured on the release runners (above); the figures of #1615, #1624 and #1650 are from work VMs, so the entry stays until a run on the release runners shows that the call holds.
 - Repair: in part #1615 (the workgroup's candidates read once per admission) and #1624 (the partial indexes of the pending and release marks); a run on the release runners decides.
 - Production 2026-12-19, 17:34-17:38 UTC (live commit 0ebd5e0): 6,090 of 6,093 requests over 100 ms, slowest 9,410.9 ms; the wait for the global audit lock (`occupancy.lock`, statement a7d32fa8d7cc) 2,890 times over 100 ms, slowest 2,911.6 ms: every poll took that lock, also one that judges nothing, and queued behind every audit writer.
@@ -918,6 +942,16 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - the whole decision, written, with its audit rows last: 3.7, 2.1;
   - a decision in which a kept pull request is closed (`_ONE`, its facts and its `closed`) and another kept one's link is gone (`_ONE` alone): 3.4, 1.4;
   - a decision whose wake starts a main session (every read before the start, only the write and the rows after it): 15.0, 7.2.
+
+  #2055 takes at most one job of a task whose turn may still run per decision (`store._one_job`); for a job delivered within `DELIVERY_BOUND` it reads the session's row by its key and its newest `working` transition through the partial index `session_transition_working` on `(session_id, received_at)` (`store._ENTERED`).
+  A decision that drops or replaces a delivered job that holds waits, and a kept pull request that is closed or whose link is gone stays as it was while its delivered job holds.
+  The same test on another 1-core work VM, beside 1,000,000 transitions of 20,000 other sessions in `hub.session_transition` (every fifth `working`) and 2,000 earlier ones of the task's session, quieted before the timed calls; max and median in ms:
+  - `_OPEN`: 3.3, 0.7;
+  - `_WHY` of one pull request: 2.0, 0.2;
+  - the whole decision, written: 8.2, 2.1;
+  - a kept one closed and one whose link is gone while every kept job holds (the `working` read for each kept one): 5.2, 2.4;
+  - the same once the session's `working` came (the read for each, then the closed one's `closed`): 7.4, 3.2;
+  - a decision whose wake starts a main session: 39.7, 10.7.
 - Until #1734 this entry was P4 (partly measured); its record follows.
 - Calls: `GET /v1/device/notices` and `POST /v1/device/notices/{id}` (held, refused, delivered, a repeated delivered) of a device with 100 listed notices, beside 220,000 delivered monitor notices, 202,000 ended main sessions and 2,000 hosted orchestrators of other users.
 - Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base, head, base, head over four rounds, 100 warm requests per route and run (a copy of `_measure` that keeps every request's duration), so 400 per route and side, `tests/platform/hub/monitorops/test_notices_timing.py` (kind `monitor`), base 5f61542 (the merge base of #1417) and head ed2d707.
@@ -1333,6 +1367,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured: by the runs above; until #1734 partly measured as P1.
 - Until #1734 this entry was P1 (partly measured); its record follows.
 - Call: `GET /v1/workgroups/{wg}/pr-links` (the first page of the open pull requests).
+- With `age` (ADR-1516 section 11, #2045) on the volume of PR-STALE-BY-PERSON with involvement rows, on a work VM of 1 core, `tests/platform/hub/contexts/test_pr_age_filter_timing.py`: first pages slowest 28.6 ms, with `person` 48.8 ms, the figures alone 24.2 ms, pages of 25 24.5 ms, obligations 4.9 ms.
+- Its slowest statement there was 36.1 ms; 0 requests over 100 ms; the same machine answered the list with `person` and without `age` within 60.6 ms (`test_pr_person_filter_timing.py`).
 - Before #1311 (merged 2026-12-15), in the test `tests/platform/hub/contexts/test_pr_links_timing.py`: p95 per round 244.8, 229.5 and 710.8 ms in heavy suite run 49555973701, 223.0, 669.2 and 710.1 ms in #1570 and 144.9, 420.1 and 135.0 ms in #1571 (as #1311 names those runs), a violation.
 - After #1311 no figure per request is published; the test checks the 95th percentile only (a place of ADR-1191 section 9).
 - The query `person` of #1933 (feature `pulls_one_page`, contracts/changes/PULLS-ONE-PAGE.md) adds a condition per open link of one workgroup (`agent_hub.contexts.store.person_filter`) to the list and its aggregate, and to the count of `untold` of one person.
@@ -1660,6 +1696,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 ### V47
 
 - Call: `GET /v1/orgs/{org}/pulls/open-counts` (ADR-1516), held alone as M41 from #1516 to #1697 (renamed to this entry); alone, with the summary figures `total` and `uncounted` since #1587: 200 requests, p95 5.6 ms, slowest 9.2 ms; 0 of 200 over 100 ms.
+- With the query `age` of the age filter (ADR-1516 section 11, #2045), on a work VM of 1 core, `tests/platform/hub/pulls/routes/test_age_filter_timing.py`, 60 requests per read: `age` alone slowest 13.6 ms (`24h`), 12.9 ms (`3d`), 12.8 ms (`7d`); 0 over 100 ms.
+- With `age` and `person` on the same machine: slowest 75.5 ms (`24h`), 38.8 ms (`3d`), 36.7 ms (`7d`), medians 33 to 39 ms; the read starts from the person's task links (`overview._mine_aged`) and runs without JIT and unprepared.
+- The same read with `person` and without `age`, unchanged by #2045, took 146.4 ms, 95.4 ms and 52.5 ms at the slowest in three runs on that machine (`test_pull_overview_timing.py` and `test_age_filter_timing.py`): an existing violation of this entry on a slow machine, which #2045 names and does not repair; its path is not the age filter's.
 - Cells over 100 ms, production of 2026-12-18 (the hub's log lines the owner gave in the instructions of task 01a28a00, not measured by a pull request): 686.9 ms (492 ms of statements), 312 ms and 154.1 ms; 533.2 ms with 33.9 ms of statements; 1481.6 ms with 418.7 ms; 3829.9 ms with 3582.9 ms, 3558 ms of them in the audit lock of `append_audits` (`hub.statement` `42389f250fe9`).
 - The same instructions name the device calls of those minutes: in three minutes 475 slow `POST /v1/device/outbox` (one with 459 statements and 176.6 ms of thread wait), 223 `GET /v1/device/pull` and 220 `GET /v1/device/github-events`.
 - Cause one: every database step of a request runs on the loop's one set of worker threads and borrows from the one pool of 10 connections; the device calls held both, so a browser read queued behind device work at each step.
@@ -1700,6 +1739,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Cells over 100 ms: a cold cache right after the checkout, on the base 250e7d1 (the route before #1496) on a 4-core work VM: 142.4 and 396.5 ms (above); #1496's runs of its heads on work VMs had their slowest request at 43.7 ms.
 - Until #1745 this entry was M53 (held), an ID #1734 had given to [M53](#m53) first; a request of the call over 100 ms measured on a work VM makes it a violation (owner order of 2026-12-19).
 - Repair: none yet; a run of CI that measures the call within the bound decides.
+- Release suites run 51039713383 (staging 5067207e, job `platform timing 13/27`, 2026-12-22), recorded by #2025: a `COMMIT` of 113.1 ms owned by the route, at `agent_hub/models/pending.py:313` (`decide`, the decision after the call, run at once by the test's queue, `tests/platform/hub/conftest.py:955`), in `tests/platform/hub/credentials/test_program_login_timing.py`; cause not determined.
 
 ### V49
 
@@ -1887,7 +1927,14 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Repair: #1891 reads the work VMs, the count of their alarms and the work VMs that keep an ended session visible from `hub.metric_latest` (index `metric_latest_recent`; the alarms by the raw sample's primary key).
 - Repair figures, two runs on the same work VM: cold 73.2 and 72.3 ms, warm largest 66.6 and 69.1 ms, so the largest single request, the cold one included, 73.2 ms; 0 of 42 over 100 ms.
 - Repair statements, two runs: the newest samples 16.7 and 15.7 ms, the visible sessions 14.9 and 15.0 ms, the count of the alarms 11.7 and 10.9 ms, the read of the work VMs 5.7 and 5.4 ms, every other statement at most 1.3 ms.
-- CI has not measured it, so the call stays a violation.
+- CI measured it in release suites run 51039713383 (staging 5067207e, job `platform timing 17/27`, 2026-12-22), after #1891: cold 161.4 ms, 20 warm requests 131.7 to 156.6 ms, so 21 of 21 over 100 ms; no statement of the route over 100 ms (the run's statement budget named none), so the sum of its statements and its Python went over.
+- Cause, shown by #2025 on the test's scene in a work VM with 1 core and PostgreSQL 16 (the test's own seed `_estate`, quieted, the objects frozen as `tests/platform/conftest.py` freezes them for a timing test):
+  the visible sessions' statement was compiled by JIT (10 of its 14 ms, its estimate of the probe of `session_transition` per session passes `jit_above_cost`);
+  the count of the alarmed work VMs filtered every one of the 21,000 sessions of the workgroups as a semi-join (13 to 19 ms);
+  the newest samples took 14 ms and the Python about 15 ms.
+- Repair: #2025 reads the overview without JIT (`SET LOCAL jit = off` in one transaction), counts the alarmed work VMs from the newest samples it reads anyway when the session cap cut no visible session (`read.memory_alarmed`) and, when it cut, probes each alarmed work VM's session by its key (`LATERAL ... OFFSET 0`, 4 ms), and turns a stored sample into JSON by position.
+- Repair figures, the same scene and driver, two runs of 1 cold and 20 warm requests each: develop 2e41dc3c cold 91.7 and 104.5 ms, warm 72.9 to 86.6 ms, 1 of 42 over 100 ms; #2025 at d66b35dc cold 55.8 and 60.5 ms, warm 41.7 to 49.6 ms, 0 of 42 over; the visible sessions 3.6 to 6.4 ms, the alarm count not run (every session listed).
+- The call stays a violation until a run of CI measures it within the bound.
 - Earlier figures of #1891 without ended sessions (head 4c818de, two runs): develop at most 163.7 ms, 21 of 21 over; the repair of two statements at most 88.9 ms; the work VM read alone, before the split, reached 105.1 ms.
 - The record of M17: 20 warm requests, median 29.1 ms, slowest 32.3 ms with the rollups done (before #1415: median 25.2 ms, slowest 31.1 ms); median 24.9 ms, slowest 32.0 ms while the pass has never run; volume and source as M32 (since #1734 [V34](#v34)), measured by #1415.
 
@@ -1935,6 +1982,50 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - Each run sent its requests into one or two holds of 500 ms, because the requests no longer wait for them.
   - Without another holder, at the volume above: changed 8.8 / 7.6 / 3.3, the same one again 3.4 / 3.3 / 2.4; the job's statements at most 0.52 ms.
   The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+
+### V64
+
+- Call: `GET /v1/monitoring/runner-hours` (`range=90d`), the used device capacity per hour of 91 days.
+- #2025 recorded this entry as a second V60, which #1851 had already given `GET /v1/tasks/{task}`; #2052 renumbered it to V64.
+- Until #2025 this entry was M18 (held); a request of the call over 100 ms measured on CI makes it a violation (owner order of 2026-12-19).
+- Volume and measurement: `tests/platform/hub/monitoring/test_test_vm_timing.py`, 20 people with their hours of 91 days in the four kinds of `hub.runner_usage_hour`, its kinds and days, 300 work VMs sampled over the grace, 200,000 rows of `hub.test_vm` and of `hub.ci_vm` each;
+  measured on CI in release suites run 51039713383 (below) and by #2025 on that scene in a work VM with 1 core and PostgreSQL 16, 2026-12-22.
+- Cells over 100 ms: release suites run 51039713383 (staging 5067207e, job `platform timing 20/27`, 2026-12-22), the slowest of 20 requests 106.5 ms (the median is not in the log); the same job logged a `COMMIT` of 113.2 ms and a `RESET ALL` of 106.1 ms elsewhere.
+- Cause, shown by #2025 in a work VM with 1 core and PostgreSQL 16 on the test's scene (its own seed, quieted, frozen): the statement of the lines (`runner_hours.LINES`) took 31.5 to 32.4 ms of a request of 40.7 to 41.6 ms (medians);
+  it read the shown people's lines from `runner_usage_hour`, one row per hour and kind (about 26,000 rows at 90 days), and computed the hour index in `numeric` for every row read.
+- Repair: #2025 keeps the sums per workgroup, UTC hour and person in `runner_usage_person_hour` (migration `20261222135242_runner_usage_person_hour`, filled by the rollup pass and its back-fill, `rollup.PERSON_HOURS_FILL` and `PERSON_HOURS_RANGE`) and reads the people's lines from it.
+- At 5fea9f6c, with only that, the lines' statement still took 22.6 to 24.8 ms (request median 31.5 to 33.9 ms, slowest 34.3 to 44.7 ms): reading the rows took 2.1 ms (kinds 1.2, people 0.9), the sorted aggregation of the lines' arrays, some 19,000 values at 90 days, the rest; a single sorted `array_agg` over the kinds alone took 4.1 ms.
+- So #2025 reads the lines as one row per hour with a value per line (`runner_hours.lines_statement`, summed in `numeric` and cast at the output) and one row of the lines' totals summed from the hourly `numeric` values, and fills the hourly lines in Python from those rows (`_lines`); the hour starts are formatted once per day (`_starts`).
+- Every range answers exactly as develop, compared answer by answer as JSON on the scene and in five more cases (4, 2 and no people, the back-fill's bound inside the window, the back-fill not started).
+- Repair figures, the same scene and driver, develop's answer and #2025's in turn three times per run, two runs, 20 requests at 90 days each after a warm one:
+  develop median 29.5 to 40.3 ms, slowest 39.2 to 46.5 ms; #2025 median 20.0 to 23.0 ms, slowest 21.6 to 25.4 ms;
+  the lines' statement median 21.1 to 31.1 ms against 14.5 to 16.4 ms; the test's own measure of the route at 90 days, slowest 22.4 and 20.0 ms.
+- The answer alone on one connection, 42 calls per side: develop median 33.8 to 36.6 ms, #2025 16.9 to 17.7 ms (slowest 20.1 ms); at 30 days 11.0 to 11.5 against 5.8 to 6.0 ms.
+- Margin: develop's slowest request of 39 to 46 ms in this work VM was 106.5 ms on CI, a factor of 2.3 to 2.7; #2025's slowest request of 25.4 ms here gives at most about 69 ms there, about a third below the bound.
+- Only a run of CI shows that margin.
+- The rollup's new statements at that volume: the pass's `PERSON_HOURS_FILL` median 24.7 to 27.0 ms, slowest 27.3 ms (develop's `HOUR_KINDS_FILL` beside it 25.0 to 27.0 ms, slowest 29.1 ms); one back-fill step of two days, `PERSON_HOURS_RANGE`, median 5.1 to 8.1 ms, slowest 10.5 ms.
+- The call stays a violation until a run of CI measures it within the bound.
+- The record of M18: `range=24h`, 20 warm requests, median 7.5 ms, slowest 10.1 ms (before #1415: median 7.6 ms, slowest 9.5 ms); volume and source as M32 (since #1734 [V34](#v34)), measured by #1415; the worst case of the route is in [08-monitoring.md section 6.3a](spec/08-monitoring.md#63a-used-device-capacity-per-hour-feature-start_device_capacity-adr-1291).
+
+### V61
+
+- Call: `POST /v1/device-requests` of a `program.login` that is stored (`tests/platform/hub/credentials/test_program_login_timing.py`, the volume of `login_timing.estate`: 500,000 device requests, 100,000 records and 500,000 change notices of other users).
+- Cells over 100 ms: release suites run 51039713383 (staging 5067207e, job `platform timing 13/27`, 2026-12-22), the slowest of 20 calls 145.2 ms, measured around the call by the test (`slowest_sent`); the refused case (`409 peer_outdated`) 30.7 ms.
+- The same test logged a `COMMIT` of 113.1 ms owned by `PUT /v1/me/credentials/{kind}` ([V48](#v48)) and the fixtures' `COMMIT`s of 104.5 to 121.2 ms; no statement of `POST /v1/device-requests` over 100 ms.
+- Measured: on CI, release suites run 51039713383 (staging 5067207e, 2026-12-22), job `platform timing 13/27`, `tests/platform/hub/credentials/test_program_login_timing.py::test_the_second_programs_login_and_record_answer_within_100_ms_at_production_volume`; recorded by #2025.
+- Cause: not determined.
+- In a work VM with 1 core and PostgreSQL 16 at the test's volume (quieted) #2025 measured 40 calls at the hub, 12.1 to 22.8 ms, with no statement over 16 ms; the user's open requests are read by `device_request_user` (0.05 ms).
+- Repair: none.
+
+### V62
+
+- Call: `PUT /v1/tasks/{task}/modes/{mode}`.
+- Cells over 100 ms: release suites run 51039713383 (staging 5067207e, job `platform timing 14/27`, 2026-12-22), in `tests/platform/hub/coordinator/test_coordinator_timing.py`: two `COMMIT`s of the route, 187.3 and 132.6 ms, at `agent_hub/modes/routes.py:91` (`run`); the requests' own durations were not recorded.
+- Measured: on CI, release suites run 51039713383 (staging 5067207e, 2026-12-22), job `platform timing 14/27`, the statement budget of `tests/platform/hub/coordinator/test_coordinator_timing.py::test_the_coordinator_jobs_stay_below_100_ms`; recorded by #2025.
+- The same test logged seven further `COMMIT`s of 105.4 to 229.4 ms, six of them in the test's own statements and one of the coordinator's sweep (`agent_hub/coordinator/jobs.py:42`, 112.5 ms).
+- Cause: not determined; [V38](#v38) shows that a durable `COMMIT` can wait for two flushes of the write-ahead log on a slow flush, which this run did not split.
+- Until #2025 the route was partly measured in [P8](#p8) (slowest 7.6 ms there).
+- Repair: none.
 
 ### V60
 
@@ -2008,11 +2099,6 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - A mode with a device driver (the report kept): base 13.4, 16.6, 23.8, 28.4; head 12.4, 15.1, 19.0, 69.8.
 - A mode without one (`auto_merge`): base, where it was kept, 13.5, 16.9, 31.0, 64.9; head, where it is refused `404` before any database statement (ADR-1417), 8.0, 9.0, 9.3, 12.6.
 
-### M18
-
-- Call: `GET /v1/monitoring/runner-hours` (`range=24h`): 20 warm requests, median 7.5 ms, slowest 10.1 ms (before #1415: median 7.6 ms, slowest 9.5 ms).
-- Volume and source: as M32 (since #1734 [V34](#v34)), measured by #1415; the worst case of the route is in [08-monitoring.md section 6.3a](spec/08-monitoring.md#63a-used-device-capacity-per-hour-feature-start_device_capacity-adr-1291).
-
 ### M23
 
 - Call: `GET /v1/platform/build-rules` (the newest version of every build rule): 100 requests, median 8.5 ms, p99 12.8 ms, slowest 14.3 ms; 0 of 100 over 100 ms.
@@ -2054,6 +2140,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 ### M64
 
 - Call: `GET /v1/orgs/{org}/pulls/open-history` (ADR-1516 section 8), the history of the open pull requests, longest window of 30 days with all 1,440 slots.
+- With `age` (ADR-1516 section 11, #2045) over 30 days of 1,440 slots and 40 person rows each, on a work VM of 1 core, `tests/platform/hub/pulls/routes/test_age_filter_timing.py`, 60 requests per read: slowest 67.6 ms alone and 49.2 ms with `person`; the longest statement of the reads 57.5 ms; 0 over 100 ms.
 - Volume: 50 repositories with 1,000 pull requests each (45,000 open), half of the open ones linked to tasks of 20 people in 3 workgroups, the setting at 50 entries, and 30 days of snapshots with their 28,800 rows per person and workgroup.
 - 100 requests each, slowest / median in ms: everyone 9.4 / 7.9, one person 17.4 / 9.6; 0 of 200 over 100 ms.
 - The job `pulls.open_history` at the same volume, every statement of its pass: the counts (`overview.counts`) at most 3.3 ms, each page of 250 open pull requests with their responsible person (`history.PERSONS`) at most 2.8 ms.
@@ -2258,6 +2345,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 ### M63
 
 - Call: `GET /v1/orgs/{org}/pulls/open-list` (ADR-1516 section 5), one page of 50 of one repository's open pull requests, at the volume of [V47](#v47): the first page p95 3.5 ms, slowest 4.5 ms; a page after number 101 p95 3.1 ms, slowest 5.6 ms.
+- With `age` (ADR-1516 section 11, #2045), on a work VM of 1 core, `tests/platform/hub/pulls/routes/test_age_filter_timing.py`, 60 requests per read: slowest 14.6 ms alone and 37.7 ms with `person`; 0 over 100 ms.
 - With `person` (ADR-1516 section 6; 9,000 claimed open pull requests, a person with 3,001 tasks; two statements before the page, as V47 names them): p95 15.5 ms, slowest 22.3 ms; 200 requests each, 0 of 600 over 100 ms, which the test asserts for every request.
 - Measured: by #1828 on its review fix after 4908065 on 2026-12-19 in a work VM with 2 cores and PostgreSQL 16, each request whole through the hub's application, `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
 
@@ -2345,6 +2433,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - After the statement reads the one-review waiver of each row's repository (`hub.core_repo.one_review_authors`), two runs: 14.5 / 13.9 / 9.2 and 14.0 / 13.3 / 8.5 ms; a third run with a waiver list of three logins on every repository: 14.5 / 13.9 / 8.4 ms; 0 of 621 over 100 ms.
 - Measured: 2026-12-22 by #2021 at the hub (`agent_hub.http.timing`) and at the client, in `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py` on a work VM with 1 core and PostgreSQL 16.
 - #2021 named it M66, which #1811 took on develop first, then M67, which #1840 took on develop first; the ID is M68.
+- With the age filter at the top (ADR-1516 section 11, #2045, `pulls_age_filter` on): `age` takes `24h`, `3d` and `7d`, and the test measures each alone and with each of the three persons and `none` instead of the list's own ages; 37 lists, 306 requests per run.
+- Two runs on a work VM with 1 core and PostgreSQL 16, slowest request at the client / at the hub / longest statement in ms: 19.0 / 18.3 / 13.6 and 21.3 / 20.6 / 16.3 (the statement of the page and its total); 0 of 612 over 100 ms.
+- Per age, slowest request at the client in the two runs: `24h` alone 5.7 and 6.2, with a person 18.8 and 19.9; `3d` alone 5.4 and 5.6, with a person 19.0 and 17.7; `7d` alone 5.4 and 5.1, with a person 18.2 and 21.3.
+- Measured: 2026-12-22 by #2045 on its head after `develop` b4610e73, in `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py`.
 
 ## Partly measured
 
@@ -2403,7 +2495,7 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - Measured: 2026-12-18 by #1568 at the hub (`agent_hub.http.timing`, from the outermost middleware to the last body byte), 20 warm requests per case and side, one side after the other on one 8-core work VM with PostgreSQL 16, each side in a scene of its own, with a measurement copied into the clones and not committed; the page cache was warm.
 - Sides: before is 191b1ac (the base of #1528) for the routes of #1528 and c09a79b (the base of #1568) for the bridge; after is 1663cd4 (#1568).
 - Figures: median and slowest in ms, statements of the slowest request; a refusal is named with its status.
-- `PUT /v1/tasks/{task}/modes/{mode}`, the mode `test`: person 6.2, 7.4 (21) before and 6.4, 7.3 (21) after; the orchestrator 403 4.6, 7.4 before and 6.6, 7.6 (23) after.
+- `PUT /v1/tasks/{task}/modes/{mode}`, the mode `test`: person 6.2, 7.4 (21) before and 6.4, 7.3 (21) after; the orchestrator 403 4.6, 7.4 before and 6.6, 7.6 (23) after; since #2025 the route is the violation [V62](#v62) (two `COMMIT`s over 100 ms on CI).
 - `DELETE /v1/tasks/{task}/modes/{mode}`, the mode `test`: person 6.1, 8.5 (19) before and 6.0, 8.1 (19) after; the orchestrator 4.6, 6.5 (21) before and 6.2, 6.9 (21) after.
 - `PUT /v1/tasks/{task}/monitor`, a pause and a resume: person 8.3, 43.8 (36; its statements 40.8 ms) before and 7.9, 11.2 (36) after; the orchestrator 9.5, 12.0 (38) before and 8.4, 9.0 (38) after.
 - `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`, the setting `on` and `off`: person 6.5, 13.2 (19) before and 6.3, 46.1 (19; its statements 9.1 ms) after; the orchestrator 403 2.0, 3.6 before and 6.6, 8.2 (21) after.
@@ -2448,6 +2540,26 @@ These are listed as the owner asked; they are no calls of their own.
 - The rule's measure is the hub call (M1, since #1734 the violation [V30](#v30) for its observed requests over 100 ms); the command as a whole takes 236 ms, p95 251 ms, of it about 202 ms in the tool itself (the import of `agent_platform.cli` about 102 ms, the parser of all commands 18 ms) and 36 ms in its 6 requests.
 - Measured: 2026-12-16 by #1370, against a local hub on loopback.
 - The command as a whole is listed as open in KONZEPT part D by #1370's row, which reached develop with #1370's merge on 2026-12-16, after this file's base a1345c1.
+
+### F3
+
+- What: the statements of the hub job `capacity.rebalance` (no route: every 15 s in every hub process, `agent_hub.capacity.rebalance.run`: the clearing of unanswered release marks, the queue rule of ADR-953, the moves of ADR-631 and the balancing moves of ADR-1452), work package ML-14 of ADR-2020 (`docs/platform/runner-host-inventory.md`, defect d).
+- A job is no call (ADR-1191), so it stands here and not under "Violations"; its statements are held to the same 100 ms.
+- Cells over 100 ms, production of 2026-12-22 (the hub's figures named in the brief of ML-14, not measured by a pull request): the job's `pg_advisory_xact_lock` of the global audit lock (`AUDIT_LOCK`, `rebalance._locked`) waited 150 ms to 2.1 s.
+- Cause: the job took the audit lock with a waiting `pg_advisory_xact_lock` in three places - `rebalance._locked` (every release it asks: ADR-631, ADR-953 through `rebalance.consider`, and the balancing moves), `marks.expire` and the once-per-cooldown read of `stuck.record`.
+  Every audited write of the hub holds that lock until its commit, so the job waited for whichever writer held it, as long as that writer's transaction and commit lasted.
+  A fourth statement waited for a row: the clearing of a stale flag `move_after_turn` in `stuck.consider` updated the task without a lock of its own, so it waited for a task writer that holds the row and then waits for the audit lock (`taskstate.lock_tasks`).
+- Repair: #2058, the job takes the lock only with `pg_try_advisory_xact_lock` (`audit.chain.try_audit_lock`, shared with the auto-fix sweep) and the task row of the stale flag `FOR NO KEY UPDATE SKIP LOCKED` after it (`stuck.clear_stale`).
+  While another transaction holds the audit lock, the step is rolled back (`audit.chain.AuditHeld`) and tried again in a new transaction every 10 ms, at most 1 s per step and 5 s per round (`agent_hub.capacity.steps`); a step that still finds it held is skipped and counted (`metric agent_capacity_rebalance_skipped_total step=<kind>`), and the round goes on with the next item.
+  No timeout, no raised limit and no error: no statement waits, the pauses hold no lock and no connection, and a skipped step leaves nothing behind and is tried again 15 s later.
+- Measured by #2058 on a work VM with 1 core and PostgreSQL 16, a freshly migrated hub database: the three steps called as the job owns them (`timing.attributed`, the hub's own statement figures), 20 calls each, every call sent into a hold of 500 ms of the audit lock by another transaction (20 ms between holds).
+  - Before, the statement of develop c6cef679 (`SELECT pg_advisory_xact_lock(%s)`, shape `a7d32fa8d7cc`) at the three places: 60 of 60 calls over 100 ms, each step's median 496.7 to 498.8 ms and slowest 501.6 to 506.0 ms; the lock statement alone 20 of 20 over per step, slowest 500.8 (`_locked`), 502.2 (`expire`) and 505.3 ms (`record`) - the rest of each hold.
+  - After, #2058 at 2a1821fe (a try only, no retry): each step 20 of 20 calls skipped at once; the lock statement `SELECT pg_catalog.pg_try_advisory_xact_lock(%s)` at most 0.1 ms, the slowest call 0.5 ms; 0 of 60 calls and 0 statements over 100 ms.
+  - After, #2058 with the retries (`steps.Steps.run`, each call one step, the same holds): 60 of 60 steps done in the gap after their hold, none skipped; each step 500.1 to 514.3 ms in all, of it the pauses of about 40 tries of `SELECT pg_catalog.pg_try_advisory_xact_lock(%s)` (each at most 1.0 ms); the slowest statement 3.2 ms, 0 statements over 100 ms.
+    A step's duration is no statement and no request: between its tries it holds no lock and no connection.
+- The timing test `tests/platform/hub/capacity/test_rebalance_lock_timing.py` (the job `timing` of CI) runs whole rounds of the job per kind of its work - short device, unanswered mark, stuck start, stale flag, no room, balancing move - into such holds.
+  It asserts every statement of the owner `job capacity.rebalance` within 100 ms, every kind's work done within three rounds while the holds go on, and no round longer than its retry time and 1 s.
+  CI has not run it yet, so the finding stays open until it does (owner order of 2026-12-19).
 
 ## Statements
 
@@ -2550,10 +2662,11 @@ A search of the routes the app is built from found no other route with a body li
 
 ### C4
 
-- Calls: the pages `index.html` of the 16 routes of `SPA_ROUTES` that entered `develop` after the snapshot fc514f6 of ADR-1191 section 6 and are not measured (81 routes then, 104 now as `test_static_headers.py` asserts after #1828, two of the snapshot's gone).
+- Calls: the pages `index.html` of the 21 routes of `SPA_ROUTES` that entered `develop` after the snapshot fc514f6 of ADR-1191 section 6 and are not measured (81 routes then, 109 now as `test_static_headers.py` asserts after #2052, two of the snapshot's gone).
 - The two pages of the deep link of a pull request entered after them as well and hold as [M40](#m40); so do the two pages `/o/{org}/pulls/repos` and `/o/{org}/pulls/repos/{owner}/{name}` of #1828, which hold as [M62](#m62).
 - Under `/o/{org}`: `GET /costs/value` with `/assumptions`, `/models`, `/people`, `/subscriptions` and `/tasks`, `GET /monitoring/runner-usage`, `GET /pulls/obligations` and `/pulls/people`, `GET /repos/{former}` and `/repos/{owner}/{name}`.
 - Also under `/o/{org}`: `GET /t/{task}/pulls`, `GET /w/{wg}/pulls/obligations` and `/w/{wg}/pulls/people`; and `GET /offers` and `GET /subscriptions/limits/{subscription}`.
+- Since #2052, also under `/o/{org}`: `GET /t/{task}/watchers` and `/t/{task}/worklogs` of WM-17 (#1838), and `GET /topics`, `/topics/all` and `/topics/{topic}` of WM-18, screens of the web client the hub had answered with 404 on a direct load.
 - Why: each answers the whole page file in one answer like the pages section 5 names, but section 5 names the pages of the snapshot only; by section 6 these have the full duty until the owner decides, so they are `not measured` here.
 
 ## Routes
@@ -2637,8 +2750,13 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/o/{org}/t/{task}` | anon | plain | open, section 5 |
 | GET | `/o/{org}/t/{task}/children` | anon | plain | holds [M48](#m48) |
 | GET | `/o/{org}/t/{task}/pulls` | anon | plain | not measured |
+| GET | `/o/{org}/t/{task}/watchers` | anon | plain | not measured |
+| GET | `/o/{org}/t/{task}/worklogs` | anon | plain | not measured |
 | GET | `/o/{org}/tasks` | anon | plain | open, section 5 |
 | GET | `/o/{org}/tasks/all` | anon | plain | open, section 5 |
+| GET | `/o/{org}/topics` | anon | plain | not measured |
+| GET | `/o/{org}/topics/all` | anon | plain | not measured |
+| GET | `/o/{org}/topics/{topic}` | anon | plain | not measured |
 | GET | `/o/{org}/w/{wg}` | anon | plain | open, section 5 |
 | GET | `/o/{org}/w/{wg}/all` | anon | plain | open, section 5 |
 | GET | `/o/{org}/w/{wg}/pulls` | anon | plain | open, section 5 |
@@ -2709,7 +2827,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/deploy-targets/{id}/retire` | browser | plain | partly measured [P9](#p9) |
 | POST | `/v1/deploy-targets/{id}/signatures` | browser | plain | partly measured [P9](#p9) |
 | PUT | `/v1/deploy-targets/{id}/status` | anon | plain | partly measured [P9](#p9) |
-| POST | `/v1/device-requests` | browser | plain | not measured |
+| POST | `/v1/device-requests` | browser | plain | violation [V61](#v61) |
 | GET | `/v1/device-requests/{id}` | browser | plain | not measured |
 | GET | `/v1/device/attachments/{object}/chunks/{index}` | device | plain | open, section 5 |
 | POST | `/v1/device/auto-merge-attempts` | device | plain | not measured |
@@ -2881,7 +2999,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/monitoring/capacity` | browser | plain | violation [V28](#v28) |
 | GET | `/v1/monitoring/job` | browser | plain | not measured |
 | GET | `/v1/monitoring/overview` | browser | plain | violation [V57](#v57) |
-| GET | `/v1/monitoring/runner-hours` | browser | plain | holds [M18](#m18) |
+| GET | `/v1/monitoring/runner-hours` | browser | plain | violation [V64](#v64) |
 | GET | `/v1/monitoring/runner-usage` | browser | plain | violation [V34](#v34) |
 | GET | `/v1/monitoring/series` | browser | plain | violation [V58](#v58) |
 | GET | `/v1/monitors` | browser | plain | not measured |
@@ -3077,7 +3195,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | PUT | `/v1/tasks/{task}/model` | browser | plain | violation [V25](#v25) |
 | POST | `/v1/tasks/{task}/model-consent` | browser | plain | holds [M58](#m58) |
 | DELETE | `/v1/tasks/{task}/modes/{mode}` | browser | plain | partly measured [P8](#p8) |
-| PUT | `/v1/tasks/{task}/modes/{mode}` | browser | plain | partly measured [P8](#p8) |
+| PUT | `/v1/tasks/{task}/modes/{mode}` | browser | plain | violation [V62](#v62) |
 | GET | `/v1/tasks/{task}/monitor` | browser | plain | not measured |
 | PUT | `/v1/tasks/{task}/monitor` | browser | plain | partly measured [P8](#p8) |
 | GET | `/v1/tasks/{task}/operations` | browser | plain | not measured |

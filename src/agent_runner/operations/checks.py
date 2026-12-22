@@ -43,18 +43,14 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    task may use it, the pre-check decides, KOR-47);
 6. `github.push`: the commit was created by an earlier `github.commit` of this task (`not_found`); `github.rebase`:
    an `expected_sha` was created by this task (`not_found`; its pre-check proves the branch head is such a commit);
-7. `subagent.request`: `model_id` is allowed by the model catalog for at least one access kind
-   (`model_not_allowed`); which access serves it - possibly another one than the parent's - and whether the owner's
-   preference, settings and the task's consent allow that access, the subagent area decides at the start
-   (`subagents.controller`, HOT-31). One exception (ADR-1882 decision 4, amendment of 2026-12-21): a request with the
-   rights profile `review` (`REVIEW_PROFILE`) whose model the packaged catalog - the first program's - does not list
-   passes on to the hub with only its syntax checked. Whether such a model is the reviewer of an accepted further
-   program, a model of the task's pin, or neither, only the hub knows: it decides the request in its check H4b
-   (`agent_hub.operations.register._combination_refusal`) and refuses every model outside the task's pin that is not
-   the reviewer it decided (`params_invalid` for a pinned task, `model_not_allowed` for one without a pin). The device
-   names and reads no Review 2 model (E-76, ADR-820). Every other profile, and a session without a recorded access,
-   keeps the catalog check. Whether the `session_id` of `subagent.instruct` / `subagent.stop` names a
-   running child of the session is the subagent area's pre-check (`subagents/target_checks.py`).
+7. `subagent.request`: no rule of the device judges `model_id` beyond its syntax (step 1; rule E-76, ADR-820, ADR-1882
+   amendment of 2026-12-22). Whether the model may run the hub decides alone, in its check H4b
+   (`agent_hub.operations.register._combination_refusal`): a model outside the task's pin is `params_invalid`, one of
+   a task without a pin that no access kind of the hub's catalog offers is `model_not_allowed`, and only the reviewer
+   the hub decided (ADR-1882 decision 4) leaves either. Which access serves the child the hub orders with the
+   registration's answer (`child_access`, ADR-818 section 5). Whether the `session_id` of `subagent.instruct` /
+   `subagent.stop` names a running child of the session is the subagent area's pre-check
+   (`subagents/target_checks.py`).
 
 The result is the **effective** parameter set: branch names without `refs/heads/`, and `draft` of a pull request
 taken from the settings' `pr_draft_default` when the session left it out. Checks that need GitHub or the workspace
@@ -74,13 +70,10 @@ from agent_runner import vm_size
 from agent_runner.dfxdebug import dto
 from agent_runner.loki import window
 from agent_runner.mail import rules as mail_rules
-from agent_runner.model.catalog import ACCESS_KINDS
-from agent_runner.model.selection import Catalog
 from agent_runner.operations import contract, rules
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.profiles.model import NAME_RE as PROFILE_NAME_RE
-from agent_runner.sessions.records import LocalSession
 from agent_runner.vaultuse import telegramform, web
 from agent_runner.workvm import sync
 
@@ -127,9 +120,6 @@ MAX_INPUTS = 10
 MAX_INPUT_LENGTH = 1000
 """`inputs` of `github.workflow_dispatch`: at most `MAX_INPUTS` names, each with a text of at most `MAX_INPUT_LENGTH`
 characters (`contracts/ops/objects.json#/$defs/params_github_workflow_dispatch`)."""
-REVIEW_PROFILE = "review"
-"""The rights profile under which a `subagent.request` with a model outside the packaged catalog passes on to the hub
-(step 7, ADR-1882 decision 4 as amended 2026-12-21; `agent_hub.agents.review_child.PROFILE`)."""
 UPDATE_FIELDS = ("state", "title", "body", "labels")
 PULL_UPDATE_FIELDS = ("title", "body", "draft", "labels")
 
@@ -882,9 +872,7 @@ PROTECTED_FIELD: Mapping[str, str] = {
 class CheckRequest:
     op_type: str
     params: Mapping[str, Any]
-    session: LocalSession
     settings: WorkgroupSettings
-    catalog: Catalog
     connected: bool
     """A GitHub identity may be available for the task on this device (`github.identity.available`); the
     pre-check's resolution decides which one (KOR-47)."""
@@ -925,7 +913,7 @@ def _size_check(params: Mapping[str, Any]) -> None:
         vm_size.requested(params)
     except vm_size.VmSizeInvalid as error:
         name = "size" if "size" in params else "cpus"
-        raise CheckFailed(error.code, pointers=[_pointer(name)], message=error.message) from None
+        raise CheckFailed(error.code, pointers=[_pointer(name)], message=error.work_message) from None
 
 
 def _paths_check(params: Mapping[str, Any]) -> None:
@@ -1101,12 +1089,4 @@ def check(request: CheckRequest) -> dict[str, Any]:
         raise CheckFailed("not_found", message="The commit was not created by a commit operation of this task.")
     if op_type == "github.rebase" and "expected_sha" in out and out["expected_sha"] not in request.task_commits:
         raise CheckFailed("not_found", message="The expected head was not created by this task.")
-    if op_type == "subagent.request" and "model_id" in out:
-        catalog = request.catalog
-        listed = any(out["model_id"] in catalog.policy(kind).allowed for kind in ACCESS_KINDS)
-        # ADR-1882 decision 4 (amendment of 2026-12-21): a reviewer request outside the packaged catalog is the hub's
-        # to decide (H4b) - the device knows neither the further programs' models nor the hub's decision (E-76)
-        handed_on = out.get("profile") == REVIEW_PROFILE
-        if request.session.model_access is None or not (listed or handed_on):
-            raise CheckFailed("model_not_allowed", message="The model is not in the model catalog of any model access.")
     return out

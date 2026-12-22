@@ -144,6 +144,12 @@
 # by the hub with statvfs of AGENT_HUB_DATA_VOLUME_DIR (ADR-111 addendum of
 # 2026-12-07: that day the disk ran full and PostgreSQL stopped).
 #
+# agent-hub-github-deliveries-fill-disk (warning, 60m). The free bytes of the
+# data volume would last fewer than 30 days at the bytes per day of the stored
+# GitHub deliveries of the last six hours (agent_hub_github_delivery_bytes_total,
+# counted in the hub process; ADR-2032 S0, W4 of ADR-1937 section 4.8): the hub
+# deletes no delivery, so the operator sizes the disk before it fills.
+#
 # agent-runner-store-pool-timeouts (warning, 0m). A request of the runner got
 # no connection of its own store within the pool's waiting time (PoolTimeout):
 # agent_runner_store_connection_timeouts_total rose within 10 minutes (HOT-42).
@@ -1070,6 +1076,60 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [0.9] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-github-deliveries-fill-disk
+        title: Agent hub stored GitHub deliveries fill the disk within 30 days
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 60m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: At the stored deliveries' growth the hub's disk is full within 30 days
+          description: >-
+            The free bytes of the data volume divided by the bytes per day of
+            the stored GitHub deliveries of the last six hours are below 30
+            days. The hub deletes no delivery (ADR-1937 section 4.8): size the
+            disk from the measured bytes per day (runbook hub-storage.md).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 21600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_data_volume_free_bytes)
+                / clamp_min(sum by (server) (rate(agent_hub_github_delivery_bytes_total[6h])) * 86400, 1)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 21600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 21600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: lt, params: [30] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

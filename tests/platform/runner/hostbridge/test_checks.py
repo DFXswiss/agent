@@ -5,25 +5,20 @@ decides the use."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import pytest
 
-from agent_runner.model.selection import load_catalog
 from agent_runner.operations import checks
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.settings import DEFAULTS
-from agent_runner.sessions.records import LocalSession
 
 
 def _check(op_type: str, params: dict[str, Any]) -> dict[str, Any]:
     request = checks.CheckRequest(
         op_type=op_type,
         params=params,
-        session=cast(LocalSession, SimpleNamespace(model_access=None)),
         settings=DEFAULTS,
-        catalog=load_catalog(None),
         connected=False,
         task_commits=frozenset(),
     )

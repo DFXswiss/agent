@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 
-from agent_runner import files, service
 from agent_runner import host as host_module
+from agent_runner import service
 from agent_runner.config import load_config
 from agent_runner.errors import RunnerError
 from agent_runner.host import Host, daemon_program, run_command, tool
@@ -48,8 +48,12 @@ def test_install_under_pytest_writes_into_home_without_launchctl(
     assert data["RunAtLoad"] is True
     assert data["KeepAlive"] is True
     assert data["ProcessType"] == "Interactive"  # HOT-61: no launchd throttling
-    assert data["SoftResourceLimits"] == {"NumberOfFiles": files.plist_limit()}  # HOT-61: not launchd's 256
-    assert "HardResourceLimits" not in data  # the hard limit stays unlimited: the daemon may raise its own
+    # ADR-2020 ML-02: no resource limit key - launchd.plist(5) documents that `NumberOfFiles` and `NumberOfProcesses`
+    # of a system-wide daemon also set the machine's `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and
+    # `kern.maxprocperuid` (red before: the plist carried HOT-61's `SoftResourceLimits.NumberOfFiles`); the daemon
+    # raises and bounds its own limits (`files.start`, `rlimits.bound_runner`)
+    assert "SoftResourceLimits" not in data
+    assert "HardResourceLimits" not in data
     assert data["ProgramArguments"] == [sys.executable, "-m", "agent_runner", "run"]
     assert data["StandardOutPath"] == str(runner_home / "log" / "runner.out.log")
     assert data["StandardErrorPath"] == str(runner_home / "log" / "runner.err.log")

@@ -1393,6 +1393,7 @@ the link's current conflict, or nobody read the link, for longer than 15 minutes
 session's device is not online), `session_ended` (the session ended and the notice waits for the next one), `identity`
 or `owner_gone` (the device cannot read the pull request for the task) - as the platform decides it (ADR-608, amendment
 of 2026-12-12); it is null within the 15 minutes, once a session was told, and for a settled pull request.
+For a pull request of a core repository the platform's own reader keeps, `reader` says that this reader does not keep the repository current, and `read` names why: GitHub's `code`, `status` and `message`, the points `remaining` and `reset_at`, when the reader reads again.
 Its `basis`
 says what `since` is: `conflict` (since the conflict became untold - its first report; a newer conflict key after the
 base moved keeps that time unless a session was told of the one before), `read` (the last read) or `linked` (the link
@@ -2566,8 +2567,10 @@ measured row - the use inside them is not measured).
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
 once, in the equivalent.
-A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, N one of 1, 2, 4, 8 or 12 (a VM of 12 cores has 24 GiB
-RAM): a run or VM of the packages names its own `cpus`/`memory_mib`/`disk_gib` and no `size`;
+A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a work VM, the test VM of a test run included, has
+exactly 1 and no larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97); a record keeps the size its
+VM really had, also one from before that rule.
+A run or VM of the packages names its own `cpus`/`memory_mib`/`disk_gib` and no `size`;
 one written before keeps its old size name (`standard`, `large`, `xlarge`) as history, its `cpus`/`memory_mib` from
 the hub's `sizes`.
 `total.cache_tokens` (cache
