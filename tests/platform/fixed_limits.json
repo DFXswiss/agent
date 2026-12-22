@@ -1210,7 +1210,8 @@
   },
   "src/agent_runner/github/ops.py": {
    "MAX_GITHUB_ID": "integer",
-   "MAX_NUMBER": "integer"
+   "MAX_NUMBER": "integer",
+   "REFUSED_MAX": "size"
   },
   "src/agent_runner/github/pages.py": {
    "MAX_COMMENT_DEPTH": "page",

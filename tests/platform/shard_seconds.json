@@ -1329,6 +1329,7 @@
   "runner/github/test_fix03_signed.py": 16.4,
   "runner/github/test_fork.py": 13.8,
   "runner/github/test_fork_renamed.py": 2.8,
+  "runner/github/test_github_refused.py": 0.1,
   "runner/github/test_gitobj.py": 0.0,
   "runner/github/test_gitwire.py": 5.0,
   "runner/github/test_held_github.py": 7.2,
