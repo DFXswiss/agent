@@ -284,6 +284,34 @@ describe('counters', () => {
     refreshSummary(t.context, t.org);
     expect(calls()).toBe(3);
   });
+
+  it('wait while the tab is hidden and are read once, at once, when it is shown (ADR-1191)', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => summary);
+    const calls = () => t.client.of(`GET /v1/orgs/${t.org}/attention/summary`).length;
+    // the core runs without a DOM: a document of its own that is hidden until the test shows it
+    const page = Object.assign(new EventTarget(), { visibilityState: 'hidden' as DocumentVisibilityState });
+    vi.stubGlobal('document', page);
+    try {
+      for (let index = 0; index < 50; index += 1) {
+        refreshSummary(t.context, t.org);
+        t.clock.now += SUMMARY_MS;
+        vi.advanceTimersByTime(SUMMARY_MS);
+      }
+      expect(calls()).toBe(0);
+      page.dispatchEvent(new Event('visibilitychange')); // a change that leaves it hidden reads nothing
+      expect(calls()).toBe(0);
+      page.visibilityState = 'visible';
+      page.dispatchEvent(new Event('visibilitychange'));
+      expect(calls()).toBe(1);
+      refreshSummary(t.context, t.org);
+      t.clock.now += SUMMARY_MS;
+      vi.advanceTimersByTime(SUMMARY_MS);
+      expect(calls()).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('task rows and questions', () => {

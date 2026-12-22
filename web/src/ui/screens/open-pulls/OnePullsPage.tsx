@@ -20,6 +20,7 @@
 // 6. every open pull request of the setting's repositories (`#open`, `EveryOpenPull`, ADR-1516 section 10, the
 //    owner's order of 2026-12-22): the hub's list of the feature and of the release pull requests, each with its total,
 //    the hub's filters and orders, every row with its state, blockers and who acts next, "Load more" and "Load all";
+//    with the age filter at the top it reads the page's age and shows no age control of its own;
 // 7. the open pull requests linked to tasks of the workgroup (`#list`, `FullListSection`) with their actions, which
 //    belong to a sealed link the hub cannot name by its pull request: search, filters, order and every row with its
 //    actions (`PullRow`), "Load more" and "Load all";
@@ -80,6 +81,9 @@ import {
   usePersonChoice,
 } from './OpenPullsScreen';
 import { onePageAddress, sectionOf, WG_KEY } from './onePage';
+import { AGE_KEY } from '../../../core/pulls/age';
+import { pullsAgeFilterActive } from '../../../core/work/features';
+import { AgeFilter, useAgeChoice } from './age';
 
 const H2 = 'min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]';
 const CHIP =
@@ -90,8 +94,13 @@ const SECTION = 'flex min-w-0 scroll-mt-4 flex-col gap-4';
 const FIGURE_BUTTON =
   'text-left after:absolute after:inset-0 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 
-/** The filters of the list a figure sets (the keys of the address), and what each figure sets: "Open" clears them. */
+/** The filters of the list a figure sets (the keys of the address), and what each figure sets: "Open" clears them. With
+ *  the age filter at the top (the feature `pulls_age_filter`) the key `age` is the page's and no figure sets it, and
+ *  the figure "Older than 24 h" is gone (ADR-1516 section 11): `AGED_KEYS`, `AGED_FIGURES`. */
 const TILE_KEYS = ['state', 'auto', 'age'] as const;
+const AGED_KEYS = ['state', 'auto'] as const;
+const FIGURES = ['open', 'conflict', 'untold', 'waiting', 'stale'] as const;
+const AGED_FIGURES = ['open', 'conflict', 'untold', 'waiting'] as const;
 const TILES: Readonly<Record<keyof PullCounts, Readonly<Partial<Record<(typeof TILE_KEYS)[number], string>>>>> = {
   open: {},
   conflict: { state: 'conflict' },
@@ -117,25 +126,34 @@ function useSectionScroll(ready: boolean): void {
 }
 
 /** The scope of a workgroup with the address of the one page: a workgroup's tab (`Levels`, the one caller on the page)
- *  leads to the page of that workgroup and keeps the chosen person; the page shows every section, so it names none. */
-function onePageScope(scope: PullsScope, choice: string): PullsScope {
-  const search = choice === '' ? '' : `?${new URLSearchParams({ [PERSON_KEY]: choice }).toString()}`;
+ *  leads to the page of that workgroup and keeps the chosen person and age; the page shows every section, so it names
+ *  none. */
+function onePageScope(scope: PullsScope, choice: string, age: string): PullsScope {
+  const query = new URLSearchParams();
+  if (choice !== '') query.set(PERSON_KEY, choice);
+  if (age !== '') query.set(AGE_KEY, age);
+  const search = query.size === 0 ? '' : `?${query.toString()}`;
   return { ...scope, path: (id) => onePageAddress(scope.org, id, search, '', null) };
 }
 
 export function OnePullsPage() {
   const { org } = useParams() as { readonly org: string };
   const { t } = useI18n();
+  const { app } = useAppEnv();
   const [wg] = useQueryParam(WG_KEY);
   const { choice, person } = usePersonChoice();
-  const counts = useOpenCounts(org, person);
+  const aged = useStore(pullsAgeFilterActive, app.store);
+  const { choice: ageChoice, age } = useAgeChoice();
+  const counts = useOpenCounts(org, person, age);
   const found = usePullsScope(wg);
   useSectionScroll(found.kind === 'ready');
   // read at the page, so a workgroup that becomes known does not read the counts again
   const repos = <ReposSection org={org} read={counts} />;
   // every open pull request of the setting's repositories (part 6), its repository filter the setting's entries
   const settingRepos = useMemo(() => counts.answer?.repos.map((row) => row.repo) ?? [], [counts.answer]);
-  const every = <EveryOpenPull org={org} person={person} repos={settingRepos} />;
+  // with the age filter at the top (the feature `pulls_age_filter`) the list takes the page's age and shows none of its
+  // own (ADR-1516 section 11); off, it is the list of section 10 as it was
+  const every = <EveryOpenPull org={org} person={person} repos={settingRepos} {...(aged && { top: { age } })} />;
   return (
     <Page testId="open-pulls" fullList data={{ 'data-one-page': 'true' }}>
       <header className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -144,17 +162,24 @@ export function OnePullsPage() {
       </header>
       {/* the one filter of the whole page, at the very top (the owner's order of 2026-12-21), with its choices and
           their numbers, above the chart it filters as well */}
-      <PersonBar org={org} hint={t('pulls.one.person.hint')}>
+      {/* with the feature `pulls_age_filter` the filter "Age" stands beside it (ADR-1516 section 11) and acts on the same
+          parts; its sentence names both */}
+      <PersonBar
+        org={org}
+        hint={t(aged ? 'pulls.one.filters.hint' : 'pulls.one.person.hint')}
+        {...(aged && { aside: <AgeFilter /> })}
+      >
         {found.kind === 'ready' ? (
-          <PersonCounts key={found.scope.wg} scope={found.scope} choice={choice} person={person} />
+          <PersonCounts key={found.scope.wg} scope={found.scope} choice={choice} person={person} age={age} />
         ) : null}
       </PersonBar>
       <OpenPullHistory org={org} />
       {found.kind === 'ready' ? (
         <Workgroup
           key={found.scope.wg}
-          scope={onePageScope(found.scope, choice)}
+          scope={onePageScope(found.scope, choice, ageChoice)}
           person={person}
+          age={age}
           repos={repos}
           every={every}
         />
@@ -234,11 +259,14 @@ function ReposSection({ org, read }: { readonly org: string; readonly read: Open
 function Workgroup({
   scope,
   person,
+  age,
   repos,
   every,
 }: {
   readonly scope: PullsScope;
   readonly person: string | null;
+  /** The chosen age (the query `age`, null for "All" and while the feature `pulls_age_filter` is off). */
+  readonly age: string | null;
   readonly repos: ReactNode;
   readonly every: ReactNode;
 }) {
@@ -246,8 +274,8 @@ function Workgroup({
   const { org, wg, writer } = scope;
   const locked = useLocked(org, wg);
   // read once the workgroup's key is there: a body read without it never opens
-  const links = useLinks(org, wg, null, !locked, false, person);
-  const owed = useLinks(org, wg, null, !locked, true, person);
+  const links = useLinks(org, wg, null, !locked, false, person, age);
+  const owed = useLinks(org, wg, null, !locked, true, person, age);
   const name = scope.wgName(wg);
   return (
     <>
@@ -310,10 +338,13 @@ function PersonCounts({
   scope,
   choice,
   person,
+  age,
 }: {
   readonly scope: PullsScope;
   readonly choice: string;
   readonly person: string | null;
+  /** The chosen age (ADR-1516 section 11): the numbers per person are those of the pull requests older than it. */
+  readonly age: string | null;
 }) {
   const { t, locale } = useI18n();
   const { app } = useAppEnv();
@@ -322,11 +353,13 @@ function PersonCounts({
   const location = useLocation();
   const { state } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
-  const key = figuresKey(wg);
+  // with the age filter the numbers follow the chosen age, and "older than 24 h" leaves the choices
+  const aged = useStore(pullsAgeFilterActive, app.store);
+  const key = figuresKey(wg, age);
   const list = useStore((found) => linkList(found.pulls, key), app.store);
   useEffect(() => {
-    if (!locked) void loadFigures(app.tasks, org, wg);
-  }, [app, org, wg, locked]);
+    if (!locked) void loadFigures(app.tasks, org, wg, age);
+  }, [app, org, wg, locked, age]);
   const to = useCallback(
     (chosen: string | null) => {
       const next = withAddress(location, { [PERSON_KEY]: chosen });
@@ -338,7 +371,7 @@ function PersonCounts({
   // without the hub's numbers (the feature `pulls_stale_by_person` off, an older hub) the select above stays the filter
   if (open === undefined || list.stalePeople === undefined) return null;
   const stale = new Map(list.stalePeople.map((entry) => [entry.person, entry.count]));
-  const columns: readonly Column<StalePerson>[] = [
+  const all: readonly Column<StalePerson>[] = [
     {
       id: 'person',
       header: t('pulls.stale.people.person'),
@@ -383,6 +416,7 @@ function PersonCounts({
       },
     },
   ];
+  const columns = aged ? all.filter((column) => column.id !== 'stale') : all;
   return (
     <div id="people" className="flex min-w-0 scroll-mt-4 flex-col gap-2" data-testid="pulls.one.people">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -421,11 +455,15 @@ function PersonCounts({
  *  clears the others), pressed while the list shows exactly its filter, and leads to the list. */
 function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
   const { t, locale } = useI18n();
-  const { values, write } = useUrlFilters(TILE_KEYS);
+  const { app } = useAppEnv();
+  // with the age filter at the top the figures leave the key `age` to it, and "Older than 24 h" is gone
+  const aged = useStore(pullsAgeFilterActive, app.store);
+  const keys: readonly (typeof TILE_KEYS)[number][] = aged ? AGED_KEYS : TILE_KEYS;
+  const { values, write } = useUrlFilters(keys);
   const figure = (id: keyof PullCounts): Figure => {
     const sets = TILES[id];
-    // the address names every key of `TILE_KEYS` ('' for one that is not set)
-    const pressed = TILE_KEYS.every((key) => values[key]! === (sets[key] ?? ''));
+    // the address names every key of `keys` ('' for one that is not set)
+    const pressed = keys.every((key) => values[key]! === (sets[key] ?? ''));
     return {
       id,
       label: t(id === 'open' ? 'pulls.one.summary.open' : `pulls.summary.${id}`),
@@ -439,7 +477,10 @@ function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
             className={FIGURE_BUTTON}
             aria-pressed={pressed}
             onClick={() => {
-              write({ state: sets.state ?? null, auto: sets.auto ?? null, age: sets.age ?? null }, 'push');
+              write(
+                { state: sets.state ?? null, auto: sets.auto ?? null, ...(!aged && { age: sets.age ?? null }) },
+                'push',
+              );
               document.getElementById('list')?.scrollIntoView?.({ block: 'start' });
             }}
             data-testid={`pulls.summary.link.${id}`}
@@ -452,12 +493,7 @@ function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
       ...(id === 'stale' && { hint: t('pulls.summary.stale.goal') }),
     };
   };
-  return (
-    <Overview
-      figures={[figure('open'), figure('conflict'), figure('untold'), figure('waiting'), figure('stale')]}
-      testId="pulls.summary"
-    />
-  );
+  return <Overview figures={(aged ? AGED_FIGURES : FIGURES).map(figure)} testId="pulls.summary" />;
 }
 
 /** What the search matches: the pull request's address (a link without details has none). */
@@ -469,7 +505,12 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
   const { t } = useI18n();
   const { org, wg, writer } = scope;
   const { list, items, more } = links;
-  const [age] = useQueryParam('age');
+  const { app } = useAppEnv();
+  // with the age filter at the top the hub filters the list by age (`links` is the list of the chosen age): the list's
+  // own filter "Age" of before is gone, and the key `age` is the page's
+  const aged = useStore(pullsAgeFilterActive, app.store);
+  const [ageValue] = useQueryParam('age');
+  const age = aged ? '' : ageValue;
   const [stateFilter] = useQueryParam('state');
   const [auto] = useQueryParam('auto');
   const [sort] = useQueryParam(SORT_KEY);
@@ -483,16 +524,21 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
     [items, org, writer],
   );
   const matches = useCallback(
-    (entry: LinkEntry, values: Readonly<Record<string, string>>): boolean => matchesFilters(entry.link, values),
-    [],
+    (entry: LinkEntry, values: Readonly<Record<string, string>>): boolean =>
+      matchesFilters(entry.link, aged ? { ...values, age: '' } : values),
+    [aged],
   );
   const filters = useMemo(
     (): FilterDef[] => [
-      {
-        key: 'age',
-        label: t('pulls.filter.age'),
-        options: AGE_FILTERS.map((value) => ({ value, label: t(`pulls.filter.age.${value}`) })),
-      },
+      ...(aged
+        ? []
+        : [
+            {
+              key: 'age',
+              label: t('pulls.filter.age'),
+              options: AGE_FILTERS.map((value) => ({ value, label: t(`pulls.filter.age.${value}`) })),
+            },
+          ]),
       {
         key: 'state',
         label: t('pulls.filter.state'),
@@ -504,7 +550,7 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
         options: AUTO_FILTERS.map((value) => ({ value, label: t(`pulls.filter.auto.${value}`) })),
       },
     ],
-    [t],
+    [t, aged],
   );
   const sorts = useMemo(
     (): SortDef<LinkEntry>[] => [

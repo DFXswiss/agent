@@ -90,7 +90,7 @@ def known_of(
     executable: Collection[str] = frozenset(),
 ) -> Known:
     """The remembered state of a directory that holds exactly the files of a tree (`path -> blob`: a checkout, a
-    merge, a keeper merge): every artefact among them is tracked by that tree; `executable` as for `digest`."""
+    merge): every artefact among them is tracked by that tree; `executable` as for `digest`."""
     return Known(digest(files.items(), files, executable), commit, branch, tracked_artefacts(files, files))
 
 

@@ -64,6 +64,7 @@
   "reason.assessment_unavailable": "Der Hub kann diesen Head noch nicht beurteilen.",
   "reason.switch_off": "Der Auto-Merge-Schalter der Arbeitsgruppe ist aus.",
   "reason.order_ended": "Der Merge-Auftrag hinter dieser Anfrage ist beendet.",
+  "reason.opt_out": "Eine Verknüpfung dieses Pull Requests ist für Auto-Merge ausgeschaltet; der Hub mergt ihn nicht mehr automatisch.",
   "reason.pull_unknown": "Der Hub führt diesen Pull Request für die Arbeitsgruppe nicht mehr.",
   "reason.lease_expired": "Ein Merge-Versuch wurde unterbrochen; die Anfrage wartet auf den nächsten Versuch.",
   "reason.facts_pending": "Der Hub liest die Fakten dieses Heads noch; die Anfrage wartet und wird danach geprüft.",

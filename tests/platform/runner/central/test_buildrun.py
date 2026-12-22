@@ -25,6 +25,8 @@ from agent_runner.crypto.centralsecrets import buildrule
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
+from agent_runner.github import quota
+from agent_runner.github.client import ATTRIBUTE, GitHubSettings
 from agent_runner.reconcile.engine import Run
 from agent_runner.relay import secrets, tasks
 from agent_runner.sync import ws
@@ -35,6 +37,19 @@ from .test_archive import tls_material
 
 REPO, HEAD = "example-org/api", "a" * 40
 RULE = {"repo": REPO, "branch": "release/1", "image": "example-org/api", "tag": "beta", "app": "example-builds"}
+
+
+def daemon(context: Any) -> Any:
+    """`context` with the daemon's GitHub settings, whose meter the reads of a build count into (ADR-2032 S0)."""
+    settings = GitHubSettings(
+        api_url="https://api.github.com",
+        web_url="https://github.com",
+        client_id=None,
+        wall=lambda: 0.0,
+        sleep=asyncio.sleep,
+    )
+    setattr(context, ATTRIBUTE, settings)
+    return context
 
 
 def _key() -> bytes:
@@ -193,7 +208,7 @@ def test_an_external_rule_takes_its_credentials_from_the_socket_only(
 
     monkeypatch.setattr(buildseams, "record", record)
     with test_credsocket.served(test_credsocket.answer()) as path:
-        context = SimpleNamespace(config=SimpleNamespace(home=tmp_path, build_credentials_socket=path))
+        context = daemon(SimpleNamespace(config=SimpleNamespace(home=tmp_path, build_credentials_socket=path)))
         steps = buildrun.steps_of(context, buildrun.state_of(context), "b1")
         assert steps.credentials is not None
         access = steps.credentials(EXTERNAL_RULE)
@@ -278,7 +293,9 @@ class GitHub:
 
 def test_the_reads_take_a_token_narrowed_to_the_repository(tmp_path: Path) -> None:
     github = GitHub()
-    reads = buildrun.AppReads(app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle))
+    reads = buildrun.AppReads(
+        app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle), meter=quota.Meter(), live={}
+    )
 
     async def every() -> tuple[Any, ...]:
         head = await reads.head(REPO, "release/1")
@@ -297,7 +314,9 @@ def test_the_failures_of_the_reads(tmp_path: Path) -> None:
     github = GitHub()
     github.answers[f"/repos/{REPO}/branches/release%2F1"] = httpx.Response(200, json={"commit": {}})
     github.answers[f"/repos/{REPO}/tarball/{HEAD}"] = httpx.Response(503, json={})
-    reads = buildrun.AppReads(app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle))
+    reads = buildrun.AppReads(
+        app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle), meter=quota.Meter(), live={}
+    )
     assert asyncio.run(reads.head(REPO, "release/1")) is None
     with pytest.raises(builds.Refused, match="server_error"):
         asyncio.run(reads.tarball(REPO, HEAD, tmp_path / "head", 1024))
@@ -305,7 +324,9 @@ def test_the_failures_of_the_reads(tmp_path: Path) -> None:
     with pytest.raises(builds.Refused, match="forbidden"):
         asyncio.run(reads.head(REPO, "release/1"))
     github.answers[f"/repos/{REPO}/installation"] = httpx.Response(200, json={"id": "seven"})
-    fresh = buildrun.AppReads(app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle))
+    fresh = buildrun.AppReads(
+        app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle), meter=quota.Meter(), live={}
+    )
     with pytest.raises(builds.Refused, match="invalid_response"):
         asyncio.run(fresh.compare(REPO, HEAD, "b" * 40))
 
@@ -314,7 +335,9 @@ def test_the_reads_of_a_recipe_file() -> None:
     github = GitHub()
     path = f"/repos/{REPO}/contents/images/lnurl/build.conf"
     github.answers[path] = httpx.Response(200, json={"type": "file", "encoding": "base64", "content": "UkVQTz0x\n"})
-    reads = buildrun.AppReads(app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle))
+    reads = buildrun.AppReads(
+        app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle), meter=quota.Meter(), live={}
+    )
     assert asyncio.run(reads.contents(REPO, HEAD, "images/lnurl/build.conf")) == b"REPO=1"
     github.answers[path] = httpx.Response(200, json={"type": "dir"})
     assert asyncio.run(reads.contents(REPO, HEAD, "images/lnurl/build.conf")) is None
@@ -464,7 +487,7 @@ def test_the_steps_of_an_executor_read_its_records(tmp_path: Path, monkeypatch: 
         return records[(kind, name)]
 
     monkeypatch.setattr(buildseams, "record", record)
-    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
+    context = daemon(SimpleNamespace(config=SimpleNamespace(home=tmp_path)))
     steps = buildrun.steps_of(context, buildrun.state_of(context), "b1")
     rule = {**RULE, "registry": "registry-1.docker.io"}
     reads = steps.reads(rule)
@@ -478,7 +501,7 @@ def test_the_steps_of_an_executor_read_its_records(tmp_path: Path, monkeypatch: 
 
 def _executor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub) -> tuple[Any, secrets.CentralSecrets]:
     """A central executor whose daemon just started: its central secrets hold no answer of the hub yet."""
-    context = _context(tmp_path, monkeypatch, hub)
+    context = daemon(_context(tmp_path, monkeypatch, hub))
     context.config.platform_root_key = _root_context().config.platform_root_key
     fresh = secrets.CentralSecrets(root_public=b"r" * 32, device="d", kem=X25519PrivateKey.generate())
     monkeypatch.setattr(tasks, "central_secrets", lambda found: fresh)
@@ -552,7 +575,7 @@ def test_a_record_stored_just_before_the_order_is_taken(tmp_path: Path, monkeypa
 def test_a_device_with_a_ci_area_builds_central_images(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-538 section 4c point 3: the device announces `ci.central_build` with its CI area (its end of the archive
     channel is built, D-538-6); the hub places a build only for a root-signed rule and a provisioned executor."""
-    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
+    context = daemon(SimpleNamespace(config=SimpleNamespace(home=tmp_path)))
     monkeypatch.setattr(ws, "_ci_area", lambda home: False)
     assert ws.CENTRAL_BUILD not in ws.features(context)
     monkeypatch.setattr(ws, "_ci_area", lambda home: True)
