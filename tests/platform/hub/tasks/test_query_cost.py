@@ -122,12 +122,15 @@ def _lists_beside_derived(
     spread = {"or": [*distinct, empty]}
     assert asked("49 distinct linkedTasks or situation", {"where": spread})["total"] == anyone
     spread_out = {"and": [*({**leaf, "op": "not_in"} for leaf in distinct), _leaf("situation", "not_empty")]}
-    assert asked("49 distinct linkedTasks not in and situation", {"where": spread_out})["total"] == scene.tasks + 1 - anyone
+    assert (
+        asked("49 distinct linkedTasks not in and situation", {"where": spread_out})["total"]
+        == scene.tasks + 1 - anyone
+    )
     nested_spread = {"not": {"and": [{"or": [*distinct[1:], empty]}, todo]}}
     assert asked("not ((48 distinct linkedTasks or situation) and status)", {"where": nested_spread})["total"] > 0
     either_side = {"or": [todo, _leaf("overview", "=", value="waiting")]}
     both = {"and": [{"or": [*distinct[2:], empty]}, either_side]}
-    assert 0 < asked("(47 distinct linkedTasks or situation) and (status or overview)", {"where": both})["total"]
+    assert asked("(47 distinct linkedTasks or situation) and (status or overview)", {"where": both})["total"] > 0
 
 
 @pytest.fixture
