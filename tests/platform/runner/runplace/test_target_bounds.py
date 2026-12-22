@@ -537,6 +537,101 @@ def test_a_lifetime_policy_the_runner_cannot_apply_refuses_the_attempt_before_an
     assert any("cause=decision_missing" in line for line in logs)
 
 
+class Host:
+    """The host's monotonic clock of a lifetime test: each read moves it `step` seconds, so `lifetime.bounded` reaches
+    `work_until` within a few reads whatever the work does; its wait between two reads is one turn of the loop."""
+
+    def __init__(self, step: float = 20.0) -> None:
+        self.now = 0.0
+        self.step = step
+
+    def __call__(self) -> float:
+        self.now += self.step
+        return self.now
+
+    @staticmethod
+    async def tick(_seconds: float) -> None:
+        await asyncio.sleep(0)
+
+
+def short_life() -> Any:
+    """A lifetime of 180 s with windows of 60 s: one minute for setup and job (`lifetime.Policy`)."""
+    from agent_runner.workvm.lifetime import Policy  # noqa: PLC0415
+
+    return Policy(limit=180, finalize=60, teardown=60)
+
+
+def test_a_transfer_that_outlives_the_lifetime_gives_the_attempt_up_and_the_vm_goes(tmp_path: Path) -> None:
+    """ADR-1849 on the target: from the VM's allocation the transfer of the workspace is setup, and setup ends by
+    `work_until` - a stream that never delivers does not keep the VM. The attempt is given up `lifetime` before
+    anything ran (no `started`), and the VM is deleted at once."""
+    hub = Hub([{"state": "accepted"}, {"state": "refused"}])
+    runs = Runs(tmp_path, policy=short_life())
+    host = Host()
+    runs.clock = host
+    runs.tick = Host.tick
+
+    def hanging(placement: str, phase: str, role: str) -> Any:
+        @contextlib.asynccontextmanager
+        async def opened() -> AsyncIterator[Socket]:
+            await asyncio.Event().wait()  # the source never comes
+            yield Socket()
+
+        return opened()
+
+    made, logs = make(tmp_path, hub, runs=runs, connect=hanging)
+    carry(made)
+    assert [event for event in hub.events if event != "alive"] == ["accepted", "refused"]
+    assert hub.bodies[-1]["reason"] == "lifetime"
+    assert runs.deleted == ["run_ended"]
+    assert any("lifetime_reached" in line and "phase=setup" in line for line in logs)
+
+
+def test_a_job_that_outlives_the_lifetime_ends_timed_out_and_names_the_lifetime(tmp_path: Path) -> None:
+    """ADR-1849 on the target, the job's phase: a job that is still running at `work_until` is ended by the host, the
+    run is `timed_out` with the reason `lifetime`, its guest is not asked again (`unanswered`), and the result the
+    target seals names the lifetime it reached (`TestRuns.conclude` with the lifetime)."""
+    from agent_runner.workvm import lifetime  # noqa: PLC0415
+
+    runs = Runs(tmp_path)
+    host = Host()
+    runs.clock = host
+    runs.tick = Host.tick
+    runs.spool_keep = 1024
+    seen: dict[str, Any] = {}
+
+    async def execute_job(vm: Any, holder: Any, **kwargs: Any) -> None:
+        seen["life"] = kwargs["life"]
+        await asyncio.Event().wait()  # a guest that never answers
+
+    async def conclude(vm: Any, run: Any, outcome: Any, life: Any = None) -> dict[str, Any]:
+        seen["outcome"] = (outcome.state, outcome.reason, outcome.unanswered)
+        return {
+            "run_id": run.run_id,
+            "state": str(outcome.state),
+            "reason": outcome.reason,
+            "lifetime": life.body(reached=outcome.reason == lifetime.REASON, cleanup="deleted"),
+        }
+
+    runs._execute_job = execute_job
+    runs.conclude = conclude
+    made, logs = make(tmp_path, Hub([{"state": "running"}]), runs=runs)
+    life = lifetime.lifetime_for(short_life(), None, now=host(), wall=NOW)
+    opened = {"kind": "unit", "command": "forever", "cwd": "/workspace", "cpus": 1, "timeout_seconds": 3600, "vault": []}
+    exported = tmp_path / "scratch" / "export.tar"
+    exported.parent.mkdir()
+    holder = made._holder(ORDER)
+    result = asyncio.run(
+        made._run(SimpleNamespace(id="vm-1"), holder, ORDER, opened, exported=exported, ready_ms=0, life=life)
+    )
+    assert seen["life"] is life
+    assert seen["outcome"] == ("timed_out", "lifetime", True)
+    assert (result["state"], result["reason"]) == ("timed_out", "lifetime")
+    assert result["lifetime"]["reached"] is True
+    assert "run_id" not in result
+    assert any("lifetime_reached" in line for line in logs)
+
+
 def test_the_lease_is_reported_while_the_vm_starts_and_stops_with_a_refusal(tmp_path: Path) -> None:
     """A cold start may take longer than a lease: the target reports `alive` from the first moment,
     also before its VM is there, and stops reporting once the VM is refused."""

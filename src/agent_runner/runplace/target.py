@@ -212,21 +212,11 @@ class Target:
         life = self._life(policy, vm)
         deleted = False
         try:
-            accepted = await self._report(placement, "accepted")
-            if accepted.get("state") != "accepted":  # ended, refused, lost - or running under an earlier daemon
-                await _stop(alive)
-                return
             try:
                 async with bulkio.scratch_dir(self.runs.workvms.deps.scratch, holder.task_id) as scratch:
                     exported = scratch / "export.tar"
-                    received = await self._receive(order, exported)
+                    received = await self._before_job(placement, order, exported, life)
                     if received is None:
-                        await self._report(placement, "refused", reason="transfer_refused")
-                        return
-                    token = secrets.token_hex(16)
-                    started = await self._report(placement, "started", token=token)
-                    if not started.get("go"):
-                        self.log(f"runner.runplace not_started placement_id={placement} state={started.get('state')}")
                         return
                     result = await self._run(
                         vm, holder, order, received, exported=exported, ready_ms=ready_ms, life=life
@@ -249,6 +239,39 @@ class Target:
         finally:
             if not deleted:
                 await self.runs.workvms.delete(vm, reason="run_ended")
+
+    async def _before_job(
+        self, placement: str, order: Mapping[str, Any], exported: Path, life: lifetime.Lifetime | None
+    ) -> Mapping[str, object] | None:
+        """`accepted`, the workspace and `started` (module docstring, steps 1 to 3): the opened order once the hub
+        gave `go`, else None. With the hub's lifetime (ADR-1849) the whole phase is setup and ends by `work_until`, as
+        the session's own device ends its setup (`TestRuns._run`): a transfer that hangs or a hub that does not answer
+        never keeps the VM beyond it. The attempt is then given up `lifetime` before anything ran (a report the hub
+        records as a refusal, or answers as gone when the start already counted, which its lease then ends), and the
+        VM goes with the caller."""
+
+        async def steps() -> Mapping[str, object] | None:
+            accepted = await self._report(placement, "accepted")
+            if accepted.get("state") != "accepted":  # ended, refused, lost - or running under an earlier daemon
+                return None
+            received = await self._receive(order, exported)
+            if received is None:
+                await self._report(placement, "refused", reason="transfer_refused")
+                return None
+            started = await self._report(placement, "started", token=secrets.token_hex(16))
+            if not started.get("go"):
+                self.log(f"runner.runplace not_started placement_id={placement} state={started.get('state')}")
+                return None
+            return received
+
+        if life is None:
+            return await steps()
+        done, found = await lifetime.bounded(steps(), life.work_until, self.runs.clock, self.runs.tick)
+        if done:
+            return found
+        self.log(f"runner.runplace lifetime_reached placement_id={placement} phase=setup")
+        await self._report(placement, "refused", reason=lifetime.REASON)
+        return None
 
     def _fields(self, order: Mapping[str, Any]) -> dict[str, object]:
         return seal.placement_fields(
