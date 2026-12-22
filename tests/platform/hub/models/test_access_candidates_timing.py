@@ -62,6 +62,7 @@ from agent_hub.orgs import logs
 from agent_hub.scheduler import settings
 from agent_hub.sessions import review2
 from agent_hub.subscriptions import verdict
+from tests.platform import hub_call_inventory as inventory
 from tests.platform import test_access_candidates_known_over as known_check
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -309,11 +310,11 @@ def known_rows_hold() -> None:
     """The rows of `KNOWN_OVER` as this process holds them pass the light check's row check (`row_problems` of
     `tests/platform/test_access_candidates_known_over.py`): a row added or changed at run time cannot decide what the
     verdict leaves out."""
-    text = known_check.INVENTORY.read_text(encoding="utf-8")
+    listed = inventory.load()
     problems = [
         problem
         for key, row in KNOWN_OVER.items()
-        for problem in known_check.row_problems(key, row.entry, row.evidence, CALLS, text)
+        for problem in known_check.row_problems(key, row.entry, row.evidence, CALLS, listed)
     ]
     assert problems == [], f"rows of KNOWN_OVER that stand for no known violation: {problems}"
 
