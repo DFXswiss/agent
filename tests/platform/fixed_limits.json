@@ -1181,20 +1181,15 @@
    "MAX_COUNT": "integer",
    "MAX_LABELS": "answer"
   },
-  "src/agent_runner/github/keeper.py": {
-   "NAMED_MAX": "size"
-  },
   "src/agent_runner/github/listing.py": {
    "MAX_ENTRIES": "page"
   },
   "src/agent_runner/github/merge3.py": {
    "TEXT_LIMIT": "size"
   },
-  "src/agent_runner/github/keeper_migrations.py": {
+  "src/agent_runner/github/migration_note.py": {
    "MESSAGE_MAX": "size",
-   "NAMED_MAX": "size",
-   "OTHERS_MAX_PAGES": "page",
-   "TEXT_MAX": "size"
+   "NAMED_MAX": "size"
   },
   "src/agent_runner/github/migration_numbers.py": {
    "DESCRIPTION_MAX": "size",

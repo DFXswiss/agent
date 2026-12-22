@@ -2409,6 +2409,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # when it was granted, so the hub counts its disk until the device measures it (#1855, migration
         # 20261219213156_work_start_granted_at)
         ("granted_at", TS),
+        # whether another eligible device had room while the ticket had no grant (ML-18, migration
+        # 20261222190010_work_start_room_elsewhere)
+        ("room_elsewhere", BOOL),
     ],
     # one row per attempt of a test run the hub placed on a device: IDs, devices, size, states and times only, never
     # the order, the workspace or the result (ADR-1776, rule E-67, migration 20261219103000_run_placement)
