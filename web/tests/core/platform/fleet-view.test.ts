@@ -184,23 +184,27 @@ describe('the figures of the page', () => {
   it("are the hub's (rule E-58): its summary, and the listed devices it flags as low on capacity – no sum", () => {
     // the hub's count of VMs with a memory alarm (3) is VM monitoring: no figure of the device lists (08-monitoring.md
     // section 1.2); the three VMs set aside count in the VMs only
-    expect(fleetCounts(fleet)).toMatchObject({
+    expect(fleetCounts(fleet)).toEqual({
       devices: 12,
       online: 11,
       paused: 2,
       vms: 40,
       activeVms: 9,
       activeSessions: 14,
+      testVms: null,
+      activeTestVms: null,
       low: 1,
     });
-    // an older hub counts no paused devices and no active work: not known, never zero
-    expect(fleetCounts(parseFleet(EMPTY))).toMatchObject({
+    // an older hub counts no paused devices, no active work and no test VMs: not known, never zero
+    expect(fleetCounts(parseFleet(EMPTY))).toEqual({
       devices: 0,
       online: 0,
       paused: null,
       vms: 0,
       activeVms: null,
       activeSessions: null,
+      testVms: null,
+      activeTestVms: null,
       low: 0,
     });
     expect(fleet.devices.map(vmCount)).toEqual([4, 2, 0]);
@@ -223,6 +227,25 @@ describe('the figures of the page', () => {
     // an older hub sends no test VMs per device (ADR-1836): not known, never zero
     expect(counted.devices[0]!.active).toEqual({ sessions: 2, vms: 1, tests: null });
     expect(fleetCounts(counted)).toMatchObject({ vms: 11, activeVms: 1, activeSessions: 2 });
+    // a hub of ADR-1836 counts the test VMs apart, per kind
+    const tested = parseFleet({
+      ...EMPTY,
+      summary: {
+        devices: 0,
+        online: 0,
+        paused: 0,
+        vms: 3,
+        memory_alarms: 0,
+        active_vms: 0,
+        active_sessions: 0,
+        test_vms: { ci: 2, test_run: 1 },
+        active_test_vms: { ci: 1, test_run: 0 },
+      },
+    });
+    expect(fleetCounts(tested)).toMatchObject({
+      testVms: { ci: 2, test_run: 1 },
+      activeTestVms: { ci: 1, test_run: 0 },
+    });
   });
 });
 

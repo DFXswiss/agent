@@ -767,12 +767,11 @@ function PhoneHardware({ item }: { readonly item: DeviceItem }) {
     return null;
   return (
     // above the row's link (`ROW_HIT` covers the row), so the disclosure opens instead of leading to the device
-    <details className="relative z-[1] mt-1 font-normal md:hidden" data-testid="platform-fleet.device.hardware-more">
-      <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm text-gray-700">
-        {t('platform-fleet.hardware')}
-      </summary>
-      <HardwareLine item={item} />
-    </details>
+    <span className="relative z-[1] mt-1 flex min-w-0 flex-wrap font-normal md:hidden">
+      <Disclosure summary={t('platform-fleet.hardware')} inline testId="platform-fleet.device.hardware-more">
+        <HardwareLine item={item} />
+      </Disclosure>
+    </span>
   );
 }
 

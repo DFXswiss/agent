@@ -1829,10 +1829,16 @@ describe('platform overview: the hardware of every device', () => {
     // the hardware stands in the table from md on; the card of a phone has its "Hardware" disclosure instead
     expect(cell(DEVICE, 'chip').className).toContain('hidden md:table-cell');
     expect(cell(DEVICE, 'name').classList.contains('hidden')).toBe(false);
+    // the calm disclosure: closed, its toggle above the row's link, the line of the full list once opened
     const more = within(row(DEVICE)).getByTestId('platform-fleet.device.hardware-more');
-    expect(more).toHaveClass('md:hidden');
-    expect(within(more).getByText('Hardware')).toBeInTheDocument();
-    expect(within(more).getByTestId('platform-fleet.device.hardware-line')).toHaveTextContent(
+    expect(more.parentElement).toHaveClass('md:hidden', 'relative', 'z-[1]');
+    const toggle = within(row(DEVICE)).getByTestId('platform-fleet.device.hardware-more.toggle');
+    expect(toggle).toHaveTextContent('Hardware');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(within(row(DEVICE)).queryByTestId('platform-fleet.device.hardware-line')).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(row(DEVICE)).getByTestId('platform-fleet.device.hardware-line')).toHaveTextContent(
       /^Type: Mac · Model: Studio · Chip: M3 · Variant: Ultra · CPU cores \(logical\): 28/,
     );
     // a device that reported no hardware has no disclosure
