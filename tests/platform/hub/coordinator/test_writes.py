@@ -35,6 +35,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _set,
     _state,
     _sweep,
+    _turn,
 )
 from tests.platform.hub.dfx_app.support import OTHER_TENANT, TENANT, GitHub, provider
 from tests.platform.hub.operations.support import Ops
@@ -179,6 +180,7 @@ def test_a_write_the_hub_cannot_make_ends_visibly_and_goes_back_to_the_session(o
     order = _state(ops, task).order
     assert order is not None
     assert _post(ops, str(order.id), session).status_code == 200
+    _turn(ops, session)  # the session took the job: a delivered job without its `working` holds (#2055)
     writer.up = False
     assert _pass(ops, now, writer) == {writes.UNAVAILABLE: 1}
     assert writer.calls == []

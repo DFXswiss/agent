@@ -191,6 +191,9 @@
     "agent_runner.retention.tasks": {
       "INTERVAL_S": "MI-19"
     },
+    "agent_runner.rlimits": {
+      "PROCESS_FACTOR": "MI-44"
+    },
     "agent_runner.selfcheck.check": {
       "HOUR_S": "MI-42",
       "OWN_SHARE": "MI-42",
