@@ -988,6 +988,41 @@ def test_the_hub_s_succeeded_operations_of_a_task(monkeypatch: pytest.MonkeyPatc
     assert newest_kept == [commit] * device_api.MAX_OPERATIONS  # the oldest commit is the one cut
 
 
+def test_the_task_s_operations_tell_an_unread_hub_from_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #1947 on ea74672f: `task_operations` answers None for every hub it could not read (so
+    `github.list_reviews` says `truncated`), `[]` for a task without matching operations, and the whole list, never cut
+    (`results.task_verdicts` cuts it and says so)."""
+    event = "01930009-0000-7000-8000-0000000000e1"
+    verdict = {"id": OTHER_TASK, "type": "review.verdict", "state": "succeeded", "result_event_id": event}
+    other = {"id": OTHER_TASK, "type": "github.commit", "state": "succeeded", "result_event_id": event}
+    many = device_api.MAX_OPERATIONS + 5
+    answers: list[Any] = [
+        None,  # 403/404
+        {"task": {"task_id": OTHER_TASK}, "operations": [verdict]},  # another task than asked for
+        {"task": "x", "operations": [verdict]},  # a malformed task
+        {"task": {"task_id": TASK}, "operations": "x"},  # malformed operations
+        device_api.HUB_UNAVAILABLE,
+        {"task": {"task_id": TASK}, "operations": [other]},  # none of the type
+        {"task": {"task_id": TASK}, "operations": [verdict] * many},  # more than the maximum: every one
+    ]
+
+    async def get(_context: Any, target: str) -> Any:
+        assert target == f"/v1/device/tasks/{TASK}"
+        found = answers.pop(0)
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    async def main() -> list[list[records.Attested] | None]:
+        return [await device_api.task_operations(None, TASK, ("review.verdict",)) for _ in range(7)]
+
+    monkeypatch.setattr(device_api, "_get", get)
+    *unread, none, every = asyncio.run(main())
+    assert unread == [None] * 5
+    assert none == []
+    assert every == [records.Attested(OTHER_TASK, "review.verdict", event)] * many
+
+
 def test_without_an_enrolled_device_the_hub_names_no_operation() -> None:
     found = asyncio.run(device_api.succeeded_operations(SimpleNamespace(identity=None), TASK, ("github.commit",)))
     assert found == []
