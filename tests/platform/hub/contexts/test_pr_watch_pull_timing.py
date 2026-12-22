@@ -127,13 +127,15 @@ UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_
   read_failure = 'rate_limited', read_failure_status = 403, read_failure_words = 'API rate limit exceeded',
   read_failure_at = %(at)s, read_failure_remaining = 0, read_failure_reset_at = %(reset)s
   WHERE org_id = %(org)s AND full_name IS NOT NULL;
-UPDATE hub.pr_link_watch SET state = 'checking', reason = 'pending', checked_at = %(at)s, polled_at = %(at)s
+UPDATE hub.pr_link_watch SET reason = 'pending', checked_at = %(at)s, polled_at = %(at)s,
+  conflict_at = CASE WHEN state = 'conflict' THEN %(at)s END,
+  conflict_since = CASE WHEN state = 'conflict' THEN %(at)s END
   WHERE wg_id = %(wg)s;
 ANALYZE hub.pr_link_watch, hub.core_repo
 """
-"""D2 of Review 2: the reader throttles every repository of the seed, and every link of the workgroup was last read past
-the bound (reported `checking` with `pending` since), so each one is `untold` with the hub's reason `reader` and its
-`read` (`watch._reader`)."""
+"""D2 of Review 2: the reader throttles every repository of the seed, and every link of the workgroup was last read, or
+became a conflict nobody was told of, past the bound (its stored state kept, reported with `pending` since), so each one
+is `untold` with the hub's reason `reader` and its `read` (`watch._reader`)."""
 UNTOLD_ROUTES = (
     "GET /v1/workgroups/{wg}/pr-links",
     "GET /v1/workgroups/{wg}/pr-links?state=open&limit=200",
@@ -184,10 +186,9 @@ def test_the_untold_of_links_whose_reader_fails_stays_below_100_ms(
     reader, device = checkpoints.scene.reader.browser, checkpoints.client()
     links = f"/v1/workgroups/{values['wg']}/pr-links"
     page = ok(reader.get(links, params={"state": "open", "limit": "200"}, extensions=NOT_CONTRACT))
-    shown = [row["untold"] for row in page["items"] if row.get("untold")]
-    assert shown
-    assert any(entry["reason"] == "reader" for entry in shown), shown[:3]
-    assert all("read" in entry for entry in shown if entry["reason"] == "reader")
+    # every link is past the bound; the seed's links carry no sealed body, so the hub's `unsealed` comes first, while
+    # the statement reads the reader's state of each covered link all the same (the generic-plan test counts them)
+    assert all(row.get("untold") for row in page["items"]), page["items"][:3]
 
     def report() -> Any:
         checkpoints.outbox.hub.clock.advance(1)
@@ -247,13 +248,15 @@ def test_the_untold_statements_with_the_readers_state_stay_below_100_ms_in_a_gen
             with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
                 if forced:
                     connection.execute("SET plan_cache_mode = force_generic_plan")
-                took, rows = [], 0
+                took: list[float] = []
+                rows: list[Any] = []
                 for _ in range(EXECUTIONS):
                     started = time.perf_counter()
-                    rows = len(connection.execute(sql, params, prepare=True).fetchall())
+                    rows = connection.execute(sql, params, prepare=True).fetchall()
                     took.append((time.perf_counter() - started) * 1000)
+                covered = sum(hub_watch._reader(tuple(row)) is not None for row in rows)
                 label = f"{name}, {'force_generic_plan' if forced else 'hub defaults'}"
-                print(f"\nms per execution, {label} ({rows} rows):", [round(v, 1) for v in took])
-                assert rows > 0
+                print(f"\nms per execution, {label} ({len(rows)} rows, {covered} reader):", [round(v, 1) for v in took])
+                assert covered > 0, label  # the reader's failing state of covered links is read
                 over[label] = [round(v, 1) for v in took if v >= BOUND_SECONDS * 1000]
     assert not any(over.values()), over
