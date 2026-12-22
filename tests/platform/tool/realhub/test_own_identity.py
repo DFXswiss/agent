@@ -15,8 +15,10 @@ from agent_platform import delegate
 from agent_platform.errors import PlatformError
 from tests.platform.tool.conftest import make_tool, wait_for
 
-from .support import Person, RealHub, pair, person, run_ok
+from .support import STEP_CONFIRMATION_OFF, Person, RealHub, pair, person, run_ok
 from .test_alone import give_passkey, platform_invitation, register_alone
+
+STEP_OFF = pytest.mark.parametrize("switches", [STEP_CONFIRMATION_OFF], ids=["step-confirmation-off"])
 
 
 def state_of(tool: Any) -> dict[str, Any]:
@@ -64,6 +66,7 @@ def test_an_agent_converts_itself_once_its_account_has_a_passkey(
     assert "bundle_ct" not in state_of(bot)
 
 
+@STEP_OFF  # the subject is the agent's own revoke, not the person's confirmation of it
 def test_an_agent_leaves_every_log_when_it_revokes_itself(real: RealHub) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
@@ -81,6 +84,7 @@ def test_an_agent_leaves_every_log_when_it_revokes_itself(real: RealHub) -> None
     assert states[ada.agent_id] == "revoked"
 
 
+@STEP_OFF  # the subject is the revocation of every agent, not the person's confirmation of a step
 def test_revoking_every_agent_and_the_recovery_code_in_the_browser(real: RealHub) -> None:
     bob = person(real, "Bob")
     pair(real, bob)
@@ -91,6 +95,7 @@ def test_revoking_every_agent_and_the_recovery_code_in_the_browser(real: RealHub
     assert bob.tool.run("status")[1]["error"] == "not_paired"
 
 
+@STEP_OFF  # the subject is the re-signing after a revoke, not the person's confirmation of the revoke
 def test_the_next_agent_re_signs_what_the_previous_one_wrote(real: RealHub) -> None:
     carol = person(real, "Carol")
     pair(real, carol)
