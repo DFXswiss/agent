@@ -222,15 +222,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("runner_version", INT),
         # migration 20261221172355_device_runner_below_since: since when its runner is below the minimum (ADR-1299)
         ("runner_below_since", TS),
+        # migration 20261222145000_device_free_figure: the copy of the newest free figure (ADR-2020 D-2020-15)
+        ("free_milli", SI),
+        ("free_binding", T),
     ],
     # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
-    # section 2.8)
+    # section 2.8), with the free figure of each (migration 20261222145000_device_free_figure)
     "device_load": [
         ("device_id", U),
         ("measured_at", TS),
         ("cpu_use_pct", SI),
         ("memory_use_pct", SI),
         ("score", SI),
+        ("free_milli", SI),
+        ("free_binding", T),
+        ("free_cpu_milli", SI),
+        ("free_memory_milli", SI),
+        ("free_disk_milli", SI),
     ],
     "device_presence": [
         ("device_id", U),
@@ -475,6 +483,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the due days the job reached, the record of "once" and the event of the rules (ADR-906 section 9, migration
     # 20261216091853_work_dates); append-only by grant
     "task_due_day": [("task_id", U), ("day", "date"), ("org_id", U), ("wg_id", U), ("at", TS)],
+    # the follow of a parent's sub-tasks after its move to another topic, one row per parent (inventory V39, migration
+    # 20261222125420_task_follow)
+    "task_follow": [
+        ("task_id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("topic_id", U),
+        ("requested_by", U),
+        ("requested_at", TS),
+        ("state", T),
+        ("attempts", INT),
+        ("next_at", TS),
+        ("finished_at", TS),
+        ("reason", T),
+        ("frames", BOOL),
+        ("generation", BI),
+    ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     # ... and the last head of its tasks with how far its heads run ahead of the clock, the source of the rank of a new
     # task (ADR-906 section 3, migration 20261214072649_boards)
@@ -808,6 +833,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # migration 20261215151500_session_retry_of (#1310): for the hub's next attempt of a child a device refused
         # with `capacity_exhausted` before it worked, the first child of the chain; NULL for every other session
         ("retry_of", U),
+        # V57, migration 20261222182519_session_active_order: the newest transition's received_at, else created_at
+        ("active_at", TS),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -1650,6 +1677,48 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("longest_background", INT),
     ],
     "github_budget_window": [("identity", T), ("resource", T), ("reset_at", TS), ("sessions", A)],
+    # the hours of the capacity view and the count of every GitHub quota wait (ADR-1914, 20261221151506_github_capacity)
+    "github_budget_hour": [
+        ("identity", T),
+        ("resource", T),
+        ("hour", TS),
+        ("rate_limit", INT),
+        ("remaining_min", INT),
+        ("counted_write", BI),
+        ("counted_read", BI),
+        ("counted_background", BI),
+        ("held_write", BI),
+        ("held_read", BI),
+        ("held_background", BI),
+        ("longest_write", INT),
+        ("longest_read", INT),
+        ("longest_background", INT),
+        ("limit_live", BOOL),
+    ],
+    "github_limit_change": [("identity", T), ("resource", T), ("at", TS), ("rate_limit", INT)],
+    # the executors' reports held until their fold deletes them (ADR-1914 section 2b and gap G6,
+    # 20261221151506_github_capacity)
+    "github_budget_report": [("id", BI), ("device_id", U), ("received_at", TS), ("budgets", J)],
+    # the breakdown per caller, endpoint, outcome and task (ADR-1914 addendum, 20261221151507_github_breakdown)
+    "github_call_hour": [
+        ("identity", T),
+        ("resource", T),
+        ("hour", TS),
+        ("kind", T),
+        ("endpoint", T),
+        ("outcome", T),
+        ("calls", BI),
+    ],
+    "github_task_hour": [("identity", T), ("resource", T), ("hour", TS), ("task_id", U), ("calls", BI)],
+    "github_quota_wait": [
+        ("identity", T),
+        ("resource", T),
+        ("lane", T),
+        ("waits", BI),
+        ("longest_s", INT),
+        ("first_at", TS),
+        ("last_at", TS),
+    ],
     "github_app_word": [("device_id", U), ("slug", T), ("events", A), ("received_at", TS)],
     "github_owner_word": [("device_id", U), ("owner", T), ("open_changes", INT), ("received_at", TS)],
     # the central repository overview (ADR-1035, migration 20261212121117_repo_overview): names and pull request
@@ -2273,6 +2342,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("cpu_psi_some_total_usec", BI),
         ("load1", R),
         ("cpu_probe", T),
+        # the disk reads and the guest's file systems (DISK-SERIES, migration 20261219200000_disk_series)
+        ("disk_host_probe", T),
+        ("disk_guest_probe", T),
+        ("disk_avail_bytes", BI),
+        ("host_work_total_bytes", BI),
+        ("host_work_used_bytes", BI),
+        ("host_work_avail_bytes", BI),
+        ("guest_root_total_bytes", BI),
+        ("guest_root_used_bytes", BI),
+        ("guest_root_avail_bytes", BI),
+        ("guest_root_inodes_free", BI),
+        ("guest_task_total_bytes", BI),
+        ("guest_task_used_bytes", BI),
+        ("guest_task_avail_bytes", BI),
+        ("guest_task_inodes_free", BI),
     ],
     # the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, migration 20261210090918_cpu_health)
     "job_memory": [
@@ -2415,6 +2499,35 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # 20261222190010_work_start_room_elsewhere)
         ("room_elsewhere", BOOL),
     ],
+    # the hub's order queue per device for the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03,
+    # migration 20261222201830_launcher_orders)
+    "launcher_order": [
+        ("id", U),
+        ("device_id", U),
+        ("kind", T),
+        ("spec", J),
+        ("boot", B),
+        ("state", T),
+        ("created_at", TS),
+        ("expires_at", TS),
+        ("ended_at", TS),
+        ("fault", T),
+        ("tail", T),
+    ],
+    "launcher_report": [
+        ("device_id", U),
+        ("received_at", TS),
+        ("measured_at", TS),
+        ("version", T),
+        ("uptime_s", BI),
+        ("instances", J),
+        ("images", J),
+        ("capacity", J),
+        ("health", J),
+        ("running", J),
+        ("evidence", J),
+        ("evidence_at", TS),
+    ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
         ("device_id", U),
@@ -2442,6 +2555,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time)
     "prompt_steps_by_time": [("only_row", BOOL), ("since", TS)],
+    # the number of open sessions per workgroup and VM: the folded totals and the delta rows the triggers insert (V57,
+    # migration 20261222182519_session_active_order)
+    "session_open_count": [("wg_id", U), ("vm_id", T), ("sessions", INT)],
+    "session_open_delta": [("id", BI), ("wg_id", U), ("vm_id", T), ("sessions", INT)],
     # the newest sample of every device, VM, session and work VM (#1832, migration 20261219175412_metric_latest)
     "metric_latest": [
         ("entity_kind", T),
@@ -2856,6 +2973,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("oom_kills", BI),
         # the newest received_at the rollup took in (migration 20261214164822_narrow_archives, decision B)
         ("received_through", TS),
+        # disk peaks, low watermarks and coverage (DISK-SERIES, migration 20261219200000_disk_series)
+        ("guest_root_used_bytes_max", BI),
+        ("guest_root_avail_bytes_min", BI),
+        ("guest_task_used_bytes_max", BI),
+        ("guest_task_avail_bytes_min", BI),
+        ("guest_root_inodes_free_min", BI),
+        ("guest_task_inodes_free_min", BI),
+        ("disk_avail_bytes_min", BI),
+        ("host_work_avail_bytes_min", BI),
+        ("disk_probed", INT),
+        ("disk_missing", INT),
     ],
     "usage_counter": [
         ("session_id", U),
@@ -3360,10 +3488,12 @@ NOT_COPIED = ("outbox_receipt", "request_nonce")
 20261214164822_narrow_archives); their archives stay with the rows copied before."""
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
-OWNER_WRITTEN = ("audit_anchor", "event_removed")
+OWNER_WRITTEN = ("audit_anchor", "event_removed", "session_open_count", "session_open_delta")
 """[AO] tables only the owner role writes (`agent-hub audit prune-reads --apply`, ADR-063 addendum of 2026-12-15; the
 placeholders of removed event contents only through the owner's function `hub.prune_event_contents`, migration
-20261215135002_event_contents_cleanup): the writer may read them, nothing else."""
+20261215135002_event_contents_cleanup; the numbers of open sessions only through the owner's trigger function
+`hub.session_open_delta` and fold `hub.session_open_fold`, migration 20261222182519_session_active_order): the writer
+may read them, nothing else."""
 
 UNLOGGED = ("browser_watch", "browser_live", "request_picture")
 """Live state only: the browser's watch leases and live frame (KOR-44) and the relayed picture of a check for humans
@@ -3440,6 +3570,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     # 20261219191842_core_pull_open_history)
     "core_pull_open_person": ("snapshot_id", "person_id", "wg_id"),
     "metric_latest": ("entity_kind", "entity_id"),  # #1832, migration 20261219175412_metric_latest
+    "session_open_count": ("wg_id", "vm_id"),  # V57, migration 20261222182519_session_active_order
     # one item per transfer job and record (ADR-1892, migration 20261221110000_subscription_transfer)
     "subscription_transfer_item": ("transfer_id", "credential_id"),
     # the facts of one release pull request of an organization (ADR-1821, migration 20261219170459_release_approvals)
@@ -3495,6 +3626,12 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "github_budget_word": ("identity", "resource", "device_id"),
     "github_budget_count": ("identity", "resource", "minute"),
     "github_budget_window": ("identity", "resource", "reset_at"),
+    "github_budget_hour": ("identity", "resource", "hour"),  # ADR-1914
+    "github_quota_wait": ("identity", "resource", "lane"),  # ADR-1914
+    "github_limit_change": ("identity", "resource", "at"),  # ADR-1914
+    "github_budget_report": ("id",),  # ADR-1914 section 2b
+    "github_call_hour": ("identity", "resource", "hour", "kind", "endpoint", "outcome"),  # ADR-1914 addendum
+    "github_task_hour": ("identity", "resource", "hour", "task_id"),  # ADR-1914 addendum
     "github_app_word": ("slug", "device_id"),
     "github_owner_word": ("owner", "device_id"),
     "agent_profile": ("scope", "scope_id", "name"),
@@ -3845,9 +3982,14 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("prune_event_contents",),
             ("refuse_audit_change",),
             ("refuse_change",),
+            ("session_active_at",),  # V57, migration 20261222182519_session_active_order: the order key of a session
             ("session_agent_path",),
             ("session_binding_fixed",),
             ("session_combination_fixed",),  # ADR-1882, migration 20261221084416_session_combination
+            # V57, migration 20261222182519_session_active_order: the open sessions' delta rows and their fold
+            ("session_open_delta",),
+            ("session_open_fold",),
+            ("session_transition_active_at",),  # V57, the same migration: the order key moved by a new transition
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             ("task_key_assign",),
             ("task_level",),
@@ -4047,6 +4189,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
             " AND (settled_at IS NULL))",
         ),
         ("pr_fix", "(session_id) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text]))"),
+        # ADR-2020 section 4 (ML-03), migration 20261222201830_launcher_orders: a device's queued orders in their order
+        # and the overdue ones of the job launcher.expire, each one probe
+        ("launcher_order", "(device_id, created_at) WHERE (state = 'queued'::text)"),
+        ("launcher_order", "(expires_at) WHERE (state = 'queued'::text)"),
         # ADR-1517, migrations 20261217203000_core_pull_orders and 20261219185000_open_pull_counts
         (
             "core_pull_order",
@@ -4074,6 +4220,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("audit", "(on_behalf_of, seq DESC) WHERE (on_behalf_of IS NOT NULL)"),
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
+        # V57, migration 20261222182519_session_active_order: the newest open sessions of a workgroup, the ended ones
+        ("session", "(wg_id, active_at DESC, id DESC) WHERE (ended_at IS NULL)"),
+        ("session", "(wg_id, ended_at) WHERE (ended_at IS NOT NULL)"),
+        ("session_open_delta", "(wg_id)"),
         ("operation", "(wg_id, created_at DESC, id DESC)"),
         # ADR-538 step P1, migration 20261210111730_central_executor: the routed operations the desired state reads
         ("operation", "(device_id, decided_at) WHERE (executor_id IS NOT NULL)"),
@@ -4112,6 +4262,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("task", "(wg_id, start_date) WHERE (start_date IS NOT NULL)"),
         ("task", "(due_date, id) WHERE ((due_date IS NOT NULL) AND (status <> 'completed'::text))"),
         ("task_due_day", "(at, task_id)"),
+        # inventory V39, migration 20261222125420_task_follow: the running follows in the order the job takes them
+        ("task_follow", "(next_at, task_id) WHERE (state = 'running'::text)"),
         # ADR-818, migration 20261210100509_access_decisions: the placements on a subscription, and the decisions of an
         # organization by time
         ("session_access", "(key) WHERE ((key IS NOT NULL) AND applied)"),
@@ -4205,6 +4357,9 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # ADR-1191, migration 20261218173012_audit_read_wait: the reads that still wait for their place in the chain,
         # which the sweeper's pass and `reads_waiting` read without the chained rows (`agent_hub.audit.readwait`)
         ("audit_read_wait", "(id) INCLUDE (at) WHERE (chained_seq IS NULL)"),
+        # ADR-2020 (ML-03), migration 20261222201831_audit_wait_open_target: the waiting rows of one launcher order
+        # (`agent_hub.audit.readwait.record_targeted`)
+        ("audit_read_wait", "(action, target_id) WHERE (chained_seq IS NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -4499,6 +4654,18 @@ def _privileges(connection: psycopg.Connection[Any], role: str, table: str) -> s
     }
 
 
+SINGLE_GRANTS: dict[str, set[str]] = {
+    # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
+    "job_memory": {"SELECT", "INSERT"},
+    # a report is inserted once, never changed, and deleted by the fold pass that folded it: the owner's explicit
+    # exception to E-66 of 2026-12-22 for exactly these rows (ADR-1914 gap G6, KONZEPT part D); UPDATE only of the
+    # identity `id`, for the row lock of the fold's FOR UPDATE SKIP LOCKED, which no table right shows; the trigger
+    # `github_budget_report_no_update` refuses every UPDATE (tests/platform/hub/monitoring/test_github_capacity.py)
+    "github_budget_report": {"SELECT", "INSERT", "DELETE"},
+}
+"""Tables whose writer grant `test_writer_rights` names one by one."""
+
+
 def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> None:
     for table in EXPECTED:
         granted = _privileges(owner, migrated_db.writer_role, table)
@@ -4557,6 +4724,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "test_vm",  # derived, never deleted (E-66, ADR-1836, migration 20261219183000_test_vm)
             "work_start",  # a closed or lapsed ticket stays (E-66, migration 20261217193407_work_start_queue)
+            "launcher_order",  # ended, never deleted (E-66, migration 20261222201830_launcher_orders)
+            "launcher_report",  # replaced, never deleted (E-66, migration 20261222201830_launcher_orders)
             "task_combination",
             "wg_agent_default",
             "host_bridge",
@@ -4566,6 +4735,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "github_budget_word",
             "github_budget_count",
             "github_budget_window",
+            "github_budget_hour",  # only added to (E-66, ADR-1914, 20261221151506_github_capacity)
+            "github_quota_wait",  # only added to (E-66, ADR-1914, 20261221151506_github_capacity)
+            "github_limit_change",  # only appended (E-66, ADR-1914, 20261221151506_github_capacity)
+            "github_call_hour",  # only added to (E-66, ADR-1914 addendum, 20261221151507_github_breakdown)
+            "github_task_hour",  # only added to (E-66, ADR-1914 addendum, 20261221151507_github_breakdown)
             "github_app_word",
             "github_owner_word",
             "direct_message",
@@ -4598,9 +4772,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # the decisions of a session's model access (E-66; ADR-818 section 8, migration
             # 20261210100509_access_decisions)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table == "job_memory":
-            # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
-            assert granted == {"SELECT", "INSERT"}, table
+        elif table in SINGLE_GRANTS:
+            assert granted == SINGLE_GRANTS[table], table
         elif table in (
             "github_delivery",
             "task_mention",
@@ -4649,6 +4822,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "topic_type",
             "topic_key_counter",
             "task_key",
+            "task_follow",
             "board",
             "board_column",
             "board_column_status",
@@ -4680,7 +4854,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # 20261215193222_minted_handover);
             # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);
             # an own issue type is archived, a type a topic offers is hidden, a key is ended and a topic's counter only
-            # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types);
+            # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types); the follow of a
+            # parent's sub-tasks is overwritten by the next move and its end, every version kept by hub.keep_row()
+            # (E-66; inventory V39, migration 20261222125420_task_follow);
             # workflows, statuses, transitions and resolutions are archived and a topic's workflow is replaced, never
             # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a

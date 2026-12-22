@@ -28,7 +28,8 @@ LOAD_KEYS = ("score_pct", "cpu_pct", "memory_pct", "fresh")
 
 
 def load_of(desk: Desk, device: Any, cpu: int = LOAD[0], memory: int = LOAD[1]) -> dict[str, Any]:
-    """`load` of a device row for the device's newest measurement (ADR-819 section 9), fresh at the hub's clock."""
+    """`load` of a device row for the device's newest measurement (ADR-819 section 9), fresh at the hub's clock; its
+    free figure (ADR-2020 D-2020-15) without disk figures: the CPU and memory shares, no figure."""
     found = desk.load(device)
     assert found is not None
     score, measured_at = found
@@ -39,6 +40,9 @@ def load_of(desk: Desk, device: Any, cpu: int = LOAD[0], memory: int = LOAD[1]) 
         "memory_pct": memory,
         "measured_at": format_time(measured_at),
         "fresh": True,
+        "free": None,
+        "free_binding": None,
+        "free_shares": {"cpu": (100 - cpu) / 100, "memory": (100 - memory) / 100, "disk": None},
     }
 
 

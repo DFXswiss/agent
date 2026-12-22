@@ -293,6 +293,9 @@ def test_monitoring_prints_the_figures_of_the_shared_fixtures(tool: Tool, hub: H
         "memory_pct": 47,
         "measured_at": "2026-12-08T12:00:00.000Z",
         "fresh": True,
+        "free": None,
+        "free_binding": None,
+        "free_shares": {"cpu": None, "memory": None, "disk": None},
     }
     assert all("cpu_use" not in device for device in shown["devices"])
     assert (shown["devices"][0]["latest"]["net_rx_rate"], shown["devices"][0]["latest"]["net_tx_rate"]) == (1000, 2000)

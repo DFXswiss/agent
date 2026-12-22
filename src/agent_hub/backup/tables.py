@@ -342,6 +342,9 @@ RULES: tuple[TableRule, ...] = (
     # the due days the job reached for the org's tasks (ADR-906 section 9): the record of "once" and the event of the
     # rules, never changed
     TableRule("task_due_day", ORG_ROWS, append_only=True),
+    # the follow of a parent's sub-tasks after its move to another topic (V39): after the task rows it names (foreign
+    # key); a restored running follow is finished by the job of the restored hub
+    TableRule("task_follow", ORG_ROWS),
     # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
     # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended
     # links and removed items are rows too (E-66).
@@ -463,6 +466,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
     TableRule("device_load", DEVICE_ROWS, append_only=True),
+    # the orders of the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03, migration
+    # 20261222201830_launcher_orders): never deleted; the boot data of a queued start carry a single-use enrollment code
+    # (D-2020-9) and never leave the hub
+    TableRule("launcher_order", DEVICE_ROWS, columns={"boot": "NULL::bytea"}),
+    TableRule("launcher_report", DEVICE_ROWS),
     TableRule("metric_sample", DEVICE_ROWS),
     # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
     TableRule("metric_latest", DEVICE_ROWS),
@@ -700,6 +708,12 @@ EXCLUDED: Mapping[str, str] = {
         " has it again within ten seconds"
     ),
     "github_budget_count": "hub-wide counts of the platform's GitHub requests per minute and lane: no org's data",
+    "github_budget_hour": "hub-wide counts of the platform's GitHub requests per hour and lane: no org's data",
+    "github_call_hour": "the platform's GitHub requests per hour by caller, endpoint and outcome: no org's data",
+    "github_task_hour": "the platform's counted GitHub requests per hour and task ID: no org's content",
+    "github_budget_report": "the executors' reports of the platform's GitHub budgets until their fold: no org's data",
+    "github_limit_change": "each change of a GitHub limit of the platform's identities (ADR-1914): no org's data",
+    "github_quota_wait": "hub-wide counts of the waits for the platform's GitHub quotas (ADR-1914): no org's data",
     "github_app_word": "the executors' newest word on the webhook events of the platform's GitHub Apps: no org's data",
     "github_owner_word": "the executors' newest count of open pull requests of the hooked GitHub owners: no org's data",
     "github_budget_window": (
@@ -727,6 +741,14 @@ EXCLUDED: Mapping[str, str] = {
         " them (migration 20261218193348_access_pending); the decisions themselves are in session_access and the"
         " audit chain, a restored hub's next changes write such rows again, and the periodic review"
         " (models.access_review) decides again for the live sessions it covers"
+    ),
+    "session_open_count": (
+        "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
+        " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
+    ),
+    "session_open_delta": (
+        "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
+        " hub.session: a restore inserts the sessions, and the triggers count them again as delta rows"
     ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
