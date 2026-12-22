@@ -62,6 +62,11 @@ def measure(request: Callable[[], httpx.Response]) -> list[float]:
     return durations
 
 
+def bound(get: Callable[..., httpx.Response], path: str, params: dict[str, str]) -> Callable[[], httpx.Response]:
+    """One request of `measure`: `get` of `path` with exactly these query parameters."""
+    return lambda: get(path, params=params)
+
+
 @pytest.mark.timing
 def test_every_read_of_every_age_stays_below_100_ms(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -105,21 +110,15 @@ def test_every_read_of_every_age_stays_below_100_ms(
     monkeypatch.setattr(timing, "TIMINGS", figures)
     for choice in age.AGES:
         aged = {"age": choice}
-        durations[f"open-counts {choice}"] = measure(lambda aged=aged: reader.get(counts, params=aged))
-        durations[f"open-counts {choice} by person"] = measure(
-            lambda aged=aged: reader.get(counts, params={**aged, **mine})
-        )
-        durations[f"open-list {choice}"] = measure(
-            lambda aged=aged: reader.get(listed, params={"repo": "example-org/repo-1", **aged})
-        )
+        durations[f"open-counts {choice}"] = measure(bound(reader.get, counts, aged))
+        durations[f"open-counts {choice} by person"] = measure(bound(reader.get, counts, {**aged, **mine}))
+        durations[f"open-list {choice}"] = measure(bound(reader.get, listed, {"repo": "example-org/repo-1", **aged}))
         durations[f"open-list {choice} by person"] = measure(
-            lambda aged=aged: reader.get(listed, params={"repo": "example-org/repo-1", **aged, **mine})
+            bound(reader.get, listed, {"repo": "example-org/repo-1", **aged, **mine})
         )
-        durations[f"open-history {choice} 30 days"] = measure(
-            lambda aged=aged: reader.get(chart, params={**aged, "days": "30"})
-        )
+        durations[f"open-history {choice} 30 days"] = measure(bound(reader.get, chart, {**aged, "days": "30"}))
         durations[f"open-history {choice} 30 days by person"] = measure(
-            lambda aged=aged: reader.get(chart, params={**aged, "days": "30", **mine})
+            bound(reader.get, chart, {**aged, "days": "30", **mine})
         )
     maxima = {name: round(max(values) * 1000, 1) for name, values in durations.items()}
     print("per request, the maximum in ms:", maxima)
