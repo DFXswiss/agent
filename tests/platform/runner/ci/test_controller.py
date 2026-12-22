@@ -12,6 +12,7 @@ import importlib.metadata
 import json
 import os
 import re
+import resource
 import signal
 from collections.abc import Mapping
 from pathlib import Path
@@ -21,7 +22,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from agent_runner import vm_size
+from agent_runner import rlimits, vm_size
 from agent_runner.ci import aggregate
 from agent_runner.ci import controller as controller_module
 from agent_runner.ci.area import NOT_READY, TARGET, TIME
@@ -46,17 +47,22 @@ from agent_runner.ci.controller import (
     Orphan,
     Run,
     describe,
+    fitted,
+    github_text,
     main,
     priority_of,
+    room_text,
+    runner_text,
     running_commit,
     serve,
     target_of,
     write_metrics,
 )
-from agent_runner.ci.definition import Check
+from agent_runner.ci.definition import Check, stamped
 from agent_runner.ci.github import Commands, GitHubUnavailable, Order, Pull
-from agent_runner.ci.link import LinkDown, LinkRefused
+from agent_runner.ci.link import LinkDown, LinkRefused, LinkTimeout
 from agent_runner.ci.repos import Repository
+from tests.platform.runner.rlimits_kit import Limits, launchd_start
 
 from .kit import (
     FIXED,
@@ -109,6 +115,10 @@ STAMP = f"[{VERSION}] "
 """The digest of `DEFINITION` in front of every status description of its checks (`definition.stamped`)."""
 SUPERSEDED = f"{STAMP}{aggregate.SUPERSEDED}"
 TASK_URL = "https://agent.test/tasks/{task_id}"
+SINCE = "13:46 UTC"
+"""The "since" of a waiting check's status at the controller's wall clock of `_controller` (1,000,000 s)."""
+ROOM_4 = "no room for a 4-core CI VM on this device"
+"""Why a check of 4 cores waits when the runner (an older one, as `FakeLink`) answers only `fits` false."""
 
 
 class FakeLink:
@@ -1021,7 +1031,10 @@ def test_checks_of_one_size_ask_for_capacity_once_and_a_failed_status_is_posted_
     link.fits[4] = True
     github.fail["status"] = ["server_error"]
     _tick(control, poll=False)
-    assert _statuses(github, "agent/unit") == [("pending", "queued")]  # the running status of unit failed
+    assert _statuses(github, "agent/unit") == [  # the running status of unit failed
+        ("pending", "queued"),
+        ("pending", f"queued: {ROOM_4} since {SINCE}"),  # no silent "queued" while there is no room
+    ]
     assert _statuses(github, "agent/lint")[-1] == ("pending", "running")
     _tick(control, poll=False)
     assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
@@ -1056,7 +1069,8 @@ def test_checks_wait_for_the_review_1_comment_of_their_head(tmp_path: Path) -> N
     assert "ci.review_found number=7 source=runner" in logs
     assert github.reviews == [(7, SHA)]  # GitHub was read once in the poll interval while the runner said no
     assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]
-    assert _statuses(github, "agent/unit")[-1] == ("pending", "queued")  # no longer held: waits for capacity
+    # no longer held: waits for capacity, and says so
+    assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: {ROOM_4} since {SINCE}")
     reviews = len(link.ops("review"))
     _tick(control, poll=False)
     assert len(link.ops("review")) == reviews  # a head with its Review 1 is not asked again
@@ -2064,6 +2078,42 @@ def test_main_refuses_a_bad_configuration_and_starts_the_service(
     assert f'agent_ci_build_info{{commit="{SHA}"}} 1' in (tmp_path / "agent_ci.prom").read_text(encoding="utf-8")
 
 
+def test_main_bounds_the_service_before_it_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2020 L2 and L3 through the real `main`: the service lowers its account's processes to
+    `rlimits.CI_PROCESSES`, its open files to `rlimits.DAEMON_FILES` and writes no core file, soft and hard alike, and
+    logs `ci.limits` before it runs. The system calls are a double: this test process keeps its own limits."""
+    limits = Limits(launchd_start()).install(monkeypatch)
+    monkeypatch.setattr(rlimits, "active", lambda: True)
+    key = tmp_path / "app.pem"
+    pem = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    key.write_bytes(pem)
+    good = write_config(
+        tmp_path / "ci.json",
+        api_url="http://127.0.0.1:9",
+        app={"client_id": "Iv23-test", "key_file": str(key)},
+        socket=str(tmp_path / "missing.sock"),
+        spool=str(tmp_path),
+    )
+    served: list[bool] = []
+
+    def run(coroutine: Any) -> None:  # the service itself is `test_main_refuses_a_bad_configuration_and_starts_...`
+        coroutine.close()
+        served.append(True)
+
+    assert main(["--config", str(good)], run=run) == 0
+    assert served == [True]
+    assert capsys.readouterr().out.splitlines()[0] == "ci.limits processes=128 files=10240 core=0"
+    assert limits.limits == {
+        resource.RLIMIT_NPROC: (rlimits.CI_PROCESSES, rlimits.CI_PROCESSES),
+        resource.RLIMIT_NOFILE: (rlimits.DAEMON_FILES, rlimits.DAEMON_FILES),
+        resource.RLIMIT_CORE: (0, 0),
+    }
+
+
 # -- the page of a head (ADR-691) ----------------------------------------------------------------------------------
 
 
@@ -2298,3 +2348,447 @@ def test_the_shown_state_of_a_check(tmp_path: Path) -> None:
     assert Controller.shown(head, run) == "superseded"
     run.reason = "closed"
     assert Controller.shown(head, run) == "cancelled"
+
+
+class HangingLink(FakeLink):
+    """A runner that takes some calls and never answers them: `hang` names the op and the heads (`sha` of the body,
+    None: every call of the op); `room` is what `capacity` names against the VM (None: an older runner, only `fits`)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hang: dict[str, set[str] | None] = {}
+        self.room: str | None = None
+
+    async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op in self.hang:
+            shas = self.hang[op]
+            if shas is None or body.get("sha") in shas:
+                self.calls.append((op, body))
+                await asyncio.Event().wait()  # taken, never answered
+        if op == "capacity" and self.room is not None:
+            self.calls.append((op, body))
+            return {"fits": False, "reason": self.room}
+        return await super().call(op, **body)
+
+
+def _hanging(tmp_path: Path) -> tuple[Controller, HangingLink, FakeGitHub, list[float], list[str]]:
+    control, _link, github, clock, logs = _controller(tmp_path)
+    link = HangingLink()
+    control.link = link
+    control.answer_s = control.slow_answer_s = 0.01  # the bounds of `_call`, without seconds of real waiting
+    return control, link, github, clock, logs
+
+
+def _advance_within(control: Controller, seconds: float = 2.0) -> None:
+    """One tick that must end within `seconds`: a controller that waits for a runner operation that hangs fails here
+    instead of hanging the test."""
+    asyncio.run(asyncio.wait_for(control.advance(), seconds))
+
+
+def test_a_check_without_room_or_runner_names_why_and_starts_on_the_first_tick_with_room(tmp_path: Path) -> None:
+    """Regression of 2026-12-22 (the checks of a repository stayed a silent "queued" for hours): a queued check that may
+    start but finds no answer of the runner, a `capacity` that hangs or no room says why and since when - in its own
+    status and in the aggregate - instead of a plain "queued", and it starts on the first tick on which `capacity`
+    answers `fits`. On the code before the fix the first status stays "queued" and the hung `capacity` hangs the
+    tick."""
+    control, link, github, clock, logs = _hanging(tmp_path)
+    asyncio.run(control.poll())
+    link.fail["capacity"] = [LinkDown("x"), LinkDown("x")]  # the runner is away: both sizes of the head
+    _advance_within(control)
+    assert link.ops("check") == []
+    assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: runner not reachable since {SINCE}")
+    assert _statuses(github, "agent/ci")[-1] == (
+        "pending",
+        f"0 of 2 running, 2 queued: runner not reachable since {SINCE}",
+    )
+    text = control.metrics.render(list(control.heads.values()), clock[0])
+    assert 'agent_ci_checks_waiting_by_reason{reason="runner"} 2' in text
+    assert 'agent_ci_checks_waiting_by_reason{reason="room"} 0' in text
+    assert 'agent_ci_link_failures_total{op="capacity"} 2' in text
+    posted = len(github.statuses)
+    link.fail["capacity"] = [LinkDown("x"), LinkDown("x")]
+    _advance_within(control)  # the same reason: nothing posted again (GitHub's budget)
+    assert len(github.statuses) == posted
+    assert link.ops("check") == []
+    link.hang["capacity"] = None  # the runner takes the look and never answers it
+    _advance_within(control)
+    assert len(github.statuses) == posted  # another reason within `poll_seconds` keeps the shown one
+    clock[0] += control.config.poll_seconds
+    _advance_within(control)
+    assert "ci.link_timeout op=capacity wait_s=0.01" in logs
+    assert _statuses(github, "agent/unit")[-1] == (
+        "pending",
+        f"queued: runner did not answer capacity in time since {SINCE}",
+    )
+    del link.hang["capacity"]
+    link.room = "memory"  # the runner answers: no room, and why
+    clock[0] += control.config.poll_seconds
+    _advance_within(control)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: {ROOM_4} (memory) since {SINCE}")
+    assert _statuses(github, "agent/lint")[-1] == (
+        "pending",
+        f"queued: no room for a 8-core CI VM on this device (memory) since {SINCE}",
+    )
+    assert _statuses(github, "agent/ci")[-1] == (
+        "pending",
+        f"0 of 2 running, 2 queued: {ROOM_4} (memory) since {SINCE}",
+    )
+    link.room = None  # room is free
+    _advance_within(control)
+    assert [body["check"]["name"] for body in link.ops("check")] == ["unit", "lint"]
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+    assert _statuses(github, "agent/ci")[-1] == ("pending", "2 of 2 running")
+    assert all(run.waiting is None and run.wait_since is None for run in control.heads[(REPO, 7)].runs)
+
+
+def test_an_unchanged_reason_does_not_delay_the_next_one(tmp_path: Path) -> None:
+    """`Run.wait_at` is the time the shown text last changed: the same reason seen again after `poll_seconds` keeps it,
+    so a new reason on the next tick is shown at once. Without the early return for an unchanged text in
+    `Controller._wait` the same reason resets `wait_at` and the new one waits up to another `poll_seconds`."""
+    control, link, github, clock, _logs = _hanging(tmp_path)
+    asyncio.run(control.poll())
+    link.fail["capacity"] = [LinkDown("x"), LinkDown("x")]
+    _advance_within(control)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: runner not reachable since {SINCE}")
+    clock[0] += control.config.poll_seconds + 1
+    link.fail["capacity"] = [LinkDown("x"), LinkDown("x")]
+    _advance_within(control)  # the same reason, after poll_seconds: wait_at stays
+    link.room = "memory"
+    _advance_within(control)  # another reason: shown at once
+    assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: {ROOM_4} (memory) since {SINCE}")
+
+
+def test_a_hung_runner_operation_of_one_head_does_not_hold_the_start_of_another(tmp_path: Path) -> None:
+    """Regression of 2026-12-22: every call of the runner is bounded (`Controller._call`), so a `review` the runner
+    never answers for one head costs that head one bound and the other head's check starts in the same tick. On the
+    code before the fix the tick waits for the hung call (900 s in production) and starts nothing."""
+    control, link, github, _clock, logs = _hanging(tmp_path)
+    first, second = "3" * 40, "4" * 40
+    link.pulls = {3: PR_OWNER, 4: PR_OWNER}
+    github.files["develop"] = json.dumps(
+        {"checks": [{"name": "unit", "kind": "light", "command": "pytest", "cpus": 4}]}
+    ).encode()
+    github.open = [Pull(3, first, "develop"), Pull(4, second, "develop")]  # head 3 is accepted first and goes first
+    link.hang["review"] = {first}
+    asyncio.run(control.poll())
+    _advance_within(control)
+    assert [body["head"]["number"] for body in link.ops("check")] == [4]
+    assert "ci.link_timeout op=review wait_s=0.01" in logs
+    assert "ci.review_unknown number=3 error=LinkTimeout" in logs
+    assert control.metrics.link == {"review": 1}
+    assert control.heads[(REPO, 3)].runs[0].state == "queued"  # held: its Review 1 comment is not known
+
+
+def test_an_audit_row_the_runner_did_not_take_is_sent_again_on_a_later_tick(tmp_path: Path) -> None:
+    """Regression of 2026-12-22 (a head had no `accepted` row at the hub at all): an `accepted` row the runner does not
+    take - away, or no answer in time - is sent again on every tick until it takes it. On the code before the fix it
+    was logged `ci.audit_failed` and never sent again."""
+    control, link, _github, _clock, logs = _hanging(tmp_path)
+    link.fail["audit"] = [LinkDown("x")]
+    asyncio.run(control.poll())
+    target = target_of(control.audit_key, REPO, 7, SHA)
+    assert f"ci.audit_failed number=7 target={target} stage=accepted error=LinkDown" in logs
+    assert link.audits == []
+    link.fail["audit"] = [LinkDown("x")]  # still away on the next tick: kept
+    _advance_within(control)
+    assert link.audits == []
+    _advance_within(control)
+    assert [(audit["task_id"], audit["target_id"], audit["detail"]["stage"]) for audit in link.audits] == [
+        (PR_TASK, target, "accepted")
+    ]
+    assert f"ci.audit number=7 target={target} stage=accepted again=1" in logs
+    _advance_within(control)
+    assert len(link.audits) == 1  # taken: not sent again
+
+
+def test_the_unsent_audit_rows_are_bounded_and_a_refusal_ends_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`unsent` keeps at most `AUDIT_UNSENT_MAX` rows (the oldest goes, logged), a row the runner refuses is refused
+    for good (never kept, or dropped when it is refused on a later tick), and a call that hangs keeps the row."""
+    monkeypatch.setattr(controller_module, "AUDIT_UNSENT_MAX", 1)
+    control, link, _github, _clock, logs = _hanging(tmp_path)
+    detail = {"stage": "ended"}
+
+    async def row(place: str) -> bool:
+        return await control._audit_row(PR_TASK, "ci:" + "a" * 24, place, "ok", detail)
+
+    link.hang["audit"] = None
+    assert asyncio.run(row("number=1")) is False  # no answer in time: kept
+    del link.hang["audit"]
+    link.fail["audit"] = [LinkDown("x"), LinkRefused("request_invalid")]
+    assert asyncio.run(row("number=2")) is False  # kept, and the older one goes
+    assert asyncio.run(row("number=3")) is False  # refused: not kept
+    assert [item[2] for item in control.unsent] == ["number=2"]
+    assert f"ci.audit_dropped number=1 target=ci:{'a' * 24} stage=ended" in logs
+    link.fail["audit"] = [LinkRefused("request_invalid")]
+    _advance_within(control)
+    assert control.unsent == []
+    assert f"ci.audit_failed number=2 target=ci:{'a' * 24} stage=ended error=request_invalid" in logs
+    assert link.audits == []
+
+
+def test_a_check_waits_visibly_for_its_archive_or_its_owner(tmp_path: Path) -> None:
+    """A followed head without its archive names GitHub (its quota, another failure of the fetch, or no fetch yet), a
+    head without an owner names that; neither holds room for the heads after it."""
+    control, link, github, _clock, _logs = _hanging(tmp_path)
+    asyncio.run(control.poll())
+    head = control.heads[(REPO, 7)]
+    head.archive, head.archive_error = None, "rate_limited"
+    _advance_within(control)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: waiting for GitHub (quota) since {SINCE}")
+    run = head.runs[0]
+    Controller._unwait(run)
+    head.attribution = None
+    assert asyncio.run(control._start(head, run, {})) is None  # holds no room: no later head waits behind it
+    assert run.waiting == ("owner", f"owner of the pull request not known yet since {SINCE}")
+    assert link.ops("check") == []
+
+
+def test_the_texts_of_a_waiting_check() -> None:
+    assert github_text("rate_limited") == "waiting for GitHub (quota)"
+    assert github_text("server_error") == "waiting for GitHub (server_error)"
+    assert github_text(None) == "waiting for GitHub (archive)"
+    assert room_text(4, "slot") == "no room for a 4-core CI VM on this device (slot)"
+    assert room_text(4, "made up") == "no room for a 4-core CI VM on this device"  # off the closed list: not shown
+    assert runner_text("capacity", LinkRefused("vm_size_invalid")) == "runner refused capacity (vm_size_invalid)"
+    assert runner_text("check", LinkTimeout("check")) == "runner did not answer check in time"
+    assert runner_text("check", LinkDown("x")) == "runner not reachable"
+    long = fitted("x" * 200)
+    assert len(stamped(VERSION, long)) == aggregate.DESCRIPTION_MAX
+    assert long.endswith("…")
+    assert fitted("short") == "short"
+
+
+def test_the_calls_that_do_real_work_get_the_longer_bound(tmp_path: Path) -> None:
+    """`Controller._call`: `capacity`, `check` and `pull` (`SLOW_OPS`) wait up to `slow_answer_s`, every other call of
+    the runner up to `answer_s`. With the bounds apart, the bound each hung call waited is the one its log names."""
+    control, link, _github, _clock, logs = _hanging(tmp_path)
+    control.answer_s, control.slow_answer_s = 0.01, 0.03
+    slow = ("capacity", "check", "pull")
+    fast = ("review", "result", "retry", "audit", "report", "cancel", "app")
+
+    async def hung(op: str) -> None:
+        link.hang[op] = None
+        with pytest.raises(LinkTimeout):
+            await control._call(op)
+
+    for op in slow + fast:
+        asyncio.run(asyncio.wait_for(hung(op), 2.0))
+    waited = [line for line in logs if line.startswith("ci.link_timeout ")]
+    assert waited == [f"ci.link_timeout op={op} wait_s=0.03" for op in slow] + [
+        f"ci.link_timeout op={op} wait_s=0.01" for op in fast
+    ]
+    assert control.metrics.link == dict.fromkeys(slow + fast, 1)
+
+
+def test_a_pull_the_runner_never_answers_ends_the_poll_and_is_counted(tmp_path: Path) -> None:
+    """The owner of a pull request is asked through the bounded link (`Controller.pulls`, `BoundedLink`): a `pull` the
+    runner takes and never answers costs the poll one bound, is logged and counted, and the head is asked again on
+    the next poll. On a link that is not bounded the poll waits for ever."""
+    control, link, github, clock, logs = _hanging(tmp_path)
+    link.hang["pull"] = None
+    asyncio.run(asyncio.wait_for(control.poll(), 2.0))
+    _advance_within(control)
+    assert "ci.link_timeout op=pull wait_s=0.01" in logs
+    assert "ci.attribution_failed number=7 error=LinkTimeout" in logs
+    assert control.heads == {}
+    assert link.ops("check") == []
+    text = control.metrics.render(list(control.heads.values()), clock[0])
+    assert 'agent_ci_link_failures_total{op="pull"} 1' in text
+    del link.hang["pull"]
+    _tick(control)
+    assert (REPO, 7) in control.heads
+    assert github.statuses != []
+
+
+def test_a_check_ordered_again_names_githubs_quota_until_its_archive_is_fetched(tmp_path: Path) -> None:
+    """A queued check whose head's archive could not be fetched names GitHub's kind of failure (`Head.archive_error`,
+    set by the failed fetch itself), and a later fetch that succeeds clears it and the check starts. Here: both heavy
+    checks ended `error`, so the head dropped its archive; a person's new command queues `unit` again, and the fetch
+    of the archive for it meets GitHub's quota."""
+    control, link, github, clock, logs = _controller(tmp_path)
+    github.files["develop"] = HEAVY_DEFINITION
+    orders = [Order(1, 7, SHA, (), 2_000_000.0)]
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands(tuple(orders))
+
+    control.commands = commands
+    _tick(control)
+    assert [body["check"]["name"] for body in link.ops("check")] == ["unit", "lint"]
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    link.finish("ck-000000000002", "error", reason="vm_lost", duration_ms=0, summary=None)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    head = control.heads[(REPO, 7)]
+    assert head.done
+    assert head.archive is None  # every check ended: the archive is dropped
+    orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
+    github.fail["archive"] = ["rate_limited"]
+    clock[0] += 10.0
+    _tick(control)
+    assert "ci.check_ordered_again number=7 check=unit" in logs
+    assert "ci.github_failed call=archive error=rate_limited" in logs
+    assert head.archive is None
+    assert head.archive_error == "rate_limited"
+    assert len(link.ops("check")) == 2
+    assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: waiting for GitHub (quota) since {SINCE}")
+    clock[0] += 10.0
+    _tick(control)  # the next poll fetches the archive
+    fetched = control.heads[(REPO, 7)]  # the same head (a new name: the asserts above narrowed `head` for mypy)
+    assert fetched is head
+    assert fetched.archive is not None
+    assert fetched.archive_error is None
+    assert [body["key"] for body in link.ops("check")][2:] == [f"{REPO}#7@{SHA}/{head.version}/unit#1"]
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+
+
+def test_the_checks_of_a_later_head_name_the_earlier_one_that_waits_for_room(tmp_path: Path) -> None:
+    """ADR-817 strict order: once a check of a head found no room, the checks of a later head wait behind it - their
+    status says so (`WAIT_BEHIND`) and `agent_ci_checks_waiting_by_reason{reason="behind"}` counts them."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    link.pulls = {3: PR_OWNER, 4: PR_OWNER}
+    github.files["develop"] = json.dumps(
+        {"checks": [{"name": "platform", "kind": "light", "command": "pytest", "cpus": 12}]}
+    ).encode()
+    later, earlier = "3" * 40, "4" * 40
+    github.open = [
+        Pull(3, later, "develop", title="Feature three"),
+        Pull(4, earlier, "develop", title="Unblocks develop: repair"),
+    ]
+    link.fits[12] = False
+    _tick(control)
+    assert link.ops("check") == []
+
+    def last(sha: str, context: str) -> tuple[str, str]:
+        found = [(state, text) for at, name, state, text, _url in github.statuses if at == sha and name == context]
+        return found[-1][0], re.sub(r"^\[[0-9a-f]{12}\] ", "", found[-1][1])
+
+    behind = f"an earlier pull request waits for room first since {SINCE}"
+    assert last(later, "agent/platform") == ("pending", f"queued: {behind}")
+    assert last(later, "agent/ci") == ("pending", f"0 of 1 running, 1 queued: {behind}")
+    room = f"no room for a 12-core CI VM on this device since {SINCE}"
+    assert last(earlier, "agent/platform") == ("pending", f"queued: {room}")
+    text = control.metrics.render(list(control.heads.values()), clock[0])
+    assert 'agent_ci_checks_waiting_by_reason{reason="behind"} 1' in text
+    assert 'agent_ci_checks_waiting_by_reason{reason="room"} 1' in text
+
+
+def _sha_status(github: FakeGitHub, sha: str, context: str) -> tuple[str, str]:
+    """The newest `(state, description)` of `context` on the commit `sha`, without the digest in front."""
+    found = [(state, text) for at, name, state, text, _url in github.statuses if at == sha and name == context]
+    return found[-1][0], re.sub(r"^\[[0-9a-f]{12}\] ", "", found[-1][1])
+
+
+def test_the_checks_of_a_later_head_name_the_runner_an_earlier_one_waits_for(tmp_path: Path) -> None:
+    """Review 1 of #2009: when the earlier head's `capacity` gets no answer of the runner, the later heads' checks wait
+    as well (no check starts behind it in the tick), but their status names the runner, as the earlier head's does,
+    and `agent_ci_checks_waiting_by_reason{reason="runner"}` counts them - not "an earlier pull request waits for room
+    first" under `behind`, which would be wrong for exactly the incident the runner's wait reports. With no room
+    instead, the later head waits `behind` again. On the code before the fix the later head says `behind` at once."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    link.pulls = {3: PR_OWNER, 4: PR_OWNER}
+    github.files["develop"] = json.dumps(
+        {"checks": [{"name": "platform", "kind": "light", "command": "pytest", "cpus": 12}]}
+    ).encode()
+    later, earlier = "3" * 40, "4" * 40
+    github.open = [
+        Pull(3, later, "develop", title="Feature three"),
+        Pull(4, earlier, "develop", title="Unblocks develop: repair"),
+    ]
+    link.fail["capacity"] = [LinkDown("x")]  # the runner is away for the earlier head's look
+    _tick(control)
+    assert link.ops("check") == []
+    assert len(link.ops("capacity")) == 1  # the earlier head's look only: the later head asked nothing more
+    away = f"runner not reachable since {SINCE}"
+    assert _sha_status(github, earlier, "agent/platform") == ("pending", f"queued: {away}")
+    assert _sha_status(github, later, "agent/platform") == ("pending", f"queued: {away}")
+    assert _sha_status(github, later, "agent/ci") == ("pending", f"0 of 1 running, 1 queued: {away}")
+    text = control.metrics.render(list(control.heads.values()), clock[0])
+    assert 'agent_ci_checks_waiting_by_reason{reason="runner"} 2' in text
+    assert 'agent_ci_checks_waiting_by_reason{reason="behind"} 0' in text
+    link.fits[12] = False  # the runner answers again: no room
+    clock[0] += control.config.poll_seconds
+    _tick(control, poll=False)
+    assert _sha_status(github, earlier, "agent/platform") == (
+        "pending",
+        f"queued: no room for a 12-core CI VM on this device since {SINCE}",
+    )
+    behind = f"an earlier pull request waits for room first since {SINCE}"
+    assert _sha_status(github, later, "agent/platform") == ("pending", f"queued: {behind}")
+    text = control.metrics.render(list(control.heads.values()), clock[0])
+    assert 'agent_ci_checks_waiting_by_reason{reason="runner"} 0' in text
+    assert 'agent_ci_checks_waiting_by_reason{reason="behind"} 1' in text
+    assert 'agent_ci_checks_waiting_by_reason{reason="room"} 1' in text
+
+
+def test_a_failed_aggregate_names_no_wait_of_a_check_still_queued(tmp_path: Path) -> None:
+    """Review 1 of #2009: the aggregate names the wait of a queued check only while it is `pending`; once another
+    check failed it is `failure` and says which check did not pass, without the reason a queued check waits for.
+    Without `state == "pending"` in `Head.summary` the failure's description carries "no room ... since"."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    link.fits[8] = False  # `unit` (4 cores) starts, `lint` (8 cores) waits for room
+    _tick(control)
+    assert [body["check"]["name"] for body in link.ops("check")] == ["unit"]
+    assert _statuses(github, "agent/lint")[-1] == (
+        "pending",
+        f"queued: no room for a 8-core CI VM on this device since {SINCE}",
+    )
+    link.finish("ck-000000000001", "failed", duration_ms=1000, summary=None)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    head = control.heads[(REPO, 7)]
+    assert [run.state for run in head.runs] == ["failed", "queued"]
+    assert head.runs[1].waiting is not None  # `lint` still waits for room
+    state, description = _statuses(github, "agent/ci")[-1]
+    assert state == "failure"
+    assert description.startswith("1 of 2 not passed: unit")
+    assert "since" not in description
+    assert "no room" not in description
+
+
+def test_a_check_waiting_for_room_keeps_its_first_since(tmp_path: Path) -> None:
+    """Review 1 of #2009: a check that keeps waiting names the time it began to wait, also when the reason is shown
+    again after `poll_seconds` an hour later. Without the `wait_since is None` guard of `Controller._wait` every tick
+    takes the wall clock anew and the status turns to "since 14:46 UTC"."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    link.fits[4] = link.fits[8] = False
+    _tick(control)
+    room = f"queued: {ROOM_4} since {SINCE}"
+    assert _statuses(github, "agent/unit")[-1] == ("pending", room)
+    control.wall = lambda: 1_000_000.0 + 3600.0  # an hour later
+    clock[0] += control.config.poll_seconds + 1
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", room)
+    assert control.heads[(REPO, 7)].runs[0].wait_since == 1_000_000.0
+
+
+def test_a_check_the_runner_does_not_take_names_why(tmp_path: Path) -> None:
+    """A `check` call that fails (`LinkDown`) or that the runner takes and never answers (`LinkTimeout`) leaves the
+    check queued; its status names the runner, not a plain "queued", and it is started again under the same key."""
+    control, link, github, _clock, logs = _hanging(tmp_path)
+    asyncio.run(control.poll())
+    link.fail["check"] = [LinkDown("x"), LinkDown("x")]
+    _advance_within(control)
+    assert [run.state for run in control.heads[(REPO, 7)].runs] == ["queued", "queued"]
+    away = f"runner not reachable since {SINCE}"
+    assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: {away}")
+    assert _statuses(github, "agent/ci")[-1] == ("pending", f"0 of 2 running, 2 queued: {away}")
+
+    control, link, github, _clock, logs = _hanging(tmp_path / "hung")
+    asyncio.run(control.poll())
+    link.hang["check"] = None
+    _advance_within(control)
+    assert "ci.link_timeout op=check wait_s=0.01" in logs
+    assert [run.state for run in control.heads[(REPO, 7)].runs] == ["queued", "queued"]
+    assert _statuses(github, "agent/unit")[-1] == (
+        "pending",
+        f"queued: runner did not answer check in time since {SINCE}",
+    )
+    assert control.metrics.link == {"check": 2}
+    del link.hang["check"]
+    _advance_within(control)
+    keys = [body["key"] for body in link.ops("check")]
+    assert keys[2:] == keys[:2]  # the same keys: a check the runner took meanwhile is joined
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")

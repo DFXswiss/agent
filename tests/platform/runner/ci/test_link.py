@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.ci.link import LinkDown, LinkRefused, RunnerLink, serve
+from agent_runner.ci.link import LINE_MAX, LinkDown, LinkRefused, LinkTimeout, RunnerLink, serve
 
 
 @pytest.fixture
@@ -92,8 +92,33 @@ def test_a_missing_socket_or_a_broken_answer_is_link_down(short_dir: Path) -> No
                 await RunnerLink(path).call("echo")
             with pytest.raises(LinkDown, match="answer_invalid"):
                 await RunnerLink(path).call("wrong")
-            with pytest.raises(LinkDown, match="TimeoutError"):
+            with pytest.raises(LinkTimeout, match="TimeoutError"):  # a LinkDown the controller can tell apart
                 await RunnerLink(path, timeout=0.05).call("silent")
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    asyncio.run(main())
+
+
+def test_an_answer_above_the_line_limit_is_link_down_not_a_timeout(short_dir: Path) -> None:
+    """A runner whose answer is longer than `LINE_MAX` (the reader's `readline` raises `ValueError`) is a broken
+    connection, `LinkDown`, and never `LinkTimeout`: the controller tells a runner that did not answer in time apart
+    from one whose answer broke."""
+
+    async def main() -> None:
+        async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            await reader.readline()
+            writer.write(b"x" * (LINE_MAX + 10) + b"\n")
+            await writer.drain()
+            writer.close()
+
+        path = short_dir / "long.sock"
+        server = await asyncio.start_unix_server(answer, path=str(path))
+        try:
+            with pytest.raises(LinkDown, match="ValueError") as caught:
+                await RunnerLink(path).call("echo")
+            assert not isinstance(caught.value, LinkTimeout)
         finally:
             server.close()
             await server.wait_closed()

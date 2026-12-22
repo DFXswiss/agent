@@ -22,8 +22,13 @@
 > Target of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](../adr/1774-every-vm-is-self-contained-and-placed-independently.md)): every work, test and
 > browser VM is self-contained and placed by the hub on its own; when its device cannot admit it, the hub gives that
 > VM alone to another eligible device, without moving its session.
-> A test VM (`test.run`) is placed that way since ADR-1776 (§2 capacity, the kind `run`, and §12.2a).
-> Where this chapter puts a work or browser VM on its session's device (§2 capacity, the mirror), it describes today's state, an open gap of ADR-1774 section 5.
+> A test VM (`test.run`) is placed that way since ADR-1776 (§2 capacity, the kind `run`, and §12.2a); for it this
+> ends the deviation of E-78 that ML-19 names.
+> Where this chapter puts a work or browser VM on its session's device (§2 capacity, the mirror, §13.2), it describes
+> today's state, an open gap of ADR-1774 section 5 and an open deviation of E-78, never a rule.
+> The owner sharpened [E-78](../KONZEPT.md#e-78) point 6 on 2026-12-22: "es muss vollständig egal sein auf welchem
+> gerät die vm läuft"; packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end the
+> binding, with the workspace transfer of ADR-2020 D-2020-13.
 
 Decision of the client of 2026-11-23 (ADR-059).
 A session requests its own isolated Ubuntu VM through a platform
@@ -604,6 +609,12 @@ A job gets `PYTEST_XDIST_AUTO_NUM_WORKERS` = vCPU − 1 unless its session sets 
 state file while it waits and asks systemd once, for its answer.
 
 ## 6. The outside boundary (threat model `docs/platform/security/work-vm-threat-model.md`)
+
+**Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes** ([KONZEPT E-96](../KONZEPT.md#e-96), 2026-12-22): sections 6.1 to 6.4 and 6.6 describe the boundary as it runs on macOS today.
+These are the slot accounts, their sudo rule and wrapper, the remount of their volume by the runner, the packet filter per account and its root watcher every 2 seconds, and the runner's fail-closed check of that boundary through `sudo -n` every minute with the tear-down of every work VM when it fails (section 6.4).
+On macOS only the launcher of ADR-2020 runs, as one account without sudo (hard limit L6), and the boundary of the VMs without slot accounts is its open decision O-2020-2 (work package ML-07 of [runner-host-inventory.md](../runner-host-inventory.md)).
+Until then this section holds as written and is not extended.
+
 ### 6.1 Slot accounts
 - Slot accounts `<prefix>wvm00` … (ADR-059 addendum 4: as many standard work VMs as the device's admission could
   admit - the RAM above `MEMORY_RESERVE_MIB` times the bounded overcommit (`MEMORY_OVERCOMMIT`, ADR-364) - at most 250
@@ -1413,6 +1424,8 @@ session never moves.
 The order, the exported workspace and the result pass sealed between the two devices as frames on their device
 sockets, which the hub hands on in flight; the hub stores no copy of a workspace, also not encrypted (owner decision
 of 2026-12-12; ADR-631 section 8 is withdrawn).
+For the test run this ends the binding to its session's device, the deviation of E-78 (owner's sharpening of
+2026-12-22) that package ML-19 of [runner-host-inventory.md](../runner-host-inventory.md) names.
 The registration names no `workspace_copy` and the hub answers no `handed_to`.
 A `test.run` an older runner of the device marked handed to another device (`handed_to`) or taken from one
 (`handed_in`) ends `failed` (`upstream_error`, retryable) with the reason that the handover was withdrawn - it is never
