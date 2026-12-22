@@ -86,7 +86,7 @@ A defect is repaired by giving the credential enough margin (spreading the load,
   - a busy report (360 labels, weight about 390) or one at the contract's maximum (weight 856) is folded alone: 1 report a second, enough for 10 executors that all send the contract's maximum every 10 seconds;
   - eight small reports (weight up to 31 each) go to one pass: 8 a second, for 80 executors of idle-sized reports.
   - So the fold keeps up while at most 30 executors report at production's shape, or at most 10 at the contract's maximum, at the same time; beyond that a backlog grows, which delays only the capacity view, the breakdown and the counter, never a request, and raising the bounds again needs a new measurement (V60).
-- A pass deletes the reports it folded in the transaction that wrote what they held, the owner's explicit exception to E-66 of 2026-12-22 for exactly these rows (gap G6, KONZEPT part D): a folded report is never folded again, and a failed pass rolls back its writes and its delete alike, so the next one takes the same reports.
+- A pass deletes the reports it folded in the transaction that wrote what they held, the owner's explicit exception to [KONZEPT E-66](../KONZEPT.md#e-66) of 2026-12-22 for exactly these rows (gap G6, [KONZEPT part D](../KONZEPT.md#d-offen)): a folded report is never folded again, and a failed pass rolls back its writes and its delete alike, so the next one takes the same reports.
   The table therefore holds only the reports of the last seconds, read through its primary key.
 - The capacity view, the breakdown and the counter lag a report by the seconds until its fold.
 - Measured as one report at the contract's maximum that wrote everything itself, single requests took up to 151 ms on a work VM of one core, so the request keeps only the work it did before (hub-call-inventory.md V60).
@@ -160,7 +160,7 @@ The owner's addition of the same day: the capacity view also shows the consumpti
   Until then the breakdown's endpoints, callers and tasks cover the executors' requests only, while its `background_share` and the capacity view's `counted` come from `hub.github_budget_hour` and include the hub's own requests of a shared installation (which never use the lane `background`).
 - G4: Git fetches (`git-upload-pack`) do not count against the REST quota and are left out.
 - G6 (decided): kept forever, every folded report of `hub.github_budget_report` would be a copy of what the fold wrote, which the bound rule of `agent_hub.storage.bounds` does not allow (Consequences).
-  The owner decided on 2026-12-22 (option 1): the fold deletes each report row in the same transaction that folds it, an explicit exception to E-66 for exactly these rows, recorded in KONZEPT part D (`agent_hub.storage.history.EXEMPT`, class `owner-exception`).
+  The owner decided on 2026-12-22 (option 1): the fold deletes each report row in the same transaction that folds it, an explicit exception to [KONZEPT E-66](../KONZEPT.md#e-66) for exactly these rows, recorded in [KONZEPT part D](../KONZEPT.md#d-offen) (`agent_hub.storage.history.EXEMPT`, class `owner-exception`).
   No other row of any table is covered by it; the tests `test_the_request_keeps_the_report_and_the_job_folds_it_once` and `test_a_failed_pass_neither_folds_nor_deletes_its_reports` (`tests/platform/hub/monitoring/test_github_capacity.py`) hold it.
 
 ## Consequences
