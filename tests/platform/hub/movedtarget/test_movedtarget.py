@@ -27,6 +27,7 @@ from agent_hub.movedtarget import device_state, jobs, rule, store, texts
 from agent_hub.notices import moved_target
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.stream.publish import MemoryPublisher
+from agent_runner.github import keeper
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -658,6 +659,13 @@ def test_a_next_case_before_the_repeated_delivery_waits_and_gives_no_third_answe
     assert _events(ops, session)[-1] == ("final", "exhausted", 3)
     delivered = [row[0] for row in _events(ops, session)].count("delivered")
     assert delivered == (2 if ending == "report" else 1)
+
+
+def test_the_hold_outlasts_two_fetches_of_the_device_and_a_margin() -> None:
+    """`DELIVERY_HOLD_MAX` waits for the device's repeated `delivered`, which comes with its next fetch of the notices
+    (`agent_runner.notices.delivery.run`, every `keeper.TICK_S`): at least two such ticks and a minute's margin, so
+    one missed fetch still reports within the hold."""
+    assert store.DELIVERY_HOLD_MAX >= timedelta(seconds=2 * keeper.TICK_S + 60)
 
 
 def test_a_previous_answer_another_turn_follows_counts_for_nothing_without_the_hold(ops: Ops) -> None:
