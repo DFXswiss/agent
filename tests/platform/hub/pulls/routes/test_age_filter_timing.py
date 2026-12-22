@@ -18,7 +18,7 @@ import httpx
 import psycopg
 import pytest
 
-from agent_hub.http import limits
+from agent_hub.http import limits, timing
 from agent_hub.pulls import age, history
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
@@ -100,6 +100,9 @@ def test_every_read_of_every_age_stays_below_100_ms(
     assert {point["state"] for point in points} == {"absent", "complete"}
     assert now - history.slot_of(now) < timedelta(seconds=history.SLOT_SECONDS)
     durations: dict[str, list[float]] = {}
+    # the hub's own recording of every statement of the measured requests (`agent_hub.http.timing`)
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
     for choice in age.AGES:
         aged = {"age": choice}
         durations[f"open-counts {choice}"] = measure(lambda aged=aged: reader.get(counts, params=aged))
@@ -120,6 +123,21 @@ def test_every_read_of_every_age_stays_below_100_ms(
         )
     maxima = {name: round(max(values) * 1000, 1) for name, values in durations.items()}
     print("per request, the maximum in ms:", maxima)
+    medians = {name: round(sorted(values)[len(values) // 2] * 1000, 1) for name, values in durations.items()}
+    print("per request, the median in ms:", medians)
+    over = {name: [round(v * 1000) for v in values if v >= LIMIT_SECONDS] for name, values in durations.items()}
+    print("over 100 ms:", {name: found for name, found in over.items() if found})
     job_summary(f"`routes/test_age_filter_timing.py` (hub routes), per request the maximum in ms: {maxima}")
+    statements = [kept for kept in figures.snapshot().statements if "/pulls/open-" in kept.owner]
+    # the read without the age filter, unchanged by it, on the same machine: the figure of the existing entry V47 of
+    # the hub call inventory, printed beside the age filter's and judged by `test_pull_overview_timing.py`
+    before = measure(lambda: reader.get(counts, params=mine))
+    print(f"open-counts by person without age: slowest {max(before) * 1000:.1f} ms")
+    longest = max(statements, key=lambda kept: kept.largest)
+    print(
+        f"{sum(kept.count for kept in statements)} statements, the longest {longest.largest * 1000:.1f} ms"
+        f" ({longest.owner}: {longest.shape.text[:120]!r})"
+    )
     slow = {name: sum(1 for value in values if value >= LIMIT_SECONDS) for name, values in durations.items()}
     assert all(count == 0 for count in slow.values()), (slow, maxima)
+    assert longest.largest < LIMIT_SECONDS, f"a statement over 100 ms: {longest}"
