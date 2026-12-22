@@ -299,8 +299,9 @@ def _told_review2(connection: Connection, pull: Pull) -> bool:
     return bool(cast(tuple[bool], row)[0])
 
 
-def _prompt_lock(connection: Connection, task_id: UUID) -> bool:
-    """The task's prompt lock, tried and never waited for (`agent_hub.autofix.wake._prompt_lock`)."""
+def prompt_lock(connection: Connection, task_id: UUID) -> bool:
+    """The task's prompt lock, tried and never waited for (`agent_hub.autofix.wake._prompt_lock`); also the
+    coordinator's wake (`agent_hub.coordinator.store.wake`)."""
     from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415 - the tasks area imports the contexts area
 
     row = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
@@ -400,9 +401,10 @@ def _record(connection: Connection, pull: Pull, kind: str, now: datetime) -> Ste
     return Step("left", why=why, recorded=kind)
 
 
-def _start(connection: Connection, task: TaskRow, now: datetime, online_seconds: int, effects: Effects) -> UUID:
+def start_main(connection: Connection, task: TaskRow, now: datetime, online_seconds: int, effects: Effects) -> UUID:
     """A new main session of the task, placed by the scheduler and created at least one tick after its newest one (as
-    `contexts.watch._start`), reopening a closed task as a person's prompt does."""
+    `contexts.watch._start`), reopening a closed task as a person's prompt does; also the start of the coordinator's
+    wake for a job no session can take (`agent_hub.coordinator.store.wake`, ADR-1417 addendum of 2026-12-21)."""
     from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
 
     newest = connection.execute(
@@ -512,7 +514,7 @@ def _review2_first(
             return None
         _order(connection, pull, task, kind=NOTICE, session=newest[0], now=now, review2_model=model)
         return Step(NOTICE, device=newest[2])
-    session = _start(connection, task, now, online_seconds, effects)
+    session = start_main(connection, task, now, online_seconds, effects)
     _order(connection, pull, task, kind=START, session=session, now=now, review2_model=model)
     return Step(START)
 
@@ -533,7 +535,7 @@ def step(
     found = _unlocked(connection, pull, now)
     if isinstance(found, Step):
         return found
-    if not _prompt_lock(connection, found) or not watch._task_free(connection, found, write=True):
+    if not prompt_lock(connection, found) or not watch._task_free(connection, found, write=True):
         return Step("busy")
     # `tasks.responsible` names only a task of `hub.task`, and the hub never deletes a task (E-66); `_unlocked` returned
     # a task, so the pull request was read and is not None - the casts only narrow the types
@@ -591,6 +593,6 @@ def _takeover(
         return Step(GAVE_UP)
     if not _due(newest, now):
         return Step("told")
-    session = _start(connection, task, now, online_seconds, effects)
+    session = start_main(connection, task, now, online_seconds, effects)
     _order(connection, pull, task, kind=START, session=session, now=now, review2_model=review2_model)
     return Step(START)
