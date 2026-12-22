@@ -525,7 +525,7 @@ The size tables of this decision do not change: the cap is a rule of the hub, an
 
 The cap applies to the VM of a CI check only; a test run and an image build keep the disk of their cores.
 How it relates to the addendum above (#2054): while the switch `work_vm_one_core_all` is on, a test VM has one core and so already 15 GiB by point 1 of the addendum of 2026-12-19; with the switch off a test VM of more cores gets the disk of its cores by the same point.
-So only the VM of a CI check, which keeps its cores under #2054, needs an exception to KONZEPT E-84, and this addendum makes it as small as that.
+So only the VM of a CI check, which keeps its cores under #2054, needs an exception to [KONZEPT E-84](../KONZEPT.md#e-84), and this addendum makes it as small as that.
 
 This addendum amends an owner decision: point 1 of the addendum "15 GiB of disk per vCPU on every class" of 2026-12-19,
 for the VM of a CI check only.
@@ -533,7 +533,7 @@ It was decided by the person who instructed task 01a29da8 on 2026-12-22, not by 
 merge of its pull request, and until then it is no decision.
 The instruction: "CI and test work VMs get a real disk cap sized by kind from measured use, no M5 exemption, never
 overbook, room for session VMs and work VMs both covered, named error when a disk is full."
-The same person narrowed it later that day to the VM of a CI check, because KONZEPT E-84 gives every VM 15 GiB per core and only the owner makes an exception, and a test VM needs none (above).
+The same person narrowed it later that day to the VM of a CI check, because [KONZEPT E-84](../KONZEPT.md#e-84) gives every VM 15 GiB per core and only the owner makes an exception, and a test VM needs none (above).
 
 Production showed why on 2026-12-22.
 Since the measured disk (#1855) counts every VM disk with its nominal size less what it wrote, the CI device
