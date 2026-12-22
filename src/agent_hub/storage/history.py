@@ -505,6 +505,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "issue_type": (Kept(ORG, ("id",)),),
         "topic_type": (Kept(ORG, ("id",)),),
         "task_key": (Kept(ORG, ("topic_id", "number")),),
+        # the follow of a parent's sub-tasks after its move to another topic (V39, 20261222125420_task_follow): a new
+        # move, a failed step and the end overwrite it; every overwrite is kept
+        "task_follow": (Kept(ORG, ("task_id",)),),
         # --- the boards of a topic (ADR-906 section 3): a board and a column are archived, a status leaves a column by
         # an ended row - never deleted ---
         "board": (Kept(ORG, ("id",)),),

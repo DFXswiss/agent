@@ -16,7 +16,7 @@ of the job: `room`; `place` (new requests); `place` again with the same tickets;
 `report` `running`, `ended` and `refused` (a refused check is placed anew by the job); `cancel` of placed checks and
 `cancel` `withdrawn` of new requests. Afterwards, without a holder, the read log's passes (`readwait.chain_all`) append
 every waiting row and the chain verifies. `under_the_lock` takes the scene, so a measurement at production volume runs
-it on the estate of `test_routes_timing.py` (docs/platform/hub-call-inventory.md M69); this test runs it on the small
+it on the estate of `test_routes_timing.py` (docs/platform/hub-call-inventory.md M71); this test runs it on the small
 scene of `test_routes.py`. Synthetic data only.
 
 The hold and the gap are those of `tests/platform/hub/github/test_head_read_installation_lock_timing.py` (500 ms,

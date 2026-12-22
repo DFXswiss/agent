@@ -397,6 +397,12 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, 'blocks', %s, %s)",
                 (new_id(), org, captured, self.task, writer.id, now),
             ),
+            (
+                # a finished follow of the sub-tasks of the captured task (ADR-906 section 2)
+                "INSERT INTO hub.task_follow (task_id, org_id, wg_id, requested_by, requested_at, state, next_at,"
+                " finished_at) SELECT id, org_id, wg_id, %s, %s, 'done', %s, %s FROM hub.task WHERE id = %s",
+                (writer.id, now, now, now, captured),
+            ),
             # a workflow of the org with a status and a transition, a resolution and a topic that uses the workflow
             # (ADR-906 section 1)
             (
@@ -781,6 +787,15 @@ class Estate:
                 "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, kind, created_at,"
                 " expires_at, retry_at, target, closed_at) VALUES (%s, %s, %s, 2, 4096, 'work', %s, %s, %s, NULL, %s)",
                 (self.session, device.id, "0123456789abcdef", now, now + timedelta(minutes=2), now, now),
+            ),
+            (
+                # a CI check of the session the hub placed on a device with room and that ended, kept with its sealed
+                # order and result (ML-20, migration 20261222190103_ci_placement, E-66)
+                "INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib,"
+                " order_sealed, target_id, state, result_sealed, created_at, placed_at, started_at, ended_at)"
+                " VALUES (%s, %s, %s, %s, %s, 1, 2, 4096, 'c2VhbGVkLW9yZGVy', %s, 'ended', 'c2VhbGVkLXJlc3VsdA', %s,"
+                " %s, %s, %s)",
+                (new_id(), device.id, "0" * 31 + "1", self.session, wg, device.id, now, now, now, now),
             ),
             (
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"

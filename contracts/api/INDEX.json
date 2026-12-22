@@ -8232,6 +8232,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/tasks/{task}/follow",
+      "name": "task-follow",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-follow.request.json",
+      "response": "api/task-follow.response.json",
+      "read_resource": "task.follow",
+      "streaming": false,
+      "owner": "V39"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/issue-types",
       "name": "org-issue-types",
       "section": "4.6",
