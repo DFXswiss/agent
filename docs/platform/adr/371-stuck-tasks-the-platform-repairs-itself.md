@@ -348,7 +348,8 @@ smallest ID, so mostly on the device it had just failed on.
 - Still open ([KONZEPT part D](../KONZEPT.md#d-offen), row E-78): a work VM whose start failed is requested again on the session's own device,
   a child session whose start failed gets no attempt on another device (section 1 covers main sessions only), and a
   session that already worked and whose resume failed is neither avoided nor counted (its attempt is placed like a new
-  session); the addendum of 2026-12-22 below closes this last point for a resume the watchdog ended.
+  session).
+- The addendum of 2026-12-22 below closes this last point for a resume the watchdog ended.
 - No contract change: the log line and the textfile are internal.
 
 ## Addendum (2026-12-22): a resume that does not come back after an ended turn

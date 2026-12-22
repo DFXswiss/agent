@@ -415,14 +415,24 @@ def test_a_stalled_resume_after_a_finished_turn_leaves_the_task_resting(desk: De
     assert [row[0] for row in mains(desk, task)] == [first, started]
 
 
+@pytest.mark.parametrize("below", [False, True])
 @pytest.mark.parametrize("pause", ["credit_exhausted", "model_quota_exhausted"])
-def test_a_stalled_resume_after_a_pause_with_a_reason_keeps_the_task_failed(desk: Desk, pause: str) -> None:
+def test_a_stalled_resume_after_a_pause_with_a_reason_keeps_the_task_failed(
+    desk: Desk, pause: str, below: bool
+) -> None:
     """Review 1 at 73f72148: a credit or model-quota pause interrupts the turn (`idle`, no cut) and its device resumes
     the session to hand over a continuation it keeps on the device only (`agent_runner.billing.pause`,
     `agent_runner.model.fallback`). The hub cannot see that continuation, so a resume of it that stalls does not rest:
-    the task stays `failed` as before, and nothing is taken (ADR-076, the rest rule of 2026-12-14)."""
+    the task stays `failed` as before, and nothing is taken (ADR-076, the rest rule of 2026-12-14) - also when a
+    subagent was at work below it (`below`, Review 2 at 9dddb853: no attempt repeats the instruction then either)."""
     task, first = desk.started()
-    desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle")
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    child = working_child(desk, first) if below else None
+    desk.hub.clock.advance(1)
+    desk.transition(first, "idle")
+    if child is not None:
+        desk.hub.clock.advance(1)
+        desk.transition(child, "idle")
     device = placed_on(desk, first)
     wait = (desk.hub.clock() + timedelta(hours=1), False) if pause == "model_quota_exhausted" else None
     desk.transition(first, "suspended", pause, device=device, **({"wait": wait} if wait else {}))
@@ -432,8 +442,10 @@ def test_a_stalled_resume_after_a_pause_with_a_reason_keeps_the_task_failed(desk
     assert run(desk) == 1
     assert [row[1:3] for row in mains(desk, task)] == [("failed", "stalled")]
     assert desk.task(task)["state"] == "failed"
+    assert audit_rows(desk, "session.recovered") == []
     with desk.hub.pool.connection() as connection:
         assert recovery.turn_ended(connection, UUID(first)) is not None
+        assert recovery.open_below(connection, UUID(first)) is below
         assert not recovery.resume_stalled(connection, UUID(first))
         assert not recovery.rests(connection, UUID(task), UUID(first))
 

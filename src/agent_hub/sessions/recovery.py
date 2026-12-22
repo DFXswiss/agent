@@ -247,11 +247,12 @@ def _repeats_open(
     the hub after the rest began (task 01a29cae, 2026-12-22: the main session went idle for its subagent on another
     device, its device resumed it 2 minutes later and that resume never ended; the subagent's end woke nobody). Its
     instruction is unanswered like that of a cut turn: the attempt takes it again. A later prompt replaces it, as for a
-    cut (`_repeats_cut`)."""
+    cut (`_repeats_cut`). A session paused for a reason after its turn (`paused_since`) is left as before: its device
+    resumed it for a continuation the hub cannot see, so nothing is taken and the task stays `failed`."""
     if cause != STALLED or was != RESUMING:
         return False
     rested_at = turn_ended(connection, session_id)
-    if rested_at is None or not open_below(connection, session_id):
+    if rested_at is None or paused_since(connection, session_id, rested_at) or not open_below(connection, session_id):
         return False
     return not any(prompt.received_at > rested_at for prompt in (*routed.delivered, *routed.pending))
 
@@ -275,6 +276,17 @@ REST_PAUSES = ("", *sorted(CUT_REASONS))
 """Reasons of a `suspended` after the turn ended that leave the session resting (`PAUSED_SINCE_SQL`)."""
 
 
+def paused_since(connection: Connection, session_id: UUID, rested_at: datetime) -> bool:
+    """Whether the session was paused for a reason since its rest began at `rested_at` (`PAUSED_SINCE_SQL`): a credit,
+    budget, model-quota or model-switch pause, whose continuation its device keeps on the device only
+    (`agent_runner.billing.pause`, `agent_runner.model.fallback`)."""
+    row = cast(
+        tuple[bool],
+        connection.execute(PAUSED_SINCE_SQL, (session_id, rested_at, list(REST_PAUSES))).fetchone(),
+    )
+    return bool(row[0])
+
+
 def resume_stalled(connection: Connection, session_id: UUID) -> bool:
     """Whether the main session failed `stalled` in a resume that began after its newest turn had ended (`turn_ended`):
     the watchdog ended a resume of a resting session (task 01a29cae, 2026-12-22). Such a session rests like one whose
@@ -286,13 +298,7 @@ def resume_stalled(connection: Connection, session_id: UUID) -> bool:
     if row is None or not (row[0] and row[1]):
         return False
     rested_at = turn_ended(connection, session_id)
-    if rested_at is None:
-        return False
-    paused = cast(
-        tuple[bool],
-        connection.execute(PAUSED_SINCE_SQL, (session_id, rested_at, list(REST_PAUSES))).fetchone(),
-    )
-    return not paused[0]
+    return rested_at is not None and not paused_since(connection, session_id, rested_at)
 
 
 _BEFORE_FAILED = (
