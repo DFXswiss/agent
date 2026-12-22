@@ -723,13 +723,15 @@ def test_the_gate_requires_every_job_of_the_sharded_end_to_end_suite() -> None:
 
 
 MOVED_STATIC = {
-    "web": ("npm run lint", "npm run typecheck"),
+    "web": ("npm ci", "npm run build:check", "npm run lint", "npm run typecheck"),
     "vitest": ("npm run test:coverage",),
     "e2e static": ("make -j2 --output-sync=target PYTHON=python3 platform-static-e2e-js platform-static-e2e-py",),
 }
-"""ADR-1998: the checks that left the automatic push run of platform-static, by the job of platform-web.yml that runs
-them on the release head - web ESLint and Prettier (`npm run lint`), web tsc (`npm run typecheck`), the web consistency
-and UI tests (every Vitest file of both projects in `npm run test:coverage`) and the E2E static checks."""
+"""ADR-1998: the checks that left the automatic push runs of platform-static and platform-pr-check, by the job of
+platform-web.yml that runs them on the release head - the release build check of the web client (`npm ci` and
+`npm run build:check`, the commands of `make platform-web-check`), web ESLint and Prettier (`npm run lint`), web tsc
+(`npm run typecheck`), the web consistency and UI tests (every Vitest file of both projects in `npm run test:coverage`)
+and the E2E static checks."""
 
 
 def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_static_checks() -> None:
@@ -755,6 +757,10 @@ def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_stati
         for command in commands:
             assert command in runs, (name, command)
         assert all("continue-on-error" not in step and "if" not in step for step in job["steps"]), name
+    # the release build check of the push run of `check` was `make platform-web-check`: the same two commands in web/
+    assert jobs["web"]["defaults"] == {"run": {"working-directory": "web"}}
+    recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
+    assert recipe == "\tcd web && npm ci --no-audit --no-fund && npm run build:check"
     package = json.loads((ROOT / "web" / "package.json").read_text(encoding="utf-8"))["scripts"]
     assert package["lint"] == "eslint . --max-warnings 0 && prettier --check ."
     assert package["typecheck"].startswith("tsc ")

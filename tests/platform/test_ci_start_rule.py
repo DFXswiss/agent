@@ -6512,8 +6512,9 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # CSP/SRI, the guide's bytes, the first-load budget of web/build/budget.ts) ran only in the heavy suites, so pull
 # requests that crossed the budget stayed green and every release build refused at `build-image`. The required light
 # job `check` of `platform-pr-check`, which the gate dispatches for every pull request, now runs
-# `make platform-web-check` when the change touches what that build reads, and every push run of develop, staging and
-# main and every run of the merge queue of develop (ADR-1458) runs it.
+# `make platform-web-check` when the change touches what that build reads, and every dispatch on develop, staging or
+# main and every run of the merge queue of develop (ADR-1458) runs it. A push skips it (ADR-1998): the job `web` of
+# platform-web.yml runs the same commands on the release head.
 
 WEB_CHECK_STEP = "The release build checks of the web client"
 WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
@@ -6545,10 +6546,23 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     step = _web_check_step()
     index = steps.index(step)
     [setup_node] = [other for other in steps[:index] if other.get("uses") == SETUP_NODE_ACTION]
-    assert setup_node == {"uses": SETUP_NODE_ACTION, "with": {"node-version-file": "web/.nvmrc"}}
+    # ADR-1998: a push needs no Node, since it runs neither web step
+    assert setup_node == {
+        "uses": SETUP_NODE_ACTION,
+        "if": "github.event_name != 'push'",
+        "with": {"node-version-file": "web/.nvmrc"},
+    }
     assert set(step) == {"name", "env", "run"}
     assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
     assert step["run"].rstrip().endswith("\nmake platform-web-check")
+    # A push skips it (ADR-1998); the job `web` of platform-web.yml runs the same check on the release head
+    # (tests/platform/test_release_gate.py), and every other event reaches the comparison below.
+    lines = step["run"].split("\n")
+    assert lines[1:4] == [
+        'if [ "$EVENT" = push ]; then',
+        '  echo "a push runs no release build check (ADR-1998): the release suites run it on the release head"',
+        "  exit 0",
+    ]
     for path in WEB_CHECK_PATHS:
         assert path in step["run"].split("\n")[0]
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
@@ -6763,8 +6777,10 @@ DISPATCH = "workflow_dispatch"
         ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/main"}, True),
         # bash compares with case, as the first step does: `Develop` is compared like any feature branch
         ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/Develop"}, False),
-        # every push run of develop, staging or main runs them: two changes that fit alone can exceed the budget
-        ({"event": "push", "changed": "docs/a.md", "ref": "refs/heads/develop"}, True),
+        # a push run of develop, staging or main skips them (ADR-1998): the job `web` of platform-web.yml runs them on
+        # the release head, and every release build runs build-check.mjs itself
+        ({"event": "push", "changed": "web/src/a.ts", "ref": "refs/heads/develop"}, False),
+        ({"event": "push", "changed": "web/src/a.ts", "ref": "refs/heads/staging"}, False),
         # every run of the merge queue of develop runs them on the merge result (ADR-1458): it is no dispatch, so it
         # never compares and never skips
         (
@@ -6777,7 +6793,7 @@ DISPATCH = "workflow_dispatch"
         ),
     ],
 )
-def test_the_web_check_runs_for_its_paths_on_every_push_and_fails_closed(
+def test_the_web_check_runs_for_its_paths_skips_a_push_and_fails_closed(
     tmp_path: Path, case: dict[str, Any], expected: bool
 ) -> None:
     assert run_web_check(tmp_path, _web_check_step()["run"], **case) is expected
@@ -6800,8 +6816,17 @@ def test_the_web_check_runs_for_its_paths_on_every_push_and_fails_closed(
             '{ git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}" || [ $? -gt 1 ]; }; then',
             {"event": DISPATCH, "changed": "docs/a.md", "diff_error": True},
         ),
-        # the push-run condition removed: a push would compare and skip
-        ("push-compares", '[ "$EVENT" = "workflow_dispatch" ]', "true", {"event": "push", "changed": "docs/a.md"}),
+        # the dispatch condition removed: a run of the merge queue would compare and skip
+        (
+            "queue-compares",
+            '[ "$EVENT" = "workflow_dispatch" ]',
+            "true",
+            {
+                "event": "merge_group",
+                "changed": "docs/a.md",
+                "ref": "refs/heads/gh-readonly-queue/develop/pr-7-" + "a" * 40,
+            },
+        ),
         # the ref condition removed: a dispatch on develop compares the tip with itself and skips
         (
             "long-lived-dispatch-compares",

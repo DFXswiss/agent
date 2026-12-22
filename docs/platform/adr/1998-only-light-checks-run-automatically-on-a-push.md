@@ -1,13 +1,14 @@
 # ADR-1998: Only light checks run automatically on a push
 
 Status: Accepted (2026-12-22), on the owner's decision of that day.
-It amends [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1489: a push no longer runs the static checks of the web client and the E2E harness) and [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 3 (a push no longer runs the web consistency and UI tests).
+It amends [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1489: a push no longer runs the static checks of the web client and the E2E harness; the addendum of #1268: a push no longer runs the release build checks of the web client) and [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 3 (a push no longer runs the web consistency and UI tests).
 It amends [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (`platform-web` of the release suites holds these checks for the release head, and the release gate requires its three jobs).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
 - Summary: The automatic push run of `static` on `develop`, `staging` and `main` runs only the Python lint and types, the same work as on every other event.
-  The web and E2E static checks and the web consistency and UI tests leave the push runs: a feature pull request keeps them in the job `check`, and the release head gets them in `platform-web` of the manual release suites, whose jobs `web`, `vitest` and `e2e static` the release gate requires before `main`.
+  The web and E2E static checks, the web consistency and UI tests and the release build checks of the web client leave the push runs: a feature pull request keeps them in the job `check`, and the release head gets them in `platform-web` of the manual release suites, whose jobs `web`, `vitest` and `e2e static` the release gate requires before `main`.
+  The push run of `check` keeps the JSON, Markdown and platform consistency checks and sets up no Node.
   The default CI budget of 10 runner-minutes per push stays unchanged, and `static` keeps 3 minutes on every long-lived branch.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -59,17 +60,22 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
    - tsc of `web/` (`make platform-static-web-types`): the job `web` runs `npm run typecheck`.
    - The web consistency tests (`scripts/light_consistency.py web`) and the UI tests (`scripts/light_consistency.py ui`): the job `vitest` runs `npm run test:coverage`, every Vitest file of both projects `node` and `ui`.
    - ESLint, Prettier, tsc, Ruff and mypy of `e2e/platform` (`make platform-static-e2e-js`, `platform-static-e2e-py`): the new job `e2e static` of `platform-web.yml`; before, no heavy suite ran them.
+   - The release build checks of the web client, which the push run of `check` ran (`make platform-web-check`: `npm ci` and `npm run build:check`, that is `web/scripts/build-check.mjs` with the reproducible build, CSP/SRI, the guide's bytes and the first-load budget): the job `web` runs the same `npm ci` and `npm run build:check` in `web/`.
 3. The release suites call `platform-web.yml` on `staging`, and the release gate requires a green run of it at exactly the release head; every job of that run must succeed, and its table `REQUIRED_JOBS` names `web` and `e2e static`, so a run without one of them never passes.
    The job `vitest` counts like every job of the run; the gate's script does not name it, since a control workflow may not name the command of a heavy suite (`HEAVY_COMMAND` of `tests/platform/test_ci_start_rule.py`), and `tests/platform/test_release_gate.py` keeps it in `platform-web.yml`.
 4. A feature pull request keeps every one of these checks in the job `check` of `platform-pr-check.yml`, unchanged, and the merge queue of `develop` keeps them there as well.
-5. `check` keeps what its push run does today: the JSON and Markdown checks, the platform consistency tests and the release build checks of the web client are light, and they catch consequential failures early.
-   In seven push runs of 2026-12-21 and 2026-12-22 the platform consistency tests took 97 to 176 s, the release build checks 17 to 22 s and the setup about 30 s; on `staging` the job reached 229 s of its 240 s, a margin of 11 s, which a later change of the platform consistency tests has to regain.
+5. The push run of `check` keeps the JSON and Markdown checks and the platform consistency tests; it skips both web steps and sets up no Node (`actions/setup-node` runs only when the event is no push).
+   In seven push runs of 2026-12-21 and 2026-12-22 the platform consistency tests took 97 to 176 s, the release build checks 17 to 22 s, setup-node 2 to 3 s and the rest of the setup about 30 s; on `staging` the job reached 229 s of its 240 s, a margin of 11 s.
+   Without the release build checks and setup-node the slowest of these runs would have taken about 205 s, a margin of about 35 s on `staging`.
+   The release build checks guard no step before the deploy of an environment: every release build (`npm run build -- --release`, `web/scripts/build.mjs`) runs `build-check.mjs` itself and refuses a build that fails it, so a push to `develop`, `staging` or `main` never deploys such a build; the push run only reported it earlier.
 6. The limits stay: `static` 3 minutes on `develop`, `staging` and `main`, 2 on a feature dispatch and in the merge queue, 9 for a manual `extended` dispatch; the budget sums stay 600, 600, 600, 480 and 540 seconds for a feature pull request, `develop`, `staging`, `main` and the merge queue.
 
 ## Consequences
 
 - The push run of `static` takes about the time of a feature dispatch, about 1.5 minutes, so its 3 minutes leave about half as headroom.
-- A web or E2E static finding, or a failing web consistency or UI test, that two pull requests produce only together shows on `develop` no earlier than in the release suites on `staging`, where the release gate holds the merge into `main`.
+- The push run of `check` on `staging` loses about 20 to 25 s, so its slowest expected run is about 205 s of 240 s.
+- A web or E2E static finding, a failing web consistency or UI test, or a release build that fails its checks (for example two pull requests that each fit the first-load budget but exceed it together) shows on `develop` no earlier than in the release suites on `staging`, where the release gate holds the merge into `main`.
+- A release build that fails its checks also fails the deploy of an environment, which then keeps its running version.
 - `develop` and `staging` may stay red on such a finding until the release suites run; each pull request still gets these checks before its merge.
 - The release suites cost one more job, `e2e static`, of about a minute; they run only by hand.
 - `tests/platform/test_ci_budget.py` pins the limits and what the automatic run of `static` runs, `tests/platform/test_release_gate.py` pins the three jobs of `platform-web.yml`, the commands they run and the gate's `REQUIRED_JOBS`, and `tests/platform/test_develop_merge_gate.py` pins that no push runs the moved checks and a feature dispatch still does.

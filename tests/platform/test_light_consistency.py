@@ -284,8 +284,11 @@ def test_the_light_job_runs_every_listed_test() -> None:
     build = step_index(steps, name=BUILD_CHECK)
     assert 0 < python < install < platform < node < web < build
     assert "make platform-web-check" in steps[build]["run"]
-    for index in (python, install, platform, node, web):
+    for index in (python, install, platform, web):
         assert set(steps[index]) <= {"name", "run", "uses", "with"}, steps[index]
+    # a push runs neither web step, so it sets up no Node (ADR-1998)
+    assert set(steps[node]) == {"uses", "if", "with"}
+    assert steps[node]["if"] == "github.event_name != 'push'"
     assert steps[node]["with"]["node-version-file"] == "web/.nvmrc"
     step = steps[web]
     assert set(step) == {"name", "run"}

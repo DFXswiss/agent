@@ -994,7 +994,7 @@ The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its ot
 starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for every ordinary pull request (a release pull request takes it from the push run of its head on every commit), and
 `platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release build checks of the web client (`make platform-web-check`).
 For a feature PR `platform-pr-check` runs the web consistency and UI tests and the static checks of the web client and E2E harness (`make platform-static-web`).
-A release branch push runs only light checks ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)): `platform-static` runs the Python lint and types alone, `platform-pr-check` the platform consistency tests and web release build checks.
+A release branch push runs only light checks ([ADR-1998](../adr/1998-only-light-checks-run-automatically-on-a-push.md)): `platform-static` runs the Python lint and types alone, `platform-pr-check` the JSON, Markdown and platform consistency checks; the web release build checks run there only on a dispatch and in the merge queue.
 The release head gets those commands in the jobs `web`, `vitest` and `e2e static` of `platform-web.yml`, which the release suites call on `staging` and the release gate requires before `main`.
 The four pytest workers take whole files in descending order of measured cost from `tests/platform/shard_seconds.json` so the slow repository scans can start early.
 The order changes no test selection, including the individual node IDs in the light list.
@@ -1021,7 +1021,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 - Workflow: `platform-pr-check.yml`
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` (inputs `pr`, `head`; a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main`, whose run of the head's commit is the release PR's (ADR-957); manual
   - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...` that holds the merge result; the first step accepts no other branch ([ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
-  - Jobs: `check`: the required check of the pull-request lifecycle (ADR-863), runs the JSON, Markdown, consistency, applicable UI and release build checks; a push skips the web consistency, UI and E2E static checks, which the release suites run on the release head (ADR-1998).
+  - Jobs: `check`: the required check of the pull-request lifecycle (ADR-863), runs the JSON, Markdown, consistency, applicable UI and release build checks; a push skips the web consistency, UI and E2E static checks and the release build checks, and sets up no Node, since the release suites run them on the release head (ADR-1998).
 - Workflow: `platform-static.yml`
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop`, whatever it changes (ADR-1921; inputs `pr`, `head`;
     a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main` (no paths filter), whose run of the head's commit is the release PR's (ADR-957); manual
