@@ -31,6 +31,7 @@ What exists and what this decision builds on:
 - The hub's central pull request state ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), task `01a273cf`, owner decision 2026-12-14): the hub receives GitHub's webhooks of every core repository of `docs/a38.md`, reconciles them by its own reads and keeps per pull request its current state in its database, in the clear.
 - The hub already starts a session of a task whose session ended (`contexts.watch._wake`, `_start`).
 - The hub already decides per link for auto-merge and lets the device carry it out (ADR-695 section 10): this decision follows that pattern, with the decision wholly at the hub.
+  Status of 2026-12-21 (WP-29a, RG-04, [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): no device carries out an auto-merge any more; the hub's merge executor merges.
 - The platform instruction "fix merge conflicts" v1 is in `agent_platform/pulls.py` (`INSTRUCTION`) and `web/src/core/pulls/instruction.ts`; `pr fix-conflicts` and the web's "Fix conflicts" send it as a person's prompt.
 - The guest queue takes a prompt `first: true` (`agent_guest.delivery.Delivery.submit`).
 - The inventory item GB-47 (`runner-logic-inventory/github-b.md`) says who tells a conflict and when moves to the hub: "the hub orders 'hand this notice to this session now'".

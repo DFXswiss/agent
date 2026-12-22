@@ -2344,6 +2344,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (D4: ein eigenes Merge-Konto der Organisation).
 - **Umsetzung:** beauftragt (2026-12-11) – [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §10: der Hub
   entscheidet, das beobachtende Gerät liest die Fakten und führt den Merge aus ([E-76](#e-76)).
+  Stand 2026-12-21 (WP-29a, RG-04, [ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)): der
+  Hub liest die Fakten selbst (ADR-1316 P5), und nur sein Merge-Executor merged
+  ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md)); kein Gerät führt einen Merge aus.
 
 <a id="e-61"></a>
 
