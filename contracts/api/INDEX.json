@@ -5146,6 +5146,59 @@
       "owner": "WORK-START"
     },
     {
+      "method": "GET",
+      "path": "/v1/device/launcher/orders",
+      "name": "device-launcher-orders",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-launcher-orders.request.json",
+      "response": "api/device-launcher-orders.response.json",
+      "read_resource": "device.launcher_orders",
+      "streaming": false,
+      "owner": "ML-03"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/launcher/orders/{id}/result",
+      "name": "device-launcher-result",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-launcher-result.request.json",
+      "response": "api/device-launcher-result.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-03"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/launcher/report",
+      "name": "device-launcher-report",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-launcher-report.request.json",
+      "response": "api/device-launcher-report.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ML-03"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/work-placements/report",
       "name": "device-work-placements-report",

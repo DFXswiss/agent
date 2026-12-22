@@ -35,6 +35,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #1957: the new route `GET /v1/tasks/{task}/follow` holds as [M69](#m69) (one row more than the counts above, held); `PUT /v1/tasks/{task}/fields` is repaired for its sub-tasks with #1957's figures in [V39](#v39); its state stays `violation V39` only for the CI cells of a status change of a supervised task, which #1957 does not change, until a run of CI measures them within the bound.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
+- Since #2109: the three new routes of the minimal VM launcher (behind the switch `vm_launcher`) hold as [M72](#m72), also with another transaction holding the global audit lock; the counts above leave them out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
 - Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
@@ -307,6 +308,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - #2078: slowest 19.0, 21.8 and 19.6 ms, medians 3.5, 3.5 and 3.7 ms; 0 of 120 pushes over 100 ms.
 - An earlier head of #2078 that decided again for the refused session right after the push measured medians of about 10 ms and one run with a request of 97.3 ms at the hub (115.7 ms at the client), so #2078 moves that decision to the periodic review.
 - The cell of the metrics item holds on 1 core at the test's volume and at production's; the other cells of this entry are unchanged and not measured on 4 cores or in CI, so the call stays a violation until a run of CI decides.
+- #1865 (DISK-SERIES) writes 14 more columns of every sample (`handlers_metrics.COLUMNS`); `tests/platform/hub/outbox/test_metrics_push_timing.py` (3,000 work VMs with 20 samples each), 1-core work VM, PostgreSQL 16, 2026-12-22:
+  without disk reads in the pushed samples, develop bbd0895 and #1865 in turn twice: develop first push 41.5 and 44.4 ms, 10 pushes slowest 40.2 and 42.7 ms; #1865 first push 52.2 and 53.6 ms, slowest 47.4 and 48.6 ms.
+  Since #1865 every pushed sample carries the disk reads a runner sends (both statuses and the guest's root and task volume), two runs: first pushes 48.4 to 63.6 ms, every push at most 68.6 ms; 0 over 100 ms.
 
 ### V3
 
@@ -1595,6 +1599,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - The repeated fleet work of concurrent reads is already shared (one computation and one encoded answer for every admin read that arrives while it runs, #1832).
 - What each request still does alone is its authentication, nonce, right and read log, which stay per request.
 - These results do not close V43: the original phases breach, and the unpinned controls breach once each.
+- #1865 (DISK-SERIES) leaves the disk reads out of the fleet (`read.FLEET_COLUMNS`: its `sample_select`, `fragment_sql` and `sample_json` with `disk` false), so the call reads and answers what it did before; an earlier head that wrote them measured on 1 core, develop bbd0895 and it in turn, warm 81.4 to 103.5 against 84.3 to 115.4 ms, over the bound on both.
 - #1909 adds `disk_free_bytes` to every device and three disk sums to `hardware_total`, computed in Python from the device samples the call already reads.
 - Owner decision of 2026-12-21 on the timing of #1909: "es gibt keine messpflicht, es gibt nur die pflicht code so zu bauen dass man davon ausgehen kann die erwartungen zu erfüllen".
 - So #1909 is judged by its code, not by a measurement: it adds no statement and no read, only work on values the call already holds in memory.
@@ -2035,6 +2040,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   19 statements per request (24 in the cold one), their sum median 89.1 ms (at most 109.5 ms), Python and the rest median 13.3 ms (at most 16.8 ms).
   The slowest statement is the visible sessions (`SELECT s.id, s.task_id, ... count(*) OVER ()`), 82.5 ms slowest, 70.2 ms median; the next the device rows (`SELECT d.id, d.kind, d.state, ...`) at most 10.7 ms.
 - So V57 still holds at 20,001 visible sessions after #2025: the visible sessions' statement counts every visible session and probes its newest transition for the order before it keeps the 2,000 of `SESSIONS_MAX`, so it grows with the visible sessions (at most 9.3 ms at 1,201, 82.5 ms at 20,001).
+- #1865 (DISK-SERIES): every sample of the test's scene carries the disk reads, and the overview leaves them out of its answer (`read.latest_samples` reads `read.FLEET_COLUMNS`); the series and the live frames serve them.
+  An earlier head that answered them reached 102.7 ms once (a cold request).
+  With them left out, the scene of #2025 and its driver in a 1-core work VM with PostgreSQL 16, 2026-12-22, develop bbd0895 (samples without disk) and #1865 in turn twice: develop cold 69.7 and 73.4 ms, warm at most 66.5 and 69.8 ms; #1865 cold 80.4 and 93.7 ms (the wider rows of the scene), warm at most 64.7 and 68.8 ms; 0 of 84 over 100 ms.
 - Earlier figures of #1891 without ended sessions (head 4c818de, two runs): develop at most 163.7 ms, 21 of 21 over; the repair of two statements at most 88.9 ms; the work VM read alone, before the split, reached 105.1 ms.
 - The record of M17: 20 warm requests, median 29.1 ms, slowest 32.3 ms with the rollups done (before #1415: median 25.2 ms, slowest 31.1 ms); median 24.9 ms, slowest 32.0 ms while the pass has never run; volume and source as M32 (since #1734 [V34](#v34)), measured by #1415.
 
@@ -2064,6 +2072,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - So on a disk with fast flushes the call's work besides its durable `COMMIT` stays far below the bound, and the time of that `COMMIT` is the flush of the write-ahead log; the flush times of the work VM of f46ee71 were not recorded, so the cause of the 109.3 ms is not proven, and this measurement repairs nothing: the call stays a violation.
 - Production: no figure; the log store the platform reads holds no `hub.statement` line of the hub, and no timing test of CI calls the route.
 - Repair: none.
+- The disk series of #1865 (DISK-SERIES: `guest_root_used_bytes` and the other peaks from the rollups' `_max`, the low watermarks from `_min`, `disk_coverage` from `disk_probed` and `disk_missing`), at the hub (`HubTime`) for one work VM with 7 hours of raw samples and 91 days of 5-minute rollups carrying its disk, 21 requests per metric and range, 1-core work VM, PostgreSQL 16, 2026-12-22:
+  `6h` (raw) at most 5.7 ms, `7d` 8.4 ms, `30d` 9.0 ms, `90d` 18.2 ms; `cpu_ratio` beside them at most 15.3 ms; the series statement at most 12.9 ms; 0 over 100 ms. A local scene, not a test of the repository.
 - The record of M16: 20 warm requests over 6 hours at step 60 s from the raw samples, median 9.3 ms, slowest 13.1 ms (before #1415: median 9.3 ms, slowest 11.2 ms); volume and source as M32 (since #1734 [V34](#v34)), measured by #1415.
 
 ### V59
@@ -2617,6 +2627,25 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured again on head e3ecad62 by the same test: 0 sub-tasks 1.4, 3.6, 5.6; 50: 1.4, 2.4, 2.9; 500: 1.7, 2.5, 3.6; 0 of 3,009 over 100 ms, 7 statements per request, the longest 1.8 ms.
 - #1957 named it M65, which #1948 took on develop first; the ID is M69.
 
+### M72
+
+- Calls: the three routes of the minimal VM launcher (ADR-2020 section 4, ML-03, behind the switch `vm_launcher`), `GET /v1/device/launcher/orders`, `POST /v1/device/launcher/orders/{id}/result` and `POST /v1/device/launcher/report` (`agent_hub.launcher`), and one pass of its job `launcher.expire`.
+- Each call is measured around the hub app's whole ASGI stack, the job around its function, slowest / p99 / median in ms.
+- No route and no pass waits for the global audit lock: the rows `device.launcher_order` and the write log's first rows of the two `POST` routes are appended at once while the lock is free, else stored in `hub.audit_read_wait` (`agent_hub.audit.readwait.record_targeted`, `LAUNCHER_ROUTES`).
+- Volume: 1,000,000 ended orders over 201 platform devices (20,000 of the measured device), 8 queued orders on each other device, a report of each, and 200,000 rows of `hub.row_history` of the two tables.
+- Lock free, 200 calls each after 20 warm ones, two runs on head of #2109 with the non-waiting audit path: `GET .../orders` with the largest answer (32 queued starts with 16 KiB of boot data each, every one signed) 8.2 / 8.1 / 7.0 and 9.7 / 8.5 / 7.0.
+- `POST .../result`, the first `done` of a start (the update, its history row and the audit row): at most 4.3; a repeated `done`: at most 3.0; the first `failed` with a tail of 2,048 characters: at most 6.6.
+- `POST .../report`, the regular report (no history row): at most 3.1; one that changes the instances (a history row): at most 9.4; the largest evidence snapshot (200 processes, a history row): at most 10.3.
+- Statements on a new connection, slowest of the first 5 / of 15 more executions in ms, in the slower of the two runs: the open orders 1.0 / 0.1, the end of an order 2.7 / 0.2, the count of open orders 0.6 / 0.1, the report's upsert 1.9 / 0.5, the queue's count 0.5 / 0.0, its lock 0.5 / 0.0, its insert 0.7 / 0.1, one batch of the job over 100 overdue orders 5.7 / 4.3.
+- With another transaction holding the global audit lock during every call (`LockedRun`, the pattern of `test_work_start_lock_wait_timing.py`), 30 calls or passes each, slowest / median in the two runs:
+  `GET .../orders` (32 starts) 7.6 / 6.8 and 7.3 / 6.7; the first `done` 4.0 / 2.4 and 3.3 / 2.4; a repeated `done` 5.4 / 2.1 and 3.1 / 1.7; an unknown order (`404`) 7.7 / 3.4 and 5.8 / 2.3.
+  The report 9.4 / 3.2 and 2.7 / 2.2; one pass of the job over 100 overdue orders 13.6 / 11.8 and 12.7 / 10.3.
+- Every row that waited was appended by `readwait.chain_all` once the lock was free; none was lost.
+- Before the non-waiting path (head 96178dea, the same volume, lock free, three runs): `GET .../orders` at most 17.2, `POST .../result` at most 4.0, `POST .../report` at most 11.3; their audit rows were appended with a wait for the lock then.
+- On this head 0 of 3,160 calls and passes and 0 statements over 100 ms, which `tests/platform/hub/launcher/test_launcher_timing.py` and `test_launcher_lock_timing.py` assert for every call, pass and statement.
+- Measured: 2026-12-22 by #2109 at the hub, from the request handed to the application to the last byte, with a plain script running `tests/platform/hub/launcher/timing.py` on a work VM with 1 core and PostgreSQL 16.
+- #2109 named it M69 until it took `develop` 791c104 (#1957 had taken M69 first), then M70 until it took `develop` 5dce3f9 (#1914 had taken M70 first); the ID is M72, because open #2098 names M71.
+
 ### M73
 
 - Calls (#2142, ML-18 second part, `agent_hub.workplace.store`):
@@ -3061,6 +3090,9 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/device/github-identities/{id}` | device | plain | not measured |
 | PUT | `/v1/device/github-identities/{id}` | device | plain | not measured |
 | POST | `/v1/device/host/request` | device | long_poll | open, section 5 |
+| GET | `/v1/device/launcher/orders` | device | plain | holds [M72](#m72) |
+| POST | `/v1/device/launcher/orders/{id}/result` | device | plain | holds [M72](#m72) |
+| POST | `/v1/device/launcher/report` | device | plain | holds [M72](#m72) |
 | GET | `/v1/device/logs` | device | plain | not measured |
 | POST | `/v1/device/loki/claim` | device | plain | not measured |
 | POST | `/v1/device/loki/query` | device | plain | open, section 5 |
