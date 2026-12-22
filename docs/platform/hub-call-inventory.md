@@ -2209,6 +2209,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured lists, three rounds each, every page: the feature list in each of the four orders, the release list, each of the six states, each of the three ages, each of three persons and `none`, and each of the 7 repositories; 207 requests per run, every one measured.
 - Two runs, slowest request at the client / at the hub / longest statement in ms: 14.4 / 13.7 / 8.5 and 20.9 / 20.2 / 15.3 (the statement of the page and its total); 0 of 414 over 100 ms, which the test asserts for every request and every statement.
 - A third run on the head that took develop 91667169 (1,809 statements): 11.1 / 10.6 / 6.4 ms; 0 of 207 over 100 ms.
+- After the statement reads the one-review waiver of each row's repository (`hub.core_repo.one_review_authors`), two runs: 14.5 / 13.9 / 9.2 and 14.0 / 13.3 / 8.5 ms; a third run with a waiver list of three logins on every repository: 14.5 / 13.9 / 8.4 ms; 0 of 621 over 100 ms.
 - Measured: 2026-12-22 by #2021 at the hub (`agent_hub.http.timing`) and at the client, in `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py` on a work VM with 1 core and PostgreSQL 16.
 
 ## Partly measured

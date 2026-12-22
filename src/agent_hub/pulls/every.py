@@ -15,16 +15,20 @@ synchronizer stored (`hub.core_pull`, ADR-1137, KONZEPT E-93) and what the hub r
   (GitHub's merge state `conflict`), `red` (the CI of the head failed), `ready` (the stored `merge_ready`: no draft,
   merge state `clean` and current, CI `success`, Review 1 and Review 2 on the head without defects, or Review 1 alone
   where the one-review waiver applies), `review` (Review 1 or Review 2 is missing on the head or found defects) and
-  `waiting` (both reviews hold, and the checks of the head or GitHub's merge state are not through yet);
+  `waiting` (both reviews hold, and the checks of the head or GitHub's merge state are not through yet). The
+  one-review waiver (`WAIVED`): the author is listed in the repository's `hub.core_repo.one_review_authors`, without
+  case (`agent_hub.pulls.rules.one_review`, as `merge_ready` reads it); then Review 1 alone holds for `waiting`;
 - `blockers`: every stored fact that keeps the pull request from its merge (`BLOCKERS`, in that order), not only the
-  first; a `ready` pull request has none but `release` for a release pull request, which a person merges;
+  first; a `ready` pull request has none but `release` for a release pull request, which a person merges; under the
+  one-review waiver Review 2 is no blocker;
 - the responsible task (`agent_hub.pulls.tasks.responsible_join`, ADR-1137 section 6) and its responsible person (the
   task's person, else its owner, an agent read as its user: the rule of `agent_hub.tasks.people.PERSON_SQL`), only for
   a task in a workgroup the caller reads (`overview.READABLE`); a task of another workgroup is named only as there
   (`task_hidden`), never with its number or person;
 - `next`, who acts next (`NEXT`): `release` (a person merges a release pull request), `merge` (a `ready` pull request:
-  the hub's merge or a person's), `ci` (a `waiting` pull request: the checks and GitHub run, nobody acts), else
-  `person` (the responsible person, `person_id`) or, without a responsible task the caller reads, `author`.
+  the hub's merge or a person's), `ci` (a `waiting` pull request whose checks still run, or whose checks passed and
+  whose merge state GitHub has not computed yet: nobody acts), else `person` (the responsible person, `person_id`)
+  or, without a responsible task the caller reads, `author` - also for a `waiting` pull request without any check.
 
 The answer's `total` counts every row of the list with the same filters, in the same statement as the page, so the
 figure and the list agree; `uncounted` names the repositories of the setting without a current read, whose pull
@@ -89,12 +93,19 @@ SORTS = ("newest", "oldest", "changed", "state")
 NONE = "none"
 """`person=none`: the open pull requests without a responsible task."""
 
+WAIVED: LiteralString = (
+    "EXISTS (SELECT 1 FROM unnest(r.one_review_authors) w(name) WHERE lower(w.name) = lower(p.author))"
+)
+"""The one-review waiver of `p` in its repository `r`: the author is listed in `hub.core_repo.one_review_authors`,
+without case (`agent_hub.pulls.rules.one_review`); a list the reader has not read yet (NULL) waives nothing."""
 RANK: LiteralString = (
     "CASE WHEN p.draft THEN 1 WHEN p.mergeable = 'conflict' THEN 2 WHEN p.ci = 'failure' THEN 3"
-    " WHEN p.merge_ready THEN 6 WHEN p.review1_on_head AND p.review1_result = 'no_defect' AND p.review2_on_head"
-    " AND p.review2_result = 'no_defect' THEN 5 ELSE 4 END"
+    " WHEN p.merge_ready THEN 6 WHEN p.review1_on_head AND p.review1_result = 'no_defect' AND ("
+    + WAIVED
+    + " OR (p.review2_on_head AND p.review2_result = 'no_defect')) THEN 5 ELSE 4 END"
 )
-"""The position of the state of `p` in `STATES` (1-based), from the stored columns (module docstring)."""
+"""The position of the state of `p` (of the repository `r`) in `STATES` (1-based), from the stored columns (module
+docstring)."""
 PERSON: LiteralString = (
     "coalesce((SELECT g.user_id FROM hub.agent g WHERE g.id = coalesce(tt.assignee_id, tt.owner_id)),"
     " coalesce(tt.assignee_id, tt.owner_id))"
@@ -150,7 +161,7 @@ def _statement(
     after_rows: LiteralString = (
         ", a AS (SELECT p.id, p.created_at, coalesce(p.changed_at, p.read_at) AS changed, "
         + RANK
-        + " AS rank FROM hub.core_pull p WHERE p.id = %(after)s)"
+        + " AS rank FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.id = %(after)s)"
         if after
         else ""
     )
@@ -162,12 +173,15 @@ def _statement(
         + mine
         + ", open_rows AS MATERIALIZED (SELECT p.id, p.created_at, coalesce(p.changed_at, p.read_at) AS changed, "
         + RANK
-        + " AS rank FROM hub.core_pull p WHERE p.repo_id IN (SELECT e.repo_id FROM entries e WHERE e.current)"
+        + " AS rank, "
+        + WAIVED
+        + " AS waived FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+        " WHERE p.repo_id IN (SELECT e.repo_id FROM entries e WHERE e.current)"
         " AND p.state = 'open' AND p.release = %(release)s"
         + conditions
         + ")"
         + after_rows
-        + ", page AS (SELECT o.id, o.changed, o.rank, row_number() OVER (ORDER BY "
+        + ", page AS (SELECT o.id, o.changed, o.rank, o.waived, row_number() OVER (ORDER BY "
         + order
         + ") AS position FROM "
         + page_from
@@ -183,7 +197,8 @@ def _statement(
         " p.updated_at, 'changed_at', o.changed, 'rank', o.rank, 'class', p.class, 'mergeable', p.mergeable,"
         " 'mergeable_current', p.mergeable_current, 'ci', p.ci, 'review1_result', p.review1_result,"
         " 'review1_on_head', p.review1_on_head, 'review2_result', p.review2_result, 'review2_on_head',"
-        " p.review2_on_head, 'task_id', t.id, 'task_number', t.number, 'task_wg', tp.wg_id, 'person', tp.person) AS j"
+        " p.review2_on_head, 'one_review', o.waived, 'task_id', t.id, 'task_number', t.number, 'task_wg', tp.wg_id,"
+        " 'person', tp.person) AS j"
         " FROM page o JOIN hub.core_pull p ON p.id = o.id JOIN entries e ON e.repo_id = p.repo_id"
         + tasks.responsible_join(repo="p.repo_id", number="p.number", title="p.title")
         + " LEFT JOIN LATERAL (SELECT t.id AS rid) rt ON true"
@@ -209,7 +224,8 @@ def blockers(item: Mapping[str, Any]) -> list[str]:
         found.append("merge_state")
     found += {"failure": ["checks_red"], "pending": ["checks_running"], "none": ["checks_none"]}.get(item["ci"], [])
     if not item["ready"]:
-        for review in ("review1", "review2"):
+        # the one-review waiver of the author (`WAIVED`) needs no Review 2
+        for review in ("review1",) if item.get("one_review") else ("review1", "review2"):
             if not item[f"{review}_on_head"] or item[f"{review}_result"] is None:
                 found.append(f"{review}_missing")
             elif item[f"{review}_result"] != "no_defect":
@@ -221,13 +237,21 @@ def blockers(item: Mapping[str, Any]) -> list[str]:
     return found
 
 
-def _next(state: str, release: bool, person: str | None) -> str:
+def _running(item: Mapping[str, Any]) -> bool:
+    """The checks of the head still run, or they passed and only GitHub's merge state for the current head and base is
+    not computed yet: nobody acts (module docstring, `next`)."""
+    if item["ci"] == "pending":
+        return True
+    return item["ci"] == "success" and (item["mergeable"] is None or not item["mergeable_current"])
+
+
+def _next(state: str, release: bool, person: str | None, *, running: bool = False) -> str:
     """Who acts next (`NEXT`, module docstring)."""
     if release:
         return "release"
     if state == "ready":
         return "merge"
-    if state == "waiting":
+    if state == "waiting" and running:
         return "ci"
     return "author" if person is None else "person"
 
@@ -258,7 +282,7 @@ def _row(item: Mapping[str, Any], wgs: frozenset[str]) -> dict[str, Any]:
         ),
         "task_hidden": item["task_id"] is not None and not visible,
         "person_id": person,
-        "next": _next(state, bool(item["release"]), person),
+        "next": _next(state, bool(item["release"]), person, running=_running(item)),
     }
 
 
