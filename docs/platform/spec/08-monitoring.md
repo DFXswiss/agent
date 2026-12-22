@@ -328,7 +328,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_session_starts` (session starts and resumes `running`, or `waiting` for their turn while a transitional brake holds them - by default none waits; HOT-42, 05-runner.md §6.1) / `agent_runner_device_session_start_wait_seconds_max` (how long the oldest start or resume that still waits has waited, 0 without one)
   - Type: gauge
   - Labels: `state` / –
-- Metric: `agent_runner_github_requests_total` (GitHub requests by type of work - the operation type, `keeper`, `outcomes`, `auto_merge`, `other`; `auto_merge_attempt` is gone since WP-29a, as no device carries out an attempt -, endpoint - method and path with names, numbers and SHAs replaced - and outcome:
+- Metric: `agent_runner_github_requests_total` (GitHub requests by type of work - the operation type, `keeper`, `outcomes`, `auto_merge`, `other`, `central_build` (the central builds' reads, since ADR-2032 S0); `auto_merge_attempt` is gone since WP-29a, as no device carries out an attempt -, endpoint - method and path with names, numbers and SHAs replaced - and outcome:
   `counted`, `not_modified` (a `304` GitHub does not count), `cached` (no request), `fresh` (a kept answer within its fresh window, no request), `coalesced` (the answer of the same read on its way, no request), `batched` (a read of the keeper's or the watch's round answered from the round's GraphQL query, endpoint `POST /graphql`, no request; ADR-809);
   HOT-52, ADR-370, ADR-798, ADR-809) / `agent_runner_github_session_requests_total` (counted requests per session; target of ADR-538, rule E-62: counted by the central executor that runs the GitHub operations and the keeper's reads, from step P4)
     Amended 2026-12-15 by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9): the keeper's reads and the outcome reads (`keeper`, `outcomes`) run on the hub with its own budget, so the central executor counts only the GitHub operations it runs.
@@ -344,13 +344,15 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_github_owner_requests_total` (requests GitHub answered, by type of work and whether the hub's feed names the webhooks of the repository's owner live; ADR-2032 S0, figure F11 of `github-request-inventory.md`)
   - Type: counter
   - Labels: `type`, `hooked` (`yes`, `no`, `unknown`: the request names no repository)
-- Metric: `agent_hub_github_requests_total` (every request of the hub to GitHub, by exit of `github-request-inventory/hub.md`, the job or other work it belongs to, the endpoint with every name replaced and the outcome; kept in the hub process, hub textfile, ADR-2032 S0) / `agent_hub_github_request_count_failures_total` (requests that counter could not count)
+- Metric: `agent_hub_github_requests_total` (every request of the hub to GitHub, by exit of `github-request-inventory/hub.md`, the job or other work it belongs to, the endpoint with every name replaced, the outcome and the status of the answer; kept in the hub process, hub textfile, ADR-2032 S0) / `agent_hub_github_request_count_failures_total` (requests that counter could not count)
+  - Outcome: `counted` (every answer but a `304`, a `404` included), `not_modified` (a `304`, not counted by GitHub), `no_answer` (a timeout or a failed connection)
+  - Status: `ok`, `not_modified`, `unauthorized`, `not_found`, `rate_limited`, `refused`, `server_error`, `timeout`, `unreachable`
   - Type: counter
-  - Labels: `exit`, `caller`, `endpoint`, `outcome` / –
+  - Labels: `exit`, `caller`, `endpoint`, `outcome`, `status` / –
 - Metric: `agent_hub_github_delivery_bytes_total` / `agent_hub_github_delivery_stored_total` (bytes of the stored GitHub deliveries' bodies and their number since the hub process started, by event; hub textfile, ADR-2032 S0, W4 of ADR-1937; Grafana rule `agent-hub-github-deliveries-fill-disk`)
   - Type: counter
   - Labels: `event`
-- Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and outcome; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
+- Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
 - Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `replay`; hub textfile, ADR-798 addendum 1) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)

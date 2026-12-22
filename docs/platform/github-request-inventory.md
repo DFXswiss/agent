@@ -40,7 +40,7 @@ Requests the devices counted in the hour 11:00 to 12:00 UTC (`hub.github_budget_
 - The hours 07:00 to 13:00 UTC look alike: 5 800 to 8 400 counted `core` requests of the installation, lowest remaining 361 to 1 579.
 - These figures hold only what the central executors and the CI controller report.
 - The hub counts none of its own requests: `store.record` of `agent_hub.github_budgets` is called only by the device route, so the reader, the merge facts, the release facts and the merge executor are in no figure ([hub.md](github-request-inventory/hub.md), first finding).
-  Amended on 2026-12-22: package S0 (#2065) counts every request of the hub in memory, per exit, caller, endpoint and outcome (`agent_hub_github_requests_total`, `agent_hub.github_calls`); the figures of this section come from production once it is released (section 11).
+  Amended on 2026-12-22: package S0 (#2065) counts every request of the hub in memory, per exit, caller, endpoint, outcome (`counted`, `not_modified`, `no_answer`) and status (`agent_hub_github_requests_total`, `agent_hub.github_calls`); the figures of this section come from production once it is released (section 11).
 - The session operations of the measured hour in the platform's main workgroup were 614 succeeded GitHub operations.
 - By type: `get_pull_request` 158, `bundle` 71, `commit` 64, `checkout` 63, `push` 60, `update_pull_request` 37, `get_checks` 29, `comment` 28, `get_job_logs` 21, `list_pull_requests` 16, `merge_base` 16, `get_issue` 15, `create_pull_request` 14, `create_branch` 10, others 12.
 
@@ -809,8 +809,8 @@ Amended on 2026-12-22: the queries that yield each figure once S0 (#2065) is rel
 
 - F1 and F3: the queries above; they need no change of S0.
 - F2: `sum by (type, endpoint, outcome) (increase(agent_ci_github_requests_total[1h]))` of the CI controller's textfile; it needs the update of the CI controller on its device.
-- F4: `sum by (caller, outcome) (increase(agent_hub_github_requests_total{endpoint="POST /graphql"}[1h]))` - the hub's GraphQL requests per job, which is all S0 measures: a query's points are named only in its body when it asks `rateLimit { cost }`, which the reader's queries do not, so the points stay the estimate of section 6 until S7 changes those queries.
-- F5: `sum by (exit, caller, endpoint) (increase(agent_hub_github_requests_total{endpoint!="POST /graphql"}[1h]))` - the hub's REST requests per job and endpoint; the merge facts are built in the pass of `job pulls.read` (`hubfacts.build_due`), so its REST reads are F5's requests, not a count of builds.
+- F4: `sum by (caller, status) (increase(agent_hub_github_requests_total{endpoint="POST /graphql", outcome="counted"}[1h]))` - the hub's GraphQL requests per job, which is all S0 measures: a query's points are named only in its body when it asks `rateLimit { cost }`, which the reader's queries do not, so the points stay the estimate of section 6 until S7 changes those queries.
+- F5: `sum by (exit, caller, endpoint) (increase(agent_hub_github_requests_total{endpoint!="POST /graphql", outcome="counted"}[1h]))` - the hub's REST requests per job and endpoint; the merge facts are built in the pass of `job pulls.read` (`hubfacts.build_due`), so its REST reads are F5's requests, not a count of builds.
 - F6: the query above.
 - F7: `sum by (event) (increase(agent_hub_github_delivery_bytes_total[1d]))` (the bodies' bytes as GitHub sent them, in the hub process since its start; the query above reads the same from the table).
 - F11: `sum by (hooked) (increase(agent_runner_github_owner_requests_total{type="keeper"}[1h]))`, `hooked` `yes` or `no` by whether the hub's feed names the owner's webhooks live; it needs the runner's update on the central executors.

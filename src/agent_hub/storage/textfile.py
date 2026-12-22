@@ -42,7 +42,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_request_open_call` | gauge | `method`, `route` (1 per open call of ADR-1191 section 5, alarmed apart) |
 | `agent_hub_urgency_holds` | gauge | `urgency` (`low`, `normal`, `high`: open holds of live sessions, ADR-1148) |
 | `agent_hub_urgency_holds_total` | counter | `urgency` (every hold so far; the rows are never deleted) |
-| `agent_hub_github_requests_total` | counter | `exit`, `caller`, `endpoint`, `outcome` (each request to GitHub) |
+| `agent_hub_github_requests_total` | counter | `exit`, `caller`, `endpoint`, `outcome`, `status` (GitHub requests) |
 | `agent_hub_github_request_count_failures_total` | counter | - (requests the counter above could not count) |
 | `agent_hub_github_delivery_bytes_total`, `_stored_total` | counter | `event` (the stored deliveries' bodies) |
 
