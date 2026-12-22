@@ -107,20 +107,49 @@ def record(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]
     return marked(connection, wg_id, places).changes
 
 
+_ROOTS_OF = (
+    "SELECT DISTINCT same_epoch, same_tag FROM hub.pr_link WHERE wg_id = %(wg)s AND same_tag IS NOT NULL"
+    " AND (epoch, tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]))"
+)
+"""The links the named links are marked with, read without a lock (`_locked`)."""
+
+
+def _locked(connection: Connection, wg_id: UUID, named: list[tuple[int, str]]) -> list[tuple[Any, ...]]:
+    """The links of the pull request locked by one `_MEMBERS` statement, in its one key order, so a lower key is never
+    taken while a higher one is held (`hold` locks in the same order): the links the named ones are marked with are
+    read first without a lock and named too; when the locked rows point at a link outside that set (a mark changed
+    in between), the statement is undone to a savepoint, which releases its row locks, and run again on the wider
+    set."""
+    wanted = list(named)
+
+    def params() -> dict[str, Any]:
+        return {"wg": wg_id, "epochs": [p[0] for p in wanted], "tags": [p[1] for p in wanted]}
+
+    for root in connection.execute(_ROOTS_OF, params()).fetchall():
+        if (int(root[0]), str(root[1])) not in wanted:
+            wanted.append((int(root[0]), str(root[1])))
+    while True:
+        with connection.transaction() as savepoint:
+            rows = connection.execute(_MEMBERS, params()).fetchall()
+            wider = [
+                (int(row[4]), str(row[5]))
+                for row in rows
+                if row[5] is not None and (int(row[4]), str(row[5])) not in wanted
+            ]
+            if not wider:
+                return rows
+            wanted.extend(dict.fromkeys(wider))
+            # leaves the block; the row locks of this statement go with the savepoint
+            raise psycopg.Rollback(savepoint)
+
+
 def marked(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]]) -> Recorded:
     """`record` with the oldest link it found and the links it locked, so a caller that inserts a link of the pull
     request afterwards marks that one row alone (`join`) and locks no other link later."""
     named = list(dict.fromkeys((int(epoch), str(tag)) for epoch, tag in places))
     if len(named) < 2:
         return Recorded([], None, frozenset())
-    params: dict[str, Any] = {"wg": wg_id, "epochs": [p[0] for p in named], "tags": [p[1] for p in named]}
-    rows = connection.execute(_MEMBERS, params).fetchall()
-    # the links marked before with a link found now belong to the same pull request: take their oldest link too
-    marks = [(int(row[4]), str(row[5])) for row in rows if row[5] is not None]
-    wider = [mark for mark in marks if mark not in named]
-    if wider:
-        params = {"wg": wg_id, "epochs": [p[0] for p in named + wider], "tags": [p[1] for p in named + wider]}
-        rows = connection.execute(_MEMBERS, params).fetchall()
+    rows = _locked(connection, wg_id, named)
     held = frozenset((int(row[0]), str(row[1])) for row in rows)
     if not rows:
         return Recorded([], None, held)
