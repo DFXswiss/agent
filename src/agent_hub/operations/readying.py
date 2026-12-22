@@ -242,26 +242,28 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
 
 
 READIED_BEFORE = (
-    "WITH runs AS MATERIALIZED (SELECT i.head_sha, i.key, min(r.ran_at) AS start, max(r.ran_at) AS ran,"
-    " bool_or(r.outcome = 'done') AS done, bool_or(r.outcome <> 'claimed') AS ended"
-    " FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
-    " WHERE i.repo_id = %s AND i.number = %s AND i.kind = 'ready' AND i.mode = 'hub' AND i.head_sha <> %s"
-    " AND i.recorded_at >= %s GROUP BY i.key, i.head_sha)"
-    " SELECT runs.head_sha, runs.start, runs.ran, runs.done, runs.ended, runs.key FROM runs"
-    " WHERE runs.head_sha = (SELECT newest.head_sha FROM runs newest ORDER BY newest.ran DESC LIMIT 1)"
-    " ORDER BY runs.done DESC, runs.ended ASC, runs.ran DESC LIMIT 1"
+    "WITH runs AS MATERIALIZED (SELECT i.head_sha, i.key, max(i.recorded_at) AS recorded, min(r.ran_at) AS start,"
+    " max(r.ran_at) AS ran, coalesce(bool_or(r.outcome = 'done'), false) AS done,"
+    " coalesce(bool_or(r.outcome = 'failed' OR r.outcome LIKE 'refused:github_5%%'), false) AS unclear,"
+    " coalesce(bool_or(r.outcome <> 'claimed'), false) AS ended"
+    " FROM hub.core_pull_intent i LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
+    " WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.kind = 'ready' AND i.mode = 'hub'"
+    " AND i.head_sha <> %(head)s AND i.recorded_at >= %(since)s GROUP BY i.key, i.head_sha)"
+    " SELECT DISTINCT ON (runs.head_sha) runs.head_sha, runs.start, runs.ran, runs.done, runs.ended, runs.key,"
+    " runs.unclear, runs.recorded FROM runs ORDER BY runs.head_sha, runs.done DESC,"
+    " (runs.unclear OR (runs.start IS NOT NULL AND NOT runs.ended AND runs.start < %(stuck)s)) DESC,"
+    " (runs.start IS NOT NULL AND NOT runs.ended) DESC, runs.ran DESC NULLS LAST"
 )
-"""The hub Ready of the newest readied head of the pull request other than `head_sha`, recorded within twice
-`store.LIVE_WINDOW` (an older one ran before the fallback's own bound; Review 1 of ed870a6: a bound of the index, so a
-generic plan never reads the pull request's whole history; `core_pull_intent_hub` or `core_pull_intent_pull`, the
-run's unique key). First the head whose Ready ran last, then of that head the Ready that wrote (`done`), else one still
-in flight (claimed without an outcome), else the newest that ended (Review 1 of f6fa9fe and of 7b80dee: a session's
-Ready of the same head that ended stale or failed never hides auto-merge's Ready that wrote or is still writing - the
-look waits for its outcome, at most `store.LIVE_WINDOW` from its claim; an older head's written Ready never wins over a
-newer head's Ready still in flight). Its
-head, the time of its claim (the start of the write), the time of its newest row (the end of the write for an
-outcome), whether it was written, whether it has an outcome at all (a claim alone is a write in flight) and its key
-(the compensation's `detail.readied_key`)."""
+"""The best hub Ready of each head of the pull request other than `head_sha`, recorded within twice `store.LIVE_WINDOW`
+(an older one ran before the fallback's own bound; Review 1 of ed870a6: a bound of the index, so a generic plan never
+reads the pull request's whole history; `core_pull_intent_pull`, the run's unique key). `revert` takes the head the
+link marks readied (Review 1 of 72ab7f8: never another head's Ready). Of each head: the Ready that wrote (`done`),
+else one that may have written (Review 1 of 72ab7f8, ADR-1298: `failed` - a timeout or transport error after the
+POST -, `refused:github_5xx` - a gateway status after the mutation -, or a claim older than `CLAIM_WINDOW` without an
+outcome, `stuck` - the hub stopped after the write), else one still in flight (a younger claim), else the newest
+other (a clear refusal, `stale`, or an intent not yet claimed). Its head, the time of its claim, the time of its
+newest row, whether it wrote, whether it has an outcome at all, its key (the compensation's `detail.readied_key`),
+whether its outcome is unclear, and when it was recorded."""
 REVERT_RECORDED = (
     "SELECT count(DISTINCT i.id), bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed')"
     " FROM hub.core_pull_intent i LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
@@ -298,20 +300,27 @@ ended without its write (conclusive), or it cannot be told yet (keep looking, bo
 
 
 def revert(  # noqa: PLR0911 - one fallback, its answers in their order
-    connection: Connection, repo_id: UUID, number: int, head_sha: str, *, now: datetime
+    connection: Connection, repo_id: UUID, number: int, head_sha: str, *, readied: str, now: datetime
 ) -> str:
     """The fallback compensation of a Ready that reached a newer head (ADR-1298: no unreviewed head may leave draft;
-    Review 1 of #1939 and of 8340779). The job records the compensation itself from GitHub's answer to the Ready
-    (`prflow.ready._reverted`); this look from auto-merge's report serves an answer without the head, and tells the
-    task (`automerge.store._reverted`) of either.
+    Review 1 of #1939 and of 8340779). The job records the compensation itself from GitHub's answer to the Ready, or
+    for a Ready whose outcome does not say whether it wrote (`prflow.ready._reverted`); this look from auto-merge's
+    report serves an answer without the head, and tells the task (`automerge.store._reverted`) of either. `readied` is
+    the head key the link's state marks readied (`hubfacts.head_key`, Review 1 of 72ab7f8): only a Ready of exactly
+    that head counts, never another head's.
 
-    - `SETTLED` (conclusive): the pull request is closed or not in the reader's row, no hub Ready of another head ran,
-      it ended without the write, the reader saw someone else's Ready (`SEEN_READY`), or the compensation ended without
-      its write (`stale`, `refused:<code>`, `failed`); also once the newest row of that Ready is older than
-      `store.LIVE_WINDOW` while it still cannot be told.
+    - `SETTLED` (conclusive): the pull request is closed or not in the reader's row, no hub Ready of the marked head is
+      recorded within the window, it ended clearly without the write (`stale`, a refusal other than a gateway status),
+      the reader saw someone else's Ready (`SEEN_READY`), or the compensation ended without its write (`stale`,
+      `refused:<code>`, `failed`); also once the newest row of that Ready, or its record while it is not claimed yet,
+      is older than `store.LIVE_WINDOW` while it still cannot be told.
+    - A Ready that may have written (`failed`, `refused:github_5xx`, a claim older than `CLAIM_WINDOW` without an
+      outcome) counts as one that wrote without naming the head (Review 1 of 72ab7f8): it goes through the reader's
+      checks below like `done`.
     - `REVERTED`: the compensation of that Ready and `head_sha` (`REVERT_RECORDED`) was written back to draft (`done`,
       Review 1 of 5e62e4d: the task is told only what happened).
-    - `OPEN`: the Ready is still in flight (claimed without an outcome), the reader's row does not show `head_sha` yet,
+    - `OPEN`: the Ready is recorded but not claimed yet, or still in flight (a claim younger than `CLAIM_WINDOW`), the
+      reader's row does not show `head_sha` yet,
       or still shows the draft (the delivery of the push came before the one of the Ready), or the compensation is
       recorded - by the job, or now: one `draft_hold` intent of the mode `hub` for `head_sha`, keyed by the readied
       head (`prflow.ready.compensation`, so once, whatever head a later push brought) - and has no outcome yet: looked
@@ -323,18 +332,26 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
     pull = pull_store.read_pull(connection, repo_id, number)
     if pull is None or pull.view.state != "open":
         return SETTLED
-    readied = connection.execute(
-        READIED_BEFORE, (repo_id, number, head_sha, now - 2 * pull_store.LIVE_WINDOW)
-    ).fetchone()
-    if readied is None:
+    params = {
+        "repo": repo_id,
+        "number": number,
+        "head": head_sha,
+        "since": now - 2 * pull_store.LIVE_WINDOW,
+        "stuck": now - CLAIM_WINDOW,
+    }
+    rows = connection.execute(READIED_BEFORE, params).fetchall()
+    found = next((row for row in rows if hubfacts.head_key(repo_id, number, str(row[0])) == readied), None)
+    if found is None:
         return SETTLED
-    head, start, ran, done, ended = str(readied[0]), readied[1], readied[2], bool(readied[3]), bool(readied[4])
+    head, start, ran, done, ended = str(found[0]), found[1], found[2], bool(found[3]), bool(found[4])
+    if start is None:  # recorded, not claimed yet
+        return OPEN if now - found[7] <= pull_store.LIVE_WINDOW else SETTLED
     waiting = OPEN if now - ran <= pull_store.LIVE_WINDOW else SETTLED
-    if not done:
+    if not (done or bool(found[6]) or (not ended and now - start > CLAIM_WINDOW)):
         return SETTLED if ended else waiting
     if pull.view.head_sha != head_sha:
         return waiting
-    key, detail = ready_job.compensation(pull.full_name, number, head, str(readied[5]))
+    key, detail = ready_job.compensation(pull.full_name, number, head, str(found[5]), unclear=not done)
     recorded = connection.execute(REVERT_RECORDED, (pull.org_id, key)).fetchone()
     if recorded is not None and recorded[0]:
         if recorded[1]:
@@ -342,12 +359,18 @@ def revert(  # noqa: PLR0911 - one fallback, its answers in their order
         return SETTLED if recorded[2] else waiting  # it ended without the write, or waits for its run
     if pull.view.draft:
         return waiting
-    params = {"repo": repo_id, "number": number, "start": start, "until": ran + CLAIM_WINDOW}
-    seen = connection.execute(SEEN_READY, params).fetchone()
-    if seen is not None and seen[0]:
+    if seen_ready(connection, repo_id, number, start, ran):
         return SETTLED
     pull_store.record_new(connection, pull, [plan.Intent(REVERT, key, head_sha, detail)], now, mode=MODE)
     return waiting  # recorded now: told once the job wrote it
+
+
+def seen_ready(connection: Connection, repo_id: UUID, number: int, start: datetime, ran: datetime) -> bool:
+    """Someone else's hand took the pull request out of draft (`SEEN_READY`) for a Ready claimed at `start` whose newest
+    run row is at `ran`."""
+    params = {"repo": repo_id, "number": number, "start": start, "until": ran + CLAIM_WINDOW}
+    seen = connection.execute(SEEN_READY, params).fetchone()
+    return seen is not None and bool(seen[0])
 
 
 def writes_for(org: UUID) -> bool:

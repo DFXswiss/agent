@@ -112,10 +112,24 @@ The outcome of a hub Ready is recorded at the end of its write (`ran_at`), its c
 
 Only for an answer without the head does auto-merge's report fall back to the reader (`readying.revert`), for a link
 whose state marks an older head readied.
-It looks at the newest readied head and, of it, at the Ready that wrote, else at one still being written, else at the
-newest that ended (`readying.READIED_BEFORE`), so another Ready of the same head that ended stale or failed never hides
-a Ready that wrote or is still writing; for one still being written the look waits for its outcome, at most
-`store.LIVE_WINDOW` from its claim.
+It looks only at the head the link's state marks readied (its head key), never at another head's Ready, and of that
+head at the Ready that wrote, else at one that may have written, else at one still being written, else at the newest
+other (`readying.READIED_BEFORE`); a Ready only recorded, not claimed yet, keeps the look open for at most
+`store.LIVE_WINDOW`.
+
+A Ready whose outcome does not say whether it wrote counts as an answer without the head: `failed` (a timeout or a
+transport error after the POST), `refused:github_5xx` (a gateway status after the mutation) and a claim older than
+`readying.CLAIM_WINDOW` without an outcome (the hub stopped after the write).
+GitHub may have carried such a Ready out, so it is never settled for its outcome alone; clear refusals (4xx,
+`graphql_error`) and `stale` are.
+The job records a compensation for its own `failed` or `refused:github_5xx` Ready in the outcome's transaction
+(`detail.unclear`, keyed per Ready), for every pull request whether or not a link of auto-merge watches it: it waits
+while the reader shows the readied head, is written back to draft only for a newer head the reader shows out of draft
+by the race, and is `stale` when the reader saw the readied head leave draft before the newer head (the Ready wrote
+there and the push came later) or someone else's Ready after it (`readying.SEEN_READY`, with the same `CLAIM_WINDOW`
+bound as the fallback).
+A claim without any outcome is seen only by the fallback, so only for a pull request a link of auto-merge watches; a
+pull request no link watches keeps such a newer head ready until a person or the task's next Ready decides it.
 Its answer has three values: `reverted` (the compensation was written, `done`: told once, the mark dropped),
 `settled` (nothing to compensate, or the compensation ended without its write: the mark dropped) and `open` (the
 Ready still in flight, the reader's row does not show the newer head out of draft yet - its delivery of the push may

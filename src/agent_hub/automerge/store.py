@@ -1669,7 +1669,7 @@ def _reverted(connection: Connection, decision: Decision, kept: hubfacts.Kept | 
         return
     if state.head_sha is None:
         return
-    found = readying.revert(connection, kept.repo_id, kept.number, state.head_sha, now=now)
+    found = readying.revert(connection, kept.repo_id, kept.number, state.head_sha, readied=state.readied, now=now)
     if found == readying.OPEN:
         return
     decision.state = replace(state, readied=None)

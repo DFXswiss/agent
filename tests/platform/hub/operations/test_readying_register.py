@@ -651,6 +651,11 @@ def _change(ops: Ops, repo: UUID, kind: str, *, old: str, new: str, at: Any) -> 
     )
 
 
+def READIED(repo: UUID) -> str:
+    """The head key the link's state marks readied in these tests: `HEAD` (`hubfacts.head_key`)."""
+    return hubfacts.head_key(repo, 7, HEAD)
+
+
 READS: dict[str, tuple[tuple[str, int], ...]] = {
     "one_read": (("false", 30),),
     "delivered_after_the_head": (("false", 35),),
@@ -691,9 +696,13 @@ def test_a_ready_that_reached_a_newer_head_is_compensated_once(ops: Ops, facts: 
     _change(ops, repo, "head", old=HEAD, new=newer, at=later)
     found = readying.OPEN if recorded else readying.SETTLED  # recorded now, told only once it is written
     with ops.hub.pool.connection() as connection:
-        assert readying.revert(connection, repo, 7, newer, now=later) == found
-        assert readying.revert(connection, repo, 7, newer, now=later) == found  # recorded once, answered alike
-        assert readying.revert(connection, repo, 7, HEAD, now=later) == readying.SETTLED  # no Ready of another head
+        assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=later) == found
+        assert (
+            readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=later) == found
+        )  # recorded once, answered alike
+        assert (
+            readying.revert(connection, repo, 7, HEAD, readied=READIED(repo), now=later) == readying.SETTLED
+        )  # no Ready of another head
     reverts = [row for row in intents(ops) if row[0] == "draft_hold"]
     assert reverts == ([("draft_hold", "hub", newer, "revert")] if recorded else [])
 
@@ -727,16 +736,20 @@ def test_the_fallback_keeps_looking_while_the_reader_cannot_tell(ops: Ops, facts
     _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=1))
     soon, late = now + timedelta(seconds=5), now + pull_store.LIVE_WINDOW + timedelta(seconds=10)
     with ops.hub.pool.connection() as connection:
-        assert readying.revert(connection, repo, 7, newer, now=soon) == readying.OPEN  # the write is in flight
-        assert readying.revert(connection, repo, 7, newer, now=late) == readying.SETTLED
+        assert (
+            readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=soon) == readying.OPEN
+        )  # the write is in flight
+        assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=late) == readying.SETTLED
     _readied_outcome(ops, "done", now + timedelta(seconds=2))
     with ops.hub.pool.connection() as connection:
-        assert readying.revert(connection, repo, 7, newer, now=soon) == readying.OPEN  # the reader shows the draft
-        assert readying.revert(connection, repo, 7, newer, now=late) == readying.SETTLED
+        assert (
+            readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=soon) == readying.OPEN
+        )  # the reader shows the draft
+        assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=late) == readying.SETTLED
     ops.desk.execute("UPDATE hub.core_pull SET draft = false")
     _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=3))
     with ops.hub.pool.connection() as connection:
-        assert readying.revert(connection, repo, 7, newer, now=soon) == readying.OPEN
+        assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=soon) == readying.OPEN
     assert [row for row in intents(ops) if row[0] == "draft_hold"] == [("draft_hold", "hub", newer, "revert")]
 
 
@@ -813,7 +826,7 @@ def test_a_second_ready_of_the_head_that_ended_after_the_write_never_hides_it(
     _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=1))
     _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=3))
     with ops.hub.pool.connection() as connection:
-        found = readying.revert(connection, repo, 7, newer, now=now + timedelta(seconds=30))
+        found = readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=now + timedelta(seconds=30))
     assert found == (readying.REVERTED if path == "job" else readying.OPEN)
     reverts = ops.desk.rows("SELECT head_sha, detail FROM hub.core_pull_intent WHERE kind = 'draft_hold'")
     assert [(str(row[0]), row[1]["readied_key"]) for row in reverts] == [(newer, str(wrote))]
@@ -852,7 +865,10 @@ def test_a_ready_still_writing_is_never_hidden_by_a_later_ended_ready_of_its_hea
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", newer)
     _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=1))
     with ops.hub.pool.connection() as connection:
-        assert readying.revert(connection, repo, 7, newer, now=now + timedelta(seconds=10)) == readying.OPEN
+        assert (
+            readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=now + timedelta(seconds=10))
+            == readying.OPEN
+        )
     assert [row for row in intents(ops) if row[0] == "draft_hold"] == []
     ops.desk.execute(
         "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'done', %s)",
@@ -863,9 +879,122 @@ def test_a_ready_still_writing_is_never_hidden_by_a_later_ended_ready_of_its_hea
     )
     _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=13))  # the race's own
     with ops.hub.pool.connection() as connection:
-        assert readying.revert(connection, repo, 7, newer, now=now + timedelta(seconds=20)) == readying.OPEN
+        assert (
+            readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=now + timedelta(seconds=20))
+            == readying.OPEN
+        )
     reverts = ops.desk.rows("SELECT head_sha, detail FROM hub.core_pull_intent WHERE kind = 'draft_hold'")
     assert [(str(row[0]), row[1]["readied_key"]) for row in reverts] == [(newer, str(writing))]
+
+
+UNCLEAR = {
+    "failed": (("claimed", 0), ("failed", 3)),
+    "refused:github_502": (("claimed", 0), ("refused:github_502", 3)),
+    "claim_without_an_outcome": (("claimed", 0),),
+    "refused:github_403": (("claimed", 0), ("refused:github_403", 3)),
+    "refused:graphql_error": (("claimed", 0), ("refused:graphql_error", 3)),
+    "stale": (("stale", 0),),
+}
+"""The run rows of the readied Ready of each case (outcome, seconds after its claim)."""
+
+
+@pytest.mark.parametrize("case", list(UNCLEAR))
+def test_a_ready_whose_outcome_does_not_say_whether_it_wrote_counts_as_one_without_the_head(
+    ops: Ops, facts: Any, case: str
+) -> None:
+    """Review 1 of 72ab7f8 (ADR-1298): after `failed` (a timeout after the POST), `refused:github_5xx` (a gateway status
+    after the mutation) or a claim older than `CLAIM_WINDOW` without an outcome (the hub stopped after the write)
+    GitHub may have carried the Ready out. The fallback sends such a Ready through the reader's checks like one that
+    wrote without naming the head: the reader shows the newer head out of draft by the race, so the compensation is
+    recorded (`OPEN` until it is written, keyed for that Ready). A clear refusal (4xx, `graphql_error`) or `stale`
+    stays `SETTLED`, at once and later."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    newer = "b" * 40
+    org, readied_key = _readied(ops, repo, now)
+    for outcome, seconds in UNCLEAR[case]:
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+            new_id(),
+            org,
+            readied_key,
+            outcome,
+            now + timedelta(seconds=seconds),
+        )
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", newer)
+    _change(ops, repo, "head", old=HEAD, new=newer, at=now + timedelta(seconds=1))
+    _change(ops, repo, "draft", old="true", new="false", at=now + timedelta(seconds=4))  # the race's own
+    written = case in ("failed", "refused:github_502", "claim_without_an_outcome")
+    at = now + readying.CLAIM_WINDOW + timedelta(seconds=10)  # the claim alone is older than the claim's window
+    with ops.hub.pool.connection() as connection:
+        found = readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=at)
+    assert found == (readying.OPEN if written else readying.SETTLED)
+    reverts = ops.desk.rows("SELECT head_sha, detail FROM hub.core_pull_intent WHERE kind = 'draft_hold'")
+    expected = [(newer, str(readied_key), True)] if written else []
+    assert [(str(row[0]), row[1]["readied_key"], row[1].get("unclear")) for row in reverts] == expected
+    key, _ = ready_job.compensation(REPO, 7, HEAD, str(readied_key), unclear=True)
+    assert ops.desk.rows("SELECT count(*) FROM hub.core_pull_intent WHERE key = %s", key) == [(1 if written else 0,)]
+
+
+def test_the_fallback_answers_only_for_the_head_the_link_marks_readied(ops: Ops, facts: Any) -> None:
+    """Review 1 of 72ab7f8: the link marks `HEAD` readied, whose hub Ready is recorded but not claimed yet, while an
+    older head's Ready and its compensation were written within twice `store.LIVE_WINDOW`. The fallback takes only
+    the marked head's Ready: `OPEN` while it waits within `store.LIVE_WINDOW` (never a false `REVERTED` of the other
+    head's compensation), `SETTLED` once that is past, and `SETTLED` for a head the link marks that has no Ready."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+    newer, older = "b" * 40, "9" * 40
+    org = UUID(ops.desk.org)
+    older_key = "d" * 64
+    for key, head, recorded in ((older_key, older, now - timedelta(minutes=30)), ("c" * 64, HEAD, now)):
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
+            " recorded_at) VALUES (%s, %s, %s, 7, %s, 'ready', %s, 'hub', '{}'::jsonb, %s)",
+            new_id(),
+            org,
+            repo,
+            head,
+            key,
+            recorded,
+        )
+    for outcome, seconds in (("claimed", 0), ("done", 3)):
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+            new_id(),
+            org,
+            older_key,
+            outcome,
+            now - timedelta(minutes=30) + timedelta(seconds=seconds),
+        )
+    compensated, detail = ready_job.compensation(REPO, 7, older, older_key)
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, 7, %s, 'draft_hold', %s, 'hub', %s, %s)",
+        new_id(),
+        org,
+        repo,
+        newer,
+        compensated,
+        json.dumps(detail),
+        now - timedelta(minutes=29),
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'done', %s)",
+        new_id(),
+        org,
+        compensated,
+        now - timedelta(minutes=28),
+    )
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", newer)
+    with ops.hub.pool.connection() as connection:
+        assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=now) == readying.OPEN
+        late = now + pull_store.LIVE_WINDOW + timedelta(seconds=1)
+        assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=late) == readying.SETTLED
+        unmarked = hubfacts.head_key(repo, 7, "8" * 40)
+        assert readying.revert(connection, repo, 7, newer, readied=unmarked, now=now) == readying.SETTLED
+    assert len([row for row in intents(ops) if row[0] == "draft_hold"]) == 1
 
 
 def test_a_ready_that_ended_without_the_write_is_settled(ops: Ops, facts: Any) -> None:
@@ -875,7 +1004,7 @@ def test_a_ready_that_ended_without_the_write_is_settled(ops: Ops, facts: Any) -
     _readied(ops, repo, now, "claimed", "stale")
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false", "b" * 40)
     with ops.hub.pool.connection() as connection:
-        assert readying.revert(connection, repo, 7, "b" * 40, now=now) == readying.SETTLED
+        assert readying.revert(connection, repo, 7, "b" * 40, readied=READIED(repo), now=now) == readying.SETTLED
 
 
 @pytest.mark.parametrize(
@@ -925,5 +1054,5 @@ def test_a_compensation_the_job_recorded_from_githubs_answer_is_told_only_once_i
         )
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, draft = true", newer)
     with ops.hub.pool.connection() as connection:
-        assert readying.revert(connection, repo, 7, newer, now=now) == found
+        assert readying.revert(connection, repo, 7, newer, readied=READIED(repo), now=now) == found
     assert len([row for row in intents(ops) if row[0] == "draft_hold"]) == 1

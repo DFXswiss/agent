@@ -2583,7 +2583,8 @@ def test_a_ready_that_reached_a_newer_head_is_set_back_to_draft_and_told_once(
     asked: list[str] = []
     answers = [readying.OPEN, readying.REVERTED]
 
-    def revert(connection: Any, repo_id: Any, number: int, head_sha: str, *, now: Any) -> str:
+    def revert(connection: Any, repo_id: Any, number: int, head_sha: str, *, readied: str, now: Any) -> str:
+        assert readied != NEW_HEAD  # the head the link marks readied, never the newer one (Review 1 of 72ab7f8)
         asked.append(head_sha)
         return answers.pop(0)
 

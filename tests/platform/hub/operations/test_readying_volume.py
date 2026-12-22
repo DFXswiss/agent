@@ -62,6 +62,7 @@ from agent_hub.prflow import live
 from agent_hub.prflow import ready as ready_job
 from agent_hub.prflow import store as pull_store
 from tests.platform.hub.conftest import HubDatabase, admin_params
+from tests.platform.hub.operations import test_dispatch_volume as dispatch_volume
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_dispatch_volume import BOUND_S, HubTime, figures, timed
 from tests.platform.hub.operations.test_readying_register import HEAD, REPO, TYPE, EveryOrg, link, seed, target
@@ -287,6 +288,12 @@ def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[str, str, UUID, str]:
     return task, session, repo, wg
 
 
+def revert(connection: Any, repo: UUID, now: Any) -> str:
+    """`readying.revert` for a newer head than the measured `HEAD`, whose hub Readies the link marks readied: it reads
+    every Ready of the pull request in the window and picks the marked head's (`READIED_BEFORE`)."""
+    return readying.revert(connection, repo, 7, "c" * 40, readied=hubfacts.head_key(repo, 7, HEAD), now=now)
+
+
 def generic_plans(connection: Any, statements: dict[str, tuple[str, Any]], repo: UUID, at: Any) -> list[str]:
     """Every statement and `readying.revert` once more with their generic plans (Review 1 of ed870a6): the hub's
     statements run prepared, and PostgreSQL may switch a prepared statement to its generic plan, which knows no
@@ -299,7 +306,7 @@ def generic_plans(connection: Any, statements: dict[str, tuple[str, Any]], repo:
             generic: Callable[[], Any] = functools.partial(connection.execute, statement, params, prepare=True)
             found = figures(f"generic statement {name}", timed(generic))
             over += [f"generic {name}: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
-        found = figures("generic readying.revert", timed(lambda: readying.revert(connection, repo, 7, HEAD, now=at)))
+        found = figures("generic readying.revert", timed(lambda: revert(connection, repo, at)))
         over += [f"generic revert: {ms:.2f} ms" for ms in found["all_ms"] if ms >= BOUND_S * 1000]
     finally:
         connection.execute("RESET plan_cache_mode")
@@ -311,6 +318,10 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
     ops: Ops, seeded: tuple[str, str, UUID, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])  # the coordinator role's writer of every organization
+    # the printed figures name this module's `ROWS` (`AGENT_HUB_READY_VOLUME_ROWS`), not the dispatch test's, and the
+    # seed holds that many links (Review 1 of 72ab7f8: the figure lines printed the dispatch module's default)
+    monkeypatch.setattr(dispatch_volume, "ROWS", ROWS)
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link")[0][0] >= ROWS
     task, session, repo, wg = seeded
     since = ops.hub.clock() - timedelta(hours=SINCE_HOURS)
     try:
@@ -327,7 +338,13 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             "FACTS": (prflow_facts._FACTS, (repo, 7)),
             "READIED_BEFORE": (
                 readying.READIED_BEFORE,
-                (repo, 7, "c" * 40, ops.hub.clock() - 2 * pull_store.LIVE_WINDOW),
+                {
+                    "repo": repo,
+                    "number": 7,
+                    "head": "c" * 40,
+                    "since": ops.hub.clock() - 2 * pull_store.LIVE_WINDOW,
+                    "stuck": ops.hub.clock() - readying.CLAIM_WINDOW,
+                },
             ),
             "SEEN_READY": (
                 readying.SEEN_READY,
@@ -377,7 +394,7 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
             figures("readying.decide (accepted, every statement of H3e)", timed(decided))
             now = ops.hub.clock()
             figures("readying.failed", timed(lambda: readying.failed(connection, repo, 7, HEAD, now)))
-            figures("readying.revert", timed(lambda: readying.revert(connection, repo, 7, HEAD, now=now)))
+            figures("readying.revert", timed(lambda: revert(connection, repo, now)))
             figures(
                 "readying.ordered (records)",
                 timed(lambda: readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now)),

@@ -174,7 +174,9 @@ def test_a_write_that_raises_is_recorded_once(
     orgs, _ = writers(Lifecycle(error))
     assert ready.run_pass(hub_pool, clock(), orgs) == {outcome: 1}
     assert (_runs(owner), _claims(owner)) == ({key: outcome}, {key})
-    assert ready.run_pass(hub_pool, clock(), orgs) == {}
+    # a `failed` Ready may have written: its compensation waits while the reader shows the readied head (never run)
+    assert ready.run_pass(hub_pool, clock(), orgs) == ({"deferred": 1} if outcome == "failed" else {})
+    assert _runs(owner) == {key: outcome}
 
 
 def test_deferred_intents_never_starve_a_newer_one(
@@ -412,6 +414,66 @@ def test_a_ready_github_answers_for_another_head_is_compensated_by_the_job_once(
     assert ready.run_pass(hub_pool, later, again) == {"done": 1}
     assert [(write.kind, write.head_sha) for write in lifecycle.written] == [("draft_hold", NEXT)]
     assert _runs(owner)[expected] == "done"
+
+
+def _head_change(owner: psycopg.Connection[Any], repo: UUID, old: str, new: str, at: datetime) -> None:
+    """One head change of the seeded pull request as the reader records it (`hub.core_pull_change`)."""
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " VALUES (%s, %s, %s, 7, %s, 'head', %s, %s, 'read')",
+        (uuid4(), ORG, repo, at, old, new),
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "later"),
+    [
+        (RuntimeError("read timed out after the POST"), "race"),
+        (live.WriteRefused("github_502"), "race"),
+        (live.WriteRefused("github_502"), "ready_then_push"),
+        (live.WriteRefused("github_403"), None),
+        (live.WriteRefused("graphql_error"), None),
+    ],
+)
+def test_a_ready_whose_outcome_does_not_say_whether_it_wrote_is_compensated_by_the_job(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, error: BaseException, later: str | None
+) -> None:
+    """Review 1 of 72ab7f8 (ADR-1298): the job's own Ready ends `failed` or `refused:github_5xx`, after which GitHub may
+    have carried it out without naming the head. The job records a compensation of that Ready (`detail.unclear`, for
+    every pull request - no auto-merge link here). While the reader shows the readied head it waits; when the reader
+    shows a newer head out of draft by the race it is written back to draft; when the reader saw the readied head
+    leave draft before the newer head (the Ready wrote, the push came later) it is `stale`. A clear refusal (4xx,
+    `graphql_error`) records nothing."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    orgs, _ = writers(Lifecycle(error))
+    ended = clock() + timedelta(seconds=3)
+    outcome = "failed" if isinstance(error, RuntimeError) else f"refused:{error}"
+    assert ready.run_pass(hub_pool, clock(), orgs, lambda: ended) == {outcome: 1}
+    reverts = owner.execute(
+        "SELECT head_sha, mode, key, detail, recorded_at FROM hub.core_pull_intent WHERE kind = 'draft_hold'"
+    ).fetchall()
+    if later is None:
+        assert reverts == []
+        return
+    expected, detail = ready.compensation(REPO, 7, HEAD, key, unclear=True)
+    assert reverts == [(HEAD, "hub", expected, detail, ended)]
+    Fixed.found = dataclasses.replace(CLEAN, review2="missing")  # no clean reviews of the newer head
+    again, lifecycle = writers()
+    after = ended + timedelta(seconds=10)
+    assert ready.run_pass(hub_pool, after, again) == {"deferred": 1}  # the reader shows the readied head
+    if later == "ready_then_push":
+        _change(owner, repo, "false", ended + timedelta(seconds=1))  # the Ready wrote at the readied head
+    _head_change(owner, repo, HEAD, NEXT, ended + timedelta(seconds=2))
+    if later == "race":
+        _change(owner, repo, "false", ended + timedelta(seconds=3))  # the race's own
+    owner.execute("UPDATE hub.core_pull SET head_sha = %s, draft = false WHERE repo_id = %s", (NEXT, repo))
+    found = "done" if later == "race" else "stale"
+    assert ready.run_pass(hub_pool, after, again) == {found: 1}
+    assert _runs(owner)[expected] == found
+    assert [(write.kind, write.head_sha) for write in lifecycle.written] == (
+        [("draft_hold", NEXT)] if later == "race" else []
+    )
 
 
 def test_the_lifecycle_writer_answers_the_head_github_marked_ready() -> None:

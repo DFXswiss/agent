@@ -185,6 +185,24 @@ def _changed(connection: Any, row: Sequence[Any]) -> bool:
     return bool(connection.execute(DRAFT_SINCE, params).fetchone()[0])
 
 
+RUN_TIMES = "SELECT min(ran_at), max(ran_at) FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s"
+"""The claim and the newest row of one Ready's runs (the run's unique key)."""
+
+
+def _seen(connection: Any, row: Sequence[Any], seen_ready: Callable[..., bool]) -> bool:
+    """For a compensation of a Ready whose outcome does not say whether it wrote (`detail.unclear`, Review 1 of
+    72ab7f8): the reader saw the readied head leave draft before a newer head, or someone else's Ready after it
+    (`readying.seen_ready`) - then the Ready wrote at the readied head, or never, and a newer head is a later push of
+    the task's own. A compensation of a Ready that named the newer head asks nothing (False)."""
+    detail = row[6]
+    if not (isinstance(detail, dict) and detail.get("unclear") is True):
+        return False
+    times = connection.execute(RUN_TIMES, (row[0], _readied_head(row, "readied_key"))).fetchone()
+    if times is None or times[0] is None:
+        return False
+    return seen_ready(connection, row[1], int(row[2]), times[0], times[1])
+
+
 def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | None:
     """The revalidation of a compensation (`REVERT`, Review 1 of c1d150c, 5e62e4d and ed870a6) against the reader's
     current head: `stale` when the reader saw a draft change of the pull request at or after the intent was recorded
@@ -194,7 +212,7 @@ def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | No
     draft). Facts that are missing or not of the head never keep an unreviewed head ready."""
     from agent_hub.operations import readying  # noqa: PLC0415 - `operations` imports this package
 
-    if _changed(connection, row):
+    if _changed(connection, row) or _seen(connection, row, readying.seen_ready):
         return "stale"
     try:
         with connection.transaction():  # a savepoint: a failed statement of the assessor never ends the claim
@@ -279,22 +297,39 @@ def _written(writers: live.OrgWriters, write: live.Write) -> tuple[str, str | No
     return "done", answered if isinstance(answered, str) else None
 
 
-def compensation(full_name: str, number: int, readied: str, readied_key: str) -> tuple[str, dict[str, str]]:
+def unclear(outcome: str) -> bool:
+    """An outcome after which GitHub may have carried out the Ready (Review 1 of 72ab7f8, ADR-1298): `failed` (a timeout
+    or transport error after the POST) or `refused:github_5xx` (a gateway status after the mutation)."""
+    return outcome == "failed" or outcome.startswith("refused:github_5")
+
+
+def compensation(
+    full_name: str, number: int, readied: str, readied_key: str, *, unclear: bool = False
+) -> tuple[str, dict[str, Any]]:
     """The key and detail of the compensation of the hub's Ready of `readied` that reached another head: one per
     readied head whatever head it reached or the reader shows later (Review 1 of ed870a6: a second push follows the
     reader's current head, `_allowed_now`), the same key `readying.revert` records, so it is recorded once by whichever
     finds it first. The detail names exactly the Ready that wrote (`readied_key`, Review 1 of 2c4f3cb), whose claim
     `DRAFT_SINCE` counts the race's own change from."""
-    key = plan.intent_key(full_name, number, readied, REVERT, "revert")
-    return key, {"origin": "revert", "readied_head": readied, "readied_key": readied_key}
+    # one per readied head for a Ready that wrote; one per Ready for one whose outcome does not say whether it wrote, so
+    # a later Ready of the same head that writes and names another head still records its own
+    key = plan.intent_key(full_name, number, readied, REVERT, f"revert-unclear:{readied_key}" if unclear else "revert")
+    detail: dict[str, Any] = {"origin": "revert", "readied_head": readied, "readied_key": readied_key}
+    if unclear:
+        detail["unclear"] = True  # a Ready whose outcome does not say whether it wrote (`_reviewed`, `SEEN_READY`)
+    return key, detail
 
 
-def _reverted(connection: Any, row: Sequence[Any], write: live.Write, answered: str, at: datetime) -> bool:
+def _reverted(
+    connection: Any, row: Sequence[Any], write: live.Write, answered: str, at: datetime, *, unsure: bool = False
+) -> bool:
     """Step 3 of a Ready GitHub answered for another head than the intent's (a push between the revalidation and the
     write; the mutation takes no expected head, ADR-1298): one `draft_hold` intent of the mode `hub` for exactly the
     answered head, in the outcome's transaction, for every pull request the hub readied - auto-merge's link or not.
-    The next pass writes it back to draft after `_reviewed`. Whether it was new."""
-    key, detail = compensation(write.repo, write.number, write.head_sha, str(row[5]))
+    With `unsure` the Ready's outcome does not say whether it wrote (`unclear`, Review 1 of 72ab7f8): the intent names
+    the readied head and is written only for a newer head the reader shows out of draft by the race (`_behind`,
+    `_reviewed`). The next pass writes it back to draft after `_reviewed`. Whether it was new."""
+    key, detail = compensation(write.repo, write.number, write.head_sha, str(row[5]), unclear=unsure)
     added = connection.execute(
         store._RECORD,
         (uuid7(), row[0], row[1], int(row[2]), answered, REVERT, key, MODE, json.dumps(detail, sort_keys=True), at),
@@ -324,6 +359,8 @@ def _one(
                 connection.execute(live._RUN, (uuid7(), cast(UUID, row[0]), row[5], outcome, ended))
                 if outcome == "done" and write.kind == READY and answered is not None and answered != write.head_sha:
                     _reverted(connection, row, write, answered, ended)
+                elif write.kind == READY and unclear(outcome):
+                    _reverted(connection, row, write, write.head_sha, ended, unsure=True)
     except Exception:  # one intent's failure is logged and never stops the others; a claim is never run again
         LOG.exception("prflow.ready key=%s failed", row[5])
         outcome = "error"
