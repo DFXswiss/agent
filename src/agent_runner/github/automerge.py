@@ -71,11 +71,14 @@ longer awaits it ("Settled"). The wipe of a closed task keeps the task's rows un
 (`agent_runner.taskwipe.wipe`, gate `auto_merge`), unless the device recorded the task `gone`: the hub never ends an
 attempt of a task the device may no longer read, so those rows go with the wipe.
 
-**Consumer** (incident of 2026-12-15): the round's reads of a link (an outcome settled from the pull request, the
-dispatch, the Ready marking; the facts are the hub's, ADR-1316 P5) are the type of work `KIND` (`quota.CALLER`, set by
-`watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: nobody waits for them at the moment, so they wait below the
-background floor like the keeper's, and the meter counts them as their own consumer
-(`agent_runner_github_requests_total{type="auto_merge"}`).
+**Consumer** (incident of 2026-12-15): the round's reads of a link (an outcome settled from the pull request; the
+facts are the hub's, ADR-1316 P5) are the type of work `KIND` (`quota.CALLER`, set by `watch._auto_merge`), one of
+`quota.BACKGROUND_KINDS`: nobody waits for them at the moment, so they wait below the background floor like the
+keeper's, and the meter counts them as their own consumer (`agent_runner_github_requests_total{type="auto_merge"}`).
+The hub's orders for a finished pull request are not such work (incident of 2026-12-22): `ready` and `dispatch` run as
+their own types `READY_TYPE` and `DISPATCH_TYPE`, which are in `quota.WRITE_KINDS`, so their reads of the head, the
+draft and the reviews are the pre-checks of their write and are never held - before, they ran as `other` in the read
+lane, and a held read lost the hub's order of the head.
 
 Nothing is logged with a repository, branch or path.
 """
@@ -97,6 +100,7 @@ from agent_runner.github import (
     keeper,
     ops,
     pull_update,
+    quota,
     ready_rule,
 )
 from agent_runner.github.client import GitHubClient, GitHubError
@@ -594,6 +598,7 @@ async def dispatch(
     if not isinstance(wanted_sha, str) or not ops.SHA_RE.fullmatch(wanted_sha):
         return False  # the head in the clear the hub names (ADR-1316 P5): the device reads no head key of its own
     started = False
+    caller = quota.CALLER.set((DISPATCH_TYPE, target.session_id))  # the write lane (`quota.WRITE_KINDS`)
     try:
         async with merger_client(env, target, order, DISPATCH_TYPE) as (client, _settings):
             pull = ops.obj((await client.request("GET", f"/repos/{target.repo}/pulls/{target.number}")).data)
@@ -622,6 +627,8 @@ async def dispatch(
                 }
             )
         return False
+    finally:
+        quota.CALLER.reset(caller)
     env.log(f"runner.github auto_merge dispatched session_id={target.session_id}")
     return True
 
@@ -645,6 +652,7 @@ async def ready(
     named = isinstance(wanted_sha, str) and ops.SHA_RE.fullmatch(wanted_sha) is not None
     if order.identity_id is None or not keyed or not named:
         return False
+    caller = quota.CALLER.set((READY_TYPE, target.session_id))  # the write lane (`quota.WRITE_KINDS`)
     try:
         async with merger_client(env, target, order, READY_TYPE) as (client, _settings):
             pull = ops.obj((await client.request("GET", f"/repos/{target.repo}/pulls/{target.number}")).data)
@@ -685,6 +693,8 @@ async def ready(
                 }
             )
         return False
+    finally:
+        quota.CALLER.reset(caller)
     env.log(f"runner.github auto_merge readied session_id={target.session_id}")
     return True
 

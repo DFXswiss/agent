@@ -681,6 +681,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the link rows one pasted pull request matches (at most one per readable workgroup and epoch, like LinkForm) ' +
       'and "What is missing" (at most OVERVIEW_LIMIT = 10, the rest on the full lists)',
   },
+  'src/ui/screens/open-pulls/EveryOpenPull.tsx': {
+    count: 2,
+    reason:
+      'the four fixed orders of the list of every open pull request (SORTS) and the blockers of one row, at most the ' +
+      'twelve of the closed enum BLOCKERS (ADR-1516 section 10)',
+  },
   'src/ui/screens/pulls/parts.tsx': {
     count: 1,
     reason: 'the workgroups the user reads as the level bar (navigation, like the phone menu Workgroups.tsx)',
@@ -713,6 +719,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason:
       "the user's own subscriptions that need a login or a check for humans (at most 200, subscriptions-list.response.json)",
+  },
+  'src/ui/subscriptions/OrgSubscriptions.tsx': {
+    count: 2,
+    reason:
+      'the organisations the user is an admin of (a handful) and, on the landing page, the first ten waiting ' +
+      'subscriptions of one (OVERVIEW_LIMIT); the full list of all of them is a WindowedList (ADR-1892)',
   },
   'src/ui/subscriptions/FreePreview.tsx': {
     count: 3,

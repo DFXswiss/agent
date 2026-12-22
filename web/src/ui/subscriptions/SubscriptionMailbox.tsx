@@ -7,6 +7,7 @@ import { checkProgress, startCheck } from '../../core/credentials/login';
 import {
   type Mailbox,
   noDeviceCause,
+  orgLoginDevices,
   PARALLEL,
   setSubscriptionMailbox,
   subscriptionDevices,
@@ -50,12 +51,16 @@ function CheckOutcome({ prepared }: { readonly prepared: PreparedRequest }) {
 export function SubscriptionMailbox({
   id,
   email,
+  org,
   onChanged,
   onClose,
 }: {
   readonly id: string;
   /** The address of the current own mailbox, null without one. */
   readonly email: string | null;
+  /** The organization that owns the subscription (ADR-1892): an active admin sets, removes and checks its mailbox
+   *  like the owner, sealed under the organization's key and checked on a device of that key. */
+  readonly org?: string;
   readonly onChanged: () => void;
   readonly onClose: () => void;
 }) {
@@ -66,10 +71,10 @@ export function SubscriptionMailbox({
   const [failure, setFailure] = useState<string | null>(null);
   const [check, setCheck] = useState<PreparedRequest | null>(null);
   const mailbox = mailboxOf(draft);
-  const write = async (value: Parameters<typeof setSubscriptionMailbox>[2]) => {
+  const write = async (value: Mailbox | null) => {
     setFailure(null);
     try {
-      await setSubscriptionMailbox(app.tasks, id, value);
+      await setSubscriptionMailbox(app.tasks, id, value, org);
       onChanged();
       onClose();
     } catch (error) {
@@ -80,17 +85,16 @@ export function SubscriptionMailbox({
     setFailure(null);
     setCheck(null);
     try {
-      const found = await subscriptionDevices(app.tasks);
+      const found =
+        org === undefined ? await subscriptionDevices(app.tasks) : await orgLoginDevices(app.tasks, org, true);
       // `parallel` names a preselected device that reads the subscription's own mailbox
       const device = found.parallel ? found.preselected : null;
       // without one: a missing login program is named (such a device takes no mailbox check of a subscription either)
-      if (device === null)
-        return setFailure(
-          (await noDeviceCause(app.tasks, PARALLEL)) === 'login_cli_missing'
-            ? LOGIN_CLI_MISSING
-            : 'no_device_available',
-        );
-      setCheck(await startCheck(app.tasks, device, 'mailbox', id));
+      if (device === null) {
+        const cause = 'cause' in found ? found.cause : await noDeviceCause(app.tasks, PARALLEL);
+        return setFailure(cause === 'login_cli_missing' ? LOGIN_CLI_MISSING : 'no_device_available');
+      }
+      setCheck(await startCheck(app.tasks, device, 'mailbox', id, org));
     } catch (error) {
       setFailure(requestErrorCode(error));
     }

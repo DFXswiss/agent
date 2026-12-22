@@ -147,6 +147,66 @@ def test_boundary_is_cached_for_the_ttl() -> None:
     assert asyncio.run(twice()) == [True, True, False]
 
 
+def test_boundary_reads_the_slot_uids_once_while_the_filter_holds() -> None:
+    """2026-12-22: `opendirectoryd` of a production runner device answered no lookup for 13 hours. Every check read each
+    slot's UID with `id -u <account>`, a directory lookup, every minute (red before: the second check below ran both
+    again); a stalled lookup would end the check fail-closed and tear every work VM down. The UIDs are kept while the
+    filter holds; a check that finds a problem - or a UID the anchor refuses - reads them afresh the next time."""
+    run = FakeRun(healthy())
+    boundary = Boundary(boundary_config(), SLOTS, run, watcher_state=watching())
+    reads = ("/usr/bin/id", "-u")
+
+    def uid_reads() -> int:
+        return sum(1 for argv, _ in run.calls if argv[:2] == reads)
+
+    async def rounds() -> list[bool]:
+        results = [await boundary()]
+        assert (uid_reads(), boundary.uids) == (2, {"agentwvm00": 601, "agentwvm01": 602})
+        boundary.checked_at -= service.BOUNDARY_TTL
+        results.append(await boundary())
+        assert uid_reads() == 2  # no lookup: the filter held
+        run.answers[(*SUDO, "/sbin/pfctl", "-s", "info")] = (0, "Status: Disabled\n")
+        boundary.checked_at -= service.BOUNDARY_TTL
+        results.append(await boundary())
+        assert (uid_reads(), boundary.uids) == (2, {})  # a problem: forgotten
+        run.answers[(*SUDO, "/sbin/pfctl", "-s", "info")] = (0, "Status: Enabled\n")
+        run.answers[(*reads, "agentwvm01")] = (0, "601\n")  # the same UID twice: the anchor refuses it
+        boundary.checked_at -= service.BOUNDARY_TTL
+        results.append(await boundary())
+        assert (uid_reads(), boundary.uids) == (4, {})
+        return results
+
+    assert asyncio.run(rounds()) == [True, True, False, False]
+
+
+class Racing(dict[str, int]):
+    """The shared UID cache of a `Boundary` that another check empties right after each read of it (two checks run
+    in threads of their own past the TTL)."""
+
+    def __contains__(self, key: object) -> bool:
+        found = super().__contains__(key)
+        self.clear()
+        return found
+
+    def get(self, key: str, default: int | None = None) -> int | None:  # type: ignore[override]
+        found = super().get(key, default)
+        self.clear()
+        return found
+
+
+def test_a_uid_cache_emptied_during_a_check_never_raises() -> None:
+    """A check that empties the cache between another check's look into it and its use of the UID: the other check
+    still answers from what it read (red before: `KeyError` out of a fail-closed function)."""
+    run = FakeRun(healthy())
+    cache = Racing({"agentwvm00": 601, "agentwvm01": 602})
+    status = service.boundary_status(SLOTS, run, watching(), cache)
+    expected = service.boundary_status(SLOTS, FakeRun(healthy()), watching())
+    assert status == expected
+    assert [argv for argv, _ in run.calls if argv[:2] == ("/usr/bin/id", "-u")] == [("/usr/bin/id", "-u", "agentwvm01")]
+    assert "agentwvm01" in cache  # the read UID was stored; the look empties it (the race the old `in` test lost)
+    assert cache == {}
+
+
 @pytest.mark.parametrize(("test_mode", "expected"), [(True, True), (False, False), (None, False)])
 def test_boundary_in_self_mode_needs_no_filter(test_mode: bool | None, expected: bool) -> None:
     ok, run, boundary = check({}, workvm_slots_self=True, test_mode=test_mode)
@@ -284,6 +344,42 @@ def test_retired_slots_are_the_ones_the_anchor_file_blocks_entirely(tmp_path: Pa
     assert service._anchor_text(str(anchor)) == text
     assert service._account_of(os.getuid()) is not None
     assert service._account_of(2**31 - 7) is None
+
+
+def test_the_account_of_a_retired_uid_is_asked_in_a_bounded_subprocess() -> None:
+    """2026-12-22: the runner's own `pwd.getpwuid` hung with a stalled directory service, without a time limit. The
+    name is asked with `id -un <uid>` in a subprocess of 10 s; no answer in time (`run_command` answers 1) is
+    unknown."""
+    asked: list[tuple[list[str], float]] = []
+
+    def run(answer: tuple[int, str]) -> Any:
+        def call(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            asked.append((list(argv), timeout))
+            return subprocess.CompletedProcess(list(argv), answer[0], answer[1], "")
+
+        return call
+
+    assert service._account_of(640, run((0, "agentwvm02\n"))) == "agentwvm02"
+    assert service._account_of(640, run((1, ""))) is None  # timed out or unknown
+    assert service._account_of(640, run((0, "\n"))) is None
+    assert asked[0] == (["/usr/bin/id", "-un", "640"], 10.0)
+
+
+def test_the_installed_slots_come_from_the_wrapper_without_a_lookup(tmp_path: Path) -> None:
+    """2026-12-22: every `id -u <account>` of the daemon's start ran into its 10 s limit while the directory service
+    of a production runner device hung (red before: each slot was asked). The UID table the install writes into the
+    wrapper names the installed accounts; only beside an older wrapper are they asked."""
+    slots = accounts.slot_accounts("agent", 4, 47200)
+    text = accounts.wrapper_script({"agentwvm00": 601, "agentwvm01": 602, "agentwvm03": 604})
+    assert accounts.wrapper_accounts(text) == {"agentwvm00": 601, "agentwvm01": 602, "agentwvm03": 604}
+    assert service.installed_slots(slots, lambda: text) == slots[:2]  # from the first one on, as before
+    older = 'user=$(/usr/bin/id -un)\ncase "$user" in\n  agentwvm00|agentwvm01) ;;\n'
+    assert accounts.wrapper_accounts(older) is None
+    assert service.installed_slots(slots, lambda: older) == slots  # asked one by one (`installed`, faked here)
+    wrapper = tmp_path / "wrapper"
+    assert service._wrapper_text(str(wrapper)) == ""
+    wrapper.write_text(text, encoding="utf-8")
+    assert service._wrapper_text(str(wrapper)) == text
 
 
 def test_a_filter_problem_never_gets_the_grace_of_a_missing_watcher() -> None:

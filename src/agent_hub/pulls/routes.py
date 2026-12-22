@@ -12,6 +12,7 @@
 | `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` | `org:member`, the caller's own row: audit `pull_ignore.remove` |
 | `GET /v1/orgs/{org}/pulls/open-counts` | `org:member`: read resource `org.pull_open_counts` (ADR-1516) |
 | `GET /v1/orgs/{org}/pulls/open-list` | `org:member`: read resource `org.pull_open_list` (ADR-1516 section 5) |
+| `GET /v1/orgs/{org}/pulls/open-all` | `org:member`: read resource `org.pull_open_all` (ADR-1516 section 10) |
 | `GET /v1/orgs/{org}/pulls/open-history` | `org:member`: read resource `org.pull_open_history` (`pulls.history`) |
 | `GET /v1/orgs/{org}/pull-overview` | `org:member`: read resource `org.pull_overview` (ADR-1516) |
 | `PUT /v1/orgs/{org}/pull-overview` | `org:admin`: audit `org.pull_overview` (ADR-1516) |
@@ -51,6 +52,7 @@ from uuid import UUID
 from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
+from agent_hub import features
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
@@ -59,7 +61,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
-from agent_hub.pulls import frames, history, ignores, overview, read, sync
+from agent_hub.pulls import every, frames, history, ignores, overview, read, sync
 from agent_hub.pulls.metrics import READ_SECONDS
 from agent_hub.workgroups.routes import path_id
 
@@ -334,6 +336,48 @@ async def get_open_list(
         return overview.open_list(connection, org_id, user, name, after=page_after, now=now, person=found)
 
     return await _read(context, principal, org, "open_list", work)
+
+
+@router.get(
+    "/v1/orgs/{org}/pulls/open-all",
+    auth="browser",
+    right="org:member",
+    read_resource="org.pull_open_all",
+    feature=features.PULLS_ONE_PAGE,
+)
+async def get_open_all(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    kind: str | None = None,
+    repo: str | None = None,
+    state: str | None = None,
+    person: str | None = None,
+    age: str | None = None,
+    sort: str | None = None,
+    after: str | None = None,
+) -> dict[str, Any]:
+    """Every open pull request of the repositories of the overview setting (`agent_hub.pulls.every`, ADR-1516 section
+    10), only while the feature `pulls_one_page` is on: off, the route does not exist."""
+    found = every.Filter(
+        kind=_choice("kind", kind, every.KINDS) or "feature",
+        repo=None if repo is None else cast(str, _match("repo", repo, REPO_RE)).lower(),
+        state=_choice("state", state, every.STATES),
+        person=None if person in (None, every.NONE) else _id("person", person),
+        no_task=person == every.NONE,
+        age=_choice("age", age, tuple(every.AGES)),
+        sort=_choice("sort", sort, every.SORTS) or "newest",
+        after=_id("after", after),
+    )
+    now = context.clock()
+    return await _read(
+        context,
+        principal,
+        org,
+        "open_all",
+        lambda connection, org_id, user: every.open_all(connection, org_id, user, found, now=now),
+    )
 
 
 @router.get(
