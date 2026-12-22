@@ -6,7 +6,7 @@ browser - has exactly one core. The two kinds of test VM keep the sizes of the c
 `test.run` (scope `run`) and the VM of a CI check (scope `ci`), both started by the runner's own executors, never by
 a size a session names. The Claude session hosts (`session_vm_cpus`, the placement of subagents), the login VMs of
 the providers and the dedicated Macs are not touched, and neither is the catalogue `contracts/vm/packages.json` nor a
-device's `WORKVM_MAX_CPUS`.
+device's `decisions.workvm.max_size`.
 
 The hub names the cap in the device state (`work_max_cpus`); the device applies it and has none of its own (rule E-76,
 ADR-820). Switching it off is the one line of the switch in `agent_hub/features.json`: the device state then names null

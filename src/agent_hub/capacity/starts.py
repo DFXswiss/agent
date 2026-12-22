@@ -77,7 +77,7 @@ BACKSTOP = timedelta(seconds=300)
 """The longest a ticket waits for the disk or for the move of its task (`BOUNDED`) from its first poll: then the hub
 ends it with `impossible` and the reason `wait`, whatever another device might give later or however often a move is
 answered `busy` - a wait without an end is a bug (owner, 2026-12-03). It ends the ticket well before the runner's own
-deadline (`WORKVM_QUEUE_SECONDS`, 900 s), so the session learns why at once and asks for less or again on its own
+deadline (`decisions.queue.workvm_s`, 900 s), so the session learns why at once and asks for less or again on its own
 decision, never by a silent repetition."""
 BOUNDED = frozenset({DISK, MOVING})
 """The reasons the backstop bounds: a wait for room that only ending VMs or a move can give. The queue of a device

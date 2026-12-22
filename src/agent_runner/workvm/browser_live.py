@@ -12,8 +12,8 @@ the hint is ignored). A stream:
 3. seals each frame it sends (`crypto.browserframe.seal_frame`, the workgroup's current key and epoch, `seq` the
    browser session's own frame counter `frame_seq`) and posts `{frame}` within the byte budget: after a post of `n`
    bytes the next waits `max(1 / MAX_FPS, n * 8 / (kbps * 1000))` seconds, `kbps` the hub's answer capped by
-   `BROWSER_LIVE_MAX_KBPS`. Only the newest frame that did not fit is kept and posted as soon as the budget allows
-   (a page that stops changing still shows its last state);
+   `decisions.browser.live_max_kbps`. Only the newest frame that did not fit is kept and posted as soon as the budget
+   allows (a page that stops changing still shows its last state);
 4. posts an empty body when it posted nothing for `KEEPALIVE_SECONDS`.
 
 It ends on `409 not_watched`, when its browser session closes or loses its VM (`stop`), when the helper's output ends,

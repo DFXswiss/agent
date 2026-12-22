@@ -1,8 +1,8 @@
 """Warm pool and clone provisioning (docs/platform/spec/05-runner.md sections 3.2, 3.3, 4.5; ADR-009).
 
 `Provisioner.create(golden, pool=..., cpus=N)` makes one VM of N cores, `2048 * N` MiB RAM and `15 * N` GiB disk
-(`agent_runner.vm_size`; a pool VM has the pool's `VM_POOL_CPUS`; the golden has the disk of one package, which the
-clone grows) from the ready golden:
+(`agent_runner.vm_size`; a pool VM has the pool's `decisions.vm_size.cpus`; the golden has the disk of one package,
+which the clone grows) from the ready golden:
 
 1. `limactl clone --tty=false --set .cpus=N --set .memory="XGiB" --set .disk="DGiB" [--set <self-test provisioning>]
    <golden>
@@ -44,9 +44,9 @@ clones while the hub's device state names warm reserve VMs (`warm_pool`, the swi
 `VmEnv.warm_pool`, `VmEnv.pool_size`); otherwise it keeps none, `take` hands none out and `purge` gives back the ready
 ones, and a session's VM is cloned on demand: `refill()` (asynchronous, at most 2 clones in parallel, only while a
 slot is free, never on the hot path), `take(...)` (hot path: the oldest pool VM of the ready golden, only for a
-placement whose `vm_cpus` are the pool's `VM_POOL_CPUS` - another size is cloned fresh -, `POST /v1/assign`, row
-`assigning` -> `running`) and `purge(...)` (pool VMs of a retired golden or of another size than `VM_POOL_CPUS` are
-deleted, so the pool follows the setting, HOT-32).
+placement whose `vm_cpus` are the pool's `decisions.vm_size.cpus` - another size is cloned fresh -, `POST /v1/assign`,
+row `assigning` -> `running`) and `purge(...)` (pool VMs of a retired golden or of another size than
+`decisions.vm_size.cpus` are deleted, so the pool follows the setting, HOT-32).
 
 `VmEnv` bundles every collaborator (Lima, store, settings, token files, guest client factory, clocks, random
 sources, the `vm_state` sink, the log, the usage of other runner areas and the host facts of the capacity report), so
@@ -277,7 +277,7 @@ CONTAINER_GROWTH = "disk_container_growth_mib"
 @dataclass(frozen=True)
 class VmSettings:
     cpus: int
-    """The cores of a pool VM (`VM_POOL_CPUS`); a new workgroup VM has the `vm_cpus` of its placement."""
+    """The cores of a pool VM (`decisions.vm_size.cpus`); a new workgroup VM has the `vm_cpus` of its placement."""
     memory_mib: int
     """The RAM of a pool VM: twice its cores in GiB (`agent_runner.vm_size`)."""
     disk_gib: int
@@ -317,7 +317,8 @@ class VmSettings:
         return vm_size.disk_gib(cpus, self.vm_class)
 
     def current_size(self, row: VmRow) -> bool:
-        """True when the VM has the pool's size (`VM_POOL_CPUS`; HOT-32: a pool VM of an older size is replaced)."""
+        """True when the VM has the pool's size (`decisions.vm_size.cpus`; HOT-32: a pool VM of an older size is
+        replaced)."""
         return has_size(row, self.cpus, self.vm_class)
 
 
@@ -783,7 +784,7 @@ class Provisioner:
         disk_gib: int | None = None,
     ) -> str:
         """Provision a VM of `cpus` cores (a size of the device class's table - 1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on
-        M5 -, with RAM and disk from that row; None: the pool's `VM_POOL_CPUS`); returns its
+        M5 -, with RAM and disk from that row; None: the pool's `decisions.vm_size.cpus`); returns its
         Lima name. Retries once under a new name, then `vm_start_failed`. `disk_gib` is the clone's disk as the caller
         booked it (`clone_disk_gib`); None: read here the same way.
 
@@ -1095,7 +1096,7 @@ class Pool:
     async def take(self, golden: GoldenRef, org_id: str, wg_id: str, cpus: int | None = None) -> VmRow | None:
         """Hot path: assign the oldest pool VM of `golden` and of the pool's size to the workgroup; None when the pool
         has none, or when the placement asks for another size (`cpus`, the hub's `vm_cpus`, not the pool's
-        `VM_POOL_CPUS`: such a VM is cloned fresh).
+        `decisions.vm_size.cpus`: such a VM is cloned fresh).
 
         A pool VM that refuses the assignment or does not answer is deleted and the next one is tried, and so is one
         that booted with another operator-root value than the device's now (`VmEnv.operator_root_stale`).

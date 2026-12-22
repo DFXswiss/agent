@@ -79,7 +79,7 @@ from agent_hub.sessions.taskstate import HUB, TaskRow, audit
 
 Connection = psycopg.Connection[Any]
 QUEUE_TIMEOUT_SECONDS = 900
-"""The runner's default queue time-out (`WORKVM_QUEUE_SECONDS`, `agent_runner.config`): at it a request leaves the
+"""The runner's default queue time-out (the hub's `decisions.queue.workvm_s`): at it a request leaves the
 reported queue with `timeout` (`retry_after` 961 s) and comes back to its kept place only with the next request."""
 STUCK_QUEUE_SECONDS = (
     QUEUE_TIMEOUT_SECONDS - 2 * (marks.RELEASE_TIMEOUT + marks.DELIVERY_WINDOW) - 4 * int(rebalance.INTERVAL_SECONDS)

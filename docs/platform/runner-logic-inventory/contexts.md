@@ -96,6 +96,7 @@
 - why: the hub should send the period and the trigger states with the desired state (or order each checkpoint); the device only takes the export.
 - adr538: none
 - risk: medium
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.context.interval_s`; `CONTEXT_INTERVAL_SECONDS` is not read.
 
 ### CT-02  Export and worker concurrency, loop poll
 - where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.take_all` (617); `src/agent_runner/contexts/offload.py` `pool` (127); `src/agent_runner/contexts/tasks.py` `loop` (52); `src/agent_runner/contexts/store.py` `due` (160)
@@ -123,6 +124,7 @@
 - why: the hub should send one set of limits (platform or workgroup) with the desired state; the device passes them to the guest.
 - adr538: none
 - risk: high
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.context.workspace_mib` and `decisions.context.transcript_mib`; the two settings are not read.
 
 ### CT-04  Export retry schedule and giving up
 - where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (160), `Checkpointer._postpone` (599), `_take_safely` (608); `src/agent_runner/contexts/store.py` `postpone` (342)
@@ -270,6 +272,7 @@
 - why: the hub sees when the source's final checkpoint is committed and should start the new session only then, naming the object; no wait and no timeout on the device.
 - adr538: none
 - risk: high
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.context.wait_s`; `CONTEXT_WAIT_SECONDS` is not read.
 
 ### CT-15  Choosing the checkpoint to restore
 - where: `src/agent_runner/contexts/restore.py` `order_key` (466), `choose` (474), `Restorer.amend` (576-668), `candidates` (755); `src/agent_runner/contexts/store.py` `objects_of_task` (524)
@@ -688,3 +691,5 @@
 - **CT-28 holds two parts under one verdict:** the retention stays; the one-time purge of recordings can be removed.
 - **Not verified:** the hub files were read only by their function and constant names, not line by line, so "hub knows today" names the file where the matching rule lives but not its exact behaviour.
   Nothing was executed.
+
+Since WP-00 (2026-12-21, #1966) the settings of `config.MOVED_TO_HUB` named in this group are the hub's `decisions` (`hub.device_decision`, ADR-820); the device reads none of them.

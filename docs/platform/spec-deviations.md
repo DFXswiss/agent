@@ -644,7 +644,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/RUN-12.md #10
   - Handling: as built
 - §: §3.1 (harden unit)
-  - As built: The Lima default user (the runner account on the host, only member of `agent-ctl`) gets the image's own rule `90-agent-guest`, chosen at every boot from the Lima parameter `AGENT_GUEST_OPERATOR_ROOT` the runner hands over (setting `GUEST_OPERATOR_ROOT`, on by default only on platform devices):
+  - As built: The Lima default user (the runner account on the host, only member of `agent-ctl`) gets the image's own rule `90-agent-guest`, chosen at every boot from the Lima parameter `AGENT_GUEST_OPERATOR_ROOT` the runner hands over (the hub's decision `guest_operator_root` (ADR-820), true by default only for platform devices):
     root (`ALL=(root) NOPASSWD: ALL`) only for exactly `on`, otherwise the two guest service restarts and Lima's two reads; cloud-init's grant, group grants and other files that grant the user are removed, and a full grant of an earlier boot goes first on a boot that is not `on`; TEST_MODE goldens additionally keep their unchanged `91-agent-guest-test` (ADR-036);
     session users have no sudo rule (agent: `images/files/usr/local/lib/agent-guest/sudoers.in`, `sudoers-operator-root.in`, `harden.sh`).
   - Source: agent: decisions/SBX-01.md #7 and its addenda; ADR-465 section 6 and its addendum; ADR-036
@@ -1040,7 +1040,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent-core: decisions/SCN-00.md #6
   - Handling: as built
 - §: §5.2 (test images)
-  - As built: E2E and ATK runs use TEST_MODE goldens (shared cache built with `image build --tag <sha12> --test-model-port 9`, `AGENT_RUNNER_TEST_MODE=1`); they keep their own sudo grant for the Lima default user for the orchestrator's test hooks (the image's own rule gives that user root only with `GUEST_OPERATOR_ROOT=on`, ADR-465 section 6 and its addendum;
+  - As built: E2E and ATK runs use TEST_MODE goldens (shared cache built with `image build --tag <sha12> --test-model-port 9`, `AGENT_RUNNER_TEST_MODE=1`); they keep their own sudo grant for the Lima default user for the orchestrator's test hooks (the image's own rule gives that user root only with `guest_operator_root` true, ADR-465 section 6 and its addendum;
     the TEST_MODE grant is independent of it) (agent-core: `e2e/platform/orchestrator/golden.py:7-8,32,105`).
   - Source: ADR-036
   - Handling: deviation

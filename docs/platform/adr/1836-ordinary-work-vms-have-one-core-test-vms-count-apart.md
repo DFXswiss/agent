@@ -1,6 +1,7 @@
 # ADR-1836: Ordinary work VMs have exactly one core; the two kinds of test VM keep their sizes and count apart
 
 Status: Proposed (2026-12-19); a short-term, reversible rule behind the switch `work_vm_one_core`; amends [ADR-390](390-work-vm-size-from-the-script.md), [ADR-1594](1594-agent-tests-run-in-test-vms.md) and the hourly capacity of [ADR-1291](1291-device-capacity-on-the-start-page.md).
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the largest work VM of a device (`WORKVM_MAX_CPUS`) is the hub's `workvm.max_size`, sent in the device state's `decisions`.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-84](../KONZEPT.md#e-84) (point 3, owner amendment of 2026-12-19), [E-89](../KONZEPT.md#e-89), [E-90](../KONZEPT.md#e-90)
 - Deviates from DESIGN.md: no

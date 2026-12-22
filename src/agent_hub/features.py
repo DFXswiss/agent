@@ -212,9 +212,9 @@ own constraints as the hub keeps them (`mergepolicy.engine.HubAssessor.criteria`
 while it keeps none; the hub's own conditions never stand for them. No route is behind it."""
 WARM_VM_POOL = "warm_vm_pool"
 """The warm reserve VMs of the devices (ADR-1824): on, a device keeps its warm session VM (`POOL_SIZE`, ADR-009
-addendum) and its warm work VMs (`WORKVM_POOL_SIZE`) ready before any demand, as before; off, the device state names
-`warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and gives
-back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
+addendum) and its warm work VMs (`decisions.pool.workvm`) ready before any demand, as before; off, the device state
+names `warm_pool` false and a device creates a VM only for a request - it clones, refills and pre-starts no reserve and
+gives back the ready reserve VMs it still holds, while goldens, work VM bases and every assigned VM stay. A device state
 without the field (an older hub) counts as off. No route is behind it."""
 ORG_SUBSCRIPTIONS = "org_subscriptions"
 """Subscriptions owned by an organization (ADR-1892): every active admin of the organization reads its `cred` scope

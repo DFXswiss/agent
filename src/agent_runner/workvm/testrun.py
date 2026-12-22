@@ -5,8 +5,8 @@
 1. **Checks** (the operation fails, nothing ran): the requested cores (`cpus`, a size of the device class's table: 1,
    2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on M5, with RAM and disk from that row; a size name `size` or other cores are
    `vm_size_invalid`, `agent_runner.vm_size`), credit on a platform device (`credit_exhausted`), the cores
-   cap of the one VM (`WORKVM_MAX_CPUS`), a ready work image and boundary (`workvm_unavailable`); no number of VMs per
-   organization or owner - the run VM waits in the queue until the free resources admit it (ADR-075 addendum 2).
+   cap of the one VM (`decisions.workvm.max_size`), a ready work image and boundary (`workvm_unavailable`); no number of
+   VMs per organization or owner - the run VM waits in the queue until the free resources admit it (ADR-075 addendum 2).
    Vault items of the run (`vault`, ADR-904 stage S1c) are asked from the hub before the run VM is obtained without
    being opened (`_vault_precheck`): a refusal fails the operation with its reason. They are opened only in the VM's
    turn, right before the job starts (`_open_vault`): the hub decides each use again then, so a revocation, the end

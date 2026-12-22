@@ -712,3 +712,5 @@
   Until then version skew multiplies every other difference in this inventory.
 - **Items with a mixed outcome under a one-word verdict:** MI-10 (`GUEST_OPERATOR_ROOT` moves; `LOGIN_AUTOMATION` and `LOGIN_SANDBOX` are removed with P6) and MI-36 (the image builds move; watcher repair, the ordered removal and version pruning stay).
 - **Unsure:** MI-19 (retention periods are in modules of other groups; pruning the device's own store stays, but periods that bound a function are policy) and MI-23 (16 parallel relays: memory bound or rate limit).
+
+Since WP-00 (2026-12-21, #1966) the settings of `config.MOVED_TO_HUB` named in this group are the hub's `decisions` (`hub.device_decision`, ADR-820); the device reads none of them.

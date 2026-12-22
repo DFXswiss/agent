@@ -58,8 +58,8 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    whose sessions may move by the same rule: a new VM of the placement's size replaces it (`vm.size_replaced`); one
    whose sessions may not move stays for them;
 4. a new VM of the placement's size (no fixed number of VMs per workgroup; an older hub's `vm_new_allowed` is read
-   past, ADR-075 addendum 2): warm pool (`Pool.take`, only when its `VM_POOL_CPUS` are the placement's), else clone
-   + start on the hot path (`Provisioner.create`); while the device has no ready golden yet (a device just added
+   past, ADR-075 addendum 2): warm pool (`Pool.take`, only when its `decisions.vm_size.cpus` are the placement's), else
+   clone + start on the hot path (`Provisioner.create`); while the device has no ready golden yet (a device just added
    builds it, KOR-67) this is `capacity_exhausted` (`golden`): the hub places the next attempt and the task waits
    instead of failing. Such a device reports no free slot in its heartbeat (`report`), so the hub places nothing on
    it until the golden is ready; the refusal only covers the time before that heartbeat;
@@ -142,7 +142,7 @@ Further rules:
 - `replace_pass()` (task `vm-pool`) carries out `agent-runner vm replace VM_ID` with the steps of the golden switch
   and ends the cordons of VMs that are no longer live.
 - `idle_pass()` (task `vm-idle`, every 60 s): a running VM without an active session whose last use is
-  `VM_IDLE_SECONDS` ago is stopped; a running VM of an older size is stopped as soon as it has no session left that
+  `decisions.idle.vm_s` ago is stopped; a running VM of an older size is stopped as soon as it has no session left that
   has not ended (neither active nor suspended; `vm.resized_stopped`), it takes no new ones. A restart of the runner
   ends no VM and no session (05-runner.md section 1.1): `reconcile()` only aligns the rows with Lima.
   "Last use" is the newest of creation, assignment, `last_session_at` (set by
@@ -567,20 +567,20 @@ class VmManager:
     ) -> VmRow:
         """A running VM of the workgroup, booked for `session_id` (see the module docstring for the order); a new VM has
         `cpus` cores - the hub's `vm_cpus` of the placement (`sessions.desired`, a size of the table of the device's
-        class, else `vm_start_failed` `vm_size_invalid`, logged `vm.placement`); None the pool's `VM_POOL_CPUS` for a
-        caller that places no session of the hub. `size_named` False (`desired.vm_size_choice`): a session whose size
-        the hub named nowhere - it gets a preferred VM (its own, its parent's) and nothing else; every other choice
-        would need a size, so the placement is refused `vm_start_failed` `vm_size_invalid`, never a VM of a guessed size
-        (Review 2 of #1085). With `dedicated` (a task of a test workgroup, ADR-112) a VM made for that task only. `bond`
-        says what ties the session to a preferred VM without room (HOT-48). The VMs of `avoid` are left out (HOT-42:
-        the VM a start just failed on - its session starts again elsewhere). Every placement, also a refused one, is
-        logged (`vm.placement`) and counted (`placements`). A resume (`bond.vm_id`: the session has a VM already; it is
-        not booked here, `prompts.resume` moves its row once the guest took it) is held on the chosen VM instead
-        (`VmEnv.held`) until its guest runs it, so concurrent placements see its room taken (ADR-364 addendum 1).
-        `task_id` is the session's task: with it (or `dedicated`) a refusal for lack of capacity goes back to the hub at
-        once and leaves no hold in the device's VM start queue (`admission.requesting` with `central`, WORK-START: the
-        hub keeps the order of the task's starts), and a placement that ends with a VM ends a hold there
-        (`admission.placed`)."""
+        class, else `vm_start_failed` `vm_size_invalid`, logged `vm.placement`); None the pool's
+        `decisions.vm_size.cpus` for a caller that places no session of the hub. `size_named` False
+        (`desired.vm_size_choice`): a session whose size the hub named nowhere - it gets a preferred VM (its own, its
+        parent's) and nothing else; every other choice would need a size, so the placement is refused `vm_start_failed`
+        `vm_size_invalid`, never a VM of a guessed size (Review 2 of #1085). With `dedicated` (a task of a test
+        workgroup, ADR-112) a VM made for that task only. `bond` says what ties the session to a preferred VM without
+        room (HOT-48). The VMs of `avoid` are left out (HOT-42: the VM a start just failed on - its session starts again
+        elsewhere). Every placement, also a refused one, is logged (`vm.placement`) and counted (`placements`). A resume
+        (`bond.vm_id`: the session has a VM already; it is not booked here, `prompts.resume` moves its row once the
+        guest took it) is held on the chosen VM instead (`VmEnv.held`) until its guest runs it, so concurrent placements
+        see its room taken (ADR-364 addendum 1). `task_id` is the session's task: with it (or `dedicated`) a refusal for
+        lack of capacity goes back to the hub at once and leaves no hold in the device's VM start queue
+        (`admission.requesting` with `central`, WORK-START: the hub keeps the order of the task's starts), and a
+        placement that ends with a VM ends a hold there (`admission.placed`)."""
         try:
             await asyncio.wait_for(self._reconciled.wait(), RECONCILE_WAIT_S)
         except TimeoutError:
@@ -1256,7 +1256,8 @@ class VmManager:
             return await self._restart(row, evict=evict)
 
     async def _new_vm(self, golden: GoldenRef, org_id: str, wg_id: str, *, cpus: int, evict: bool = True) -> VmRow:
-        """A new VM of `cpus` cores: a pool VM when the pool has that size (`VM_POOL_CPUS`), else a fresh clone."""
+        """A new VM of `cpus` cores: a pool VM when the pool has that size (`decisions.vm_size.cpus`), else a fresh
+        clone."""
         taken = await self.pool.take(golden, org_id, wg_id, cpus)
         if taken is not None:
             return taken
@@ -1273,7 +1274,8 @@ class VmManager:
         before the record leaves `old` as it is; after it (the delete failed, or the daemon stopped) the next attempt
         reuses the recorded successor while it is live instead of making another VM. The new VM has `cpus` cores (a
         placement's `vm_cpus`); None - the golden switch, which has no placement - keeps the cores of `old` when they
-        are a size of the device's class (`_kept_cpus`, `agent_runner.vm_size`), else the pool's `VM_POOL_CPUS`."""
+        are a size of the device's class (`_kept_cpus`, `agent_runner.vm_size`), else the pool's
+        `decisions.vm_size.cpus`."""
         if cpus is None:
             cpus = self._kept_cpus(old)
         env = self.env
@@ -1296,7 +1298,7 @@ class VmManager:
     def _kept_cpus(self, old: VmRow) -> int:
         """The cores of the successor of `old` made without a placement (the golden switch, the rebuild of a lost VM):
         those of `old` when they are a size of the device's class (`agent_runner.vm_size`), else the pool's
-        `VM_POOL_CPUS`."""
+        `decisions.vm_size.cpus`."""
         return old.cpus if old.cpus in vm_size.offered(self.env.settings.vm_class) else self.env.settings.cpus
 
     async def restart_for_switch(self, row: VmRow) -> VmRow:
@@ -1867,9 +1869,10 @@ class VmManager:
         return deleted
 
     async def idle_pass(self) -> list[str]:
-        """Stop running VMs that were idle for VM_IDLE_SECONDS (section 3.5); returns their IDs. The size of a new VM is
-        the `vm_cpus` of each placement (the workgroup's `session_vm_cpus`), so no size is older on the device: a VM of
-        another size than its workgroup's newest placement keeps its sessions and stops by this rule like any other."""
+        """Stop running VMs that were idle for `decisions.idle.vm_s` (section 3.5); returns their IDs. The size of a new
+        VM is the `vm_cpus` of each placement (the workgroup's `session_vm_cpus`), so no size is older on the device: a
+        VM of another size than its workgroup's newest placement keeps its sessions and stops by this rule like any
+        other."""
         env = self.env
         limit = env.now() - timedelta(seconds=env.settings.vm_idle_seconds)
 

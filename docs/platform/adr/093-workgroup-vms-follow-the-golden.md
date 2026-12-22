@@ -4,6 +4,7 @@ Status: Accepted (2026-11-25)
 Amended by the [ADR-072 addendum 2026-12-12](072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace) (rule E-67, the hub stores no copies of code): a checkpoint carries no workspace, so a paused session's files are no longer carried over to the new VM - the session checks its repositories out from git again;
 a checkpoint is complete when git holds the whole workspace (`git`), one with work git does not hold (`git_unsaved`) holds the switch (`workspace_incomplete`).
 The Context (its list of the checkpoint's work, the table "What a checkpoint carries" and the paragraph after it), §§1 and 4 and the Consequences below are marked where they describe the state before.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the idle time of a session (`SESSION_IDLE_SECONDS`) is the hub's `idle.session_s` and the checkpoint limit (`CONTEXT_WORKSPACE_MIB`) the hub's `context.workspace_mib`, sent in the device state's `decisions`.
 
 - [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 32](../KONZEPT.md#k-idee-32), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no

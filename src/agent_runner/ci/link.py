@@ -23,7 +23,7 @@ from typing import Any
 
 LINE_MAX = 65536
 CALL_TIMEOUT = 900.0
-"""A VM start may wait in the device's queue (`WORKVM_QUEUE_SECONDS`, 900 s by default)."""
+"""A VM start may wait in the device's queue (`decisions.queue.workvm_s`, 900 s by default)."""
 
 Handler = Callable[[str, Mapping[str, Any]], Awaitable[Mapping[str, Any]]]
 

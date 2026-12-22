@@ -8,6 +8,7 @@ stuck no longer needs the gate `AGENT_HUB_CAPACITY_MOVE`, decision 4), and, by d
 [ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md) and
 [ADR-087](087-device-failure.md) where they say only ADR-631 moves a running task and only with the gate on
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the gate `AGENT_HUB_CAPACITY_MOVE` is removed, so ADR-631 always runs beside this rule, and a start on a full device moves from 60 s on (decisions 5 and 6).
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the queue time of a work VM (`WORKVM_QUEUE_SECONDS`) is the hub's `queue.workvm_s`, sent in the device state's `decisions`.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-76](../KONZEPT.md#e-76), [E-62](../KONZEPT.md#e-62), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no

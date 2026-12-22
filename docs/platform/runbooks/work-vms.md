@@ -64,7 +64,7 @@ Hardware validation before the release (a test device outside the fleet, with th
 6. Control and host: the runner account's connection to the slot's pinned SSH port, a runner's hub connection, name resolution, an address renewal of the LAN interface and a reboot (then `after-reboot-check.sh`) all work, with the guard still loaded after the reboot.
 7. Upgrade: install the previous release first, then the release under test; `firewall check` shows `anchor_mismatch` in between and `ok=yes` after the install.
 8. `workvm uninstall` and compare with the saved state.
-Keep the logs and counters; a single hit on a fixture means the guard does not close the path on that macOS and client release, and the release does not go to the devices.
+   Keep the logs and counters; a single hit on a fixture means the guard does not close the path on that macOS and client release, and the release does not go to the devices.
 
 ## 1. Preconditions
 - Runner at a version with work VMs.
@@ -276,8 +276,8 @@ its content moves to a volume without one, with supported commands only (`agent_
 - Work VMs are temporary.
   The runner tears a VM down:
   - when the session releases it;
-  - after 10 minutes idle (`WORKVM_IDLE_SECONDS`) it is stopped: the slot is free, the disk stays, the next command
-    starts it again; a stopped VM is deleted after a day (`WORKVM_KEEP_STOPPED_SECONDS`).
+  - after 10 minutes idle (`decisions.idle.workvm_s`) it is stopped: the slot is free, the disk stays, the next command
+    starts it again; a stopped VM is deleted after a day (`decisions.idle.workvm_keep_stopped_s`).
     Slots in use:
     `agent-runner status` (`runner.status.workvm`) and the metrics `agent_runner_workvm_slots{state}` and
     `agent_runner_workvm_requests_waiting` (ADR-059 addendum 4);

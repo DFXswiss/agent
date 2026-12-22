@@ -149,7 +149,7 @@ def cmd_build(args: argparse.Namespace, ctx: Any) -> int:
         result = builder.build(
             source,
             golden.BuildOptions(
-                cpus=config.vm_pool_cpus,  # the golden has the session-VM pool's size (`VM_POOL_CPUS`)
+                cpus=config.vm_pool_cpus,  # the golden has the session-VM pool's size (`decisions.vm_size.cpus`)
                 memory_mib=config.vm_pool_memory_mib,
                 # the disk of one package: a clone grows it to 15 GiB per core of its VM, never shrinks it
                 disk_gib=vm_size.disk_gib(vm_size.MIN_CPUS),

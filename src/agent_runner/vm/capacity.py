@@ -32,11 +32,11 @@ configured size, at most what the host really uses -, because stopping a VM free
 a workgroup VM's start reads the room again and is refused when it is still short (`VmManager._room_given`).
 
 The counters `vm_slots_total` and `vm_slots_free` of the heartbeat stay for the hub's placement (contract
-`common.json#/$defs/capacity`, no schema change): they now say how many VMs of the pool's size (`VM_POOL_CPUS`) the
-RAM above the reserve holds and how many fit into `room_mib` now - derived from the bytes, no number of their own.
-`vm_memory_used_mib` is the measured use. `capacity_low` is the runner's warning (its metric and alert): less than
-10 % of the RAM above the reserve is free for a new VM - by the real room (without a measurement also by the promise
-room, whichever is smaller).
+`common.json#/$defs/capacity`, no schema change): they now say how many VMs of the pool's size
+(`decisions.vm_size.cpus`) the RAM above the reserve holds and how many fit into `room_mib` now - derived from the
+bytes, no number of their own. `vm_memory_used_mib` is the measured use. `capacity_low` is the runner's warning (its
+metric and alert): less than 10 % of the RAM above the reserve is free for a new VM - by the real room (without a
+measurement also by the promise room, whichever is smaller).
 The heartbeat names every input of that warning as optional counters
 (contracts/changes/CAPACITY-STATE.md, `vm.lifecycle.VmManager.report`): `memory_free_mib`
 (`Capacity.memory_free_mib`, the room - the figure `vm_slots_free` is derived from),
@@ -49,7 +49,7 @@ RAM use go to the hub as the load measurement of the heartbeat (`vm.hostload`), 
 
 `lru_victim(...)` picks the VM to stop when a session needs a slot and none is free: the least recently used
 running VM of *another* workgroup that has no active session and no suspended session younger than
-`VM_IDLE_SECONDS`.
+`decisions.idle.vm_s`.
 """
 
 from __future__ import annotations

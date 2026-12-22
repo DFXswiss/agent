@@ -487,6 +487,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - why: when a session gives up its place is a platform policy; the hub should hold the idle time (it sees the `idle` transition) and order the suspend, with the device reporting "terminal attached".
 - adr538: none
 - risk: medium
+- since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.session_s`; `SESSION_IDLE_SECONDS` is not read.
 
 ### SE-28  The device switches a running session to another model
 - where: `src/agent_runner/prompts/deliver.py` `Deliverer._new_model`, `_switch_target`, `_send_ready` (642-710)
@@ -1048,3 +1049,5 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 - Whether the hub already receives the device's catalog version or abilities (relevant for SE-42).
 - The exact hub file of the 30-minute expiry of an accepted operation: found by search (`src/agent_hub/operations/jobs.py`), not read.
+
+Since WP-00 (2026-12-21, #1966) the settings of `config.MOVED_TO_HUB` named in this group are the hub's `decisions` (`hub.device_decision`, ADR-820); the device reads none of them.

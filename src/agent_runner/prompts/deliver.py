@@ -80,7 +80,7 @@
   process) is sent again the same way.
 - **Idle -> suspend** (`suspend_idle`): a main session `idle` (or `prompt_delivering` without an open prompt: it
   started without a prompt and waits in its terminal, KONZEPT E-56; one woken for a terminal is `idle` once ready,
-  `sessions.journal`) for `SESSION_IDLE_SECONDS` gets the
+  `sessions.journal`) for `decisions.idle.session_s` gets the
   guest control action `suspend` (unit stopped, directories and transcript kept) and becomes `suspended`. Idle times
   are kept in memory; after a daemon restart a session counts as idle from the first time it is seen. `pause` does
   the same at once for the idle sessions of a VM that moves to the newest golden (HOT-38, `prompts/vm_retire.py`).
@@ -998,9 +998,9 @@ class Deliverer:
 
     async def pause(self, session_ids: Sequence[str]) -> dict[str, bool]:
         """Pause idle main sessions now, before their VM moves to the newest golden (`prompts/vm_retire.py`, HOT-38):
-        the same suspend as after `SESSION_IDLE_SECONDS`, with the same exceptions (a session with an open prompt, the
-        main orchestrator's session, a session a person's terminal is attached to) - except an orchestrator session the
-        hub marks `orchestrator_kept` (a hosted orchestrator's main session, whose orchestrator a suspend keeps:
+        the same suspend as after `decisions.idle.session_s`, with the same exceptions (a session with an open prompt,
+        the main orchestrator's session, a session a person's terminal is attached to) - except an orchestrator session
+        the hub marks `orchestrator_kept` (a hosted orchestrator's main session, whose orchestrator a suspend keeps:
         `agent_hub.agents.hosted.keeps_on_suspend`) and whose orchestrator state this device keeps
         (`orchestrator.moves.vouches`, the physical precondition of the move): it is paused too, the golden switch
         moves the vouched session, and its new guest takes the same orchestrator (ADR-320 section 4). Without this its
