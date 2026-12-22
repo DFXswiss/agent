@@ -835,7 +835,9 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     """H4b: a `subagent.request` of a task pinned to a combination (ADR-1027 section 6) that names a model outside the
     combination is `rejected` `params_invalid` - the child runs the pinned program, family and access kind, only a
     model of them (`combinations.model_allowed`); naming a program, family or kind is no parameter of the type at all
-    (the contract refuses it). None for every other request, a task without a pin and while the pin does not hold."""
+    (the contract refuses it); a task without a pin, or while the pin does not hold, takes a model of the catalog for
+    any access kind, else `params_invalid` as well (the device no longer checks the model, rule E-76). None for every
+    other request."""
     known = settings.access()
     if request.type != SUBAGENT_REQUEST or known is None:
         return None
@@ -850,9 +852,16 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
         # owner's decision of 2026-12-14, `combinations.FULL_PROGRAMS`): the child is a new session of the task's
         # program at depth + 1
         return "rejected", combinations.UNAVAILABLE
-    if held is None or request.child_model is None:
+    if request.child_model is None:
         return None
-    if combinations.model_allowed(known.catalog, held, str(request.child_model)):
+    model = str(request.child_model)
+    if held is None:
+        # a task without a pin: a model of the catalog for any access kind, as the device checked before the hub took
+        # the decision over (rule E-76); a typo is refused here, never a child that fails at its start
+        if any(model in allowed for allowed in known.catalog.allowed.values()):
+            return None
+        return "rejected", "params_invalid"
+    if combinations.model_allowed(known.catalog, held, model):
         return None
     return "rejected", "params_invalid"
 

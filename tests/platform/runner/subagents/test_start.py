@@ -308,14 +308,17 @@ def test_a_stalled_child_is_set_up_again_on_its_requested_model(rig: Rig) -> Non
     run(rig, body)
 
 
-def test_a_model_outside_the_catalog_is_rejected_before_registration(rig: Rig) -> None:
+def test_a_model_the_hub_refuses_starts_nothing(rig: Rig) -> None:
+    """The device no longer judges the model (rule E-76): the hub's registration refuses a model outside the catalog
+    with `params_invalid` (tests/platform/hub/operations/test_child_model.py), and the runner starts no child."""
+
     async def body(env: Any) -> None:
         found = await setup(env)
         parent = await found.parent()
         op = await found.subagent(
-            parent, model_id="vendor/not-in-catalog", decision={"state": "rejected", "error_code": "model_not_allowed"}
+            parent, model_id="vendor/not-in-catalog", decision={"state": "rejected", "error_code": "params_invalid"}
         )
-        assert (op.state, op.error_code) == ("rejected", "model_not_allowed")
+        assert (op.state, op.error_code) == ("rejected", "params_invalid")
         assert creates(found) == []
 
     run(rig, body)

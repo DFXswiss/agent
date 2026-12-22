@@ -44,12 +44,13 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
 6. `github.push`: the commit was created by an earlier `github.commit` of this task (`not_found`); `github.rebase`:
    an `expected_sha` was created by this task (`not_found`; its pre-check proves the branch head is such a commit);
 7. `subagent.request`: no check of `model_id` here (rule E-76, ADR-820: a device decides nothing): whether the model
-   may run - the task's pin, the review child of the second program for Review 2 (ADR-1882 section 4) - the hub decides
-   at the registration (`agent_hub.operations.register`, `agent_hub.agents.review_child`), and which access serves
-   it the subagent area takes from the hub's order at the start (`subagents.controller`, HOT-31). Before, the device
-   refused every model outside its first program's catalog, also the second program's Review 2 model the hub allows.
-   Whether the `session_id` of `subagent.instruct` / `subagent.stop` names a
-   running child of the session is the subagent area's pre-check (`subagents/target_checks.py`).
+   may run the hub decides at the registration (`agent_hub.operations.register`): a model outside the task's pin, or
+   without a pin outside the catalog for any access kind, is `params_invalid`; the review child of the second program
+   for Review 2 (ADR-1882 section 4, `agent_hub.agents.review_child`) is `combination_unavailable` when refused;
+   which access serves it the subagent area takes from the hub's order at the start (`subagents.controller`, HOT-31).
+   Before, the device refused every model outside its first program's catalog, also the second program's Review 2
+   model the hub allows. Whether the `session_id` of `subagent.instruct` / `subagent.stop` names a running child of
+   the session is the subagent area's pre-check (`subagents/target_checks.py`).
 
 The result is the **effective** parameter set: branch names without `refs/heads/`, and `draft` of a pull request
 taken from the settings' `pr_draft_default` when the session left it out. Checks that need GitHub or the workspace

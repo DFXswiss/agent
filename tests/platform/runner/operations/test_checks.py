@@ -563,7 +563,8 @@ def test_the_device_does_not_judge_a_subagents_model() -> None:
     checks.check(request("subagent.request", with_("subagent.request", model_id="gpt-6.3-astra"), session=other))
     unknown = replace(SESSION, model_access=None)
     checks.check(request("subagent.request", VALID["subagent.request"], session=unknown))
-    checks.check(request("subagent.request", with_("subagent.request", model_id="vendor/not-in-catalog"), session=other))
+    unlisted = with_("subagent.request", model_id="vendor/not-in-catalog")
+    checks.check(request("subagent.request", unlisted, session=other))
 
 
 def test_effective_parameters_normalise_branches_and_take_the_draft_default() -> None:

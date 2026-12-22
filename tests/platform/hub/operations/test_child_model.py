@@ -253,3 +253,15 @@ def test_a_full_parent_device_sends_the_child_to_the_device_with_the_model(ops: 
     operation, answer = ops.decide(parent, SUBAGENT)
     assert _children(ops, operation) == [(ops.scene.other_device.id,)]
     assert answer.get("child_elsewhere") is True
+
+
+def test_a_subagents_model_outside_the_catalog_is_refused_by_the_hub(ops: Ops) -> None:
+    """Rule E-76: the device no longer checks a subagent's model, so the hub's registration refuses a model that no
+    access kind of the catalog allows (`params_invalid`), pinned or not, and creates no child; a model of the catalog
+    is accepted."""
+    _task, parent = ops.session()
+    for model, answer in (("vendor/not-in-catalog", ("rejected", "params_invalid")), (OPUS, ("accepted", None))):
+        body = {**ops.request(parent, SUBAGENT), "child_model": model}
+        registered = ops.register(body)
+        assert registered.status_code == 200, registered.text
+        assert ops.operation(body["operation_id"])[:2] == answer, model
