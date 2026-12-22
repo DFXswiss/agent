@@ -333,7 +333,13 @@ async def work_start(context: Context, principal: ActiveDevice, body: starts.Req
     result = await _write(
         context,
         lambda db: starts.dispatch(
-            db, device_id(principal), body, context.clock(), context.config.device_online_seconds, effects=effects
+            db,
+            device_id(principal),
+            body,
+            context.clock(),
+            context.config.device_online_seconds,
+            effects=effects,
+            switches=context.config.features,
         ),
     )
     effects.flush()
