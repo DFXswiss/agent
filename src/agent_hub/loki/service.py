@@ -10,7 +10,13 @@ hub with the operation, the session, the attempt and the parameters. **Admission
 4. **Anthropic only**: every session of the task that has not ended (`stopped`, `failed`) runs on an Anthropic model
    access (`subscription`, `api_key`; the hub's `session.model_access`) of the first agent program; a session without
    a known access, one that is `resuming`, one whose claim of a start outside that access no report has answered yet
-   (`CLAIM_OPEN`, `claims`) and one of a task pinned to another program (`OTHER_PROGRAM`) counts as outside;
+   (`CLAIM_OPEN`, `claims`) and one of a task pinned to another program (`OTHER_PROGRAM`) counts as outside. When the
+   only sessions against the query are ones whose access the hub does not know yet - no access reported, or
+   `resuming`, whose new access is reported only once it runs again - the refusal is retryable (`NOT_KNOWN`): the
+   session's reports reach the hub through the device's outbox, the query by its own request, so a query sent right
+   after a start can arrive before the report that names the access, and the runner's next attempt passes once it
+   arrived. A session really outside (`REALLY_OUTSIDE`) keeps the refusal final (`NOT_ANTHROPIC`), also next to one
+   whose access is not known;
 5. the hub holds a login at the log store (`config.LokiLogin`);
 6. the parameters pass the rules of `params`;
 7. this attempt of the operation has not run yet;
@@ -68,6 +74,9 @@ NOT_RELEASED = (
 NOT_ANTHROPIC = (
     "Production logs may only be read while every running session of this task runs on an Anthropic model"
     " (personal-data exception of the log store)."
+)
+NOT_KNOWN = (
+    "The model access of a session of this task is not reported yet; the platform tries again. Nothing was read."
 )
 UNCONFIGURED = "The platform has no login at the log store configured; an operator sets it up. Nothing was read."
 REPEATED = "This attempt of the operation ran already; the platform runs the query again as its next attempt."
@@ -153,6 +162,13 @@ OUTSIDE = (
     f" AND (s.state = %s OR s.model_access IS NULL OR s.model_access <> ALL(%s) OR {CLAIM_OPEN}"
     f" OR {OTHER_PROGRAM}) LIMIT 1"
 )
+REALLY_OUTSIDE = (
+    "SELECT 1 FROM hub.session s WHERE s.task_id = %s AND s.state <> ALL(%s)"
+    " AND ((s.state <> %s AND s.model_access IS NOT NULL AND s.model_access <> ALL(%s)) OR"
+    f" {CLAIM_OPEN} OR {OTHER_PROGRAM}) LIMIT 1"
+)
+"""The part of `OUTSIDE` that a later report cannot lift: a known access outside, an open claim or another program.
+What `OUTSIDE` adds to it is a session whose access is not known yet (none reported, or `resuming`)."""
 COUNTS = (
     "SELECT count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s),"
     " count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s AND owner_id = %(owner)s),"
@@ -200,6 +216,12 @@ def outside_anthropic(connection: Connection, task_id: UUID) -> bool:
     return found is not None
 
 
+def really_outside(connection: Connection, task_id: UUID) -> bool:
+    """A session of the task that has not ended is outside in a way a later report cannot lift (`REALLY_OUTSIDE`)."""
+    found = connection.execute(REALLY_OUTSIDE, (task_id, list(ENDED), RESUMING, list(ANTHROPIC))).fetchone()
+    return found is not None
+
+
 def _bounds(connection: Connection, operation: Operation, now: datetime) -> None:
     """Step 8 of the module docstring (the caller holds `LOCK`)."""
     found = cast(
@@ -233,7 +255,10 @@ def _checked(connection: Connection, operation: Operation, request: Request, now
     if not released(connection, operation.wg_id):
         raise Refused("rights_denied", NOT_RELEASED)
     if outside_anthropic(connection, operation.task_id):
-        raise Refused("rights_denied", NOT_ANTHROPIC)
+        if really_outside(connection, operation.task_id):
+            raise Refused("rights_denied", NOT_ANTHROPIC)
+        # only an access not reported yet: the runner's next attempt asks again (module docstring, step 4)
+        raise Refused("rights_denied", NOT_KNOWN, retryable=True)
     if not configured:
         raise Refused("upstream_error", UNCONFIGURED)
     try:

@@ -5371,7 +5371,10 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; an
   answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
   `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
-  device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried.
+  device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried. The hub's own check of the
+  task's sessions can see a session before the report that names its access arrives (the reports go through the
+  outbox, the query by its own request): that refusal is `rights_denied` with `retryable` true, so the pipeline tries
+  it again after `RETRY_DELAYS` as a new attempt.
   The release of the workgroup,
   the bounds, the record and the audit `loki.read` are the hub's (03-api.md section 6.1).
   Nothing of the result is
