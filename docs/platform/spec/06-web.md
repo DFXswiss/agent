@@ -3659,6 +3659,18 @@ Both pages are calm pages (ADR-796): a landing page with the newest ten and "Sho
   from another org, without a dialog.
   An access a
   member has only because it is an admin (ADR-058) is shown as "reads as admin" and has no ungrant control.
+- Accounts and access, for admins only ([ADR-1811](../adr/1811-accounts-and-access-of-the-members.md), `GET /v1/orgs/{org}/access`): the card "Konten und Zugänge" ("Accounts and access") stands above the member card.
+  It opens with five figures of the hub's totals as its job counted them (`Overview`, C14): accounts with the roles as their hint, permanent access, sign-in passkeys (a disc), connected agents (a square, the active agent pairings) and valid browser sessions.
+  The labels take the terms of the agents page (C10): "Agenten" ("Agents"), "verbundene Agenten" ("connected agents"), "getrennt" ("disconnected").
+  The split of the permanent access, the removed passkeys and the disconnected or uncompleted agents, the organization's devices (with a link to §7.3) and why other members' times are private stay closed until asked for (C6); the time of the count stands below, and before the first count the card says the totals are being counted.
+  The member table gains one column of the hub's figures of each person, "permanent (passkeys + agents) · sessions", ordered by the permanent access; on a phone the cell names itself ("Access").
+  The row menu's "Show access" opens the person's details in a read-only dialog: the figures in a sentence, registration where the hub gives it, membership since, each numbered passkey and agent with how it is connected and its times, the valid browser sessions per passkey with the hub's count of the unlisted ones.
+  Both lists of the dialog are card tables of `ResponsiveTable`; on a phone each time names its column.
+  The details live in the dialog, not in the row, so the rows stay within the page budget of KOR-35.
+  The workgroups stay in the row's own column.
+  Times are relative with the exact time on request; the times of another member's access are shown as "Private": the hub gives them only for the reader's own account.
+  The card reads on entry, on every change of the log, after a reconnect, when the page is shown again, every minute while it is visible and every five seconds while the totals are counted; a failed read shows its failure with "Reload" (`ReadState`), and while the hub counts anew the card says so (the hub's `counting`; the client decides no state of its own).
+  A member who is no admin sees none of it, and the page does not ask the hub for it.
 - Volume (ADR-086 §1): the members, the open invitations and every other list of §7.1–§7.4 are windowed lists
   (§12.4: 100 rows at first, "show" adds 50, at most 200 rendered) in the order stated here (members: admins first,
   then by name).
@@ -4909,6 +4921,10 @@ task by its number and, where the caller reads it, its title.
   answer, a failure with its reason and "Reload" in place of the rows while nothing was read, and a failed re-read (the
   interval, visible again, a reconnect) or a failed further page with its reason and "Reload" beside the rows it keeps
   (`StaleFailure` of `web/src/ui/screens/costs/parts.tsx`), so kept rows never look current.
+  The failure is the shared calm read state (`ReadState` of `web/src/ui/calm/ReadState.tsx`), which the AI value
+  overview (§9.3a), the open pull requests and the monitoring page (§9.1) use as well: once a "Reload" pressed in it
+  read successfully, the focus moves to the heading of the page, never to the body (WM-18, also with the switch
+  `work_management` off, §12.1a).
 - Volume: every list of the overview is bounded by the hub (10 rows, five shown); the full lists are windowed like the task list
   (100 rows at first, 50 per move, at most 200 rendered).
   View types of the UI health report: `costs`,
@@ -5160,6 +5176,8 @@ The long-task monitor
   "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
+  While the hub has work management on, the category "Tasks" also holds the topics with the views of an open topic,
+  and the header the two actions search and "Create" (§12.1a).
   The entry Home carries the number of Home's card "Waiting for you" in both states of the feature `start_net_free`; while the feature is on, the entry Tasks also carries the badge of the decisions on the user's own tasks (`needs_decision_mine`, §4.0, §5.1a, ADR-1189 §6).
   The sub-pages `/o/:org/situation` and `/o/:org/people` belong to the entry Home, which is their current item in both states of that feature (the fixed list `also` of `screens/home/nav.ts`; `isCurrent` reads no switch of the hub).
   While it is on, the sub-page of a situation leads back to Home, and the one of every person leads back to "Tasks" (open decision D-1189-4 of ADR-1189).
@@ -5192,6 +5210,150 @@ The long-task monitor
   (`visualViewport`).
 - Terminal on phones: horizontal scroll at fixed geometry, pinch-zoom allowed on the terminal container only,
   "Follow" toggle reachable with the thumb.
+
+### 12.1a The navigation of work management (WM-18; [ADR-906](../adr/906-work-management.md) §§2, 10)
+
+Everything of this section exists only while the hub has the feature `work_management` on; off, and on a hub from
+before it, its routes are the not-found page, its navigation entry, sidebar section and header actions do not render,
+and nothing of it is read.
+Three changes hold with the switch off as well.
+Two are of the one capture form (the form of the task overview and of a workgroup's task list): its guard against a
+second submit, and its handling of a lost answer (the error line and the question before a changed input, below).
+The third is of the shared read state of §9.3 (`ReadState`), which the topics use: once a "Reload" pressed in it read
+successfully, the focus moves to the heading of the page, never to the body - also on the cost monitoring, AI value,
+open pull request and monitoring pages that already use it.
+No other change holds with the switch off: the capture form of the overview and of a workgroup's list, left during its
+submit, goes on as before at every await, also before its POST; only the form in the dialog of "Create" (below) stops
+there.
+
+- **Topics.**
+  The word is "Topic" / "Thema" (open decision D-906-1 of ADR-906, whose statements about a project level change only
+  if the owner decides for a project).
+  `/o/:org/topics` is a page of the category "Tasks" (navigation entry `topics`, current on every page below it): the
+  first ten topics of the organization by name (code-point order, as the agent tool), each its name with its key prefix
+  as a link to its shell, and with more than ten "Show all {n}" (C3, the calm overview's link) to `/o/:org/topics/all`,
+  the full list in the sub-page shell (list id `topics`) with a search over key prefix and name and an order by name
+  (the default, which leaves the address as it is) or by key prefix, a topic without one last (C4).
+  A topic is the newest verified `topic.profile` of the organization's scope, its prefix the newest `topic.key`; both
+  are opened by the reader's client; the list, its full list and the shell of a topic read both again at every visit,
+  side by side, and are held to the page budget (§12.2a), while the sidebar reads them once per sign-in like the
+  topics of the capture form; "Show all {n}" and the full list count and search what the reader opened (D-906-11,
+  cases 2 and 5, recommendation (a)).
+  A reader whose verified log gives no right on the organization's scope (a support person of a released workgroup)
+  has no topic and reads none (invariant 16): the list and its full list show the empty state, the shell says that the
+  organization has no such topic - never "loading" -, and the navigation entry and the sidebar section are hidden for
+  that reader; a log not verified yet is still loading.
+  A failed read is said by the shared read state of §9 (`ReadState`): its reason and "Reload", which reads the topics
+  anew - the failure goes at once, the page loads, and once a read is back the focus of "Reload" moves to the heading
+  of the page that replaced it.
+  A read of a visit that fails while topics of an earlier read are shown is said above them the same way
+  (`StaleFailure`); they stay and are never presented as the current state, and the page is not marked read until a
+  read is back.
+  A new topic is created in the capture form ("New topic"), as before.
+- **The shell of a topic.**
+  `/o/:org/topics/:topic` with the views of the topic as its child routes.
+  The views are one registry (`web/src/ui/work/topicViews.tsx`): a package adds
+  `web/src/ui/screens/<area>/topic-views.ts` exporting `topicViews: TopicView[]` - `id`, `order`, `path` (one segment
+  of lower-case letters, digits and dashes; `''` is the summary, the index; `all` is reserved), `labelKey` (a key of the
+  lazy area `worknav`), `Screen` (a `lazyScreen`) and optionally `feature` (a switch of its own beside work management).
+  A view's screen reads the topic through `useTopicView()` of `web/src/ui/screens/topics/context.ts` (`org`, `topic`,
+  `name`, `prefix`) and renders its own page.
+  A path taken twice or out of form stops the app at its start.
+  This package registers the summary: the topic's name, its key prefix (or that its tasks are named by their number),
+  and the link to the task overview with the topic's filter (`/o/:org/tasks?topic=`), the one place of its tasks.
+  A topic the organization does not hold is said in words with the way to the list; a failed pull by the shared read
+  state with its reason and "Reload": the failure goes at once and the shell loads while the topics are pulled again,
+  and the focus of "Reload" moves to the heading of the page that replaced it, after that page rendered (to its content
+  while the heading is not there yet).
+  Going from one topic to another is a visit of its own and reads the topics again.
+- **Sidebar and page bar.**
+  From `lg` the sidebar shows, below the workgroups, the section "Topics": the first eight topics by name with their
+  prefix, the open topic also beyond them (`aria-current="true"`) with its views as a further level (the view of the
+  address `aria-current="page"`), and "All topics".
+  Below `lg` the views of the open topic are the page bar of the topic, in the look of the sub-navigation of a
+  category, above the view.
+  The section is loaded on first use, so the first load of the app carries none of it.
+- **The header search** (`web/src/ui/work/HeaderWork.tsx`, `web/src/core/work/search.ts`).
+  A combobox in the header (from `sm`; below it an icon button that opens the same field in the dialog): a key is
+  resolved through the hub (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, then `GET /v1/tasks/{task}`), a number
+  (`12`, `#12`) through the hub's query `number = 12` in two requests at most, whatever the number of the reader's
+  workgroups: the organization's count grouped by workgroup (`GET /v1/orgs/{org}/tasks/counts?query=…&group=workgroup`)
+  names the one workgroup that holds it, and that workgroup's task list with the same query names the task (a row the
+  store holds already needs no request); the task found is the one option and opens with Enter or a click.
+  A key or a number of no task and one of a task the reader cannot read are said with the same words (invariant 2).
+  A title - and a key or a number that found nothing - offers the title search of the task overview
+  (`/o/:org/tasks#q=<text>`, §5.1a), the one place that searches titles: the header search jumps, the overview's search
+  filters its list, and both stay.
+  For a reader without the organization key a key is text.
+  The count of a number is a route of the organization's members: a reader without the organization's scope asks it
+  nothing, finds a number only among the rows already read and is told calmly that the lookup is open to members, with
+  the title search.
+  The arrow keys move between the options, Enter opens the chosen one, Escape closes the listbox, the field keeps the
+  focus, and a polite live region says the state of a search once the typing rests.
+- **"Create"** (`web/src/ui/work/CreateDialog.tsx`, `web/src/core/work/capture.ts`).
+  The prominent button of the header opens the one capture form (§5.1a, `CaptureForm.tsx`) in the dialog, preset from
+  the page it was opened on: the workgroup of a workgroup's pages, the topic of a topic's pages or of the overview's
+  topic filter, the workgroup and topic of a task's pages; the parent is never preset.
+  The form offers the workgroups the person may write, the preset one first, and gains two fields: the type (the types
+  the chosen topic offers, `GET /v1/orgs/{org}/topics/{topic}/types`; the five built-in types for a reader without the
+  organization key; a Task by default) and the parent (a task of the chosen workgroup one level above the type, chosen
+  in the parent picker of the task page; none for an epic; required for a sub-task, whose topic then is its parent's and
+  cannot change).
+  Once the chosen topic's list is read, a chosen type it does not offer is dropped - for the Task where it offers one,
+  else its first type - with a parent that no longer fits, and the form says so; the form captures only a type of the
+  read list, never while it is read or after a failed read (which offers "Try again").
+  The task is captured with `POST /v1/tasks` as before; type and parent follow in one `PUT /v1/tasks/{task}/fields`
+  (nothing more for a Task without a parent).
+  A refusal is said in words - `409 conflict` as a parent that does not fit the type - and "Save" writes them again
+  without a second capture.
+  The dialog ignores Escape while the capture is on its way, a request whose answer was lost is kept or a captured task
+  waits for "Save"; after a refusal nothing was captured, and Escape closes it.
+  After a lost answer the task may be captured already: "Cancel" first says so ("Try again" sends the same request,
+  "Close anyway" closes), and the button "Create" keeps the request while the dialog is closed, one per organization
+  (never offered in another, kept across a visit there); opened again, the dialog says that the last capture may have
+  gone through and the form finishes it with the same task ID and the handling it was sealed with, or "Start a new
+  task" lets it go.
+  The form hands each request to the button "Create" the moment it goes, so a dialog closed while it is on its way -
+  by another organization, also through Back or Forward - loses nothing; the request's own steps decide what is kept,
+  whether the dialog is still open or not: gone before the POST (during the uniqueness check or the sealing) -
+  nothing is sent and nothing changes; a retry of a lost request is handed over like a first send; the capture
+  landed - the request let go at once, and while type and parent
+  or custom values are still written only that is held, nothing once they are; refused - let go; in doubt - kept as
+  above; a new task chosen - replaced by the new request.
+  A write of type and parent or of the custom values that is refused or lost after the dialog went keeps the captured
+  task instead: opened again, the dialog shows the form with the task captured, the words of the failed write and
+  "Save", as the form shows them while it stays open - never that the task may have gone through.
+  Opened again while the request or the writes after its capture are still on their way, the dialog says so calmly
+  ("Your last capture is still being sent", "Your last task is captured, and its type, parent and fields are still
+  being written"), with no form, no retry and no "Start a new task", until their answer is in; then it offers what the
+  answer left, and when nothing is left it says above a blank form how the last capture ended: captured, with the link
+  to the task, or refused, with its reason.
+  The dialog decides from what "Create" keeps now, never from what it kept when it opened: "Start a new task" is offered
+  only for a lost request no submit is working on, and Escape is ignored while a request is on its way, also the retry
+  of the form shown; a later step of a request changes only a draft that is still of that request (its task ID).
+  The question stays while its request is on its way, its buttons only marked busy, so the focus stays in it.
+  After a lost answer the form's error line says that the task may already be captured, and a changed input asks first
+  ("Try again with the old input" / "Capture as a new task") - in the dialog and in the overview's form, also with the
+  switch off.
+  The old input brings back the old title, handling, type and parent; "Capture as a new task" is always a new request;
+  a check of the form before the send is said in its own words; a captured task leaves no request kept and is never
+  offered again, and the dialog closed by going to another organization does not open again on coming back.
+  "Back to the form" (and Escape in the question) leaves it without a send, the focus on the field edited last (else
+  the title), and the request stays in doubt.
+  A refusal (`400`-`499`, `429` and `401 time_skew` too) created nothing and is said as before - signed by the hub or
+  unsigned where the client admits it (`400`, `401`, `413`, `429`: before the hub's signature gate or from a proxy, so
+  before the hub stored anything); `409 id_conflict`, an answer whose signature does not verify, a malformed `2xx`, no
+  answer, a `5xx` and any other failure after the request went out stay in doubt, and a failure before it went out (the
+  device step of a start) created nothing.
+  While the question cannot send (a sub-task without its parent, the topic's types not read) it says why; its sending
+  buttons wait, "Close anyway" and "Back to the form" do not.
+  After the capture the dialog says so, links the task (the focus moves there) and offers "Create another", which gives
+  the focus to the first field of the new form.
+  The focus never falls to the page's body in the dialog: while a submit runs it waits on the dialog's line "Your
+  capture is being sent." (read by screen readers, not shown), and every new form - also after "Start a new task" or an
+  answer a waiting dialog followed - takes it at its title, or at its first enabled control for a captured task.
+  The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is
+  on.
 
 ### 12.2 Performance budget
 
@@ -5328,6 +5490,7 @@ A page enters `HELD` with the pull request that brings it under the bound, with 
 A held page reads what it shows at the visit: a visit that reads nothing from the hub, and a request whose answer names no hub time, fail the check, so the hub's bound is never passed blindly.
 `/community` is held: a visit of its running client reads `GET /v1/community` and the newest page of messages again, side by side, and the check waits for `data-read` of the screen, set once that read is back (`14-community.md` §6).
 The full list of a task's children (`route:/o/:org/t/:task/children`) is held with work management on (WM-08): each visit reads the children by rank again, and the check waits for a child of the list.
+The list of topics, its full list and the shell of a topic (`route:/o/:org/topics`, `route:/o/:org/topics/all`, `route:/o/:org/topics/:topic`) are held with work management on (WM-18): each visit reads the topics and their key prefixes again, side by side, and the check waits for the page's mark `data-read` and a topic (§12.1a).
 The tab "Details" of the task page (`tab:details`) is measured with the same visit and not held yet: it reads the children beside the base's reads of the page (its links, the GitHub accounts, the scope's events), which side by side take 48 to 58 ms at the hub.
 
 **Measuring production.**

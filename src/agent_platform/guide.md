@@ -1599,6 +1599,7 @@ In a chat program the tool `send_direct_message` does the same as
 
 ```sh
 agent-platform member list --org <org_id>                        # "inherited": an admin reads every workgroup
+agent-platform member access --org <org_id>                      # admins: passkeys, agent pairings, valid browser sessions per member; times only of your own account ("restricted")
 agent-platform member role --org <org_id> --user <user_id> --role admin
 agent-platform member remove --org <org_id> --user <user_id>     # changes the keys: the person reads nothing new
 agent-platform org show --org <org_id>                           # also the invitations with the hub's status: open, opened, registered, settled, accepted
@@ -2408,7 +2409,7 @@ agent-platform passkey remove --id=<credential_id>               # "=": an ID ma
 agent-platform passkey add                                       # opens the settings page: your user adds it
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform release keys                                      # your registered approval keys: fingerprint and allowlist line
-agent-platform release request --wg=<wg> --pull=<number>         # the release's newest proposal, checked, and the hub's approvals
+agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
 agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read

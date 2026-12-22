@@ -9,7 +9,10 @@
 // of the agent moved into the card "Agent"), by a temporary copy of this test that wrote them and was removed again; no
 // request of work management was added. The same pull request then removed by hand the one number beside the title of
 // the card "Sessions" from `off-sessions.txt` and `older-sessions.txt` (rule E-58: the hub lists at most 100 sessions of
-// a task), and nothing else. The test now only reads them: no
+// a task), and nothing else. That copy ran in the time zone Europe/Zurich, so the exact times in the `title` of the two
+// times of the tab Details were an hour later than in UTC, where CI runs; the release suites of staging 5067207e
+// found it, and the six times were set by hand to UTC, the time zone `vitest.config.ts` now pins, and nothing else.
+// The test now only reads them: no
 // run, also none with `vitest -u`, can write them again, so a change of the markup fails and never updates its
 // reference.
 // The package must leave the markup byte for byte as it is - React's generated IDs included, so a part that only calls

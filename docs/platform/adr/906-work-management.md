@@ -2554,6 +2554,171 @@ of work management").
   board's cards open this page (WM-20).
 - *Exceptions to the invariants:* none.
 
+**Built by WM-18: the navigation, the header search and "Create"** (pull request #1835; the specification is
+06-web.md §12.1a; ADR-765 decision 2 amended).
+
+- *What it is.*
+  The list of topics `/o/:org/topics` (a page of the category "Tasks", navigation entry `topics`) with its full list
+  `/o/:org/topics/all`; the shell of an open topic `/o/:org/topics/:topic` with the topic's views as child routes, its
+  summary as the index; the topics in the sidebar from `lg` with the views of the open topic as a further level, and the
+  views as the topic's page bar below `lg`; the header item `work` with the search and "Create"; type and parent in the
+  one capture form.
+  The parts are `web/src/ui/screens/topics/` (`TopicsScreen`, `TopicShell`, `TopicSummary`, `hooks.ts`, `context.ts`),
+  `web/src/ui/work/` (`topicViews.tsx`, `SidebarTopics.tsx`, `HeaderWork.tsx`, `CreateDialog.tsx`),
+  `web/src/ui/shell/header/work.tsx`, `web/src/ui/screens/tasks/CaptureWork.tsx`, `web/src/core/work/search.ts` and
+  `capture.ts`.
+  No hub route, table, migration, event kind or command is added and no hub call changes; the browser newly calls, in
+  these places, `GET /v1/orgs/{org}/tasks/counts` with `query` (`number = n`) and `group=workgroup` and then
+  `GET /v1/workgroups/{wg}/tasks` with the same `query` of the one workgroup it names (two requests at most),
+  `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` with `GET /v1/tasks/{task}`, and, from the capture form opened by
+  "Create", `GET /v1/orgs/{org}/issue-types`, `GET /v1/orgs/{org}/topics/{topic}/types`, `POST /v1/tasks` and
+  `PUT /v1/tasks/{task}/fields` (agent-parity.md, row `work-navigation`).
+  The count of a number is a route of the organization's members: a reader without the organization's scope asks it
+  nothing, finds a number only among the rows already read and is told calmly that the lookup is open to members.
+  Two changes of the one capture form also hold with the switch off, in the capture form of the task overview and of a
+  workgroup's task list: the guard against a second submit (a double click, Enter twice), and the handling of a lost
+  answer - the error line says that the task may already be captured, and a changed input after it asks first ("Try
+  again with the old input" / "Capture as a new task", or "Back to the form", which sends nothing).
+  The guard changes no request the form sends; the handling of a lost answer holds back the new request of a changed
+  input until the person answers the question, and sends the kept request as it was when the person chooses it.
+  Nothing else of that form changes: a submit whose page is left goes on as on develop, at every await - also before
+  its POST -, and a refusal or a lost answer after that sends nothing more; only the form of the dialog of "Create"
+  stops before its POST when it went.
+  A third change holds with the switch off as well, outside the capture form: the shared calm read state
+  (`web/src/ui/calm/ReadState.tsx`), which the topics use, moves the focus to the heading of the page once a "Reload"
+  pressed in it read successfully, never to the body - live also on the pages that already use it, the cost
+  monitoring, the AI value overview, the open pull requests and the monitoring page (06-web.md §9.3); it changes no
+  request and no text.
+- *The extension point of the views of a topic.*
+  A package that builds a view adds `web/src/ui/screens/<area>/topic-views.ts` exporting `topicViews: TopicView[]`:
+  `id`, `order`, `path` (one segment; `''` is the summary; `all` is reserved), `labelKey` (area `worknav`), `Screen`
+  (a `lazyScreen`), optionally `feature`.
+  The router adds each view as a child of the shell with its feature as its handle, the sidebar and the page bar list
+  the views whose feature is on, and a view reads its topic through `useTopicView()`.
+  A path taken twice or out of form stops the app at its start.
+  WM-13, WM-15, WM-19, WM-20, WM-21 and WM-22 hang their views here; WM-11 adds the query as a fourth kind of
+  `SearchText` of `core/work/search.ts`; WM-21 and WM-22 add their fields to `CaptureWork.tsx` and `captureFields`.
+- *Settled here because the design left it open.*
+  1. The word is "Topic" / "Thema": the Context table makes the statements about a project level change only if the
+     owner decides D-906-1 for a project, so this package changed neither the requirements R-2.10 and R-12.2, the
+     glossary, E2E-08 nor the title of the test in `web/e2e/whiteboard.spec.ts`; a decision for a project is a change of
+     the texts of the area `worknav` and of `shell.page.topics`, and of those statements.
+  2. The list of topics is a page of its own as well as a section of the sidebar: the sidebar is not shown on a phone
+     and on the icon rail, and the page is the one place of the list (C3: the sidebar shows eight, the landing page
+     ten, the full list all).
+     A topic is a sealed object: the client orders the topics by name, and the landing page's "Show all {n}" (C3, more
+     than ten topics) and the full list count and search what the reader opened (D-906-11, cases 2 and 5,
+     recommendation (a)); the full list orders them by name (the default) or by key prefix (C4: a search and an order).
+  3. The summary of a topic is the shell's index and the view this package registers itself: the topic's name, its
+     key prefix and the link to the task overview with the topic's filter, the one place of its tasks (E-61) - no
+     second list of tasks.
+  4. The header search jumps: a key through the hub's resolution, a title - and a key or number that found nothing -
+     to the title search of the task overview, the one place that searches titles (titles are sealed, D-906-11,
+     case 1).
+     A number takes two requests at most, whatever the number of the reader's workgroups: the organization's count of
+     the query `number = n` grouped by workgroup names the one workgroup that holds it (the number is the
+     organization's, so one task holds it), and one page of that workgroup's task list names the task.
+     A key or a number of no task and one of a task the reader cannot read are said with the same words (invariant 2);
+     for a reader without the organization key a key is text (invariant 16).
+  5. "Create" presets the workgroup and the topic of the page, never the parent: a child is added by choice, as Jira's
+     "Create" does.
+     Type and parent follow the capture in one write of the fields route (WM-03: `POST /v1/tasks` takes neither), so a
+     refusal leaves a captured task without them; the form says so in words and "Save" writes them again without a
+     second capture, as for the custom values.
+     A sub-task takes its parent's topic in the form already, so the capture names the topic the hub's trigger would
+     give it.
+  6. The type is a native select in the form: choosing writes nothing until "Capture task", so WM-08's rule against a
+     select (a field that writes on every step) does not apply; the parent is chosen in the parent picker of the task
+     page, which serves both (`ParentPicker`).
+  7. The list of topics, its full list and the shell of a topic read the topics (`topic.profile`) and their key
+     prefixes (`topic.key`) again at every visit, side by side, as 06-web.md §12.2a asks of a page ("The page reads
+     everything it shows again at every visit"), and mark when that read is back (`data-read`); the three pages are held
+     to the page budget (`HELD` of `e2e/volume/page-budget.ts`, measured by `e2e/volume/topics.spec.ts` with the data
+     set's 60 topics).
+     Their numbers: before, none (new pages); after, measured at 7afd315 in-app on the desktop and on the phone, the
+     list 17 and 43 ms, the full list 33 and 60 ms, the shell of a topic 13 and 34 ms, each request 5 to 11 ms at the
+     hub (bounds 100 and 400 ms, 50 ms).
+     The sidebar, which stays while pages change, reads them once per sign-in, as the capture form.
+     A visit to another topic is a visit of its own and reads them again.
+     A failed read is said by the calm read state (`ReadState`): its reason and "Reload", which reads anew - the failure
+     goes at once and the page loads, and once a read is back the focus of "Reload" moves to the heading of the page
+     that replaced it; a read of a visit that fails while topics of an earlier read are shown says so above them
+     (`StaleFailure`), and the topics stay - never presented as the current state; the page is not marked read until a
+     read is back.
+  8. A reader whose verified log gives no right on the organization's scope - a support person of a released
+     workgroup - reads no topic (invariant 16): the list and its full list show the empty state, the shell says that
+     the organization has no such topic, never "loading", and the navigation entry and the sidebar section are hidden
+     for that reader; a log not verified yet is still loading.
+  9. Once the chosen topic's list of types is read, a chosen type it does not offer is dropped - for the Task where it
+     offers one, else its first type - with a parent that no longer fits, and the form says so; the form captures only
+     a type of the read list, never while it is read or after a failed read (which offers "Try again").
+     The dialog of "Create" ignores Escape while a capture is on its way, a request whose answer was lost is kept or a
+     captured task waits for "Save" - after a refusal nothing was captured and Escape closes it -, and "Create
+     another" gives the focus to the first field of the new form.
+     The focus never falls to the page's body in the dialog: while a submit runs (its fields disabled) it waits on the
+     dialog's line that says the capture is being sent, and every new form - "Create another", "Start a new task", the
+     answer a waiting dialog followed - takes it at its title, or at its first enabled control for a captured task,
+     whose title is fixed.
+     A request whose answer was lost may have captured the task: its "Cancel" first says so ("Try again" sends the
+     same request, "Close anyway" closes), and the button "Create" keeps the request while the dialog is closed, one
+     per organization (never offered in another, kept across a visit there), so the dialog opened again offers to
+     finish it with the same task ID and the handling it was sealed with ("Start a new task" lets it go, said
+     truthfully); going to another organization closes the dialog, which coming back does not open again.
+     What "Create" keeps is one state machine (`CaptureDraft` of `web/src/ui/screens/tasks/CaptureForm.tsx`), driven
+     by the request's own steps, whether the dialog is still open or went meanwhile (another organization, Back or
+     Forward): gone before the POST - during the uniqueness check or the sealing of the request - nothing is sent and
+     nothing changes; posted - the request is handed to "Create" the moment it goes (sending, a retry of a lost
+     request as well); captured - the request let go
+     at once, and while type and parent or custom values are still written only that is held (writing), nothing once
+     they are; refused - let go; in doubt - kept (lost); a new task chosen - replaced by the new request; a write of
+     type and parent or of the custom values refused or lost after the capture - kept as the captured task, so the
+     dialog opened again shows the form with the task captured, the words of the failed write and "Save", as the open
+     form does, never that the task may have gone through.
+     Opened while the request or the writes after its capture are still on their way, the dialog says so calmly - no
+     form, no retry, no "Start a new task" - until their answer is in, then offers what the answer left, and when
+     nothing is left says how the last capture ended (captured, with the link to the task, or refused, with its reason).
+     Each later step names its request (its task ID), and "Create" takes it only while its draft is still of that
+     request, so a submit still running never writes into a draft of a newer form or of "Start a new task"; the dialog
+     decides from the draft as it is now - "Start a new task" only for a lost request no submit is working on, Escape
+     ignored while a request is on its way, also the retry of the form shown.
+     The table test of `web/tests/ui/work/header.test.tsx` checks every one of these steps with the dialog open, gone
+     and opened again at each await point of the submit: the uniqueness check, the sealing, the POST, the write of type
+     and parent and the write of the custom values, and the retry of a lost request.
+     "Try again with the old input" shows and writes the old title, handling, type and parent; "Capture as a new task"
+     is always a new request, also for an input put back to the old one; a check of the form before the send (a unique
+     value) is said in its own words, never as a lost answer.
+     The question stays while its request is on its way (its buttons only marked busy), so the focus never falls to
+     the body; after a lost answer the form's error line says that the task may already be captured, and a changed
+     input is not sent as a new task unasked: the form asks first ("Try again with the old input" / "Capture as a new
+     task"), in the dialog and in the overview's form.
+     The question can always be left without a send: "Back to the form" (and Escape in the question) shows the form's
+     buttons again with the focus on the field edited last (else the title), and the request stays in doubt, so
+     "Cancel" asks and a changed input asks again.
+     A refusal (`400`-`499`, `429` and `401 time_skew` too: the retry keeps the task ID) created nothing and asks
+     nothing, whether the hub signed it or it came unsigned where the client admits that (`400`, `401`, `413`, `429`:
+     answered before the hub's signature gate or by a proxy in front of it, so before the hub stored anything);
+     `409 id_conflict` (the hub holds a task under that ID), an answer whose signature does not verify, a malformed
+     `2xx`, no answer (status 0), a `5xx` and any other failure after the request went out stay in doubt; a failure
+     before it went out (the device step of a start) created nothing (`answerInDoubt` of `web/src/core/tasks/send.ts`).
+     While the question cannot send - a sub-task without its parent, the topic's types not read - it says why and its
+     sending buttons are marked busy; "Close anyway" and "Back to the form" stay usable.
+     A read of the topic's types that never answers keeps "Capture task" waiting: the base has no wait after which a
+     hanging read is said as failed, so none is invented here.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the routes are the not-found page, the navigation entry, the sidebar section and the
+  header item do not render, nothing of this package is read, and the capture form shows and writes no type and parent.
+  Three changes also hold with the switch off (above): the capture form's guard against a second submit, its handling
+  of a lost answer, and the focus of the shared read state (`ReadState`), which moves to the page's heading after a
+  successful "Reload" on the cost monitoring, AI value, open pull request and monitoring pages.
+  No other change holds with the switch off: a capture form left during its submit sends as before.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full list uses the sub-page shell and is entered into the one-place
+  check; the sidebar section, the header item and the dialog load on first use (initial JS 216.1 KiB on develop, 216.5
+  KiB with this package, budget 225 KiB).
+- *Design acceptance.* [design-acceptance/WM-18](../design-acceptance/WM-18/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-18".
+- *Exceptions to the invariants:* none.
+
 ### 11. The feature switch per environment
 
 **Decision.**
@@ -2919,6 +3084,61 @@ three; a package that adds another names it in its pull request.
 - New: the saved filter
   - Existing element: the saved view (ADR-455 §6)
   - Its different job: a view holds the simple filters, columns and mode in a closed form that older clients apply; a filter holds a query text, which a view must not
+
+**Reused and added by WM-18** (pull request #1835; places as on its branch).
+
+- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:134`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
+  - For: "Create" from everywhere, no second form; the form gains type and parent (`CaptureWork.tsx`)
+- Reused: the parent picker of the task page (`web/src/ui/screens/task/work/ParentField.tsx:111`, `ParentPicker`) with its query `parentQuery` (`web/src/core/work/parents.ts:47`)
+  - For: the parent of the capture form; it takes a task not captured yet (`task` null)
+- Reused: the key resolution `useKeyLookup` (`web/src/ui/screens/task/work/useKeyLookup.ts:32`), `typedKey` and `typedNumber` (`web/src/core/work/parents.ts:89`, `:81`)
+  - For: a key and a number in the header search
+- Reused: the hub's count grouped by a hub field, `GET /v1/orgs/{org}/tasks/counts` with `group`; its route `task_counts` (`src/agent_hub/tasks/routes.py:574`), the field `workgroup` (`src/agent_hub/tasks/query_fields.py:79`) it groups by, and the task list with `query`, `queryPage` (`web/src/core/work/children.ts:35`)
+  - For: the number search in two requests at most
+- Reused: the types a topic offers, `loadOffer` and `defaultOffer` (`web/src/core/work/offer.ts:61`, `:26`), `typeLabel` (`web/src/core/work/naming.ts:92`), the write of the hub fields `putFields` (`web/src/core/tasks/tickets.ts:273`)
+  - For: the type of the capture form and the write of type and parent after the capture
+- Reused: the topics `selectTopics` and `loadTopics` (`web/src/core/tasks/tickets.ts:484`, `:492`), the pull `pullEvents` (`web/src/core/tasks/pull.ts:46`), the sealed names `selectWorkNames` (`web/src/core/work/names.ts:92`), `useWorkNames` and `useWorkOn` (`web/src/ui/work/hooks.ts:44`, `:29`)
+  - For: the list of topics, their key prefixes and the switch
+- Changed: the check of invariant 16 `orgSealed` (`web/src/core/work/names.ts:116`) is now the yes-or-no form of the added `orgScope` (`web/src/core/work/names.ts:102`): one check, one source
+  - For: `orgScope` tells `unknown` (the person or the verified log not read yet: the topics are loading) apart from `none` (no right on the organization's scope: no topic, never "loading"); every caller of `orgSealed` gets the same answer as before
+- Reused: the discovery of routes, navigation entries and header items `servedRoutes`, `navEntries` and `headerItems` (`web/src/ui/router.tsx:36`, `web/src/ui/nav.ts:46`, `web/src/ui/registries/header-items.ts:15`), `WORK_ROUTE` and `workManagementOn` (`web/src/core/work/features.ts:51`, `:33`)
+  - For: the routes, the entry "Topics" and the header item `work`, each behind the switch; the registry of a topic's views follows the same discovery
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `OverviewList` (`web/src/ui/calm/Overview.tsx:158`), `FullListPage` with its search and its orders `SortDef` (`web/src/ui/calm/FullListPage.tsx:184`, `:40`), as the `sorts` of the children's full list order it (`web/src/ui/screens/task/work/ChildrenScreen.tsx:116`)
+  - For: every new page and the full list of topics, ordered by name (the default) or by key prefix (`byPrefix`, `web/src/ui/screens/topics/TopicsScreen.tsx:54`)
+- Reused: the calm overview `Overview` (`web/src/ui/calm/Overview.tsx:58`) with `total` and `allTo`, which renders the shared "Show all {n}" `calm.overview.show-all` (`web/src/core/i18n/lazy/calm.en.json:2`) with `formatNumber` (`web/src/core/i18n/format.ts:16`)
+  - For: the landing page of the topics with more than ten (C3)
+- Reused: the calm read state `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`): loading, a failed read with its reason and "Reload", a failed re-read above the rows that stay
+  - For: the failed reads of the list of topics, its full list and the shell of a topic, through `readView` (`web/src/ui/screens/topics/hooks.ts:71`)
+- Changed: the failure of the calm read state is its own part `Failed` (`web/src/ui/calm/ReadState.tsx:50`), which moves the focus to the page's heading when it goes while the focus is in it, for every page that uses it, its markup unchanged
+  - For: the base left the focus of a "Reload" that read again to fall to the body
+- Changed: `focusHeadingAfter` (`web/src/ui/a11y/focusHeading.ts:13`), added by this package, moved beside the other focus helpers for `ReadState`
+  - Existing element: the focus handling of dialogs `useInitialFocus` (`web/src/ui/a11y/focus.ts:36`); the base has no helper that moves the focus after a page replaced another
+  - Its different job: after "Reload" replaced the words of a failed read by the page, it focuses that page's heading once it rendered
+- Reused: the plural form of the language, `Intl.PluralRules` (in `optionsForm`, `web/src/core/work/search.ts:49`) beside `formatNumber` (`web/src/core/i18n/format.ts:16`), as `web/src/ui/chat-items/session.tool.tsx:33` and `web/src/ui/claude-items/parts/common.tsx:21` choose `one` or `other`
+  - For: the status of the header search ("1 result", "2 results"; no options have words of their own, without a count)
+- Reused: the dialog `Sheet` and `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `ChunkBoundary` (`web/src/ui/lazy/ChunkBoundary.tsx:14`), `LiveRegion` (`web/src/ui/a11y/LiveRegion.tsx:14`)
+  - For: the dialogs, the lazy parts and the announcements
+- Reused: the sidebar's workgroups `SidebarWorkgroups` (`web/src/ui/responsive/Workgroups.tsx:24`) and the tab bar `TONES` and `useScrollCue` (`web/src/ui/screens/task/Tabs.tsx:21`, `:48`)
+  - For: the look of the sidebar's topics and of the topic's page bar
+- Reused: the part that names a task `TaskKey` and `taskWords` (`web/src/ui/work/TaskName.tsx:50`, `web/src/core/work/label.ts:32`), `writableWorkgroups` and `workgroupRows` (`web/src/core/tasks/send.ts:130`, `web/src/core/org/workgroups.ts:56`)
+  - For: the search's option, the chosen parent and the workgroups of the dialog
+- Added: the registry of a topic's views `topicViews` and `topicPath` (`web/src/ui/work/topicViews.tsx:51`, `:81`)
+- Added: the topic pages `TopicsScreen` and `TopicsAllScreen` (`web/src/ui/screens/topics/TopicsScreen.tsx:106`, `:140`), `TopicShell`, `TopicViewsBar` and `useServedViews` (`web/src/ui/screens/topics/TopicShell.tsx:76`, `:40`, `:33`), `TopicSummary` (`web/src/ui/screens/topics/TopicSummary.tsx:13`)
+- Added: the reads of the topic pages `useTopicList`, `readView` and `usePrefixes` (`web/src/ui/screens/topics/hooks.ts:35`, `:71`, `:80`), `useTopicView` (`web/src/ui/screens/topics/context.ts:19`)
+- Added: the discovery files of the topic pages `routes` (`web/src/ui/screens/topics/routes.tsx:14`), `nav` and `topicsHidden` (`web/src/ui/screens/topics/nav.ts:16`, `:11`), the summary as a view `topicViews` (`web/src/ui/screens/topics/topic-views.ts:7`)
+- Added: `answerInDoubt` (`web/src/core/tasks/send.ts:104`) beside `sendErrorCode`
+  - For: one rule which failure of `POST /v1/tasks` may have created its task, for the capture form with and without the switch
+- Added: the step `onPosting` (`web/src/core/tasks/send.ts:536`, `:541`) of `sendTask`, the moment the request goes, and a `choose` (`web/src/ui/composer/HandlingChoice.tsx:30`) of `useHandling` that takes the choice back with `null`
+  - For: `answerInDoubt` knows whether the request went; "Try again with the old input" restores no choice when none was made
+- Changed: the one capture form hands its capture to its owner as one state machine, `CaptureDraft`, `draftTask` and `CaptureSettled` (`web/src/ui/screens/tasks/CaptureForm.tsx:100`, `:114`, `:119`), through its `onKeep` (`CaptureForm`, `web/src/ui/screens/tasks/CaptureForm.tsx:134`)
+  - For: driven by the request's own steps from the moment it goes, also after the form went, the owner "Create" (`CreateButton`, `web/src/ui/work/HeaderWork.tsx:311`) offers a lost request or a captured task whose writes failed when its dialog opens, in the organization it was made in, and says a capture still on its way
+- Added: `SidebarTopics` (`web/src/ui/work/SidebarTopics.tsx:30`), the header item `WorkActions` (`web/src/ui/shell/header/work.tsx:15`), `SearchBox` and `HeaderWork` (`web/src/ui/work/HeaderWork.tsx:96`, `:368`), `CreateDialog` (`web/src/ui/work/CreateDialog.tsx:44`), `CaptureWork` (`web/src/ui/screens/tasks/CaptureWork.tsx:71`)
+- Added: `keepCapture` (`web/src/ui/work/HeaderWork.tsx:298`), the rule of "Create" that takes a step of a request only into a draft of that request
+- Added: `classifySearch`, `overviewSearchPath`, `optionsForm` and `findByNumber` (`web/src/core/work/search.ts:32`, `:43`, `:49`, `:84`), `capturePreset`, `presetFirst` and `captureFields` (`web/src/core/work/capture.ts:30`, `:55`, `:72`)
+- Added: the reads of every visit `readTopics` and `readTopicKeys` (`web/src/core/tasks/tickets.ts:498`, `web/src/core/work/names.ts:132`), the lazy text area `worknav` (`web/src/core/i18n/lazy/worknav.ts:11`)
+- New beside an existing element: the header search
+  - Existing element: the title search of the task overview (`web/src/ui/screens/tasks/OverviewScreen.tsx`, 06-web.md §5.1a)
+  - Its different job: the header search jumps to one task from anywhere (a key, a number) and leads a title to the overview's search; the overview's search filters that page's list
 
 ## 14. Open decisions of the owner
 
