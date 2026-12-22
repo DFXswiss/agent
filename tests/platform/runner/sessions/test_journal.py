@@ -285,7 +285,7 @@ def test_failed_state_writes_a_status_event_and_refused_prompts_an_audit(rig: Ri
 
 
 def test_how_the_agent_ended_goes_into_the_status_event(rig: Rig) -> None:
-    """The guest's account of an agent's end (task 01a29fc0, 2026-12-22: three sessions failed `agent_exited` after
+    """The guest's account of an agent's end (task 01a29fc0, 2026-12-22: four sessions failed `agent_exited` after
     8 h without a word why) reaches the `session.status` event (the form of each value: `end_details`)."""
 
     async def body(env: Any) -> None:
@@ -321,6 +321,7 @@ def test_how_the_agent_ended_goes_into_the_status_event(rig: Rig) -> None:
         ({"exit_status": -1, "unit_result": "oom-kill"}, {"exit_status": -1, "unit_result": "oom-kill"}),
         ({"main_exit": "exited 143/n/a"}, {"main_exit": "exited 143/n/a"}),
         ({"main_exit": "killed 37/RTMIN+3"}, {"main_exit": "killed 37/RTMIN+3"}),
+        ({"main_exit": "exited 243/CONFIGURATION_DIRECTORY"}, {"main_exit": "exited 243/CONFIGURATION_DIRECTORY"}),
         ({"main_exit": "killed 15/TERM; x"}, None),
         ({"main_exit": "exited 1/FAILURE", "runtime_limit": False}, {"main_exit": "exited 1/FAILURE",
                                                                       "runtime_limit": False}),

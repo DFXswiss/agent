@@ -309,14 +309,15 @@ class System(Protocol):
 
 UNIT_END_LINE = re.compile(
     r"Main process exited, code=(?P<code>[a-z]{1,16}),"
-    r" status=(?P<status>[0-9]{1,3}(?:/(?:n/a|[A-Z][A-Z0-9+]{0,15}))?)"
+    r" status=(?P<status>[0-9]{1,3}(?:/(?:n/a|[A-Z][A-Z0-9_+]{0,31}))?)"
     r"|Failed with result '(?P<result>[a-z-]{1,32})'"
     r"|(?P<limit>Service reached runtime time limit)(?:\. Stopping)?"
 )
 """The three lines systemd (PID 1) writes about a service that ended: how its main process ended, the unit's result,
 and that ``RuntimeMaxSec`` ended it. Each holds only values systemd itself writes, never text of the session. systemd
-names the status after the slash (``15/TERM``, ``1/FAILURE``, ``RTMIN+3``) or writes ``n/a`` for one it has no name for
-(``143/n/a``: ``unit_log_process_exit`` of ``src/core/unit.c``)."""
+names the status after the slash - a signal (``15/TERM``, ``37/RTMIN+3``) or an exit status (``1/FAILURE``, the
+sandbox steps' ``227/NO_NEW_PRIVILEGES`` or ``238/STATE_DIRECTORY``, up to ``CONFIGURATION_DIRECTORY``) - or writes
+``n/a`` for one it has no name for (``143/n/a``: ``unit_log_process_exit`` of ``src/core/unit.c``)."""
 
 
 def unit_end_facts(lines: str, name: str) -> dict[str, str | bool]:

@@ -189,7 +189,7 @@ async def context_fact(
 # -- session.state ---------------------------------------------------------------------------------------------------
 
 
-_MAIN_EXIT_RE = re.compile(r"^[a-z]{1,16} [0-9]{1,3}(/(n/a|[A-Z][A-Z0-9+]{0,15}))?$")
+_MAIN_EXIT_RE = re.compile(r"^[a-z]{1,16} [0-9]{1,3}(/(n/a|[A-Z][A-Z0-9_+]{0,31}))?$")
 _UNIT_RESULT_RE = re.compile(r"^[a-z-]{1,32}$")
 
 

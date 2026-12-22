@@ -157,7 +157,7 @@ def failed_record(context: ControlContext) -> dict[str, Any]:
 def test_an_agent_ended_by_the_units_runtime_limit_says_so_in_its_failure(
     manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
 ) -> None:
-    """Three main sessions of 2026-12-22 failed `agent_exited` after 8 h with nothing to tell why: the failure now
+    """Four main sessions of 2026-12-22 failed `agent_exited` after 8 h with nothing to tell why: the failure now
     carries the exit status, the run's length and systemd's own account of the unit's end."""
     clock = [100.0]
     manager.monotonic = lambda: clock[0]
@@ -244,6 +244,9 @@ def test_linux_system_reads_only_systemds_lines_of_the_unit() -> None:
     assert sessions.LinuxSystem(run=Journalctl(unnamed)).unit_end(UNIT) == {"main_exit": "exited 143/n/a"}
     realtime = f"{UNIT}.service: Main process exited, code=killed, status=37/RTMIN+3\n"
     assert sessions.LinuxSystem(run=Journalctl(realtime)).unit_end(UNIT) == {"main_exit": "killed 37/RTMIN+3"}
+    for name in ("238/STATE_DIRECTORY", "227/NO_NEW_PRIVILEGES", "243/CONFIGURATION_DIRECTORY"):  # sandbox steps
+        step = f"{UNIT}.service: Main process exited, code=exited, status={name}\n"
+        assert sessions.LinuxSystem(run=Journalctl(step)).unit_end(UNIT) == {"main_exit": f"exited {name}"}
     assert sessions.LinuxSystem(run=Journalctl(lines, code=1)).unit_end(UNIT) == {}
     assert sessions.LinuxSystem(run=Journalctl(error=OSError("no journalctl"))).unit_end(UNIT) == {}
     timeout = subprocess.TimeoutExpired(["journalctl"], 10)
