@@ -95,8 +95,10 @@ TURN_ENDED = ("idle", "suspended")
 PLATFORM_TURN = "platform_prompt"
 FOUND, FINAL, ORDERED, DELIVERED = "found", "final", "ordered", "delivered"
 UNKNOWN = "unknown"
-UNANSWERED = "unanswered"
 """The hub's pull request state cannot say yet: the case stays undecided (step 3)."""
+UNANSWERED = "unanswered"
+"""The reason of the `final` of a case to answer whose task has a mode on with the turn rule `answer_turn_end` false
+(step 5, `UNANSWERED_MODES`): counted and audited, never answered."""
 
 
 @dataclass(frozen=True)
