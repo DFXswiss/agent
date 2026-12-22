@@ -260,6 +260,164 @@ describe('the header search', () => {
     expect(router.state.location.hash).toBe('#q=login+form');
   });
 
+  it('leads a query to the query field of the task overview, resolved with the names of the organization (WM-11b)', async () => {
+    const { t } = await world();
+    // beside every page, as the header is, so the field stays after the jump
+    const router = mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />, true);
+    expect(field()).toHaveAttribute('placeholder', 'Key, number, title or query');
+    type('topic = Payments AND urgency = high');
+    // the names are read first: nothing is offered before the query is resolved with them
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent('Searching …');
+    expect(options()).toHaveLength(0);
+    await waitFor(() =>
+      expect(options().map((item) => item.textContent)).toEqual(['Find the tasks of this query on the task overview']),
+    );
+    expect(field()).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^1 result\. Press Enter to open it\.$/);
+    await waitFor(() => expect(screen.getByTestId('work.search.live')).toHaveTextContent('1 result'));
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/tasks`));
+    // the text stands only in the fragment, which a browser never sends; no request names it or a name of it
+    expect(router.state.location.hash).toBe('#query=topic+%3D+Payments+AND+urgency+%3D+high');
+    expect(router.state.location.search).toBe('');
+    for (const call of t.client.calls) {
+      expect(call.target).not.toMatch(/Payments|urgency|query=/);
+      expect(JSON.stringify(call.body ?? null)).not.toContain('Payments');
+    }
+    // the header evaluates no query: it asks the hub for no task list or count
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)).toHaveLength(0);
+    // the field is empty again and closed
+    expect(field()).toHaveValue('');
+    expect(field()).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('waits for the keys a query writes, resolved by the hub, before it offers the query (WM-11b)', async () => {
+    const { t, epic } = await world();
+    let release = () => undefined as void;
+    t.client.on(
+      `GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/21`,
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ task_id: E1, current: true });
+        }),
+    );
+    t.client.on(`GET /v1/tasks/${E1}`, () => ({ task: epic, sessions: [] }));
+    const router = mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('parent = SEC-21');
+    await waitFor(() => expect(t.client.calls.some((call) => call.target.includes('/keys/21'))).toBe(true));
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent('Searching …');
+    expect(options()).toHaveLength(0);
+    act(() => release());
+    await waitFor(() => expect(options()).toHaveLength(1));
+    fireEvent.click(options()[0]!);
+    await waitFor(() => expect(router.state.location.hash).toBe('#query=parent+%3D+SEC-21'));
+  });
+
+  it('says a query the parser refuses, announces it, marks the field and offers only the title search (WM-11b)', async () => {
+    const { t } = await world();
+    const router = mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    const before = t.client.calls.length;
+    type('status = ');
+    const status = screen.getByTestId('work.search.status');
+    expect(status).toHaveTextContent(
+      /^This is no query: The query ends where more must follow \(at character \d+\)\. 1 result\. Press Enter to open it\.$/,
+    );
+    expect(field()).toHaveAttribute('aria-invalid', 'true');
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "status ="']);
+    await waitFor(() => expect(screen.getByTestId('work.search.live')).toHaveTextContent('This is no query'));
+    // a text the parser refuses reads no names
+    expect(t.client.calls.slice(before)).toEqual([]);
+    // Escape closes the listbox only: the field keeps the refused text and its mark
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    expect(field()).toHaveAttribute('aria-expanded', 'false');
+    expect(field()).toHaveValue('status = ');
+    expect(field()).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    // never led to the query field: only the title search of the same text
+    await waitFor(() => expect(router.state.location.hash).toBe('#q=status+%3D'));
+  });
+
+  it('says a query the resolver refuses with the field it concerns, never leads it on (WM-11b)', async () => {
+    const { t } = await world();
+    const router = mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('topic = Nowhere');
+    await waitFor(() =>
+      expect(screen.getByTestId('work.search.status')).toHaveTextContent(/^This is no query: No such name \(topic\)\./),
+    );
+    expect(field()).toHaveAttribute('aria-invalid', 'true');
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "topic = Nowhere"']);
+    fireEvent.keyDown(field(), { key: 'Enter' });
+    await waitFor(() => expect(router.state.location.hash).toBe('#q=topic+%3D+Nowhere'));
+  });
+
+  it('says when the names a query reads could not be read, and offers the title search (WM-11b)', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('urgency = high');
+    await waitFor(() =>
+      expect(screen.getByTestId('work.search.status')).toHaveTextContent(
+        /^The names of the organization could not be read, so the query cannot be checked\. 1 result\./,
+      ),
+    );
+    expect(field()).toHaveAttribute('aria-invalid', 'false');
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "urgency = high"']);
+  });
+
+  it('waits for the verified log of the organization, which names its people, before it resolves a query (WM-11b)', async () => {
+    const { t } = await world();
+    const log = t.store.getState().orgs.byId[t.org]!.log!;
+    t.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
+    }));
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('urgency = high');
+    await act(async () => undefined);
+    await act(async () => undefined);
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent('Searching …');
+    expect(options()).toHaveLength(0);
+    act(() => setLog(t.store, t.org, log));
+    await waitFor(() => expect(options()).toHaveLength(1));
+  });
+
+  it('drops the read of the names of a query the person left meanwhile (WM-11b)', async () => {
+    const { t } = await world();
+    const held: (() => void)[] = [];
+    t.client.on(
+      `GET /v1/scopes/${t.org}/events`,
+      () =>
+        new Promise((resolve) => {
+          held.push(() => resolve({ events: [], next_before: null }));
+        }),
+    );
+    mount(t, `/o/${t.org}/x`, <SearchBox org={t.org} />);
+    type('urgency = high');
+    expect(screen.getByTestId('work.search.status')).toHaveTextContent('Searching …');
+    await waitFor(() => expect(held.length).toBeGreaterThan(0));
+    type('login form');
+    // every read of the names answers only after the person left the query
+    for (let round = 0; round < 5; round += 1) {
+      await act(async () => {
+        while (held.length > 0) held.shift()!();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+    expect(options().map((item) => item.textContent)).toEqual(['Search the titles of all tasks for "login form"']);
+  });
+
+  it('keeps the query texts of both languages complete, the German without sharp s (WM-11b)', () => {
+    for (const key of ['search.placeholder', 'search.query', 'search.query-refused', 'search.query-unread']) {
+      expect(navEn[key as keyof typeof navEn], key).toBeTruthy();
+      expect(navDe[key as keyof typeof navDe], key).toBeTruthy();
+      expect(navDe[key as keyof typeof navDe], key).not.toContain('ß');
+    }
+    expect(navDe['search.query-refused']).toBe('Das ist keine Abfrage: {problem}.');
+  });
+
   it("searches a key as a title for a reader who cannot open the organization's names (invariant 16)", async () => {
     const { t } = await world();
     withoutOrgKey(t);
