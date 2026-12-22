@@ -19,6 +19,8 @@ import pytest
 
 from agent_runner.github import start_conflicts
 from agent_runner.operations.extensions import OperationFailed
+from agent_runner.operations.failures import OPERATION_ERROR_CODES
+from agent_runner.subagents import guest_features
 
 from ..credentials.kit import ALICE, Env, github_body, kit_env, make_record
 from .conftest import REPO, TOKEN, GitHub
@@ -293,3 +295,20 @@ def test_the_refusal_names_at_most_twenty_files() -> None:
     assert "Conflicting files (25): src/f00.py, " in message
     assert "src/f19.py and 5 more." in message
     assert "src/f20.py" not in message
+
+
+def test_an_older_guest_reads_the_codes_as_codes_it_knows() -> None:
+    """A guest without the change `ADR-2039` refuses an answer its contracts do not allow: it reads the codes as
+    `conflicts_unresolved` and `upstream_error`, with the same message, in every answer and list."""
+    assert {start_conflicts.CONFLICTS, start_conflicts.UNKNOWN} <= OPERATION_ERROR_CODES
+    for code, older in (
+        ("head_conflicts_with_base", "conflicts_unresolved"),
+        ("mergeability_unknown", "upstream_error"),
+    ):
+        answer = {"operation_id": "o", "status": "failed", "error": {"code": code, "message": "m"}}
+        assert guest_features.without_start_codes(answer)["error"] == {"code": older, "message": "m"}
+        assert guest_features.code_for(code, forks=True, moves=True, starts=False) == older
+        assert guest_features.code_for(code, forks=True, moves=True) == code
+    assert guest_features.without_start_codes({"status": "ok"}) == {"status": "ok"}
+    assert (guest_features.STARTS, guest_features.without_start_codes) in guest_features.older_forms()
+    assert guest_features.STARTS.name == "ADR-2039"
