@@ -222,6 +222,39 @@ describe('the age filter (switch on)', () => {
   });
 });
 
+describe('the age filter on the page of one repository', () => {
+  it('stays while a read waits and after a read failed, and a choice reads again', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    let mode: 'wait' | 'fail' | 'answer' = 'wait';
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => {
+      if (mode === 'wait') return new Promise(() => undefined);
+      if (mode === 'fail') throw new Error('down');
+      return { repo: 'example-org/app', open: OPEN[ageIn(target)]!, pulls: [], more: false, next: null };
+    });
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls/repos/example-org/app?age=3d`);
+    // a read that waits: the control stands with its choice, no count yet
+    const group = await screen.findByTestId('open-pulls.age.choice');
+    expect(group).toHaveAttribute('data-age', '3d');
+    expect(screen.queryByTestId('open-pulls.repo.open')).toBeNull();
+    // a new choice while the read waits keeps the control and asks the hub again
+    mode = 'fail';
+    fireEvent.click(within(group).getByTestId('open-pulls.age.choice.7d'));
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('age')).toBe('7d'));
+    await waitFor(() => expect(reads(t, '/open-list').map(ageIn)).toContain('7d'));
+    // a failed read: the failure is said and the control stays
+    expect(await screen.findByTestId('open-pulls.repo.failed')).toBeInTheDocument();
+    expect(screen.getByTestId('open-pulls.age.choice')).toHaveAttribute('data-age', '7d');
+    expect(screen.queryByTestId('open-pulls.repo.open')).toBeNull();
+    // the next choice reads again and shows the hub's count
+    mode = 'answer';
+    fireEvent.click(within(screen.getByTestId('open-pulls.age.choice')).getByTestId('open-pulls.age.choice.24h'));
+    await waitFor(() => expect(screen.getByTestId('open-pulls.repo.open')).toHaveTextContent('1'));
+    expect(screen.getByTestId('open-pulls.age.choice')).toHaveAttribute('data-age', '24h');
+  });
+});
+
 describe('the age filter (switch off)', () => {
   it('shows and sends nothing of it, also with an age in the address, and the page stays as before', async () => {
     const t = await taskWorld();

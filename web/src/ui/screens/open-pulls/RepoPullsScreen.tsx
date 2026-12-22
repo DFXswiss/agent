@@ -186,22 +186,23 @@ export function RepoPullsScreen() {
       sorts={sorts}
       filters={filters}
       intro={
-        answer !== null && (
-          <>
-            <AgeFilter />
+        <>
+          {/* the filter stands in every state of the read, also while a new age is read or after a failed read */}
+          <AgeFilter />
+          {answer !== null && (
             <p className="text-sm text-gray-700" data-testid="open-pulls.repo.open">
               {t('repos.open.repo.count')}:{' '}
               <span className="font-bold tabular-nums">
                 {answer.open === null ? t('repos.ci.absent') : formatNumber(answer.open, locale)}
               </span>
             </p>
-            {capped && (
-              <p className="text-sm text-gray-600" data-testid="open-pulls.repo.capped">
-                {t('repos.open.repo.capped', { count: formatNumber(answer.pulls.length, locale) })}
-              </p>
-            )}
-          </>
-        )
+          )}
+          {answer !== null && capped && (
+            <p className="text-sm text-gray-600" data-testid="open-pulls.repo.capped">
+              {t('repos.open.repo.capped', { count: formatNumber(answer.pulls.length, locale) })}
+            </p>
+          )}
+        </>
       }
       // an order of the whole list waits for every page: never a sorted part that looks like the whole
       ready={answer !== null && !(whole && loading)}

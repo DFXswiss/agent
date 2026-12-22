@@ -4,7 +4,7 @@
 The owner chose the choices: "> 24h", "> 3d" and "> 7d". The query `age` of the page's reads names one of `AGES`, and a
 read then keeps only the pull requests that are open for longer than that: those GitHub opened before the hub's time of
 the request minus the bound (`older`). A pull request opened exactly 24 hours (3 days, 7 days) before is not older and
-stays out, as the filter `age` of the full list (`agent_hub.pulls.every`) has always compared.
+stays out.
 
 The age of a pull request is the one definition of the page: the time since GitHub opened it, the stored
 `hub.core_pull.created_at` of the central synchronizer (ADR-1137, KONZEPT E-93). A sealed link of a workgroup
