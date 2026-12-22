@@ -2,7 +2,8 @@
 ML-21) adds or changes, each single one at a volume like production's, within 100 ms (`BOUNDED`).
 
 The estate of `tests/platform/hub/scheduler/test_runner_version_timing.py` (`DEVICES` devices of one organization, all
-assigned to its workgroup and online, 100,000 tasks, 500,000 ended and 20,000 resting main sessions), and on top: every
+assigned to its workgroup and online, 100,000 tasks, 500,000 ended and 20,000 resting main sessions), the ended ones
+with their end time an hour ago (`_ENDED`), and on top: every
 device reports its disk figures and container size, the history `hub.device_load` holds `HISTORY` measurements per
 device (15 s apart) with the newest copied to the device, `WAITING_STARTS` granted work starts and a session VM per
 device count as the hub's reservations. Measured (the slowest of `TRIES` calls each): the heartbeat of the scene's
@@ -102,6 +103,10 @@ WITH picked AS (SELECT id FROM hub.device WHERE NOT (id = ANY(%(keep)s::uuid[]))
     WHERE d.id = p.id RETURNING d.id)
 UPDATE hub.wg_device a SET unassigned_seq = 1 FROM moved m WHERE a.device_id = m.id AND a.wg_id = %(wg)s
 """
+_ENDED = "UPDATE hub.session SET ended_at = %(now)s - interval '1 hour' WHERE state = 'stopped'"
+"""The ended sessions of `_estate` ended an hour ago, as the product writes every stopped session (its end time with its
+state, `agent_hub.sessions.transitions`): without it every copied session would count as visible to the overview, which
+cannot occur. The resting sessions stay open."""
 
 
 def _volume(desk: Desk, owner: psycopg.Connection[Any]) -> None:
@@ -127,6 +132,7 @@ def _volume(desk: Desk, owner: psycopg.Connection[Any]) -> None:
         owner.execute(_STARTS, params)
         owner.execute(_VMS, params)
         owner.execute(_CANDIDATES, params)
+        owner.execute(_ENDED, params)
         owner.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", (desk.org,))
         owner.execute("ANALYZE hub.device_load, hub.device, hub.work_start, hub.vm, hub.wg_device, hub.org")
 
