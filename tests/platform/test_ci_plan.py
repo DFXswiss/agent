@@ -72,8 +72,8 @@ def test_the_realhub_parts_name_their_files_and_the_shards_leave_them_out(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """`realhub_parts` is the matrix of the job `realhub`: the test files of `tests/platform/tool/realhub`, dealt out by
-    their measured seconds within `REALHUB_SECONDS` (a file above it alone in a part of its own, which the log of
-    `plan` names), `realhub_count` how many parts there are; the shards' count leaves those files out."""
+    their measured seconds within `REALHUB_SECONDS`, `realhub_count` how many parts there are; the shards' count leaves
+    those files out. A file above the bound (which no file of this repository may be) is named in the log of `plan`."""
     bound = PLAN.affected_tests.REALHUB_SECONDS
     assert bound == PLAN.affected_tests.SHARD_SECONDS * 2 / 4 == 180
     root = tmp_path / "tests/platform"
@@ -96,7 +96,8 @@ def test_the_realhub_parts_name_their_files_and_the_shards_leave_them_out(
     ]
     assert err == (
         f"tests/platform/tool/realhub/test_c.py holds {bound + 1:g} measured worker-seconds, more than the {bound:g}"
-        " one part of the job realhub may hold: it runs in a part of its own; split it\n"
+        " one part of the job realhub may hold: its part exceeds the bound and may run out of its 9 minutes; split it"
+        " (test_affected_tests.py fails for such a file of this repository)\n"
     )
     # the whole suite's shard count, too, counts only the shards' files
     assert PLAN.affected_tests.whole_suite_shards(tmp_path) == 1

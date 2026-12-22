@@ -572,7 +572,8 @@ def _shard_files(root: Path, targets: list[str]) -> list[str]:
 def realhub_parts(root: Path, targets: list[str]) -> list[list[str]]:
     """The parts of the job `realhub` for `targets`: their test files of `tests/platform/tool/realhub` dealt out by
     their measured seconds in `shard_seconds.json` as the shards deal theirs (`pytest_shard.assign`), in the fewest
-    parts that keep each within `REALHUB_SECONDS` (`shard_count`; a file above it alone runs in a part of its own),
+    parts that keep each within `REALHUB_SECONDS` (`shard_count`; no file of the directory may hold more, which
+    `budget_notes` names and the repository's test refuses),
     each part's files as paths below the repository root; none without such a file."""
     files = sorted({name for name in _test_files(root, targets) if _realhub(name)})
     if not files:
@@ -636,7 +637,8 @@ def budget_notes(targets: list[str], root: Path = REPO_ROOT) -> list[str]:
     realhub = [name for name in _test_files(root, targets) if _realhub(name)]
     notes += [
         f"{TESTS}/{name} holds {_measured(name, seconds):g} measured worker-seconds, more than the "
-        f"{REALHUB_SECONDS:g} one part of the job realhub may hold: it runs in a part of its own; split it"
+        f"{REALHUB_SECONDS:g} one part of the job realhub may hold: its part exceeds the bound and may run out of its 9"
+        " minutes; split it (test_affected_tests.py fails for such a file of this repository)"
         for name in oversized(realhub, seconds, REALHUB_SECONDS)
     ]
     if not fits(files, shard_count(files, seconds), seconds):

@@ -301,9 +301,10 @@ jobs:
     # stall of 12 to 44 % and a load of 4 to 6. Here they run in the parts `plan` computes (`realhub_parts`,
     # scripts/affected_tests.py realhub_parts): their files dealt out by their measured seconds in
     # tests/platform/shard_seconds.json within REALHUB_SECONDS (180 worker-seconds: a shard's SHARD_SECONDS per worker
-    # times the part's two workers, so a part takes no longer than a shard), two workers each, the same markers and the
-    # same coverage as a shard; the shards leave these files out (`--ignore`, scripts/pytest_shard.py REALHUB). Nothing
-    # else changes: no bound, no retry, no skipped test, and every statement is counted as before.
+    # times the part's two workers, so a part takes no longer than a shard; no file of the directory holds more, which
+    # tests/platform/test_affected_tests.py checks), two workers each, the same markers and the same coverage as a
+    # shard; the shards leave these files out (`--ignore`, scripts/pytest_shard.py REALHUB). Nothing else changes: no
+    # bound, no retry, no skipped test, and every statement is counted as before.
     needs: [plan]
     if: ${{ needs.plan.outputs.realhub_count != '0' }}
     name: platform realhub ${{ matrix.part }}/${{ needs.plan.outputs.realhub_count }}
@@ -390,16 +391,12 @@ jobs:
             awk -v dir="$dir" -v s="$seconds" 'BEGIN { printf "%s: 200 synchronous 8 kB writes in %.3f s, %.2f ms each\n", dir, s, s * 5 }'
           done
       # two workers beside the PostgreSQL service on the four CPUs, the markers of a shard, the files of this part; a
-      # part whose files hold only tests marked `timing` collects none (pytest exit code 5) and passes, as in `timing`
+      # part that collects nothing fails, as a shard does
       - name: The tests of tests/platform/tool/realhub
-        run: |
-          set +e
-          coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini \
-            --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 2 \
-            -m "not linux and not live and not timing" $REALHUB_TARGETS
-          code=$?
-          if [ "$code" -eq 5 ]; then exit 0; fi
-          exit "$code"
+        run: >-
+          coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
+          --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 2
+          -m "not linux and not live and not timing" $REALHUB_TARGETS
       # the measured seconds per test file, also of a part that ran out of time, on the public run page
       - name: Seconds per test file
         if: always()

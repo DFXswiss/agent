@@ -419,8 +419,8 @@ def test_the_timing_parts_of_this_repository_keep_their_budget() -> None:
 
 def test_the_realhub_parts_of_this_repository_keep_their_budget() -> None:
     """Every test file of tests/platform/tool/realhub runs in exactly one part of the job `realhub`, each part within
-    `REALHUB_SECONDS` of the shard table for its two workers (a file above it alone), and none of them in a shard: the
-    whole suite's shard count is the one of every other test file."""
+    `REALHUB_SECONDS` of the shard table for its two workers - no file holds more, so no part exceeds it - and none of
+    them in a shard: the whole suite's shard count is the one of every other test file."""
     root = SCRIPT.REPO_ROOT
     every = SCRIPT._test_files(root, [SCRIPT.TESTS])
     realhub = sorted(name for name in every if name.startswith(SCRIPT.SHARD_PLUGIN.REALHUB))
@@ -431,7 +431,8 @@ def test_the_realhub_parts_of_this_repository_keep_their_budget() -> None:
     for part in parts:
         names = [path.removeprefix(f"{SCRIPT.TESTS}/") for path in part]
         load = sum(SCRIPT._measured(name, seconds) for name in names)
-        assert load <= SCRIPT.REALHUB_SECONDS or len(names) == 1, (part, load)
+        assert load <= SCRIPT.REALHUB_SECONDS, (part, load)
+    assert SCRIPT.oversized(realhub, seconds, SCRIPT.REALHUB_SECONDS) == []
     assert SCRIPT._shard_files(root, [SCRIPT.TESTS]) == [name for name in every if name not in realhub]
     assert SCRIPT.whole_suite_shards(root) == SCRIPT.shard_count(SCRIPT._shard_files(root, [SCRIPT.TESTS]), seconds)
 
