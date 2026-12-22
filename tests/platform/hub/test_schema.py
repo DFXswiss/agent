@@ -320,6 +320,25 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span)
     "org_member_span_fill": [("id", SI), ("after_org", U), ("done", BOOL), ("pending", A)],
+    # the totals of an organization's accounts and access the job orgs.access_totals counts (ADR-1811, migration
+    # 20261219165512_org_access_totals)
+    "org_access_totals": [
+        ("org_id", U),
+        ("requested_at", TS),
+        ("counted_at", TS),
+        ("accounts", INT),
+        ("admins", INT),
+        ("passkeys", INT),
+        ("removed_passkeys", INT),
+        ("agents", INT),
+        ("inactive_agents", INT),
+        ("sessions", INT),
+        ("org_devices", INT),
+        ("platform_devices", INT),
+        ("run_at", TS),
+        ("run_after", U),
+        ("run_counts", J),
+    ],
     # `session_vm_cpus`: the cores of the workgroup's session VM (ADR-1085 D5, migration 20261214082227_session_vm_cpus)
     "wg": [
         ("id", U),
@@ -1398,6 +1417,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ended_by", U),
         ("ended_at", TS),
     ],
+    # the person's step confirmations (ADR-1750 gap G1, migration 20261219174500_step_confirmation)
+    "step_confirmation": [
+        ("id", U),
+        ("user_id", U),
+        ("agent_id", U),
+        ("method", T),
+        ("route", T),
+        ("target", T),
+        ("request_sha256", B),
+        ("fields", J),
+        ("created_at", TS),
+        ("expires_at", TS),
+        ("decided_at", TS),
+        ("outcome", T),
+        ("proven_by", T),
+        ("used_at", TS),
+    ],
     # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, migration 20261219132049_wg_merge_constraints)
     "wg_merge_constraints": [
         ("wg_id", U),
@@ -1456,6 +1492,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ordered_at", TS),
         ("delivered_at", TS),
         ("delivered_by", U),
+        # the model a notice names for a new Review 2 (ADR-1882 decision 8, migration
+        # 20261221221500_core_pull_order_review2): a model number, no personal data
+        ("review2_model", T),
     ],
     # the open pull requests of an organization over time (#1831, migration 20261219191842_core_pull_open_history):
     # one snapshot per organization and slot, and its counts per person and workgroup
@@ -1811,6 +1850,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # and a flag, no personal data
         ("model", T),
         ("model_read", BOOL),
+        # whether a valid Review 2 record blocks the merge (ADR-1882 decision 8, migration
+        # 20261221221500_core_pull_order_review2): a flag, no personal data
+        ("blocks_merge", BOOL),
     ],
     "core_pull_change": [
         ("id", U),
@@ -3390,6 +3432,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "org_member": ("org_id", "principal_id"),
     "org_member_span": ("org_id", "principal_id", "joined_seq"),
     "org_member_span_fill": ("id",),
+    "org_access_totals": ("org_id",),
     "wg_access": ("wg_id", "user_id"),
     "wg_device": ("wg_id", "device_id"),
     "org_device": ("org_id", "device_id"),
@@ -4435,6 +4478,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "merge_freeze",  # overwritten, never deleted (E-66, migration 20261218170000_merge_requests)
             "access_pending",  # opened and closed again, never deleted (migration 20261218193348_access_pending)
             "merge_manager",  # ended, never deleted (E-66, migration 20261218190121_merge_managers)
+            "step_confirmation",  # decided and used, never deleted (E-66, migration 20261219174500_step_confirmation)
             "release_request",  # ordered or void, never deleted (E-66, migration 20261219170459_release_approvals)
             "release_fact",  # overwritten, never deleted (E-66, migration 20261219170459_release_approvals)
             "subscription_transfer",  # never deleted (E-66, ADR-1892, migration 20261221110000_subscription_transfer)
@@ -4625,13 +4669,15 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
             assert granted == {"SELECT", "INSERT", "DELETE"}, table
-        elif table in ("ci_handover", "audit_verify", "audit_read_wait", "github_delivery_relay"):
+        elif table in ("ci_handover", "audit_verify", "audit_read_wait", "github_delivery_relay", "org_access_totals"):
             # a handed CI check is kept after it ended (KONZEPT E-66, migration 0105_handed_runs); the stored
             # verification of the audit chain is only moved by the job's steps, never deleted (ADR-1191, migration
             # 20261215151724_audit_verify); a read's first row that waited for its place in the chain is kept, its
             # chained_seq set once (ADR-063 section 3 amendment of 2026-12-18, migration 20261218173012_audit_read_wait)
-            # - and the relay's position in the stored GitHub deliveries is only moved forward, never deleted
-            # (ADR-1937 section 4.5, migration 20261221213000_github_delivery_raw)
+            # - the relay's position in the stored GitHub deliveries is only moved forward, never deleted
+            # (ADR-1937 section 4.5, migration 20261221213000_github_delivery_raw) - and the totals of an
+            # organization's accounts and access are replaced by the job's steps, never deleted (ADR-1811, migration
+            # 20261219165512_org_access_totals)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         else:
             assert granted == {"SELECT", "INSERT", "UPDATE", "DELETE"}, table

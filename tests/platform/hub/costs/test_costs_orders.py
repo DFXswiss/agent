@@ -295,6 +295,11 @@ def test_the_rates_are_ordered_by_the_query_whatever_the_plan(costs: Costs) -> N
     base, params = read._base(False), read.span_params(UUID(costs.org), span, None)
     with costs.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SET LOCAL enable_sort = off")
+        # switching sorting off prices every sort at `disable_cost` (about 10^10), which lifts the statements far above
+        # `jit_above_cost`: each then spent 200 to 900 ms compiling for a few rows (release suites run 51039713383,
+        # shard 54), a hub statement over the budget that only this test's planner switch makes; the hub's own reads
+        # turn JIT off the same way where it costs more than it saves (`agent_hub.monitoring.capacity._no_jit`)
+        connection.execute("SET LOCAL jit = off")
         for statement in (read._BASES, read._VERSIONS):
             plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + base + statement, params))
             assert "HashAggregate" in plan, plan

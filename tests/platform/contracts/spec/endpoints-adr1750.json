@@ -1,0 +1,35 @@
+{
+  "description": "Endpoints added by ADR-1750 gap G1 (contracts/changes/STEP-CONFIRMATION.md): the person's step confirmations behind the feature step_confirmation (03-api.md section 4.1).",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/me/step-confirmations",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/step-confirmations/{confirmation_id}/confirm",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/step-confirmations/{confirmation_id}/decline",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1"
+    }
+  ]
+}

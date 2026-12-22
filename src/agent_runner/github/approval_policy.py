@@ -56,6 +56,12 @@ ENVIRONMENTS = ("dev", "stg", "prd")
 RULE_KEYS = frozenset({"bases", "required_checks", "release_held_runs", "review2_waiver"})
 TOP_KEYS = frozenset({"schema", "check_name", "check_app_id", "environments", "repositories", "a38"}) | RULE_KEYS
 A38_KEYS = frozenset({"inline", "guard_removed", "accounts"})
+ATTRIBUTION_KEY = "attribution"
+"""The optional key of `a38` that acknowledges an unreadable organization variable of attribution patterns
+(`Policy.a38_org_covered`, ADR-871 addendum of 2026-12-19)."""
+ATTRIBUTION_KEYS = frozenset({"org_variable", "verified_digest"})
+COVERED = "covered"
+DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}(\[bot\])?$")
 GUARD_CHECK = "A38 / report ({base})"
 """The guard's status in `required_checks`: not required of a repository whose guard is removed (`Policy.a38_for`)."""
@@ -155,6 +161,13 @@ class Policy:
     check_app_id: int = 0
     """The ID of the GitHub App whose check run `check_name` is the gate's verdict (`check_app_id`, the rulesets'
     `integration_id`, ADR-871 section 2): a check run of that name from any other App counts for nothing."""
+    a38_org_covered: str | None = None
+    """`a38.attribution.verified_digest` with `org_variable` `covered`: a person with access verified that the
+    organization's variable `A38_ATTRIBUTION_PATTERNS`, which the gate cannot read, is covered by the trusted set of
+    this digest. The gate honours it only while that is the current trusted set (`approval_gate.patterns_of`); None:
+    no acknowledgement, an unreadable organization variable fails closed. Its evidence needs a central synchronization
+    of the variable into the Agent DB by the hub, which does not exist yet (KONZEPT E-93), so the shipped policy sets
+    none."""
 
     def a38_for(self, repo: str) -> tuple[bool, bool]:
         """`(inline, guard_removed)` of `owner/name`."""
@@ -287,14 +300,26 @@ def parse(data: Any) -> Policy:
     switches = _object(entry["environments"], frozenset(ENVIRONMENTS), "environments")
     environments = {name: _bool(switches[name], f"environments.{name}") for name in ENVIRONMENTS}
     repositories = _strings(entry["repositories"], PATTERN_RE, "repositories", empty=True)
-    a38 = _object(entry["a38"], A38_KEYS, "a38")
+    a38 = _object(entry["a38"], A38_KEYS | {ATTRIBUTION_KEY}, "a38", required=A38_KEYS)
     inline = _strings(a38["inline"], PATTERN_RE, "a38.inline", empty=True)
     removed = _strings(a38["guard_removed"], PATTERN_RE, "a38.guard_removed", empty=True)
     if not set(removed) <= set(inline):
         raise PolicyInvalid("a38.guard_removed names a repository a38.inline does not: it would be left unjudged")
     accounts = _strings(a38["accounts"], LOGIN_RE, "a38.accounts", empty=False)
+    covered = _attribution(a38[ATTRIBUTION_KEY]) if ATTRIBUTION_KEY in a38 else None
     rule = _rule(entry)
-    return Policy(check, environments, repositories, rule, inline, removed, frozenset(accounts), app_id)
+    return Policy(check, environments, repositories, rule, inline, removed, frozenset(accounts), app_id, covered)
+
+
+def _attribution(value: Any) -> str:
+    """The digest of `a38.attribution` (`Policy.a38_org_covered`)."""
+    entry = _object(value, ATTRIBUTION_KEYS, "a38.attribution")
+    if entry["org_variable"] != COVERED:
+        raise PolicyInvalid(f"a38.attribution.org_variable must be {COVERED}")
+    digest = entry["verified_digest"]
+    if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
+        raise PolicyInvalid("a38.attribution.verified_digest must be a SHA-256 in lower-case hex")
+    return digest
 
 
 def load(path: Path | None = None) -> Policy:
