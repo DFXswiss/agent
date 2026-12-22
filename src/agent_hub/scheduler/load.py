@@ -350,13 +350,22 @@ def candidates(
             cores=occupancy.cores(row[1]),
             session_cpus=int(row[13] or 0),
             session_disk_mib=_session_disk_mib(row[13], row[14]),
-            # its own workgroup's pending session VMs count in its placement itself (`pending_new`)
-            reserved=reserved.get(str(row[0]), diskroom.NONE).without(wg_id),
+            # its own workgroup's pending session VMs count in its placement itself (`pending_new`); a placed run is no
+            # session placement, so it keeps them in its reservations (#1855: the disk is promised once)
+            reserved=_reserved(reserved.get(str(row[0]), diskroom.NONE), wg_id, run=run),
             wg_id=str(wg_id),
             read_at=now,
         )
         for row in found
     ]
+
+
+def _reserved(found: diskroom.Reserved, wg_id: UUID | str, *, run: bool) -> diskroom.Reserved:
+    """A candidate's reservations: without its own workgroup's pending session VMs for a session placement, which
+    counts them itself (`Candidate.fit`, `pending_new`); whole for the targets of a placed test run (ADR-1776), which
+    is judged on its disk alone (`agent_hub.capacity.starts._admit_run`) and must not take what a pending session VM
+    of its own workgroup was promised."""
+    return found if run else found.without(wg_id)
 
 
 def _session_disk_mib(cpus: Any, vm_class: Any) -> int:
@@ -367,14 +376,17 @@ def _session_disk_mib(cpus: Any, vm_class: Any) -> int:
     return vm_size.disk_gib(int(cpus), str(vm_class)) * 1024
 
 
-def refreshed(connection: Connection, found: list[Candidate], *, locked: bool = True) -> list[Candidate]:
+def refreshed(
+    connection: Connection, found: list[Candidate], *, locked: bool = True, run: bool = False
+) -> list[Candidate]:
     """`found` with the occupancy and the disk reservations (`diskroom.reservations`, #1855) of every candidate read
     after the placement lock (ADR-1452,
     `agent_hub.scheduler.occupancy.lock`): every automatic decision calls it right before it chooses, after the row
     locks of its work, so the work placed meanwhile by any path - also in an earlier transaction of the same round
     (`agent_hub.scheduler.reschedule`) - counts. `locked` false: a plan made before the row locks
     (`agent_hub.capacity.room.plan`), which orders its candidates by it and decides nothing yet. A decision also takes
-    its round (`occupancy.next_turn`, the tie key of equal devices); a plan takes none."""
+    its round (`occupancy.next_turn`, the tie key of equal devices); a plan takes none. `run`: the targets of a placed
+    test run, whose reservations stay whole (`_reserved`)."""
     if not found:
         return found
     units = occupancy.counts(connection, [item.device_id for item in found], locked=locked)
@@ -390,7 +402,7 @@ def refreshed(connection: Connection, found: list[Candidate], *, locked: bool = 
             turn=round_,
             reserved=item.reserved
             if item.read_at is None
-            else reserved.get(item.device_id, diskroom.NONE).without(item.wg_id),
+            else _reserved(reserved.get(item.device_id, diskroom.NONE), item.wg_id, run=run),
         )
         for item in found
     ]

@@ -55,7 +55,9 @@ the ticket only: the session decides whether it asks again, for the same or a sm
 The one-core rule of every work VM (ADR-2054, the switch `work_vm_one_core_all`): while it is on, a
 ticket of the kind `work`, or of the kind `run` of a placed test run (ADR-1776: the test VM of one `test.run` is under
 the cap), above `agent_hub.sessions.work_cap.start_cap` ends at once with `impossible` and the reason
-`cap`, whatever the device asks; the kind `ci` is judged as before.
+`cap`, whatever the device asks; the kind `ci` is judged as before. A run none of whose attempts started yet is
+refused so, with its live attempt; a run that started keeps its course and an ended one its outcome (`_run_started`:
+the rule holds before the test VM starts, as on the session's own device).
 """
 
 from __future__ import annotations
@@ -391,7 +393,7 @@ def _admit_run(
         if item.device_id in offering and not item.capacity.strain():
             sizes[item.device_id] = (memory_mib(req.cpus, cls), target_disk)
     available = [item for item in candidates if item.device_id in sizes]
-    ranked = _run_ranked(load.refreshed(db, available), now)
+    ranked = _run_ranked(load.refreshed(db, available, run=True), now)
     booked = room.booked_many(db, [item.device_id for item in ranked], now)
     for item in ranked:
         target_need, target_disk = sizes[item.device_id]
@@ -650,6 +652,20 @@ def _close(
     return {"state": "closed"}
 
 
+RUN_STARTED = "SELECT 1 FROM hub.run_placement WHERE operation_id=%s AND started_at IS NOT NULL LIMIT 1"
+"""Whether an attempt of the run's operation started (the unique partial index `run_placement_operation_started`)."""
+
+
+def _run_started(db: room.Connection, req: Request) -> bool:
+    """A run whose test VM already runs its job, or ran it, is past the one-core rule of ADR-2054: the rule holds
+    before the VM starts, as for a run on the session's own device (`agent_runner.workvm.testrun`), so a switch that
+    comes on while a larger run is in flight ends nothing that started and leaves an ended attempt its outcome
+    (`runplace.ended_outcome`). Read only for a run above the cap; every other start runs no statement more."""
+    if req.kind != "run" or req.operation_id is None:
+        return False
+    return db.execute(RUN_STARTED, (req.operation_id,)).fetchone() is not None
+
+
 def _owner(db: room.Connection, device: UUID, req: Request) -> tuple[UUID, str | None]:
     """The task of the authenticated session and the caller's VM class, read without a lock (module docstring, "Lock
     order"); `403 forbidden` for a session the caller may not start work for."""
@@ -839,10 +855,10 @@ def dispatch(
         # only ends the caller's own ticket (and a run's live attempt): no placement lock (module docstring)
         return _close(db, key, now, operation=req.operation_id)
     cap = work_cap.start_cap(switches, req.kind)
-    if cap is not None and req.cpus > cap:
+    if cap is not None and req.cpus > cap and not _run_started(db, req):
         # ADR-2054 (module docstring, "The one-core rule"): a constant comparison before any row of the task or
         # session is taken; the caller's own open ticket of the size, one from before the switch, ends as a close
-        # (a placed run's live attempt with it, ADR-1776)
+        # (a placed run's live attempt that has not started with it, ADR-1776)
         _close(db, key, now, operation=req.operation_id)
         return work_cap.start_refused(req.cpus, cap)
     if req.kind == "run":

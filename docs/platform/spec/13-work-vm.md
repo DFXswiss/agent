@@ -1385,6 +1385,9 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 - The hub's admission of work starts (`POST /v1/device/work-start`, `agent_hub.capacity.starts`) answers a ticket of
   the kind `work` above one core with `impossible`, the reason `cap`, `cpus`, `max_cpus` and a message that names the
   rule, whatever the device asks; the runner shows it as `workvm_unavailable` with that message, not retryable.
+  So does a ticket of the kind `run` of a placed test run (ADR-1776, `work_cap.CAPPED_KINDS`) none of whose attempts
+  started: the ticket closes and its live attempt ends with it; a run whose attempt started runs on and an ended one
+  answers its outcome, as the rule holds before the test VM starts.
   A ticket of the kind `ci` is judged as before.
 - One core and a request without a size are unchanged; nothing is rounded down.
 - The context line `Work VM size: ...` names the rule and that `test.run` is capped too while the hub names `run`.

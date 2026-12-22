@@ -1187,6 +1187,69 @@ def test_a_device_whose_class_does_not_offer_the_session_vm_size_takes_the_run(s
     assert answer["device_id"] in {scene.short.id, scene.room.id}
 
 
+def test_a_target_whose_disk_a_pending_session_vm_of_the_run_workgroup_holds_takes_no_run(scene: Moves) -> None:
+    """Review 2 of #1776 on e2e0771: a run's targets keep their whole reservations (`load._reserved` with `run`). The
+    session waits for its session VM on its device (placed, no VM yet), so that VM's disk is promised there; the
+    container holds it and 5 GiB more, less than the test VM's disk, so the run waits instead of taking that disk."""
+    _, session = scene.task(state="working")
+    ((vm_id, cpus),) = scene.desk.rows(
+        "SELECT s.vm_id, w.session_vm_cpus FROM hub.session s JOIN hub.wg w ON w.id = s.wg_id WHERE s.id = %s", session
+    )
+    assert vm_id is None  # a pending session VM of the run's own workgroup on the session's device
+    promised = vm_size.disk_gib(int(cpus), "M6") * GIB
+    scene.desk.offline(scene.room)
+    scene.desk.online(scene.short, {**ROOM, disk.CONTAINER_FREE: promised + 5 * GIB, disk.CONTAINER_GROWTH: 0})
+    answer = poll(scene, session, operation(scene, session)).json()
+    assert answer["state"] == "unplaced", answer
+
+
+@pytest.mark.parametrize("stage", ["placed", "accepted", "running", "ended"])
+def test_the_one_core_rule_ends_a_larger_run_only_before_its_start(scene: Moves, stage: str) -> None:
+    """Review 2 of #1776 on e2e0771: `work_vm_one_core_all` comes on while a run of two cores is in flight (the poll
+    judged with the hub's switches all on). A run none of whose attempts started is refused with the rule and its live
+    attempt ends; one that started runs on, and an ended one answers its outcome (`starts._run_started`), as the rule
+    holds before the test VM starts on the session's own device as well."""
+    from agent_hub.sessions import work_cap  # noqa: PLC0415
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+    from tests.platform import feature_switches  # noqa: PLC0415
+
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op, cpus=2).json()
+    assert answer["state"] == "placed", answer
+    target = scene.fleet.client(_target_of(scene, answer))
+    pid = answer["placement_id"]
+    for event, extra in (("accepted", {}), ("started", {"token": "a" * 32}), ("ended", {"outcome": "passed"})):
+        if (
+            stage == "placed"
+            or (stage == "accepted" and event != "accepted")
+            or (stage == "running" and event == "ended")
+        ):
+            break
+        assert target.post(REPORT, json={"placement_id": pid, "event": event, **extra}).status_code == 200
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        found = starts.dispatch(
+            connection,
+            UUID(scene.short.id),
+            starts.Request(**run(session, op, cpus=2)),
+            scene.now(),
+            90,
+            effects=Effects(),
+            switches=feature_switches.without(),
+        )
+    ((state,),) = scene.desk.rows("SELECT state FROM hub.run_placement WHERE id = %s", pid)
+    if stage in ("placed", "accepted"):
+        assert found == work_cap.start_refused(2, 1)
+        assert state == "cancelled"
+    else:
+        assert found["state"] != "impossible", found
+        assert found.get("reason") != work_cap.CAP, found
+        assert found["placement_state"] == stage, found
+        assert state == stage
+        if stage == "ended":
+            assert found["outcome"] == "passed"
+
+
 def test_a_poll_of_a_run_that_places_nothing_never_waits_for_the_placement_lock(scene: Moves) -> None:
     """Review 2 of #1776 on 35a511f: the poll of a run ticket with a live attempt (every 2 s while the workspace
     streams) and of a closed one (every 5 s while the run runs) place nothing, so they answer without the placement lock
