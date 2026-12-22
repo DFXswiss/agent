@@ -198,9 +198,12 @@ WINDOW = timedelta(minutes=10)
 disk is in its measured growth within a minute; a grant whose VM never came (refused, lapsed) frees its disk then."""
 
 
-def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict[str, Reserved]:
+def reservations(
+    connection: Any, devices: Iterable[str], now: datetime, *, sessions: bool = False
+) -> dict[str, Reserved]:
     """`Reserved` of every device of `devices` at the hub clock `now` (`RESERVED_SQL`, one statement); a device not
-    found reserves nothing."""
+    found reserves nothing. `sessions`: also `Reserved.sessions` (the switch `placement_free_figure` on, ML-22); else
+    it stays empty, as before."""
     ids = sorted(set(devices))
     if not ids:
         return {}
@@ -213,7 +216,7 @@ def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict
             _pending(row[3], row[4], row[5] or 0),
             _claims(row[3], row[4], row[5] or 0),
             _restarts(row[6]),
-            _sessions(row[3], row[4]),
+            _sessions(row[3], row[4]) if sessions else (),
         )
         for row in rows
     }

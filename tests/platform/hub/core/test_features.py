@@ -510,6 +510,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "pulls_one_page",
                 "e93_agent_db_authority",
                 "pulls_age_filter",
+                "placement_free_figure",
                 "coordinator_default",
             }
         ),

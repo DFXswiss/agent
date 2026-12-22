@@ -13,14 +13,20 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import UUID
+
+import pytest
 
 from agent_hub import vm_size
 from agent_hub.capacity import disk
 from agent_hub.operations import placement
-from agent_hub.scheduler import load
-from agent_hub.scheduler.core import Candidate, Capacity, Load, Placement, choose, free_ordered, judge
+from agent_hub.scheduler import diskroom, load
+from agent_hub.scheduler.core import STOPPED, Candidate, Capacity, Load, Placement, Vm, choose, free_ordered, judge
 from agent_hub.scheduler.diskroom import Reserved
+from agent_hub.sessions.taskstate import TaskRow
+from tests.platform.hub.tasks.support import Desk
 
 NOW = datetime(2026, 12, 22, 15, 0, tzinfo=UTC)
 GIB = 1024
@@ -177,3 +183,148 @@ def test_the_switch_off_gives_no_candidate_a_figure_or_an_expected_work_vm() -> 
     assert (found.free_milli, found.work_disk_mib, found.work_memory_mib) == (640, WORK_MIB, WORK_RAM)
     classless = load._with_free(plain, 640, None, on=True)
     assert (classless.free_milli, classless.work_disk_mib) == (640, 0)
+
+
+def test_a_device_with_the_figure_zero_stays_eligible_and_comes_last() -> None:
+    """A figure of 0 is a figure (D-2020-15), not a missing one: the decision still orders by the figures, the device
+    stays eligible and comes after every freer one; alone it takes the session."""
+    empty = device("z", score=1, free=0)
+    some, most = device("a", score=50, free=300), device("b", score=90, free=600)
+    assert free_ordered([empty, some, most])
+    judged = judge([empty, some, most], NOW, strain=True, expect_work=True)
+    assert [item.device_id for _value, item, _fit in judged.eligible] == ["b", "a", "z"]
+    assert not judged.not_eligible
+    assert chosen(empty, some, most) == "b"
+    assert chosen(empty) == "z"
+    decision = choose([empty, some], now=NOW)
+    assert isinstance(decision, Placement)
+    assert " free=a:300,z:0 " in decision.detail
+
+
+STOPPED_VM = Vm("vm-1", STOPPED, 0, SESSION_MIB)
+"""A stopped session VM of the workgroup with the disk of a one-core session VM."""
+
+
+def test_the_restart_of_a_stopped_vm_holds_the_expected_work_vms_beside_it() -> None:
+    """`Candidate.restart_fits` with `extra_mib` (the expected work VMs of a new session): the stopped VM's disk and
+    the extra fit the container's room, one MiB more does not; a restart the hub reserves already
+    (`Reserved.restarting`) needs only the extra beside its reservation."""
+    item = device("a", free=900, disk_gib=(SESSION_MIB + WORK_MIB) // GIB)
+    assert item.restart_fits(STOPPED_VM)
+    assert item.restart_fits(STOPPED_VM, WORK_MIB)
+    assert not item.restart_fits(STOPPED_VM, WORK_MIB + 1)
+    reserved = replace(item, reserved=Reserved(restarts=((STOPPED_VM.vm_id, SESSION_MIB),)))
+    assert reserved.reserved.restarting(STOPPED_VM.vm_id)
+    assert reserved.restart_fits(STOPPED_VM, WORK_MIB)
+    assert not reserved.restart_fits(STOPPED_VM, WORK_MIB + 1)
+    # another stopped VM is not the reserved restart: its own disk counts beside the reservation, so no extra fits
+    other = Vm("vm-2", STOPPED, 0, SESSION_MIB)
+    assert reserved.restart_fits(other)
+    assert not reserved.restart_fits(other, 1)
+
+
+def test_a_new_session_restarts_a_stopped_vm_only_where_its_work_vm_fits_too() -> None:
+    """`Candidate.fit` with `expect_work` on the restart of a stopped VM (an older runner's `sessions_per_vm`, so the
+    session takes the stopped VM): the level of a restart with the work VM's disk beside it, none without the room."""
+    room = (SESSION_MIB + WORK_MIB) // GIB
+    roomy = replace(device("a", free=900, disk_gib=room, sessions_per_vm=2), vms=(STOPPED_VM,))
+    assert roomy.fit(expect_work=True).level == 2
+    short = replace(device("a", free=900, disk_gib=room - 1, sessions_per_vm=2), vms=(STOPPED_VM,))
+    assert short.fit().level == 2  # the targets of a move or a child: the restart alone, as before
+    assert short.fit(expect_work=True).level == 0
+    reserved = replace(roomy, reserved=Reserved(restarts=((STOPPED_VM.vm_id, SESSION_MIB),)))
+    assert reserved.fit(expect_work=True).level == 2
+
+
+def test_a_work_start_orders_by_the_figure_without_counting_an_expected_work_vm() -> None:
+    """The admission of a work start (`agent_hub.capacity.starts._eligible`: `judge` with `strain`, no `expect_work`)
+    orders its eligible devices by the figure while every one has it, else by the score; the work VM it starts is the
+    one it asks for, so no expected work VM narrows its room."""
+    bound, freer = device("a", score=10, free=120), device("b", score=40, free=600)
+    started = judge([bound, freer], NOW, strain=True)
+    assert [item.device_id for _value, item, _fit in started.eligible] == ["b", "a"]
+    unknown = replace(bound, free_milli=None)
+    started = judge([unknown, freer], NOW, strain=True)
+    assert [item.device_id for _value, item, _fit in started.eligible] == ["a", "b"]
+    short = device("c", free=900, disk_gib=SESSION_MIB // GIB)
+    assert [item.device_id for _value, item, _fit in judge([short], NOW, strain=True).eligible] == ["c"]
+
+
+def test_a_child_goes_to_the_freer_device_through_device_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`placement.device_for` with `by_free` (`core.free_ordered` over the eligible devices): at equal occupancy the
+    child leaves its parent for a freer device, and stays with it while one device has no figure."""
+    parent, other = device(PARENT, free=200), device(OTHER, free=700)
+    found: list[Candidate] = []
+    monkeypatch.setattr(placement, "outdated_parent", lambda *args: False)
+    monkeypatch.setattr(placement, "below_minimum", lambda *args: False)
+    monkeypatch.setattr(placement, "_bound", lambda *args: False)
+    monkeypatch.setattr(placement, "announced", lambda *args: True)
+    monkeypatch.setattr(placement, "outdated_devices", lambda *args: [])
+    monkeypatch.setattr(placement, "room", lambda *args: True)
+    monkeypatch.setattr(load, "inputs", lambda *args, **kwargs: None)
+    monkeypatch.setattr(load, "task_model", lambda *args: False)
+    monkeypatch.setattr(load, "for_model", lambda *args: SimpleNamespace(candidates=list(found)))
+    monkeypatch.setattr(load, "with_runtime", lambda connection, candidates, runtime: candidates)
+    monkeypatch.setattr(load, "refreshed", lambda connection, candidates, **kwargs: candidates)
+    task = cast(TaskRow, SimpleNamespace(id="task", wg_id="wg", owner_id="owner"))
+
+    def child() -> UUID | None:
+        return placement.device_for(cast(Any, None), task, UUID(PARENT), NOW, 30)
+
+    found[:] = [parent, other]
+    assert child() == UUID(OTHER)
+    found[:] = [replace(parent, free_milli=None), other]  # the switch off, or one device without a figure
+    assert child() == UUID(PARENT)
+    found[:] = [parent, replace(other, free_milli=parent.free_milli)]  # equally free: the parent keeps it
+    assert child() == UUID(PARENT)
+
+
+PARENT = "0190f000-0000-7000-8000-0000000000a1"
+OTHER = "0190f000-0000-7000-8000-0000000000a2"
+
+
+def test_the_switch_off_reads_the_statements_of_before() -> None:
+    """Off, the candidates' statement is the one before ML-22 byte for byte (no `d.free_milli`), on it appends that one
+    column; the reservations' statement is the same either way and builds `Reserved.sessions` only on."""
+    off, on = load.candidates_sql(by_free=False), load.candidates_sql(by_free=True)
+    assert "free_milli" not in off
+    assert on == off.replace(" FROM hub.wg_device a ", ", d.free_milli FROM hub.wg_device a ", 1)
+    assert on != off
+    executed: list[str] = []
+
+    class Connection:
+        def execute(self, statement: str, params: object) -> Any:
+            executed.append(statement)
+            row: tuple[Any, ...] = ("d-1", 0, 0, ["wg-2:1:3"], vm_size.SOLD, 0, [])
+            return SimpleNamespace(fetchall=lambda: [row])
+
+    plain = diskroom.reservations(Connection(), ["d-1"], NOW)["d-1"]
+    counted = diskroom.reservations(Connection(), ["d-1"], NOW, sessions=True)["d-1"]
+    assert executed == [diskroom.RESERVED_SQL, diskroom.RESERVED_SQL]
+    assert plain.sessions == ()
+    assert counted.sessions == (("wg-2", 3),)
+    assert replace(counted, sessions=()) == plain
+
+
+def test_the_candidates_from_the_database_carry_no_figure_while_the_switch_is_off(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`load.candidates` (and `load.refreshed` after it) from the database: a device with a stored figure gives no
+    candidate a figure, an expected work VM or placed sessions while the switch is off; on, it carries them."""
+    device_id = desk.scene.device.id
+    desk.online(desk.scene.device)
+    desk.execute("UPDATE hub.device SET free_milli = 640, free_binding = 'disk' WHERE id = %s", device_id)
+
+    def read(on: bool) -> Candidate:
+        monkeypatch.setitem(load._bound, "placement_free_figure", on)
+        with desk.hub.pool.connection() as connection:
+            found = load.candidates(connection, desk.wg, desk.hub.clock(), 30)
+            again = load.refreshed(connection, found, locked=False)
+        return {item.device_id: item for item in again}[device_id]
+
+    off = read(False)
+    assert (off.free_milli, off.work_disk_mib, off.work_memory_mib, off.reserved.sessions) == (None, 0, 0, ())
+    assert off.expected_work_vms() == 0
+    on = read(True)
+    assert on.free_milli == 640
+    assert on.work_disk_mib > 0
