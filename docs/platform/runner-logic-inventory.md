@@ -550,6 +550,7 @@ covers that.
   - Where: `src/agent_runner/github/review_rule.py` `requirement` (307), `facts` (326), `code` (249), `refusal` (338), `central_model` (267), `governed_model` (286), `review2_of` (151), `_counted` (174); `src/agent_runner/github/review2_decision.py` `take` (44), `model` (58); `src/agent_runner/github/approval-policy.json` (`bases.*.review2_model`, `review2_model_preferred`)
   - Decides: which A38 reviews a merge, an auto-merge attempt the hub ordered and the Ready rule need into a base, and which model Review 2 must name there - read from the policy shipped with the runner release and, since ADR-1882, from the device state's `review2_models`.
     A change of that rule needed a runner release (`MINIMUM = 7`, withdrawn on 2026-12-21: `agent_hub.device.runner_version`).
+    Since WP-29c (2026-12-21) the pre-check of `github.merge` no longer reads it; only the merge obligation's review facts and the `review2_model` hint of `github.get_pull_request` still do, and they decide no merge or Ready ([additions-github-gates.md](runner-logic-inventory/additions-github-gates.md)).
   - Package: WP-29
 - ID: RG-03
   - Risk: high
@@ -557,6 +558,7 @@ covers that.
   - Kind: policy-check
   - Where: `src/agent_runner/github/checks_rule.py` `light_of` (73), `judge` (89), `code_of` (115), `light_for` (151), `refusal` (165)
   - Decides: which light checks a merge and an auto-merge attempt need on the head and when a missing or failed run refuses them (ADR-1153 decision 10).
+    Since WP-29c (2026-12-21) the pre-check of `github.merge` no longer calls it; its last caller is the auto-merge attempt that WP-29a removes.
   - Package: WP-29
 - ID: GA-01
   - Risk: high
@@ -1795,6 +1797,9 @@ covers that.
   - Lines: refer to bfd6583, except those of `src/agent_runner/prompts/wake.py` (`instruction_waits`, `wake_vm`), which refer to 4dbe432 of #1495 (ADR-1495 section 7 moved them by five lines); the other lines of ED-01 are the same there.
   - Decides: that a stored `subagent.finished` or `operation.finished` ping wakes its session only while it is younger than 3600 s, only for an `idle` or `suspended` main session, never for an operation of the class `ask` or one a working mode's driver wakes for itself; that a waiting instruction of a person, a credit or model pause or a VM that cannot take it defers the wake;
     and that the answers of `get_operation` and `get_subagent_result` carry the wake note only where such a wake follows.
+    Since the ADR-1417 addendum of 2026-12-21 it carries out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`; `src/agent_runner/pings/note.py` `quiet`).
+    The end of an operation the hub names in `quiet_operations` wakes nobody and its pending answer names no wake.
+    With `wake_on_stopped_child` false the end of a child the session stopped itself wakes nobody.
   - Package: WP-12
 - ID: EA-05
   - Risk: medium
@@ -2015,6 +2020,7 @@ covers that.
   - Kind: policy-check, measure-decide, fallback
   - Where: `src/agent_runner/github/moved_target.py` `reason`, `_excuse`, `_held`, `legitimate`, `state_of`, `conflicted`, `_github`, `check`, `_new_case` (374-411, 512-725)
   - Decides: whether a session's turn end is a forbidden "waiting for the target branch" case that is counted, reported and answered.
+    Since the ADR-1417 addendum of 2026-12-21 it carries out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`): with `answer_turn_end` false a case is still counted and reported but not answered, as the hub decided.
   - Package: WP-28
 - ID: GB-07
   - Risk: medium
@@ -3486,6 +3492,8 @@ covers that.
   - Kind: retry-policy, threshold, fallback
   - Where: `src/agent_runner/github/pulls.py` `read_pull` (144-159); `src/agent_runner/github/pullquery.py` `brief`, `checks_state` (ADR-1052 section 2); `src/agent_runner/github/pullbatch.py` `pull`, `Batch.settle` (ADR-1052 section 3)
   - Decides: that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on - with REST, with the brief GraphQL query, or with the background round's query, the delays always `pulls.REREAD_DELAYS` - and that a query that cannot answer, or whose `graphql` budget is used up (no wait, no wait left in the step's note), leaves the read to REST.
+    Since the ADR-1417 addendum of 2026-12-21 a brief read first asks the hub (`src/agent_runner/github/hubpull.py` `brief`), which decides whether its state stands in for GitHub's (`kept`, `agent_hub.pulls.device_pull`).
+    For `kept` false, and for `404` of a hub of before the route, the device reads GitHub as before (the E-93 gap of KONZEPT part D); a hub out of reach fails the read `hub_unreachable` (retried), a refusal or an answer outside the contract `upstream_error`.
   - Package: WP-27
 - ID: GB-25
   - Risk: low
@@ -5381,7 +5389,7 @@ covers that.
 - Module: `src/agent_runner/github/device_flow.py`
   - Items: GA-25, GA-26, GA-27, GA-28
 - Module: `src/agent_runner/github/dispatch.py`
-  - Items: none - GitHub reads and the dispatch of `github.workflow_dispatch` (ADR-1259): the branch's open pull requests, its workflow file against the default branch (fact `workflow`) and its tip are facts; whether the branch is the task's and the workflow may run is the hub's decision (H4c); the executor carries out only the hub's tag (`decision_missing` otherwise)
+  - Items: none - GitHub reads and the dispatch of `github.workflow_dispatch` (ADR-1259): the branch's open pull requests, whether its workflow file is one the default branch held (fact `workflow`) and its tip are facts; whether the branch is the task's and the workflow may run is the hub's decision (H4c); the executor carries out only the hub's tag (`decision_missing` otherwise)
 - Module: `src/agent_runner/github/dispatch_facts.py`
   - Items: none - the form of the facts of `github.workflow_dispatch` for the hub (the link tags of `crypto.pr_link_tag`, the fact `workflow`) and of the hub's answer (its tag, or the reason of its refusal and that reason's sentence), and the check that the executor got the hub's decision (ADR-1259 section 3, rule E-76); it admits nothing by a rule of its own and has no default
 - Module: `src/agent_runner/github/events.py`
@@ -5450,6 +5458,8 @@ covers that.
   - Items: GB-18
 - Module: `src/agent_runner/github/precheck.py`
   - Items: GB-19, GB-20
+- Module: `src/agent_runner/github/hubpull.py`
+  - Items: GB-23
 - Module: `src/agent_runner/github/pull_list.py`
   - Items: GB-17
 - Module: `src/agent_runner/github/pull_text.py`
@@ -6490,6 +6500,8 @@ covers that.
   - Items: WV-47
 - Module: `src/agent_runner/workvm/journal.py`
   - Items: WV-40, WV-41
+- Module: `src/agent_runner/workvm/lifetime.py`
+  - Items: none - applies the hub's hard lifetime of a test or CI VM and its windows (`run_vm_lifetime` of the device state, ADR-1849) on the host's clock and has no value of its own; a value it cannot read refuses the run or check visibly (`decision_missing run_vm_lifetime`)
 - Module: `src/agent_runner/workvm/manager.py`
   - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`

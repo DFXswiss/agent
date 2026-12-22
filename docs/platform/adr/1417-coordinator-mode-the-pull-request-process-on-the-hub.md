@@ -3,9 +3,12 @@
 Status: Proposed (2026-12-16); supersedes [ADR-840](840-coordinator-mode-first-slice.md); amends [ADR-098](098-working-modes.md) §5 (the row `coordinator`).
 Amended by [ADR-1469](1469-coordinator-the-hub-prepares-the-base-merge.md) (2026-12-17): with the switch `coordinator_base_merge` the job `conflict` names the files both sides changed and the steps that avoid the known refusals.
 Amended on 2026-12-21 by the owner's decision on D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (section 6): the hub makes the process writes itself - the review comments, the label `ci` and the closing comment here, Ready with #1939.
+Amended 2026-12-21 (addendum "fewer GitHub reads and no turn that only holds a job back"): a brief `github.get_pull_request` of a core pull request comes from the hub's state, and the hub sends the turn rules of this mode, so neither the turn-end guard of ADR-497 nor a quiet wake starts a turn that only waits for the next job.
 Amended by the addendum of 2026-12-21 ("No silent stall"): an unconfirmed job no longer holds the machine, and the hub starts a main session for a job no session can take.
+Amended by the addendum of 2026-12-21 ("Every silent wait names its reason"): a step that waits without a job records and audits why.
+Amended 2026-12-21 (section "Addendum 2026-12-21: the model of Review 2 and every verdict"): the job `review_2` names its model, only a Review 2 of that model counts, and `github.list_reviews` lists the task's verdicts of every device.
 
-- [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2)
+- [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
 - Summary: A person switches the working mode `coordinator` on for a pull-request task.
   From then on the hub, not the model, decides every step of the task's pull request: it reads the head, the conflict state, both review runs and the checks from its own pull request state (ADR-1137), decides the next step with a fixed state machine and gives the task's session one bounded job at a time.
@@ -196,6 +199,68 @@ The session does not decide the next step; it ends its turn after each job.
 - A red check of such a head before Review 2 ends the wait for the reviews: `rerun` (ADR-1467) or `fix_checks`, which tells the session to end a Review 1 still running (ADR-1478 §2).
 - The mode's operations gain `github.workflow_dispatch` and `subagent.stop`.
 
+## Addendum 2026-12-21: the model of Review 2 and every verdict (second live test)
+
+The second live test of the mode (2026-12-21, #1880) found three defects of Review 2 and of the verdicts; none adds a rule.
+
+- The job `review_2` named no model: its order lacked the base branch by which the job's text finds the model of the approval policy (`texts.review2_model`, ADR-1882).
+  Every `review_2` job of a head now carries the base, so it names the model and the profile `review` wherever the policy governs Review 2 of the base.
+  `github.get_pull_request` names `review2_model` there already (`agent_runner.github.pulls.review2_of`); the live test's session ran on a runner from before it.
+- An Opus Review 2 moved the machine on, although develop's policy requires `claude-fable-5-2`: `hub.core_review` kept no model, so every Review 2 of the head counted.
+  The reader now keeps the model number every pass lane of a valid Review 2 names alike (`hub.core_review.model`, migration `20261221172108_core_review_model`).
+  Step `review_2` of section 3 counts the newest Review 2 of the head only when it is of the model the policy requires for the base or invalid, and no older one stands in for it, as the guard and auto-merge choose it (`store.reviews_of`, `automerge.rules.review`).
+  A valid Review 2 of another model is no Review 2 of the head, as ADR-1153 decision 3 counts it, so the machine orders Review 2 again with the model its job names.
+  A row written before the column has no model until the reader reads its pull request again (`hub.core_review.model_read` false); until then its model is unknown, and the machine and the supervision hold their decision on the head instead of acting on data not read yet (`store.review2_unread`).
+  A reconciliation reads every open pull request whose head has such a row once more, also when GitHub reports it unchanged (`hub.core_review.model_read`, `pulls.reader._differs`), so the old rows and the pull requests' stored runs follow the new counting.
+  The row of a pull request keeps the policy's model its runs were counted under (`hub.core_pull.review2_model`); when a release changes that model for a base, a reconciliation reads each open pull request with a Review 2 comment once more, so `review2_result` and `merge_ready` follow the policy.
+  The hub's supervision of unfinished pull-request work (ADR-1490) counts a Review 2 the same way (`supervision.facts.review2_of`), so a head with only a Review 2 of another model stays unfinished there too.
+  The reader's runs of a core pull request count it the same way (`pulls.store.counted_review`), so `review2_result`, `merge_ready` and the overview no longer show such a head as ready to merge.
+- `github.list_reviews` showed no verdict of head `bf04fbf`, although two were recorded: it read only the `review.verdict` rows of the device that ran it.
+  The review subagents ran on another device (ADR-631 section 7), so their rows were elsewhere.
+  It now also lists every verdict of the session's task that ran on another device of its workgroup, from the hub's registration of the task's operations and their signed results (`results.task_verdicts`), as `github.push` and `github.rerun` attribute commits and pull requests.
+  A verdict of another task on another device stays out of the answer, as before.
+  When the hub cannot be read, the task has more verdicts than are read (the newest 1000), or a registered verdict does not open, the answer says so with `truncated`, never as a silent gap.
+- The hub still cannot start the review subagents itself (section 6, "Review runs"; section "Later").
+  A child session starts only from a `subagent.request` whose prompt is the parent device's sealed `operation.params` event, which the hub cannot write (end-to-end encryption).
+  The child's device (`agent_runner.subagents.remote.placed`) starts only from such an event.
+  Starting the reviewers on the hub needs a start path on the runner for a child the hub orders, with a runner version that names it (E-89).
+
+## Addendum 2026-12-21: fewer GitHub reads and no turn that only holds a job back (task T4 of the second live test)
+
+The second live test of the mode (task 01a2977e, DFXswiss/agent#1880) found two causes of delay outside the machine itself.
+
+- **The account's quota.**
+  On 2026-12-21 the GitHub account of the sessions ran out of its quota at least four times; operations waited up to about 25 minutes, review reads among them, and one review was lost because the head moved meanwhile.
+  The sessions read the state the hub's reader already keeps (ADR-1137).
+  - The hub answers `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<id>` (`agent_hub.pulls.device_pull`, right `device:wg`, read audit `read.device.core_pull`) for a session of the core organization placed on a device of a workgroup of that organization.
+    A session of another organization gets `not_core`: as `agent_hub.pulls.tasks.check_pull`, the hub names a pull request in the clear only for the core organization.
+    It answers the pull request's state, draft, title, branches, head, the base commit of its merge state, GitHub's merge state and the CI of its head.
+    It answers only while the newer of the row's read and the repository's last complete reconciliation (ADR-1490) is at most 120 seconds old, the reader is `ok` and an open pull request has GitHub's merge state of exactly its head.
+    It also needs the session's task to have no write whose effect the reader may not have read yet: a push, a rebase, a change of a pull request or an issue, a dispatch, a re-run or a merge still running, or finished after that state less 5 seconds (`kept` true).
+    Else it answers `kept` false with the reason, and the device reads GitHub as before.
+    The hub decides all of it (E-76); the device only carries out the answer.
+  - `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (`agent_hub.pulls.routes.get_pull`) answers the same row to a person in the web with the user's rights and no freshness rule; a device has neither those rights nor a use for a row it cannot trust, so the device read is a route of its own that reuses that route's path patterns.
+  - A brief `github.get_pull_request` of the session takes that answer and makes no request to GitHub (`agent_runner.github.hubpull`); `hub_read_at` names the age of the state (only for a guest with the contract change `HUB-PULL-STATE`, HOT-23), and `mergeable_state`, which the contract marks as display only, is the hub's word (`dirty`, `draft`, `unstable`, `clean`; `unknown` when closed).
+  - Only the hub's `kept` false, and the `404` of a hub of before this route, send the read to GitHub as before.
+    A hub out of reach, `429` or `5xx` fails the read `hub_unreachable`, which the pipeline retries (as `loki.query` does); another refusal or an answer outside the contract fails it `upstream_error` - never a silent read of GitHub (ADR-820 section 4).
+  - Rule [E-93](../KONZEPT.md#e-93) (only the central synchronizer reads GitHub): a session's own GitHub reads are a gap [KONZEPT part D](../KONZEPT.md#d-offen) already lists; for `kept` false they stay as they are, so this change only narrows that gap.
+  - Not taken from the hub, and why:
+    `github.list_reviews` answers GitHub's review objects and the platform's verdicts, which the hub does not keep (`hub.core_review` holds the A38 comments only; task T2 changes that operation).
+    `github.get_checks` names every run and status, and with `wait_seconds` it already waits on the hub's webhook feed with a ten-minute fresh window (ADR-798).
+    `github.bundle` fetches Git objects, which only GitHub serves, and its resolution of a commit named by its SHA is already answered from the response cache.
+- **Turns that only wait.**
+  The machine gives a job only while the task's main session has ended its turn (section 3), so every turn that starts only to wait holds the next job back.
+  - The turn-end guard of ADR-497 (`agent_runner.github.moved_target`) answered "The pull request's own GitHub checks have not run yet: they wait for Review 1." at 07:36Z as a wait for the target branch: its pattern of tests left undone matched alone inside the patterns that join it to the moving.
+    The pattern is one group now, and the sentence is a test case.
+  - The hub decides the turn rules of this mode and sends them with its entry of the section `task_modes` (`turns`, `agent_hub.coordinator.turns`; E-76): `answer_turn_end` false, `quiet_operations` `browser.close`, `mac.release`, `subagent.stop` and `workvm.release`, `wake_on_stopped_child` false.
+    The device keeps them (`runner.task_mode.turns`, runner migration `20261221181125_task_mode_turns`) and carries them out; it holds no mode name and no list of its own, and every other mode gets null, for which it does as before.
+  - The turn-end guard answers no turn end of such a task (`answer_turn_end` false): the hub's next job continues a session that stopped early, because a review of its head finds the unfinished work and the job `fix_review` follows.
+    A case of ADR-497 is still counted (metric) and reported (`runner.alert`) as that ADR decides; only the answer is left out (`unanswered` in the log).
+  - Neither the end of a quiet operation nor the end of a child the session stopped itself wakes the session (`agent_runner.pings.wake`, `pings.note.quiet`); the ping stays and the session sees it with its next prompt.
+    The end of a child it waits for, its reviewer above all, and of every other operation wakes it as before.
+- **Runner version.**
+  A runner of version 7 ignores the turn rules and reads a core pull request from GitHub, so this addendum raises `RUNNER_VERSION` to 8 (E-89, `agent_hub.device.runner_version.RAISES`, kind `rule`); the hub's `MINIMUM` stays 6 (ADR-1932), and the release gives its runners first, then its hub (platform-release.md section 1.2).
+
 ## Addendum 2026-12-21: no silent stall
 
 The second live test of the mode (task #2369, DFXswiss/agent#1880) stalled for over an hour.
@@ -220,6 +285,22 @@ A new session took the job at 09:45:52Z (audit seq 16890399).
   The row of every new job names its kind and head (`task.mode_driver {mode, step, job, head}`), also when the step stays the same (a new head that restarts `review_1`).
   A job that stays unconfirmed gets one row with `reason` `undelivered`, a wake one with `reason` `session_ended`, the reason field of the reasons of `start` (section 2).
 - No new rule, refusal or gate: the steps, the waits of section 4 and the jobs are unchanged.
+
+## Addendum 2026-12-21: every silent wait names its reason
+
+Item 6b of the report of the second live test (task #2369): the driver sat about 4 hours in `checks` (10:07Z to 14:12Z) with no reason recorded, while auto-merge read the pull request as `not_read_yet` and `read_failed` `not_configured`.
+The same wait came back on DFXswiss/agent#1899 at head `cf2c631` from 16:44Z (`pr.auto_merge` rows 17171715 to 17186412).
+
+- A step that waits without a job names why on the state (`wait_reason`, `wait_code`, `wait_read`), as `start` does since section 2's reason of `start`, and each new reason or code is audited once as `task.mode_driver {mode, step, reason, read_code?, read_*?}`; a changed time or count of the same failed read is kept on the state and writes no row.
+  The row of a new step or job carries no reason: the reason is a row of its own after it, so every entry into a step still counts as that step in the measurement.
+- `checks`: auto-merge's read reason of facts the hub may not decide on (`read_failed`, `read_throttled`, `not_read_yet`, with the failed read), else `light_missing` while a light workflow of the lifecycle has no run on the head.
+  Else `checks_held` when no check of the head is red yet the checks are not green (a failed A38 verdict status, a skipped or neutral run, the gate's hold), else `checks_pending`.
+- `conflict`: `auto_fix` while auto-fix (ADR-1088) orders the fix, `conflict_list` while the hub's list of the files of both sides is not built (ADR-1469).
+- After the job `rerun`: `rerun_pending` while the re-run has not shown (ADR-1467).
+- `turn_open` while the session's turn runs during such a wait: the machine decides nothing then (section 3), so the reason before may no longer hold; once the turn ended the step names its own reason again.
+- A step with a job needs no wait reason: the job, audited with its kind and head (addendum "No silent stall"), is the reason; a new job or step clears the wait reason.
+- `observe` names no reason: its wait for a carried-over review or a scope is bounded by `CARRY_WAIT` (ADR-1468, ADR-1476) and ends in a job.
+- No new rule, refusal or gate: the steps and the waits of section 4 are unchanged; the reasons only make the waits visible.
 
 ## Later
 

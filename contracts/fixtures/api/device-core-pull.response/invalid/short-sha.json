@@ -1,0 +1,20 @@
+{
+  "kept": true,
+  "pull": {
+    "number": 1948,
+    "title": "A title",
+    "state": "open",
+    "draft": true,
+    "head": {
+      "ref": "feature",
+      "sha": "7fc3bb4"
+    },
+    "base": {
+      "ref": "develop",
+      "sha": "70325f5dfcab15d1d74d3b27f8e54039da557742"
+    },
+    "mergeable": "clean",
+    "ci": "pending",
+    "as_of": "2026-12-21T17:30:00.000Z"
+  }
+}

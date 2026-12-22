@@ -19,6 +19,8 @@
   devices), opened from the same stored events (`github.push`, `github.rebase`).
 - `task_pulls(...)`: the pull requests a task opened or found with `github.create_pull_request`, the same way (the
   run a `github.rerun` names must belong to one of them, ADR-552).
+- `task_verdicts(...)`: the `review.verdict` results of the task that ran on any device of its workgroup, the same way,
+  with the session and the time of their signed headers (`github.list_reviews`).
 - `fetch_named(...)`: a device that began the workgroup's scope at its present position (ADR-538 section 6a) keeps no
   result written before; the attested results of `task_commits`/`task_pulls` and the original of a duplicate
   (`pipeline._duplicate`) are fetched as named, by their operation.
@@ -193,15 +195,42 @@ async def _attested_results(
     """The succeeded results of the attested operations of `types` (`task_commits`): exactly the attested pair of
     operation and result event, opened again with its signature, whose signed header names the task and whose result
     has the exact shape of the type the hub named (`records.shaped`)."""
+    found = await _attested(conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=types)
+    return [(item.type, item.result) for item in found]
+
+
+@dataclass(frozen=True)
+class AttestedResult:
+    """A succeeded result of another device (`_attested`): the operation, its type, the signed result and the session
+    and time its signed header names."""
+
+    operation_id: str
+    type: str
+    result: dict[str, Any]
+    session_id: str
+    at: str
+
+
+async def _attested(
+    conn: AsyncConnection[Any],
+    task_id: str,
+    *,
+    wg_id: str,
+    storage_key: bytes,
+    attested: Sequence[records.Attested],
+    types: Sequence[str],
+) -> list[AttestedResult]:
+    """`_attested_results` with the session and the time of each result's signed header, oldest first."""
     # each attested pair of operation and result event, with the type the hub named for it
     pairs = {(item.operation_id, item.result_event_id): item.type for item in attested if item.type in types}
     cur = await conn.execute(
-        "SELECT operation_id::text, event_id::text, author_sig, sealed FROM runner.operation_result"
+        "SELECT operation_id::text, event_id::text, author_sig, sealed, sealed->'header'->>'session',"
+        " sealed->'header'->>'ts' FROM runner.operation_result"
         " WHERE event_id = ANY(%s::uuid[]) AND wg_id = %s AND sealed->'header'->>'task' = %s",
         ([event for _operation, event in pairs], wg_id, str(task_id)),
     )
     found = []
-    for operation_id, event_id, author_sig, sealed in await cur.fetchall():
+    for operation_id, event_id, author_sig, sealed, session, at in await cur.fetchall():
         op_type = pairs.get((operation_id, event_id))
         if op_type is None:  # the event of another attested operation: exactly the attested pair counts
             continue
@@ -210,8 +239,48 @@ async def _attested_results(
         result = None if outcome is None else outcome.result
         # the signed result must show the type the hub named: its exact shape (`records.shaped`)
         if result is not None and records.shaped(op_type, result):
-            found.append((op_type, result))
-    return found
+            found.append(AttestedResult(operation_id, op_type, result, str(session or ""), str(at or "")))
+    return sorted(found, key=lambda item: (item.at, item.operation_id))
+
+
+VERDICT_TYPE = "review.verdict"
+VERDICTS_READ = device_api.MAX_OPERATIONS
+"""At most the newest registered verdicts of a task `task_verdicts` opens; more make its answer incomplete."""
+
+
+@dataclass(frozen=True)
+class TaskVerdicts:
+    """The verdicts of a task on every device (`task_verdicts`) and whether every one the hub registered was read."""
+
+    found: list[AttestedResult]
+    complete: bool
+    """False when the hub could not be read or a verdict it registered did not open with its signed result: the list
+    may lack a verdict, and `github.list_reviews` says so (`truncated`), never silently."""
+
+
+async def task_verdicts(context: Any, pool: Any, task_id: str, *, wg_id: str, storage_key: bytes) -> TaskVerdicts:
+    """The succeeded `review.verdict` operations of the task that ran on any device of its workgroup, as the hub
+    registered them (`queries.device_api.task_operations`), each with its signed result (`verdict_id`, `repo`,
+    `number`, `head_sha`, `outcome`, `profile`) and the session and time of its signed header, oldest first.
+    `github.list_reviews` read only this device's rows, so a verdict of a review subagent the hub placed on another
+    device (ADR-631 section 7) or of an earlier session of the task on another device was missing from its answer
+    (second live test of the coordinator mode, 2026-12-21: two verdicts of head `bf04fbf` not listed). A hub that
+    cannot be read, more registered verdicts than `VERDICTS_READ` (the newest are read), or a registered verdict whose
+    signed result this device cannot fetch or open, adds nothing and makes the answer incomplete
+    (`TaskVerdicts.complete` False), which the caller shows."""
+    every = await device_api.task_operations(context, task_id, (VERDICT_TYPE,))
+    if every is None:
+        return TaskVerdicts([], complete=False)
+    if not every:
+        return TaskVerdicts([], complete=True)
+    attested = every[-VERDICTS_READ:]  # oldest first: the cut keeps the newest
+    await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id for item in attested})
+    async with store_session(pool) as conn:
+        found = await _attested(
+            conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=(VERDICT_TYPE,)
+        )
+    read_all = len(every) == len(attested) and len(found) == len({item.operation_id for item in attested})
+    return TaskVerdicts(found, complete=read_all)
 
 
 async def fetch_named(context: Any, pool: Any, wg_id: str, operations: Mapping[str, str | None]) -> None:

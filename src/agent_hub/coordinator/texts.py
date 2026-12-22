@@ -52,7 +52,8 @@ REVIEW2_ANSWER = (
 """Review 2's replacement of the posting sentence (`REVIEW2_POSTING`) of `REVIEW_PROMPT` (ADR-1882)."""
 REVIEW2_PROFILE = "review"
 """The rights profile of the Review 2 subagent (ADR-1882, `agent_hub.agents.review_child.PROFILE`): it reads, reviews
-and runs, writes nothing, and only with it does the preferred model of an accepted program get its own combination."""
+and runs, writes nothing, and only with it does the preferred model of an accepted program get its own combination,
+while that model is in effect (`agent_hub.automerge.rules.policy.in_effect`, ADR-1932 section 2)."""
 SCOPE_LINE = "Scope: interdiff {reviewed}..{head}, {files} touched files of the pull request (ADR-1476)"
 """The line a scoped Review 1 writes into the record of its A38 comment, after the `Runs` line (docs/a38.md, "Scoped
 Review 1 of a later round"); a reader of the pull request and the measurement count scoped Review 1 comments by it."""
@@ -329,8 +330,9 @@ def _dispatches(order: Order, repo: str, number: int) -> str:
 
 
 def review2_model(repo: str, base: str | None) -> str | None:
-    """The model Review 2 of a pull request into `base` must name now (ADR-1882: the preferred model of the base while
-    its program is ready, else its `review2_model`, `agent_hub.automerge.rules.policy`); None where the policy names
+    """The model Review 2 of a pull request into `base` must name now (ADR-1882 as amended by ADR-1932 section 2: the
+    preferred model of the base while its program is accepted and every device the hub gives work takes the decision,
+    else its `review2_model`, `agent_hub.automerge.rules.policy.decide`); None where the policy names
     none for the base, does not serve the repository, the base is unknown or the policy does not load - the job then
     asks for an explicit model as before."""
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
