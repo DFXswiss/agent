@@ -5,7 +5,10 @@ A move of a task to another topic takes its sub-tasks with it. `PUT /v1/tasks/{t
 the parent and records the follow in its own transaction (`defer` before its update, `record` after it, one row of
 `hub.task_follow` per parent, migration `20261222125420_task_follow`), so a crash between the request and the job loses
 nothing. The job `workitems.follow` (`run`) gives the sub-tasks the parent's topic in steps, each with its audit row as
-the request wrote it before; `read` answers its state to a reader of the parent (`GET /v1/tasks/{task}/follow`).
+the request wrote it before; `read` answers its state to a reader of the parent (`GET /v1/tasks/{task}/follow`). A move
+of a task under another epic changes the epic its sub-tasks derive when their rows are read: their frames follow the
+same way (`frames`, sent by `frame` once nothing is left to move), because 500 of them read and sent in the request
+took it over 100 ms (inventory V39).
 
 **A step** (`step`), in one transaction, in the order of `agent_hub.workitems.store.LOCK_ORDER`: `TREE_LOCK` of the
 parent's workgroup, `KEY_LOCK` of its organization, the follow's row, then at most `BATCH` sub-tasks whose topic is not
@@ -55,10 +58,12 @@ from agent_hub.workitems import store
 LOG = logging.getLogger("agent_hub.workitems")
 Connection = psycopg.Connection[Any]
 
-BATCH = 50
-"""The sub-tasks one step moves at most: the time the step holds the workgroup's lock of its trees."""
-PASS_STEPS = 20
-"""The steps of one pass: at most 1000 sub-tasks, two parents of `CHILDREN_MAX`."""
+BATCH = 10
+"""The sub-tasks one step moves at most: the time the step holds the workgroup's lock of its trees, which a request of
+the workgroup's hierarchy waits for. Measured on a work VM of one core with the job beside the requests (inventory
+V39): a step of 50 held it up to 137 ms, so 10."""
+PASS_STEPS = 50
+"""The steps of one pass: at most 500 sub-tasks, one parent of `CHILDREN_MAX`."""
 INTERVAL_SECONDS = 1.0
 """The time between two passes: the sub-tasks of a move start to follow within a second."""
 ATTEMPTS_MAX = 5
@@ -117,19 +122,30 @@ def room(connection: Connection, topic: UUID | None, count: int) -> None:
         raise HubError("conflict", detail={"reason": KEYS_EXHAUSTED})
 
 
-def record(connection: Connection, task: TaskRow, topic: UUID | None, actor: Actor, now: datetime) -> None:
-    """The follow of the request's move of `task` to `topic` (module docstring): a new `running` follow, in place of
-    the parent's earlier one, which a running job step cannot hold now (the request holds `TREE_LOCK`); the setting
-    is cleared, so no later update of the transaction leaves sub-tasks behind."""
+def record(
+    connection: Connection, task: TaskRow, topic: UUID | None, actor: Actor, now: datetime, *, frames: bool
+) -> None:
+    """The follow of the request's move of `task` (module docstring), whose topic is `topic` now: a new `running`
+    follow in place of the parent's earlier one, which a running job step cannot hold now (the request holds
+    `TREE_LOCK`); `frames`: the move put the task under another epic, so the job sends the sub-tasks' frames (frames
+    an earlier follow still owes stay owed). The setting is cleared, so no later update of the transaction leaves
+    sub-tasks behind."""
     connection.execute(
         "INSERT INTO hub.task_follow (task_id, org_id, wg_id, topic_id, requested_by, requested_at, state, attempts,"
-        " next_at, finished_at, reason) VALUES (%s, %s, %s, %s, %s, %s, 'running', 0, %s, NULL, NULL)"
+        " next_at, finished_at, reason, frames) VALUES (%s, %s, %s, %s, %s, %s, 'running', 0, %s, NULL, NULL, %s)"
         " ON CONFLICT (task_id) DO UPDATE SET topic_id = EXCLUDED.topic_id, requested_by = EXCLUDED.requested_by,"
         " requested_at = EXCLUDED.requested_at, state = 'running', attempts = 0, next_at = EXCLUDED.next_at,"
-        " finished_at = NULL, reason = NULL",
-        (task.id, task.org_id, task.wg_id, topic, actor.id, now, now),
+        " finished_at = NULL, reason = NULL,"
+        " frames = EXCLUDED.frames OR (hub.task_follow.state = 'running' AND hub.task_follow.frames)",
+        (task.id, task.org_id, task.wg_id, topic, actor.id, now, now, frames),
     )
     connection.execute("SELECT set_config(%s, '', true)", (SETTING,))
+
+
+def has_subtasks(connection: Connection, task: UUID) -> bool:
+    """Whether `task` has sub-tasks (the index `task_parent`)."""
+    found = connection.execute(f"SELECT 1 FROM hub.task t WHERE {_SUBTASK} LIMIT 1", (task,)).fetchone()
+    return found is not None
 
 
 def running(connection: Connection, task: UUID) -> bool:
@@ -165,12 +181,12 @@ def due(connection: Connection, now: datetime) -> Follow | None:
 
 
 def step(connection: Connection, follow: Follow, now: datetime, effects: Effects) -> int | None:
-    """One step of `follow` (module docstring): the number of sub-tasks it moved, None when the follow ended (or
-    another pass ended it meanwhile)."""
+    """One step of `follow` (module docstring): the number of sub-tasks it moved, 0 when none is left to move but
+    their frames are owed (`frame`), None when the follow ended (or another pass ended it meanwhile)."""
     store.lock_tree(connection, follow.wg_id)
     store.lock_keys(connection, follow.org_id)
     held = connection.execute(
-        "SELECT 1 FROM hub.task_follow WHERE task_id = %s AND state = 'running' FOR UPDATE", (follow.task_id,)
+        "SELECT frames FROM hub.task_follow WHERE task_id = %s AND state = 'running' FOR UPDATE", (follow.task_id,)
     ).fetchone()
     if held is None:
         return None
@@ -178,6 +194,8 @@ def step(connection: Connection, follow: Follow, now: datetime, effects: Effects
     topic = cast(UUID | None, cast(tuple[Any], parent)[0])
     batch = [row[0] for row in connection.execute(_PENDING, (follow.task_id, topic, BATCH)).fetchall()]
     if not batch:
+        if held[0]:
+            return 0
         connection.execute(
             "UPDATE hub.task_follow SET state = 'done', finished_at = %s WHERE task_id = %s", (now, follow.task_id)
         )
@@ -209,6 +227,25 @@ def step(connection: Connection, follow: Follow, now: datetime, effects: Effects
     for row in moved:
         effects.org_frame(row[1], "task", framed.get(row[0]) or {})
     return len(batch)
+
+
+def frame(connection: Connection, follow: Follow, now: datetime, effects: Effects) -> None:
+    """The frames of the sub-tasks of `follow` whose parent moved under another epic, then its end: one read of their
+    frames (at most `CHILDREN_MAX`) and no lock of the trees or of their rows - a frame takes no write -, and the end
+    only while nothing is left to move (a move of the parent meanwhile left work to the next pass)."""
+    children = connection.execute(
+        f"SELECT t.id, t.org_id FROM hub.task t WHERE {_SUBTASK} ORDER BY t.created_at, t.id", (follow.task_id,)
+    ).fetchall()
+    framed = rows.tasks_json(connection, [child for child, _org in children])
+    for child, org in children:
+        effects.org_frame(org, "task", framed.get(child) or {})
+    connection.execute(
+        "UPDATE hub.task_follow f SET state = 'done', frames = false, finished_at = %s"
+        " WHERE f.task_id = %s AND f.state = 'running' AND f.frames AND NOT EXISTS ("
+        f" SELECT 1 FROM hub.task t JOIN hub.task p ON p.id = f.task_id WHERE {_SUBTASK.replace('%s', 'f.task_id')}"
+        " AND t.topic_id IS DISTINCT FROM p.topic_id)",
+        (now, follow.task_id),
+    )
 
 
 def _values(connection: Connection, tasks: list[UUID]) -> dict[UUID, tuple[Any, ...]]:
@@ -268,6 +305,10 @@ def run(context: Any) -> int:
         try:
             with transaction(context.pool) as connection:
                 count = step(connection, follow, context.clock(), effects)
+            if count == 0:
+                # nothing left to move, the frames are owed: in a transaction of their own, without the step's locks
+                with transaction(context.pool) as connection:
+                    frame(connection, follow, context.clock(), effects)
         except Exception as error:
             reason = _reason(error)
             if reason is None and not isinstance(error, _TRANSIENT):

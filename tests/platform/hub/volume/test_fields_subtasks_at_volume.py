@@ -26,7 +26,9 @@ answer). Every single request and statement is judged: none may take longer than
 - `topic-job`: the same while the job runs beside it without a pause on the test's own pool, so every request may wait
   for a step's lock of the trees (the steps move the sub-tasks to the story's topic as it is then);
 - `follow`: `GET /v1/tasks/{task}/follow`, the state of the follow;
-- `parent`: the story to the second epic and back (every sub-task's epic changes: frames);
+- `parent`: the story to the second epic and back (every sub-task's epic changes: the request records that their
+  frames are owed, the job sends them);
+- `parent-job`: the same while the job runs beside it (it sends the frames, without a lock of the trees);
 - `status`: the story completed and reopened (`todo`);
 - `sprint`: the story into the sprint and back, its sub-tasks following (`agent_hub.workplan.task_fields`); from
   `CAPACITY` tasks on the unit does not fit and the request is refused (`413`), which is the measured request then.
@@ -278,11 +280,13 @@ def cells(scene: Scene, count: int) -> list[tuple[str, int, list[dict[str, Any]]
     there = {"sprint_id": scene.sprint}
     fits = count + 1 <= CAPACITY
     moves = [{"topic_id": scene.topic_b}, {"topic_id": scene.topic_a}]
+    parents = [{"parent_id": scene.epics[1]}, {"parent_id": scene.epics[0]}]
     return [
         ("topic", 200, moves),
         ("topic-job", 200, moves),
         ("follow", 200, None),
-        ("parent", 200, [{"parent_id": scene.epics[1]}, {"parent_id": scene.epics[0]}]),
+        ("parent", 200, parents),
+        ("parent-job", 200, parents),
         ("status", 200, [{"status": "completed"}, {"status": "todo"}]),
         ("sprint", 200, [there, {"sprint_id": None}]) if fits else ("sprint", 413, [there]),
     ]
@@ -324,8 +328,9 @@ def job_beside(database: HubDatabase, clock: Any) -> Iterator[list[int]]:
     stop = threading.Event()
 
     def run() -> None:
-        while not stop.is_set():
-            moved.append(follow.run(context))
+        with timing.attributed("workitems.follow"):
+            while not stop.is_set():
+                moved.append(follow.run(context))
 
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
@@ -349,6 +354,8 @@ class Steps:
 
     def line(self) -> str:
         ordered = sorted(self.seconds)
+        if not ordered:
+            return f"job steps with {self.count} sub-tasks: none (a move of the story leaves nothing to the job)"
         p99 = ordered[min(len(ordered) - 1, int(len(ordered) * 0.99))]
         return (
             f"job steps with {self.count} sub-tasks: {len(ordered)} steps, median"
@@ -360,6 +367,8 @@ class Steps:
 
     def document(self) -> dict[str, Any]:
         ordered = sorted(self.seconds)
+        if not ordered:
+            return {"subtasks": self.count, "steps": 0}
         return {
             "subtasks": self.count,
             "steps": len(ordered),
@@ -392,15 +401,19 @@ def measure_steps(
                 if due is None:
                     break
                 started = time.perf_counter()
-                with timing.attributed("workitems.follow"), transaction(pool) as connection:
-                    moved = follow.step(connection, due, clock(), Effects())
+                with timing.attributed("workitems.follow"):
+                    with transaction(pool) as connection:
+                        moved = follow.step(connection, due, clock(), Effects())
+                    if moved == 0:
+                        with transaction(pool) as connection:
+                            follow.frame(connection, due, clock(), Effects())
                 found.seconds.append(time.perf_counter() - started)
-                owned = [s for s in figures.snapshot().statements if s.owner == "workitems.follow"]
+                owned = [s for s in figures.snapshot().statements if s.owner.endswith("workitems.follow")]
                 found.statements.append(sum(s.count for s in owned))
                 for statement in owned:
                     found.statements_over += statement.over
                     found.longest_statement = max(found.longest_statement, statement.largest)
-                if moved is None:
+                if not moved:
                     break
     finally:
         pool.close()
@@ -417,7 +430,7 @@ def run_cells(
         for name, status, bodies in cells(scene, count):
             with served(desk.hub, database) as origin, httpx.Client(base_url=origin, auth=auth, timeout=60) as client:
                 beside: contextlib.AbstractContextManager[list[int]] = (
-                    job_beside(database, desk.hub.clock) if name == "topic-job" else contextlib.nullcontext([])
+                    job_beside(database, desk.hub.clock) if name.endswith("-job") else contextlib.nullcontext([])
                 )
                 with beside as moved:
                     cell = measure(
@@ -429,8 +442,8 @@ def run_cells(
                         bodies=bodies,
                         monkeypatch=monkeypatch,
                     )
-                if name == "topic-job":
-                    print(f"topic-job with {count} sub-tasks: the job moved {sum(moved)} sub-tasks meanwhile")
+                if name.endswith("-job"):
+                    print(f"{name} with {count} sub-tasks: the job moved {sum(moved)} sub-tasks meanwhile")
             report(cell)
             found.append(cell)
         with served(desk.hub, database) as origin, httpx.Client(base_url=origin, auth=auth, timeout=60) as client:

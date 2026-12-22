@@ -1938,6 +1938,7 @@
   "tool/test_direct_message_vectors.py": 0.0,
   "tool/test_facts.py": 0.9,
   "tool/test_flamegraph.py": 0.1,
+  "tool/test_follow.py": 0.1,
   "tool/test_github_hooks.py": 2.7,
   "tool/test_github_release.py": 12.4,
   "tool/test_githubapp.py": 26.6,

@@ -33,12 +33,13 @@ from agent_hub.audit.chain import append_audits
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
 from agent_hub.sessions.effects import Effects
+from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.workitems import follow
 from agent_hub.workitems.jobs import JOBS
 from agent_hub.workitems.store import KEY_NUMBER_MAX
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.tasks.support import Desk, frames
 from tests.platform.hub.workflows.support import Flow, assign, move, status
 from tests.platform.hub.workitems.support import (
     capture,
@@ -226,6 +227,68 @@ def test_a_move_without_a_topic_and_back_leaves_nothing_behind(desk: Desk) -> No
     plain = task_of(desk, "story", topic_id=a)
     assert fields(desk, plain, {"topic_id": None}).status_code == 200
     assert _state(desk, plain) is None
+
+
+def test_a_move_under_another_epic_sends_the_sub_tasks_frames_after_the_request(
+    desk: Desk, published: MemoryPublisher
+) -> None:
+    """The epic every sub-task derives changed: the request sends no frame of a sub-task, the job sends one frame per
+    sub-task with the new epic, writes no row of them, and ends the follow; with a topic move in the same request the
+    job moves them first, then sends the frames."""
+    a, b = topic(desk), topic(desk)
+    first, second = task_of(desk, "epic", topic_id=a), task_of(desk, "epic", topic_id=a)
+    story = task_of(desk, "story", first, topic_id=a)
+    subs = [task_of(desk, "subtask", story) for _ in range(3)]
+    before = len(frames(published, "task"))
+    assert fields(desk, story, {"parent_id": second}).status_code == 200
+    sent = frames(published, "task")[before:]
+    assert [frame["task_id"] for frame in sent] == [story]
+    assert _state(desk, story) == ("running", 0, None, UUID(a))
+    assert _read(desk, story).json()["follow"]["pending"] == 0
+    head = int(desk.rows("SELECT max(seq) FROM hub.audit")[0][0])
+    assert _run(desk) == 0
+    sent = frames(published, "task")[before + 1 :]
+    assert sorted(frame["task_id"] for frame in sent) == sorted(subs)
+    assert {frame["epic_id"] for frame in sent} == {second}
+    assert desk.rows("SELECT count(*) FROM hub.audit WHERE seq > %s", head) == [(0,)]
+    assert _state(desk, story) == ("done", 0, None, UUID(a))
+    # both in one request: moved, then framed once more, and the frames still owed survive a second move meanwhile
+    assert fields(desk, story, {"parent_id": first, "topic_id": b}).status_code == 200
+    assert fields(desk, story, {"topic_id": a}).status_code == 200
+    assert desk.rows("SELECT frames FROM hub.task_follow WHERE task_id = %s", story) == [(True,)]
+    before = len(frames(published, "task"))
+    assert _run(desk) == 0
+    sent = frames(published, "task")[before:]
+    assert sorted(frame["task_id"] for frame in sent) == sorted(subs)
+    assert {frame["epic_id"] for frame in sent} == {first}
+    assert _state(desk, story) == ("done", 0, None, UUID(a))
+    assert _topics(desk, subs) == {a}
+    # a story without sub-tasks leaves nothing to the job
+    lonely = task_of(desk, "story", first, topic_id=a)
+    assert fields(desk, lonely, {"parent_id": second}).status_code == 200
+    assert _state(desk, lonely) is None
+
+
+def test_the_frames_are_owed_until_nothing_is_left_to_move(desk: Desk) -> None:
+    """A move of the parent between the step and the frames leaves the follow running: the next pass moves first."""
+    a, b = topic(desk), topic(desk)
+    first, second = task_of(desk, "epic", topic_id=a), task_of(desk, "epic", topic_id=a)
+    story = task_of(desk, "story", first, topic_id=a)
+    subs = [task_of(desk, "subtask", story) for _ in range(2)]
+    assert fields(desk, story, {"parent_id": second}).status_code == 200
+    with transaction(_context(desk).pool) as connection:
+        due = follow.due(connection, desk.hub.clock())
+    assert due is not None
+    # the story moves meanwhile and leaves its sub-tasks behind (as the request does before it records the follow)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT set_config('hub.subtask_follow', %s, true)", (story,))
+        connection.execute("UPDATE hub.task SET topic_id = %s WHERE id = %s", (b, story))
+    with transaction(_context(desk).pool) as connection:
+        follow.frame(connection, due, desk.hub.clock(), Effects())
+    assert _state(desk, story) == ("running", 0, None, UUID(a))
+    assert _run(desk) == 2
+    assert _state(desk, story) == ("done", 0, None, UUID(a))
+    assert _topics(desk, subs) == {b}
 
 
 # ---------------------------------------------------------------------------------------------- crashes and failures

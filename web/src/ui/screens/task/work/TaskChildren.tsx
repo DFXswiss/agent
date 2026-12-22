@@ -152,7 +152,8 @@ export function FollowLine({ task, topic }: { readonly task: string; readonly to
     };
     // a move of the task (its topic) starts a new follow: read again
   }, [app, task, topic]);
-  if (found === null || found.state === 'done') return null;
+  // a follow that only sends the sub-tasks' frames (a move under another epic) has nothing still to go: no line
+  if (found === null || found.state === 'done' || (found.state === 'running' && found.pending === 0)) return null;
   const count = formatNumber(found.pending, locale);
   if (found.state === 'running') {
     return (

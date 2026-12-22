@@ -514,6 +514,20 @@ describe('the sub-tasks that follow a moved task (inventory V39)', () => {
     expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(3);
   });
 
+  it('shows nothing while only the frames of the sub-tasks follow (a move under another epic)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { t, row } = await world(1);
+    const answers = [follow({ pending: 0 }), follow({ state: 'done', pending: 0 })];
+    t.client.on(`GET /v1/tasks/${TASK}/follow`, () => answers.shift()!);
+    mountWork(t, <TaskChildren row={row} writer={false} directory={EMPTY_DIRECTORY} />);
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(1));
+    expect(screen.queryByTestId('task.children.follow')).toBeNull();
+    // still running: read again until it ended
+    await act(() => vi.advanceTimersByTimeAsync(FOLLOW_POLL_MS));
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/follow`)).toHaveLength(2));
+    expect(screen.queryByTestId('task.children.follow')).toBeNull();
+  });
+
   it('says how many stayed behind and why, in both languages', async () => {
     for (const [reason, words] of [
       ['keys_exhausted', 'the topic has no key numbers left for them.'],

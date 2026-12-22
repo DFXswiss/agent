@@ -13,7 +13,10 @@
 -- (`done`), or `failed` with its `reason` after the job could not (`keys_exhausted`: the new topic has no key number
 -- left for them; `attempts_exhausted`: the job's step failed `attempts` times, five at most). `topic_id` is the topic the
 -- parent was moved to, `requested_by` the person who moved it (the actor of the sub-tasks' audit rows),
--- `requested_at` the time of the move, `next_at` when the job takes it next, `finished_at` when it ended. A new move of
+-- `requested_at` the time of the move, `next_at` when the job takes it next, `finished_at` when it ended. `frames` says
+-- that the sub-tasks' frames are still to be sent: a move of the parent under another epic changes the epic every
+-- sub-task derives when its row is read, and the job sends their frames after the request (500 frames read and sent
+-- in the request took it over 100 ms, inventory V39). A new move of
 -- the parent overwrites the row with a new `running` follow (the job moves the sub-tasks to the parent's topic as it is
 -- then); every overwritten value is kept in `hub.row_history` (`task_follow_history`), and nothing is deleted (rule
 -- E-66). IDs, codes, numbers and times only.
@@ -36,6 +39,7 @@ CREATE TABLE hub.task_follow (
   next_at      timestamptz NOT NULL,
   finished_at  timestamptz NULL,
   reason       text        NULL CHECK (reason IN ('keys_exhausted', 'attempts_exhausted')),
+  frames       boolean     NOT NULL DEFAULT false,
   CONSTRAINT task_follow_end CHECK ((state = 'running') = (finished_at IS NULL)),
   CONSTRAINT task_follow_reason CHECK ((state = 'failed') = (reason IS NOT NULL))
 );
