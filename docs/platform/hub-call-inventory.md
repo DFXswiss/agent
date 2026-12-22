@@ -2581,7 +2581,9 @@ These are listed as the owner asked; they are no calls of their own.
 
 - What: the statements of the hub jobs `ghmirror.project` and `ghmirror.compare` and of the mirror's lines of the textfile (ADR-2032 package S3a, behind the switch `github_mirror`; no route), each held to 100 ms as a job's statement (ADR-1191, plan section 9).
 - A job is no call, so it stands here; no route reads the mirror yet.
-- Statements per delivery, each by a primary key or a unique index: the try lock, the next stored delivery, a savepoint, per repository, pull request, comment or edited label its read `FOR UPDATE` and, when the order rule writes, its upsert and the close of its open reasons (a tie opens one instead), a pull request's event and its labels one insert each, a comment's A38 record one upsert or update, the savepoint's release, a count per tie, the delivery's count and the position.
+- Statements per delivery, each by a primary key or a unique index: the try lock, the next stored delivery and a savepoint.
+  Then per repository, pull request, comment or edited label its read `FOR UPDATE` and, when the order rule writes, its upsert and the close of its open reasons (a tie opens one instead).
+  Then a pull request's event and its labels one insert each, a comment's A38 record one upsert or update, the savepoint's release, a count per tie, the delivery's count and the position.
   At most, with every tie: 16 statements for a `pull_request` delivery, 15 for an `issue_comment`, 14 for a `label`, 10 for any other event.
 - A page of the comparison: the page of `core_pull` or `core_review` with the mirror's rows, the stored results of its rows, the changed results, the new differences' counts and the position.
 - Volume: 2,000 repositories, 50 of them with 50,000 pull requests, 300,000 pull request events, 300,000 comments, 50,000 A38 records, 200,000 reasons (20,000 open), 160,000 stored deliveries, a year of counts, and the pull reader's 50,000 pull requests and 50,000 review rows with their comparison.
