@@ -754,6 +754,12 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Right: wg:write
   - Request → Response: `{epoch,tag,sealed,task_id}` → `201 {created:true,link}` or, for a tag linked already under that epoch (by anybody, for any task), `200 {created:false,link}`: a person links a pull request to a task by its address; the task must be in the workgroup (`400` at `/task_id`), the epoch the workgroup's current one (`400 epoch_stale`); audit `pr.linked {epoch, replaced:false}`
     While the feature `pulls_stale_by_person` is on the `link` of the answer adds `person_id`, the link's responsible person by the hub's rule (PR-STALE-BY-PERSON).
+- Endpoint: `POST /v1/workgroups/{wg}/pr-links/same` **(PR-LINK-SAME)**
+  - Right: wg:write
+  - Request → Response: `{places:[{epoch,tag}]}` (2 to 200, at most one per epoch, else `400 request_invalid` at `/places`) → `{changed}`: a member names the tags of one pull request under the workgroup's epochs, which a client that holds the keys computed (`agent-platform pr same`).
+    The hub marks the links of the workgroup among them, and those marked with one of them before, with the oldest of them by `created_at`, epoch and tag (`hub.pr_link.same_epoch`, `same_tag`); `changed` is the number of links it marked, 0 when fewer than two tags have a link.
+    Audit `pr.same {epoch, same_epoch, same_tag}` per marked link with its tag as target.
+    The open list of the workgroup (`state=open` without `task`), its `counts`, `stale_people` and `open_people` read only the counted link of a pull request: a link marked with no other one while no link marked with it ended; nothing is deleted, and a task's list, the list of every link and the single read show each link as before
 - Endpoint: `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` **(KOR-48)**
   - Right: wg:write
   - Request → Response: → `{deleted:true}`: removes a link a person made (audit `pr.unlinked {epoch}`; the row with `linked_by` stays in `row_history`, E-66); a link the device registered stays (`409 id_conflict`); unknown `404`
@@ -4829,6 +4835,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     absent or null from an older runner), rights as for a chunk but without the main-session condition; the epoch must be one of the workgroup (`400` at `/epoch`); the same tag for the same task again `replayed` (from the session that registered it with another `sealed`, the body is replaced: CI-02), for another task `409 id_conflict` (the first task keeps it);
     a tag a person linked is replaced by the device's link (audit `pr.linked {epoch, replaced:true}`, ADR-084 §1).
     An older hub refuses `sealed` (`request_invalid` at `/sealed`); the runner then registers once more without it
+    **PR-LINK-SAME:** the optional `aliases` `[{epoch,tag}]` (at most 64) are the tags of the same pull request under the workgroup's other epochs the device holds, at most one per epoch and none under the epoch of `tag` (`400 request_invalid` at `/aliases` otherwise).
+    The hub marks the links of the workgroup among them with the oldest one (`agent_hub.contexts.same`, audit `pr.same {epoch, same_epoch, same_tag}` per link), for a new link and a replay alike, so the workgroup's open list counts the pull request once; an older hub refuses the field, and the runner registers once more without it
 - Endpoint: `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` **(CI-02)**
   - Right: device:wg
   - Request → Response: → `{task_id,session_id,linked_by,sealed,created_at,outcome,outcome_at}` as `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, for a workgroup the device is assigned to; any other workgroup, and an unknown or malformed epoch or tag, `404 not_found`.
@@ -5071,6 +5079,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The row takes the operation's ID, the session's task and the hub's time of the operation's end; the same row again (also sealed anew) is `replayed`, the ID with another tag or role `409 id_conflict`; audit `pr.involved {epoch, role}`.
     **ADR-608 amendment of 2026-12-12:** a new row of `created`, `adopted` or `resolved_conflicts` for a tag no link names yet links that tag to the session's task with the row's sealed body, as the device's `POST /v1/device/pr-links` would (audit `session.pr_linked {epoch}`, the task's attention record and its `task` frame), so the conflict watch assigns it;
     a tag linked already, to whichever task, stays as it is.
+    **PR-LINK-SAME:** the optional `aliases` mark the pull request's links with the oldest one as for `POST /v1/device/pr-links`, for a new row and a replay alike.
     **ADR-1137 §6:** the body may carry `pull {repo, number}` (`repo` `owner/name`, `number` 1–2147483647), the pull request in the clear, which a device sends only for a repository of `GET /v1/device/core-repos`;
     for a session of the organization of `AGENT_HUB_CORE_REPOS_ORG` and a repository the hub lists (`core_repo`, not unlisted) the hub writes, with a new row and in its transaction, the task link `core_pull_task` (the row's ID, task, session, operation, role and time, `source` `operation`; `agent_hub.pulls.tasks.link_operation`; a replay writes none);
     a `pull` of a session outside that organization (or on a hub without it) is refused `400 request_invalid` at `/pull` before anything is stored, so a device that breaks another organization's opaque tag is visible;

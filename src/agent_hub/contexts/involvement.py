@@ -49,6 +49,7 @@ read, so a reader sees only the workgroups they may read; a pull request of seve
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -58,7 +59,7 @@ import psycopg
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.automerge import store as automerge
-from agent_hub.contexts import store, watch
+from agent_hub.contexts import same, store, watch
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
@@ -173,12 +174,15 @@ def register(
     effects: Effects | None = None,
     pull: tuple[str, int] | None = None,
     core_org: str | None = None,
+    aliases: Sequence[tuple[int, str]] = (),
 ) -> bool:
     """Store a device's row (module docstring); True for a replay. A new row of a role in `LINKING` links a tag
     nothing links yet to the session's task (`store.new_link`; `effects`: the frames of that link). `pull`, the pull
     request in the clear a device names for a core repository, also writes its task link with a new row, in the same
     transaction (`pulls.tasks.link_operation`, ADR-1137 section 6; `core_org` the organization of
-    `AGENT_HUB_CORE_REPOS_ORG`); a replay writes nothing."""
+    `AGENT_HUB_CORE_REPOS_ORG`); a replay writes nothing. `aliases`, the tags of the same pull request under the
+    workgroup's other epochs the device holds, mark its links with the oldest one (`same.record`,
+    contracts/changes/PR-LINK-SAME.md), for a new row and a replay alike, after the audit lock."""
     session = store.own_session(connection, view, device, session_id, main=False)
     known = connection.execute(
         "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
@@ -212,7 +216,8 @@ def register(
         found = cast(tuple[Any, ...], _find(connection, operation_id))
         if found[2] != session.session_id or not _same(found, epoch, tag, role):
             raise HubError("id_conflict")
-        recorder.unchanged()
+        if not aliases or not _mark(connection, session, device, [(epoch, tag), *aliases], now=now):
+            recorder.unchanged()
         return True
     # the audit lock before the link: the link of a working role takes its task's lock and the repository's lock
     # (migration `20261214231556_core_pull_claimed`, its lock order), which a close or reopen of the task takes after
@@ -245,7 +250,24 @@ def register(
         # a pull request the task works on that nothing links yet: the row's body (bound to the task and the session
         # as a device's link) becomes the task's link, so the conflict watch assigns it (ADR-608 amendment 2026-12-12)
         store.new_link(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
+    if aliases:
+        _mark(connection, session, device, [(epoch, tag), *aliases], now=now)
     return False
+
+
+def _mark(
+    connection: Connection,
+    session: store.SessionRow,
+    device: UUID,
+    places: Sequence[tuple[int, str]],
+    *,
+    now: datetime,
+) -> int:
+    """`same.mark` of the row's tag and its aliases (`places`), under the audit lock (the lock order of `register`: the
+    audit lock before the links); the number of links changed."""
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    actor = same.Actor("device", device, session.org_id, session_id=session.session_id, device_id=device)
+    return same.mark(connection, session.wg_id, actor, places, now=now)
 
 
 def ask(

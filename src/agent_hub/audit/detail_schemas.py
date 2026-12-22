@@ -930,7 +930,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["workgroups", "added", "removed"],
     },
-    "github.installation": {
+    "github.head_read_installation": {
         "properties": {
             "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "installation_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
@@ -938,7 +938,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["app_id", "installation_id", "account_id"],
     },
-    "github.head_read_installation": {
+    "github.installation": {
         "properties": {
             "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "installation_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
@@ -3015,6 +3015,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["event", "pull", "state", "reason", "count"],
     },
+    "pr.same": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "same_epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}, {"type": "null"}],
+            "same_tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}, {"type": "null"}],
+        },
+        "required": ["epoch", "same_epoch", "same_tag"],
+    },
     "pr.unattended": {
         "properties": {
             "pull_id": [
@@ -3048,8 +3056,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.central_secrets": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
-    "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.core_pull": {"properties": {}, "required": []},
+    "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
@@ -4440,16 +4448,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "job": [
                 {
                     "type": "string",
-                    "enum": [
-                        "review_1",
-                        "review_2",
-                        "fix_review",
-                        "fix_checks",
-                        "rerun",
-                        "conflict",
-                        "closing",
-                        "ask",
-                    ],
+                    "enum": ["review_1", "review_2", "fix_review", "fix_checks", "rerun", "conflict", "closing", "ask"],
                 }
             ],
             "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],

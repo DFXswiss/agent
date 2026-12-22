@@ -555,6 +555,11 @@ def _titled(
         item["title"] = names[str(item["task_id"])]
 
 
+def raw_pages(account: Account, wg: str) -> Iterator[dict[str, Any]]:
+    """The rows of the workgroup's open list as the hub sends them, page by page (`_pages` with `OPEN`; `pr same`)."""
+    return _pages(account, wg, None, OPEN, {})
+
+
 def wg_links(
     account: Account,
     org: str,

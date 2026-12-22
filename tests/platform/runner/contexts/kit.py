@@ -203,6 +203,14 @@ class HubContexts:
     the read)."""
     core_org: str | None = None
     """The core organization of that answer (None: none for this device)."""
+    without_aliases: bool = False
+    """A hub from before PR-LINK-SAME: it refuses a registration that carries `aliases` (`request_invalid` at
+    `/aliases`)."""
+
+    def _older(self, body: Any) -> tuple[int, dict[str, Any]] | None:
+        if self.without_aliases and "aliases" in body:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/aliases"]}}
+        return None
 
     def install(self) -> HubContexts:
         original = self.hub.route
@@ -234,7 +242,7 @@ class HubContexts:
 
     def _link(self, body: Any) -> tuple[int, dict[str, Any]]:
         self.hub.check("api/device-pr-links-post.request.json", body)
-        refused = self._refused("link")
+        refused = self._refused("link") or self._older(body)
         if refused is not None:
             return refused
         if self.link_pointers is not None and "sealed" in body:
@@ -265,7 +273,7 @@ class HubContexts:
 
     def _involve(self, body: Any) -> tuple[int, dict[str, Any]]:
         self.hub.check("api/device-pr-involvement-post.request.json", body)
-        refused = self._refused("involve")
+        refused = self._refused("involve") or self._older(body)
         if refused is not None:
             return refused
         stored = self.involved.setdefault(body["operation_id"], body)

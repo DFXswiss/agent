@@ -1155,6 +1155,25 @@
       "owner": "KOR-48"
     },
     {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/pr-links/same",
+      "name": "workgroup-pr-links-same-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-pr-links-same-post.request.json",
+      "response": "api/workgroup-pr-links-same-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "PR-LINK-SAME"
+    },
+    {
       "method": "DELETE",
       "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}",
       "name": "workgroup-pr-link-delete",

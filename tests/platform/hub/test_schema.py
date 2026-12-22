@@ -852,6 +852,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outcome_seen_at", TS),
         # PR-AGE-RESPONSIBLE, migration 20261214115742_pr_link_assignee: the person a member set for the link by hand
         ("assignee_id", U),
+        # PR-LINK-SAME, migration 20261222135500_pr_link_same: the oldest link of the same pull request
+        ("same_epoch", INT),
+        ("same_tag", T),
     ],
     # ADR-608, migration 0093_pr_watch: the merge state of a link and the conflict notice that waits for a session
     "pr_link_watch": [
@@ -3931,6 +3934,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
         # the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC) WHERE (outcome IS NULL)'),
+        # the links marked with the oldest link of their pull request, migration 20261222135500_pr_link_same
+        ("pr_link", "(wg_id, same_epoch, same_tag) WHERE (same_tag IS NOT NULL)"),
         ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0093_pr_watch
         # ADR-1088, migration 20261214082911_pr_auto_fix
         (

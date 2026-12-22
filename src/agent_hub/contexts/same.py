@@ -1,0 +1,175 @@
+"""One pull request, one counted link (contracts/changes/PR-LINK-SAME.md; migration `20261222135500_pr_link_same`).
+
+A link (`hub.pr_link`) is the opaque tag of a pull request under one key epoch of its workgroup (04-crypto.md section
+4.11a). A rotation of the workgroup key never re-tags a link (ADR-1905), so after a rotation the same pull request has
+another tag, and a session that registers it again - its `github.create_pull_request` that found it open, its
+`github.merge_base` (`agent_hub.contexts.involvement.LINKING`) - stores a second link under the new epoch. Before this
+module the open list of a workgroup and its figures counted each of those links: the same pull request two or three
+times, and the age of its newest link (seen on 2026-12-22: 37 rows older than 24 hours of one person held 11 repeats).
+
+The hub cannot see that two tags name one pull request. A device or client that holds the keys computes the tag of the
+pull request under every epoch it holds, as `pr who` (ADR-930) and the repository overview (ADR-1035) do, and names
+the other tags as `aliases` of the one it sends: a device with a link or an involvement row (`POST
+/v1/device/pr-links`, `POST /v1/device/pr-involvement`), a member for links stored before (`POST
+/v1/workgroups/{wg}/pr-links/same`, `agent-platform pr same`). `record` then marks every link of the workgroup among
+those tags - and every link marked with one of them before - with the oldest of them (`same_epoch`, `same_tag`): its
+`created_at`, then epoch and tag, decide. A tag the workgroup has no link of is left out; fewer than two links change
+nothing. Each changed link is audited `pr.same {epoch, same_epoch, same_tag}` (target its tag).
+
+`COUNTED` keeps, of the open links of a workgroup, only the counted link of each pull request: a link not marked with
+another one, while no link marked with it ended (an `outcome`, or a kept watch state `merged` or `closed`: the links
+name one pull request, so it ended). The open list of a workgroup (`agent_hub.contexts.store.list_links` without a
+task), `counts` (`open`, `stale`, `conflict`, `untold`, `waiting`), `stale_people` and `open_people` read only those
+links, so a pull request is one row and counts once, and its age is that of its oldest link. The row and every figure
+take the facts of that link (its watch, untold, auto-merge and obligation), as before for any link. Nothing is deleted
+or moved: every link keeps its task, session, body, facts and involvement, a task's own list (`?task=`) and the single
+read still show each link, and the task row's counts (`pr_links`, `pr_open`) stay the task's.
+
+Nothing here reads a repository or a number: the hub learns only that tags of one workgroup name one pull request.
+Each read is one probe of the partial index `pr_link_same` per open link (ADR-1191, 100 ms): almost every link has no
+other link marked with it, so the probe finds nothing.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.chain import AuditRow, append_audit
+
+Connection = psycopg.Connection[Any]
+SAME = "pr.same"
+"""The audit action of a link marked with another link of its pull request (or unmarked as the oldest)."""
+ALIASES_MAX = 64
+"""Tags one request names besides its own at most (a workgroup with more key epochs names its newest ones)."""
+PLACES_MAX = 200
+"""Tags one member request names at most (`POST /v1/workgroups/{wg}/pr-links/same`)."""
+
+
+def counted(alias: str) -> str:
+    """The condition on the link `alias` of `hub.pr_link` (module docstring, `COUNTED`): it is the counted link of its
+    pull request - marked with no other link, and no link marked with it ended. One probe of `pr_link_same` (and, for a
+    link found there, of the watch row's primary key)."""
+    return (
+        f" AND {alias}.same_tag IS NULL AND NOT EXISTS (SELECT 1 FROM hub.pr_link same_link"
+        f" WHERE same_link.wg_id = {alias}.wg_id AND same_link.same_epoch = {alias}.epoch"
+        f" AND same_link.same_tag = {alias}.tag AND same_link.same_tag IS NOT NULL"
+        " AND (same_link.outcome IS NOT NULL OR EXISTS (SELECT 1 FROM hub.pr_link_watch same_watch"
+        " WHERE same_watch.wg_id = same_link.wg_id AND same_watch.epoch = same_link.epoch"
+        " AND same_watch.tag = same_link.tag AND same_watch.state IN ('merged', 'closed'))))"
+    )
+
+
+COUNTED = counted("pr_link")
+"""`counted` of the link `pr_link`, as `agent_hub.contexts.store` names the table in its lists and figures."""
+
+
+@dataclass(frozen=True)
+class Change:
+    """A link `record` marked: its epoch, tag and task, and the oldest link it is marked with now (None: it is the
+    oldest and was marked with another link before)."""
+
+    epoch: int
+    tag: str
+    task_id: UUID
+    same: tuple[int, str] | None
+
+
+_MEMBERS = (
+    "SELECT epoch, tag, task_id, created_at, same_epoch, same_tag FROM hub.pr_link WHERE wg_id = %(wg)s"
+    " AND ((epoch, tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]))"
+    " OR (same_epoch, same_tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[])))"
+    ' ORDER BY epoch, tag COLLATE "C" FOR UPDATE'
+)
+"""The links named by the tags and those marked with one of them, locked in one order (two requests for the same pull
+request wait for each other instead of deadlocking): by the primary key and the partial index `pr_link_same`."""
+
+
+def record(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]]) -> list[Change]:
+    """Mark the links of one pull request among `places` (`(epoch, tag)` of the workgroup) with their oldest link
+    (module docstring); the links changed, nothing for a pull request with fewer than two links or marked so already.
+    The caller audits each change (`pr.same`)."""
+    named = list(dict.fromkeys((int(epoch), str(tag)) for epoch, tag in places))
+    if len(named) < 2:
+        return []
+    params: dict[str, Any] = {"wg": wg_id, "epochs": [p[0] for p in named], "tags": [p[1] for p in named]}
+    rows = connection.execute(_MEMBERS, params).fetchall()
+    # the links marked before with a link found now belong to the same pull request: take their oldest link too
+    marks = [(int(row[4]), str(row[5])) for row in rows if row[5] is not None]
+    wider = [mark for mark in marks if mark not in named]
+    if wider:
+        params = {"wg": wg_id, "epochs": [p[0] for p in named + wider], "tags": [p[1] for p in named + wider]}
+        rows = connection.execute(_MEMBERS, params).fetchall()
+    if len(rows) < 2:
+        return []
+    oldest = min(rows, key=_age)
+    root = (int(oldest[0]), str(oldest[1]))
+    changes: list[Change] = []
+    for row in rows:
+        key = (int(row[0]), str(row[1]))
+        target = None if key == root else root
+        current = None if row[5] is None else (int(row[4]), str(row[5]))
+        if current == target:
+            continue
+        connection.execute(
+            "UPDATE hub.pr_link SET same_epoch = %s, same_tag = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            (None if target is None else target[0], None if target is None else target[1], wg_id, *key),
+        )
+        changes.append(Change(epoch=key[0], tag=key[1], task_id=row[2], same=target))
+    return changes
+
+
+def _age(row: tuple[Any, ...]) -> tuple[datetime, int, bytes]:
+    """The order of the oldest link: its creation, then the epoch, then the tag byte by byte (`COLLATE "C"`)."""
+    return row[3], int(row[0]), str(row[1]).encode()
+
+
+@dataclass(frozen=True)
+class Actor:
+    """Who named the tags: a device for a session (`kind` `device`, with the session's IDs) or a member (`user`)."""
+
+    kind: str
+    id: UUID
+    org_id: UUID
+    session_id: UUID | None = None
+    device_id: UUID | None = None
+
+
+def audit(connection: Connection, wg_id: UUID, actor: Actor, changes: Sequence[Change], *, now: datetime) -> None:
+    """One audit row `pr.same {epoch, same_epoch, same_tag}` per changed link, its task and its tag the target
+    (contracts/audit/pr.same.json)."""
+    for change in changes:
+        append_audit(
+            connection,
+            AuditRow(
+                at=now,
+                actor_kind=actor.kind,
+                actor_id=actor.id,
+                action=SAME,
+                result="ok",
+                org_id=actor.org_id,
+                wg_id=wg_id,
+                task_id=change.task_id,
+                session_id=actor.session_id,
+                device_id=actor.device_id,
+                target_kind="pr_link",
+                target_id=change.tag,
+                detail={
+                    "epoch": change.epoch,
+                    "same_epoch": None if change.same is None else change.same[0],
+                    "same_tag": None if change.same is None else change.same[1],
+                },
+            ),
+        )
+
+
+def mark(connection: Connection, wg_id: UUID, actor: Actor, places: Sequence[tuple[int, str]], *, now: datetime) -> int:
+    """`record` and `audit` in one: the number of links changed."""
+    changes = record(connection, wg_id, places)
+    audit(connection, wg_id, actor, changes, now=now)
+    return len(changes)
