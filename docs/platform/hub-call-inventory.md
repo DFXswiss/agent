@@ -482,6 +482,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - After #1654 (same VM, runs on 2fd75332 with the change): the first request with the course 13.2, 15.2 and 15.4 ms, the slowest of its 20 requests 18.7, 15.5 and 16.7 ms; the hub's first summary request 22.5, 20.5 and 29.5 ms, the next 9.3, 14.0 and 16.9 ms.
 - The hub's first summary request is slower because the pool connection runs each of its about 25 statements for the first time (each 2 to 5 times slower once, 11.8 ms of reads against 4.9 ms) and the read log writes the key's first row; it stays measured, and on the slower CI runners it has not been measured yet.
 - State: the call of this test was not over 100 ms at the hub in any run of #1654; the entry stays a violation for the case of 200 subscriptions over 90 days above.
+- #1999 (the hub's verdict of the subscription records an organization owns, ADR-1892) measured the route with `tests/platform/hub/models/test_org_subscription_timing.py`: 120 subscription records an organization owns, each released for its sessions with a reading (`COUNT`), 20 single calls each, the first included, the test client's contract checks after the timer.
+- Measured on 2026-12-22 by #1999 at head e852b199 (the test file is unchanged since), on a work VM with one core and 2 GiB and a local PostgreSQL 16, one run.
+- The slowest single `GET /v1/me/subscriptions/summary` 30.6 ms (the others about 18 to 21 ms); the slowest single `agent_hub.models.access.decide` of a session start 14.6 ms (the others about 10 to 13 ms); the slowest single statement of 1,188: 6.7 ms, the pool's connection reset, no query of the change.
+- The access decision is a function, not a route, and has no entry of its own in this file, so its figure stands here.
+- The verdict of the 120 records took about 9.6 ms cold and about 1 ms warm; #1999 adds one statement per read (`org_row`) and no work per record.
+- These figures are of a work VM, not of CI, and do not touch the case of 200 subscriptions over 90 days above; the entry stays a violation for that case.
 
 ### V14
 
