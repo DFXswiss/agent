@@ -52,6 +52,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
+from importlib import resources
 from pathlib import Path
 from typing import Any, Protocol, TextIO
 from urllib.parse import quote
@@ -73,9 +74,29 @@ WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
-RUNNER_VERSION = 11
+FROZEN_VERSION = 11
+"""The runner version the frozen raises reach (`agent_hub.device.runner_version.RAISES`, whose highest number it equals,
+a test): the raises up to it keep their numbers; every later raise is one file of `RAISES_DIR` (ADR-1299, amendment of
+2026-12-22). Only the pull request that raises the hub's `MINIMUM` freezes raise files and moves this number on."""
+RAISES_DIR = "runner_raises"
+"""The directory of the raise files in the package data of `agent_runner`, a byte copy of the hub's (a test)."""
+
+
+def raise_count(directory: Path | None = None) -> int:
+    """The number of raise files in `directory` (default: `RAISES_DIR` of this package), 0 while the directory is
+    missing (a release without a raise file ships none). The runner needs only the count, never an order of them: the
+    hub keeps the raises (`agent_hub.device.runner_version`)."""
+    found = Path(str(resources.files("agent_runner").joinpath(RAISES_DIR))) if directory is None else directory
+    if not found.is_dir():
+        return 0
+    return sum(1 for entry in found.iterdir() if entry.name.endswith(".json"))
+
+
+RUNNER_VERSION = FROZEN_VERSION + raise_count()
 """The runner version of this release (KONZEPT E-89, ADR-1299, ADR-1932), named in `VERSION_HEADER` on every
-connection: a release raises it when its runner carries out something an older runner does not (2 since ADR-1316 P5:
+connection: the frozen version plus one per raise file, counted once at import (version N is the first N raises in
+merge order; a raise is only ever added, so a released number never changes its meaning). A release raises it when its
+runner carries out something an older runner does not, by adding one raise file (2 since ADR-1316 P5:
 the hub orders attempts with its own head key and the head in the clear, which a runner of version 1 never carries
 out; 3 since ADR-1417: the hub lists notices of the kind `coordinator`, which a runner of version 2 drops; 4 since
 ADR-1517: the hub lists notices of the kind `pull`, which a runner of version 3 drops; 5 since ADR-1490: the hub lists

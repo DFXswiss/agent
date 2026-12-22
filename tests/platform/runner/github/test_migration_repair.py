@@ -1,20 +1,17 @@
 """The repair of a duplicate migration on the base (ADR-504 sections 6 and 7): `released.txt`, the check's judgement of
-a repair (`migration_numbers.assess`), its reads, and the branch keeper on a repair branch (`keeper_migrations`). The
-night of #507 and #514 (runner `0058` three times, `0058_golden_guest_changes` kept, the others and #510's files moved)
-is the first case."""
+a repair (`migration_numbers.assess`) and its reads (the branch keeper's part left with ADR-1316 P9a). The night of
+#507 and #514 (runner `0058` three times, `0058_golden_guest_changes` kept, the others and #510's files moved) is the
+first case."""
 
 from __future__ import annotations
 
 import asyncio
-import base64
 from dataclasses import replace
 from typing import Any
 
 import httpx
 
 from agent_doubles.ci.github import CiGitHub, Installation
-from agent_runner.github import gitobj
-from agent_runner.github import keeper_migrations as km
 from agent_runner.github import migration_numbers as mn
 from agent_runner.github.client import GitHubClient, RateGate
 from agent_runner.github.migration_numbers import (
@@ -320,152 +317,3 @@ def test_the_reader_reads_released_txt_only_for_a_rename() -> None:
     assert missing == Released()
     reads = [path for method, path in double.journal if method == "GET"]
     assert reads.count(f"/repos/{REPO}/contents/{RUNNER.dir}/released.txt") == 1  # once per reader and base
-
-
-# -- the branch keeper on a repair branch ----------------------------------------------------------------------------
-
-MODE = "100644"
-
-
-def entry(text: str) -> tuple[str, str]:
-    return (MODE, gitobj.blob_sha(text.encode()))
-
-
-def test_own_changes_pairs_the_renames_of_migrations() -> None:
-    o = {"db/runner/0058_a.sql": entry("a"), "db/runner/0059_b.sql": entry("b"), "db/runner/0060_c.sql": entry("c")}
-    head = {
-        "db/runner/0061_a.sql": entry("a"),  # same bytes
-        "db/runner/0062_b.sql": entry("b2"),  # same name after the version
-        "db/runner/0063_x.sql": entry("x"),  # new
-        "db/hub/0060_c.sql": entry("c"),  # another directory: no rename
-    }
-    assert km.own_changes(o, head) == [
-        Change("db/hub/0060_c.sql", "added", sha=entry("c")[1]),
-        Change("db/runner/0060_c.sql", "removed"),
-        Change("db/runner/0061_a.sql", "renamed", "db/runner/0058_a.sql", entry("a")[1], 0),
-        Change("db/runner/0062_b.sql", "renamed", "db/runner/0059_b.sql", entry("b2")[1], None),
-        Change("db/runner/0063_x.sql", "added", sha=entry("x")[1]),
-    ]
-    # two added files with the same name after the version: no guess
-    two = {"db/runner/0061_b.sql": entry("1"), "db/runner/0062_b.sql": entry("2")}
-    assert [change.status for change in km.own_changes({"db/runner/0059_b.sql": entry("b")}, two)] == [
-        "removed",
-        "added",
-        "added",
-    ]
-
-
-def _night_trees() -> tuple[dict[str, tuple[str, str]], dict[str, tuple[str, str]], dict[str, tuple[str, str]]]:
-    base = {f"db/runner/{name}": entry(name) for name in NIGHT}
-    base["db/hub/0001_hub.sql"] = entry("hub")
-    head = dict(base)
-    for old, new in MOVES:
-        head[f"db/runner/{new}"] = head.pop(f"db/runner/{old}")
-    return base, head, base
-
-
-def test_the_keeper_renumbers_nothing_on_a_repair_branch() -> None:
-    o, head, base = _night_trees()
-    # meanwhile the base took 0059 once more: a new collision the session has to fix by extending its repair
-    moved_base = {**base, "db/runner/0059_new.sql": entry("new")}
-    plan = km.check(SERIES, o, head, moved_base, found=km.Rivals(released={"runner": SEED}))
-    assert plan.assessment.repairs == frozenset({"runner"})
-    assert plan.renames == ()
-    told = km.note(plan, "develop", merged=False)
-    assert f"runner 0058_vm_cordon.sql: {REPAIR_RESULT_TEXT}" in told  # 0059 is twice in the series again
-    assert "undo the change" not in told
-    assert told.endswith(
-        "This branch repairs a duplicate on develop: move only unreleased migrations of the series from the duplicate"
-        " on, keep the dependency order, and rewrite the references to them, also in lines on develop."
-    )
-    trusted = km.check(SERIES, o, head, base, found=km.Rivals(released={"runner": TRUSTED}))
-    assert (trusted.assessment.findings, trusted.renames) == ((), ())
-    assert km.note(trusted, "develop", merged=False) == ""
-
-
-def test_the_keeper_converts_and_restamps_nothing_in_a_repaired_id_series() -> None:
-    """An ID series with a duplicate ID on the base: the branch restamps the runner's file (the repair) and adds a
-    numbered migration the keeper would convert elsewhere; in the repaired series it renames nothing."""
-    a, b = 20261203101530, 20261203120000
-    ids = (Series("runner", RUNNER.dir, ids=True), Series("hub", HUB.dir, ids=True))
-    base = {
-        "db/runner/0001_runner.sql": entry("r"),
-        f"db/runner/{a}_cordon.sql": entry("cordon"),
-        "db/hub/0001_hub.sql": entry("h"),
-        f"db/hub/{a}_links.sql": entry("links"),
-    }
-    head = {k: v for k, v in base.items() if k != f"db/runner/{a}_cordon.sql"}
-    head[f"db/runner/{b}_cordon.sql"] = entry("cordon")
-    head["db/runner/0002_new.sql"] = entry("new")
-    trusted = Released({"0001_runner": 48, "0002_x": 49}, 48)
-    plan = km.check(ids, base, head, base, found=km.Rivals(released={"runner": trusted}), now=None)
-    assert plan.assessment.repairs == frozenset({"runner"})
-    assert plan.renames == ()
-    assert [item.code for item in plan.assessment.findings] == ["name"]  # the numbered file is only named
-
-
-class Blobs:
-    """`GET /git/blobs/{sha}` of `merge_base.blob` in memory."""
-
-    def __init__(self, *texts: bytes) -> None:
-        self.blobs = {gitobj.blob_sha(text): text for text in texts}
-        self.asked: list[str] = []
-
-    async def items(self, path: str, *, max_pages: int) -> list[Any]:
-        """No other open pull request."""
-        self.asked.append(path)
-        return []
-
-    async def request(self, method: str, path: str, params: Any = None) -> Any:
-        self.asked.append(path)
-        content = self.blobs[path.rpartition("/")[2]]
-        return type("Answer", (), {"data": {"encoding": "base64", "content": base64.b64encode(content).decode()}})()
-
-
-def test_rivals_finds_a_restamp_that_rewrote_only_requirement_lines() -> None:
-    """In an ID series the keeper reads both blobs of a rename whose bytes changed: only `-- requires:` lines changed is
-    what the check reads from GitHub's patch, so the keeper's note agrees with the status."""
-    a, b = 20261203101530, 20261203120000
-    ids = (Series("runner", RUNNER.dir, ids=True), Series("hub", HUB.dir, ids=True))
-    old, new, other = (
-        b"-- requires:  0001_runner\nSELECT 1;\n",  # the line is rewritten, its requirement stays valid
-        b"-- requires: 0001_runner\nSELECT 1;\n",
-        b"SELECT 2;\n",
-    )
-    base = {
-        "db/runner/0001_runner.sql": entry("r"),
-        f"db/runner/{a}_cordon.sql": (MODE, gitobj.blob_sha(old)),
-        "db/hub/0001_hub.sql": entry("h"),
-        f"db/hub/{a}_links.sql": entry("links"),
-    }
-    head = {k: v for k, v in base.items() if k != f"db/runner/{a}_cordon.sql"}
-    head[f"db/runner/{b}_cordon.sql"] = (MODE, gitobj.blob_sha(new))
-    client: Any = Blobs(old, new, other)
-    found = asyncio.run(km.rivals(client, "o/r", ids, o=base, head=head, base=base, base_ref="develop", number=3))
-    assert found.rewritten == frozenset({f"db/runner/{b}_cordon.sql"})
-    trusted = Released({"0001_runner": 48, "0002_x": 49}, 48)
-    plan = km.check(ids, base, head, base, found=replace(found, released={"runner": trusted}))
-    assert (plan.assessment.findings, plan.renames) == ((), ())
-    # any other change of the bytes is a change
-    head[f"db/runner/{b}_cordon.sql"] = (MODE, gitobj.blob_sha(other))
-    edited = asyncio.run(km.rivals(client, "o/r", ids, o=base, head=head, base=base, base_ref="develop", number=3))
-    assert edited.rewritten == frozenset()
-    assert km.check(ids, base, head, base, found=replace(edited, released={"runner": trusted})).assessment.findings == (
-        Finding("runner", "changed", f"{a}_cordon.sql"),
-    )
-
-
-def test_rivals_reads_released_txt_of_a_repaired_series() -> None:
-    o, head, base = _night_trees()
-    text = b"# seed 48\n0001_step1 48\n0058_golden_guest_changes 49\n"
-    with_file = {**base, "db/runner/released.txt": (MODE, gitobj.blob_sha(text))}
-    client: Any = Blobs(text)
-    found = asyncio.run(km.rivals(client, "o/r", SERIES, o=o, head=head, base=with_file, base_ref="develop", number=3))
-    assert found == km.Rivals(released={"runner": Released({"0001_step1": 48, "0058_golden_guest_changes": 49}, 48)})
-    # without the file the series has no trusted record; a branch without a rename reads nothing
-    bare: Any = Blobs()
-    assert asyncio.run(
-        km.rivals(bare, "o/r", SERIES, o=o, head=head, base=base, base_ref="develop", number=3)
-    ) == km.Rivals(released={"runner": Released()})
-    assert asyncio.run(km.rivals(bare, "o/r", SERIES, o=o, head=o, base=base, base_ref="d", number=3)) == km.Rivals()
-    assert bare.asked == []
