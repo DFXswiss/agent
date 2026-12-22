@@ -1062,10 +1062,10 @@ def test_a_task_has_one_undelivered_job_at_a_time(ops: Ops) -> None:
 
 
 def test_a_delivered_job_holds_the_next_until_a_transition_or_its_bound() -> None:
-    """Review 1 of #2055: a job delivered to a session holds the task's next job until the hub received a transition of
-    that session after the delivery - the device reports the delivery before the session's `working` transition
+    """Reviews 1 of #2055: a job delivered to a session holds the task's next job until the hub received a `working`
+    transition of that session after the delivery - the device reports the delivery before the session's `working`
     arrives - and at the latest until `DELIVERY_BOUND` after it; a job counted delivered by its result (no session) and
-    no job hold nothing. Times compare at milliseconds."""
+    no job hold nothing. Times compare at milliseconds. The read gives the newest `working` only (`store._ENTERED`)."""
     at = datetime(2026, 12, 22, 12, 0, 0, 123000, tzinfo=UTC)
     session = UUID(int=7)
     job = machine.Order(id=UUID(int=1), kind="review_1", head=HEAD, at=at)
@@ -1083,7 +1083,9 @@ def test_a_delivered_job_holds_the_next_until_a_transition_or_its_bound() -> Non
     soon = at + timedelta(minutes=1)
     assert store._running(cast(Any, Entered(None)), machine.State(order=job), soon)  # undelivered
     assert not store._running(cast(Any, Entered(None)), machine.State(), soon)  # no job
-    assert store._running(cast(Any, Entered(None)), delivered, soon)  # no transition at all yet
+    assert store._running(cast(Any, Entered(None)), delivered, soon)  # no `working` at all yet
+    none_yet = SimpleNamespace(execute=lambda *_args: SimpleNamespace(fetchone=lambda: (None,)))
+    assert store._running(cast(Any, none_yet), delivered, soon)  # `max` of no row
     assert store._running(cast(Any, Entered(at - timedelta(seconds=5))), delivered, soon)  # only one before it
     # a transition received in the same millisecond as the delivery is no later one
     assert store._running(cast(Any, Entered(at + timedelta(microseconds=600))), delivered, soon)
@@ -1091,6 +1093,33 @@ def test_a_delivered_job_holds_the_next_until_a_transition_or_its_bound() -> Non
     assert not store._running(cast(Any, Entered(None)), delivered, at + DELIVERY_BOUND)  # the bound ended the hold
     by_result = machine.State(order=replace(job, delivered_at=at))  # `machine._unconfirmed`: no session
     assert not store._running(cast(Any, Entered(None)), by_result, soon)
+
+
+def test_a_resumed_session_holds_the_next_job_until_its_working(ops: Ops) -> None:
+    """Review 1 of #2055 at 942f8fe: a `suspended` session the device resumes for a delivered job reports `resuming` and
+    `idle` before its `working`; the task's next job of another pull request waits until the hub received that
+    `working`, and until the turn ended, so it never reaches the session while the first job's turn starts."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)  # the older pull request NUMBER
+    _another(ops, task, _second_repo(ops), NUMBER + 5, "e" * 40)  # the newest one
+    _session(ops, session, "suspended")
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    after = _now(ops) + timedelta(seconds=1)
+    _ended(ops, session, "resuming", after)
+    _ended(ops, session, "idle", after + timedelta(seconds=1))  # the resumed agent ready, its turn not begun
+    _sweep(ops, now + timedelta(minutes=1))
+    assert store.OTHERS not in _driver(ops, task)  # the older one still waits
+    assert _jobs(ops) == []
+    _ended(ops, session, "working", after + timedelta(seconds=2))
+    _ended(ops, session, "idle", after + timedelta(seconds=3))  # the turn ended
+    _sweep(ops, now + timedelta(minutes=2))
+    older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert older.order is not None
+    [second] = _jobs(ops)
+    assert second["id"] == str(older.order.id)
 
 
 def _turn(ops: Ops, session: str) -> None:

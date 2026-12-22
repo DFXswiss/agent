@@ -576,19 +576,21 @@ def step(
     return Stepped(after.step, read[1] if read is not None and told else None)
 
 
-_ENTERED = "SELECT received_at FROM hub.session_transition WHERE session_id = %s ORDER BY seq DESC LIMIT 1"
-"""When the hub received the session's newest transition, read through the table's key `(session_id, seq)`
-(`_running`)."""
+_ENTERED = "SELECT max(received_at) FROM hub.session_transition WHERE session_id = %s AND state = 'working'"
+"""When the hub received the session's newest `working` transition, read through the partial index
+`session_transition_working` `(session_id, received_at) WHERE state = 'working'` (`_running`)."""
 
 
 def _running(connection: Connection, state: machine.State, now: datetime) -> bool:
     """The state holds a job whose turn may still run (`_one_job`): a job the device has not reported delivered (nor its
     result counted as delivered), or one delivered to a session within `DELIVERY_BOUND` before `now` while the hub has
-    received no transition of that session after the delivery. The device reports the delivery as soon as the guest
-    registered the prompt, and the session's `working` transition reaches the hub later through the outbox, so a job
-    just delivered to a session that still reads `idle` holds as well (Review 1 of #2055). The hold ends at the latest
-    after `DELIVERY_BOUND`, also when no later transition comes (a report the hub wrote after the transition that ended
-    the turn, a prompt that started no turn). Times compare at the driver state's milliseconds (`in_ms`)."""
+    received no `working` transition of that session after the delivery - the turn of the delivered prompt has not
+    begun. The device reports the delivery as soon as the guest registered the prompt, and the session's transitions
+    reach the hub later through the outbox: a session that still reads `idle` holds, and so does a `suspended` one the
+    device resumed for the prompt, whose `resuming` and `idle` come before its `working` (Reviews 1 of #2055). The hold
+    ends at the latest after `DELIVERY_BOUND`, also when no `working` comes (a report the hub wrote after the turn's
+    transitions, a prompt that started no turn, a session that ended). Times compare at the driver state's
+    milliseconds (`in_ms`)."""
     order = state.order
     if order is None:
         return False
@@ -597,19 +599,20 @@ def _running(connection: Connection, state: machine.State, now: datetime) -> boo
     if order.session_id is None or order.delivered_at <= now - DELIVERY_BOUND:
         return False
     row = connection.execute(_ENTERED, (order.session_id,)).fetchone()
-    return row is None or order.delivered_at >= in_ms(cast(datetime, row[0]))
+    began = None if row is None else row[0]
+    return began is None or order.delivered_at >= in_ms(cast(datetime, began))
 
 
 def _one_job(decisions: list[Decision], kept: set[str], running: Callable[[machine.State], bool]) -> list[Decision]:
     """At most one job of the task whose turn may still run at a time (ADR-1417 section 3, one bounded job at a time;
     Review 2 of #1958): the decisions in their order - the task's newest pull request first - keep a new job only while
-    no other pull request of the task holds such a job (`running`: undelivered, or delivered without a transition of
-    its session received since), its own from before or a new one of this pass; a decision whose new job would be a
-    second one is not taken, its pull request's state stays as it was (one seen for the first time stays unkept), and
-    the next pass decides it again - once the hub received the session's transition after the delivery, and the turn
-    has ended (`machine.decide` decides nothing while it runs). A decision without a new job is always taken. So a
-    second prompt never reaches the session while the first job's turn runs, and no job waits behind another one long
-    enough to count as undelivered (`machine._unconfirmed`)."""
+    no other pull request of the task holds such a job (`running`: undelivered, or delivered without a `working`
+    transition of its session received since), its own from before or a new one of this pass; a decision whose new job
+    would be a second one is not taken, its pull request's state stays as it was (one seen for the first time stays
+    unkept), and the next pass decides it again - once the hub received the session's `working` after the delivery,
+    and the turn has ended (`machine.decide` decides nothing while it runs). A decision without a new job is always
+    taken. So a second prompt never reaches the session while the first job's turn runs, and no job waits behind
+    another one long enough to count as undelivered (`machine._unconfirmed`)."""
     held = {item.key for item in decisions if running(item.before)}
     found: list[Decision] = []
     for item in decisions:
