@@ -152,7 +152,7 @@ One row per distinct call site: one endpoint in one function.
 | H-42 | src/agent_hub/automerge/rules/visual_copy.py | `cover` | REST | `GET …/git/blobs/{sha}` | Same carry | Once per blob SHA, ≤ `MAX_BASELINES` 100, no ETag | Reader, core bucket, always counted (note 1) | PNG verdict per blob, kept without content | Immutable |
 | H-43 | src/agent_hub/automerge/hubfacts.py | `_approvals` | REST | `GET …/pulls/{n}/reviews?per_page=100&page=` | Facts build | Once per build × pages ≤ 10 | Reader, core bucket, 304 free (note 1) | Facts `changes_requested`, `approvals` | Seconds after a review |
 | H-44 | src/agent_hub/automerge/hubfacts.py | `_approvals` | REST | `GET …/collaborators/{login}/permission` | Facts build | Once per approver, ≤ `MAX_APPROVALS` 100 | Reader, core bucket, 304 free (note 1) | Counts only approvers who may write | Minutes |
-| H-45 | src/agent_hub/automerge/rules/text_read.py | `contributing` | REST | `GET …/contents/{CONTRIBUTING path}?ref={base}` | Facts build | Once per candidate path per build | Reader, core bucket, 304 free (note 1) | Fact `wording`: the repository's text rule | Minutes |
+| H-45 | src/agent_hub/automerge/rules/text_read.py | `contributing` | REST | `GET …/contents/.github?ref={base}`, then `GET …/contents/{CONTRIBUTING path}?ref={base}` (note 19) | Facts build | Listing, then each asked path, once per `build_due` call (#2076) | Reader, core bucket, 304 free (note 1) | Fact `wording`: the repository's text rule | Minutes |
 | H-46 | src/agent_hub/automerge/rules/text_read.py | `files` | REST | `GET …/pulls/{n}/files` | Facts build, when the rule needs files | Once per build, same address as H-16 | Reader, core bucket, 304 free (note 1) | Markdown-only exemption of the text rule | Per head |
 | H-47 | src/agent_hub/automerge/hubfacts.py | `head_time` | REST | `GET /repos/{o}/{r}/activity?ref=refs/heads/{branch}` | Facts build | Once per build | Reader, core bucket, 304 free (note 1) | Fact `head_at` (push time) | Per head |
 | H-48 | src/agent_hub/automerge/hubfacts.py | `head_time` | REST | `GET …/commits/{head}` | Facts build, when a push time was found | Once per build | Reader, core bucket, 304 free (note 1) | Fact `head_at` (committer time) | Immutable |
@@ -349,6 +349,7 @@ B is at most 18,000 (`PER_PASS` 5 × 3,600 passes).
 | H-12 | 24 passes per hour × ≤ 5 pulls × ≤ 5 queries = ≤ 600 per hour |
 | H-13 | 60 per hour × rules in force (mostly 304) |
 | H-14 to H-56 | B × the count per build of the inventory table |
+| H-45 | `build_due` calls × counted paths, without the `.github` `404` since 2026-12-22, plus the listing's `200`s (note 19) |
 | H-42 | Once per new baseline blob SHA |
 | H-57 to H-60 | ≤ 120 passes per hour × ≤ 5 tasks × (2 per run head + 1; 3 for the scope) |
 | H-61 | 120 per hour × open release pulls |
@@ -364,6 +365,12 @@ Notes to the formulas:
 16. H-11 is bounded by 1,200 reads per hour per pull (the queue's interval of 3 s).
 17. A steady rebuild of H-14 to H-56 is almost all `304`.
 18. In H-57 to H-60 each task is judged once per head.
+19. H-45 since 2026-12-22, ahead of package S6 of ADR-2032 (which later replaces this read by the mirror; the row's verdict stays `c-event` for S6, this change only removes the counted `404` until then).
+    Before, every `build_due` call with a build of a repository that keeps its rule in the root or in `docs/` began with the counted `404` of `.github/CONTRIBUTING.md`, and again after `MEMO_S`.
+    The urgent builds and the other builds of a reader pass each read through their own `hubfacts.AppRead`, which keeps the `404` for its builds (`MEMO_S`, #2076), and the reader's ETag cache never keeps a `404`.
+    Now the listing of `.github` at the same ref decides whether that path is asked; while the listing is unchanged and its entry is kept (`ETAGS_MAX` 4096 addresses, least recently used out first, keyed by path and parameters), it answers `304`.
+    The listing's counted `200`s are one per (repository, base) after each change under `.github`, after each new token whose `ETag` GitHub does not match, and after the entry was pushed out of the cache.
+    A repository without `.github` keeps one counted `404` per `build_due` call and again after `MEMO_S` (the listing's); a listing that fails, is no list, has 1,000 entries or has an entry that is no object or whose `name` is no string asks the path as before.
 
 ### Figures in the repository
 
@@ -451,8 +458,8 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-07 | `c-token` | No delivery; a token is issued | One exchange per token lifetime | - |
 | H-08 | `c-token` | No delivery; a token is issued | One per hour, with H-09 | S5 |
 | H-09 | `b` | `installation`, `installation_repositories`, `repository` | One reconciliation read per hour | S5 |
-| H-10 | `b` | Every event the projector writes; `issues` for the open issue count | The anchor reconciliation (note 19): 60 s, then 900 s (O-1); the issue count is a field of it | S7 |
-| H-11 | `a + b + c-event` | `pull_request`, `issue_comment`, `check_run`, `check_suite`, `status` | Merge state per head and base; `reviewDecision` is a field of the anchor reconciliation (note 21) | S7 |
+| H-10 | `b` | Every event the projector writes; `issues` for the open issue count | The anchor reconciliation (note 20): 60 s, then 900 s (O-1); the issue count is a field of it | S7 |
+| H-11 | `a + b + c-event` | `pull_request`, `issue_comment`, `check_run`, `check_suite`, `status` | Merge state per head and base; `reviewDecision` is a field of the anchor reconciliation (note 22) | S7 |
 | H-12 | `a + c-key` | `push` (branch head, commit lists), `pull_request` closed (merge commit) | The kept compare gives the count; the base tip among the head's known commits only proves not behind | S8 |
 | H-13 | `a` | `push`, `create`, `delete` | None | S8 |
 | H-14 | `a + c-event` | `pull_request` every action | Merge state once per head and base after a `push` | S8 |
@@ -473,9 +480,9 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-29 | `a` | `workflow_run` | None | S8 |
 | H-30 | `a (conditional)` | `check_run` | Stays until the comparison of S4 shows the deliveries carry the runs of other Apps (V1) | S8 |
 | H-31 | `none` | No code reaches it: the hub never passes `gated` | None; it would be `a + c-event` (pull and checks, the gate file of the base) | - |
-| H-32 | `a` | `issue_comment`; the A38 review record is parsed at projection | None after the import of note 21 | S8 |
+| H-32 | `a` | `issue_comment`; the A38 review record is parsed at projection | None after the import of note 22 | S8 |
 | H-33 | `c-key` | No delivery lists the files | The kept read of H-16 | S6 |
-| H-34 | `a` | `pull_request` actions `converted_to_draft`, `ready_for_review`, `reopened`, `edited` | The import reads the timeline of every open pull request once (note 20) | S8 |
+| H-34 | `a` | `pull_request` actions `converted_to_draft`, `ready_for_review`, `reopened`, `edited` | The import reads the timeline of every open pull request once (note 21) | S8 |
 | H-35 | `c-key` | No delivery carries the committer time of every commit | Once per commit, kept | S6 |
 | H-36 | `c-key` | No delivery; the file is read at a commit | Once per base commit, the parsed result kept | S6 |
 | H-37 | `c-key` | No delivery | Once per commit, kept | S6 |
@@ -486,7 +493,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-42 | `c-key` | No delivery carries a blob | Once per blob, only the verdict kept | S6 |
 | H-43 | `a` | `pull_request_review` | None | S8 |
 | H-44 | `b` | `member`, `team`, `membership`, `organization` | Read at the approver's delivery, then every 300 seconds and at a membership event | S8 |
-| H-45 | `c-event` | `push` to the base branch that names the path | Once after such a push; the parsed result is kept | S6 |
+| H-45 | `c-event` | `push` to the base branch that names the path or a path under `.github` (note 19) | Once after such a push; the parsed result is kept (2026-12-22: stays for S6, note 19) | S6 |
 | H-46 | `c-key` | No delivery lists the files | The kept read of H-16 | S6 |
 | H-47 | `a` | `push` (the ref, `after` and its time) | None | S8 |
 | H-48 | `c-key` | No delivery carries the committer time of every commit | The kept read of H-35 | S6 |
@@ -537,18 +544,18 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 
 Notes to the verdicts:
 
-19. The reconciliation decides in `_differs` (`pulls/reader.py`) which listed pull is read again.
+20. The reconciliation decides in `_differs` (`pulls/reader.py`) which listed pull is read again.
     It compares the tuple `(updated_at, head_sha, ci, comments)` of the stored row with the listed one, where `ci` is the state of the rollup and `comments` the count of comments.
     It also compares the merge state once GitHub lists an answer, the stored `counted`, the derived class and `merge_ready` under the current waiver list, and the Review 2 model of the base.
     `reconcile` itself queues every stored open pull that GitHub no longer lists and writes the repository's facts, the count of open issues and the listed branches.
     The anchor reconciliation must keep every one of these fields.
-20. The draft hold is decided by `load_draft_hold` (`automerge/rules/draft_hold.py`), which `guarded` in `automerge/rules/guard.py` feeds with the timeline, newest first.
+21. The draft hold is decided by `load_draft_hold` (`automerge/rules/draft_hold.py`), which `guarded` in `automerge/rules/guard.py` feeds with the timeline, newest first.
     It uses only the events `ready_for_review` and `convert_to_draft`, and of each its `id`, its `created_at` and the actor's `type`, `id` and `login`.
     Only an actor of the type `User` counts.
     The `pull_request` deliveries `converted_to_draft` and `ready_for_review` with their sender exist only since the hook, so the import reads the timeline of every open pull request once.
-21. H-11 and H-32 return comment texts, which the reader parses for the A38 review records.
+22. H-11 and H-32 return comment texts, which the reader parses for the A38 review records.
     The import parses the review records of every open pull request once; the text itself is not kept (open decision O-7).
-22. V1 of [webhook-facts.md](webhook-facts.md) asks whether the deliveries carry the check runs another App created.
+23. V1 of [webhook-facts.md](webhook-facts.md) asks whether the deliveries carry the check runs another App created.
     F9 asks whether the sender of a `status` delivery is the status's creator.
     `trusted_states` in `automerge/rules/policy.py` trusts a status by its `creator`, and `approval_state` trusts a check run by its `app.id`.
 
@@ -560,12 +567,12 @@ Notes to the verdicts:
 - H-08: the token exists only for H-09, so it is `c-token`, one per hour, with H-09.
 - H-11: one query reads four kinds of fact, so the verdict is combined; its comment and context pages are `a`.
 - H-12: the stage decision asks whether a commit is behind a branch, so `a + c-key` under the rule for comparisons; the merge commit is `a`.
-- H-20: the fact is a check run the approval App created, trusted by its `app.id`; `a (conditional)` until V1 is confirmed (note 22).
-- H-21: the fact is a status with its creator; the `status` payload has a `sender` and no `creator`, so `a (conditional)` until F9 is confirmed (note 22).
+- H-20: the fact is a check run the approval App created, trusted by its `app.id`; `a (conditional)` until V1 is confirmed (note 23).
+- H-21: the fact is a status with its creator; the `status` payload has a `sender` and no `creator`, so `a (conditional)` until F9 is confirmed (note 23).
 - H-22: the check runs of GitHub's merge commit arrive as `check_run` deliveries of that commit, so one verdict for both commits.
-  Runs that another App created count here, so `a (conditional)` until V1 is confirmed (note 22).
-- H-30: the light checks by name may be runs another App created, so `a (conditional)` until V1 is confirmed (note 22).
-- H-34: `a`, but the deliveries with their sender exist only since the hook, so one import read of the timeline remains (note 20).
+  Runs that another App created count here, so `a (conditional)` until V1 is confirmed (note 23).
+- H-30: the light checks by name may be runs another App created, so `a (conditional)` until V1 is confirmed (note 23).
+- H-34: `a`, but the deliveries with their sender exist only since the hook, so one import read of the timeline remains (note 21).
 - H-36: `REVIEW.md` is read at the base commit, not at a branch head, so `c-key` and not `c-event`.
 - H-38: the caller uses the comparison's file list as well as the relation, so `c-key` alone.
 - H-39: a tree is read for its entries, immutable per tree, so `c-key` and not `c-content`.
