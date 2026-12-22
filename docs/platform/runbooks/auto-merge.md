@@ -281,7 +281,7 @@ every pull request a person set `off`.
     unreviewed newer head ready; the hub converted it back to draft through the same writer (ADR-1939 section 2)
   - Remedy: the task's session posts Review 1 and Review 2 of the new head; the hub then writes its Ready
 - Told: the start of the light checks failed (`dispatch_failed`) with GitHub's code, or - only on a runner before WP-29b
-  (versions 6 and 7), which still carries out an older hub's Ready order - the draft is still a draft (`not_ready` with
+  (versions 6 to 11; this change is version 12), which still carries out an older hub's Ready order - the draft is still a draft (`not_ready` with
   GitHub's code)
   - Meaning: the device's call with the merge account failed, for example with `403` for a merge account without `Actions: write` (or, on such an older runner, `Pull requests: write`); the hub does not order the start again for the same head
   - Remedy: an admin of the organization grants the merge account the missing right; then a new head, a person who marks the draft ready, or a start of the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) goes on

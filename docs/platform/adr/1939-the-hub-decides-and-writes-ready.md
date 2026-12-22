@@ -8,9 +8,14 @@ Moves the Ready rule of [ADR-1298](1298-no-ready-before-review-1-and-review-2.md
 - Summary: When a pull request may leave draft is decided by the hub from its own facts, and the hub's own writer marks it ready; a runner only names the target in plaintext and writes no Ready.
   The check is gated on the runner feature `ready.hub`, so the hub and the runners may be released in any order: an older runner, which still decides Ready with its own rule, registers as before and is never refused; the hub's minimum runner version does not change (`MINIMUM` 6).
   The runner's own version rises to 12 (`RUNNER_VERSION`, `runner_version.RAISES[12]`, ADR-1932 section 1: it
-  carries out something an older runner does not); develop took 8 (ADR-1417), and 9 to 11 stay reserved for #1970,
-  #1968 and #1965 (`runner_version.RESERVED`, the orchestrator's order of the open raises #1970 9, #1968 10, #1965 11,
-  #1939 12, #1966 13).
+  carries out something an older runner does not); develop took 8 (ADR-1417), and 9 to 11 belong to #1970, #1968 and
+  #1965 (the orchestrator's order of the open raises #1970 9, #1968 10, #1965 11, #1939 12, #1966 13).
+  This change merges only after #1970, #1968 and #1965 have merged, a hard prerequisite: a runner that names 12
+  without their runner changes would claim versions it does not carry out (#1970's handling of a moved target, so a
+  session would be answered twice).
+  While this change is in review those versions are reserved (`runner_version.RESERVED`); the final merge of develop
+  takes their `RAISES` entries and empties `RESERVED`, which is empty when this change merges (a test fails while a
+  reserved version has a raise).
 
 (Numbered after its pull request, `adr/README.md`.)
 

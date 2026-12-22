@@ -2152,8 +2152,8 @@ def test_an_older_runner_keeps_its_ready_order_where_the_hub_cannot_write(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 1 of #1939: where the hub cannot write for the organization, a runner that did not announce `ready.hub`
-    (version 6 or 7, which judges Ready with its own rule) gets the `ready` order it got before WP-29b, once per head,
-    and the task is told `readied` as before."""
+    (versions 6 to 11, before this change; this change is version 12 - it judges Ready with its own rule) gets the
+    `ready` order it got before WP-29b, once per head, and the task is told `readied` as before."""
     by_default(checkpoints)
     checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", [])
     monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: readying.NO_WRITER)

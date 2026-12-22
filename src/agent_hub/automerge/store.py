@@ -1826,8 +1826,8 @@ def _readied(
     """The Ready the decision wants (module docstring, "Ready") is written by the hub itself (WP-29b of ADR-1932): its
     `ready` intent of the mode `hub` for exactly the head (`agent_hub.operations.readying.ordered`, carried out by
     `agent_hub.prflow.ready`), and no device is ordered. Where the hub cannot write for the organization now and the
-    reporting device did not announce `ready.hub` - a runner of version 6 or 7 (before this change), which still
-    judges Ready with its own rule - the decision keeps the device's order as before WP-29b
+    reporting device did not announce `ready.hub` - a runner of versions 6 to 11 (before this change; this change is
+    version 12), which still judges Ready with its own rule - the decision keeps the device's order as before WP-29b
     (`Decision.ready_by_device`). Otherwise, when nothing is recorded - no kept facts of the link, no open draft at
     that head in the reader's row, a refusal of the hub's
     Ready rule or no writer for a runner of WP-29b - the decision forgets the Ready (its `readied` head and its event),

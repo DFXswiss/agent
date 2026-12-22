@@ -77,10 +77,11 @@ def test_the_target_names_everything_or_nothing() -> None:
 
 def test_an_older_runner_is_never_refused_and_one_with_the_feature_must_name_the_target() -> None:
     """The check is gated on `ready.hub` (ADR-1939, ADR-1932: a hub release never needs a runner release): a
-    registration without `ready_target` from a runner that did not announce it - versions 6 and 7, which still decide
-    Ready with their own rule - is not decided here at all; from a runner that announced it, it is refused with the
-    check's own `params_invalid`, fail closed. Other types and a target that wants nothing pass untouched, and whether
-    the device announced the feature is read only for a registration without the target."""
+    registration without `ready_target` from a runner that did not announce it - versions 6 to 11 (before this change;
+    this change is version 12), which still decide Ready with their own rule - is not decided here at all; from a
+    runner that announced it, it is refused with the check's own `params_invalid`, fail closed. Other types and a
+    target that wants nothing pass untouched, and whether the device announced the feature is read only for a
+    registration without the target."""
     asked: list[bool] = []
 
     def announced(value: bool) -> Any:

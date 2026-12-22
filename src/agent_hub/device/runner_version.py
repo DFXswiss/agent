@@ -102,9 +102,13 @@ RESERVED: dict[int, str] = {
     10: "#1968",
     11: "#1965",
 }
-"""Runner versions an open pull request holds while a later one is merged before it (the orchestrator's order of the
-open raises: #1970 9, #1968 10, #1965 11, #1939 12, #1966 13): no runner of this release names
-them, and the pull request that holds one replaces its entry here by its `RAISES` entry. Never the minimum."""
+"""Runner versions open pull requests hold below this branch's own (the orchestrator's order of the open raises: #1970
+9, #1968 10, #1965 11, #1939 12, #1966 13), only while the branch is in review: never the minimum, and never a
+version beside its `RAISES` entry. It must be empty when the branch merges. #1939 merges only after #1970, #1968 and
+#1965 have merged (a hard prerequisite, ADR-1939 section 1): a runner that names 12 without their runner changes
+would claim versions it does not carry out - #1970's handling of a moved target, so a session would be answered
+twice. In the final merge of develop each of them brings its `RAISES` entry, and its entry here is removed
+(`tests/platform/hub/device/test_runner_minimum_vm_only.py` fails while a reserved version has a `RAISES` entry)."""
 MINIMUM = 6
 """The runner version this hub release expects (module docstring): at most `agent_runner.sync.ws.RUNNER_VERSION` of the
 same release, and only ever raised for a reason of the kind `VM` (`RAISES`). 6 since ADR-1836: a runner of version 5

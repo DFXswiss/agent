@@ -229,11 +229,11 @@ def announce(ops: Ops, *tokens: str) -> None:
 def test_an_older_runner_without_the_feature_and_the_target_registers_as_before(
     ops: Ops, facts: Any, draft: bool
 ) -> None:
-    """ADR-1932, ADR-1939: a hub release never needs a runner release. A runner of version 6 or 7 announces no
-    `ready.hub` and names no `ready_target` - it still decides Ready with its own rule on the device, the state before
-    this change - so its `github.update_pull_request` is accepted as before, never `runner_outdated`, whatever the
-    pull request (a draft of the task's own link here, which the runner may take out of draft itself), and the hub
-    records no Ready of its own for it."""
+    """ADR-1932, ADR-1939: a hub release never needs a runner release. A runner of versions 6 to 11 (before this
+    change; this change is version 12) announces no `ready.hub` and names no `ready_target` - it still decides Ready
+    with its own rule on the device, the state before this change - so its `github.update_pull_request` is accepted
+    as before, never `runner_outdated`, whatever the pull request (a draft of the task's own link here, which the
+    runner may take out of draft itself), and the hub records no Ready of its own for it."""
     announce(ops, "code.runner_outdated")
     task, session = ops.session()
     link(ops, task, session)
