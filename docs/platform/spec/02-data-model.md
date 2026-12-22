@@ -522,9 +522,9 @@ read three tables and no other: the columns of `task` (every field but two), the
 The list function
 `watchedBy` of WM-16a (ADR-906 §9) reads, beside those, the open rows of `task_watcher` with their task and the
 person's access to its workgroup (`wg_access`, `wg`, `org_member`); it adds no table, column or index either.
-The
-fields of the time of WM-16b (ADR-906 §9) read the two estimate columns of `task` and, for `time_spent`, the live rows
-of `work_log` (§2.4.8), summed once per task.
+The fields of the time of WM-16b (ADR-906 §9) read the two estimate columns of `task` and, for `time_spent`, the
+column `task.spent_seconds`, which the triggers `work_log_spent` and `work_log_spent_void` keep equal to the sum of
+the task's live work logs (§2.4.8).
 The fields `start` and `due` of WM-09 (ADR-906 §5) read the two date columns of `task` (§2.4.10) and are of the kind
 `day`, a calendar day without a time zone.
 
@@ -918,10 +918,12 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 
 `task.spent_seconds` integer NOT NULL DEFAULT 0 (migration `20261222131500_task_spent_seconds`, ADR-1191) is the
 task's time spent: the sum of the `seconds` of its live logs.
-The trigger `work_log_spent` (AFTER INSERT OR UPDATE OF `voided_at` ON `work_log`, enabled always) adds the seconds
-of a live log that is inserted and subtracts them on its void, for every writer, under the task's row lock the
-work-log routes already hold; during a restore (`agent_hub.restoring`) it does nothing, because the task rows come
-with the exported value.
+The statement triggers `work_log_spent` (AFTER INSERT ON `work_log`, transition table of the new rows) and
+`work_log_spent_void` (AFTER UPDATE, transition tables of the old and new rows), both enabled always, add the seconds
+of the live logs a statement inserts and subtract them on their void, for every writer.
+Each updates every task of its statement once with the sum of its rows, in the order of the task IDs, under the task's
+row lock the work-log routes already hold.
+During a restore (`agent_hub.restoring`) they do nothing, because the task rows come with the exported value.
 The rows (`time.spent`) and the query field `time_spent` read the column, so a tree over `time_spent` costs no lookup
 in `work_log` per task.
 At most 1209600000, so an integer holds it.

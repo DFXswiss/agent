@@ -1533,6 +1533,12 @@ def test_the_lists_of_a_group_are_one_membership_test(desk: Desk) -> None:
     assert sorted(_ids(_list(desk, twice))) == [second]
     (single,), _params = query.condition(query.parse(json.dumps({"where": {"or": [linked[0]]}})), reader)
     assert " UNION ALL " not in single
+    # a function without a batch is one select per call, and the same call twice is one select
+    children = _leaf("task", "in", list={"fn": "childrenOf", "args": [first]})
+    (clause,), _params = query.condition(query.parse(json.dumps({"where": {"or": [children, children]}})), reader)
+    assert clause.count("t.id IN (") == 1, clause
+    assert " UNION ALL " not in clause, clause
+    assert _ids(_list(desk, {"where": {"or": [children, children]}})) == []
 
 
 def test_the_clauses_without_a_derived_value_stay_outside_the_sub_select(
@@ -1574,6 +1580,30 @@ def test_the_clauses_without_a_derived_value_stay_outside_the_sub_select(
         assert clause.count(" UNION ALL ") == unions, clause
         assert sorted(_ids(_list(desk, {"where": where}))) == sorted(selected), where
         assert _counted(desk, {"where": where}) == len(selected), where
+
+
+def test_a_mixed_child_twice_is_checked_once(desk: Desk) -> None:
+    """A group whose children read both plain and derived values, twice the same, is split once: the copy is the
+    same part and is checked once, so the condition is the one of the child alone, on the route and in the
+    counters."""
+    first, second, other = (_capture(desk) for _index in range(3))
+    body = {"link_id": new_id(), "to_task_id": second, "kind": "blocks"}
+    assert desk.scene.writer.browser.post(f"/v1/tasks/{first}/links", json=body).status_code == 200
+    reader = Reader(UUID(A_USER), NOW, UTC, lambda: [UUID(desk.wg)])
+    mixed = {
+        "and": [
+            _leaf("task", "in", list={"fn": "linkedTasks", "args": [first]}),
+            _leaf("situation", "not_empty"),
+        ]
+    }
+    twice = query.condition(query.parse(json.dumps({"where": {"or": [mixed, mixed]}})), reader)
+    assert twice == query.condition(query.parse(json.dumps({"where": mixed})), reader)
+    (clause,), _params = twice
+    assert clause.count("(SELECT 1) one") == 1, clause
+    assert _ids(_list(desk, {"where": {"or": [mixed, mixed]}})) == [second]
+    assert _ids(_list(desk, {"where": mixed})) == [second]
+    assert _counted(desk, {"where": {"or": [mixed, mixed]}}) == 1
+    assert other not in _ids(_list(desk, {"where": {"or": [mixed, mixed]}}))
 
 
 def test_the_counters_join_the_derived_sources_and_batch_the_lists(desk: Desk) -> None:

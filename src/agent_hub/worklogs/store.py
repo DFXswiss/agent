@@ -10,9 +10,11 @@ The hub holds seconds (units are presentation): a log is who worked (`user_id`),
   new log that names the log it replaces (`replaces_id`), which the same transaction voids. A log is replaced at most
   once, and a voided log can be neither voided nor replaced again (`409 conflict`, `detail.reason` `voided`). The
   trigger `work_log_kept` refuses every other change for every writer.
-- **The time spent** on a task is the sum of its live logs - those not voided -, computed when it is read: a voided or
-  replaced log counts nowhere, the log that replaced it counts once. `time {original, remaining, spent}` of the task
-  row (`agent_hub.sessions.rows`) and of every answer here.
+- **The time spent** on a task is the sum of its live logs - those not voided -: a voided or replaced log counts
+  nowhere, the log that replaced it counts once. The task row (`agent_hub.sessions.rows`, `time {original, remaining,
+  spent}`) and the query field `time_spent` read the stored column `task.spent_seconds`, which the trigger
+  `work_log_spent` keeps equal to that sum (migration `20261222131500_task_spent_seconds`); only `spent()` and
+  `time_of` here sum the logs of one task when they are read.
 - **The remaining estimate** follows a log by `adjust`: `auto` (the default) lowers it by the logged seconds, not below
   zero - from the remaining estimate, or from the original one while the task has no remaining estimate, and not at all
   while it has neither; for an edit by the difference between the new and the replaced log, so an edit that shortens a
