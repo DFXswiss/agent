@@ -1678,6 +1678,7 @@ prompt again), except that a session whose first transition names one of `agent_
 takes them over: the hub's attempt after a refusal for lack of capacity (§4.6.2), after the owner connected model
 access (ADR-079) and after a failure the platform is responsible for (HOT-51, §4.6.6), the successor after a device failure (ADR-087 section 3), the successor of a start the hub ended `model_outdated` (first transition `requested` with `model_outdated`, ADR-641 §2 as amended) and the session the conflict watch starts
 (`platform_branch`, ADR-608, `POST /v1/device/pr-watch`); the next session of a move (below) takes them over as well.
+The successor of a resting session the hub moved off a device not updated in time takes them over too (first transition `requested` with `runner_not_updated`, §4.6.5).
 When the device itself ends the newest main session of an open task `stopped` after it delivered a prompt and prompts
 are still pending there, the hub creates the next main session at once, placed like a
 follow-up's, without a new prompt; after a user's "Stop" or on a closed task they wait for the next follow-up
@@ -1798,7 +1799,8 @@ stays.
 
 #### 4.6.5 Device failure (KOR-58, ADR-087)
 
-The code `device_failed` names both triggers: the device failed (below), or it runs a runner below the minimum version (KONZEPT E-89, the point "Device below the minimum runner version").
+The code `device_failed` names a device that failed (below).
+A device whose runner stays below the minimum version (KONZEPT E-89) is the point "Device below the minimum runner version", whose sessions end with the code `runner_not_updated`.
 
 - **Failed device.**
   Offline (no fresh heartbeat of a connection that has not ended, §6.2) since `device.offline_since` for at least
@@ -1835,9 +1837,14 @@ The code `device_failed` names both triggers: the device failed (below), or it r
   For new instructions an online device whose runner is below the minimum version counts as offline: its device state lists no `pending_prompts` of a session that has started and no open `child_prompts`, and a follow-up prompt to such a main session sends no hint and notifies its author `prompt.waiting_for_device`.
   The same job `failover.sweep` takes each task whose sessions there rest (`idle`, `suspended`) while one holds a pending prompt, an open instruction or monitor work (an undelivered wake, a due run; such a device gets no run, wake or notice in its device state); nothing is interrupted, a running turn is never ended.
   It judges only a connection whose version the live channel of this release judged (`device_presence.runner_reported`).
-  It ends them as for a failed device, with the same code: sessions `stopped` (`device_failed`), operations `failed` (`device_failed`), and the successor (`failover_of`, first transition `requested` with `device_failed`).
+  It takes such a task only once the device has been below the minimum for `agent_hub.failover.outdated.GRACE` (two hours), counted from the first connection the hub judged below (`device.runner_below_since`, kept across reconnects with the same old runner, cleared once it meets the minimum).
+  Within that grace a hub release or a runner rollout ends nothing: the resting session keeps its withheld instruction and takes it in place once its runner reports the minimum.
+  Monitor work (an undelivered wake, a due run, a notice or open message to the owner's hosted orchestrator) does not wait for the grace: a resting session with such work moves at once, with `runner_not_updated`.
+  After it the sweep ends the sessions there `stopped` with `runner_not_updated` (the device did not fail), their operations `failed` (`device_failed`), and the successor's first transition is `requested` with `runner_not_updated` (`failover_of` set, a reason of `agent_hub.sessions.prompts.RETRY_REASONS`, so it takes over the pending prompts).
+  The successor's session row says `runner_not_updated: true`, and the device state lists no `failovers` entry for it: the session it continues rested and accepted no instruction.
+  The successor pins the task's newest complete checkpoint like every successor, so the sweep moves such a session only once the checkpoint of its last turn is complete (a checkpoint of the session from its newest rest on), or once it has rested for `agent_hub.failover.outdated.CHECKPOINT_WAIT` (10 minutes) without one (`outdated.checkpointed`).
+  A session ended `runner_not_updated` before it ever worked is skipped as the previous session like one ended `device_failed` (`agent_hub.sessions.derive.NO_AGENT_REASONS`).
   The successor goes to a device that meets the minimum, or waits with `device_outdated` until the rescheduling places it; a child there whose main session runs elsewhere ends without a successor.
-  `device_failed` therefore means: the device failed or runs a runner below the minimum version; the code is kept, so an older guest needs no new text.
 - **Lost device.**
   Its later transitions for the session are refused, its registrations denied (H1), its events
   stamped after the move refused (E7); it gets `reconcile` and finds the session no longer listed.
@@ -2769,6 +2776,9 @@ audit `github.enablement {workgroups,added,removed}`; hint `reconcile` to the or
 | `PUT /v1/github-identities/{id}/installation` | user | `{installation_id,account_id}` → `{app_id,installation_id,account_id}`: the organization's choice of the installation of the GitHub App its company record holds and the ID of the GitHub account it is on (ADR-1759 §1;
 both `null` clears it, one without the other `400 request_invalid`); active admins of the owning organization (`403 forbidden`); a personal record, a private organization or a record without an App `403 identity_forbidden`; an unknown record `404`;
 a version of the record that names another App clears it; the hub's provider of the one App mints a token for the organization only while the choice names its configured installation and GitHub names that installation on exactly that account, checked in the background, never in the request; audit `github.installation {app_id,installation_id,account_id}` |
+| `PUT /v1/github-identities/{id}/head-read-installation` | user | `{installation_id,account_id}` → `{app_id,installation_id,account_id}`: only while the switch `head_read_installation` is on (else `404`); the organization's authorization of one more installation of the same App, on another GitHub account, for the central builds' branch head read alone (ADR-1778 §9;
+both `null` withdraws it, one without the other or the record's own chosen installation or account `400 request_invalid`); the same rights and refusals as `.../installation`, which it does not change; a version of the record that names another App clears it;
+the hub verifies it in the background and reads through it only `heads.read` for a repository the organization's current setting lists, never in the request; audit `github.head_read_installation {app_id,installation_id,account_id}` |
 | `GET /v1/me/subscriptions` | user | `[?shared=brief]` (SUB-SHARED-BRIEF: every row of `shared` without `mine`, `tasks` and `tasks_truncated`, which the hub then does not read;
 another value `400 request_invalid` `/shared`) → `{subscriptions:[{id,owner_id,primary,version,epoch,created_at,updated_at,reading,state,fable_state,duplicate,need}]}` (`need`:
 what the record needs before it can be measured again, `{cause,blocker,since}` – `cause` `token_expiring`/`token_expired`/`token_refused`/`renewal_failed`, or `unreadable` for an unreadable reading an older device reported without a need (the hub derives it, no client does), `blocker` `mailbox_missing`/`human_check`/`login_failed`/`manual` or `null` while the platform logs it in itself,
@@ -2825,6 +2835,8 @@ The workgroups are those of every task count of the start page (`wg:read`, `agen
 An organization without such a held task is left out, so the list stays as short as the page's line; the most held come first, then by organization ID.
 The figures are those the hub keeps (`hub.urgency_figure`: both variants computed every 60 s by the job `urgency.sweep`, the only writer), the ones the rule judges by, never computed at the request, so each is at most about a minute old.
 The organization's figure is the headline of `workspace` over the subscriptions the sessions of that organization may use - the further subscriptions the one rule releases for it and, while it is granted, the operator's token files, never an own subscription of a member (`summary.org_rows`, `summary.org_figure`); every member sees it, also one without the platform role `operator`.
+Amended on 2026-12-21 ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md), section "Amendment of 2026-12-21"): while the organization has a live main session on a device, a further subscription counts only when its owner's records one of those devices opens (`urgency.rule.DEVICES`, `summary.org_rows` with `devices`).
+Without such a session every further subscription counts as before.
 While the switch is off the field is absent.
 The answer holds figures only, never the samples, so it stays below the 8 MiB the signed clients accept for 200 own subscriptions, 1000 token files and up to 5000 subscriptions of other owners (about 1.1 KB an item; ADR-788: those are never cut, a caller above 5000 is logged, `shared.SHARED_ANSWER`) (the paging `cursor` of the removed raw history is not needed).
 Malformed query: `400 request_invalid` with the pointer |
@@ -3317,6 +3329,7 @@ row a reader does not see.
     every device that is not removed - a retired device is removed, ADR-1006 - (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min;
     `ci` = such a work VM the hub knows as a CI VM of 16-ci-runners.md (`hub.ci_vm`, or a `runtime` item of `vm_kind` `ci`), never listed or counted as `work` as well;
     `broken` = set aside after a failed restart, its newest sample carries the state `broken`; `sessions` = occupying sessions, null for a work VM, whose session is `session_id`; at most 10 000) and the orgs they name (`owner_id`: the founder of a private org, else null; at most 30 000 in the answer's order, `orgs_truncated`; per device at most 100 `org_ids`, `org_ids_truncated`).
+    The central executor's host, a VM on the hub host, is in no list and no total of the answer: a device whose runner announced `host.central_executor`, or that a stored central certificate names (the owner's words of 2026-12-21: "in der geräteliste hat eine vm nichts verloren").
     The inventory and the work are apart: `group_counts` and `summary.vms` count every listed VM, also pool, stopped and set-aside ones; `summary.groups` counts the VMs of the whole platform per group, each VM in exactly one group, so they add up to `summary.vms`.
     A VM is active when its newest sample is fresh (60 s), it is neither `broken` nor stopping or stopped, and it is an agent VM with an occupying session or a work or CI VM whose sample is `running` (`agent_hub.platform.fleet.is_active`).
     A device's `active` counts the occupying sessions of its active agent VMs (`sessions`) and its active VMs (`vms`) over its listed VMs; `summary.active_sessions` and `summary.active_vms` count the same over the whole platform before any cap.
@@ -4004,9 +4017,9 @@ executor for sessions on platform devices, §6.1) and, since step P2, `measureme
 election of the device that measures and renews an owner's subscriptions - `quota_poll_owners` of §6.1, the `quota`
 items and the renewal write of `PUT /v1/device/subscriptions/{id}` - runs among such executors only, for every owner
 one of them is eligible for, online or not: a platform device that is none of them is no candidate then, so while
-every executor of the owner is offline nobody measures; an owner no such executor is eligible for keeps the election
-of before, and a device of an organization stays a candidate as before; the runner devices hand their pending
-renewals over with the two endpoints above).
+every executor of the owner is offline nobody measures; a device of an organization is no candidate then either
+(the owner's order of 2026-12-21, "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderes"); an owner no such executor is eligible for keeps the election of before; the runner
+devices hand their pending renewals over with the two endpoints above).
 Since step P4 a valid central executor also takes `revocation` (`central.revocation`): the runner devices of the platform hand the hashes of the GitHub tokens they minted to the executors that announced it, with the two `minted-handovers` endpoints above, and such an executor revokes a token at GitHub on the owner's disconnect; without one nothing changes.
 The section `central` of `GET /v1/device/state` (§6.1) names the
 functions that run centrally now; a runner of a later step (P2-P4) stops doing what it names.
@@ -4098,11 +4111,14 @@ The hub makes and keeps each hook's secret; it never reaches a device.
 
 - Method and path: `POST /v1/github/webhooks`
   - Auth, right: anon (rate class `webhook`: 3 000 per minute and source), verified by `X-Hub-Signature-256`
-  - Answer: GitHub's delivery (`X-GitHub-Event`, `X-GitHub-Delivery`, `Content-Type: application/json`, body at most 1 MiB, else `413 size_exceeded`) → `{status:"stored",seq}` or `{status:"ignored"}`
-    (an event outside `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `push`, `issues`, `ping`);
+  - Answer: GitHub's delivery of any event (`X-GitHub-Event` matching `^[a-z][a-z0-9_]{0,63}$`, `X-GitHub-Delivery`, `Content-Type: application/json`, body at most 1 MiB, else `413 size_exceeded`) → `{status:"stored",seq}`, `seq` the delivery's place in `hub.github_delivery_raw` **(ADR-1937 W1)**;
     refused and counted by reason: headers `400 request_invalid`, a signature of no active hook `401 signature_invalid`, a body that is no JSON object `400 request_invalid`, an owner other than the hook's `403 forbidden`, a delivery ID stored before `409 id_conflict`;
-    stores event, action and times, the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and hints `github_events` to every active platform device; audit: the generic row;
-    a stored delivery of a listed core repository (`hub.core_repo`, ADR-1137 section 3) is handed in the same transaction to the hub's pull reader in memory (`agent_hub.pulls.handoff`):
+    stores the delivery completely and in the clear in one statement - GitHub's headers with the signature, the body byte for byte, its size and SHA-256, event, action, owner and repository (`hub.github_delivery_raw`, rule E-94) - counts it by its event and answers; audit: the generic row;
+    nothing that uses the delivery runs in the request: after the commit the job `webhooks.relay` hands each stored delivery on in the order of arrival, once (ADR-1937 section 4.5):
+    a delivery of `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `push`, `issues` or `ping` gets its feed row,
+    with the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and every active platform device the hint `github_events`;
+    every other event is stored and handed to no reader;
+    a stored delivery of a listed core repository (`hub.core_repo`, ADR-1137 section 3) is handed in the relay's transaction to the hub's pull reader (`agent_hub.pulls.handoff`):
     a `pull_request` payload's fields are written into `hub.core_pull` when its `updated_at` is not older than the stored one,
     `check_run`, `check_suite` and `status` into `hub.core_check` with the CI rollup of every pull request and listed branch of that head computed again, reading and writing only the rows whose rollup changes (a re-run takes the row of its check suite, and only the newest run of a name counts),
     a `push` to a listed branch sets the branch's head only while the stored head is NULL or the payload's `before` (else the queued branch read decides) and marks the merge state of its open pull requests not current,
@@ -4112,7 +4128,8 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     the pull request for `pull_request`, a review, a review comment or a comment,
     every open pull request of the head for a completed check suite, one whose CI state changed at most every 30 seconds for any other check event,
     the branch and the pull requests into it or of it for a push, the repository for `issues`;
-    any error of the hand-off rolls back the hand-off only and is counted in `hub.github_delivery_count` with the outcome `handoff_failed` by event (metric `agent_hub_github_handoff_failures_total`, rule `agent-hub-github-handoff-failed`), the delivery is stored all the same
+    any error of the hand-off rolls back the hand-off only and is counted in `hub.github_delivery_count` with the outcome `handoff_failed` by event (metric `agent_hub_github_handoff_failures_total`, rule `agent-hub-github-handoff-failed`);
+    any other error of the relay's step (the feed row, a database or hub state) rolls the whole step back, the relay's position stays and the next pass hands that delivery on again, so the feed never skips one; the delivery is stored all the same
 - Method and path: `POST /v1/platform/github-hooks`
   - Auth, right: browser, `platform:operator`
   - Answer: body `{owner}` (a GitHub login) → `{id, owner, url, content_type, events, secret, rotated}`: the hub's new secret (64 hex characters) answered only this once; older hooks of the owner stay valid one more day (`rotated`); at most 20 active (`413 quota_exceeded`); audit `github_hook.create {owner, rotated}`
@@ -4461,6 +4478,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     ADR-087 (KOR-58, §4.6.5): `failover_seconds` (the hub's deadline) and `failovers:[{session_id,from_session,cancelled_runs}]` (this device's live main sessions that continue a session of a failed device, or the hub's attempt after a failure of its own that repeats the interrupted instruction of `from_session`, also through a chain of attempts that delivered nothing (ADR-371);
     never the successor of a start the hub ended `model_outdated` - no device failed and that start ran no agent, ADR-641 §2 as amended - unless that start itself continued an earlier session: its successor takes over the start's marks and is listed with `from_session` = that session: the accepted instruction of `from_session` is handed over once more;
     when `from_session` is the session it continues, no wait for its final checkpoint and the failover notice); such a session's `context` is the checkpoint pinned at the move while it is complete.
+    Never listed either: the successor of a resting session the hub ended `runner_not_updated` (§4.6.5), which accepted no instruction to hand over.
     GitHub identities (KOR-47, ADR-078 §3): `github_identity` = the session's own, `task_github_identity` = the task's, `github_defaults` = the defaults of the organizations and workgroups the device is assigned to; `github_enablement` = the workgroups among them each company record is enabled for (ADR-113; a runner keeps the rule of ADR-078 while a hub never sent it);
     `credentials_changed` also names organizations whose company records changed.
     `subscriptions:{api:8,shared:[{subscription_id,owner_id,orgs}]}` (KOR-69, ADR-090): the hub accepts `quota.subscription_id` and the subscription endpoints of this section (api 1), `usage.subscription_id` (2, ADR-103), `quota.account_ref` (3, HOT-39) and `quota.need` (4, SUB-NEED, 05-runner.md §10.6a: what a subscription needs, `{cause,blocker}`, on either form of `quota`;
@@ -4930,8 +4948,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Each is one prompt with the hub's text, `id` and `covers` the order's ID, `prompt_id` derived from the order and the session.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
     It is listed while the wake is the task's newest supervision row, was not delivered, is younger than a day and no input of a person came after it: one prompt per wake with the hub's text, `id` and `covers` the wake's ID, `prompt_id` derived from the wake and the session.
-    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep`, an open restart prompt, a new dead-man message); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
+    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new or overdue job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep`, an open restart prompt, a new dead-man message); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
     A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
+    Such monitor work does not wait for the grace of a release (§4.6.5): the session moves at once.
 - Endpoint: `POST /v1/device/notices/{id}` **(ADR-1316 P4)**
   - Right: device:any
   - Request → Response: `{kind,outcome,session_id,covers,code?}` → `{state}`: `delivered` delivers the notices of `covers` with the older undelivered notices of their tasks they superseded (audit `monitor.notice {notice_id, event, delivery_id, superseded}` per notice of `covers`).

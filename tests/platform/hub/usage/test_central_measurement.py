@@ -65,6 +65,23 @@ def test_only_the_central_executor_reports_an_owners_windows(meter: Meter) -> No
     ) == [(30.0, executor.id)]
 
 
+def test_an_online_device_of_an_organization_yields_to_the_central_executor(meter: Meter) -> None:
+    """With a central executor eligible for the owner, a device of an organization that is online and has the smaller
+    ID polls for nobody, and its report is rejected (the owner's order of 2026-12-21)."""
+    writer = meter.scene.writer
+    meter.subscribe(writer)
+    executor = joined(meter)
+    online = min((meter.low, meter.high), key=lambda actor: actor.id)
+    assert online.id < executor.id
+    for own in (meter.low, meter.high):
+        if own is not online:
+            meter.desk.offline(own)
+    named(meter, executor)
+    assert (meter.poll_owners(online), meter.poll_owners(executor)) == ([], [writer.id])
+    assert meter.quota(writer.id, window("five_hour", 10), device=online) == ("rejected", "forbidden")
+    assert meter.quota(writer.id, window("five_hour", 20), device=executor) == ("ok", None)
+
+
 def test_without_a_bound_root_key_nobody_is_a_central_executor(meter: Meter) -> None:
     """The outbox handlers get no configuration: before the first binding the election of before holds."""
     writer = meter.scene.writer

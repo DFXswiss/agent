@@ -111,6 +111,77 @@ Before and after on the same database and work VM, the hub started as `agent-hub
 Every request sent one at a time after the repair took at most 67.2 ms (shared heads, a 1 MiB push) and 42.4 ms (own heads).
 The bursts stay the closest to the bound on one core: sixteen hand-offs share it, each with its parse, statements and answer.
 
+## W1 of ADR-1937: what a body's size costs (2026-12-21)
+
+The open points of [ADR-1937](../adr/1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) section 7, measured by #1964 with [github-webhooks/w1.py](github-webhooks/w1.py) on a work VM with 1 CPU and 2 GiB (Ubuntu 24.04, Python 3.12.3, PostgreSQL 16.16 in the same VM, uvicorn 0.58.0).
+Each cell is median / largest in ms of 9 runs (the stored ones of 5), bodies of compact JSON shaped like a large push (commits with ids, messages of varied words and file lists).
+
+### Size of the payloads
+
+GitHub's example payloads (`api.github.com/index.json` of the npm package `@octokit/webhooks-examples` 7.6.1, the examples of GitHub's documentation): 329 examples of 58 events, compacted as GitHub sends them, smallest 915 B, median 7,741 B, largest 26,935 B (`pull_request`).
+The largest events: `pull_request` (median 23,741 B), `pull_request_review_comment`, `pull_request_review_thread`, `pull_request_review`, `deployment_review` (22 to 26 KB), `workflow_run` (19 KB), `issues` (12 KB).
+An example payload is far below the bound of 1 MiB; a larger body comes from what GitHub puts into it in production (a push of many commits, long texts), whose sizes the stored `size` of `hub.github_delivery_raw` records from W1's release on (the bytes per day are W4).
+
+### The route's work per size
+
+| Size | HMAC, 20 keys | JSON parse | SHA-256 | Insert, pglz (W1) | Insert, lz4 | Insert, uncompressed | Receive (loopback) |
+|---|---|---|---|---|---|---|---|
+| 4 KiB | 0.04 / 0.05 | 0.00 / 0.01 | 0.00 / 0.00 | 0.20 / 0.98 | 0.16 / 1.06 | 0.24 / 0.98 | 0.02 / 0.07 |
+| 64 KiB | 0.42 / 0.50 | 0.06 / 0.08 | 0.02 / 0.02 | 0.89 / 1.72 | 0.32 / 1.06 | 0.30 / 0.89 | 0.03 / 0.08 |
+| 256 KiB | 1.65 / 3.34 | 0.28 / 1.56 | 0.08 / 0.09 | 3.45 / 4.39 | 0.84 / 2.02 | 0.81 / 1.64 | 0.08 / 0.16 |
+| 1 MiB | 6.51 / 6.69 | 1.20 / 1.41 | 0.33 / 0.37 | 13.14 / 14.64 | 3.18 / 4.59 | 2.41 / 3.83 | 0.28 / 0.42 |
+| 2 MiB | 12.90 / 12.97 | 2.38 / 3.00 | 0.64 / 0.67 | 25.05 / 27.77 | 5.92 / 8.08 | 4.41 / 5.84 | 0.45 / 0.47 |
+| 4 MiB | 25.87 / 26.30 | 5.07 / 6.14 | 1.31 / 1.36 | 50.03 / 54.09 | 11.35 / 14.49 | 8.72 / 11.38 | 0.83 / 1.18 |
+| 8 MiB | 51.54 / 51.62 | 11.38 / 12.28 | 2.58 / 3.25 | 100.65 / 111.99 | 22.98 / 36.28 | 18.72 / 23.07 | 1.68 / 2.32 |
+| 16 MiB | 103.32 / 110.90 | 26.66 / 28.87 | 5.19 / 5.27 | 199.12 / 212.89 | 48.99 / 53.92 | 43.13 / 49.60 | 3.52 / 3.80 |
+| 25 MB | 152.91 / 153.91 | 38.40 / 43.22 | 7.61 / 7.71 | 304.97 / 328.53 | 76.04 / 81.93 | 76.15 / 83.04 | 4.97 / 12.04 |
+
+- HMAC: `deliveries.signature_valid` against the `store.MAX_ACTIVE` (20) secrets the route compares, constant-time, the matching one last; with one key it is a twentieth (0.32 ms per MiB).
+- Insert: the one statement `store.STORE_RAW` with its lock (`store_raw`); the commit after it took at most 8.2 ms at 25 MB.
+  pglz is PostgreSQL's default for `bytea` and what W1's migration keeps; lz4 (`ALTER COLUMN body SET COMPRESSION lz4`) and `STORAGE EXTERNAL` (no compression) were measured beside it.
+  The 289 MB of bodies stored per variant took 169 MB with pglz, 116 MB with lz4 and 300 MB uncompressed (these bodies of random words compress worse than GitHub's JSON).
+- Receive: from uvicorn's hand-over of the request to the application holding the whole body, with the hub's uvicorn settings, over a local TCP socket.
+  That is the lower bound: GitHub's request crosses the internet, and ADR-1191's measure counts the receipt of the body, so a body arrives no faster than the bandwidth between GitHub and the hub carries it (at 1 Gbit/s 8.4 ms per MiB, 25 MB in 200 ms; the hub's bandwidth to GitHub is not measured here).
+
+### The route after W1, at volume
+
+`measure.py run --runs 20` on the same VM: the hub started as `agent-hub serve` starts it, its jobs running, so the relay `webhooks.relay` hands every delivery on beside the requests.
+The database was prepared with `--deliveries 200000 --audit 200000` (the disk of the VM holds no more; neither table is read by the route any more, and the audit's index has the same height, level 2), the rest as in [Setup](#setup), own heads.
+The cases are those of [Setup](#setup) with 20 requests each and `workflow_job`, an event no reader of today routes, added.
+
+| Case | n | Max ms | Median ms | > 100 ms |
+|---|---|---|---|---|
+| warm: push 4 KiB after the start | 20 | 14.06 | 7.70 | 0 |
+| push, pull_request, check_run, issue_comment, workflow_job 4 KiB | 100 | 20.07 | 6.62 | 0 |
+| the same 32 KiB | 100 | 13.86 | 5.91 | 0 |
+| the same 256 KiB | 100 | 10.53 | 5.44 | 0 |
+| the same 1 MiB | 100 | 32.16 | 13.71 | 0 |
+| refused signature 4 KiB (401) | 20 | 6.90 | 2.24 | 0 |
+| refused signature 1 MiB (401) | 20 | 12.37 | 9.48 | 0 |
+| refused replay 1 MiB (409) | 20 | 17.64 | 12.14 | 0 |
+| refused size 1 MiB + 1 B and 4 MiB (413) | 8 | 0.66 | 0.59 | 0 |
+| burst 16 × check_run 4 KiB | 160 | 54.81 | 21.80 | 0 |
+| burst 4 × check_run 1 MiB | 40 | 65.08 | 50.89 | 0 |
+| all | 688 | 65.08 | | 0 |
+
+- Every request answered as expected; the longest wait between uvicorn's hand-over and the start of the application was 4.5 ms.
+- A stored delivery takes 10 statements in its request (the hub's request log), against 18 to 23 before W1: the hand-off left the request, and with it the lock that made the bursts wait for each other's hand-off ([What bears on the margin](#what-bears-on-the-margin)); the bursts' slowest fell from 96.7 and 79.4 ms (#1844) to 54.8 and 65.1 ms.
+- After the run the relay's position was the newest stored delivery (620 of 620 handed on), no hand-off failed, the 80 `workflow_job` deliveries were stored and are in no feed row.
+- No statement of the route or of the relay took 100 ms (the hub logs every such statement); the one statement over it in the run was the job `supervision.sweep`'s right after the start (101.5 ms), outside this change, as in #1844.
+- The 177 MB of bodies took 14 MB with pglz: `measure.py` pads a body with repeated characters, which compresses far better than GitHub's payloads; the size the column takes per delivery in production is W4's.
+
+### What follows for the bound of section 4.6
+
+- At 1 MiB the route's own work is about 21 ms (6.5 HMAC, 1.2 parse, 0.3 digest, 13.1 insert, 0.3 receive on loopback), within the 58 ms to 76 ms the route took in production before W1 removed the hand-off from it.
+- The HMACs alone pass 100 ms at 16 MiB, the pglz insert at 8 MiB; at GitHub's 25 MB the HMACs, the parse and the insert take about 500 ms with pglz and 270 ms with lz4, before the network.
+  So no bound near 25 MB holds E-87 in one statement and one request on this hardware; the bound stays 1 MiB in W1 (`routes.MAX_BODY`).
+- Raising it needs, beside these figures:
+  - the HMAC against the one hook the delivery names (GitHub sends `X-GitHub-Hook-ID`) instead of all 20;
+  - lz4 for the column where the production PostgreSQL is built with it (W1 cannot confirm that from the repository, so its migration keeps the default);
+  - the body written in bounded parts above the size one insert takes within the bound;
+  - the receipt time measured on the production hub's network.
+  Each is a step of its own after W1; until then a delivery above 1 MiB is refused `413` and stays a known gap of E-94 (KONZEPT part D).
+
 ## Reproduce
 
 In a work VM (`agent-resources` of the scripts: 1 CPU, 2 GiB), from a checkout of this repository:
@@ -125,4 +196,15 @@ cd /root/agent
 ```
 
 `measure.py heads --admin <url> --state /root/bench [--shared]` switches the prepared database between the two kinds of heads.
-`prepare` takes about seven minutes on one core (the audit rows take five and a half) and leaves about 7 GB of database.
+`prepare` takes about seven minutes on one core (the audit rows take five and a half) and leaves about 7 GB of database; `--deliveries` and `--audit` seed fewer rows on a smaller disk.
+
+The figures of W1 (the payloads' example sizes need the npm package, unpacked into a directory of its own and read as data only):
+
+```bash
+mkdir -p /root/untrusted/octokit && (cd /root/untrusted/octokit && npm pack @octokit/webhooks-examples && tar xzf ./*.tgz)
+W1=docs/platform/measurements/github-webhooks/w1.py
+/root/venv/bin/python -I $W1 sizes /root/untrusted/octokit/package/api.github.com/index.json
+/root/venv/bin/python $W1 cpu
+/root/venv/bin/python $W1 --runs 5 store --admin postgresql://postgres:bench@127.0.0.1:5432/postgres
+/root/venv/bin/python $W1 receive
+```
