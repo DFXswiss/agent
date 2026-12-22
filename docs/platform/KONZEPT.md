@@ -4318,7 +4318,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Sie beschreiben den heutigen Stand, den ADR-2020 abbaut.
   Die Mindestversion von [E-89](#e-89) gilt dann für den Starter und steigt nur für den Betrieb von VMs ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
   Offen für den Auftraggeber (ADR-2020 Abschnitt 9): was vom Grundbetrieb des Betreibers nach [A25](#a-25) Punkt 4 auf macOS bleibt (O-2020-1), die Netzgrenze der VMs ohne Slot-Konten ([E-10](#e-10), O-2020-2), die Wiederherstellung ohne Anmeldung (O-2020-3) und die Geräte einer Organisation (O-2020-4).
-- **Umsetzung:** offen – [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (Regel, Starter, harte Grenzen, Entscheide D-2020-1 bis D-2020-11, offene Punkte); Bestandsaufnahme und Arbeitspakete ML-01 bis ML-13 in [runner-host-inventory.md](runner-host-inventory.md); ML-01 ist der Pull Request #2019.
+- **Umsetzung:** offen – [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (Regel, Starter, harte Grenzen, Entscheide D-2020-1 bis D-2020-12, offene Punkte); Bestandsaufnahme und Arbeitspakete ML-01 bis ML-13 in [runner-host-inventory.md](runner-host-inventory.md); ML-01 ist der Pull Request #2019.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-96 Software auf dem macOS der Runner-Geräte“); `AGENTS.md` ergänzt eine Person.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
@@ -4972,7 +4972,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach einem gescheiterten Fortsetzen, das der Runner selbst meldet, auf einem anderen Gerät: Paket noch nicht vergeben;
     Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
 - Regel / Stelle: [E-78](#e-78), [E-96](#e-96) Software auf dem macOS der Runner-Geräte
-  - Gebauter Stand heute (`develop` 5c5a013): Auf dem macOS jedes Runner-Geräts läuft der ganze Runner (LaunchDaemon `swiss.dfx.agent-runner`, 40 Aufgaben, seine eigene PostgreSQL), dazu der Wartungsdienst als root alle 15 Minuten, der Wächter des Paketfilters als root alle 2 Sekunden, auf einem Pool-Gerät der CI-Controller.
+  - Gebauter Stand heute (`develop` 5c5a013): Auf dem macOS jedes Runner-Geräts läuft der ganze Runner (LaunchDaemon `swiss.dfx.agent-runner`, 42 Aufgaben, seine eigene PostgreSQL), dazu der Wartungsdienst als root alle 15 Minuten, der Wächter des Paketfilters als root alle 2 Sekunden, auf einem Pool-Gerät der CI-Controller.
     Dazu kommen bis zu 250 Slot-Konten mit ihrer Gruppe, zwei sudo-Regeln mit ihren Wrappern, das APFS-Volume `AgentWorkVM` mit seinem Eintrag in `/etc/fstab`, die Anmeldeprogramme und der Profiler.
     Code auf dem Host fragt Benutzer und Gruppen ab (`id -u`, `pwd`, `grp`, `dscl`) und startet Prozesse als andere Konten (`sudo -n -u`); die vollständige Liste mit Stelle und Ziel steht in [runner-host-inventory.md](runner-host-inventory.md).
   - Schließt: die Arbeitspakete ML-01 bis ML-13 von [runner-host-inventory.md](runner-host-inventory.md) ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)); ML-01 ist der Pull Request #2019; ML-07 wartet auf den Entscheid O-2020-2, ML-13 auf O-2020-3, und was vom Grundbetrieb bleibt, entscheidet O-2020-1

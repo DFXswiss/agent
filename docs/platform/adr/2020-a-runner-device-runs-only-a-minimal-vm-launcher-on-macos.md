@@ -42,7 +42,7 @@ Nobody could log in for about 13 hours; a power cycle ended it.
 In the three minutes before, the process IDs advanced by several thousand, about 500 new processes every 20 seconds.
 
 What runs on that macOS today is listed completely in [runner-host-inventory.md](../runner-host-inventory.md).
-It is the runner with its 40 daemon tasks and about 49 processes, its own PostgreSQL cluster, up to 250 slot accounts (six on that device) and the Lima host agents.
+It is the runner with its 42 daemon tasks and about 49 processes, its own PostgreSQL cluster, up to 250 slot accounts (six on that device) and the Lima host agents.
 Beside it run a root watcher of the packet filter every 2 seconds and a root maintenance daemon, with sudo rules, wrapper scripts, an APFS volume with an `fstab` entry and, outside this repository, the operator's own scripts.
 Many of these start processes as other accounts (`sudo -n -u <slot account>`) or look accounts up by name (`id -u`, `pwd`, `grp`, `dscl`), and each such process asks the directory service.
 
@@ -128,6 +128,7 @@ Each limit names the mechanism that enforces it and the test that proves it; the
 - **L2 Bounded process creation.**
   - Mechanism: the launcher starts only `limactl` by its absolute path, at most 4 at a time and at most 60 per minute; Lima keeps one host agent per running VM, and the number of VMs is bounded by the class table of the device.
     launchd's `HardResourceLimits` `NumberOfProcesses` of the daemon caps the account's processes in the kernel, so even a defect cannot start more.
+    That limit counts every process of the launcher's account, the Lima host agents included, so it is sized for the host agents of every VM the device's class table can run plus the 4 short calls and a fixed margin (decision D-2020-12).
   - Test: `launcher/internal/spawn/budget_test.go` (the budget refuses and reports the 5th concurrent and the 61st start in a minute) and `tests/platform/launcher/test_plist_limits.py` (the limits in the plist).
 - **L3 Bounded memory, files and threads.**
   - Mechanism: a fixed memory limit of the runtime with an exit above it, a fixed cap of threads with an exit above it, and launchd's `HardResourceLimits` `NumberOfFiles`; an exit is a restart by launchd (L7).
@@ -198,6 +199,11 @@ The owner may reverse each of them.
   The host profiler (py-spy, its wrapper and its sudo rule, ADR-465) goes with the runner; the guest's own profiler stays inside the VM.
 - **D-2020-11 Corrections mark today's state.**
   Where a specification, ADR or runbook describes the runner, its accounts or its database on macOS, it now says that this is today's state that ADR-2020 removes, never the target (section 10).
+- **D-2020-12 Host agents outlive a restart of the launcher; the process limit counts them.**
+  The launcher's plist sets `AbandonProcessGroup` to true, and every `limactl` call starts in a process group of its own, so launchd does not kill the Lima host agents when the launcher exits or is restarted (L7, section 5).
+  The deadline of L4 still kills the group of a stalled short call; a host agent ends only by a stop or delete order.
+  `NumberOfProcesses` counts per account, so it is the number of host agents of every VM the class table of the device allows plus 4 short calls and a fixed margin; `tests/platform/launcher/test_plist_limits.py` checks both keys and the figure.
+  Reason: a restart of the launcher must not end running VMs, and a limit sized for the launcher alone would refuse the start of a VM the device has room for.
 
 ### 9. Open decisions for the owner
 
@@ -227,6 +233,10 @@ The owner may reverse each of them.
 - [ADR-820](820-a-device-decides-nothing.md) §3: the physical necessities that stay on the device stay in the launcher or inside a VM, never in a further program on macOS.
 - [ADR-1316](1316-hub-work-runs-only-on-the-hub.md): the execution that stays on a runner device runs inside its VMs, and on macOS only the launcher.
 - [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md): decision D-2020-7 closes the host path between the runner and a guest.
+- [ADR-022](022-runner-local-stores.md): the runner's own PostgreSQL cluster on macOS is today's state that this decision removes (D-2020-3, D-2020-4).
+- [ADR-074](074-own-device-without-terminal.md): on a runner device of the platform the maintenance daemon, the payload with its interpreter and the updates by the device itself are today's state that this decision removes; own devices of an organization wait for O-2020-4.
+- [runner-logic-inventory.md](../runner-logic-inventory.md) and [runner-coordination-inventory.md](../runner-coordination-inventory.md): one line each says that what their packages leave on the device runs inside a VM and points to [runner-host-inventory.md](../runner-host-inventory.md).
+- [01-requirements.md](../spec/01-requirements.md): the row E-96 of block R-E.
 - [05-runner.md](../spec/05-runner.md) sections 1.1, 1.4 and 3.7 and [13-work-vm.md](../spec/13-work-vm.md) sections 6.1 to 6.3: they describe today's state that this decision removes.
 - The runbooks [runner-installation.md](../runbooks/runner-installation.md) and [work-vms.md](../runbooks/work-vms.md): they install today's state, which this decision removes; nothing in them is set up on a further device beyond what they already install.
 

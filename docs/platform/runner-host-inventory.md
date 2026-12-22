@@ -21,7 +21,7 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Item | Where | Today on macOS | Target |
 |---|---|---|---|
 | Runner daemon | `service.py` `plist_data`, `install/daemons.py` `runner_plist` | LaunchDaemon `swiss.dfx.agent-runner`, Python 3.12, about 49 processes | removed (ML-12) |
-| Daemon tasks of the runner | `<area>/tasks.py:TASKS`, `supervisor.py` | 40 asyncio tasks in the runner process | by class, next rows |
+| Daemon tasks of the runner | `<area>/tasks.py:TASKS`, `supervisor.py` | 42 asyncio tasks in the runner process | by class, next rows |
 | Tasks of class `execution:VM` | runner-coordination-inventory.md, "Daemon tasks" | `vm-pool`, `vm-idle`, `vm-class`, `workvm`, `workvm_health`, `workvm_disk`, `mac` | launcher (start, stop, delete, report); choices hub (WP-01, WP-03, WP-05) |
 | Tasks of class `execution:session` | runner-coordination-inventory.md, "Daemon tasks" | `operations`, `prompts`, `guestlink`, `subagents`, `agent_liveness`, `model_fallback`, `usage_merge` | in VM (guest) and hub (ML-06, ML-11) |
 | Tasks of class `execution:support` | runner-coordination-inventory.md, "Daemon tasks" | `sync`, `ws`, `inbox`, `reconcile`, `requests`, `retention`, `metrics`, watches, `billing_meter` and more | launcher report (load, capacity, health); the rest hub |
@@ -70,7 +70,7 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Anchor | `workvm/firewall.py` `ANCHOR`, `render` | `com.apple/000.agent.workvm`, rules per slot account | owner (O-2020-2); one anchor by interface, install |
 | Anchor files | `workvm/firewall.py` `ANCHOR_PATH`, `ANCHOR_UP_PATH`, `WATCH_PATH` | `/etc/pf.anchors/agent.workvm` and three siblings | owner (O-2020-2) |
 | Watcher state and lock | `workvm/firewall.py` `STATE_PATH`, `LOCK_PATH` | `/var/run/agent.workvm.state`, `/var/run/agent.workvm.lock` | removed |
-| Boundary check | `workvm/firewall.py` `check`, `READ_COMMANDS` | five `pfctl` reads as root through `sudo -n`, every minute | removed; launcher reports a missing boundary only |
+| Boundary check | `workvm/firewall.py` `check`, `READ_COMMANDS` | six `pfctl` reads as root through `sudo -n`, every minute | removed; launcher reports a missing boundary only |
 | Egress client | operator, 13-work-vm.md section 6.3 | the Cloudflare client and `warp-cli` | owner (O-2020-1, O-2020-2) |
 
 ## Sudo rules and wrappers
@@ -109,10 +109,11 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Item | Where | Today on macOS | Target |
 |---|---|---|---|
 | Maintenance round | `install/daemons.py` `MAINTENANCE_INTERVAL_S` | every 900 seconds, root | removed |
-| Watcher round | `workvm/firewall.py` `WATCH_SECONDS` | every 2 seconds, root, starts `pfctl`, `warp-cli`, `route` | owner (O-2020-2); target none |
-| Boundary check of the runner | `workvm/manager.py` `guard_pass` | every minute, five `pfctl` reads | removed |
+| Watcher round | `workvm/firewall.py` `WATCH_SECONDS` | every 2 seconds, root, starts `pfctl`, `warp-cli`, `route`, `pkill` | owner (O-2020-2); target none |
+| Boundary check of the runner | `workvm/manager.py` `guard_pass` | every minute, six `pfctl` reads | removed |
+| Metrics sampler | `metrics/tasks.py` `INTERVAL_S`, `metrics/probes.py` | every 15 seconds, `top` twice, `vm_stat`, `df`, `netstat`, `sysctl`, `lsof`, `ps`, `nettop` | launcher report by system calls only (no process) |
 | Volume look | 13-work-vm.md section 6.1 | every minute, every 10 seconds while away, `diskutil list` | launcher report (statfs, no process) |
-| Supervisor rounds | `supervisor.py`, the 40 tasks | their own periods inside the runner | by class (Processes and daemons) |
+| Supervisor rounds | `supervisor.py`, the 42 tasks | their own periods inside the runner | by class (Processes and daemons) |
 | Heartbeat | `sync/`, E-71 | every 15 seconds with the load | launcher report (section 3 point 4) |
 
 ## Directory lookups on the host
@@ -129,6 +130,9 @@ Pull request #2019 removes the ones of the runtime per VM call first (ML-01); th
 | Slots installed | `workvm/service.py` `installed` | `/usr/bin/id -u <slot account>` | removed (ML-01 first) |
 | Account of a UID | `workvm/service.py` `_account_of` | `pwd.getpwuid` | removed (ML-01 first) |
 | Every work VM call | `workvm/shell.py` `SlotCommand.prefix` | `sudo -n -u <slot account>` resolves the account | removed (L6) |
+| The wrapper per `limactl` call | `workvm/accounts.py` `wrapper_script` (line 270) | `/usr/bin/id -un`; #2019 makes it a numeric `id -u` compare | removed (L6) |
+| Watcher kill of the slots | `workvm/firewall.py` `watch_script` (lines 449, 474) | `pkill -KILL -u <account>` per slot, every 2 s while the hook or order is lost | ML-07, owner (O-2020-2) |
+| Owners at install | `workvm/accounts.py` `create_commands` (line 180), `workvm/cli.py` (line 509) | `install -o <account>`, `chown <account>` by name | removed (L6) |
 | Uninstall as root | `lifecycle.py` `_uninstall_as_root` | `sudo -u <account>` | removed |
 | Install of work VMs | `workvm/cli.py` `_uid`, `_ids`, `_group_gid` | `id -u`, `dscl` reads | removed |
 | Stop of slot processes | `workvm/cli.py` `_stop_slots` | `pkill -u <account>` | removed |
@@ -139,9 +143,16 @@ Pull request #2019 removes the ones of the runtime per VM call first (ML-01); th
 
 ## Process starts on the host
 
-- Every helper of the running runner starts through `spawner.py` (`posix_spawn`, never `fork`); 45 call sites in 35 modules of `src/agent_runner` start a process through `subprocess`, asyncio or the spawner (counted at 5c5a013 with `grep` of `subprocess.run`, `Popen`, `check_output`, `call`, `create_subprocess_exec` and the spawner).
-- The programs they start on macOS: `limactl`, `sudo`, `ssh`, `tmux`, `launchctl`, `pg_ctl`, `initdb`, `diskutil`, `pfctl`, `id`, `dscl`, `pkill`, `visudo`, `installer`, `cp`, `du`, `lsof`, `pgrep` and the login programs.
-- The watcher of the packet filter starts `pfctl`, `warp-cli` and `route` every 2 seconds as root, outside the runner.
+- Most helpers of the running runner start through `spawner.py` (`posix_spawn`, never `fork`).
+- The starts that stay on `subprocess` and `fork` (the docstring of `spawner.py`, lines 36 to 41): `vm/tasks.py` `start_build`, `login/pty.py`, `contexts/offload.py` (the workers of `multiprocessing`), the cluster's `initdb`, start and stop (`store/cluster.py`, `agent_cli.pg`) and the Playwright driver (`login/sandbox.py`).
+- Count at 5c5a013: 46 lines in 28 modules, with `grep -rEn 'subprocess\.(run|Popen|check_output|check_call|call)\(|create_subprocess_exec\(|spawner\.(run|spawn|popen|start)[a-z_]*\(' --include=*.py src/agent_runner` (`grep -rEl` for the modules).
+- The modules, first part: `admission.py`, `central/external.py`, `dfxdebug/hardware_key.py`, `doctor/checks.py`, `hardware.py`, `host.py`, `install/root.py`, `install/system.py`, `login/container.py`, `login/profile.py`, `login/pty.py`, `mac/box.py`, `mac/cli.py`, `mac/restore.py`.
+- The modules, second part: `metrics/probes.py`, `profiling/host.py`, `selfcheck/check.py`, `spawner.py`, `store/cluster.py`, `terminal/requests.py`, `vm/golden.py`, `vm/lima.py`, `vm/tasks.py`, `workvm/browser_live.py`, `workvm/cli.py`, `workvm/service.py`, `workvm/shell.py`, `workvm/volume.py`.
+- Modules that start a process only through such a helper (an injected `run`, `Host` or `System`) are not in that count; the programs list covers them.
+- The programs they start on macOS: `limactl`, `sudo`, `ssh`, `ssh-keygen`, `tmux`, `launchctl`, `pg_ctl`, `initdb`, `diskutil`, `pfctl`, `id`, `dscl`, `pkill`, `visudo`, `installer`, `pkgutil`, `cp`, `du`, `stat`, `lsof`, `pgrep`, `ps`, `top`, `vm_stat`, `df`, `netstat`, `sysctl`, `nettop`, `system_profiler`, `osascript`, `tmutil`, `sfltool`, `logger`, `nc` and the login programs.
+- Where the less obvious ones start: `top` in `admission.py`, `system_profiler` in `hardware.py`, `ssh-keygen` in `workvm/accounts.py`, `osascript`, `tmutil`, `sfltool`, `logger` and `pkgutil` in `install/root.py`, `nc` in `mac/screen.py`, `stat` in `install/owner.py`, the metrics programs in `metrics/probes.py`.
+- `docker` starts only on the central executor's Linux host (`login/container.py`), never on a runner device.
+- The watcher of the packet filter starts `pfctl`, `warp-cli`, `route` and `pkill` every 2 seconds as root, outside the runner.
 - Target: the launcher starts only `limactl`, at most 4 at a time and 60 per minute (ADR-2020 L2); everything else is gone from macOS with its module.
 
 ## Outside this repository
