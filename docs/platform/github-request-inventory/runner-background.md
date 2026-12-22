@@ -666,11 +666,11 @@ Notes on the verdicts:
 
 - `a`: 21 rows.
 - `a (conditional)`: 2 rows.
-- `a + c-event`: 7 rows.
+- `a + c-event`: 6 rows (until 2026-12-22 7, with B-067, note 15).
 - `a + c-key`: 6 rows.
 - `a + c-key + c-event`: 3 rows.
 - `a (conditional) + c-event + c-key`: 1 row.
-- `c-event`: 8 rows.
+- `c-event`: 9 rows (until 2026-12-22 8, without B-067, note 15).
 - `c-key`: 8 rows.
 - `c-content`: 15 rows.
 - `c-token`: 6 rows.
