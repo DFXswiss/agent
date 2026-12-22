@@ -530,3 +530,81 @@ def test_an_end_whose_socket_ended_while_it_was_checked_is_not_kept() -> None:
 
     asyncio.run(body())
     assert scene.channels.transfers == {}
+
+
+def test_a_role_taken_while_the_end_was_checked_is_refused() -> None:
+    """Two ends of one role: the second end's check runs while the first one joins (the check runs in a worker
+    thread), so the role is found taken only after the check, and the second end is refused `role_taken`."""
+    scene, first, second = Scene(), Sink(A), Sink(A)
+    frame = {"type": "run.open", "placement": str(PLACEMENT), "phase": "workspace", "role": "source"}
+
+    async def admit(device: UUID, placement: UUID, phase: str, role: str) -> bool:
+        await scene.channels.frame(first, frame, admit=scene.admit, audit=scene.record)  # joins meanwhile
+        return True
+
+    async def body() -> None:
+        await scene.channels.frame(second, frame, admit=admit, audit=scene.record)
+
+    asyncio.run(body())
+    assert first.kinds() == []
+    assert [(item["type"], item["reason"]) for item in second.frames] == [("run.closed", "role_taken")]
+    assert list(scene.channels.transfers[(PLACEMENT, "workspace")].ends) == ["source"]
+
+
+@pytest.mark.parametrize("joined_first", [False, True])
+def test_a_socket_that_filled_while_the_end_was_checked_refuses_it(joined_first: bool) -> None:
+    """The socket's ends reach `ENDS_PER_SOCKET` while an end's check runs: the end is refused `busy`, and a transfer
+    the check created for it alone closes again (`joined_first`: the other role had joined before, and the transfer
+    stays for it)."""
+    scene, sink, other = Scene(), Sink(A), Sink(B)
+    filled = [UUID(f"0193002d-0000-7000-8000-0000000001{index:02d}") for index in range(stream.ENDS_PER_SOCKET)]
+
+    async def admit(device: UUID, placement: UUID, phase: str, role: str) -> bool:
+        if placement == PLACEMENT:
+            for item in filled:  # the socket's other ends join while this check runs
+                body = {"type": "run.open", "placement": str(item), "phase": "workspace", "role": "source"}
+                await scene.channels.frame(sink, body, admit=scene.admit, audit=scene.record)
+        return True
+
+    async def body() -> None:
+        if joined_first:
+            await scene.frame(other, "run.open", "target")
+        frame = {"type": "run.open", "placement": str(PLACEMENT), "phase": "workspace", "role": "source"}
+        await scene.channels.frame(sink, frame, admit=admit, audit=scene.record)
+
+    asyncio.run(body())
+    assert ("run.closed", "busy") in [(item["type"], item.get("reason")) for item in sink.frames]
+    kept = scene.channels.transfers.get((PLACEMENT, "workspace"))
+    if joined_first:
+        assert kept is not None
+        assert list(kept.ends) == ["target"]
+    else:
+        assert kept is None
+
+
+def test_a_transfer_closed_twice_is_closed_once() -> None:
+    """A transfer that is no longer registered (closed by its other end, its time or its socket meanwhile) closes no
+    second time: no frame and no audit row more."""
+    scene, source, target = Scene(), Sink(A), Sink(B)
+
+    async def body() -> None:
+        await scene.pair(source, target)
+        found = scene.channels.transfers[(PLACEMENT, "workspace")]
+        await scene.channels.left(source, audit=scene.record)
+        before = (len(target.frames), len(scene.audit))
+        await scene.channels._close(found, "expired", audit=scene.record)
+        assert (len(target.frames), len(scene.audit)) == before
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize(("role", "phase"), [("observer", "workspace"), ("source", "logs")])
+def test_an_end_of_an_unknown_role_or_phase_is_not_found(role: str, phase: str) -> None:
+    """`stream.admitted` refuses a role or phase outside its lists before it reads anything, whatever reached it."""
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    with pytest.raises(HubError) as raised:
+        stream.admitted(None, UUID(A), PLACEMENT, phase=phase, role=role, now=datetime.now(UTC))
+    assert raised.value.code == "not_found"

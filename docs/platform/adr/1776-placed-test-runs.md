@@ -29,6 +29,7 @@ Only a hub without placed runs - an older or rolled back hub, which sends no suc
 ### 2. Independent placement (gap V3)
 
 The hub judges every device of the task's workgroup that may take a placed run with the same checks, in the order of ADR-1452: the size in the device's own class, no other open grant, not strained, the disk of the size now, and the reported RAM against the size and everything booked on it.
+A target is never judged as the target of a new session: the room for a session VM, the workgroup's refusal, the subscription, the model and the wrap of the owner's credential key decide nothing for a test VM (`agent_hub.capacity.starts._run_ranked`).
 A device may take part when it is active, of a known class and announced `run.placed`, and is a certified platform device (its keys in every runner's verified platform log) or an own device of the task's organization (its keys in that organization's verified membership log, which every device of its workgroups holds) - `agent_hub.runplace.store.PARTICIPANT_SQL`.
 The bookings of every ranked device are read at once (`agent_hub.capacity.room.booked_many`), so no device is left unweighed; the source's class, cores limit and image decide nothing.
 The run's resource declaration (its cores, and its RAM and disk where the command's script names them, ADR-390) goes with the work start (`declared`): the hub places the run only on a class whose table holds all of it (`agent_hub.capacity.starts.run_classes`), and the source checks the declaration against every class's table, never only its own.

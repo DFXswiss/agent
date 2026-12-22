@@ -1057,6 +1057,119 @@ def test_a_report_that_meets_a_poll_of_its_ticket_waits_for_it_and_never_deadloc
     assert answers == [200]
 
 
+def _not_placed(scene: Moves) -> None:
+    """No device of the scene announces placed runs: every run ticket waits `ineligible`."""
+    scene.desk.execute("UPDATE hub.device SET features = array_remove(features, 'run.placed')")
+
+
+def test_a_work_start_whose_kind_operation_and_declaration_do_not_belong_together_is_invalid(scene: Moves) -> None:
+    """`starts.dispatch` checks it itself (the route's contract already refuses it): a work start of kind `work` that
+    names an operation or a declaration is no run, and one of kind `run` names its operation."""
+    from agent_hub.sessions.effects import Effects  # noqa: PLC0415
+
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    for body in ({**run(session, op), "kind": "work"}, {**run(session, op), "operation_id": None}):
+        with (
+            scene.desk.hub.pool.connection() as connection,
+            connection.transaction(),
+            pytest.raises(HubError, match="request_invalid"),
+        ):
+            starts.dispatch(connection, UUID(scene.short.id), starts.Request(**body), scene.now(), 90, effects=Effects())
+
+
+def test_a_refuse_of_a_run_ticket_the_hub_does_not_know_answers_closed(scene: Moves) -> None:
+    """`starts._dispatch_run`: only a poll creates a run ticket; another action of an unknown one answers `closed`, and
+    `_unjudged_run` leaves every action but a poll to the judged path."""
+    _, session = scene.task(state="working")
+    client = scene.fleet.client(scene.short)
+    answer = client.post(PATH, json=run(session, operation(scene, session), action="refuse"))
+    assert answer.json() == {"state": "closed"}
+    assert scene.desk.rows("SELECT count(*) FROM hub.work_start WHERE session_id = %s", session) == [(0,)]
+
+
+def test_a_poll_before_the_retry_time_answers_the_wait_without_a_judgement(scene: Moves) -> None:
+    """The third poll `_unjudged_run` answers without the placement lock: a run ticket before its retry time answers
+    the reason of its last judgement, and nothing is judged again until its retry time."""
+    _not_placed(scene)
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    assert poll(scene, session, op).json() == {"state": "unplaced", "reason": "ineligible"}
+    placed(scene, scene.short, scene.room)  # eligible now, but the ticket waits for its retry time
+    assert poll(scene, session, op).json() == {"state": "unplaced", "reason": "ineligible"}
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
+    assert poll(scene, session, op).json()["state"] == "placed"
+
+
+def test_a_run_waits_its_turn_behind_an_older_due_ticket_of_its_device(scene: Moves) -> None:
+    """`starts._admit_run`: while an older ticket of the same device is due, a new one waits `turn`, so the device's
+    starts keep their order."""
+    _not_placed(scene)
+    _, first = scene.task(state="working")
+    _, second = scene.task(state="working")
+    assert poll(scene, first, operation(scene, first)).json() == {"state": "unplaced", "reason": "ineligible"}
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()))  # the older ticket is due now
+    assert poll(scene, second, operation(scene, second), 2).json() == {"state": "unplaced", "reason": "turn"}
+
+
+def test_a_run_no_device_can_ever_hold_is_impossible(scene: Moves) -> None:
+    """`starts._admit_run` and `_dispatch_run`: when no eligible device can ever hold the test VM's disk, the ticket
+    ends `impossible` with the reason `disk` at once."""
+    _, session = scene.task(state="working")
+    tiny = {**ROOM, disk.ROOM: GIB, disk.RECLAIM: 0, disk.MAX: GIB}
+    scene.desk.online(scene.short, tiny)
+    scene.desk.online(scene.room, tiny)
+    answer = poll(scene, session, operation(scene, session)).json()
+    assert (answer["state"], answer["reason"]) == ("impossible", "disk"), answer
+
+
+def test_a_reservation_taken_after_the_placement_lock_places_nothing_there(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`starts._admit_run` reads the reservations again after the placement lock (`load.refreshed`): a disk another
+    transaction promised meanwhile leaves the device out, and the run waits `busy` rather than overbooking it."""
+    from dataclasses import replace  # noqa: PLC0415
+
+    from agent_hub.scheduler import diskroom, load  # noqa: PLC0415
+
+    refreshed = load.refreshed
+
+    def taken(connection: Any, found: Any, **kwargs: Any) -> Any:
+        return [replace(item, reserved=diskroom.Reserved(work_mib=10**9)) for item in refreshed(connection, found, **kwargs)]
+
+    _, session = scene.task(state="working")
+    # measured disk figures the reservation counts against (`disk.judge_measured`)
+    figures = {**ROOM, disk.CONTAINER_FREE: 500 * GIB, disk.CONTAINER_GROWTH: 0}
+    scene.desk.online(scene.short, figures)
+    scene.desk.online(scene.room, figures)
+    monkeypatch.setattr(load, "refreshed", taken)
+    assert poll(scene, session, operation(scene, session)).json() == {"state": "unplaced", "reason": "busy"}
+
+
+def test_a_poll_of_a_run_whose_session_ended_closes_it_without_the_placement_lock(scene: Moves) -> None:
+    """`starts._unjudged_run`: a poll of a run ticket with a live attempt whose session ended (or whose task closed)
+    closes the ticket and ends its attempt, as the judged path does."""
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    assert poll(scene, session, op).json()["state"] == "placed"
+    scene.desk.execute("UPDATE hub.session SET state = 'stopping' WHERE id = %s", session)
+    assert poll(scene, session, op).json() == {"state": "closed"}
+    assert [row[1:] for row in attempts(scene, session)] == [("cancelled", "operation_ended")]
+
+
+def test_a_device_with_room_for_the_test_vm_but_not_for_a_session_vm_takes_the_run(scene: Moves) -> None:
+    """Review 2 of #1776 on 759e5d5: a target is judged on what the test VM needs, never as the target of a new session
+    (`starts._run_ranked`). With 40 GiB free on both devices the 15 GiB test VM fits where a 60 GiB session VM does
+    not; the run is placed at once instead of waiting `busy`."""
+    _, session = scene.task(state="working")  # placed first, while its device still holds a session VM
+    tight = {**ROOM, disk.ROOM: 40 * GIB, disk.RECLAIM: 0, disk.MAX: 188 * GIB, "disk_free_mib": 40 * GIB}
+    scene.desk.online(scene.short, tight)
+    scene.desk.online(scene.room, tight)
+    answer = poll(scene, session, operation(scene, session)).json()
+    assert answer["state"] == "placed", answer
+    assert answer["device_id"] in {scene.short.id, scene.room.id}
+
+
 def test_a_poll_of_a_run_that_places_nothing_never_waits_for_the_placement_lock(scene: Moves) -> None:
     """Review 2 of #1776 on 35a511f: the poll of a run ticket with a live attempt (every 2 s while the workspace
     streams) and of a closed one (every 5 s while the run runs) place nothing, so they answer without the placement lock
