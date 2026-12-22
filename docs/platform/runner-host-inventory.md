@@ -26,7 +26,7 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Tasks of class `execution:session` | runner-coordination-inventory.md, "Daemon tasks" | `operations`, `prompts`, `guestlink`, `subagents`, `agent_liveness`, `model_fallback`, `usage_merge` | in VM (guest) and hub (ML-06, ML-11) |
 | Tasks of class `execution:support` | `tests/platform/runner_coordination/execution.json` | 16 tasks: `sync`, `ws`, `inbox`, `metrics`, `self-check`, `github_fix_orders` and more | launcher report (load, capacity, health); the rest hub |
 | Tasks of class `credential` | `tests/platform/runner_coordination/execution.json` | `operator_subscriptions`, `quota`, `model_relay`, `dfx_keys` | hub (central executor, ADR-538 P5 to P7) |
-| Coordination tasks of P8 to P11a | `tests/platform/runner_coordination/P8.json` to `P11a.json` | `contexts` (P8), `github_branch_keeper` (P9), `github_approval_gate` (P10), `ci` (P11a) | hub (P8 to P11a) |
+| Coordination tasks of P8 to P11a | `tests/platform/runner_coordination/P8.json` to `P11a.json` | `contexts` (P8), `github_pr_watch` (P9), `github_approval_gate` (P10), `ci` (P11a) | hub (P8 to P11a) |
 | Coordination tasks of P12 | `tests/platform/runner_coordination/P12.json` | `github_budgets`, `github_events`, `github_operator_users`, `telegram` | hub (P12) |
 | Maintenance daemon | `install/daemons.py` `maintenance_plist`, `install/root.py` `maintain` | LaunchDaemon `swiss.dfx.agent-runner.maintenance`, root, every 15 minutes | removed; updates by the release (ADR-2020 section 5) |
 | Updates of an own device | `install/update.py` | root downloads, `installer -pkg`, store clone, way back | removed; owner for own devices (O-2020-4) |

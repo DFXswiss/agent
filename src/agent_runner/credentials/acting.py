@@ -64,9 +64,9 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   (`prompts.speaker`). `continued(...)` is its audit row `session.continued`, naming the person taken over
   (`triggered_by`). The continuation after a model rate limit (`model.retry`, FIX-02, cause `retry`), the renewal
   sentence after a refused model access (`model.fallback`, HOT-26, cause `model`; HOT-51 point 7) and the notices of
-  the branch keeper and the moved-target check have no pause row: they take the session's `turn_actor` and its typed
-  flag when they are handed over (`continue_turn`; both stay after `idle`), so the audit names the person of the
-  continued turn.
+  the moved-target check and the instruction of a merge obligation have no pause row: they take the session's
+  `turn_actor` and its typed flag when they are handed over (`continue_turn`; both stay after `idle`), so the audit
+  names the person of the continued turn.
   Every prompt the runner writes itself goes through `continuation` (a structural test keeps it so).
 - **Still acting** (ADR-070, ADR-089, for the audit since ADR-636): the person a continuation of the platform names
   (the session's `turn_actor`, a pause's recorded person, the chooser of a working mode) is remembered from an earlier
@@ -75,8 +75,8 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   workgroup is released to support with `write` (ADR-096); otherwise the continuation is stored without a person. A
   repeated hand-over of a continuation the guest has not accepted yet stores the person of its own check
   (`continuation`). Every caller of `continuation` passes its person through `still_acting` first (a structural test
-  keeps it so), in the transaction that stores it, and names the checked person in `session.continued`. The branch
-  keeper, the moved-target check and the pull-request outcomes act with the task owner's records and ask no person of
+  keeps it so), in the transaction that stores it, and names the checked person in `session.continued`. The conflict
+  watch, the moved-target check and the pull-request outcomes act with the task owner's records and ask no person of
   a turn - only while the owner still writes in the workgroup (`writing_owner`, the same check).
 - `stamp(conn, session)`: the acting user at the receipt of an operation request (journal handler) and of a forwarded
   read (ADR-089), for the audit: the turn's acting user of a main session; of a child session (`depth` > 0) the acting
@@ -369,7 +369,8 @@ async def _owner_writes(context: Any, operation: Acting) -> bool:
     """The task owner still writes in the operation's workgroup (`still_acting`): an own record of an owner who was
     removed or lost write access never acts for the task (ADR-636). Without a verified log of the organization on this
     device nothing tells whether the owner left: `NOT_ACTING_REASON`, never False. A stand-in without its organization
-    - the branch keeper's, which opens the owner only after `writing_owner` - is checked by its caller."""
+    - the background reads' (`github.stand_in`), which open the owner only after `writing_owner` - is checked by its
+    caller."""
     org_id, wg_id, owner = getattr(operation, "org_id", None), getattr(operation, "wg_id", None), operation.owner_id
     if not isinstance(org_id, str) or not isinstance(wg_id, str) or owner is None:
         return True
@@ -389,7 +390,7 @@ async def _owner_writes_in(context: Any, org_id: str, wg_id: str, owner: str) ->
 
 async def writing_owner(context: Any, conn: AsyncConnection[Any], session: OwnedSession) -> str | None:
     """The task owner while the owner still writes in the session's workgroup (`still_acting`), else None: the person
-    whose records the background GitHub work of a task (branch keeper, moved-target check, pull-request outcomes) may
+    whose records the background GitHub work of a task (conflict watch, moved-target check, pull-request outcomes) may
     open - a removed owner's token never acts for the task any more (ADR-636)."""
     return await still_acting(context, conn, session.id, task_owner(session))
 

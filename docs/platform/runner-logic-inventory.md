@@ -78,17 +78,18 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
-| high | 145 | 10 | 4 | 159 |
-| medium | 197 | 24 | 13 | 234 |
+| high | 141 | 14 | 4 | 159 |
+| medium | 196 | 26 | 13 | 235 |
 | low | 92 | 23 | 88 | 203 |
-| total | 434 | 57 | 105 | 596 |
+| total | 429 | 63 | 105 | 597 |
 
-596 items in 961 modules; 461 modules decide nothing (their line in the module table names why).
+597 items in 960 modules; 460 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 They were counted again on 2026-12-22, when VM-58 (the device-wide bound of the runner's running processes in `spawner.py`, a line that had said "none - process start mechanics") was added: 958 module lines, one for each module of the device, of which 460 name no item.
 They were counted again on 2026-12-22 after the module line of `src/agent_runner/github/attribution.py` (#1767, it names no item) came in: 959 module lines, of which 461 name no item.
 On 2026-12-22 the item MI-45 (the device's copy of the orchestrator takeover bound, which #1993 added and the inventory had missed) was added with the verdict "moves" to WP-13; its line numbers refer to fdbfe1d, and it was MI-44 until develop gave that ID to the resource limits of `rlimits.py`.
 They were counted again on 2026-12-22 by #2052 after that item MI-44 (low, stays) and the module line of `src/agent_runner/rlimits.py`, MI-45 and GA-55 (`src/agent_runner/github/labeller.py` of #2050, verdict "moves", WP-26) came in: 596 items, 961 module lines, of which 461 name no item.
+They were counted again on 2026-12-22 by #1965 (ADR-1316 P9a, the branch keeper leaves the runner): GA-39 to GA-42, GA-44 and GA-45 became "removed", CT-44 (`contexts/obligations.py`, medium, moves) was added, the module lines of `keeper.py` and `keeper_migrations.py` went and `migration_note.py` came: 597 items, 960 module lines, of which 460 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.

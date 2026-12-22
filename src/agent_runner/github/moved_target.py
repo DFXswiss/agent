@@ -41,7 +41,7 @@ settled): its drafts are not read again.
    request out of draft is finished work, a closed or merged one (or one outside the workgroup's repositories, or one
    GitHub refuses for good: `lasting`) is nothing to work on - all final and left alone. When GitHub cannot say
    now - `mergeable` still unknown, no identity (also while the task owner, whose identities the check
-   uses like the keeper, `acting.writing_owner`, ADR-636, no longer writes in the workgroup), a passing refusal,
+   uses like the conflict watch, `acting.writing_owner`, ADR-636, no longer writes in the workgroup), a passing refusal,
    the account's quota below its reserve (`client.low()`, HOT-52) - the check is repeated in the next tick.
 
 **What happens**: every case is counted once (`Counts.found`, metric `agent_runner_device_target_moved_idle_total`,
@@ -50,10 +50,10 @@ in a row>}` with the task and the session, which the people of the workgroup see
 `runner.github moved_target found` names the session. The session then gets the platform's answer `ANSWER` (sender
 line `speaker.PLATFORM_RULE`, attributed to the person of its last turn, `credentials.acting.continue_turn`, cause
 `branch`, one prompt ID per turn end, `answer_id`, so a repeated hand-over is the same prompt to the guest; a
-suspended session is resumed for it, as for the keeper's notice), under the deliverer's lock, only while no prompt of
-a person waits for it (that prompt starts the next turn anyway) and no credit or model pause holds it. A guest that
-refused the prompt has not registered it: its row goes; `state_conflict` means handed over only when the guest
-accepted this prompt (`platform_prompt.accepted_at`), else the session's guest session ended. At most
+suspended session is resumed for it, as for the conflict watch's notice), under the deliverer's lock, only while no
+prompt of a person waits for it (that prompt starts the next turn anyway) and no credit or model pause holds it. A
+guest that refused the prompt has not registered it: its row goes; `state_conflict` means handed over only when the
+guest accepted this prompt (`platform_prompt.accepted_at`), else the session's guest session ended. At most
 `MAX_ANSWERS` answers in a row per session (reset by a turn end that is not such a case): after that the case is still
 counted and reported (`exhausted` in the log), so a session that does not follow the rule is shown to people instead
 of being woken forever. Where the hub's turn rules of a mode on for the task say so (`answer_turn_end` false, the
@@ -114,7 +114,8 @@ MAX_ANSWERS = 2
 COUNTS_ATTRIBUTE = "github_moved_target_counts"
 LINE = speaker.check(speaker.PLATFORM_RULE)
 CAUSE = "branch"
-"""The cause of its `runner.platform_prompt` row: an answer about the pull request's branch, as the keeper's notice."""
+"""The cause of its `runner.platform_prompt` row: an answer about the pull request's branch, as the conflict watch's
+notice."""
 ASKED = ("human.question", "human.approval", "person.request")
 """A person was asked: open until the next prompt of a person."""
 REFUSED = ("rejected", "denied", "duplicate", "failed", "expired")
@@ -802,7 +803,7 @@ async def _free(deliverer: Any, session_id: str) -> LocalSession | None:
 
 async def _answer(deliverer: Any, session: LocalSession, answer: str, text: str) -> bool:
     """Hand the answer to the session (module docstring, "What happens"); a suspended session is resumed for it first,
-    without its lock, as for the keeper's notice. False when it was not handed over."""
+    without its lock, as for the conflict watch's notice. False when it was not handed over."""
     env: SessionEnv = deliverer.env
     current = await _free(deliverer, session.id)
     if current is None:

@@ -8,7 +8,7 @@ is never asked twice, and tells the pipeline how long a step has to wait.
 **Budgets** (`Budget`, one per account and resource in `client.RateGate`): limit, remaining and reset as GitHub's last
 answer of that resource named them (`x-ratelimit-limit`, `-remaining`, `-reset`, `-resource`), and `blocked_until` while
 the resource is used up. A budget is `low` below the floor of background work (the hub's, else `RESERVE_SHARE`: 40 %
-since ADR-1051, 30 % since ADR-798, 20 % before): background work (the branch keeper) waits then, so steps a person
+since ADR-1051, 30 % since ADR-798, 20 % before): background work (the conflict watch) waits then, so steps a person
 waits for keep the rest.
 
 **Meter** (`Meter`, one per daemon): every request by the type of work that made it (`CALLER`: the operation type,
@@ -60,7 +60,8 @@ while the budget lasts to the reset. A held request fails `rate_limited` with th
 share: until the budget is on pace again; below a floor of the hub: at most until the hub's view that named the floor
 runs out, `Budget.recheck`, since the hub decides its floors anew every few seconds and they fall with the time left),
 counts as a hold of its lane (`Budget.waited`) and writes them into the step's note: the pipeline holds or waits the
-step and goes on by itself at that time - the scheduler admits it then or holds it again -, the keeper skips its round.
+step and goes on by itself at that time - the scheduler admits it then or holds it again -, the conflict watch skips
+the link this round.
 
 **Shared view** (ADR-1051 section 2, `Shared`, `github.budgets`): every central executor counts against the same
 budget of an identity, but each daemon sees only GitHub's answers to its own requests. Each daemon reports its budgets

@@ -61,7 +61,7 @@ FIELDS = (
     " headRef { target { oid } } baseRefName baseRefOid baseRef { target { oid } }"
     " title body changedFiles author { __typename }"
 )
-"""What each pull request of the query reads: exactly what the keeper's and the watch's rounds read of it (the title,
+"""What each pull request of the query reads: exactly what the conflict watch's rounds read of it (the title,
 text, changed file count and author's kind for the watch's judgement of the text, `watch._text_round`)."""
 STATES = {"OPEN": ("open", False), "CLOSED": ("closed", False), "MERGED": ("closed", True)}
 MERGEABLE = {"MERGEABLE": True, "CONFLICTING": False, "UNKNOWN": None}

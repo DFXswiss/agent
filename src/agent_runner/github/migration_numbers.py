@@ -169,7 +169,7 @@ class Change:
     changes: int | None = None
     """GitHub's count of changed lines: 0 for a rename that keeps the bytes."""
     requirements_only: bool = False
-    """A rename whose changed lines are all `-- requires:` lines (GitHub's `patch`; the keeper compares the blobs):
+    """A rename whose changed lines are all `-- requires:` lines (GitHub's `patch`; the merge check compares the blobs):
     the restamp of an ID repair may rewrite them (ADR-504 section 6)."""
 
 

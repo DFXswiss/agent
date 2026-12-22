@@ -15,7 +15,7 @@ Line numbers refer to ceded4c, except those in modules the pull request of the A
 `src/agent_runner/github/quota.py` | DW-02
 `src/agent_runner/github/client.py` | DW-02
 `src/agent_runner/github/merge.py` | DW-03
-`src/agent_runner/github/keeper.py` | DW-04
+`src/agent_runner/github/watch.py` | DW-04
 `src/agent_runner/github/watch.py` | DW-04
 `src/agent_runner/ci/controller.py` | DW-01
 `src/agent_runner/ci/github.py` | DW-01
@@ -69,8 +69,8 @@ Line numbers refer to ceded4c, except those in modules the pull request of the A
 - risk: low
 
 ### DW-04  The device decides from its own operation rows that a fork's pull request was moved into the repository
-- where: `src/agent_runner/github/keeper.py` `moved` (1250), `MOVED` (1243), `watch` (1204-1240); `src/agent_runner/github/watch.py` the link round (1026-1030)
-- names: `agent_runner.github.keeper:moved`, `agent_runner.github.keeper:MOVED`
+- where: `src/agent_runner/github/watch.py` `moved` (485), `MOVED` (478), `own_forks` (1788), used by `_hub_conflict` (1124) and `_github_round` (1213) (the branch keeper's `moved` until ADR-1316 P9a)
+- names: `agent_runner.github.watch:moved`, `agent_runner.github.watch:MOVED`, `agent_runner.github.watch:own_forks`
 - kind: local-state, policy-check
 - decides: that the conflict of a pull request from a fork is no longer told (the link is reported `checking`) once this device holds a succeeded `github.create_branch` of the task in the repository itself at the pull request's head commit; a new head counts as the old pull request again.
 - inputs: `runner.operation` and `runner.session` of this device, GitHub's head commit.
