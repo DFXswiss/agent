@@ -101,7 +101,7 @@ None is implemented by this ADR.
   This is the missing independent placement that pull request #4234 met.
 - V4, the browser VM of the platform browser starts on the device of its session.
 - V5, a subagent stays on its parent's device while that device is as little occupied as the best other (ADR-1452), and a child bound to its parent (a test workgroup's shared VM) stays there; the preference is allowed only as the result of the order, the binding is a gap.
-  Partly closed by pull request #1845: the first placement follows the one order of every candidate (`agent_hub.operations.placement.order`), the parent's device with no tie-break and no check of its own, and the attempt after a refusal takes the same order.
+  Partly closed by pull request #1845: the first placement follows the one order of every candidate (`agent_hub.operations.placement.order`), the parent's device with no tie-break and no check of its own - except for a review subagent of its own program, for which the parent's device is no candidate (gap (d)) -, and the attempt after a refusal takes the same order.
   No full or ineligible device is named for want of one: without a usable eligible device that has room the child waits without a device with the scheduler's typed reason and the sweep places it once one has room (`placement.Waits`).
   Where it could never start - the parent's runner cannot follow a child elsewhere, no other active device of the workgroup takes a remote child, or the child is a review subagent of its own program (ADR-1882) - the request is denied with `workvm_unavailable` instead; a waiting child whose request ended is ended by the sweep.
   A review subagent of its own program never waits because no check asks whether another device that takes a remote child runs that program.
@@ -111,6 +111,10 @@ None is implemented by this ADR.
   It depends on no other pull request; it is runner work of its own.
   (b) A child of a test workgroup's task VM (ADR-112) is a second process in that one shared VM, not an independent VM, and is not split; a child of a task holding a dedicated Mac (ADR-325) stays with the device that steers the Mac (an ownership constraint of ADR-325 and ADR-1106).
   (c) A parent whose runner has not announced `capacity.move` gets a child only on its own device while that device is eligible with room (protocol compatibility of ADR-1284 decision 6), else the request is denied.
+  (d) A review subagent of its own program (ADR-1882 decision 4) never goes to its parent's device, also when the order would choose it, and is denied where only that device could take it: a deviation from section 1 points 2 and 3.
+  Its reason ([ADR-1882, amendment "the reviewer never starts on its parent's device"](1882-review-2-prefers-the-accepted-second-program-model.md)): the parent's runner starts a child it keeps from the registration answer, which names no program, so it would start the task's program on the child's model.
+  Closing it needs the registration answer to name the child's program under a runner feature, announced like `capacity.move`, and the runner to start the child with it; the hub then drops the exception.
+  The owner decides the deviation.
   The acceptance of section 6 on physical devices has not run.
 - V6, a platform check of `.agent/ci.json` runs in CI VMs of its controller's device, and a CI check with its head archive waits for that controller (ADR-1452, 13-work-vm.md §2; already a row of E-78 in part D).
 - V7, a central image build has a hub placement, but the build's executor and its credentials come from one device's secrets socket (ADR-538 §4c point 11).

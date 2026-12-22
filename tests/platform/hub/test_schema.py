@@ -870,7 +870,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reason", T),
         ("text_codes", A),  # hub migration 20261214113029_pr_watch_text (owner decision 2026-12-14)
         ("text_at", TS),
-        # hub migration 20261221211158_pr_watch_pull (ADR-1316 P3): the link's core pull request, for the reader's state
+        # hub migration 20261221213001_pr_watch_pull (ADR-1316 P3): the link's core pull request, for the reader's state
         ("repo_id", U),
         ("number", INT),
         ("text_mark", T),  # the same migration: the reader's state the last judgement of the text was asked under
@@ -3551,7 +3551,7 @@ PLAINTEXT_ALLOWED = {
     ("core_pull_change", "repo_id"),
     ("core_pull_task", "repo_id"),
     # the core repository of a watched link's pull request, a row ID of `core_repo`, kept only for a core repository
-    # (ADR-1316 P3, migration 20261221211158_pr_watch_pull; ADR-1137 section 8)
+    # (ADR-1316 P3, migration 20261221213001_pr_watch_pull; ADR-1137 section 8)
     ("pr_link_watch", "repo_id"),
     # the stages of a merged core pull request (TASK-GLANCE, migration 20261214173809_core_pull_stages): the
     # repository's row ID, the name of a branch of its release flow and the head the check saw - never a file
