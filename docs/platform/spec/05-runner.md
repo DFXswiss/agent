@@ -6304,11 +6304,13 @@ The row never leaves the device.
 **Takeover by the next main session** (the owner's decision of 2026-12-22, ADR-940 §7 amendment): the sweep of
 `orchestrator.work` keeps the `handed_over` row of a main session that ended, and its kept state, for
 `work.TAKEOVER_SECONDS` (24 hours) after the session's `ended_at`; later it is forgotten as before.
-A hub `restore` for a new main session that has no row here is `moves.adopt`. The device takes the parked row over only
-when its own rows agree: the same task and owner, both main sessions, the old one ended within the bound, the state kept
-for the ordered pairing and that owner, and `work.fit` holds for the new session. The state then opens under the ended
-session's AAD only, the new VM imports it, and the row and a state sealed anew under the new session's AAD belong to the
-new session; `claimed` is reported. A new session that does not run reports nothing, and the hub's next order retries.
+A hub `restore` for a new main session that has no row here is `moves.adopt`.
+The device takes the parked row over only when its own rows agree: the same task and owner, both main sessions, the old
+one ended within the bound, the state kept for the ordered pairing and that owner, and `work.fit` holds for the new
+session.
+The state then opens under the ended session's AAD only, the new VM imports it, and the row and a state sealed anew
+under the new session's AAD belong to the new session; `claimed` is reported.
+A new session that does not run reports nothing, and the hub's next order retries.
 A failure of the guest reports `missing` with the state kept, and the hub's restore bound ends one that keeps failing.
 A refusal by the device's own rows, or a state it cannot open, reports `missing` with nothing kept, and the hub revokes
 the agent.
