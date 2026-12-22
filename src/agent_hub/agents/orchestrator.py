@@ -63,6 +63,7 @@ expired unconfirmed open it anew, a pairing confirmed but not claimed by its dea
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -769,13 +770,28 @@ def drop_parked_of_tasks(connection: Connection, task_ids: list[UUID], now: date
     """The tasks are closed (`agent_hub.sessions.taskstate.close_tasks`, in its transaction): the parked orchestrators
     of their ended main sessions are revoked (`session_ended`, audited `agent.takeover` `dropped`), so a reopen of a
     closed hosted orchestrator (ADR-763) never takes one over (step 7); the `(user, agent)` pairs revoked now."""
+    return drop_parked_of_tasks_sent(connection, task_ids, now)()
+
+
+def drop_parked_of_tasks_sent(
+    connection: Connection, task_ids: list[UUID], now: datetime
+) -> Callable[[], list[tuple[UUID, UUID]]]:
+    """`drop_parked_of_tasks` with its read sent now and the revocation made by the returned function, which answers
+    the `(user, agent)` pairs revoked. In a pipeline the read then costs no wait of its own when the caller runs the
+    function after a read it waits for anyway (ADR-1191: the closes of a completing page, `completion._close_all`);
+    the read locks the agent rows when the server runs it, in the order it was sent."""
     if not task_ids:
-        return []
-    rows = connection.execute(_PARKED_OF_TASKS, (task_ids,)).fetchall()
-    for agent_id, user, ended in rows:
-        store.revoke(connection, user, agent_id, now, reason="session_ended")
-        _takeover_audit(connection, agent_id, "dropped", ended, other=None, now=now)
-    return [(user, agent_id) for agent_id, user, _ended in rows]
+        return lambda: []
+    sent = connection.execute(_PARKED_OF_TASKS, (task_ids,))
+
+    def revoke() -> list[tuple[UUID, UUID]]:
+        rows = sent.fetchall()
+        for agent_id, user, ended in rows:
+            store.revoke(connection, user, agent_id, now, reason="session_ended")
+            _takeover_audit(connection, agent_id, "dropped", ended, other=None, now=now)
+        return [(user, agent_id) for agent_id, user, _ended in rows]
+
+    return revoke
 
 
 UNFIT = frozenset({"not_private", "not_platform"})
