@@ -27,7 +27,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 581 rows (route and method, the five WebSockets included, recounted by #1863 from the route table of this file after its merge of `develop` c4647440, whose eleven new rows of [P9](#p9) and [M61](#m61) the counts did not hold yet, the three rows added by #1828 and the row of #1831), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 132 rows - 92 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 40 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Measured per request: 132 rows - 93 with a violation (four of them, `GET /v1/device/pull`, `POST /v1/device/outbox`, `POST /v1/device/pr-watch` and `PUT /v1/subscriptions/{id}`, also open calls) and 39 held (three of them, `PUT /v1/github-identities/{id}`, `POST /v1/me/credentials/rotate` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Since #1828: `GET /v1/orgs/{org}/pulls/open-list` holds as [M63](#m63), and the pages `GET /o/{org}/pulls/repos` and `GET /o/{org}/pulls/repos/{owner}/{name}` hold as [M62](#m62); the counts above include the three rows.
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
@@ -35,6 +35,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
 - Since #1891: `GET /v1/monitoring/overview` is the violation [V57](#v57), until then held in M17; the counts above hold it.
 - Since #1900: `GET /v1/monitoring/series` is the violation [V58](#v58), until then held in M16; the counts above hold it.
+- Since #1851: `GET /v1/tasks/{task}` is the violation [V60](#v60), until then held in M26 (its figures now in V60), because its newest model switch (statement 283a68a9c3df) went over 100 ms on a work VM and in production; #1851 repairs it; the counts above hold it.
 - Partly measured: 25 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2), [P5](#p5) and [P9](#p9) without a request over 100 ms).
 - Not measured: 311 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - #1863 named its entries V50 to V52 until it took `develop` 9a84415c (#1844 and #1807 had taken those IDs first), then V53 to V55 until it took `develop` c4647440 (#1762 had taken V53).
@@ -91,9 +92,9 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1889: [V51](#v51) also holds the production figure of a wait for the audit lock or the lock of the reader's list, and #1889 repairs both waits; the call stays a violation until CI measures it.
 - Since #1697: `GET /v1/orgs/{org}/pulls/open-counts` is the violation [V47](#v47), until then the held entry M41, because it went over 100 ms in production behind device work and the audit lock; #1697 and #1653 repair it.
 - #1632 had named its three entries V22 to V24 and #1697 its entry V24, IDs #1729, #1732 and #1734 had taken first; #1745 gave them V44 to V47.
-- Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
+- Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, 7 of them suspected, not measured, and [A1](#a1) and [A4](#a4) measured and repaired by #1851; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 - The newest entries: #1417 and #1419 [M10](#m10), M11 (now [V18](#v18)) and M12 (now [V44](#v44)), #1415 M16 (now [V58](#v58)) to M21 (now [V55](#v55)), #1437 [V34](#v34) (the violation V15 of #1415; its repair is not measured on CI).
-- Further new entries: #1397 M22 (now [V46](#v46)), [M23](#m23) and M24 (now [V45](#v45); their IDs since #1438), #1384 M30 (now V19) and [V33](#v33) (renumbered by #1446 and before by #1440), #1394 [M26](#m26), #1478 the light check of [V33](#v33).
+- Further new entries: #1397 M22 (now [V46](#v46)), [M23](#m23) and M24 (now [V45](#v45); their IDs since #1438), #1384 M30 (now V19) and [V33](#v33) (renumbered by #1446 and before by #1440), #1394 M26 (now [V60](#v60)), #1478 the light check of [V33](#v33).
 - Of #1415's entries M19 and M20 are since #1734 the violations [V28](#v28) and [V43](#v43).
 - Renamed since: #1536 M44 (now [V23](#v23), by #1732); #1516 M41 (now [V47](#v47), by #1697 and #1745); #1496 M53 of the credential upload (now [V48](#v48)) and #1608 M53 of the task counters (now [M56](#m56)), both by #1745.
 
@@ -644,6 +645,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - On `develop` 2c4f35f the request took 13.6 ms beside a pass over 21 links, 34.7 ms over 101 and 118.9 and 127.5 ms over 401 (its `FOR KEY SHARE` 106.9 and 116.8 ms).
 - With #1669, where each link is a transaction of its own, 10.4, 11.3, 14.1 and 11.9 ms, and in `tests/platform/hub/contexts/test_untold_pass_timing.py` (401 links, five passes) slowest 8.6 and 11.0 ms in two runs, no `hub.statement` line.
 - Repair of that lock wait: #1669 (open on 2026-12-18); the pass itself takes longer (616 to 637 ms over 401 links instead of 124 to 134 ms), outside any request.
+- The restart check of `POST /v1/device/pr-watch` (`agent_hub.contexts.watch._may_restart`, statement 6bb084a05aac, [A1](#a1)): in production on 2026-12-19 37 times over 100 ms, slowest 989.6 ms.
+- On a work VM with 1 core (#1851, 2026-12-22, per task 400,000 audit rows of other actions) its audit part took up to 70.7 ms on develop and at most 0.2 ms with #1851's index `audit_task_rare` (`_RESTART_FACTS`); repair: #1851.
 - A fix-order outcome or a setting that changes nothing (#1679): a repeated `handed`, any outcome of an order that is no longer open and the setting a pull request has already.
 - They took the pull request's decision row and the order `FOR UPDATE`, a write of the transaction, so their commit waited for one flush of the write-ahead log although nothing changed; #1679 answers them from a read without a lock.
 - Measured by #1679 at the hub (the timer of the auto-fix timing test) at its volume, 200 requests per cell after 20, on a work VM with 4 cores.
@@ -1077,10 +1080,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 ### V30
 
-- Call: `GET /v1/orgs/{org}/topics/{topic}/timeline` (until #1734 in [M26](#m26)) and `GET /v1/me/pr-involvement` (until #1734 M1).
+- Call: `GET /v1/orgs/{org}/topics/{topic}/timeline` (until #1734 in M26, now [V60](#v60)) and `GET /v1/me/pr-involvement` (until #1734 M1).
 - Cells over 100 ms: the timeline before its repair inside #1394, 220 to 590 ms; in a probe of #1394 with grown garbage collections, 1 to 5 of 1,000 requests of the timeline and of `GET /v1/me/pr-involvement` over 100 ms (5 to 29 ms of statements in them).
 - Repair: #1394 (the timeline's epic filter and summary); its later run had 0 of 14,000 over 100 ms on a work VM; CI has not measured either call, so both stay violations.
-- Measured: by #1394; until #1734 held as M26 and M1 ([M26](#m26) keeps `GET /v1/tasks/{task}`).
+- Measured: by #1394; until #1734 held as M26 and M1 (M26 kept `GET /v1/tasks/{task}` until #1851, since then the violation [V60](#v60), which holds M26's figures).
 - Until #1734 this entry was M1 (held); its record follows.
 - Call: `GET /v1/me/pr-involvement` (10 places named, 4,000,000 audit rows, 401 pull requests in 8 workgroups).
 - On develop 907b1e0: warm 14.9 ms, p95 19.7 ms, slowest 20.6 ms; audit cold 42.7 ms, p95 54.4 ms, slowest 55.1 ms; fully cold 47.3 ms, p95 65.4 ms, slowest 66.2 ms; 0 of 90 over 100 ms.
@@ -1382,7 +1385,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Run 8: `sprint_id` of a story whose 49 sub-tasks follow it, into a sprint and back, 20.2, 32.6, 38.4 ms; `sprint_id` of a story with 99 sub-tasks, refused (`413`), 5.5, 16.9, 23.7 ms.
 - Run 8: a `status` that reopens a completed task of a closed sprint (a task of its own each time, which leaves the sprint for the backlog) 9.1, 13.6, 22.3 ms; 0 of 5,000 requests of this entry over 100 ms.
 - The request with the 49 sub-tasks writes their audit rows in one append (`agent_hub.audit.chain.append_audits` from `agent_hub.workplan.task_fields._follow`), not one per sub-task.
-- Until #1734 partly measured because only the cases #1393 adds or changes are measured here: the route's other fields are not (the dates are [M26](#m26)'s, under which the route held before #1393).
+- Until #1734 partly measured because only the cases #1393 adds or changes are measured here: the route's other fields are not (the dates are M26's, now in [V60](#v60), under which the route held before #1393).
 - Run 6's single request over 100 ms (a `COMMIT` of 163.7 ms during a checkpoint, on code before the merge of develop) did not recur in run 8.
 
 ### V40
@@ -1915,6 +1918,48 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - Without another holder, at the volume above: changed 8.8 / 7.6 / 3.3, the same one again 3.4 / 3.3 / 2.4; the job's statements at most 0.52 ms.
   The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
 
+### V60
+
+- Call: `GET /v1/tasks/{task}`, its newest model switch (`agent_hub.tasks.read.model_switch`, statement 283a68a9c3df; [A4](#a4)), until #1851 held in M26.
+- Production 2026-12-19, 17:34-17:38 UTC (live commit 0ebd5e0): 115 of 242 requests over 100 ms, slowest 1,997.4 ms with 1,990.7 ms in the database.
+- The statement alone was 89 times over 100 ms there, slowest 1,961.9 ms.
+- Cause: the statement named its action as a parameter, so a generic plan of the prepared statement cannot use a partial index, and no index held `session.model_switched` by task (`audit_task_action` leaves it out): it walked `audit_task` (task, seq) and filtered the action row by row, all of a long task's history when the task has no switch.
+- Scene: that of `tests/platform/hub/tasks/test_rare_audit_plan_timing.py`, per task 400,000 audit rows of other actions, 16 executions per connection, plan cache auto and `force_generic_plan`.
+- Cells over 100 ms: develop's statement without the index on a task without a switch, plan cache auto, 187.3 ms.
+- Within the bound there: the same with a generic plan 80.5 ms, a task whose switch is its oldest row 34.6 and 33.9 ms; the closing check of [A1](#a1) beside it at most 70.7 ms.
+- Measured: 2026-12-22 by #1851 on a work VM with 1 core and PostgreSQL 16, every execution timed to its last row.
+- Repair: #1851, migration `20261219184500_audit_task_rare` (a partial index of `hub.audit` by task, action and `seq DESC` with `at`, built concurrently) and the action as a literal (`MODEL_SWITCH_SQL`); the same scene: at most 0.8 ms (auto) and 0.5 ms (generic), the closing check at most 0.2 ms; the generic plans read `audit_task_rare` (asserted by the test).
+  The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+- The figures of the held entry M26 (#1394, WM-09), whose last route was `GET /v1/tasks/{task}`, kept here as they were:
+
+- Since #1734 the timeline is the violation [V30](#v30): a request over 100 ms was measured (figures there), and no run of CI has measured it within the bound since.
+- Calls of #1394 (work package WM-09): the board's view, cards and lanes, the timeline, `GET /v1/tasks/{task}` and `GET /v1/workgroups/{wg}/tasks` with the reader's day, and `PUT /v1/tasks/{task}/fields` with a due date; measured on the code of head 223fd1a.
+- Its board statements are the repair of #1423 (merged, its entry [V32](#v32)): these figures are the board calls with WM-09's reader's day on top of that repair, and the repair's own figures before and after are #1423's.
+- Since #1734 the board's three rows are the violations [V21](#v21) (the view) and [V32](#v32) (cards and lanes), the timeline is [V30](#v30) and `PUT /v1/tasks/{task}/fields` [V39](#v39); `GET /v1/tasks/{task}` named this entry until #1851 (since then the violation V60, which this text is part of), and `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16) (until #1447 the held entry M7).
+- Method: ADR-1191 sections 1 to 3 ("one request over 100 ms breaks it", "taken per route and for every single request", "A statement that alone needs longer than 100 ms breaks the rule") and section 6 (a volume like production's).
+- Measure: the hub's own recording (`agent_hub.http.timing`: a fresh recording per request, then the route's request and its longest owned statement), as the volume test of #1382 does.
+- The database was quieted first as #1407 does (`VACUUM (ANALYZE)` of the seeded tables, no autovacuum worker, `CHECKPOINT`), and the server logged every checkpoint and autovacuum run.
+- The hub froze its start objects (`freeze_start_heap`, ADR-1300) right before the timed requests, and the measuring code kept no object per request alive.
+- Cells: 1,000 warm requests of each call, round by round in the same rounds as the controls; then 20 requests of each on fresh connections (every idle connection of the pool closed and replaced, as #1382 does).
+- Every request counted, the first ones after the start included: their first five are listed below and are inside the 1,000.
+- Board (three columns, swimlane by epic, 501 lanes): the view median 34.8 ms, slowest 54.5 ms; the cards of a column, first page of 50, median 28.7 ms, slowest 46.4 ms; the next page median 28.8 ms, slowest 48.4 ms; the lanes, first page of 50, median 27.4 ms, slowest 49.8 ms; the next page median 27.4 ms, slowest 45.8 ms.
+- Timeline: the first page of 50 with `tz` median 34.2 ms, slowest 73.1 ms; the widest window (731 days, 100 rows) median 38.9 ms, slowest 89.4 ms; the next page median 34.2 ms, slowest 79.1 ms; the children of an epic median 29.7 ms, slowest 48.3 ms.
+- `GET /v1/workgroups/{wg}/tasks` (50 rows): with `tz` median 14.2 ms, slowest 25.2 ms; with the query `due < startOfDay()` median 14.2 ms, slowest 35.9 ms; ordered by `due` median 31.8 ms, slowest 67.5 ms.
+- `GET /v1/tasks/{task}` with `tz` median 12.7 ms, slowest 52.3 ms; `PUT /v1/tasks/{task}/fields` with a due date median 12.5 ms, slowest 41.9 ms.
+- 0 of 14,000 warm and 0 of 280 fresh requests over 100 ms; the longest statement 27.5 ms (the timeline's first page), the longest of the board 26.9 ms (the view's one grouped read).
+- Fresh connections: the slowest request 62.5 ms (the timeline's first page), the board's 62.4 ms (the cards).
+- The first five requests after the start: the view 29.5 to 40.5 ms, the cards 30.8 to 44.7 ms, the lanes 22.4 to 29.6 ms, the timeline 25.2 to 42.1 ms, the list 10.7 to 32.9 ms.
+- Controls in the same run: `GET /v1/tasks/{task}` median 12.6 ms, slowest 35.9 ms; `GET /v1/me/host` 7.6 ms, slowest 31.1 ms; `GET /v1/me/invitees` ([M5](#m5)) 7.6 ms, slowest 33.2 ms; `GET /v1/me/pr-involvement` ([V30](#v30)) 8.0 ms, slowest 20.1 ms; 0 of 4,000 over 100 ms.
+- Machine baseline in the same run, through the hub's pool: `SELECT 1` median 0.33 ms, slowest 0.75 ms; one task by its primary key median 0.23 ms, slowest 1.28 ms; the longest full collection of the process 2.9 ms.
+- An earlier probe kept each request's recording alive through the test's patching (about 13,000 recordings): its full collections grew to 80 to 109 ms and made 1 to 5 of 1,000 requests of the board, the timeline and the control `GET /v1/me/pr-involvement` exceed 100 ms with 5 to 29 ms of statements in them and no CPU steal.
+- That was the probe's heap, not the routes'; with the recordings released and the start frozen, as the served hub does, those requests stay under 90 ms.
+- The timeline before its repair inside #1394 took 220 to 590 ms: the epic filter called `hub.task_level` for every task of the topic, and the summary's sub-selects per task crossed the planner's JIT threshold (476 ms of compilation).
+- #1394 writes the filter out, reads the epics through the index `task_topic_epic`, takes the children's bars from one grouped join and answers at most 100 rows a page.
+- The due-day job `dates.due` (no API call): a step of 200 due tasks, one transaction with its notifications and audit rows, 93 to 196 ms; every statement of it below 10 ms.
+- Volume: 40,000 tasks in one workgroup and one topic (500 epics with 20 children each, 29,500 plain tasks), a workflow with two own statuses that half of the tasks stand in, every task with dates, 2,000 `blocks` links.
+- Machine: a work VM with 8 cores, PostgreSQL 16 as the non-root test user; the verdict holds for that machine.
+- Measured: 2026-12-16 by #1394.
+
 ## Held
 
 A call held is a call measured per request with no request and no statement over 100 ms in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over 100 ms makes it a violation until a run of CI measures the call within the bound.
@@ -1968,35 +2013,6 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - On a disk whose flush takes 10 ms: median 23.64 ms, p99 27.08 ms, slowest 37.70 ms with the nonce's flush; 13.85, 22.72 and 26.30 ms without it.
 - The staging run 50105205581 of the same test failed on the other routes of the protocol ([V20](#v20)); this call's figures of that run were not in the part of its log read for #1507.
 
-### M26
-
-- Since #1734 the timeline is the violation [V30](#v30): a request over 100 ms was measured (figures there), and no run of CI has measured it within the bound since.
-- Calls of #1394 (work package WM-09): the board's view, cards and lanes, the timeline, `GET /v1/tasks/{task}` and `GET /v1/workgroups/{wg}/tasks` with the reader's day, and `PUT /v1/tasks/{task}/fields` with a due date; measured on the code of head 223fd1a.
-- Its board statements are the repair of #1423 (merged, its entry [V32](#v32)): these figures are the board calls with WM-09's reader's day on top of that repair, and the repair's own figures before and after are #1423's.
-- Since #1734 the board's three rows are the violations [V21](#v21) (the view) and [V32](#v32) (cards and lanes), the timeline is [V30](#v30) and `PUT /v1/tasks/{task}/fields` [V39](#v39); `GET /v1/tasks/{task}` names this entry, and `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16) (until #1447 the held entry M7).
-- Method: ADR-1191 sections 1 to 3 ("one request over 100 ms breaks it", "taken per route and for every single request", "A statement that alone needs longer than 100 ms breaks the rule") and section 6 (a volume like production's).
-- Measure: the hub's own recording (`agent_hub.http.timing`: a fresh recording per request, then the route's request and its longest owned statement), as the volume test of #1382 does.
-- The database was quieted first as #1407 does (`VACUUM (ANALYZE)` of the seeded tables, no autovacuum worker, `CHECKPOINT`), and the server logged every checkpoint and autovacuum run.
-- The hub froze its start objects (`freeze_start_heap`, ADR-1300) right before the timed requests, and the measuring code kept no object per request alive.
-- Cells: 1,000 warm requests of each call, round by round in the same rounds as the controls; then 20 requests of each on fresh connections (every idle connection of the pool closed and replaced, as #1382 does).
-- Every request counted, the first ones after the start included: their first five are listed below and are inside the 1,000.
-- Board (three columns, swimlane by epic, 501 lanes): the view median 34.8 ms, slowest 54.5 ms; the cards of a column, first page of 50, median 28.7 ms, slowest 46.4 ms; the next page median 28.8 ms, slowest 48.4 ms; the lanes, first page of 50, median 27.4 ms, slowest 49.8 ms; the next page median 27.4 ms, slowest 45.8 ms.
-- Timeline: the first page of 50 with `tz` median 34.2 ms, slowest 73.1 ms; the widest window (731 days, 100 rows) median 38.9 ms, slowest 89.4 ms; the next page median 34.2 ms, slowest 79.1 ms; the children of an epic median 29.7 ms, slowest 48.3 ms.
-- `GET /v1/workgroups/{wg}/tasks` (50 rows): with `tz` median 14.2 ms, slowest 25.2 ms; with the query `due < startOfDay()` median 14.2 ms, slowest 35.9 ms; ordered by `due` median 31.8 ms, slowest 67.5 ms.
-- `GET /v1/tasks/{task}` with `tz` median 12.7 ms, slowest 52.3 ms; `PUT /v1/tasks/{task}/fields` with a due date median 12.5 ms, slowest 41.9 ms.
-- 0 of 14,000 warm and 0 of 280 fresh requests over 100 ms; the longest statement 27.5 ms (the timeline's first page), the longest of the board 26.9 ms (the view's one grouped read).
-- Fresh connections: the slowest request 62.5 ms (the timeline's first page), the board's 62.4 ms (the cards).
-- The first five requests after the start: the view 29.5 to 40.5 ms, the cards 30.8 to 44.7 ms, the lanes 22.4 to 29.6 ms, the timeline 25.2 to 42.1 ms, the list 10.7 to 32.9 ms.
-- Controls in the same run: `GET /v1/tasks/{task}` median 12.6 ms, slowest 35.9 ms; `GET /v1/me/host` 7.6 ms, slowest 31.1 ms; `GET /v1/me/invitees` ([M5](#m5)) 7.6 ms, slowest 33.2 ms; `GET /v1/me/pr-involvement` ([V30](#v30)) 8.0 ms, slowest 20.1 ms; 0 of 4,000 over 100 ms.
-- Machine baseline in the same run, through the hub's pool: `SELECT 1` median 0.33 ms, slowest 0.75 ms; one task by its primary key median 0.23 ms, slowest 1.28 ms; the longest full collection of the process 2.9 ms.
-- An earlier probe kept each request's recording alive through the test's patching (about 13,000 recordings): its full collections grew to 80 to 109 ms and made 1 to 5 of 1,000 requests of the board, the timeline and the control `GET /v1/me/pr-involvement` exceed 100 ms with 5 to 29 ms of statements in them and no CPU steal.
-- That was the probe's heap, not the routes'; with the recordings released and the start frozen, as the served hub does, those requests stay under 90 ms.
-- The timeline before its repair inside #1394 took 220 to 590 ms: the epic filter called `hub.task_level` for every task of the topic, and the summary's sub-selects per task crossed the planner's JIT threshold (476 ms of compilation).
-- #1394 writes the filter out, reads the epics through the index `task_topic_epic`, takes the children's bars from one grouped join and answers at most 100 rows a page.
-- The due-day job `dates.due` (no API call): a step of 200 due tasks, one transaction with its notifications and audit rows, 93 to 196 ms; every statement of it below 10 ms.
-- Volume: 40,000 tasks in one workgroup and one topic (500 epics with 20 children each, 29,500 plain tasks), a workflow with two own statuses that half of the tasks stand in, every task with dates, 2,000 `blocks` links.
-- Machine: a work VM with 8 cores, PostgreSQL 16 as the non-root test user; the verdict holds for that machine.
-- Measured: 2026-12-16 by #1394.
 ### M34
 
 - Call: `GET /v1/workgroups/{wg}/merge-orders` (the 49 open orders and the newest 100 of 1,951 ended ones, `cut`): 200 requests, median 4.5 ms, p99 9.4 ms, slowest 10.5 ms; 0 of 200 over 100 ms.
@@ -2150,13 +2166,13 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The read of `people`, with the join of `hub.task_attention` and its five counts per task state (`agent_hub.tasks.people.PEOPLE_SQL`); since 4907dec it counts per subject first and looks up the agent once per subject, not once per task.
 - The list's filters `work_state` (`work_state_clause` in an `EXISTS`) and `done_today` (`DONE_SINCE_SQL`, `agent_hub.tasks.read.TicketFilter.clauses`); since 4907dec `done_today` reads the IDs of the workgroup's tasks closed since the instant first (`t.id = ANY(ARRAY(...))` over `task_attention_wg`).
 - The filter `work_state` of the counters adds no statement: `count_tasks` applies it to the grouped rows in the process.
-- Method: ADR-1191 sections 1 to 3 and 6, as [M26](#m26).
+- Method: ADR-1191 sections 1 to 3 and 6, as M26 (now in [V60](#v60)).
 - Measure: the hub's own recording (`agent_hub.http.timing`, a fresh recording per request), the route's request and its longest owned statement.
 - The database was quieted first as `tests/platform/hub/quiet.py` does (`VACUUM (ANALYZE)` of the seeded tables, no autovacuum worker, `CHECKPOINT`), and autovacuum stayed off during the measurement.
 - The hub froze its start objects (`freeze_start_heap`, ADR-1300) right before the timed requests; every 200 requests, outside the timed request, the test process's objects were collected and frozen.
 - Cells: 1,000 warm requests of each of the 20 cells, cell by cell, then 20 of each on fresh connections (every idle connection of the hub's pool of production's size closed and replaced, as the volume test does).
 - Every request counted, the first five of each cell included.
-- Volume: 40,000 tasks in one workgroup of the reader's organization, as M26, each with its attention record, seeded in SQL from a task the hub built.
+- Volume: 40,000 tasks in one workgroup of the reader's organization, as M26 (now in [V60](#v60)), each with its attention record, seeded in SQL from a task the hub built.
 - Of them 70 % closed (39 of them today), 10 % to do, 5 % idle with a result, 4 % with a question, 2 % waiting for their merge, 4 % working, 3 % failed and 2 % assigned to a person; three responsible people.
 - The kinds are interleaved (the n-th seeded task has the kind of n modulo 1,000), and the 39 newest closed tasks are the ones closed today.
 - `/v1/orgs/{org}/tasks/counts`, warm: without a filter median 11.9 ms, slowest 18.4 ms; with `work_state` medians 11.9 to 12.4 ms, slowest 14.8 to 17.6 ms; with `people=1` median 18.4 ms, slowest 25.7 ms.
@@ -2406,12 +2422,13 @@ These are listed as the owner asked; they are no calls of their own.
 ## Statements
 
 Reads of hub.audit that no index of hub.audit fits (the indexes per organization, actor, task, session, workgroup, agent and principal by `seq`, the ones by `at`, and the partial `audit_task_action`, `audit_session_action` and `audit_link_outcome`); each scans every audit row of its task or organization in the worst case.
-They are suspected, not measured: verified in the code of `develop` a1345c1, none with a figure.
+They are suspected, not measured: verified in the code of `develop` a1345c1, none with a figure - except [A1](#a1) and [A4](#a4), which #1851 measured and repaired with the partial index `audit_task_rare` (their entries name the figures); A10 reads hub.notification.
 The reads of `capacity/stuck.py` and `scheduler/load.py` named in earlier reviews use `audit_session_action` and `audit_task_action` since migration `20261214164819_routing_indexes` and are no longer listed.
 
 ### A1
 
-- `agent_hub.contexts.watch._may_restart`: `EXISTS` of a `task.close` row of the session's task since the session's creation (task's rows, action not indexed).
+- `agent_hub.contexts.watch._may_restart`: `EXISTS` of a `task.close` row of the session's task since the session's creation (task's rows, action not indexed until #1851).
+- Measured and repaired by #1851 (figures in [V17](#v17)): the partial index `audit_task_rare` holds the task's `task.close` rows with their time.
 
 ### A2
 
@@ -2423,7 +2440,8 @@ The reads of `capacity/stuck.py` and `scheduler/load.py` named in earlier review
 
 ### A4
 
-- `agent_hub.tasks.read.model_switch`: the newest `session.model_switched` row of a task (`ORDER BY seq DESC LIMIT 1` over the task's rows, all of them without such a row).
+- `agent_hub.tasks.read.model_switch`: the newest `session.model_switched` row of a task (`ORDER BY seq DESC LIMIT 1` over the task's rows, all of them without such a row, until #1851).
+- Measured and repaired by #1851 (figures in [V60](#v60)): the partial index `audit_task_rare` and the action as a literal.
 
 ### A5
 
@@ -3009,7 +3027,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/support/releases` | browser | plain | not measured |
 | POST | `/v1/tasks` | browser | plain | violation [V7](#v7) |
 | POST | `/v1/tasks/rank` | browser | plain | not measured |
-| GET | `/v1/tasks/{task}` | browser | plain | holds [M26](#m26) |
+| GET | `/v1/tasks/{task}` | browser | plain | violation [V60](#v60) |
 | PUT | `/v1/tasks/{task}/agent-profile` | browser | plain | not measured |
 | GET | `/v1/tasks/{task}/charges` | browser | plain | not measured |
 | POST | `/v1/tasks/{task}/close` | browser | plain | not measured |
