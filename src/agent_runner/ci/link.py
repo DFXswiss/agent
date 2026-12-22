@@ -8,7 +8,10 @@ most `LINE_MAX` bytes: a request `{"id": <int>, "op": <name>, ...}` is answered 
 exception becomes `internal` (logged by the area, never with the request's content).
 
 `RunnerLink.call(op, **body)` opens one connection per call, so a restarted runner is reached again without state;
-a refusal raises `LinkRefused`, a missing socket or broken connection `LinkDown`.
+a refusal raises `LinkRefused`, a missing socket or broken connection `LinkDown`, an answer that does not come within
+the call's time `LinkTimeout` (a `LinkDown`). The CI controller bounds each of its calls much tighter itself
+(`controller.RUNNER_ANSWER_S`, `controller.RUNNER_SLOW_ANSWER_S`), so one runner operation that hangs never holds its
+loop.
 """
 
 from __future__ import annotations
@@ -23,7 +26,10 @@ from typing import Any
 
 LINE_MAX = 65536
 CALL_TIMEOUT = 900.0
-"""A VM start may wait in the device's queue (`WORKVM_QUEUE_SECONDS`, 900 s by default)."""
+"""The outer bound of one call of a `RunnerLink` without its own `timeout`: the platform browser action of `setup`
+(`browser`) may take long. Every operation of the CI controller is bounded by the controller itself to seconds
+(`controller.Controller._call`): `check` answers at once (the VM start runs in the area's own task), and the look-ups,
+audits and reports have nothing to wait for."""
 
 Handler = Callable[[str, Mapping[str, Any]], Awaitable[Mapping[str, Any]]]
 
@@ -36,6 +42,10 @@ class LinkRefused(Exception):
 
 class LinkDown(Exception):
     """The runner's socket is missing or the connection broke."""
+
+
+class LinkTimeout(LinkDown):
+    """The runner took the request but did not answer within the call's time: it is there, but busy or hung."""
 
 
 def _line(data: Mapping[str, Any]) -> bytes:
@@ -106,7 +116,9 @@ class RunnerLink:
             writer.write(_line({**body, "id": ident, "op": op}))
             await writer.drain()
             raw = await asyncio.wait_for(reader.readline(), self.timeout)
-        except (OSError, ValueError, TimeoutError) as error:
+        except TimeoutError:
+            raise LinkTimeout("TimeoutError") from None
+        except (OSError, ValueError) as error:
             raise LinkDown(type(error).__name__) from None
         finally:
             writer.close()

@@ -96,6 +96,10 @@ class ItemContext:
     """Work the item leaves for after the commit of its push that writes again, in a transaction of its own: each
     call gets the hub context of the route (its pool and configuration). For a write that must lock task rows after
     the push took the lock of the audit chain (module docstring) - it cannot be made inside the push."""
+    measuring: list[UUID] | None = None
+    """The central executors that take the measurement (`agent_hub.central.store.measuring`), read once per item by
+    the first handler of its chain that needs them (`agent_hub.usage.binding.measuring`); None until then. The usage
+    area's and the models area's handler of a `quota` item judge it with the same list (rule E-87: read once)."""
 
     @property
     def connection(self) -> Connection:
