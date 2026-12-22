@@ -22,8 +22,8 @@ retire, row)` says whether it may move (`Verdict.holds` empty) and which paused 
   Such a *resting* child keeps the VM only until the last step - once the VM is stopped and nothing else keeps it, the
   switch ends it the way its parent's end does (`Retire.release`, which checks the same again; the parent gets a
   `subagent.finished` notice of its own for this end, and `get_subagent_result` answers `stopped` with the last
-  result), judges again and only then makes the new VM. A working or idle child and a child of a parent that works
-  hold the VM;
+  result), judges again and only then goes on with step 4 (the new VM, or none). A working or idle child and a child
+  of a parent that works hold the VM;
 - each paused session has a complete newest checkpoint or nothing to save, as the retire hooks judge it
   (`Retire.checkpoints`: `checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`, `checkpoint_impossible`; a
   session no hook vouches for is held). A session that never worked holds nothing (HOT-24).

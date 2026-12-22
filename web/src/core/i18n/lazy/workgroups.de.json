@@ -56,7 +56,7 @@
   "vm-switch.session.none": "–",
   "vm-switch.open": "Jetzt wechseln",
   "vm-switch.title": "{vm} auf die neue Fassung wechseln",
-  "vm-switch.body": "Pausierte Sessions ziehen mit und machen mit ihrer nächsten Nachricht beim gesicherten Stand weiter. Eine VM mit arbeitender Session wird nie gewechselt; eine VM mit pausierten Sessions wird erst gelöscht, wenn ihre neue VM angelegt ist, die mit deren nächster Nachricht startet. Eine VM ohne pausierte Sessions bekommt keine neue: Die nächste Session der Arbeitsgruppe legt sie an.",
+  "vm-switch.body": "Pausierte Sessions ziehen mit und machen mit ihrer nächsten Nachricht beim gesicherten Stand weiter. Eine VM mit arbeitender Session wird nie gewechselt; eine VM mit pausierten Sessions wird erst gelöscht, wenn ihre neue VM angelegt ist, die mit deren nächster Nachricht startet. Eine VM ohne pausierte Sessions bekommt keine neue: Die nächste Session der Workgroup legt sie an.",
   "vm-switch.sessions": "Pausierte Sessions, die mitziehen: {count} ({ids})",
   "vm-switch.sessions.none": "Keine pausierte Session zieht mit.",
   "vm-switch.without": "Gehen ohne den Stand dieser VM weiter (was dort seit ihrer letzten Sicherung geschah, geht verloren):",

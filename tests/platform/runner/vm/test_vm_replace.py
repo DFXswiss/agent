@@ -1,6 +1,7 @@
-"""U-RUN-vm HOT-38: a workgroup VM whose instance is missing is deleted and rebuilt from the newest golden instead of
-being probed, flushed and "stopped" in a loop (`VmManager._lost`, `rebuild_pass`), and an operator replaces a VM on
-purpose (`agent-runner vm replace`, `replace_pass`): checkpoints, stop, a fresh VM - never while a session works.
+"""U-RUN-vm HOT-38: a workgroup VM whose instance is missing is deleted and, when a session of it waits, rebuilt from
+the newest golden instead of being probed, flushed and "stopped" in a loop (`VmManager._lost`, `rebuild_pass`), and an
+operator replaces a VM on purpose (`agent-runner vm replace`, `replace_pass`): checkpoints, stop, a stopped fresh VM
+only for paused sessions (ADR-093 addendum of 2026-12-22) - never while a session works.
 
 Lima is the fake of `guests.py` with real guest control processes, the store a real PostgreSQL database; the command
 runs end to end through `run_cli` like `test_pool_cli.py`."""

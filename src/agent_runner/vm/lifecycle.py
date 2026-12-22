@@ -1275,10 +1275,11 @@ class VmManager:
         cpus: int | None = None,
         running: bool = True,
     ) -> VmRow:
-        """A running VM of `golden` for the workgroup of the stopped VM `old` (pool or clone; another workgroup's VM
-        is stopped for it only with `evict`, a session start), the switch recorded, then `old` is deleted. A failure
-        before the record leaves `old` as it is; after it (the delete failed, or the daemon stopped) the next attempt
-        reuses the recorded successor while it is live instead of making another VM. The new VM has `cpus` cores (a
+        """A VM of `golden` (running unless `running` is False) for the workgroup of the stopped VM `old` (pool or
+        clone; another workgroup's VM is stopped for it only with `evict`, a session start), the switch recorded, then
+        `old` is deleted. A failure before the record leaves `old` as it is; after it (the delete failed, or the daemon
+        stopped) the next attempt reuses the recorded successor while it is live instead of making another VM. The new
+        VM has `cpus` cores (a
         placement's `vm_cpus`); None - the golden switch, which has no placement - keeps the cores of `old` when they
         are a size of the device's class (`_kept_cpus`, `agent_runner.vm_size`), else the pool's `VM_POOL_CPUS`.
         `running` False - the golden switch, whose paused sessions resume only with their next prompt - leaves the
@@ -1738,8 +1739,9 @@ class VmManager:
     async def _lost(self, row: VmRow) -> None:
         """The instance of the VM is gone (deleted or moved away outside the runner, HOT-38): the row is deleted at
         once and a fresh VM of the newest golden is made for its workgroup by `rebuild_pass` (outside the slot lock
-        this may run under); the sessions keep their `vm_id` and continue from their checkpoints on another VM of the
-        workgroup at their next prompt (`prompts.resume`). A VM made for one task (ADR-112) is not rebuilt: its task's
+        this may run under) when a session of it waits to continue (else none, `vm.rebuild_unneeded`); the sessions
+        keep their `vm_id` and continue from their checkpoints on another VM of the workgroup at their next prompt
+        (`prompts.resume`). A VM made for one task (ADR-112) is not rebuilt: its task's
         next session gets a fresh VM of its own anyway."""
         env = self.env
         env.log("vm.instance_missing", {"vm_id": row.id, "lima_name": row.lima_name})
@@ -1960,7 +1962,8 @@ class VmManager:
         env = self.env
         assert row.wg_id is not None
         if await self._gone(row):
-            # HOT-38: the sessions continue from their checkpoints (`_lost`), the VM is rebuilt - never a restart
+            # HOT-38: the sessions continue from their checkpoints (`_lost`), on a VM rebuilt for them - never a
+            # restart
             async with self.lock(row.wg_id):
                 current = await records.get(env.db, row.id)
                 if current is not None and current.state != "deleted":
