@@ -3,7 +3,10 @@ freshness, frame size and the stream's filter for `monitoring=1` (03-api.md sect
 
 from __future__ import annotations
 
+import itertools
 import json
+import time
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -69,8 +72,9 @@ def test_frames_carry_fresh_samples_to_the_orgs_that_see_them(watch: Watch, publ
 
 
 def test_a_work_vm_goes_to_the_session_its_newest_sample_names(watch: Watch, published: MemoryPublisher) -> None:
-    """The frames read the newest sample of each entity through `hub.metric_latest` (`stream.FRESH`) and a work VM's
-    audience from the session that sample names (`stream.WORKVM_AUDIENCE`), never from its older raw samples."""
+    """The frames take the key of each entity's newest sample from `hub.metric_latest` (`stream.FRESH_KEYS`), read that
+    sample by its key (`stream.FRESH`) and a work VM's audience from the session that sample names
+    (`stream.WORKVM_AUDIENCE`), never from its older raw samples."""
     _, before = watch.session(watch.own, watch.mine.default_wg)
     _, now = watch.session(watch.own, watch.hidden)
     watch.sample("workvm", "wvm-0a1b2c3d", watch.own, age=20, session=before, net_rx_bytes=100)
@@ -98,10 +102,13 @@ def test_a_run_publishes_in_slices_with_a_pause_after_each(
     with context.pool.connection() as connection:
         whole = {entity_id for _, entity_id, _ in stream.fresh_samples(connection, watch.now())}
     monkeypatch.setattr(stream, "SLICE", 2)
+    # the job's clock alone (the hub's timing imports its own `time`): every slice measures exactly one second
+    ticks = itertools.count()
+    monkeypatch.setattr(stream, "time", SimpleNamespace(perf_counter=lambda: float(next(ticks)), sleep=time.sleep))
     pauses: list[float] = []
     count = publish_metrics(context, pauses.append)
-    assert len(pauses) == 2  # five entities: slices of 2, 2 and 1, a pause after the first two
-    assert all(pause >= 0 for pause in pauses)
+    # five entities: slices of 2, 2 and 1, after the first two a pause of `YIELD` times the slice's own time
+    assert pauses == [stream.YIELD, stream.YIELD]
     items = metrics(published)
     assert count == len(items) == 3  # one frame per slice and audience
     assert entities(items, watch.mine.id, watch.mine.default_wg) == whole == {*vms, session}

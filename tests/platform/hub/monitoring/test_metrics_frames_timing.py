@@ -7,12 +7,21 @@ The job runs every 15 s in a worker thread of every hub process (`agent_hub.jobs
 process. Its statements used to read the raw samples: the newest sample of every entity of the last 30 s by a `DISTINCT
 ON` over every sample of that window, and the session of each work VM by a `DISTINCT ON` over every raw sample of each
 work VM. On a 1-core work VM with PostgreSQL 16 the second took 59 to 73 ms alone and 110 to 200 ms beside a request,
-and a run of the job 104 to 148 ms. Now both read `hub.metric_latest` (`stream.FRESH`, `stream.WORKVM_AUDIENCE`).
+and a run of the job 104 to 148 ms. Now the keys of the fresh entities come from `hub.metric_latest`
+(`stream.FRESH_KEYS`), `stream.FRESH` reads their samples by those keys, and `stream.WORKVM_AUDIENCE` the session of
+each work VM by the primary key of `hub.metric_latest`.
 
 Measured by the hub's own timing (`agent_hub.http.timing.TIMINGS`, per statement shape, owner = the job): `RUNS` runs
 one after another; printed per statement shape its runs, largest and median, and the largest run of the job. The
 statement budget of the test run fails the test on any one statement over 100 ms; this test asserts it again for the
-job's own statements. No percentile and no average decides."""
+job's own statements. No percentile and no average decides.
+
+`test_the_overview_stays_within_100_ms_while_the_frames_are_built` (#2155): `PAIRS` (30) requests of
+`GET /v1/monitoring/overview`, each started together with one run of the job in a worker thread, measured at the hub
+(`HubTime`); every single request must stay within 100 ms. An unsliced run that overlapped the request pushed it to
+101.2 ms (4 of 30 over) and in another measurement to 134.5 to 179.7 ms on one core; the job now works in slices of
+`stream.SLICE` entities with a pause of `stream.YIELD` times each slice's own time. On a faster machine an unsliced run
+can stay within the bound as well, so the pause itself is pinned by `test_stream.py`."""
 
 from __future__ import annotations
 
