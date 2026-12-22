@@ -407,9 +407,7 @@ async def _body(response: httpx.Response) -> bytes:
     return bytes(found)
 
 
-_CODE_PATH_RE = re.compile(
-    r"/repos/[^/]+/[^/]+/(?:compare/.+|git/blobs/[^/]+|pulls/[0-9]+/files|commits/[^/]+)"
-)
+_CODE_PATH_RE = re.compile(r"/repos/[^/]+/[^/]+/(?:compare/.+|git/blobs/[^/]+|pulls/[0-9]+/files|commits/[^/]+)")
 """The REST answers that carry code: a comparison (its files with patches), a git blob, a pull request's files with
 patches and one commit with its files and patches. Not a commit's check runs or statuses (`commits/{sha}/check-runs`,
 `/status`), which carry none, and not the configuration and text files the rules read at a ref (`contents`): those are
