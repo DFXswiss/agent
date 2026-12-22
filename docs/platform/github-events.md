@@ -95,6 +95,7 @@ They are coordination that [runner-coordination-inventory.md](runner-coordinatio
 | Wait for the checks of a commit (`github.get_checks` with `wait_seconds`) | 10 minutes while the owner's hook is live, else 60 s | yes, the timer is only the fallback | none |
 
 The CI controller reads GitHub itself and takes no delivery: its module names "no webhook" as the decision of 2026-11-30.
+Amended on 2026-12-22: [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) proposes to reverse that decision in its package S10, and [github-request-inventory.md](github-request-inventory.md) lists every request to GitHub with the event that replaces it.
 Each step of its poll asks for a change that an event of the table above reports:
 
 | Step of the poll | Event that reports the same change |

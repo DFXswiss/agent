@@ -68,6 +68,7 @@ ALL = frozenset(
         "hub_pr_merge_handoff",
         "hub_pr_live",
         "merge_criteria_hub",
+        "step_confirmation",
         "run_vm_lifetime",
         "warm_vm_pool",
         "org_subscriptions",
@@ -159,6 +160,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "hub_pr_merge_handoff",
         "hub_pr_live",
         "merge_criteria_hub",
+        "step_confirmation",
         "run_vm_lifetime",
         "warm_vm_pool",
         "org_subscriptions",
@@ -209,6 +211,10 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.HUB_PR_LIVE not in features.KIND_FEATURES.values()
     assert features.MERGE_CRITERIA_HUB == "merge_criteria_hub"
     assert features.MERGE_CRITERIA_HUB not in features.KIND_FEATURES.values()
+    assert (features.STEP_CONFIRMATION, features.STEP_CONFIRMATION in features.KIND_FEATURES.values()) == (
+        "step_confirmation",
+        False,
+    )
     assert features.WARM_VM_POOL == "warm_vm_pool"
     assert features.WARM_VM_POOL not in features.KIND_FEATURES.values()
     assert features.ORG_SUBSCRIPTIONS == "org_subscriptions"
@@ -300,8 +306,8 @@ def test_switches_of_an_environment() -> None:
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, pull_supervision,"
             " pulls_one_page, pulls_stale_by_person, referral, repo_overview, run_vm_lifetime,"
-            " start_device_capacity, start_net_free, task_glance, task_handling, tests_in_run_vm, urgency_quota_pause,"
-            " vm_classes, warm_vm_pool, work_management, work_vm_one_core, workspace_usage",
+            " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, tests_in_run_vm,"
+            " urgency_quota_pause, vm_classes, warm_vm_pool, work_management, work_vm_one_core, workspace_usage",
         ),
         (changed(("features", "warm_vm_pool"), drop=True), "features misses keys: warm_vm_pool"),
         (changed(("features", "fleet_device_hardware"), drop=True), "features misses keys: fleet_device_hardware"),
@@ -468,6 +474,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "hub_pr_merge_handoff",
                 "hub_pr_live",
                 "merge_criteria_hub",
+                "step_confirmation",
                 "run_vm_lifetime",
                 "warm_vm_pool",
                 "org_subscriptions",
