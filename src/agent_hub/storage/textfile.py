@@ -45,12 +45,27 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_requests_total` | counter | `exit`, `caller`, `resource`, `endpoint`, `outcome`, `status` |
 | `agent_hub_github_request_count_failures_total` | counter | - (requests the counter above could not count) |
 | `agent_hub_github_delivery_bytes_total` | counter | `event` (bytes of the stored deliveries' bodies) |
+| `agent_hub_github_hook_unhealthy` | gauge | `hook`, `reason` (1 while a compared webhook is not healthy for it) |
+| `agent_hub_github_hook_compared_age_seconds` | gauge | `hook` (since its list of deliveries was compared) |
+| `agent_hub_github_hook_open_gaps` | gauge | `hook`, `reason` (`failed`, `signature`) |
+| `agent_hub_github_delivery_gaps_total` | counter | `hook`, `reason` (listed deliveries the hub did not hold) |
+| `agent_hub_github_delivery_gaps_closed_total` | counter | `hook`, `closed_by` (`stored`, `expired`, `import`) |
+| `agent_hub_github_redeliveries_total` | counter | `hook`, `outcome` (`asked`, `gone`, `failed`, a failure code) |
+| `agent_hub_github_delivery_lists_total` | counter | `hook`, `outcome` (`ok` or a failure code) |
+| `agent_hub_github_redelivery_seconds_sum`, `_count`, `_max` | counter, gauge | `hook` (listing to stored redelivery) |
 
 The last three are kept in the hub process (`agent_hub.github_calls`, `agent_hub.webhooks.sizes`, ADR-2032 package S0):
 cumulative since its start, no statement; the bytes per delivery are `agent_hub_github_delivery_bytes_total` over
 `agent_hub_github_deliveries_total`, which counts the stored deliveries per event already. The alert rule
 `agent-hub-github-deliveries-fill-disk` fires while the free bytes of the data volume would last fewer than 30 days at
 the stored deliveries' bytes per day of the last six hours (W4 of ADR-1937).
+
+The eight lines of the ledger of GitHub's deliveries (ADR-2032 package S1, `agent_hub.deliveryledger.ledger.lines`):
+the first three from the hooks' rows (`hub.gh_hook_health`, one statement of at most 50 rows), the counters kept in the
+hub process like those of S0. Without a compared hook (the switch `github_delivery_ledger` off) they hold only their
+`HELP` and `TYPE` lines. The alert rule `agent-hub-github-hook-unhealthy` fires while a hook is not healthy for one
+reason for 5 minutes and names the reason; `agent-hub-github-deliveries-lost` fires when a listed delivery could not
+be had again (`expired`) or an import was asked for instead (`import`) within the last hour.
 
 The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above 100 ms
 for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).
@@ -385,6 +400,7 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
     starts the next interval, which the next file shows once this one was written, and a failed write keeps them for
     the next one (`agent_hub.http.timing.Timings.written`)."""
     from agent_hub import github_calls  # noqa: PLC0415 - the counters of ADR-2032 S0, imported where they are written
+    from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
     from agent_hub.webhooks import sizes  # noqa: PLC0415 - as above
 
     now = datetime.fromtimestamp(wall, UTC)
@@ -404,7 +420,7 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             pulls_reads=[*pull_metrics.READ_SECONDS.lines(), *pull_metrics.READ_FAILURES.lines()],
             timings=taken,
             holds=urgency_holds(connection),
-            github_counts=[*github_calls.CALLS.lines(), *sizes.SIZES.lines()],
+            github_counts=[*github_calls.CALLS.lines(), *sizes.SIZES.lines(), *ledger.lines(connection, now)],
         ),
     )
     timing.TIMINGS.written()

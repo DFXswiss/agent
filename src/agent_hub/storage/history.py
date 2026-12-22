@@ -990,6 +990,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the relay's position in the stored GitHub deliveries, moved forward only; the deliveries it passed stay in"
             " github_delivery_raw (ADR-1937 section 4.5, 20261221213000_github_delivery_raw)",
         ),
+        "gh_hook_health": (
+            "cursor",
+            "one row per compared GitHub webhook, replaced by each pass of the ledger job: how far its list of"
+            " deliveries was compared, its walk, its lease and its open gap counts; what it compared stays in"
+            " gh_delivery_gap and github_delivery_raw (ADR-2032 S1, 20261222182000_github_delivery_ledger)",
+        ),
+        "gh_delivery_gap": (
+            "kept",
+            "never deleted; a gap is appended once, its asks counted and closed_at and closed_by set once (ADR-2032 S1,"
+            " 20261222182000_github_delivery_ledger)",
+        ),
         "github_budget_word": (
             "cursor",
             "each executor's newest word on a GitHub budget, replaced by its next report; github_budget_count keeps"

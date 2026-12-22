@@ -83,6 +83,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_calls
+from agent_hub.deliveryledger import listing as ledger_listing
 from agent_hub.dfx_app import boundary
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
@@ -733,6 +734,29 @@ class DfxAppProvider:
                 break
         del token
         return frozenset(found)
+
+    # --- the App's own webhook (ADR-2032 S1) -----------------------------------------------------------------------
+
+    def hook_page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
+        """One page of the list of deliveries of the App's own webhook, with the App's JWT, which needs no permission
+        (`agent_hub.deliveryledger.listing`): GitHub's status, body and `Link` header. Under the provider's rate guard
+        and bounds like every request of it; a failed request raises its `DfxAppError`. Used by the job
+        `deliveryledger.compare` only, never in a request (ADR-1191)."""
+        params: dict[str, str | int] = {"per_page": ledger_listing.PER_PAGE}
+        if cursor is not None:
+            params["cursor"] = cursor
+        status, headers, body = self._send(
+            "GET", ledger_listing.DELIVERIES_PATH, f"Bearer {app_jwt(self._app, self._clock())}", params=params
+        )
+        return status, body, headers.get("link")
+
+    def hook_redeliver(self, attempt_id: int) -> int:
+        """Ask GitHub to send the App webhook's attempt `attempt_id` again, with the App's JWT (`hook_page`); GitHub's
+        status. A redelivery is a write at GitHub that this hub's job sends as the central executor of E-93 point 7."""
+        status, _headers, _body = self._send(
+            "POST", ledger_listing.attempts_path(attempt_id), f"Bearer {app_jwt(self._app, self._clock())}"
+        )
+        return status
 
     # --- the head read installation --------------------------------------------------------------------------------
 

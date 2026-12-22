@@ -260,6 +260,12 @@ the web client `/o/:org/pulls` shows every view of the open pull requests and th
 hub takes the query `person` of `GET /v1/workgroups/{wg}/pr-links`, which keeps only the links of that responsible
 person in the rows, `counts` and `stale_people` (`agent_hub.contexts.store.list_links`). Off, the query is no parameter
 of the route and the pages are as before; nothing is recorded behind the switch."""
+GITHUB_DELIVERY_LEDGER = "github_delivery_ledger"
+"""The ledger of GitHub's deliveries (ADR-2032 package S1, W3 of ADR-1937, `agent_hub.deliveryledger`): the job
+`deliveryledger.compare` compares the list of deliveries of every App webhook the hub may list with the stored
+deliveries every 30 seconds, asks GitHub to redeliver each missing one and writes `hub.gh_hook_health` and
+`hub.gh_delivery_gap`, and the route `GET /v1/platform/github-mirror` shows them. Off, the job sends nothing and writes
+nothing, and the route does not exist; the rows written while it was on stay stored."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -304,6 +310,7 @@ FEATURES = (
     HEAD_READ_INSTALLATION,
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
+    GITHUB_DELIVERY_LEDGER,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

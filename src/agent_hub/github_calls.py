@@ -15,15 +15,18 @@ is one request.
 | `reader` | E1 | `pulls.github_app.GitHubApp._send`: the reader App's GraphQL, conditional REST and token exchange |
 | `dfx_app` | E2 | `dfx_app.provider.DfxAppProvider._exchange`: every request of the App "DFX Agent" |
 | `installation` | E3 | `github_access._AppHttp`: the token mint and the installed repositories of the reader App |
+|  |  | and, since ADR-2032 S1, the list and redelivery of the reader App's webhook (`AppHookDeliveries`) |
 | `merge_writer` | E4 | `merging.github_writer.AppWriter`: the merge executor's reads and writes |
 | `release_facts` | E5 | `release.facts.Reader.read_one`: the release facts' GraphQL read |
 
 E6 (`prflow.live.GitHubWriter._call`) has no client of its own: its injected call can only be built on one of these
-clients, and no code binds one yet (`hub.md`, second finding), so its requests count under the exit of the client it
-is built on, with the caller `job prflow.live`. E7 to E9 (the legacy hub's person token, the platform CLI and `pr who`)
-run in other processes, spend no budget of the platform (plan section 6.1) and are not counted here.
-`tests/platform/hub/test_github_calls_exits.py` fails on any `httpx` client of `src/agent_hub` that is not built
-inside `counted` and is not one of the named clients of other services, and on any other way to send with httpx.
+clients, and no code binds one yet (`hub.md`, second finding), so its requests count under the exit of the client it is
+built on, with the caller `job prflow.live`. The ledger of ADR-2032 S1 (`agent_hub.deliveryledger`) has no client of its
+own either: it lists and redelivers through E2 and E3, with the caller `job deliveryledger.compare`. E7 to E9 (the
+legacy hub's person token, the platform CLI and `pr who`) run in other processes, spend no budget of the platform (plan
+section 6.1) and are not counted here. `tests/platform/hub/test_github_calls_exits.py` fails on any `httpx` client of
+`src/agent_hub` that is not built inside `counted` and is not one of the named clients of other services, and on any
+other way to send with httpx.
 
 The labels:
 

@@ -745,6 +745,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery_relay": ("latest", "one row: how far the relay handed the stored deliveries on (ADR-1937)"),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
+        "gh_hook_health": ("latest", "one row per GitHub webhook whose list of deliveries the hub compares (ADR-2032)"),
+        "gh_delivery_gap": (
+            "record",
+            "one row per listed GitHub delivery the hub did not hold, closed once and never deleted (ADR-2032 S1,"
+            " E-66): it grows with the deliveries GitHub could not deliver and the refusals of the webhook route",
+        ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
         "github_owner_word": ("latest", "one row per executor and GitHub owner with an active hook (ADR-1051)"),

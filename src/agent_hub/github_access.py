@@ -427,6 +427,49 @@ class InstalledRepositories(_AppHttp):
             return None
 
 
+class AppHookDeliveries(_AppHttp):
+    """The list of deliveries of the installation's App's own webhook and their redelivery, with the App's JWT, which
+    needs no permission (ADR-2032 S1, `agent_hub.deliveryledger.listing.Source`): `page` answers GitHub's status, body
+    and `Link` header, `redeliver` GitHub's status; a request that GitHub does not answer is `listing.Failed`
+    (`unreachable`). Counted as every request of this client (`github_calls.INSTALLATION`, resource `app`)."""
+
+    kind = "app"
+
+    @property
+    def hook(self) -> str:
+        """`app:<App ID>`: the App has one webhook."""
+        return f"app:{self._installation.credentials.app_id}"
+
+    def page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
+        import httpx  # noqa: PLC0415
+
+        from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
+
+        params: dict[str, str | int] = {"per_page": listing.PER_PAGE}
+        if cursor is not None:
+            params["cursor"] = cursor
+        try:
+            answer = self._client.get(
+                listing.DELIVERIES_PATH, params=params, headers={"Authorization": f"Bearer {self._jwt()}"}
+            )
+        except httpx.HTTPError:
+            raise listing.Failed("unreachable") from None
+        return answer.status_code, answer.content, answer.headers.get("link")
+
+    def redeliver(self, attempt_id: int) -> int:
+        import httpx  # noqa: PLC0415
+
+        from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
+
+        try:
+            answer = self._client.post(
+                listing.attempts_path(attempt_id), headers={"Authorization": f"Bearer {self._jwt()}"}
+            )
+        except httpx.HTTPError:
+            raise listing.Failed("unreachable") from None
+        return answer.status_code
+
+
 class _Process:
     """The installation and its scope of this hub process, made once from the configuration."""
 

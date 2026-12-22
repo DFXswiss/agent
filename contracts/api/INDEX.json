@@ -5093,6 +5093,23 @@
       "owner": "ADR-798"
     },
     {
+      "method": "GET",
+      "path": "/v1/platform/github-mirror",
+      "name": "platform-github-mirror",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-github-mirror.request.json",
+      "response": "api/platform-github-mirror.response.json",
+      "read_resource": "platform.github_mirror",
+      "streaming": false,
+      "owner": "ADR-2032"
+    },
+    {
       "method": "POST",
       "path": "/v1/platform/github-hooks/{id}/retire",
       "name": "platform-github-hooks-retire",
