@@ -95,8 +95,9 @@ PASS_AT = datetime(2027, 1, 15, 8, 0, tzinfo=UTC)
 
 class Reader:
     """The hub's App client over `repo`, reading the rule as now or as before (every path probed). Each `rule` is the
-    build of a pass of its own, so it reads through a new `hubfacts.AppRead`, as `build_due` makes one per pass;
-    `builds` reads several builds of one pass through one `AppRead`."""
+    build of a `build_due` call of its own, so it reads through a new `hubfacts.AppRead`, as every `build_due` call
+    makes one (the urgent builds and the other builds of a reader pass each have their own); `builds` reads several
+    builds of one `build_due` call through one `AppRead`."""
 
     def __init__(self, key: rsa.RSAPrivateKey, repo: Repo, *, before: bool, monkeypatch: pytest.MonkeyPatch) -> None:
         credentials = AppCredentials(app_id=42, installation_id=77, key=key)
@@ -113,7 +114,7 @@ class Reader:
         return found[0], sent
 
     def builds(self, count: int) -> tuple[list[tuple[str, str] | None], list[tuple[str, int]]]:
-        """The text and path found by `count` builds of one pass, and the answers they got together."""
+        """The text and path found by `count` builds of one `build_due` call, and the answers they got together."""
         start = len(self.repo.sent)
         read = hubfacts.AppRead(self.app, lambda: PASS_AT)
 
@@ -214,12 +215,13 @@ def test_a_repository_without_github_keeps_its_one_404(key: rsa.RSAPrivateKey, m
     assert before.rule() == (None, [(HIDDEN, 404), (ROOT, 404), ("docs/CONTRIBUTING.md", 404)])
 
 
-def test_the_builds_of_one_pass_ask_once_before_and_now(
+def test_the_builds_of_one_build_due_call_ask_once_before_and_now(
     key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`hubfacts.AppRead` keeps every answer of a pass for `MEMO_S`, a `404` too (#2076): the five builds of one pass
-    cost the counted `404` of `.github/CONTRIBUTING.md` once before, and now the listing once instead. So the saving is
-    one counted `404` per pass with a build of the base, not per build."""
+    """`hubfacts.AppRead` keeps every answer of its `build_due` call for `MEMO_S`, a `404` too (#2076): the five builds
+    of one call cost the counted `404` of `.github/CONTRIBUTING.md` once before, and now the listing once instead. So
+    the saving is one counted `404` per `build_due` call with a build of the base (the urgent builds and the other
+    builds of a reader pass each read through their own `AppRead`), and again after `MEMO_S`, not per build."""
     now, before = pair(key, {ROOT: "Rule one.", WORKFLOW: "on: push"}, monkeypatch)
     now.rule()
     before.rule()
