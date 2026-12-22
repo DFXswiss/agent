@@ -453,6 +453,11 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Statements and waits the hub records 82.5 per page before, 75.8 after; the longest statement or wait at most 3.8 ms before and 3.4 ms after; 0 of 72 pages over 100 ms on either side.
 - A page of 50 tasks now costs about what a page of 5 tasks cost before, since it closes no more tasks than one of 5: mean at the hub 19.8 to 22.4 ms after, against 18.8 to 21.0 ms for a page of 5 tasks before.
 - First page of 50 tasks: since #1633 head e58e0aad both completing-page tests hold their first page, the first request of the hub app, to the bound like every other page; on a work VM with 4 cores it took 43.0 ms (completing pages) and 40.3 ms (watched merges), against at most 28.9 ms for every other page of that run, so the first page is the slowest of a run.
+- #1958 (ADR-1417 addendum "Every open pull request") changes the read of #1468 behind the call (`agent_hub.coordinator.carry._CARRIED`): it also reads the states kept under the driver state's `others`, each at its own head, through a lateral `jsonb_each`.
+  `tests/platform/hub/coordinator/test_coordinator_timing.py::test_the_carried_runs_of_a_kept_pull_request_stay_below_100_ms`: a merged pull request kept under `others` of a task with 20 kept pull requests, each with two carried runs, beside 50,000 links of other tasks, 200 calls each on one 1-core work VM with PostgreSQL 16.
+  The statement before #1958 (which finds no kept state) max 0.8 ms, median 0.1 ms; after it max 0.6 ms, median 0.1 ms.
+  The four timing tests of `test_merge_obligations_timing.py` pass at the head of #1958 on the same VM.
+  Their figures there: reports with review facts first 20.8 to 28.3 ms, repeated 5.7 to 10.3 ms; completing pages at the hub at most 28.7 ms after the first page (51.5 ms); watched merges at most 23.3 ms after the first page (37.6 ms).
 - Volume: the two completing-page tests (`test_a_page_whose_tasks_complete_answers_within_100_ms` and the #1428 test above) seed production's volume (`VOLUME` and `OWN`); the other tests of this entry use the test's own seeded workgroup, not a production-like volume.
 - State: a violation, because pages over 100 ms were measured on develop 5cd8232 and in CI on 60392bf9 and on the release runners (run 50292134000); the later figures are on single work VMs, so the entry stays until a measurement at production-like volume in CI on the release runners, first pages included, shows that the call holds.
 - Repair: #1633 (closes beyond 5 tasks moved to the job, about a third less time per page of 50 tasks on the work VM); whether that holds on the release runners is not shown until their job `timing` measured it.
@@ -825,6 +830,18 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Repair: of the coordinator's repetition only, #1724 (merged 2026-12-19) answers it from the route's read without the lock; on one 4-core work VM durable commits 1 → 0, WAL median 520 → 0 B, statements 13 to 14 → 11 to 12, slowest 27.5 → 5.7 ms (figures below).
 - The repair is not measured on CI yet: the call stays a violation until the job `timing` of `platform-runner` measures it within the bound.
 - Measured: 2026-12-18 by GitHub's runners in the runs above (the CI figures); the work VM figures by #1417 and the repair's figures by #1724, each on a work VM with 4 cores.
+- #1958 (ADR-1417 addendum "Every open pull request") changes the coordinator's statements of both routes: the listing also reads the jobs under the driver state's `others`, the outcome finds a job there.
+  On one 1-core work VM with PostgreSQL 16, `tests/platform/hub/coordinator/test_coordinator_timing.py` with each of the 100 tasks keeping an older pull request with an undelivered job under `others`.
+  Max, p99 and median in ms, with the listing ordered by each task's oldest undelivered job: `GET /v1/device/notices` 13.2, 9.8, 7.6; `held` 1.9, 1.9, 1.5; `delivered` 3.1, 3.0, 2.3; its repetition 2.1, 2.1, 1.5; `delivered` of an older pull request's job 3.3, 2.9, 2.3.
+  Not measured on CI yet, so the call stays a violation.
+  The sweep's decision holds the mode's row that `POST /v1/device/notices/{id}` waits on for at most 50 ms, so #1958 also measures its new statements and decisions.
+  The scene: a task with 5 pull requests beside 50,000 links of other tasks and a reader that cannot read the repository (each wait reads its own reason), 200 calls each on the same work VM (`test_a_task_with_several_open_pull_requests_stays_below_100_ms`).
+  Max and median in ms, one line each:
+  - the open pull requests of the task (`_OPEN`): 2.3, 0.5;
+  - the reason of one of them (`_WHY` narrowed): 0.2, 0.1;
+  - the whole decision, written, with its audit rows last: 3.7, 2.1;
+  - a decision in which a kept pull request is closed (`_ONE`, its facts and its `closed`) and another kept one's link is gone (`_ONE` alone): 3.4, 1.4;
+  - a decision whose wake starts a main session (every read before the start, only the write and the rows after it): 15.0, 7.2.
 - Until #1734 this entry was P4 (partly measured); its record follows.
 - Calls: `GET /v1/device/notices` and `POST /v1/device/notices/{id}` (held, refused, delivered, a repeated delivered) of a device with 100 listed notices, beside 220,000 delivered monitor notices, 202,000 ended main sessions and 2,000 hosted orchestrators of other users.
 - Measured 2026-12-16 for #1417 on one 4-core work VM, interleaved base, head, base, head over four rounds, 100 warm requests per route and run (a copy of `_measure` that keeps every request's duration), so 400 per route and side, `tests/platform/hub/monitorops/test_notices_timing.py` (kind `monitor`), base 5f61542 (the merge base of #1417) and head ed2d707.
