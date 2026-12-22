@@ -37,8 +37,6 @@ GIB = 1024
 FULL = {**ROOM, disk.ROOM: 0, disk.RECLAIM: 0, disk.MAX: 60 * GIB}
 """The session's device of #4234 (the scene of #1776): two work VMs of 50 GiB took its quota; no work VM fits now."""
 ROOMY = {**ROOM, disk.ROOM: 150 * GIB, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
-runplace = work.store
-"""The placement record of #1776 (`agent_hub.runplace.store`): its lease and its hold."""
 
 
 @pytest.fixture
@@ -278,12 +276,12 @@ def test_a_silent_target_loses_its_placement_and_the_start_is_placed_again(scene
     _, session = scene.task(state="working")
     scene.desk.online(scene.short, FULL)
     first = poll(scene, session)["placement_id"]
-    scene.desk.hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
+    scene.desk.hub.clock.advance(int(work.ATTEMPT_LEASE.total_seconds()) + 1)
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, ROOMY)
     assert poll(scene, session) == {"state": "waiting"}  # `B` is held back for the ticket after its loss
-    assert placements(scene, session)[0][2:4] == ("lost", runplace.REASON_LOST)
-    scene.desk.hub.clock.advance(int(runplace.REFUSAL_HOLD.total_seconds()) + 1)
+    assert placements(scene, session)[0][2:4] == ("lost", work.REASON_LOST)
+    scene.desk.hub.clock.advance(int(work.REFUSAL_HOLD.total_seconds()) + 1)
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, ROOMY)
     again = poll(scene, session)

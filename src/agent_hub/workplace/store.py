@@ -65,6 +65,11 @@ REASON_CANCEL = frozenset({"released", "stopped", "session_ended", "task_closed"
 """Why the source ends its placement (`cancel`): the VM's release or stop, the end of its session or task, or the
 source's restart."""
 SESSION_ENDED = store.SESSION_ENDED
+ATTEMPT_LEASE = store.ATTEMPT_LEASE
+"""How long a target has between two reports of a placement before the hub counts it `lost` (as a placed run's)."""
+REFUSAL_HOLD = store.REFUSAL_HOLD
+"""How long a device that refused or lost a ticket's placement is left out of that ticket's placement."""
+REASON_LOST = store.REASON_LOST
 PHASE = "calls"
 """The phase of the placement's stream that carries the session's calls (`admitted_calls`)."""
 
