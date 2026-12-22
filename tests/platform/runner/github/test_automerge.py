@@ -32,6 +32,7 @@ from agent_runner.github import (
     pull_update,
     ready_rule,
     ready_shapes,
+    review2_decision,
     review_rule,
 )
 from agent_runner.github.a38 import Transient
@@ -661,7 +662,10 @@ def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
 
 def test_a_review_2_of_another_model_than_the_policy_names_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1153 (#1087): the shipped policy names the model of Review 2 for `develop`; a clean second run of another
-    model does not count - `missing`, also for a one-review opener. A base it names none for takes any."""
+    model does not count - `missing`, also for a one-review opener. A base it names none for takes any. Since ADR-1882
+    the base also names a preferred model, so the hub's decision of the model is held as the device took it
+    (`review2_decision`); without one the policy names no model on the device."""
+    monkeypatch.setattr(review2_decision, "_HELD", [{"develop": "claude-fable-5-2"}])
     guard_world(monkeypatch)
     other = [{**lane, "model_number": "claude-opus-5-5"} for lane in FABLE_LANES]
     monkeypatch.setattr(
