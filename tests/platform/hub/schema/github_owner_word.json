@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["owner", "text"],
+    ["open_changes", "integer"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["owner", "device_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

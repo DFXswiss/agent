@@ -1,0 +1,36 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["task_id", "uuid"],
+    ["user_id", "uuid"],
+    ["started_at", "timestamp with time zone"],
+    ["seconds", "integer"],
+    ["created_at", "timestamp with time zone"],
+    ["created_by", "uuid"],
+    ["voided_at", "timestamp with time zone"],
+    ["voided_by", "uuid"],
+    ["replaces_id", "uuid"]
+  ],
+  "unique": [
+    "replaces_id) WHERE (replaces_id IS NOT NULL"
+  ],
+  "indexes": [
+    "(task_id, created_at DESC, id DESC)",
+    "(task_id) INCLUDE (seconds) WHERE (voided_at IS NULL)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the work logs of a task (ADR-906 section 9, migration 20261214072516_work_logs): IDs, seconds and times; a log",
+      "is voided or replaced, never changed or deleted (E-66)"
+    ],
+    "unique": [
+      "ADR-906 section 9, migration 20261214072516_work_logs: a log is replaced at most once"
+    ],
+    "indexes": [
+      "ADR-906 section 9, migration 20261214072516_work_logs: the logs of a task newest first, and the live logs",
+      "with their seconds for the sums"
+    ]
+  }
+}

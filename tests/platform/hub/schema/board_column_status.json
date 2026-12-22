@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["board_id", "uuid"],
+    ["column_id", "uuid"],
+    ["org_id", "uuid"],
+    ["status_id", "uuid"],
+    ["category", "text"],
+    ["added_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

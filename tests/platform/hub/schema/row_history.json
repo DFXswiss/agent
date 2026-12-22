@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["table_name", "text"],
+    ["op", "text"],
+    ["row_key", "jsonb"],
+    ["old_values", "jsonb"],
+    ["sel_kind", "text"],
+    ["sel_id", "uuid"],
+    ["changed_at", "timestamp with time zone"],
+    ["xact", "bigint"]
+  ],
+  "indexes": [
+    "(table_name, changed_at)",
+    "(sel_kind, sel_id)",
+    "(((row_key ->> 'id'::text))) WHERE ((table_name = 'credential'::text) AND (op = 'delete'::text))"
+  ],
+  "writer": ["SELECT"],
+  "keep": true,
+  "notes": {
+    "columns": [
+      "what the hub deletes or overwrites (rule E-66, migration 20261210092540_row_history)"
+    ],
+    "indexes": [
+      "the keep tables by table and time and by their export selection (rule E-66, migration",
+      "20261210092540_row_history), the archives by their export key (migration 20261210092541_removed_archives)",
+      "the owner of a removed credential record for the history of its cascade children (`github_app`)"
+    ]
+  }
+}

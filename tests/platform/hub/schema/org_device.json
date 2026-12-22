@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["device_id", "uuid"],
+    ["assigned_seq", "integer"],
+    ["unassigned_seq", "integer"]
+  ],
+  "primary_key": ["org_id", "device_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "resource choice (KOR-41, ADR-075, migration 0020)"
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["seq", "bigint"],
+    ["id", "uuid"],
+    ["author_id", "uuid"],
+    ["epoch", "integer"],
+    ["created_at", "timestamp with time zone"],
+    ["ct_bytes", "integer"],
+    ["header", "jsonb"],
+    ["ct", "bytea"],
+    ["sig", "bytea"],
+    ["deleted_at", "timestamp with time zone"],
+    ["deleted_as", "text"],
+    ["deleted_by", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

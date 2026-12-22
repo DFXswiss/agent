@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["hour", "timestamp with time zone"],
+    ["session_id", "uuid"],
+    ["task_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["source", "text"],
+    ["model_id", "text"],
+    ["price_id", "bigint"],
+    ["quantity", "bigint"],
+    ["value_micro_usd", "bigint"],
+    ["spread", "boolean"]
+  ],
+  "primary_key": ["hour", "session_id", "source", "model_id", "price_id", "spread"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the computed costs per UTC hour (ADR-1010 section 4, migration 20261212093011_cost_hour)"
+    ],
+    "primary_key": [
+      "ADR-1010 section 4"
+    ]
+  }
+}

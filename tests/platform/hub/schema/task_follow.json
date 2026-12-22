@@ -1,0 +1,34 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["topic_id", "uuid"],
+    ["requested_by", "uuid"],
+    ["requested_at", "timestamp with time zone"],
+    ["state", "text"],
+    ["attempts", "integer"],
+    ["next_at", "timestamp with time zone"],
+    ["finished_at", "timestamp with time zone"],
+    ["reason", "text"],
+    ["frames", "boolean"],
+    ["generation", "bigint"],
+    ["requested_kind", "text"],
+    ["rule_id", "uuid"],
+    ["run_id", "uuid"]
+  ],
+  "indexes": [
+    "(next_at, task_id) WHERE (state = 'running'::text)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the follow of a parent's sub-tasks after its move to another topic, one row per parent (inventory V39, migration",
+      "20261222125420_task_follow); the requester of a follow a rule's action caused: the hub, with the rule",
+      "and the run (WM-14, migration 20261222223457_task_follow_requester)"
+    ],
+    "indexes": [
+      "inventory V39, migration 20261222125420_task_follow: the running follows in the order the job takes them"
+    ]
+  }
+}
