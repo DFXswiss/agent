@@ -73,6 +73,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Class `M6`, sold to every organization: 1/2048 MiB/15 GiB, 2/4096/30, 4/8192/60, 8/16384/120 and 12 cores with all the VM memory of the device and 180 GiB (the runner gives the 12-core VM 24576 MiB today, ADR-1085 "What stays open").
   Class `M5`, the operator's own workspace devices (never sold, never charged, handed out several times over as before): 1/2048/15, 2/4096/30, 4/8192/60, 8/16384/120 and 16/49152/240 (15 GiB of disk per core as on `M6`, ADR-1085 addendum of 2026-12-19).
   The class is the device's, as the hub names it (the class of the chip of the device's hardware name, or the one a platform operator chose; 05-runner.md §1.3); a request names only cores - 12 cores only on M6, 16 only on M5 - and a declaration (§2.1) may name only the RAM and disk of that size in its device's table.
+  The catalogue stays the list of what a VM can be; which of its sizes a work VM may have is a rule of the hub on top of it: one core for the ordinary work VMs while `work_vm_one_core` is on (§12.0a), and one core for every work VM, the test VM of `test.run` included, while `work_vm_one_core_all` is on (§12.0b, the owner's decision of 2026-12-22).
   The size names `standard`, `large` and `xlarge` are no input any more; stored rows and events keep them, readers still show them.
   Every invalid size is `vm_size_invalid` at once, whose message starts with the fixed sentence of `vm_size.SENTENCE` and ends with one reason (`cores missing` for a declaration without cores or while the hub names no default, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from the cores`, `size names are gone: <name>`).
   More cores than `AGENT_RUNNER_WORKVM_MAX_CPUS` (1-16, default 8) is `limit_exceeded`.
@@ -1335,6 +1336,23 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   hub session; task 01a297b9) gets one sample of state `deleted`, so the overviews drop it at once instead of after
   their 15 minutes; a VM whose deletion failed (`deleting`) or whose runner went silent gets none and stays until then.
   The hub records test VMs in `hub.test_vm`.
+
+### 12.0b Every work VM at one core, test.run included (E-96, ADR-2054)
+- The owner's decision of 2026-12-22, in the owner's words: "das ist ein problem, es sollen nur 1 core arbeits vm
+  erlaubt sein".
+- While the switch `work_vm_one_core_all` is on, the device state names `work_max_cpus` 1 also when
+  `work_vm_one_core` is off, and `work_cap_scopes` names `task`, `session`, `browser` and `run`
+  (`agent_hub.sessions.work_cap`); never `ci` or `login`.
+- The runner holds the test VM of one `test.run` to that cap on the paths of section 12.0a (`size_for` of
+  `testrun._choice`, `obtain`): a larger `cpus` or resource declaration (`agent-resources`, also with `memory` or
+  `disk`) is refused with `vm_size_invalid` before the run's VM starts, naming each source and its cores and the rule.
+- The hub's admission of work starts (`POST /v1/device/work-start`, `agent_hub.capacity.starts`) answers a ticket of
+  the kind `work` above one core with `impossible`, the reason `cap`, `cpus`, `max_cpus` and a message that names the
+  rule, whatever the device asks; the runner shows it as `workvm_unavailable` with that message, not retryable.
+  A ticket of the kind `ci` is judged as before.
+- One core and a request without a size are unchanged; nothing is rounded down.
+- The context line `Work VM size: ...` names the rule and that `test.run` is capped too while the hub names `run`.
+- A test that cannot run on one core and 2 GiB of RAM is an open decision of the owner.
 
 ### 12.1a Agent tests run in a test VM (E-90, ADR-1594)
 - The hub names the test programs in the device state (`test_rule`, `agent_hub.sessions.test_rule`) while the switch

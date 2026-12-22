@@ -140,7 +140,7 @@ def test_without_the_switch_a_larger_start_is_judged_as_before(scene: Moves, cpu
     `work_vm_one_core` on the runner holds the ordinary scopes to one core itself and leaves `test.run` its sizes)."""
     _, session = scene.task(state="working")
     answer = client_answer(scene, session, cpus)
-    assert answer["state"] in ("grant", "waiting"), answer
+    assert answer["state"] in ("grant", "waiting", "moving"), answer  # the placement of before decides
     assert answer.get("reason") != "cap"
     assert tickets(scene, session)[0][:2] == (cpus, "work")
 

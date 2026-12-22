@@ -98,6 +98,9 @@ The review does not change files.
   Session, work, test, browser, subagent and pool VMs and CI runs are treated identically.
   Never offer a size other than the sizes of the class table, never keep a list of sizes outside the catalogue, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding or fallback for a request; an invalid size is refused at once),
   never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
+  A work VM has exactly 1 core while the hub says so (owner decision of 2026-12-22, [KONZEPT E-96](docs/platform/KONZEPT.md#e-96), [ADR-2054](docs/platform/adr/2054-every-work-vm-has-one-core-test-run-included.md)).
+  While the switch `work_vm_one_core_all` is on, every work VM - task, session, subagent and browser VM and the test VM of `test.run` - has 1 core, and only the VM of a CI check keeps the sizes of the class table.
+  Never offer, declare or round to a larger work VM then, and never let a device decide the cap: the hub names it and refuses a larger work start.
 - **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): a general rule of the owner, in the owner's words: „der hub darf nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“
   All data the hub receives that is informative or useful in any way is under a complete deletion ban.
   Never build anything that makes the hub delete such data.

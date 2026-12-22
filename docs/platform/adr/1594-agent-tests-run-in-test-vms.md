@@ -107,3 +107,9 @@ Owner expects one core sufficient for ~90% after offloading tests (hypothesis, n
 ## Amendment of 2026-12-19 (ADR-1836)
 
 While the switch `work_vm_one_core` is on, the development VM keeps exactly one core by the hub's cap, not only by its default: a larger size is refused, and the test VM of `test.run` keeps the sizes of the class table ([ADR-1836](1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md)).
+
+## Amendment of 2026-12-22 (ADR-2054)
+
+While the switch `work_vm_one_core_all` is on, the test VM of `test.run` has exactly one core as well, by the owner's decision of 2026-12-22 ([KONZEPT E-96](../KONZEPT.md#e-96), [ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md)).
+A larger `cpus` or declaration of a test run is refused with `vm_size_invalid` before its VM starts.
+The example of `test.run` in the harness rules names no `cpus` any more, so a copied example is valid whatever the switch says (section 4 above).

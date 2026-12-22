@@ -317,11 +317,14 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   32 GB of RAM, or lets a customer choose the hardware (E-84 and E-79, [KONZEPT](docs/platform/KONZEPT.md#e-84),
   [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
   Not a defect either, the owner's amendment of E-84 point 3 of 2026-12-19: while the switch `work_vm_one_core` is on, an ordinary work VM (task, session, subagent and browser VM) has exactly 1 core, and the test VM of one `test.run` and the VM of one CI check keep the sizes of the class table (pull request 1836, its ADR-1836).
+  Not a defect either, the owner's decision of 2026-12-22 ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96), [ADR-2054](docs/platform/adr/2054-every-work-vm-has-one-core-test-run-included.md)), which amends that amendment.
+  While the switch `work_vm_one_core_all` is on, every work VM has exactly 1 core, the test VM of one `test.run` included, and the hub refuses a larger work start; only the VM of one CI check keeps the sizes of the class table.
   Not a defect: the old size names in stored history and in the translation of an old device setting that ADR-1085
   names.
   Not a defect either, the default of E-84 point 2 (owner decision of 2026-12-15): default = 1 core when no size is
   given - a VM request that names no cores and no resource declaration gets 1 core, for every guest, named by the hub
   and only applied by the device; an invalid size is still refused at once.
+- A change offers a work VM, the test VM of `test.run` included, more than 1 core on any path while the switch `work_vm_one_core_all` is on, rounds a larger request down instead of refusing it, or lets a device decide the cap instead of the hub ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96)).
 - A change records an exception to E-62, E-76, E-78, E-79 or E-84, weakens their text, adds an entry to `SERVICES` or
   `DEVIATIONS` of `tests/platform/test_runner_only_hosts_vms.py` or removes one from its `RULE_TEXTS`.
   Only the owner
