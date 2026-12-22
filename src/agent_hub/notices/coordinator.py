@@ -5,7 +5,9 @@
   `agent_hub.coordinator.store.step`), with the hub's text (`agent_hub.coordinator.texts.text`). `prompt_id` is derived
   from the job and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over to the same session is
   the same prompt and the guest takes it once. The job of every other open pull request of the task (the driver
-  state's `others`, ADR-1417 addendum "Every open pull request") is listed the same way, each its own prompt.
+  state's `others`, ADR-1417 addendum "Every open pull request") is listed the same way, but one job of a task at a
+  time: its oldest undelivered one, and none while a job of the task delivered after the session's newest transition
+  has its turn still running (`_next`), so a second job never ends the turn of the first early.
 - `outcome`: `delivered` sets the job's `delivered_at` once (`agent_hub.coordinator.store.delivered`); `held` and
   `refused` change nothing - the job stays listed. A job that is no job of the task's newest or of another open pull
   request of it (ADR-1417 addendum "Every open pull request"), of a session the device runs, is `404 not_found`. A
@@ -28,7 +30,7 @@ import psycopg
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator import store, texts
-from agent_hub.coordinator.machine import State
+from agent_hub.coordinator.machine import Order, State
 from agent_hub.errors import HubError, busy
 
 KIND = "coordinator"
@@ -41,7 +43,11 @@ _NEWEST = (
 _UNDELIVERED = "jsonb_typeof({state} -> 'order' -> 'delivered_at') = 'null'"
 """A state with a job whose `delivered_at` is not set (`null` only for an order object that names it so)."""
 _LISTED = (
-    f"SELECT tm.task_id, tm.driver_state, s.id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
+    "SELECT tm.task_id, tm.driver_state, s.id,"
+    # when the hub received the session's newest transition (the hub's clock, as `delivered_at`): a job delivered after
+    # it has its turn still running
+    " (SELECT max(st.received_at) FROM hub.session_transition st WHERE st.session_id = s.id)"
+    f" FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND s.device_id = %s AND s.state = ANY(%s)"
     f" AND ({_UNDELIVERED.format(state='tm.driver_state')} OR EXISTS (SELECT 1 FROM"
     f" jsonb_each(coalesce(tm.driver_state -> '{store.OTHERS}', '{{}}'::jsonb)) o"
@@ -65,27 +71,44 @@ def _states(value: dict[str, Any]) -> list[State]:
 
 def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
     """At most `limit` jobs the device is to hand now (module docstring), the oldest first: the room the route's answer
-    leaves (`routes._listed`); none for a `limit` below one. A task with several open pull requests may have a job for
-    each; every one is listed, each its own prompt."""
+    leaves (`routes._listed`); none for a `limit` below one. One job of a task at a time (`_next`): a task with several
+    open pull requests that each have a job hands its oldest one, and the next one only once the session's turn of that
+    job has ended (ADR-1417 section 3: one bounded job at a time; Review 2 of #1958)."""
     rows = connection.execute(_LISTED, (store.MODE, device, list(store.TURN_ENDED), max(limit, 0))).fetchall()
     found: list[tuple[datetime, dict[str, Any]]] = []
-    for _task, value, session in rows:
-        for state in _states(value):
-            order = state.order
-            if order is None or order.delivered_at is not None:
-                continue
-            item = {
-                "id": str(order.id),
-                "kind": KIND,
-                "session_id": str(session),
-                "prompt_id": str(prompt_id(order.id, session)),
-                "text": texts.text(order, cast(str, state.repo), cast(int, state.number)),
-                "line": LINE,
-                "covers": [str(order.id)],
-            }
-            found.append((order.at, item))
-    found.sort(key=lambda pair: pair[0])  # the oldest job first, whichever pull request of its task it is of
+    for _task, value, session, entered in rows:
+        state = _next(_states(value), session, entered)
+        if state is None:
+            continue
+        order = cast(Order, state.order)
+        item = {
+            "id": str(order.id),
+            "kind": KIND,
+            "session_id": str(session),
+            "prompt_id": str(prompt_id(order.id, session)),
+            "text": texts.text(order, cast(str, state.repo), cast(int, state.number)),
+            "line": LINE,
+            "covers": [str(order.id)],
+        }
+        found.append((order.at, item))
+    found.sort(key=lambda pair: pair[0])  # the oldest job first, of the tasks the device runs
     return [item for _at, item in found[: max(limit, 0)]]
+
+
+def _next(states: list[State], session: UUID, entered: datetime | None) -> State | None:
+    """The state whose job the task's session is to take now: none while a job of the task was delivered to this
+    session after the hub received its newest transition (`entered`, the hub's clock as `delivered_at`) - that job's
+    turn still runs, and a second prompt would end it early (Review 2 of #1958); a job counted delivered by its result
+    (`machine._unconfirmed`, no session) holds nothing -; else the state of the task's oldest undelivered job."""
+    delivered = [
+        s.order.delivered_at
+        for s in states
+        if s.order is not None and s.order.delivered_at is not None and s.order.session_id == session
+    ]
+    if delivered and (entered is None or max(delivered) >= entered):
+        return None
+    waiting = [s for s in states if s.order is not None and s.order.delivered_at is None]
+    return min(waiting, key=lambda s: cast(Order, s.order).at) if waiting else None
 
 
 def outcome(

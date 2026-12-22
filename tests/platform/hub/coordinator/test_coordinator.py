@@ -9,6 +9,7 @@ import json
 import re
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -727,6 +728,8 @@ def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     assert newest.order is not None
     assert (newest.number, newest.order.kind, newest.order.head) == (newer, "review_1", newer_head)
     assert newest.rounds == 0  # its own rounds, not those of the pull request before
+    assert _jobs(ops) == []  # the older one's job was delivered and its turn has not ended: no second job yet
+    _ended(ops, session, "idle", datetime.now(tz=now.tzinfo) + timedelta(seconds=1))  # its turn ended
     [job] = _jobs(ops)  # the newest one's job; the older one's job was delivered before
     assert job["id"] == str(newest.order.id)
     _post(ops, job["id"], session)
@@ -737,6 +740,7 @@ def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     kept = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
     assert kept.order is not None
     assert (kept.order.kind, kept.order.comment_id) == ("fix_review", 951)
+    _ended(ops, session, "idle", datetime.now(tz=now.tzinfo) + timedelta(seconds=2))  # the newest one's turn ended
     [job] = _jobs(ops)
     assert job["id"] == str(kept.order.id)
     assert f"#{NUMBER}" in job["text"]
@@ -1000,6 +1004,45 @@ def test_a_kept_state_of_the_newest_pull_request_beside_its_own_is_dropped(ops: 
     _sweep(ops, now + timedelta(minutes=1))
     assert store.OTHERS not in _driver(ops, task)
     assert len(audit_rows(ops.desk, "task.mode_driver")) == rows
+
+
+def test_a_session_gets_one_job_of_its_task_at_a_time(ops: Ops) -> None:
+    """Review 2 of #1958: two open pull requests of a task that both have a job hand one job at a time to the task's
+    session - the oldest; the next one only once the session's turn of the first has ended (a transition the hub
+    received after the delivery), never both in one listing, so a second prompt never ends the first job's turn early.
+    A job counted delivered by its result (no session) holds nothing."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)  # the older pull request NUMBER
+    _another(ops, task, _second_repo(ops), NUMBER + 5, "e" * 40)  # the newest one
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    driver = _driver(ops, task)
+    older = machine.State.of(driver[store.OTHERS][store.key_of(REPO, NUMBER)])
+    newest = _state(ops, task)
+    assert older.order is not None
+    assert newest.order is not None
+    [first] = _jobs(ops)  # one job of the task, the oldest of its two
+    oldest = min((older.order, newest.order), key=lambda order: (order.at, str(order.id)))
+    assert first["id"] in {str(older.order.id), str(newest.order.id)}
+    assert first["id"] == str(oldest.id) or older.order.at == newest.order.at
+    _post(ops, first["id"], session)
+    assert _jobs(ops) == []  # the first job's turn runs: the session got no transition since its delivery
+    later = datetime.now(tz=now.tzinfo) + timedelta(seconds=1)
+    _ended(ops, session, "idle", later)  # the turn of the first job ended
+    [second] = _jobs(ops)
+    assert second["id"] != first["id"]
+    assert second["id"] in {str(older.order.id), str(newest.order.id)}
+    # a job counted delivered by its result names no session: it holds nothing
+    states = [
+        replace(older, order=replace(older.order, delivered_at=store.in_ms(later), session_id=None)),
+        newest,
+    ]
+    assert coordinator_notices._next(states, UUID(session), None) == newest
+    assert coordinator_notices._next([newest], UUID(session), None) == newest
+    delivered = replace(newest, order=replace(newest.order, delivered_at=store.in_ms(later), session_id=UUID(session)))
+    assert coordinator_notices._next([delivered], UUID(session), None) is None  # delivered, no transition reported
+    assert coordinator_notices._next([delivered], UUID(session), later + timedelta(seconds=1)) is None  # none waits
 
 
 def test_the_listing_gives_the_oldest_job_first_of_every_pull_request(ops: Ops) -> None:

@@ -4,10 +4,11 @@ PostgreSQL, with 100 coordinator jobs listed (the list's maximum) beside the vol
 (`tests/platform/hub/monitorops/test_notices_timing.py`: 100 listed monitor notices, 220,000 delivered ones, 202,000
 ended main sessions and 2,000 hosted orchestrators of other users), measured by the same timer around the hub app's
 whole ASGI stack. Each task also keeps an older open pull request with an undelivered job of its own under the driver
-state's `others` (ADR-1417 addendum "Every open pull request"), so the listing reads 200 jobs and the outcome finds a
-job there too. `delivered` is measured from an undelivered job each time: the reset sets it undelivered again outside
-the timer. The reason of `start` is measured per statement and per decision of the sweep (its own test), and so are
-the statements and the decision of a task with several open pull requests (the addendum's own test)."""
+state's `others` (ADR-1417 addendum "Every open pull request"), so the listing reads 200 jobs, of which it hands one
+per task, and the outcome finds a job there too. `delivered` is measured from an undelivered job each time: the reset
+sets it undelivered again outside the timer. The reason of `start` is measured per statement and per decision of the
+sweep (its own test), and so are the statements and the decision of a task with several open pull requests (the
+addendum's own test)."""
 
 from __future__ import annotations
 
@@ -101,12 +102,18 @@ def test_the_coordinator_jobs_stay_below_100_ms(
     device = ops.fleet.client(ops.device)
     notices = ok(device.get("/v1/device/notices"))["notices"]
     listed = [item for item in notices if item["kind"] == "coordinator"]
-    # one answer holds at most 100 notices: the monitor's one prompt and 99 of the 200 jobs (each task's newest pull
-    # request's and its older one's)
+    # one answer holds at most 100 notices: the monitor's one prompt and 99 of the 100 tasks' jobs - one job of a task
+    # at a time, though the listing reads all 200 (each task's newest pull request's and its older one's)
     assert (len(notices), len(listed)) == (100, JOBS - 1)
     newest = {str(row[0]) for row in ops.desk.rows("SELECT driver_state -> 'order' ->> 'id' FROM hub.task_mode")}
     job = next(item for item in listed if item["id"] in newest)
-    other = next(item for item in listed if item["id"] not in newest)  # a job of an older pull request of its task
+    # the job of the older pull request of the same task, under `others`: the delivery finds it there
+    [(other_id,)] = ops.desk.rows(
+        "SELECT o.value -> 'order' ->> 'id' FROM hub.task_mode tm, jsonb_each(tm.driver_state -> 'others') o"
+        " WHERE tm.driver_state -> 'order' ->> 'id' = %s",
+        job["id"],
+    )
+    other = {**job, "id": str(other_id), "covers": [str(other_id)]}
 
     def post(outcome: str, state: str, item: dict[str, Any]) -> Callable[[], Any]:
         def call() -> None:
