@@ -306,7 +306,6 @@
     "agent_runner.github.branches": "execution:session",
     "agent_runner.github.bundle": "execution:session",
     "agent_runner.github.checkout": "execution:session",
-    "agent_runner.github.checks_rule": "execution:session",
     "agent_runner.github.client": "execution:support",
     "agent_runner.github.comments": "execution:session",
     "agent_runner.github.commit": "execution:session",

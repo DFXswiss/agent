@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 23 | 88 | 203 |
 | total | 429 | 63 | 105 | 597 |
 
-597 items in 961 modules; 461 modules decide nothing (their line in the module table names why).
+597 items in 960 modules; 461 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 They were counted again on 2026-12-22, when VM-58 (the device-wide bound of the runner's running processes in `spawner.py`, a line that had said "none - process start mechanics") was added: 958 module lines, one for each module of the device, of which 460 name no item.
 They were counted again on 2026-12-22 after the module line of `src/agent_runner/github/attribution.py` (#1767, it names no item) came in: 959 module lines, of which 461 name no item.
@@ -91,6 +91,7 @@ On 2026-12-22 the item MI-45 (the device's copy of the orchestrator takeover bou
 They were counted again on 2026-12-22 by #2052 after that item MI-44 (low, stays) and the module line of `src/agent_runner/rlimits.py`, MI-45 and GA-55 (`src/agent_runner/github/labeller.py` of #2050, verdict "moves", WP-26) came in: 596 items, 961 module lines, of which 461 name no item.
 They were counted again on 2026-12-22 by #1965 (ADR-1316 P9a, the branch keeper leaves the runner): GA-39 to GA-42, GA-44 and GA-45 became "removed", CT-44 (`contexts/obligations.py`, medium, moves) was added, the module lines of `keeper.py` and `keeper_migrations.py` went and `migration_note.py` came: 597 items, 960 module lines, of which 460 name no item.
 They were counted again on 2026-12-22 by #1939 (WP-29b) after its merge of develop at 0b5b14a, with the module line of `src/agent_runner/github/ready_target.py` (it names the target of a Ready and decides nothing): 597 items, 961 module lines, of which 461 name no item.
+They were counted again on 2026-12-22 by #1939 after its merge of develop at 6edd285, whose #2106 removed the module line of `src/agent_runner/github/checks_rule.py` (it named RG-03, which stays as an item): 597 items, 960 module lines, of which 461 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -576,6 +577,7 @@ covers that.
   - Where: `src/agent_runner/github/checks_rule.py` `light_of` (73), `judge` (89), `code_of` (115), `light_for` (151), `refusal` (165)
   - Decides: which light checks a merge and an auto-merge attempt need on the head and when a missing or failed run refuses them (ADR-1153 decision 10).
     Since WP-29c (2026-12-21) the pre-check of `github.merge` no longer calls it; its last caller is the auto-merge attempt that WP-29a removes.
+    Since #2106 (2026-12-22) the module is gone: #1938 (WP-29a) removed its last caller; the hub keeps the rule (`agent_hub.automerge.rules.light`), whose parity reference is the frozen test copy `tests/platform/hub/automerge/rules/checks_rule_original.py`.
   - Package: WP-29
 - ID: GA-01
   - Risk: high
@@ -5456,8 +5458,6 @@ covers that.
   - Items: GA-09, GA-10
 - Module: `src/agent_runner/github/checkout.py`
   - Items: GA-09, GA-10, GA-11
-- Module: `src/agent_runner/github/checks_rule.py`
-  - Items: RG-03
 - Module: `src/agent_runner/github/client.py`
   - Items: DW-02, GA-12, GA-13, GA-14, GA-15
 - Module: `src/agent_runner/github/comments.py`

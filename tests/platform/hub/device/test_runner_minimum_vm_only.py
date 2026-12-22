@@ -200,8 +200,8 @@ def test_no_runner_module_decides_reviews_light_checks_or_a_review2_model() -> N
     release (ADR-1932). The approval gate's review judgement (`agent_runner.github.approval_gate` through
     `agent_cli.a38_review`, inventory item EB-01) is a separate item and not in this scan's scope. A module of `GATES`
     counts only while another scanned module uses it (`reading`, as for the shrinking lists): one without any caller
-    decides nothing on the runner (`checks_rule` since WP-29a and WP-29b removed its last callers; it stays the device
-    original of the hub's parity tests)."""
+    decides nothing on the runner (`checks_rule` once WP-29a and WP-29b removed its last callers, before #2106 removed
+    the module; the hub's parity tests keep its frozen copy `checks_rule_original`)."""
     modules = list(_modules())
     found = {name: why for name, package, tree in modules if (why := reads(name, tree, package))}
     assert found, "the scan finds nothing at all: check SRC"
