@@ -250,11 +250,17 @@ _FLOATS = RATIOS | {"mem_psi_some_avg10", "mem_psi_some_avg60", "mem_psi_full_av
 FLOAT_COLUMNS = _FLOATS
 """The sample columns `sample_json` answers as JSON numbers with a fraction (`agent_hub.platform.fleet` writes the same
 numbers in SQL)."""
-_SHOWN_INSIDE = (*SAMPLE_COLUMNS, *MEMORY_COLUMNS)
-"""The columns `sample_json` shows of a sample with the memory inside the VM, in their order."""
-_FLOATS_SAMPLE = tuple(name for name in SAMPLE_COLUMNS if name in _FLOATS)
-_FLOATS_INSIDE = tuple(name for name in _SHOWN_INSIDE if name in _FLOATS)
-"""The shown columns `sample_json` answers as JSON numbers with a fraction (`_FLOATS`), without and with the memory."""
+_AT = {name: index for index, name in enumerate(LATEST_COLUMNS)}
+"""The position of each of `LATEST_COLUMNS` in a stored sample (`sample_json`)."""
+_PLAIN, _REAL, _LIST = 0, 1, 2
+_PARTS = tuple(
+    (name, _AT[name], _REAL if name in _FLOATS else _LIST if name == "mem_alarms" else _PLAIN)
+    for name in (*SAMPLE_COLUMNS, *MEMORY_COLUMNS)
+)
+"""What `sample_json` answers of a stored sample, in its order: name, position and form (a number with a fraction, a
+list, or as stored); the memory columns last, answered only with `mem_state`."""
+_DISK_AT = tuple((name, _AT[name]) for name in DISK_COLUMNS)
+"""The disk reads of a stored sample by position (`sample_json`), answered only with a read status (DISK-SERIES)."""
 CPU_FULL_BUSY = 0.90
 """CPU state `full` (CPU-HEALTH): the guest's vCPUs (a work VM: its job limit) were busy more than 90 % since the
 previous sample."""
@@ -326,29 +332,31 @@ def sample_json(ts: datetime, values: Sequence[Any], previous: Sequence[Any] | N
     `disk_share`), the available share of the memory inside the VM (`guest_mem_available_share`, null without it) and
     `stale_at`; `cpus` only when set, the memory columns only when the sample has them (`mem_state` set), the disk
     columns only when it has a read status (`DISK_COLUMNS`)."""
+    # by position (`_AT`, `_PARTS`) instead of a mapping of every column per sample: the overview turns thousands of
+    # samples into JSON in one request (2,200 work VMs in `monitoring/test_overview_workvm_timing.py`); every caller
+    # passes exactly the values of `LATEST_COLUMNS` (`latest_select`)
     found: dict[str, Any] = {"ts": format_time(ts)}
-    named = dict(zip(LATEST_COLUMNS, values, strict=True))
-    if named["cpus"] is not None:
-        found["cpus"] = named["cpus"]
-    inside = named["mem_state"] is not None
-    # the columns in their order, copied in C, then the few that need a type of their own: the platform overview
-    # encodes thousands of samples per answer (rule E-87)
-    shown = _SHOWN_INSIDE if inside else SAMPLE_COLUMNS
-    found.update((name, named[name]) for name in shown)
-    for name in _FLOATS_INSIDE if inside else _FLOATS_SAMPLE:
-        if found[name] is not None:
-            found[name] = float(found[name])
-    if inside:
-        found["mem_alarms"] = list(named["mem_alarms"] or ())
-    found.update(net_rates(ts, named["net_rx_bytes"], named["net_tx_bytes"], previous))
-    found["mem_share"] = share(named["mem_used_bytes"], named["mem_limit_bytes"])
-    found["disk_share"] = share(named["disk_used_bytes"], named["disk_limit_bytes"])
+    if values[_AT["cpus"]] is not None:
+        found["cpus"] = values[_AT["cpus"]]
+    for name, at, kind in _PARTS if values[_AT["mem_state"]] is not None else _PARTS[: len(SAMPLE_COLUMNS)]:
+        value = values[at]
+        if kind == _REAL and value is not None:
+            value = float(value)
+        elif kind == _LIST:
+            value = list(value or ())
+        found[name] = value
+    found.update(net_rates(ts, values[_AT["net_rx_bytes"]], values[_AT["net_tx_bytes"]], previous))
+    found["mem_share"] = share(values[_AT["mem_used_bytes"]], values[_AT["mem_limit_bytes"]])
+    found["disk_share"] = share(values[_AT["disk_used_bytes"]], values[_AT["disk_limit_bytes"]])
     # null without the memory inside the VM (its columns are null then)
-    found["guest_mem_available_share"] = share(named["guest_mem_available_bytes"], named["guest_mem_total_bytes"])
+    found["guest_mem_available_share"] = share(
+        values[_AT["guest_mem_available_bytes"]], values[_AT["guest_mem_total_bytes"]]
+    )
     # DISK-SERIES (#1865): the disk reads and the guest's file systems only when the runner reported a read status;
     # a null figure beside a status other than `ok` is the gap with its reason
-    if named["disk_host_probe"] is not None or named["disk_guest_probe"] is not None:
-        found.update({name: named[name] for name in DISK_COLUMNS})
+    if values[_AT["disk_host_probe"]] is not None or values[_AT["disk_guest_probe"]] is not None:
+        for name, at in _DISK_AT:
+            found[name] = values[at]
     found["stale_at"] = stale_at(ts)
     return found
 
@@ -421,8 +429,10 @@ class OrgView:
     """The number of sessions shown without the cap."""
     sessions_unassigned: int = 0
     """The sessions without a listed VM (no VM, or one the member does not see), counted without the cap."""
-    workvms_alarmed: int = 0
-    """The work VMs of every visible session whose fresh memory sample raised an alarm, counted without the cap."""
+    workvms_alarmed: int | None = 0
+    """The work VMs of every visible session whose fresh memory sample raised an alarm, counted without the cap; None
+    when the cap cut no session: then `workvms` names every such work VM, and `overview` counts them from their newest
+    samples (`memory_alarmed`)."""
     devices_truncated: bool = False
     """The device list's cap cut the devices."""
     workvms: list[tuple[str, str, str]] = field(default_factory=list)
@@ -471,24 +481,32 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
         " ORDER BY t.seq DESC LIMIT 1), s.created_at) DESC, s.id DESC LIMIT %(limit)s",
         {**params, "limit": SESSIONS_MAX},
     ).fetchall()
-    # the work VMs of every visible session (not only the listed ones) whose newest sample is fresh and raised an alarm:
-    # the newest sample of each from `hub.metric_latest`, its alarms by the sample's key (V57)
-    alarms = connection.execute(
-        "SELECT count(*) FROM hub.metric_latest l JOIN hub.metric_sample m ON m.entity_kind = l.entity_kind"
-        " AND m.entity_id = l.entity_id AND m.ts = l.ts WHERE l.entity_kind = 'workvm' AND l.ts >= %(fresh)s"
-        f" AND l.session_id IN (SELECT s.id FROM hub.session s WHERE {_VISIBLE_SESSION})"
-        " AND cardinality(m.mem_alarms) > 0",
-        params,
-    ).fetchone()
-    # an aggregate always answers one row
-    assert alarms is not None
     # the newest sample of each work VM from `hub.metric_latest` (index `metric_latest_recent`, kept by the outbox
-    # handler in the transaction of the samples, rule E-87) instead of every raw sample of the grace (V57)
+    # handler in the transaction of the samples, rule E-87) instead of every raw sample of the grace (V57); the IDs as
+    # text from the database (thousands of `UUID` objects less to turn into text)
     workvms = connection.execute(
-        "SELECT entity_id, device_id, session_id FROM hub.metric_latest WHERE entity_kind = 'workvm' AND ts > %s"
-        " AND session_id = ANY(%s::uuid[]) ORDER BY ts DESC, entity_id",
+        "SELECT entity_id, device_id::text, session_id::text FROM hub.metric_latest WHERE entity_kind = 'workvm'"
+        " AND ts > %s AND session_id = ANY(%s::uuid[]) ORDER BY ts DESC, entity_id",
         (now - SESSION_GRACE, [str(row[0]) for row in sessions]),
     ).fetchall()
+    total = int(sessions[0][5]) if sessions else 0
+    alarmed: int | None = None
+    if total > len(sessions):
+        # the cap cut the sessions: the work VMs of every visible session (not only the listed ones) whose newest
+        # sample is fresh and raised an alarm, the newest sample of each from `hub.metric_latest`, its alarms by the
+        # sample's key (V57); only the alarmed ones probe their session by its key (`OFFSET 0` keeps the probe per
+        # row: as a semi-join the planner filtered every session of the workgroups, 13-19 ms of the overview at 21,000
+        # sessions, against 4 ms this way)
+        alarms = connection.execute(
+            "SELECT count(*) FROM hub.metric_latest l JOIN hub.metric_sample m ON m.entity_kind = l.entity_kind"
+            " AND m.entity_id = l.entity_id AND m.ts = l.ts CROSS JOIN LATERAL (SELECT 1 FROM hub.session s"
+            f" WHERE s.id = l.session_id AND {_VISIBLE_SESSION} OFFSET 0) v WHERE l.entity_kind = 'workvm'"
+            " AND l.ts >= %(fresh)s AND cardinality(m.mem_alarms) > 0",
+            params,
+        ).fetchone()
+        # an aggregate always answers one row
+        assert alarms is not None
+        alarmed = int(alarms[0])
     return OrgView(
         devices=devices,
         vms=[(str(row[0]), str(row[1]), str(row[2]), str(row[3])) for row in vms],
@@ -497,9 +515,9 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
             for row in sessions
         ],
         workvms=[(str(row[0]), str(row[1]), str(row[2])) for row in workvms],
-        sessions_total=int(sessions[0][5]) if sessions else 0,
+        sessions_total=total,
         sessions_unassigned=int(sessions[0][6]) if sessions else 0,
-        workvms_alarmed=int(alarms[0]),
+        workvms_alarmed=alarmed,
         devices_truncated=listed.get("truncated", False),
     )
 
@@ -523,12 +541,27 @@ def usage_rows(connection: Connection, sessions: Iterable[str]) -> dict[str, dic
 
 def overview(connection: Connection, org: UUID, user: UUID, now: datetime, online_seconds: int) -> dict[str, Any]:
     """`GET /v1/monitoring/overview` (module docstring)."""
-    view = org_view(connection, org, user, now, online_seconds)
-    device_latest = latest_samples(connection, "device", (item["device_id"] for item in view.devices))
-    vm_latest = latest_samples(connection, "vm", (vm[0] for vm in view.vms))
-    session_latest = latest_samples(connection, "session", (session[0] for session in view.sessions))
-    workvm_latest = latest_samples(connection, "workvm", (workvm[0] for workvm in view.workvms))
-    usage = usage_rows(connection, (session[0] for session in view.sessions))
+    with connection.transaction():
+        # no JIT: the estimate of the visible sessions' order (a keyed probe of `session_transition` per session) passes
+        # the JIT threshold, and compiling took 10 of its 14 ms at 21,000 sessions of a workgroup
+        # (`agent_hub.monitoring.capacity._no_jit`, `tests/platform/hub/monitoring/test_overview_workvm_timing.py`)
+        connection.execute("SET LOCAL jit = off")
+        view = org_view(connection, org, user, now, online_seconds)
+        device_latest = latest_samples(connection, "device", (item["device_id"] for item in view.devices))
+        vm_latest = latest_samples(connection, "vm", (vm[0] for vm in view.vms))
+        session_latest = latest_samples(connection, "session", (session[0] for session in view.sessions))
+        workvm_latest = latest_samples(connection, "workvm", (workvm[0] for workvm in view.workvms))
+        usage = usage_rows(connection, (session[0] for session in view.sessions))
+    workvms_alarmed = view.workvms_alarmed
+    if workvms_alarmed is None:
+        # every visible session is listed, so `view.workvms` names every work VM of them within the grace (also one in
+        # the state `deleted`): the alarmed ones are those whose newest sample is fresh and holds an alarm, as the count
+        # of `org_view` asks the database when the cap cut the sessions (a sample holds alarms only with the memory
+        # inside its VM, `outbox.bodies`, which `sample_json` answers); 5 to 8 ms less at 2,200 work VMs
+        workvms_alarmed = memory_alarmed(
+            {"latest": latest, "stale": is_stale(latest, now)}
+            for latest in (workvm_latest.get(workvm[0]) for workvm in view.workvms)
+        )
     devices = []
     for item in view.devices:
         latest = device_latest.get(item["device_id"])
@@ -611,7 +644,7 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
         "summary": {
             "capacity_low": sum(1 for device in devices if device["capacity_low"]),
             # the VMs are not capped; the work VMs are counted in the database over every visible session
-            "memory_alarms": memory_alarmed(vms) + view.workvms_alarmed,
+            "memory_alarms": memory_alarmed(vms) + workvms_alarmed,
             "unassigned": sum(1 for vm in vms if vm["device_id"] not in listed) + view.sessions_unassigned,
         },
     }

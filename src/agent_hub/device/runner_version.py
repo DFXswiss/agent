@@ -97,6 +97,12 @@ RAISES: dict[int, Raise] = {
         RULE,
         "a runner of version 8 drops an organization admin's click, consents and screen of the organization's login",
     ),
+    10: Raise(
+        "ADR-1316",
+        RULE,
+        "a runner of version 9 ignores pull, unbound and core_repos of GET /v1/device/pr-watch and reads a core pull"
+        " request's state from GitHub",
+    ),
 }
 """The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are
 history, which the minimum of 6 covers anyway. A new runner version adds its entry here; the test of the rule refuses a

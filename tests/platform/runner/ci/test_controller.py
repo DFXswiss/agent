@@ -12,6 +12,7 @@ import importlib.metadata
 import json
 import os
 import re
+import resource
 import signal
 from collections.abc import Mapping
 from pathlib import Path
@@ -21,7 +22,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from agent_runner import vm_size
+from agent_runner import rlimits, vm_size
 from agent_runner.ci import aggregate
 from agent_runner.ci import controller as controller_module
 from agent_runner.ci.area import NOT_READY, TARGET, TIME
@@ -57,6 +58,7 @@ from agent_runner.ci.definition import Check
 from agent_runner.ci.github import Commands, GitHubUnavailable, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import Repository
+from tests.platform.runner.rlimits_kit import Limits, launchd_start
 
 from .kit import (
     FIXED,
@@ -2062,6 +2064,42 @@ def test_main_refuses_a_bad_configuration_and_starts_the_service(
     assert "ci.github_failed call=open_pulls error=unreachable" in out
     assert out.splitlines()[0] == f"ci.started commit={SHA}"
     assert f'agent_ci_build_info{{commit="{SHA}"}} 1' in (tmp_path / "agent_ci.prom").read_text(encoding="utf-8")
+
+
+def test_main_bounds_the_service_before_it_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2020 L2 and L3 through the real `main`: the service lowers its account's processes to
+    `rlimits.CI_PROCESSES`, its open files to `rlimits.DAEMON_FILES` and writes no core file, soft and hard alike, and
+    logs `ci.limits` before it runs. The system calls are a double: this test process keeps its own limits."""
+    limits = Limits(launchd_start()).install(monkeypatch)
+    monkeypatch.setattr(rlimits, "active", lambda: True)
+    key = tmp_path / "app.pem"
+    pem = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    key.write_bytes(pem)
+    good = write_config(
+        tmp_path / "ci.json",
+        api_url="http://127.0.0.1:9",
+        app={"client_id": "Iv23-test", "key_file": str(key)},
+        socket=str(tmp_path / "missing.sock"),
+        spool=str(tmp_path),
+    )
+    served: list[bool] = []
+
+    def run(coroutine: Any) -> None:  # the service itself is `test_main_refuses_a_bad_configuration_and_starts_...`
+        coroutine.close()
+        served.append(True)
+
+    assert main(["--config", str(good)], run=run) == 0
+    assert served == [True]
+    assert capsys.readouterr().out.splitlines()[0] == "ci.limits processes=128 files=10240 core=0"
+    assert limits.limits == {
+        resource.RLIMIT_NPROC: (rlimits.CI_PROCESSES, rlimits.CI_PROCESSES),
+        resource.RLIMIT_NOFILE: (rlimits.DAEMON_FILES, rlimits.DAEMON_FILES),
+        resource.RLIMIT_CORE: (0, 0),
+    }
 
 
 # -- the page of a head (ADR-691) ----------------------------------------------------------------------------------
