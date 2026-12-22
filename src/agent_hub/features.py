@@ -117,8 +117,8 @@ START_DEVICE_CAPACITY = "start_device_capacity"
 `GET /v1/monitoring/runner-hours` of `agent_hub.monitoring.runner_hours`, and in the web client the chart "Net free over
 time" of the devices below the one of the subscriptions on the start page and the two hourly charts there and on the
 monitoring page. The recording of `hub.runner_usage_hour`, `hub.runner_usage_hour_kind`,
-`hub.runner_usage_person_day` and `hub.ci_vm` is not behind it: it only adds rows, and a period switched on later must
-already have its history."""
+`hub.runner_usage_person_hour`, `hub.runner_usage_person_day` and `hub.ci_vm` is not behind it: it only adds rows, and
+a period switched on later must already have its history."""
 AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
 """The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
 `agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of
@@ -204,6 +204,11 @@ out the recorded GitHub writes of the orchestration (status, Ready, back to draf
 the writer the hub's start registered for each pull request's own organization (`prflow.live.OrgWriters`), over that
 organization's existing installation and its authorized repository scope; an organization without one is never written
 for. Off, the job reads and writes nothing. No route is behind it."""
+E93_AGENT_DB_AUTHORITY = "e93_agent_db_authority"
+"""KONZEPT E-93, ADR-1869 part 1: the job `evaluation.decide` keeps one stored decision per open pull request of a core
+repository in `hub.core_pull_decision`, assessed as the merge executor assesses (`agent_hub.mergepolicy.engine`) and
+read only from the Agent DB. No consumer reads the decision yet and the executor is unchanged. Off, the job reads and
+writes nothing. No route is behind it."""
 MERGE_CRITERIA_HUB = "merge_criteria_hub"
 """The owner's decision D-7 of ADR-1316 for the hub's own merges (ADR-1660 section 5): the workgroup's merge criteria,
 protected branches and separate duties live in the device-held workgroup settings, which the hub cannot read. Off, the
@@ -298,6 +303,7 @@ FEATURES = (
     FLEET_DEVICE_HARDWARE,
     HEAD_READ_INSTALLATION,
     PULLS_ONE_PAGE,
+    E93_AGENT_DB_AUTHORITY,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

@@ -163,7 +163,9 @@ class GitHubError(Exception):
     phase - connecting, sending, reading - and carries no secret) and, of `forbidden`, `sso`: GitHub named an
     organisation that requires SSO authorisation of the token (header `x-github-sso: required; url=...`) and
     `sso_url`: that URL when it is exactly GitHub's authorisation page of an organisation on the configured web host
-    (`sso_link`; KOR-65: the one next step shown to the person, never anything else of the header)."""
+    (`sso_link`; KOR-65: the one next step shown to the person, never anything else of the header). `call` names the
+    request that failed as the meter names it (`quota.endpoint_of`: `POST /repos/{r}/issues/*/labels`, never a name),
+    set by `GitHubClient.request` and `items`; `ops.refused_text` names it in the failure of an operation."""
 
     def __init__(
         self,
@@ -176,6 +178,7 @@ class GitHubError(Exception):
         cause: str = "",
         sso: bool = False,
         sso_url: str | None = None,
+        call: str = "",
     ) -> None:
         if kind not in KINDS:
             raise ValueError(f"unknown GitHub error kind: {kind!r}")
@@ -188,6 +191,7 @@ class GitHubError(Exception):
         self.cause = cause
         self.sso = sso
         self.sso_url = sso_url
+        self.call = call
 
 
 class TextRefused(GitHubError):
@@ -788,7 +792,7 @@ class GitHubClient:
         )
         if key is None:
             try:
-                response, _ = await self._ask(ask)
+                response, _ = await self._asked(ask)
             finally:
                 if write:  # again at its end: a read begun while the write was on its way is stale as well
                     self.cache.written(repo)
@@ -804,10 +808,19 @@ class GitHubClient:
         future = self.flights.lead(flight)
         answer: quota.Cached | None = None
         try:
-            response, answer = await self._ask(ask)
+            response, answer = await self._asked(ask)
         finally:
             self.flights.land(flight, future, answer)
         return response
+
+    async def _asked(self, ask: _Ask) -> tuple[GitHubResponse, quota.Cached | None]:
+        """`_ask`, with the request named in a failure it raises (`GitHubError.call`, its endpoint)."""
+        try:
+            return await self._ask(ask)
+        except GitHubError as error:
+            if not error.call:
+                error.call = ask.endpoint
+            raise
 
     async def _ask(self, ask: _Ask) -> tuple[GitHubResponse, quota.Cached | None]:
         """Ask GitHub (the loop of `request`): the scheduler's admission and the rate gate first, then the request with
@@ -937,17 +950,18 @@ class GitHubClient:
         found: list[Any] = []
         url: str | None = None
         params: Mapping[str, str | int] | None = {**(query or {}), "per_page": PER_PAGE}
+        call = self._endpoint("GET", self.api_url + path)
         for _ in range(max_pages):
             answer = await self.request("GET", path, params=params, url=url)
             page = answer.data.get(key) if key is not None and isinstance(answer.data, dict) else answer.data
             if not isinstance(page, list):
-                raise GitHubError("invalid_response", status=answer.status)
+                raise GitHubError("invalid_response", status=answer.status, call=call)
             found.extend(page)
             match = _LINK_NEXT_RE.search(answer.headers.get("link", ""))
             if match is None:
                 return found
             url, params = self._next_url(match.group(1)), None
-        raise GitHubError("invalid_response")
+        raise GitHubError("invalid_response", call=call)
 
     def _next_url(self, link: str) -> str:
         """The configured API URL with the path and query of a next link below the API base path."""

@@ -63,10 +63,10 @@ The hours of the hourly charts of the used device capacity (`runner_usage_hour`,
 `20261215132200_runner_usage_hour`, read by `agent_hub.monitoring.runner_hours`): after the runner usage, the pass
 recomputes every UTC hour a received sample or a newly recorded CI VM touches (`TOUCHED_HOURS`, `HOURS_FILL`) - per
 workgroup, owner and kind (`HOUR_KINDS`: a session, a work VM, a CI VM that `hub.ci_vm` names) the core-seconds of the
-5-minute rollups, their sums per workgroup, hour and kind (`runner_usage_hour_kind`) and per workgroup, UTC day and
-person (`runner_usage_person_day`) - and back-fills the history the same way (`backfill_hours`, `RANGE_HOURS`,
-`metric_rollup_cursor.hours_before`), never below the bound of `runner_usage_entity`. A key an hour no longer holds
-keeps its row with 0; no job deletes such a row.
+5-minute rollups, their sums per workgroup, hour and kind (`runner_usage_hour_kind`), per workgroup, hour and person
+(`runner_usage_person_hour`) and per workgroup, UTC day and person (`runner_usage_person_day`) - and back-fills the
+history the same way (`backfill_hours`, `RANGE_HOURS`, `metric_rollup_cursor.hours_before`), never below the bound of
+`runner_usage_entity`. A key an hour no longer holds keeps its row with 0; no job deletes such a row.
 """
 
 from __future__ import annotations
@@ -695,6 +695,19 @@ def kinds_statement(touched: str) -> str:
     )
 
 
+def person_hours_statement(touched: str) -> str:
+    """Recompute `runner_usage_person_hour` for the hours `touched` names from every row of `runner_usage_hour` of each
+    such hour, summed over the kinds (after `hours_statement`; a key kept with 0 there adds 0 here, so no person's hour
+    goes stale): the lines of the people of `GET /v1/monitoring/runner-hours` read one row per hour instead of one per
+    kind."""
+    return (
+        "INSERT INTO hub.runner_usage_person_hour (wg_id, ts, owner_id, core_seconds)"
+        f" SELECT h.wg_id, h.ts, h.owner_id, sum(h.core_seconds) FROM hub.runner_usage_hour h WHERE h.ts IN ({touched})"
+        " GROUP BY h.wg_id, h.ts, h.owner_id"
+        " ON CONFLICT (wg_id, ts, owner_id) DO UPDATE SET core_seconds = EXCLUDED.core_seconds"
+    )
+
+
 def person_days_statement(touched: str) -> str:
     """Recompute `runner_usage_person_day` for the UTC days of the hours `touched` names from every row of
     `runner_usage_hour` of each such day (a day partly before a back-fill step is recomputed again by the next one)."""
@@ -711,9 +724,11 @@ def person_days_statement(touched: str) -> str:
 
 HOURS_FILL = hours_statement(TOUCHED_HOURS, kept=True)
 HOUR_KINDS_FILL = kinds_statement(TOUCHED_HOURS)
+PERSON_HOURS_FILL = person_hours_statement(TOUCHED_HOURS)
 PERSON_DAYS_FILL = person_days_statement(TOUCHED_HOURS)
 HOURS_RANGE = hours_statement(RANGE_HOURS, kept=False)
 HOUR_KINDS_RANGE = kinds_statement(RANGE_HOURS)
+PERSON_HOURS_RANGE = person_hours_statement(RANGE_HOURS)
 PERSON_DAYS_RANGE = person_days_statement(RANGE_HOURS)
 
 
@@ -732,12 +747,14 @@ rest of the transaction (the pass, or the back-fill step)."""
 
 def fill_hours(connection: Connection, now: datetime) -> int:
     """The hours of the hourly charts the pass recomputes (`CI_VMS_FILL`, `HOURS_FILL`, `HOUR_KINDS_FILL`,
-    `PERSON_DAYS_FILL`), without JIT (`NO_JIT`); how many rows they wrote. Inside the pass's transaction."""
+    `PERSON_HOURS_FILL`, `PERSON_DAYS_FILL`), without JIT (`NO_JIT`); how many rows they wrote. Inside the pass's
+    transaction."""
     params = {"late": LATE_COMMIT_SECONDS, "kinds": list(TOTAL_KINDS), "kept": now - ROLLUP_RETENTION}
     connection.execute(NO_JIT)
     hours = connection.execute(CI_VMS_FILL).rowcount
     hours += connection.execute(HOURS_FILL, params).rowcount
     hours += connection.execute(HOUR_KINDS_FILL, params).rowcount
+    hours += connection.execute(PERSON_HOURS_FILL, params).rowcount
     hours += connection.execute(PERSON_DAYS_FILL, params).rowcount
     return int(hours)
 
@@ -766,6 +783,7 @@ def backfill_hours(connection: Connection, now: datetime) -> int:
         connection.execute(NO_JIT)
         written = connection.execute(HOURS_RANGE, params).rowcount
         written += connection.execute(HOUR_KINDS_RANGE, params).rowcount
+        written += connection.execute(PERSON_HOURS_RANGE, params).rowcount
         written += connection.execute(PERSON_DAYS_RANGE, params).rowcount
     connection.execute("UPDATE hub.metric_rollup_cursor SET hours_before = %s WHERE id = 1", (since,))
     return int(written)
