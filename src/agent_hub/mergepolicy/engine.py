@@ -45,7 +45,7 @@ from agent_hub.mergepolicy.assess import Inputs, assess
 from agent_hub.mergepolicy.constraints import KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY
 from agent_hub.merging import policy
-from agent_hub.merging.policy import Assessment, Pinned
+from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
 
 ENGINE = "2"
 """The revision of the assessment's rules: raise it in the change that changes what a verdict means."""
@@ -189,6 +189,9 @@ class HubAssessor:
             return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *failing(found)))
         if passes(found, request, origin):
             return Assessment(True, request.head_sha, VERSION, found.provenance.get("merge_method"), ())
+        if found.verdict == "unknown" and found.first_failing == "facts":
+            # no fresh facts of the head yet: nothing of the head failed, the executor waits for them (FACTS_PENDING)
+            return Assessment(False, "", VERSION, None, (FACTS_PENDING,))
         reason = found.first_failing or found.verdict
         return Assessment(False, found.head_sha or "", VERSION, None, (reason,), blockers=failing(found) or (reason,))
 

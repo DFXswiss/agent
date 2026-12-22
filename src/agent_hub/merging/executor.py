@@ -23,6 +23,12 @@
   else `release_unapproved`; not expired, else `release_expired`; its head, base and merge tree still the hub's facts
   and no closure, merge or other head the reader recorded since the request was created, also when reverted since
   (`agent_hub.release.facts.moved_since`), else `release_stale` - never written.
+- **Facts pending** (incident of 2026-12-22): an assessment that cannot judge the head because the hub has no fresh
+  facts of it yet (`policy.FACTS_PENDING`) refuses nothing - no fact of the head failed. The request goes back to
+  `queued` without an attempt, with the reason `facts_pending`, and is assessed again after `FACTS_RECHECK_SECONDS`
+  (`_wait_for_facts`); the reader builds the facts of a pull request a live request names first
+  (`agent_hub.automerge.hubfacts.due`). Only a request older than `FACTS_WAIT_SECONDS` ends `assessment_failed` with
+  the blocker `facts_pending`.
 - **One write**: the writer gets the pinned head as GitHub's expected head SHA, so GitHub itself refuses a moved head.
   An unclear answer or a lost lease is never written again blindly: the request returns to `queued`, and every later
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
@@ -79,6 +85,14 @@ C = requests.COLUMNS
 ID, ORG, WG, REPO, NUMBER, BASE, HEAD = 0, 1, 2, 3, 4, 5, 6
 ACTOR, ORIGIN, GRANT, ORDER, VERSION, STATE, CANCEL, ATTEMPTS, LEASE, CLAIM = 8, 9, 10, 11, 12, 14, 16, 17, 18, 23
 ENQUEUED_AT = 24
+REASON, CREATED = 15, 20
+FACTS_RECHECK_SECONDS = 5
+"""How soon a request that waits for the hub's facts of its head (`policy.FACTS_PENDING`) is assessed again: the reader
+builds the facts of a pull request a live request names first (`agent_hub.automerge.hubfacts.due`), within a few of its
+one-second passes."""
+FACTS_WAIT_SECONDS = 1800
+"""How long a request waits for the hub's facts of its head at most, from its creation; then it ends
+`assessment_failed` with the blocker `facts_pending` (`_facts_pending`)."""
 ENQUEUED = "enqueued"
 """The reason of a request the writer put into its base's merge queue (ADR-1471, `enqueued_at`): it waits `queued`
 without an attempt (module docstring, "In the merge queue")."""
@@ -364,6 +378,30 @@ def _failed(assessment: Assessment) -> str:
     return first if first in policy.HEAD_CRITERIA else "assessment_failed"
 
 
+def _facts_pending(assessment: Assessment, row: tuple[Any, ...], now: datetime) -> bool:
+    """The assessment could not judge the head for want of the hub's fresh facts (`policy.FACTS_PENDING`) and the
+    request is younger than `FACTS_WAIT_SECONDS`: it waits for them. An older one ends `assessment_failed` with the
+    blocker `facts_pending`, so a reader that never builds them leaves no request queued for ever."""
+    if assessment.passes or assessment.reasons != (policy.FACTS_PENDING,):
+        return False
+    return cast(datetime, row[CREATED]) > now - timedelta(seconds=FACTS_WAIT_SECONDS)
+
+
+def _wait_for_facts(connection: Connection, row: tuple[Any, ...], now: datetime) -> None:
+    """Back to `queued` without an attempt, due again after `FACTS_RECHECK_SECONDS` (`looked_at` set that far before
+    the recheck of `_DUE`); audited `requeued` only when the request was not waiting for facts already, so a wait of
+    many passes is one audit row."""
+    looked = now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS)
+    done = _update(
+        connection,
+        row,
+        "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s",
+        (policy.FACTS_PENDING, now, looked),
+    )
+    if done is not None and row[REASON] != policy.FACTS_PENDING:
+        requests.audit(connection, done, "requeued", now=now, actor=None)
+
+
 def _cleared(
     pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, assessment: Assessment | None
 ) -> str | None:
@@ -378,6 +416,9 @@ def _cleared(
             return "lost"  # the lease ran out: another pass may hold the request; this one writes nothing
         reason = revalidate(connection, fresh, now, assessor)
         reasons: tuple[str, ...] = ()
+        if reason is None and assessment is not None and _facts_pending(assessment, fresh, now):
+            _wait_for_facts(connection, fresh, now)
+            return policy.FACTS_PENDING
         if reason is None and assessment is not None and not _passes(assessment, pinned(fresh)):
             reason = _failed(assessment)
             reasons = () if assessment.passes else (assessment.blockers or assessment.reasons)

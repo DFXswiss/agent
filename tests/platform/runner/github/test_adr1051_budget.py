@@ -65,6 +65,8 @@ def test_every_request_of_a_type_that_writes_is_in_the_write_lane() -> None:
     assert quota.lane_of("GET", "github.checkout") == "read"
     assert quota.lane_of("GET", "keeper") == "background"
     assert {
+        "github.ci_dispatch",
+        "github.ci_ready",
         "github.comment",
         "github.commit",
         "github.create_branch",
@@ -187,6 +189,42 @@ def test_writes_never_wait_reads_and_background_wait_below_their_floors() -> Non
     budget.shared = shared(999, floors={"read": 1000, "background": 3000})
     assert budget.hold("read", "s", now) == 400.0
     assert budget.low(now)
+
+
+# -- a finished pull request's Ready and merge with a third of the budget left (incident of 2026-12-22) ---------------
+
+
+def test_a_finished_pull_request_s_steps_go_with_a_third_of_the_budget_left_and_many_sessions() -> None:
+    """On 2026-12-22 agent#2034 was finished at 13:24:25 UTC and still a draft at 13:28:31: the DFX App installation had
+    2 704 of 7 850 left with half its window to the reset, and the hub's read floor (785 + 3 000 for the writes'
+    whole projected demand) held every read - the session's `github.get_pull_request` of its Ready hand-off and the
+    device's reads before the hub's Ready order. Red on the old state: the read waits (`hold` not None) and the Ready
+    order's reads were in the read lane. Now, with the hub's floors of this change, the read of a session that spent
+    its even part goes, and the Ready order and the dispatch of its light checks are writes, which never wait."""
+    from agent_hub.github_budgets import view  # noqa: PLC0415 - the hub's floors the daemon is answered with
+
+    limit, now, reset = 7850, 1800.0, 3600.0
+    rates = {"write": 6000.0, "read": 2500.0}
+    old = view.floors(limit, reset, rates, now)
+    new = view.floors(limit, reset, rates, now, 2704)
+
+    def budget_with(floors: dict[str, int]) -> quota.Budget:
+        found = quota.Budget(limit=limit, remaining=2704, reset=reset, window=reset)
+        found.shared = quota.Shared(
+            limit=limit, remaining=2704, reset=reset, sessions=40, floors=floors, low=False, until=now + 60.0
+        )
+        for index in range(40):  # many sessions, each with a little of the window
+            found.spent[f"s{index}"] = 50
+        return found
+
+    assert budget_with(old).hold("read", "s0", now) is not None  # the incident: held
+    budget = budget_with(new)
+    assert budget.hold("read", "s0", now) is None  # the session's read of the finished pull request goes
+    assert budget.hold("read", "new", now) is None  # a session's first read goes
+    for kind in ("github.ci_ready", "github.ci_dispatch", "github.merge", "github.update_pull_request"):
+        assert quota.lane_of("GET", kind) == "write", kind
+        assert budget.hold(quota.lane_of("GET", kind), "s0", now) is None
+    assert budget.hold("background", None, now) is not None  # background work still yields first
 
 
 # -- a hold below a floor of the hub ends with the view that named the floor (incident of 2026-12-21) -----------------

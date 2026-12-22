@@ -903,6 +903,45 @@ def test_a_writer_without_its_token_costs_no_attempt(checkpoints: Checkpoints) -
     assert state(checkpoints, ident)[0] == "merged"
 
 
+def test_a_request_without_fresh_facts_waits_for_them_and_merges_once_they_are_built(checkpoints: Checkpoints) -> None:
+    """Incident of 2026-12-22: agent#2035 was finished, and the hub refused three merge requests with
+    `assessment_failed`, blocker `facts` ("The hub has no fresh facts of the head."), until a person merged it by hand.
+    Red on the old state: the first pass refused it. Now it waits without an attempt, is assessed again within
+    seconds, is audited `requeued` once however many passes it waits, and merges once the facts are there."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 92, engine)
+    engine.refuse = (policy.FACTS_PENDING,)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("queued", policy.FACTS_PENDING, 0)
+    assert run(checkpoints, engine, writer) == 0  # not in the same second: no busy loop
+    checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("queued", policy.FACTS_PENDING, 0)
+    engine.refuse = ()  # the reader built the facts
+    checkpoints.outbox.hub.clock.advance(executor.FACTS_RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("merged", None, 0, "c" * 40)
+    assert writer.calls == [(ident, HEAD, "squash")]
+    events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT)]
+    assert events == ["queued", "claimed", "requeued", "claimed", "claimed", "merged"]
+
+
+def test_a_request_whose_facts_never_come_ends_after_its_wait(checkpoints: Checkpoints) -> None:
+    """A reader that never builds the facts leaves no request queued for ever: after `FACTS_WAIT_SECONDS` it ends
+    `assessment_failed` with the blocker `facts_pending`, and nothing is written."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 93, engine)
+    engine.refuse = (policy.FACTS_PENDING,)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[0] == "queued"
+    checkpoints.outbox.hub.clock.advance(executor.FACTS_WAIT_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("refused", "assessment_failed", 0)
+    [blockers] = checkpoints.outbox.desk.rows("SELECT blockers FROM hub.merge_request WHERE id = %s", ident)
+    assert list(blockers[0]) == [policy.FACTS_PENDING]
+    assert writer.calls == []
+
+
 def test_a_look_whose_request_changed_meanwhile_writes_nothing(checkpoints: Checkpoints) -> None:
     """A look holds no claim: a request another worker settled, or whose base another request runs meanwhile, is left
     as it is (`lost`)."""

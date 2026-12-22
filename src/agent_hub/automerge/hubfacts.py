@@ -44,7 +44,13 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   request's row, of a check run or status of its head or of an A38 review comment, by the reconciliation, a read or a
   webhook delivery - after `source_read_at`; a reconciliation that changes nothing is none), or the build is older than
   `REBUILD_S` (GitHub's merge commit and the workflow runs, which the reader does not follow; mostly `304`s) - never on
-  every pass. The reader builds at most `PER_PASS` of them in each pass, after its own reads
+  every pass. The reader builds at most `PER_PASS` of them in each pass, in this order: a pull request a live merge
+  request names, then one an open merge order names (`_ORDERED`), then one whose kept facts no longer match the
+  reader's row (`_CHANGED`), and only then the rebuilds of facts that merely aged - the least recently built first
+  within each (incident of 2026-12-22: least recently built first alone, at `PER_PASS` builds a pass, made the
+  rebuild cycle over every candidate longer than `MAX_AGE_S`, so even a pull request that did not change - agent#1980
+  under a merge order - had no fresh facts, and the rebuild after a Review 2 - agent#2034, #2035 - waited behind
+  every other candidate's; the reader reported `ok` all along). The builds run after its own reads
   (`agent_hub.pulls.reader`), on its loop and budget. The build of a coordinator's pull request whose head GitHub
   reports as conflicting also lists the files both sides changed, while the switch `coordinator_base_merge` is on
   (`_CONFLICTED`, `agent_hub.coordinator.basemerge`, ADR-1469); auto-merge decides nothing on that list.
@@ -756,6 +762,21 @@ _CONFLICTED = (
 )
 """GitHub reports a conflict for exactly the current head of a pull request the coordinator serves: its build also lists
 the files both sides changed (`agent_hub.coordinator.basemerge`, ADR-1469)."""
+_ORDERED = (
+    "EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.pr_involvement i ON i.id = ct.id"
+    " JOIN hub.auto_merge_order o ON o.wg_id = i.wg_id AND o.ended_at IS NULL AND o.repo = r.full_name"
+    " AND o.base = p.base AND (o.until IS NULL OR p.created_at < o.until)"
+    " WHERE ct.repo_id = p.repo_id AND ct.number = p.number)"
+)
+"""An open merge order of a workgroup with a link of the pull request names its repository and base (ADR-1433): its
+build goes first (`_DUE`). Only the order of the builds: whether the order covers the link (its person,
+`orders.COVERING`) the decision checks as before."""
+_CHANGED = (
+    "coalesce(f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha OR f.source_read_at < p.changed_at, true)"
+)
+"""The kept facts are not those of the pull request as the reader holds it now - none, another head, or a change of
+the pull request, its checks or its review comments since the build - rather than only older than `REBUILD_S`; the
+`coalesce` makes a row without `source_read_at` changed, so the order never meets a NULL."""
 _DUE = (
     f"SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at), {_COORDINATED} FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
@@ -765,7 +786,10 @@ _DUE = (
     f" AND ({_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED})"
     " AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
     " OR f.source_read_at < p.changed_at OR f.built_at < %(stale)s)"
-    " ORDER BY f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
+    # a live merge request first, then a pull request a merge order names, then any changed one, and only then the
+    # rebuilds of facts that merely aged (incident of 2026-12-22, module docstring "Due")
+    f" ORDER BY {_REQUESTED} DESC, {_ORDERED} DESC, {_CHANGED} DESC,"
+    " f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
 )
 _DUE_CONFLICTED = _DUE.replace(" FROM hub.core_pull p", f", coalesce({_CONFLICTED}, false) FROM hub.core_pull p", 1)
 """`_DUE` with whether GitHub reports a conflict for a coordinator's head (`_CONFLICTED`), only while the switch

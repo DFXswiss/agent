@@ -24,7 +24,7 @@ from agent_hub.mergepolicy import engine
 from agent_hub.mergepolicy.constraints import KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY, config_subset
 from agent_hub.merging import policy
-from agent_hub.merging.policy import Pinned
+from agent_hub.merging.policy import FACTS_PENDING, Pinned
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW, REPOS, feature_facts, release_facts
 
 APP = REPOS[1]
@@ -199,10 +199,12 @@ def test_a_release_of_the_hubs_own_path_never_passes() -> None:
         {"built_at": NOW - timedelta(hours=1)},
     ],
 )
-def test_stale_facts_refuse(changes: dict[str, Any]) -> None:
+def test_stale_facts_wait_for_the_facts(changes: dict[str, Any]) -> None:
+    """Without fresh facts the head is not judged: the executor waits for them (`policy.FACTS_PENDING`, incident of
+    2026-12-22) instead of refusing the request."""
     found = assessor(row(stored(feature_facts(APP)), **changes)).assess(request())
     assert found.passes is False
-    assert found.reasons == ("facts",)
+    assert found.reasons == (FACTS_PENDING,)
     assert found.head_sha == ""
 
 

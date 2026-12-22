@@ -21,7 +21,11 @@ below the floor of its lane; a write never waits.
 - `read`: the write reserve - what the write lane needs until the reset at its measured rate, plus a margin for what
   the rate does not foresee (a burst of writes, the operations held to a reset): `WRITE_RESERVE_SHARE` (15 %) of the
   limit at the start of the window, falling with the time left to `WRITE_RESERVE_END_SHARE` (5 %) at the reset. Reads
-  never use it, so writes never meet GitHub's 0.
+  never use the margin. The writes' projected demand is reserved wholly only while what is left above the margin
+  covers the projected demand of both person lanes; when it does not, the read floor reserves the writes' share of it
+  by the two demands (`shared_writes`, incident of 2026-12-22): a step a person waits for is a read as much as a write,
+  and the reads of a finished pull request come before its Ready and merge. The fair share of the daemons
+  (`agent_runner.github.quota.Budget.fair`) still holds a session that spent more than its even part.
 - `background`: the read floor plus what the reads need until the reset at their measured rate, at least
   `BACKGROUND_SHARE` (40 %) of the limit. Background work (the branch keeper, the outcome reads) only uses what the
   steps a person waits for leave over in the window.
@@ -148,13 +152,33 @@ class View:
         }
 
 
-def floors(limit: int, reset: float, rates: Mapping[str, float], now: float) -> dict[str, int]:
-    """The floors of the read and the background lane (module docstring)."""
+def floors(
+    limit: int, reset: float, rates: Mapping[str, float], now: float, remaining: int | None = None
+) -> dict[str, int]:
+    """The floors of the read and the background lane (module docstring). With `remaining` (the view's), the write
+    lane's projected demand is reserved only in the part the budget above the margin covers of both person lanes'
+    projected demand (`shared_writes`; the following window begins with the whole limit); without it, wholly."""
     left = min(max(reset - now, 0.0) / HOUR_S, 1.0)
-    margin = WRITE_RESERVE_END_SHARE + (WRITE_RESERVE_SHARE - WRITE_RESERVE_END_SHARE) * left
-    read = math.ceil(limit * margin) + math.ceil(rates.get("write", 0.0) * left)
-    background = max(math.ceil(limit * BACKGROUND_SHARE), read + math.ceil(rates.get("read", 0.0) * left))
+    margin = math.ceil(limit * (WRITE_RESERVE_END_SHARE + (WRITE_RESERVE_SHARE - WRITE_RESERVE_END_SHARE) * left))
+    writes, reads = rates.get("write", 0.0) * left, rates.get("read", 0.0) * left
+    if remaining is not None:
+        writes = shared_writes(writes, reads, max(remaining - margin, 0))
+    read = margin + math.ceil(writes)
+    background = max(math.ceil(limit * BACKGROUND_SHARE), read + math.ceil(reads))
     return {"read": read, "background": background}
+
+
+def shared_writes(writes: float, reads: float, above: int) -> float:
+    """The part of the write lane's projected demand to the reset (`writes`) the read floor reserves (module docstring,
+    "The floors", incident of 2026-12-22): all of it while the budget above the margin (`above`) covers both person
+    lanes' projected demand; else the writes' share of `above` by the two demands. Reads and writes are both steps a
+    person waits for, and the reads of a finished pull request come before its Ready and merge writes: a read floor of
+    the writes' whole demand held every read with 2 704 of 7 850 left (floor about 3 800 at 6 000 writes an hour, half
+    the window left) - for writes the budget could not have covered either."""
+    demand = writes + reads
+    if demand <= above or demand <= 0:
+        return writes
+    return writes * above / demand
 
 
 def low(limit: int, remaining: int, reset: float, now: float) -> bool:
@@ -194,8 +218,8 @@ def merge(
         sessions=sessions,
         devices=len({item.device for item in current}),
         rates=measured,
-        floors=floors(limit, reset, measured, now),
-        following=floors(limit, reset + HOUR_S, measured, reset),
+        floors=floors(limit, reset, measured, now, remaining),
+        following=floors(limit, reset + HOUR_S, measured, reset, limit),
         low=low(limit, remaining, reset, now),
         held=held,
         longest=longest,

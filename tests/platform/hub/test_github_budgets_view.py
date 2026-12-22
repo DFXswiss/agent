@@ -35,6 +35,43 @@ def test_the_write_reserve_is_what_writes_need_until_the_reset_and_a_margin() ->
     assert view.floors(LIMIT, 3600.0, {"write": 3000.0}, 0.0) == {"read": 4013, "background": 4013}
 
 
+INCIDENT_LIMIT = 7850
+INCIDENT_RATES = {"write": 6000.0, "read": 2500.0, "background": 8000.0}
+"""Incident of 2026-12-22, identity installation:189561978 (the DFX Agent App), core: about 1 000 writes and 400 reads
+counted per 10 minutes; 2 704 of 7 850 left at 13:20-13:30 with about half the window to the reset."""
+
+
+def test_the_read_floor_leaves_the_reads_their_share_when_the_budget_cannot_cover_both_lanes() -> None:
+    """Red on the old state: the read floor reserved the writes' whole projected demand - 785 + 3 000 = 3 785 above the
+    2 704 left - and every read of a session, the reads of a finished pull request's Ready and merge among them, was
+    held (828 holds in ten minutes, one for 34 minutes). Now the writes keep their share of what is left above the
+    margin, by the two lanes' demand: 785 + ceil(3 000 x 1 919 / 4 250) = 2 140, below the 2 704 left."""
+    reset, now = 3600.0, 1800.0
+    assert view.floors(INCIDENT_LIMIT, reset, INCIDENT_RATES, now)["read"] == 785 + 3000  # without the remaining: whole
+    shared = view.floors(INCIDENT_LIMIT, reset, INCIDENT_RATES, now, 2704)
+    assert shared["read"] == 785 + 1355
+    assert shared["read"] < 2704  # a read goes
+    assert shared["background"] == max(3140, 785 + 1355 + 1250)
+    assert shared["background"] > 2704  # background work still yields first
+    # the margin stays the write reserve: at it, or below, the floor is the margin and every read waits
+    assert view.floors(INCIDENT_LIMIT, reset, INCIDENT_RATES, now, 785)["read"] == 785
+    assert view.floors(INCIDENT_LIMIT, reset, INCIDENT_RATES, now, 100)["read"] == 785
+    # while the budget covers both lanes the writes' whole demand stays reserved, as before
+    assert view.floors(INCIDENT_LIMIT, reset, INCIDENT_RATES, now, 7000)["read"] == 785 + 3000
+    found = view.merge(
+        "installation:189561978",
+        "core",
+        [view.Word("a", now, INCIDENT_LIMIT, 2704, reset)],
+        [view.Count(now - 3540, {"write": 6000, "read": 2500})],
+        sessions=40,
+        now=now,
+    )
+    assert found is not None
+    assert found.floors["read"] < found.remaining
+    # the following window starts with the whole limit: the reads keep their share there too
+    assert found.following["read"] < INCIDENT_LIMIT
+
+
 def test_the_low_alarm_fires_below_30_percent_more_than_15_minutes_before_the_reset() -> None:
     assert view.low(LIMIT, 2024, 3600.0, 3600.0 - 901)
     assert not view.low(LIMIT, 2025, 3600.0, 3600.0 - 901)  # 30 % of 6 750 is 2 025
@@ -57,8 +94,8 @@ def test_the_lowest_remaining_and_the_earliest_reset_of_the_daemons_win() -> Non
     found = view.merge("installation:1", "core", words, [], sessions=7, now=NOW)
     assert found is not None
     assert (found.limit, found.remaining, found.reset, found.sessions, found.devices) == (LIMIT, 2500, 3600.0, 7, 3)
-    assert found.floors == view.floors(LIMIT, 3600.0, found.rates, NOW)
-    assert found.following == view.floors(LIMIT, 7200.0, found.rates, 3600.0)
+    assert found.floors == view.floors(LIMIT, 3600.0, found.rates, NOW, 2500)
+    assert found.following == view.floors(LIMIT, 7200.0, found.rates, 3600.0, LIMIT)
     assert found.answer() == {
         "identity": "installation:1",
         "resource": "core",
