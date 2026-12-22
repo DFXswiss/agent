@@ -30,6 +30,9 @@ It weakens no condition of [ADR-695](695-auto-merge-per-task-and-pull-request.md
 - A request passes only when the assessment names exactly the pinned head and its verdict is `merge`, or `person` for a person's own request (`origin` `api`), which the person ordered through the Agent under a grant the executor checks again.
 - A request of the hub's automatic paths passes only with `merge`; a merge order lifts the class as ADR-1433 says.
 - Every other request is refused with the first failing rule of the assessment as its reason; the executor records it as `assessment_failed`.
+- Amendment of 2026-12-22 (#2043): a request whose head has no fresh facts yet is not refused.
+  The assessor answers `facts_pending` (`merging.policy.FACTS_PENDING`), also where the workgroup's kept criteria found no facts to judge (`facts_unread`), since no fact of the head failed.
+  The executor keeps such a request queued until the facts of its head are fresh, and refuses it `assessment_failed` with the blocker `facts_pending` only after 30 minutes (ADR-1660 section 4, amendment of 2026-12-22).
 
 ### 2. The hub's start puts it in place
 

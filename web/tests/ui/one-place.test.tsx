@@ -53,6 +53,9 @@ const OUTSIDE: Readonly<Record<string, string>> = {
 /** Each view and the one module that renders it. */
 const VIEWS: Readonly<Record<string, string>> = {
   SectionList: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  // the subscriptions of the user's organizations that wait for an admin (ADR-1892): on the landing page of "My
+  // subscriptions" (the first ten) and on its full list of the waiting ones (`?waiting=1`, all of them), one module
+  OrgSubscriptions: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   // the course of net free, inside the one section both pages that show it share (`NetFreeChart`, ADR-1189)
   FreeChart: 'src/ui/subscriptions/NetFree.tsx',
   // the token use per hour (SUB-HOURS): its one place is the chooser of WS-HOURS (ADR-896 section 8), which the page

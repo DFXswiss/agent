@@ -517,16 +517,25 @@ async def get_org_subscriptions(context: Context, principal: CurrentPrincipal, o
     """The organization's subscriptions with reading, state and need, as the owner's list shows its own
     (`store.rows_for`), its subscription of the second agent program (`program_records`, ADR-1882 as amended on
     2026-12-21: the sealed record itself, at most one per kind, which an admin's client opens with the organization's
-    key and seals again with every rotation of it), and whether its credential key waits for a rotation
-    (`rotation_due`): every active admin reads the same; anybody else `404 not_found`."""
+    key and seals again with every rotation of it), whether its credential key waits for a rotation (`rotation_due`)
+    and which of them wait for an admin's login or check (`owner_requests`, the rule of the tile "Needs a decision",
+    `summary.org_owner_keys`, so the page lists exactly the cases the tile counts): every active admin reads the same;
+    anybody else `404 not_found`."""
     user, found, now = user_id(principal), path_id(org), context.clock()
+    root = context.config.platform_root_key
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
         rows = store.rows_for(connection, found, now, orgowned.org_records(connection, found))
-        due = orgowned.rotation_due(connection, found, context.config.platform_root_key)
+        due = orgowned.rotation_due(connection, found, root)
         program = records.org_program_records(connection, found)
-        return {"subscriptions": rows, "program_records": program, "rotation_due": due}
+        asking = summary.org_owner_keys(connection, found, platform_state(connection, root), now)
+        return {
+            "subscriptions": rows,
+            "program_records": program,
+            "rotation_due": due,
+            "owner_requests": {"count": len(asking), "subscriptions": asking},
+        }
 
     return await _encoded(await _in_transaction(context, work))
 

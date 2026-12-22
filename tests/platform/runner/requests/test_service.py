@@ -935,3 +935,32 @@ def test_an_admins_program_login_for_its_organization_acts_for_the_organization(
         assert [a["detail"]["code"] for a in await env.audits()][:1] == ["forbidden"]
 
     run(store_dsn, body)
+
+
+def test_an_admins_login_and_screen_of_the_organization_come_from_a_person(store_dsn: str) -> None:
+    """ADR-1892: an active admin's own identity is the person of the organization's login (`Incoming.person`), so its
+    click into a check for humans, its consents and its screen count although it is not the owner; its `vnc.open` of
+    that login names the organization as `owner` and acts for it, so it finds the screen the login offers under the
+    organization. A user's own request stays the person's as before."""
+    seen: list[tuple[str, str, dict[str, Any], bool]] = []
+    org = pid("a/org")
+
+    async def handler(flow: Flow) -> None:
+        seen.append((flow.request.kind, flow.user, flow.body, flow.request.person))
+        await flow.respond({"step": "done"}, final=True)
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"claude.login": handler, "vnc.open": handler})
+        login = env.hub.add_request(seal_request("claude.login", {"mode": "automatic", "owner": org}))
+        screen = env.hub.add_request(seal_request("vnc.open", {"kind": "login", "id": login, "owner": org}))
+        own = env.hub.add_request(seal_request("claude.login", {"mode": "manual"}))
+        for request_id in (login, screen, own):
+            await service.process(request_id)
+        await settle(service)
+        assert seen == [
+            ("claude.login", org, {"mode": "automatic"}, True),
+            ("vnc.open", org, {"kind": "login", "id": login}, True),
+            ("claude.login", pid("alice"), {"mode": "manual"}, True),
+        ]
+
+    run(store_dsn, body)

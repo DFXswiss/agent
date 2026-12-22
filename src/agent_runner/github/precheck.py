@@ -26,8 +26,11 @@ identity's token:
   pre-check is not retried: the session may request the operation again). Types that write to the repository go
   where the identity may write (`fork.route`, HOT-33): the repository itself (with the connection's reach,
   `reach.check_write`), or the identity's fork when it may only read the repository (the data's `fork`), or
-  `repo_read_only` at once when no fork can be used. `github.create_pull_request` opens a pull request from that fork
-  when the identity may only read the repository and its fork holds the head (`fork.pull_route`).
+  `repo_read_only` at once when no fork can be used. The types that may write labels (`LABEL_TYPES`) also get
+  `may_label` from the answer's `permissions` (`labeller.may_label_of`): whether the identity may label, so the
+  executor knows without a read of its own whether the company App writes the label (`labeller.labeller`).
+  `github.create_pull_request` opens a pull request from that fork when the identity may only read the repository
+  and its fork holds the head (`fork.pull_route`).
 
 RUN-10 registers its own pre-checks for `github.checkout`, `github.commit` and `github.push` (the registry allows one
 per type) and calls `repo_access` first, so every `github.*` type gets the same connection and access checks.
@@ -36,12 +39,15 @@ per type) and calls `repo_access` first, so every `github.*` type gets the same 
 from __future__ import annotations
 
 from agent_runner.credentials import acting
-from agent_runner.github import fork, identity, ops, reach
+from agent_runner.github import fork, identity, labeller, ops, reach
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 
 ACCESS_FAILED = "The repository could not be checked at GitHub."
 PULL_TYPE = "github.create_pull_request"
+LABEL_TYPES = frozenset({"github.comment", "github.update_pull_request"})
+"""The types whose executor may write labels: their pre-check data names whether the account may label
+(`labeller.MAY_LABEL`, from the `permissions` of the same `GET /repos/{r}`)."""
 
 
 async def connection(request: PrecheckRequest) -> PrecheckResult:
@@ -96,6 +102,8 @@ async def repo_access(request: PrecheckRequest) -> PrecheckResult:
         async with ops.identity_client(request.context, request.operation, identity.current().data()) as client:
             answer = await client.request("GET", f"/repos/{repo}")
             found = ops.obj(answer.data)
+            if request.operation.type in LABEL_TYPES:
+                data[labeller.MAY_LABEL] = labeller.may_label_of(found)
             routed: dict[str, object] | None = None
             if request.operation.type in reach.PUSH_TYPES:
                 routed = await fork.route(client, repo, found)

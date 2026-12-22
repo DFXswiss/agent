@@ -594,9 +594,11 @@ def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any
             code = context.read_stdin().strip()
             if not 1 <= len(code) <= 512 or not all("!" <= char <= "~" for char in code):
                 raise PlatformError("invalid_argument")
-            prepared = submit(
-                account, (prepared["device"], prepared["keys"]), "claude.login", {"code": code}, prepared["id"]
-            )
+            # the code of an organization's login names the organization as its root did (ADR-1892, `resume`)
+            org = prepared.get("org")
+            body = {"code": code} if org is None else {"code": code, "owner": org}
+            target = (prepared["device"], prepared["keys"])
+            prepared = submit(account, target, "claude.login", body, prepared["id"], org=org)
         return finish(prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})))
     if args.code:
         raise PlatformError("invalid_argument")
