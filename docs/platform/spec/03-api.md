@@ -4345,6 +4345,19 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `open` is that count, null while no current read holds it (as for `open-counts`, also before the repository's first completed reconciliation), and then `pulls` is empty.
   - A repository the setting does not name is `404 not_found`; a malformed `repo` or `after` is `400 request_invalid` with its pointer.
   - The answer holds GitHub's facts and the caller's own `ignored` only: no task, workgroup or review.
+- Method and path: `GET /v1/orgs/{org}/pulls/open-all` **(ADR-1516 section 10, feature `pulls_one_page`)**
+  - Auth, right: browser, `org:member`; a route only while the feature `pulls_one_page` is on (contracts/changes/PULLS-EVERY-OPEN.md), off it does not exist.
+  - Query, every one optional: `kind` `feature` (default) or `release`; `repo` an entry of the setting (`owner/name`, any case); `state` one of `draft`, `conflict`, `red`, `review`, `waiting`, `ready`; `person` a user ID or `none`; `age` `day`, `week` or `month`; `sort` `newest` (default), `oldest`, `changed` or `state`; `after` the `id` of the last pull request of the page before.
+  - Answer: `{total, uncounted, pulls:[{id, repo, number, title, author, draft, base, release, created_at, updated_at, changed_at, state, blockers, task, task_hidden, person_id, next}], more, next}` (read resource `org.pull_open_all`; histogram label `open_all`).
+  - `pulls` is one page of at most 50 of the open pull requests `open-counts` counts, the feature or the release ones (`kind`, the stored fact `release`), filtered and ordered as asked; `next` is the `after` of the next page while `more`.
+  - `total` counts every pull request of the list with the same filters, from the same statement as the page; `uncounted` is the number of repositories of the setting without a current read, whose pull requests no row holds.
+  - `state` is the first that holds of `draft`, `conflict`, `red`, `ready`, `review`, `waiting` (`agent_hub.pulls.every`); `sort=state` orders by `draft`, `conflict`, `red`, `review`, `waiting`, `ready`, then newest first.
+  - `waiting` needs Review 1 and Review 2 on the head without defects, or Review 1 alone under the one-review waiver (the author is listed in the repository's `one_review_authors`, without case).
+  - `blockers` names every stored fact that keeps the pull request from its merge: `draft`, `conflict`, `merge_state`, `checks_red`, `checks_running`, `checks_none`, `review1_missing`, `review1_defects`, `review2_missing`, `review2_defects`, `superseded`, `release`; under the one-review waiver never `review2_missing` or `review2_defects`.
+  - `task` (`{id, number}`) and `person_id` are the responsible task and person of ADR-1516 section 6, only for a task in a workgroup the caller reads; `task_hidden` is true for a responsible task of another workgroup; `next` is `person`, `author`, `ci`, `merge` or `release`.
+  - `next` is `ci` only for a `waiting` pull request whose checks still run, or whose checks passed while GitHub computes its merge state; a `waiting` one without any check names `person` or `author`.
+  - `person` keeps the pull requests of that responsible person (the filter of `open-counts`), `none` those without a responsible task; `age` those open for longer than 24 hours, 7 days or 30 days.
+  - A repository the setting does not name is `404 not_found`; a malformed value is `400 request_invalid` with its pointer, as is an `after` that is no pull request of the organization.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-history?days=&person=` **(ADR-1516 section 8)**
   - Auth, right: browser, `org:member`
   - Query: `days` 1, 7 or 30 (default 30), else `400 request_invalid` at `/days`; `person` a person's ID or `mine` for the caller (the answer then names the caller's ID), absent for everyone, else `400 request_invalid` at `/person`.
@@ -5191,8 +5204,12 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Effect: `quota_snapshot` (an `unavailable` report deletes the owner's rows with `fetched_at` ≤ its own; they stay in `row_history`, E-66); with `subscription_id`: `subscription_quota` of that record (newer fetch wins; a gone or primary record drops it)
     An `unavailable` report of the owner's own subscription ends no limit, but the hub decides again for the sessions that wait on it, since the windows of a former login no longer hold them (ADR-818 §6 amendment 2026-12-17).
 - `item_kind`: `metrics`
-  - Body: `{samples:[metric sample]}`
-  - Effect: `metric_sample`
+  - Body: `{samples:[metric sample]}` (1 to 1000 samples naming at most 256 distinct work VMs, WORKVM-CAP; more is
+    `request_invalid`)
+  - Effect: `metric_sample`; every `workvm` sample is checked with the session it names, and a work VM stays with the
+    device and session of its newest stored sample, else of its first sample in the item: a sample naming an unknown
+    session is `404 not_found`, a foreign one `403 forbidden` (the item is refused), another session of the device or a
+    work VM of another device is dropped (`agent_hub.outbox.handlers_metrics`)
 - `item_kind`: `job_memory` **(JOB-TIMELINE)**
   - Body: `{job_id,run_id,workvm_id,session_id,started_at,ended_at,interval_ms,step_ms,peak_bytes,oom_kills,samples}` (the memory and CPU timeline of one ended job of a work VM;
     its session runs on the device, or for a CI check's job is a session of an assigned workgroup that registered the pull request, as for a `workvm` sample; no device reports a job of another device's session, since no run is handed, ADR-631, addendum of 2026-12-12)
@@ -5316,6 +5333,10 @@ except that an item never stored before may be resent with new bytes after `rese
 An `event` item whose only
 failure is E6 (`epoch_stale`) gets `status:"reseal"`; processing of the batch stops there (`acked_through` =
 previous item) and the runner re-seals it with the current epoch.
+Before any other step the hub locks the work VMs of the batch's new `metrics` items that have no newest row within the
+raw retention, without waiting (WORKVM-CAP, `agent_hub.outbox.process.claim_workvms`); the batch ends before the first new item that names a work VM another push
+holds now, or that would take the batch over 256 distinct work VMs (the first new item is always taken): `acked_through`
+= previous item and no result for it or a later item, as after a reseal, and the runner pushes the rest from there.
 An item rejected for content reasons (e.g. `kind_not_allowed`) is acknowledged with `status:"rejected"` and
 logged; the sequence continues (a poison item must not block the stream).
 A `session_transition` the session state

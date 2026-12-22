@@ -1,0 +1,450 @@
+// "Every open pull request" of the one page "Pull Requests" (ADR-1516 section 10, the owner's order of 2026-12-22;
+// contracts/changes/PULLS-EVERY-OPEN.md; the feature `pulls_one_page`): every open pull request GitHub lists of the
+// repositories of the organization's overview setting, also those linked to no task and those of other authors, as the
+// hub answers them (`GET /v1/orgs/{org}/pulls/open-all`, `core/repos/openAll.ts`).
+//
+// - The section `#open` holds two lists: the feature pull requests, and below them under a heading of their own the
+//   release pull requests, which a person merges. Each list states the hub's total of the whole list with the chosen
+//   filters (counted in the same statement as its page), never a count of the rows the page loaded.
+// - The filters are the hub's and stand in the address, so a link and a reload show the same view: the repository of
+//   the setting (`orepo`), the state (`ostate`), the age (`oage`) and, while no person is chosen at the top of the
+//   page, the pull requests without a responsible task (`otask=none`); the order (`osort`): newest, oldest, last change
+//   or state. The responsible person of the filter at the top of the page is the lists' `person`.
+// - Each row: the repository and number as the link to the pull request on GitHub (a link the person follows; the page
+//   reads only the Agent API), the title, the author, the responsible task and person or "No task", when it was opened
+//   and changed last, its state in words with its tone, what blocks it in plain words and who acts next.
+// - Each list loads pages of 50: "Load more" reads one more, "Load all" every page up to `MAX_PAGES`; every read of the
+//   page (a live frame `pulls`, "Reload", the fallback every 20 s) reads the pages asked for again, one after the
+//   other, and keeps nothing of an earlier answer (`useOrgRead`, `readOpenAll`). A new filter starts again at one page.
+//
+// The client computes no figure, state or order (CONTRIBUTING "The frontend shows what the database holds").
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { formatNumber } from '../../../core/i18n';
+import {
+  AGES,
+  type Blocker,
+  NO_TASK,
+  type OpenAllPull,
+  type OpenAllQuery,
+  type OpenKind,
+  type OpenPages,
+  type OpenState,
+  openAllQuery,
+  readOpenAll,
+  SORTS,
+  STATES,
+} from '../../../core/repos/openAll';
+import type { TasksContext } from '../../../core/tasks/pull';
+import { FilterBar, type FilterDef } from '../../calm/FilterBar';
+import { Info } from '../../calm/Info';
+import { ReadState } from '../../calm/ReadState';
+import { StateLabel } from '../../calm/StateLabel';
+import { TimeLabel } from '../../calm/TimeLabel';
+import type { Tone } from '../../calm/tone';
+import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
+import { useI18n } from '../../i18n';
+import { type RowProps, WindowedList } from '../../lists/WindowedList';
+import { personName } from '../../names/names';
+import { BUTTON } from '../members/ActionDialog';
+import { useDirectory, useOrgView } from '../tasks/hooks';
+import { useOrgRead } from './OpenPullsScreen';
+
+/** The keys of the address of the list's filters and order (module comment). */
+export const EVERY_KEYS = { repo: 'orepo', state: 'ostate', age: 'oage', task: 'otask', sort: 'osort' } as const;
+const FILTER_KEYS = [EVERY_KEYS.repo, EVERY_KEYS.state, EVERY_KEYS.age, EVERY_KEYS.task];
+/** The most pages one list loads (2,000 pull requests): beyond them the list says that it shows a part. */
+export const MAX_PAGES = 40;
+
+/** The tone of each state: what needs a person is bad, what waits is quiet, what is through is good. */
+export const STATE_TONE: Readonly<Record<OpenState, Tone>> = {
+  draft: 'neutral',
+  conflict: 'bad',
+  red: 'bad',
+  review: 'warn',
+  waiting: 'busy',
+  ready: 'good',
+};
+
+const H2 = 'min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]';
+const H3 = 'min-w-0 text-base font-semibold text-gray-900';
+const LINK =
+  'font-medium tabular-nums text-blue-800 hover:underline focus-visible:outline focus-visible:outline-2 ' +
+  'focus-visible:outline-blue-700';
+/** The columns of a row from `md`: the pull request, its state and blockers, who acts next, the times. */
+const GRID = 'md:grid md:grid-cols-[minmax(0,2.4fr)_minmax(0,1.6fr)_minmax(0,1.2fr)_minmax(0,0.9fr)] md:gap-x-4';
+
+/** The query of the hub the address names for `kind`, with the person of the filter at the top of the page. */
+export function queryOf(values: Readonly<Record<string, string>>, sort: string, person: string | null, kind: OpenKind) {
+  const query: OpenAllQuery = {
+    kind,
+    repo: values[EVERY_KEYS.repo] ?? '',
+    state: values[EVERY_KEYS.state] ?? '',
+    age: values[EVERY_KEYS.age] ?? '',
+    sort,
+    // the person at the top of the page wins over "No task", which the bar offers only without a person
+    person: person ?? (values[EVERY_KEYS.task] === NO_TASK ? NO_TASK : null),
+  };
+  return query;
+}
+
+/** The section `#open` (module comment). `repos` are the entries of the setting (the repository filter's choices),
+ *  `person` the user ID of the filter at the top of the page (null: everyone). */
+export function EveryOpenPull({
+  org,
+  person,
+  repos,
+}: {
+  readonly org: string;
+  readonly person: string | null;
+  readonly repos: readonly string[];
+}) {
+  const { t } = useI18n();
+  const { values, set, write } = useUrlFilters(FILTER_KEYS);
+  const [sortValue, setSort] = useQueryParam(EVERY_KEYS.sort);
+  const sort = (SORTS as readonly string[]).includes(sortValue) ? sortValue : SORTS[0];
+  const filters = useMemo((): FilterDef[] => {
+    const found: FilterDef[] = [
+      {
+        key: EVERY_KEYS.state,
+        label: t('pulls.every.filter.state'),
+        options: STATES.map((value) => ({ value, label: t(`pulls.every.state.${value}`) })),
+      },
+      {
+        key: EVERY_KEYS.repo,
+        label: t('pulls.every.filter.repo'),
+        options: repos.map((value) => ({ value, label: value })),
+      },
+      {
+        key: EVERY_KEYS.age,
+        label: t('pulls.every.filter.age'),
+        options: AGES.map((value) => ({ value, label: t(`pulls.every.age.${value}`) })),
+      },
+    ];
+    if (person === null) {
+      found.push({
+        key: EVERY_KEYS.task,
+        label: t('pulls.every.filter.task'),
+        options: [{ value: NO_TASK, label: t('pulls.every.task.none') }],
+      });
+    }
+    return found;
+  }, [t, repos, person]);
+  return (
+    <section
+      id="open"
+      aria-labelledby="open-title"
+      className="flex min-w-0 scroll-mt-4 flex-col gap-4"
+      data-testid="pulls.every"
+    >
+      <div className="flex min-w-0 items-center gap-x-1">
+        <h2 id="open-title" className={H2} data-testid="pulls.every.title">
+          {t('pulls.every.title')}
+        </h2>
+        <Info topic={t('pulls.every.title')} testId="pulls.every.info">
+          {t('pulls.every.info')}
+        </Info>
+      </div>
+      <FilterBar
+        filters={filters}
+        values={values}
+        onChange={set}
+        onReset={() => write({ ...Object.fromEntries(FILTER_KEYS.map((key) => [key, null])), [EVERY_KEYS.sort]: null })}
+        testId="pulls.every.filter"
+      />
+      <SortSelect value={sort} onChange={(value) => setSort(value === SORTS[0] ? null : value)} />
+      <OpenList org={org} query={queryOf(values, sort, person, 'feature')} />
+      <OpenList org={org} query={queryOf(values, sort, person, 'release')} />
+    </section>
+  );
+}
+
+/** The control of the order (`osort`; the first order leaves the address as it is). */
+function SortSelect({ value, onChange }: { readonly value: string; readonly onChange: (value: string) => void }) {
+  const { t } = useI18n();
+  const id = useId();
+  return (
+    <div className="flex min-w-0 justify-end">
+      <span className="flex min-h-11 min-w-0 items-center gap-2 text-sm">
+        <label htmlFor={id}>{t('pulls.every.sort')}</label>
+        <select
+          id={id}
+          className="min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          data-testid="pulls.every.sort"
+        >
+          {SORTS.map((found) => (
+            <option key={found} value={found}>
+              {t(`pulls.every.sort.${found}`)}
+            </option>
+          ))}
+        </select>
+      </span>
+    </div>
+  );
+}
+
+/** One list, the feature or the release pull requests (module comment): the hub's total, the rows, "Load more" and
+ *  "Load all". */
+function OpenList({ org, query }: { readonly org: string; readonly query: OpenAllQuery }) {
+  const { t, locale } = useI18n();
+  const search = openAllQuery(query, null).toString();
+  const [paging, setPaging] = useState({ search, pages: 1 });
+  // a new filter or order starts again at one page
+  const pages = paging.search === search ? paging.pages : 1;
+  const load = useCallback((tasks: TasksContext) => readOpenAll(tasks, org, query, pages), [org, query, pages]);
+  // the read is the list's: a further page keeps the rows on screen and reads the pages again with one more
+  const read = useOrgRead<OpenPages>(org, `open-all\n${search}`, load);
+  const { reload } = read;
+  // more pages of the same list read again; a new list reads by its new key already
+  const asked = useRef({ search, pages });
+  useEffect(() => {
+    const before = asked.current;
+    asked.current = { search, pages };
+    if (before.search === search && before.pages !== pages) reload();
+  }, [search, pages, reload]);
+  const answer = read.answer;
+  const release = query.kind === 'release';
+  // "Load more" is busy while the newest answer covers fewer pages than asked for and the hub has more
+  const loading = answer !== null && answer.next !== null && answer.pages < pages;
+  const more = answer !== null && answer.next !== null && pages < MAX_PAGES;
+  const capped = answer !== null && answer.next !== null && pages >= MAX_PAGES && !loading;
+  // more pages asked for while a read runs are read by its one follow-up (`useOrgRead`)
+  const ask = (next: number) => setPaging({ search, pages: next });
+  const testId = release ? 'pulls.every.release' : 'pulls.every.feature';
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-testid={testId}>
+      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 className={H3} data-testid={`${testId}.title`}>
+          {t(release ? 'pulls.every.release.title' : 'pulls.every.feature.title')}
+        </h3>
+        {answer !== null && (
+          <p className="text-sm text-gray-700" role="status" data-testid={`${testId}.total`} data-total={answer.total}>
+            {t(answer.total === 1 ? 'pulls.every.total.one' : 'pulls.every.total', {
+              count: formatNumber(answer.total, locale),
+            })}
+          </p>
+        )}
+      </div>
+      {release && <p className="text-sm text-gray-600">{t('pulls.every.release.intro')}</p>}
+      {answer !== null && answer.uncounted > 0 && (
+        <p className="text-sm text-yellow-800" data-testid={`${testId}.uncounted`}>
+          {t('pulls.every.uncounted', { count: formatNumber(answer.uncounted, locale) })}
+        </p>
+      )}
+      {answer === null ? (
+        <ReadState read={read} failed="repos.open.failed" loading="repos.open.loading" testId={testId} />
+      ) : (
+        <>
+          <div className="min-w-0 rounded-lg border border-gray-200 bg-white">
+            <Head />
+            <WindowedList<OpenAllPull>
+              listId={release ? 'open-pulls.every.release' : 'open-pulls.every'}
+              items={answer.pulls}
+              getKey={(item) => item.id}
+              Row={OpenRow}
+              rowAttributes={(item) => ({
+                'data-number': item.number,
+                'data-repo': item.repo,
+                'data-state': item.state,
+              })}
+              newest="start"
+              page={25}
+              maxRows={200}
+              testId={`${testId}.rows`}
+              className="flex flex-col divide-y divide-gray-200"
+              rowClassName="min-w-0 px-4 py-3"
+              hasMore={more}
+              loading={loading}
+              onLoadMore={() => ask(pages + 1)}
+              empty={
+                <p className="px-4 py-3 text-sm text-gray-600" data-testid={`${testId}.empty`}>
+                  {t(release ? 'pulls.every.release.empty' : 'pulls.every.empty')}
+                </p>
+              }
+            />
+          </div>
+          {more && (
+            <div className="flex min-w-0 justify-end">
+              <button type="button" className={BUTTON} onClick={() => ask(MAX_PAGES)} data-testid={`${testId}.all`}>
+                {t('pulls.one.list.all')}
+              </button>
+            </div>
+          )}
+          {capped && (
+            <p className="text-sm text-gray-600" data-testid={`${testId}.capped`}>
+              {t('pulls.every.capped', { count: formatNumber(answer.pulls.length, locale) })}
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The head of the columns from `md`. */
+function Head() {
+  const { t } = useI18n();
+  return (
+    <div
+      className={`hidden border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 ${GRID}`}
+      aria-hidden="true"
+      data-testid="pulls.every.head"
+    >
+      <span>{t('pulls.every.col.pull')}</span>
+      <span>{t('pulls.every.col.state')}</span>
+      <span>{t('pulls.every.col.next')}</span>
+      <span>{t('pulls.every.col.times')}</span>
+    </div>
+  );
+}
+
+/** The responsible task and person of a row in words: the task with the person by name (`person`), "No task", or a
+ *  task of another workgroup. */
+function Responsible({
+  item,
+  org,
+  person,
+}: {
+  readonly item: OpenAllPull;
+  readonly org: string;
+  readonly person: string | null;
+}) {
+  const { t } = useI18n();
+  if (item.task === null) {
+    return (
+      <span data-testid="pulls.every.task.none">
+        {t(item.taskHidden ? 'pulls.every.task.hidden' : 'pulls.every.task.none')}
+      </span>
+    );
+  }
+  return (
+    <span className="min-w-0 [overflow-wrap:anywhere]">
+      <Link
+        className={LINK}
+        to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(item.task.id)}`}
+        data-testid="pulls.every.task"
+      >
+        {item.task.number === null
+          ? t('pulls.every.task')
+          : t('pulls.every.task.number', { number: String(item.task.number) })}
+      </Link>
+      {person !== null && <span data-testid="pulls.every.person"> · {person}</span>}
+    </span>
+  );
+}
+
+/** Who acts next in words (module comment); `person` the responsible person by name. */
+function NextActor({ item, person }: { readonly item: OpenAllPull; readonly person: string | null }) {
+  const { t } = useI18n();
+  const text =
+    item.next === 'person' && person !== null
+      ? person
+      : item.next === 'author'
+        ? t('pulls.every.next.author', { author: item.author })
+        : t(`pulls.every.next.${item.next}`);
+  return (
+    <span
+      className="min-w-0 text-sm text-gray-900 [overflow-wrap:anywhere]"
+      data-testid="pulls.every.next"
+      data-next={item.next}
+    >
+      {text}
+    </span>
+  );
+}
+
+/** What blocks the pull request, in plain words, one after the other. */
+function Blockers({ blockers }: { readonly blockers: readonly Blocker[] }) {
+  const { t } = useI18n();
+  if (blockers.length === 0) {
+    return (
+      <span className="text-xs text-gray-600" data-testid="pulls.every.blockers.none">
+        {t('pulls.every.blockers.none')}
+      </span>
+    );
+  }
+  // a few chips of one row, a labelled group rather than a list of its own (the shared list rule of calm pages)
+  return (
+    <span
+      role="group"
+      className="flex min-w-0 flex-wrap gap-1"
+      aria-label={t('pulls.every.blockers')}
+      data-testid="pulls.every.blockers"
+    >
+      {blockers.map((blocker) => (
+        <span
+          key={blocker}
+          className="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-700"
+          data-testid="pulls.every.blocker"
+          data-blocker={blocker}
+        >
+          {t(`pulls.every.blocker.${blocker}`)}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** One open pull request (module comment): on a phone the parts one below the other, from `md` the four columns. */
+function OpenRow({ item }: RowProps<OpenAllPull>) {
+  const { t } = useI18n();
+  const { org } = useParams() as { readonly org: string };
+  const { state } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  const person = item.personId === null ? null : personName(t, directory, item.personId);
+  return (
+    <div className={`flex min-w-0 flex-col gap-2 ${GRID}`} data-testid="pulls.every.row">
+      <div className="flex min-w-0 flex-col gap-1">
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <a
+            href={`https://github.com/${item.repo}/pull/${item.number}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={LINK}
+            aria-label={t('repos.open.repo.pull', { number: String(item.number), title: item.title })}
+            data-testid="pulls.every.number"
+          >
+            {item.repo}#{item.number}
+          </a>
+          {item.release && (
+            <span className="rounded bg-gray-100 px-1.5 py-0.5 text-xs font-medium text-gray-700">
+              {t('pulls.every.release.badge', { base: item.base })}
+            </span>
+          )}
+        </span>
+        <span className="min-w-0 text-sm text-gray-900 [overflow-wrap:anywhere]" data-testid="pulls.every.pull-title">
+          {item.title}
+        </span>
+        <span className="flex min-w-0 flex-wrap gap-x-2 text-xs text-gray-600">
+          <span data-testid="pulls.every.author">{t('pulls.every.by', { author: item.author })}</span>
+          <span aria-hidden="true">·</span>
+          <Responsible item={item} org={org} person={person} />
+        </span>
+      </div>
+      <div className="flex min-w-0 flex-col gap-1">
+        <StateLabel
+          label={t(`pulls.every.state.${item.state}`)}
+          tone={STATE_TONE[item.state]}
+          code={item.state}
+          wrap
+          testId="pulls.every.state"
+        />
+        <Blockers blockers={item.blockers} />
+      </div>
+      <div className="flex min-w-0 flex-col gap-1">
+        <span className="text-xs text-gray-600 md:hidden">{t('pulls.every.col.next')}</span>
+        <NextActor item={item} person={person} />
+      </div>
+      <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs text-gray-600 md:flex-col">
+        <span className="flex items-center gap-1" data-testid="pulls.every.opened">
+          {t('pulls.every.opened')} <TimeLabel at={Date.parse(item.createdAt)} testId="pulls.every.opened.at" />
+        </span>
+        <span className="flex items-center gap-1" data-testid="pulls.every.changed">
+          {t('pulls.every.changed')} <TimeLabel at={Date.parse(item.changedAt)} testId="pulls.every.changed.at" />
+        </span>
+      </div>
+    </div>
+  );
+}

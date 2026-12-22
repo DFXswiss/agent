@@ -17,9 +17,13 @@
 // 5. GitHub's open pull requests per repository of the organization's setting (`#repos`): the hub's two figures and
 //    every row of the setting with the link to the repository's page, then one sentence why its count and the
 //    workgroup's "Open" may differ;
-// 6. the whole list of the workgroup's open pull requests (`#list`, `FullListSection`): search, filters, order and
-//    every row with its actions (`PullRow`), "Load more" and "Load all";
-// 7. the merged pull requests with reviews or fixes pending (`#obligations`), "Who worked on a pull request?"
+// 6. every open pull request of the setting's repositories (`#open`, `EveryOpenPull`, ADR-1516 section 10, the
+//    owner's order of 2026-12-22): the hub's list of the feature and of the release pull requests, each with its total,
+//    the hub's filters and orders, every row with its state, blockers and who acts next, "Load more" and "Load all";
+// 7. the open pull requests linked to tasks of the workgroup (`#list`, `FullListSection`) with their actions, which
+//    belong to a sealed link the hub cannot name by its pull request: search, filters, order and every row with its
+//    actions (`PullRow`), "Load more" and "Load all";
+// 8. the merged pull requests with reviews or fixes pending (`#obligations`), "Who worked on a pull request?"
 //    (`InvolvedLookup`), the production release (`ReleaseCard`) and, for a writer, "Link a pull request".
 //
 // The workgroup's parts read the hub's open list and list of obligations of the workgroup, of the chosen person only
@@ -27,13 +31,14 @@
 // nothing (CONTRIBUTING "The frontend shows what the database holds"). The page is the page that shows everything
 // (`Page` with `fullList`, the owner's order in place of the calm overview of ADR-1516 section 4); its long lists stay
 // windowed with "Load more". An address with a section in its fragment (`#list`, `#people`, `#obligations`, `#repos`,
-// where the former pages lead, `onePage.ts`) shows that section once the page stands, and so does every new address the
-// person opens; a filter written into the address scrolls nothing.
+// `#open`; the former pages lead to the first four, `onePage.ts`) shows that section once the page stands, and so does
+// every new address the person opens; a filter written into the address scrolls nothing.
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useParams } from 'react-router-dom';
 import { SORT_KEY, withAddress } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { pullLabel } from '../../../core/pulls/address';
+import { EveryOpenPull } from './EveryOpenPull';
 import { loadFigures } from '../../../core/pulls/links';
 import { AGE_FILTERS, AUTO_FILTERS, byAge, matchesFilters, needRank, STATE_FILTERS } from '../../../core/pulls/order';
 import type { OpenCount } from '../../../core/repos/openCounts';
@@ -143,6 +148,9 @@ export function OnePullsPage() {
   useSectionScroll(found.kind === 'ready');
   // read at the page, so a workgroup that becomes known does not read the counts again
   const repos = <ReposSection org={org} read={counts} />;
+  // every open pull request of the setting's repositories (part 6), its repository filter the setting's entries
+  const settingRepos = useMemo(() => counts.answer?.repos.map((row) => row.repo) ?? [], [counts.answer]);
+  const every = <EveryOpenPull org={org} person={person} repos={settingRepos} />;
   return (
     <Page testId="open-pulls" fullList data={{ 'data-one-page': 'true' }}>
       <header className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -170,6 +178,7 @@ export function OnePullsPage() {
           person={person}
           age={age}
           repos={repos}
+          every={every}
         />
       ) : (
         <>
@@ -180,6 +189,7 @@ export function OnePullsPage() {
             {t(found.kind === 'loading' ? 'pulls.screen.loading' : 'pulls.not-found')}
           </p>
           {repos}
+          {every}
         </>
       )}
     </Page>
@@ -241,19 +251,21 @@ function ReposSection({ org, read }: { readonly org: string; readonly read: Open
   );
 }
 
-/** The parts of the chosen workgroup (module comment, parts 4, 6 and 7), with the repositories (`repos`) between the
- *  figures and the list. */
+/** The parts of the chosen workgroup (module comment, parts 4, 7 and 8), with the repositories (`repos`) and every open
+ *  pull request (`every`) between the figures and the workgroup's list. */
 function Workgroup({
   scope,
   person,
   age,
   repos,
+  every,
 }: {
   readonly scope: PullsScope;
   readonly person: string | null;
   /** The chosen age (the query `age`, null for "All" and while the feature `pulls_age_filter` is off). */
   readonly age: string | null;
   readonly repos: ReactNode;
+  readonly every: ReactNode;
 }) {
   const { t } = useI18n();
   const { org, wg, writer } = scope;
@@ -288,6 +300,7 @@ function Workgroup({
       <p className="text-sm text-gray-700" data-testid="pulls.one.differ">
         {t('pulls.one.differ')}
       </p>
+      {every}
       {!locked && (
         <>
           <PullList scope={scope} links={links} />
@@ -483,7 +496,7 @@ function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
 /** What the search matches: the pull request's address (a link without details has none). */
 const searchText = (entry: LinkEntry): string => (entry.link.pull === null ? '' : pullLabel(entry.link.pull));
 
-/** The whole list of the workgroup's open pull requests (module comment, part 6): while a filter, "Oldest first" or
+/** The whole list of the workgroup's open pull requests (module comment, part 7): while a filter, "Oldest first" or
  *  "Load all" is set, every page of the hub is read, so a figure above and its filtered list agree. */
 function PullList({ scope, links }: { readonly scope: PullsScope; readonly links: Links }) {
   const { t } = useI18n();
@@ -550,8 +563,15 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
   return (
     <FullListSection<LinkEntry>
       id="list"
-      title={t('pulls.all.title', { wg: scope.wgName(wg) })}
-      {...(failedAbove && { intro: <LinkError links={links} /> })}
+      title={t('pulls.every.linked.title', { wg: scope.wgName(wg) })}
+      intro={
+        <>
+          <p className="text-sm text-gray-700" data-testid="pulls.every.linked.intro">
+            {t('pulls.every.linked.intro')}
+          </p>
+          {failedAbove && <LinkError links={links} />}
+        </>
+      }
       {...(list.nextCursor !== null &&
         !whole && {
           tools: (
@@ -583,7 +603,7 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
   );
 }
 
-/** The merged pull requests whose reviews or fixes are pending (module comment, part 7; ADR-1153), which the open list
+/** The merged pull requests whose reviews or fixes are pending (module comment, part 8; ADR-1153), which the open list
  *  never holds: the hub's list `state=obligation` of the workgroup, with "Load more". The search of the list above is
  *  the one search of the page (the fragment holds one search text, D-796-4): it takes these rows as well, and the
  *  section shows no second field for it. */

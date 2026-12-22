@@ -2452,6 +2452,9 @@
    "MAX_REPOS": "setting",
    "OPEN_LIST_MAX": "answer"
   },
+  "src/agent_hub/pulls/every.py": {
+   "OPEN_ALL_MAX": "page"
+  },
   "src/agent_hub/merging/executor.py": {
    "MAX_ATTEMPTS": "retry"
   },
@@ -4963,6 +4966,10 @@
   },
   "contracts/api/pulls-open-list.response.json": {
    "/properties/pulls/maxItems": "answer"
+  },
+  "contracts/api/pulls-open-all.response.json": {
+   "/properties/pulls/items/properties/blockers/maxItems": "structure",
+   "/properties/pulls/maxItems": "page"
   },
   "contracts/api/pulls-open-history.response.json": {
    "/properties/points/maxItems": "page"
