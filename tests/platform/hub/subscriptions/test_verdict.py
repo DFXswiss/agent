@@ -472,16 +472,34 @@ def _central_executor(desk: Desk, draft: OrgDraft) -> tuple[Actor, PlatformLog]:
 def test_a_renewal_of_the_central_executor_verifies_until_its_decertification(desk: Desk) -> None:
     """The central executor writes the renewals of an organization's subscriptions: its record verifies while the
     platform log certifies it and it is assigned to a workgroup of the organization, and no longer once the platform
-    log decertifies it (`PlatformState.excluded`), while its device row still says active."""
-    draft = desk.world.private_org()
+    log decertifies it (`PlatformState.excluded`), while its device row still says active. The summary of a member
+    whose sessions may use it follows: verified and usable before, unverifiable without a figure after."""
+    world = desk.world
+    draft = world.private_org()
+    member = world.user()
+    world.join(draft, member)
     executor, log = _central_executor(desk, draft)
     renewed = _org_record(desk, draft, executor)
     written = _org_record(desk, draft, draft.founder)
+    _released(desk, renewed, draft.id, used=10)
+
+    def listed() -> dict[str, Any]:
+        response = member.browser.get("/v1/me/subscriptions/summary")
+        assert response.status_code == 200, response.text
+        found: dict[str, dict[str, Any]] = {item["key"]: item for item in response.json()["general"]["subscriptions"]}
+        return found[str(renewed)]
+
     assert (_verdict(desk, renewed), _verdict(desk, written)) == (verdict.VERIFIED, verdict.VERIFIED)
+    before = listed()
+    assert before["verdict"] == "verified"
+    assert before["figure"]["usable"] is True
     log.add("device_decertify", device=executor.id)
     insert_platform_entries(desk.hub.pool, log.entries[-1:], desk.hub.clock(), first=len(log.entries) - 1)
-    assert desk.world.rows("SELECT state FROM hub.device WHERE id = %s", executor.id) == [("active",)]
+    assert world.rows("SELECT state FROM hub.device WHERE id = %s", executor.id) == [("active",)]
     assert (_verdict(desk, renewed), _verdict(desk, written)) == (verdict.UNVERIFIABLE, verdict.VERIFIED)
+    after = listed()
+    assert after["verdict"] == "unverifiable"
+    assert after["figure"] is None
 
 
 def test_a_record_of_an_organization_by_anybody_else_is_unverifiable(desk: Desk) -> None:
@@ -525,6 +543,24 @@ def test_an_admin_writes_for_the_organization_only_while_its_log_names_it_one(de
     response = draft.post(scene.admin)
     assert response.status_code == 200, response.text
     assert _verdict(desk, record) == verdict.UNVERIFIABLE
+
+
+def test_an_admin_writes_for_the_organization_until_the_log_removes_it(desk: Desk) -> None:
+    """A second admin's record verifies while the organization's verified log names it an admin, and no longer once
+    the first admin removes it (with the rotations owed), while the first admin's own record still does."""
+    world = desk.world
+    draft = world.public_org()
+    first, second = draft.founder, world.user()
+    world.join(draft, second, role="admin")
+    by_second, by_first = _org_record(desk, draft, second), _org_record(desk, draft, first)
+    assert (_verdict(desk, by_second), _verdict(desk, by_first)) == (verdict.VERIFIED, verdict.VERIFIED)
+    draft.add("remove", first, subject=second.id)
+    draft.add("rotate", first, scope="org", scope_id=draft.id, epoch=2)
+    draft.add("rotate", first, scope="wg", scope_id=draft.default_wg, epoch=2)
+    wraps = [draft.wrap(first, "org", draft.id, 2, first), draft.wrap(first, "wg", draft.default_wg, 2, first)]
+    response = draft.post(first, wraps)
+    assert response.status_code == 200, response.text
+    assert (_verdict(desk, by_second), _verdict(desk, by_first)) == (verdict.UNVERIFIABLE, verdict.VERIFIED)
 
 
 def test_an_admins_agent_writes_for_the_organization_until_the_log_removes_it(desk: Desk) -> None:
