@@ -843,6 +843,14 @@
       ],
       "origin": "hub",
       "source": "03-api §4.1"
+    },
+    {
+      "code": "device_outdated",
+      "statuses": [
+        409
+      ],
+      "origin": "hub",
+      "source": "03-api §4.5, §4.11 (ADR-820)"
     }
   ]
 }

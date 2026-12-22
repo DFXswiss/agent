@@ -18,13 +18,14 @@ Additive.
   no default of its own. A device state without `decisions` (an older hub) leaves running work alone and refuses new work
   (`decision_missing decisions`).
 - The fields later work packages send are declared optional now, without their form: `decisions.image` (WP-02),
-  `decisions.vm_health` (WP-16), and further fields of `decisions` (open object); in `sessions[]` `vm` (WP-01), `profile`
+  `decisions.vm_health` (WP-16) - `decisions` is a closed object, so a later package declares a further field here
+  with its provider -; in `sessions[]` `vm` (WP-01), `profile`
   (WP-09), `restore` (WP-11), `credit` (WP-14), `model` (WP-21), `turn_retry` (WP-22). Each package sets the form of its
   fields.
-- A runner that does not know the field reads past it and keeps its own settings, so it would size and end its VMs
-  against an operator's decision: the hub's minimum runner version rises to 8 with it (a raise of the kind `vm`,
-  ADR-1932; `agent_hub.device.runner_version.RAISES`), and the release puts its runners before its hub
-  (`docs/platform/runbooks/platform-release.md` section 1.2).
+- A runner that does not know the field reads past it and keeps its own former defaults, which the seeded platform and
+  kind defaults equal; the hub's minimum runner version stays 6 (ADR-1932), the hub is released first. A later release
+  raises it to 8 (`runner_version.RAISES[8]`, kind `vm`) once every device runs 8; until then a guard test keeps the
+  platform and kind defaults at the former runner defaults.
 
 ## The registration answer of an operation
 
@@ -54,6 +55,9 @@ Additive.
 - `PUT /v1/platform/decisions` refuses a size leaf (`vm_size.cpus`, `workvm.max_size`) that is no size of the class
   table with `400 vm_size_invalid` (pointer `/value`): for a device override a size of the device's class, for a
   platform or kind default a size every class offers.
+- `enums/error-codes.json`: `device_outdated` (409, until now only a waiting reason of a task): a device override of
+  `PUT /v1/platform/decisions` and `PUT /v1/orgs/{org}/devices/{device}/operator-root` are refused for a device whose
+  runner is below version 8 (it ignores `decisions`), with the pointer of the device (`/device_id`, `/device`).
 - `runner.alert {alert: "guest_operator_root_on", value: 1}`: a former `GUEST_OPERATOR_ROOT=on`; the push leaves one
   row of `hub.device_decision_carry`, and the job `device.decision_carry` writes the device override
   `guest_operator_root` true once for an organisation's device without an override row and hints the device

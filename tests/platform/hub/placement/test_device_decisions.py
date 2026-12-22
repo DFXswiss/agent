@@ -8,6 +8,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from agent_hub.device import runner_version
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.placement.test_placement import grant_operator
@@ -30,8 +31,20 @@ def _decisions(fleet: Fleet, device: Actor) -> dict[str, Any]:
     return found
 
 
-def test_an_operator_sets_a_decision_per_platform_kind_and_device(world: World, fleet: Fleet) -> None:
+def _runner(desk: Desk, device: str, version: int | None = runner_version.DECISIONS_VERSION) -> None:
+    """The runner version the device reported on its connection (`runner_version.record`)."""
+    desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, device)
+
+
+def _scene(world: World) -> Desk:
+    """The scene of an organisation's device whose runner takes `decisions`."""
     desk = Desk(org_device_scene(world))
+    _runner(desk, desk.scene.device.id)
+    return desk
+
+
+def test_an_operator_sets_a_decision_per_platform_kind_and_device(world: World, fleet: Fleet) -> None:
+    desk = _scene(world)
     device, operator = desk.scene.device, desk.scene.writer
     body = {"field": "idle.session_s", "value": 900, "scope": "device", "device_id": device.id}
     assert _put(operator, body).status_code == 403  # no platform role
@@ -103,7 +116,7 @@ def test_an_operator_sets_a_decision_per_platform_kind_and_device(world: World, 
 
 
 def test_an_admin_of_the_organisation_sets_operator_root_of_its_device(world: World, fleet: Fleet) -> None:
-    desk = Desk(org_device_scene(world))
+    desk = _scene(world)
     scene = desk.scene
     org, device = scene.draft.id, scene.device
     assert _decisions(fleet, device)["guest_operator_root"] is False  # the default of an organisation's device
@@ -128,7 +141,7 @@ def test_an_admin_of_the_organisation_sets_operator_root_of_its_device(world: Wo
 
 
 def test_a_platform_operators_override_shows_in_the_owners_audit(world: World, fleet: Fleet) -> None:
-    desk = Desk(org_device_scene(world))
+    desk = _scene(world)
     scene = desk.scene
     operator = scene.writer
     grant_operator(desk, fleet, operator)
@@ -139,14 +152,43 @@ def test_a_platform_operators_override_shows_in_the_owners_audit(world: World, f
     assert [(row["actor_id"], row["detail"]["field"]) for row in rows] == [(operator.id, "guest_operator_root")]
 
 
+def test_a_device_whose_runner_ignores_decisions_is_refused(world: World, fleet: Fleet) -> None:
+    """A runner before `DECISIONS_VERSION` ignores a decision of its own device (it keeps its former defaults, the
+    minimum runner version stays 6, Review 1 of #1966): both routes refuse a decision of such a device with
+    `409 device_outdated` and the pointer of the device, write nothing and no audit row; platform and kind defaults stay
+    open (every runner of 8 takes them, an older one keeps the equal former default)."""
+    desk = _scene(world)
+    scene = desk.scene
+    grant_operator(desk, fleet, scene.writer)
+    body = {"field": "idle.vm_s", "value": 900, "scope": "device", "device_id": scene.device.id}
+    for version in (None, runner_version.DECISIONS_VERSION - 1):
+        _runner(desk, scene.device.id, version)
+        answer = _put(scene.writer, body, contract=False)
+        assert (answer.status_code, answer.json()) == (
+            409,
+            {"error": "device_outdated", "detail": {"pointers": ["/device_id"]}},
+        ), version
+        answer = _root(scene.admin, scene.draft.id, scene.device.id, True, contract=False)
+        assert (answer.status_code, answer.json()) == (
+            409,
+            {"error": "device_outdated", "detail": {"pointers": ["/device"]}},
+        ), version
+    assert _put(scene.writer, {"field": "idle.vm_s", "value": 900, "scope": "kind", "kind": "org"}).status_code == 200
+    assert [row[3]["scope"] for row in audit_rows(desk, "device.decision")] == ["kind"]
+    _runner(desk, scene.device.id)
+    assert _put(scene.writer, body).status_code == 200
+
+
 def test_both_routes_answer_within_100_ms(world: World, fleet: Fleet) -> None:
-    """ADR-1191: every request within 100 ms (a few statements, each an index lookup)."""
-    desk = Desk(org_device_scene(world))
+    """ADR-1191: every request within 100 ms (a few statements, each an index lookup; the runner version comes from the
+    device row the route reads anyway)."""
+    desk = _scene(world)
     scene = desk.scene
     grant_operator(desk, fleet, scene.writer)
     decision: list[float] = []
     root: list[float] = []
     size: list[float] = []
+    outdated: list[float] = []
     for value in range(600, 2600, 100):  # 20 changes each, every one with its audit row
         started = time.perf_counter()
         response = _put(
@@ -164,6 +206,22 @@ def test_both_routes_answer_within_100_ms(world: World, fleet: Fleet) -> None:
         response = _put(scene.writer, body, contract=cores == 4)
         size.append(time.perf_counter() - started)
         assert response.status_code in (200, 400)
-    for name, found in (("decisions", decision), ("operator-root", root), ("decisions size", size)):
+    _runner(desk, scene.device.id, runner_version.DECISIONS_VERSION - 1)
+    refused = {"field": "idle.vm_s", "value": 900, "scope": "device", "device_id": scene.device.id}
+    for _ in range(20):  # the refusal of an outdated device, 20 per route
+        started = time.perf_counter()
+        response = _put(scene.writer, refused, contract=False)
+        outdated.append(time.perf_counter() - started)
+        assert response.status_code == 409
+        started = time.perf_counter()
+        response = _root(scene.admin, scene.draft.id, scene.device.id, True, contract=False)
+        outdated.append(time.perf_counter() - started)
+        assert response.status_code == 409
+    for name, found in (
+        ("decisions", decision),
+        ("operator-root", root),
+        ("decisions size", size),
+        ("device_outdated", outdated),
+    ):
         print(f"timing {name} slowest/median ms {max(found) * 1000:.1f}/{sorted(found)[len(found) // 2] * 1000:.1f}")
-    assert max(decision + root + size) < BUDGET_S
+    assert max(decision + root + size + outdated) < BUDGET_S

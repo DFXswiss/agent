@@ -12,7 +12,9 @@ What fails here:
   stopping, sizing or connecting Lima VMs;
 - while the minimum is below 7: a Review 2 decision of the hub that a runner of version 6, whose GitHub gates take the
   base's `review2_model` themselves, would not take - the preferred model of a base can only take effect once those
-  gates no longer run on a runner.
+  gates no longer run on a runner;
+- while the minimum is below 8 (`runner_version.DECISIONS_VERSION`, ADR-820 WP-00): a platform or kind default of
+  `decisions` the migrations store that is not the former runner default, which a runner before 8 keeps.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from agent_hub.automerge.rules import policy
 from agent_hub.device import runner_version
 from agent_hub.sessions import review2
 from agent_runner.sync import ws as runner_ws
+from tests.platform.hub.conftest import HubDatabase
 
 KINDS = frozenset({runner_version.VM, runner_version.RULE})
 REVIEW2_DEVICE_VERSION = 7
@@ -47,6 +50,52 @@ def test_the_minimum_rises_for_vm_operation_only() -> None:
 def test_the_review2_model_rule_is_recorded_as_a_rule() -> None:
     """The incident's version is recorded as a business rule, so it can never be the minimum again."""
     assert runner_version.RAISES[REVIEW2_DEVICE_VERSION].kind == runner_version.RULE
+
+
+FORMER_DEFAULTS: dict[tuple[str | None, str], object] = {
+    (None, "vm_size.cpus"): 4,
+    (None, "idle.session_s"): 1800,
+    (None, "idle.vm_s"): 1800,
+    (None, "idle.workvm_s"): 600,
+    (None, "idle.workvm_keep_stopped_s"): 86_400,
+    (None, "idle.browser_s"): 600,
+    (None, "idle.mac_s"): 3600,
+    (None, "idle.mac_lost_s"): 300,
+    (None, "queue.workvm_s"): 900,
+    (None, "queue.mac_s"): 3600,
+    (None, "pool.session"): 1,
+    (None, "pool.workvm"): 1,
+    (None, "workvm.max_size"): 8,
+    (None, "context.interval_s"): 600,
+    (None, "context.workspace_mib"): 4096,
+    (None, "context.transcript_mib"): 4096,
+    (None, "context.wait_s"): 180,
+    (None, "log_max_mib"): 256,
+    (None, "browser.live_max_kbps"): 3000,
+    (None, "browser.search_url"): "",
+    ("platform", "guest_operator_root"): True,
+    ("org", "guest_operator_root"): False,
+}
+"""The defaults a runner before `DECISIONS_VERSION` holds in its own code (`agent_runner.config` of `develop` c9625021,
+the last before ADR-820 WP-00), by device kind (None: every kind) and leaf: such a runner ignores `decisions` and runs
+with these."""
+
+
+def test_the_defaults_of_decisions_stay_the_former_runner_defaults_below_the_decisions_version(
+    migrated_db: HubDatabase,
+) -> None:
+    """While the hub accepts runners that ignore `decisions` (`MINIMUM` below `DECISIONS_VERSION`, Review 1 of #1966),
+    every platform and kind default the migrations store is the former runner default, so a runner of 8 and an older
+    one run the same: a default may change only in the release that raises the minimum."""
+    if runner_version.MINIMUM >= runner_version.DECISIONS_VERSION:
+        return
+    assert runner_version.RAISES[runner_version.DECISIONS_VERSION].kind == runner_version.VM
+    with migrated_db.connect(migrated_db.owner_role) as connection:
+        rows = connection.execute(
+            "SELECT device_kind, field, value FROM hub.device_decision WHERE device_id IS NULL"
+        ).fetchall()
+    stored = {(row[0], row[1]): row[2] for row in rows}
+    assert stored == FORMER_DEFAULTS
 
 
 def test_a_runner_below_the_review2_version_decides_what_the_hub_decides() -> None:

@@ -21,8 +21,7 @@ minimum to 7 for `review2_models` (a business rule the runner's GitHub gates rea
 before the runners, and from then on no new session of the DFX organization started (`device_outdated`). The minimum
 went back to 6: while the release's acceptance artifact accepts no preferred program, the hub's decision of every base
 is the base's `review2_model`, which a runner of version 6 takes itself, so its gates decide the same (the same test
-pins this until the gates leave the runner). Since ADR-820 (WP-00) it is 8, a raise of the kind `VM`: a runner of
-version 7 ignores the hub's `decisions` and runs its VMs with sizes and idle orders of its own.
+pins this until the gates leave the runner).
 
 **What the device reports.** The runner names its version in the header `Agent-Runner-Version` of the signed upgrade
 request of `GET /v1/device/ws`, next to `Agent-Features` (a header: an older hub ignores it). The hub stores it on
@@ -88,15 +87,17 @@ RAISES: dict[int, Raise] = {
 """The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are
 history, which the minimum of 6 covers anyway. A new runner version adds its entry here; the test of the rule refuses a
 `MINIMUM` whose entry is not `VM`."""
-MINIMUM = 8
+MINIMUM = 6
 """The runner version this hub release expects (module docstring): at most `agent_runner.sync.ws.RUNNER_VERSION` of the
 same release, and only ever raised for a reason of the kind `VM` (`RAISES`). 6 since ADR-1836: a runner of version 5
 ignores `work_max_cpus` of the device state and would start an ordinary work VM above the cap. ADR-1882 had raised it
-to 7 for `review2_models`, a business rule; withdrawn on 2026-12-21 (module docstring). 8 since ADR-820 (WP-00, #1966):
-a runner of version 7 ignores `decisions` and sizes its session VMs and work VMs and orders their idle ends with the
-settings of its own, not the ones an operator set at the hub; the release raises it with its runners first
-(`docs/platform/runbooks/platform-release.md` section 1.2). Always the entry of this release's own runner version in
-`RAISES`."""
+to 7 for `review2_models`, a business rule; withdrawn on 2026-12-21 (module docstring)."""
+DECISIONS_VERSION = 8
+"""The first runner version that takes the hub's `decisions` (`RAISES[8]`, ADR-820 WP-00). While `MINIMUM` is below it,
+the hub refuses a decision of one device whose runner is older (`agent_hub.device.decisions`, `409 device_outdated`),
+and the platform and kind defaults stay the former runner defaults
+(`tests/platform/hub/device/test_runner_minimum_vm_only.py`); a later release raises `MINIMUM` to it once every device
+runs it."""
 VERSION_MAX = 2**31 - 1
 """The largest version: an `integer` column of PostgreSQL."""
 BELOW_MINIMUM_VERSION = "below_minimum_version"

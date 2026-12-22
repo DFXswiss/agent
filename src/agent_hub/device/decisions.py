@@ -26,10 +26,11 @@ statement, together with the device's kind and class, and builds `decisions` fro
 `LEAVES` holds the form of every stored leaf (the bounds the runner held for its settings), which `check` applies to
 every value before it is written (`write`) and `compose` before it is sent, so a value outside them never reaches a
 device. A size leaf (`SIZE_LEAVES`) takes only a size of the class table (`validate`, `400 vm_size_invalid`). An older
-runner reads past the field and keeps its own settings; such a runner would run its VMs with sizes and idle orders the
-hub did not decide, so the hub's minimum runner version rises to the runner version of this package (kind `VM`,
-ADR-1932; `agent_hub.device.runner_version.RAISES`). One statement per device state (ADR-1191): an index lookup of at
-most a few dozen rows.
+runner reads past the field and keeps its own former defaults, which the seeded platform and kind defaults equal, so
+the hub's minimum runner version does not rise for it (ADR-1932): the hub refuses a decision of one device whose runner
+is below `runner_version.DECISIONS_VERSION` (`409 device_outdated`, `set_value`, `set_operator_root`), and a guard test
+keeps the platform and kind defaults at the former runner defaults until `MINIMUM` reaches that version. One statement
+per device state (ADR-1191): an index lookup of at most a few dozen rows.
 
 The carry of a former operator root (`carry_operator_root`) is left by the device's outbox push as one row of
 `hub.device_decision_carry` (`ask_carry`) and written by the job `device.decision_carry` (`carry_pass`), so the open
@@ -56,6 +57,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.registry import (
     DECISION_FIELDS,
@@ -440,6 +442,15 @@ def _insert(
     )
 
 
+def _takes_decisions(version: int | None, pointer: str) -> None:
+    """`409 device_outdated` with the pointer of the device unless its running runner takes `decisions`
+    (`runner_version.DECISIONS_VERSION`): a runner before it ignores a decision of its own device, so no admin or
+    operator may believe it took effect. The version comes from the device row the caller reads anyway (no extra
+    statement)."""
+    if version is None or version < runner_version.DECISIONS_VERSION:
+        raise HubError("device_outdated", detail={"pointers": [pointer]})
+
+
 ACTION = "device.decision"
 """The audit action of a changed decision (`set_value`, `set_operator_root`)."""
 SCOPES = ("platform", "kind", "device")
@@ -545,10 +556,12 @@ def set_value(
     org = None
     if device_id is not None:
         found = connection.execute(
-            "SELECT owner_org FROM hub.device WHERE id = %s AND state <> 'removed' FOR UPDATE", (device_id,)
+            "SELECT owner_org, runner_version FROM hub.device WHERE id = %s AND state <> 'removed' FOR UPDATE",
+            (device_id,),
         ).fetchone()
         if found is None:
             raise HubError("not_found")
+        _takes_decisions(found[1], "/device_id")
         org = found[0]  # an organization's device: the row shows in that organization's audit
     try:
         return _change(connection, user, field, value, scope=scope, kind=kind, device_id=device_id, now=now, org=org)
@@ -660,11 +673,13 @@ def set_operator_root(
     if org_role(connection, org, user) != "admin":
         raise HubError("forbidden")
     found = connection.execute(
-        "SELECT 1 FROM hub.device WHERE id = %s AND kind = 'org' AND owner_org = %s AND state <> 'removed' FOR UPDATE",
+        "SELECT runner_version FROM hub.device WHERE id = %s AND kind = 'org' AND owner_org = %s"
+        " AND state <> 'removed' FOR UPDATE",
         (device, org),
     ).fetchone()
     if found is None:
         raise HubError("not_found")
+    _takes_decisions(found[0], "/device")
     return _change(
         connection, user, OPERATOR_ROOT, value, scope="device", kind=None, device_id=device, now=now, org=org
     )

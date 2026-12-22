@@ -1,0 +1,8 @@
+{
+  "field": "guest_operator_root",
+  "scope": "workgroup",
+  "kind": null,
+  "device_id": "01a29a70-0000-7000-8000-000000000101",
+  "value": true,
+  "changed": true
+}

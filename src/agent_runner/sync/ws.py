@@ -82,11 +82,12 @@ ADR-1517: the hub lists notices of the kind `pull`, which a runner of version 3 
 notices of the kind `supervision`, which a runner of version 4 drops; 6 since ADR-1836: the device state names
 `work_max_cpus`, the cap of an ordinary work VM, which a runner of version 5 ignores; 7 since ADR-1882: the device state
 names `review2_models`, the hub's Review 2 model of each base, which a runner of version 6 ignores; 8 since ADR-820
-(WP-00): the device state names `decisions`, the former device settings - VM sizes, idle orders, warm pools -,
-which a runner of version 7 ignores, so it would run its VMs with settings of its own). The hub gives a device whose
-running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, never above this, and
-raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, again since ADR-1932 withdrew 7, 8 since
-ADR-820) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
+(WP-00): the device state names `decisions`, the former device settings, which a runner of version 7 ignores - the
+minimum stays: an older runner keeps its own former defaults, which the hub's platform and kind defaults equal, and
+the hub refuses a decision of one device whose runner is older, `runner_version.DECISIONS_VERSION`). The hub gives a
+device whose running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, never above
+this, and raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew
+7) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
 FEATURES = (
     "log.admit",
     "log.org_assign",

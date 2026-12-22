@@ -183,7 +183,7 @@
         },
         "decisions": {
           "type": "object",
-          "description": "ADR-820 (rule E-76, work package WP-00): what a device used to decide from its own settings, as the hub stores it per device (agent_hub.device.decisions: the platform default, a default per device kind, an override per device). A leaf the hub has no value for is left out, and the runner refuses the work that needs it visibly (decision_missing <group>.<leaf>) instead of a default of its own; a device state without the field (an older hub) leaves running work alone and refuses new work (decision_missing decisions). Older runners read past it and keep their own settings. Later work packages add their fields (<area>/decisions.py:FIELDS)",
+          "description": "ADR-820 (rule E-76, work package WP-00): what a device used to decide from its own settings, as the hub stores it per device (agent_hub.device.decisions: the platform default, a default per device kind, an override per device). A leaf the hub has no value for is left out, and the runner refuses the work that needs it visibly (decision_missing <group>.<leaf>) instead of a default of its own; a device state without the field (an older hub) leaves running work alone and refuses new work (decision_missing decisions). Older runners read past it and keep their own settings. Later work packages add their fields (<area>/decisions.py:FIELDS) and declare each here (a closed object)",
           "properties": {
             "vm_size": {
               "type": "object",
@@ -350,7 +350,7 @@
               "description": "WP-16 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-16): the thresholds of the memory light, the alarms and the disk of a VM; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
             }
           },
-          "additionalProperties": true
+          "additionalProperties": false
         },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"

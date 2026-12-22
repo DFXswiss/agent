@@ -65,6 +65,7 @@ ERROR_STATUSES: Mapping[str, tuple[int, ...]] = {
     "no_device_available": (409,),
     "invite_registered": (409,),
     "peer_outdated": (409,),
+    "device_outdated": (409,),  # a decision of one device whose runner ignores `decisions` (ADR-820)
     "mode_needs": (409,),
     "mode_needs_instruction": (403,),
     "community_muted": (403,),

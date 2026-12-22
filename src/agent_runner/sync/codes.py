@@ -35,6 +35,7 @@ HUB_ERROR_CODES = frozenset(
         "credential_invalid",
         "decrypt_failed",
         "device_not_assigned",
+        "device_outdated",
         "epoch_stale",
         "event_conflict",
         "forbidden",

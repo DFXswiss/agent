@@ -173,13 +173,10 @@ A device that stays on an older release meanwhile keeps working for every check 
 A runner of version 8 or later takes its former settings - VM sizes, idle and queue times, warm pools, checkpoint
 limits, the browser's limits and operator root - only from the device state's `decisions`; it holds no default.
 Beside a hub without the field it leaves its running work alone and refuses new work (`decision_missing decisions`,
-`runner.alert decision_missing`).
-The same release raises the hub's `MINIMUM` to 8 (a runner of version 7 ignores `decisions` and would size and end its
-VMs with settings of its own), so it follows §1.2: runners first, then the hub.
-Between the two steps the updated devices take no new work (they wait for `decisions`), and after the hub step the
-devices not yet updated take none (`below_minimum_version`): run the hub step right after the runner steps of §1.2,
-and in DEV and STG, where the hub switches at the merge, the runner release right after the merge.
-Running work goes on in both windows.
+`runner.alert decision_missing`), so the hub of the release goes first, as always.
+The release keeps the hub's `MINIMUM` at 6: a runner before 8 keeps working with its own former defaults, which the
+hub's platform and kind defaults equal, and the hub refuses a decision of one such device (`409 device_outdated`); a
+later release raises `MINIMUM` to 8 once every device, also an organisation's own, runs 8 (§1.2).
 **Before a hub way back to a release older than the runners'** (§3, and the hub steps of §0) check which runners are
 of version 8 or later; if any is, the way back stops new work on them until the hub is forward again:
 
@@ -322,7 +319,7 @@ Until then the device gets no new work: a resting session with new work continue
 
 In DEV and STG the host's timer switches the hub at the merge by itself (§0): there step 4 happens at the merge, so the runner release of steps 1 and 2 follows it at once, and until then the devices take no new work and the work waits visibly (`device_outdated`).
 Together with #1284, which needs its hub with or before its runners: #1284 first (its hub, then its runners), then the runners of #1299, then the hub of #1299.
-#1966 (ADR-820, WP-00) raises `MINIMUM` to 8 and its runners need its hub's `decisions` (§0.2): the runners of #1966, then its hub right after them.
+#1966 (ADR-820, WP-00) raises only `RUNNER_VERSION` (to 8) and keeps `MINIMUM` at 6, and its runners need its hub's `decisions` (§0.2): its hub first, then its runners; an organisation's own device keeps working on its older runner until it updates itself.
 
 ## 2. A runner device's side
 
