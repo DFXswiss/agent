@@ -16,10 +16,10 @@
 -- - `target_id` the device it runs on (null while it is `requested`), `refused` the devices that refused its VM before
 --   it existed (ADR-1774 section 1.4; the hub places it on another device then);
 -- - `state` `requested` (stored by the request, not placed yet: the job `ciplace.place` places it, outside the
---   request), `placed` (listed to the target), `running` (the target reported its VM ready), `ended` (the target
---   reported the result, or the controller cancelled it before it started) or `gone` (no device took it, the source
---   withdrew the request, or the target was lost: `reason`); `cancel` the controller's reason (`withdrawn`: the source
---   withdrew a request the job had not placed yet);
+--   request), `placed` (listed to the target), `running` (the target claimed it, before it obtains the VM), `ended`
+--   (the target reported the result, or the controller cancelled it before it started) or `gone` (no device took it,
+--   the source withdrew the request, or the target was lost: `reason`); `cancel` the controller's reason
+--   (`withdrawn`: the source withdrew a request the job had not placed yet);
 -- - `result_sealed`: the result the target reported, sealed under the same key (state, exit code, times, counts, the
 --   log reference, the masked failure tail of a red check, ADR-080); at most 32 KiB.
 --

@@ -4,9 +4,10 @@
 
 The routes only store a request and read or write their own row (`store.place`, `poll`, `cancel`, `report`); every
 decision is this job's, outside the request path (ADR-1191, the owner's rule that every request answers within 100 ms):
-a round reads the due rows (`store.due`, at most `store.DUE_MAX`: the requests, then the placements whose target is
-offline) and decides each in a transaction of its own (`store.decide`). A step locks its row without waiting
-(`FOR UPDATE SKIP LOCKED`: a row another hub process or a request holds is left to the next round) and takes the
+a round reads the due rows (`store.due`, at most `store.DUE_MAX`: the requests, then the placements whose target has
+been offline past their bound) and decides each in a transaction of its own (`store.decide`). A step locks its row
+without waiting (`FOR UPDATE SKIP LOCKED`: a row another hub process or a request holds is left to the next round) and
+takes the
 placement lock - the global audit lock - only with a try (`audit.chain.try_audit_lock`), so no statement of the job
 waits for another transaction. While another transaction holds the lock the step is rolled back (`AuditHeld`) and tried
 again after `RETRY_PAUSE_SECONDS`, for at most `STEP_RETRY_SECONDS` per step and `ROUND_RETRY_SECONDS` for the round;

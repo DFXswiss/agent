@@ -22,19 +22,29 @@ placement by it like every other. The caller's own device is one candidate like 
 then the lowest load score, then the turn of the round - the order of every automatic placement of the hub.
 
 **Lifecycle** (`state`): `requested` (stored by `place`, not placed yet), `placed` (listed to the target in its desired
-state, `device_orders`), `running` (the target reported its VM ready), `ended` (the target reported the result) or
-`gone`. Every decision is the job's (`decide`, the job `ciplace.place`, `agent_hub.ciplace.jobs`), never a request's:
+state, `device_orders`), `running` (the target claimed it), `ended` (the target reported the result) or `gone`.
+
+**The claim** (Review 1 pass 3, defect 1): the target reports `running` before it obtains the VM, and obtains the VM and
+starts the command only once the hub acknowledged the claim (`report` answers `claimed`: the row is `running` on the
+caller). A claim of a row that is no longer placed on the caller is refused (`claimed` false), and the target starts
+nothing. So a `placed` row never ran anywhere - which is what lets the job place it anew and the source run it itself
+after `lost` - and a `running` row may have run: the job never places it anew or ends it `lost`, only `vm_lost` after
+`RUNNING_LOST`, and a restarted target ends a listed `running` row it does not know without a VM.
+
+Every decision is the job's (`decide`, the job `ciplace.place`, `agent_hub.ciplace.jobs`), never a request's:
 
 - a `requested` check is placed on the first eligible device (`placed`), or `gone` with `no_room` when none has room
   (with `refused` when devices refused it before);
-- the target refused the VM before it existed (`report` `refused`, ADR-1774 section 1.4): the row is `requested` again
-  with the target among `refused`, and the job places it on the next eligible device;
+- the target refused the VM before it existed (`report` `refused`, ADR-1774 section 1.4, also after its claim): the row
+  is `requested` again with the target among `refused`, and the job places it on the next eligible device;
 - the target of a `placed` check has been offline for `PLACED_LOST` (counted from its `disconnected_at`, or its last
   heartbeat when that is stale, never from the placement's age): the job places it anew the same way, else `gone` with
-  `lost`; nothing ran there, so nothing runs twice;
+  `lost`; it was never claimed, so nothing ran there and nothing runs twice;
 - the target of a `running` check has been offline for `RUNNING_LOST` (the CI area's own bound of a silent VM, spec 16
-  section 18.1 step 5, counted the same way): `gone` with `vm_lost` - a check that ran is never started again by
-  itself (D-14).
+  section 18.1 step 5, counted the same way and never before the claim): `gone` with `vm_lost` - a check that may have
+  run is never started again by itself (D-14).
+
+The job selects only the rows past their bound (`due`), so rows within their bound never hold back one past it.
 
 The job locks each row it decides (`FOR UPDATE SKIP LOCKED`) and reads it again under that lock, and every report and
 cancel locks the row too: a report of the target that came in between is never overwritten, and a row a request holds
@@ -293,9 +303,11 @@ class Due:
 
 def due(db: Connection, now: datetime, online_seconds: int) -> list[Due]:
     """The rows the next round of the job decides, at most `DUE_MAX` (oldest request first): every `requested` row,
-    then the `placed` and `running` ones whose target is offline now (`offline_since`; whether the bound has passed is
-    decided under the row's lock, `decide`). Two indexed reads (`ci_placement_open`, `ci_placement_target` and the
-    primary key of `hub.device_presence`), never the ended rows."""
+    then the `placed` and `running` ones whose target is offline and whose bound has passed (`PLACED_LOST` for a placed
+    one, `RUNNING_LOST` for a running one, counted as `_lost` counts: from `offline_since`, never before the placement
+    or the claim). A row still within its bound is never selected, so it never holds the place of a row past its bound
+    (Review 1 pass 3, defect 2); `_lost` checks the bound again under the row's lock (`decide`). Two indexed reads
+    (`ci_placement_open`, `ci_placement_target` and the primary key of `hub.device_presence`), never the ended rows."""
     requested = [
         Due(str(ident), REQUESTED)
         for (ident,) in db.execute(
@@ -309,14 +321,22 @@ def due(db: Connection, now: datetime, online_seconds: int) -> list[Due]:
     if left <= 0:
         return requested
     cut = now - timedelta(seconds=online_seconds)
+    # since when the target is offline, as `offline_since` and `_lost` count it: its disconnect, else its stale last
+    # heartbeat (`cut` without one), the placement's own time without a presence row; never before the placement
+    since = (
+        "GREATEST(p.placed_at, CASE WHEN d.device_id IS NULL THEN p.placed_at"
+        " ELSE COALESCE(d.disconnected_at, d.last_heartbeat_at, %(cut)s) END)"
+    )
     offline = db.execute(
         "SELECT p.id::text, p.state FROM hub.ci_placement p"
         " LEFT JOIN hub.device_presence d ON d.device_id = p.target_id"
         " WHERE p.state IN ('placed', 'running')"
         " AND (d.device_id IS NULL OR d.disconnected_at IS NOT NULL OR d.last_heartbeat_at IS NULL"
-        " OR d.last_heartbeat_at <= %s)"
-        " ORDER BY p.placed_at, p.id LIMIT %s",
-        (cut, left),
+        " OR d.last_heartbeat_at <= %(cut)s)"
+        f" AND ((p.state = 'placed' AND {since} <= %(placed)s)"
+        f" OR (p.state = 'running' AND GREATEST({since}, p.started_at) <= %(running)s))"
+        " ORDER BY p.placed_at, p.id LIMIT %(left)s",
+        {"cut": cut, "placed": now - PLACED_LOST, "running": now - RUNNING_LOST, "left": left},
     ).fetchall()
     return [*requested, *(Due(str(ident), str(state)) for ident, state in offline)]
 
@@ -460,11 +480,14 @@ def cancel(db: Connection, source: UUID, ident: str, reason: str, now: datetime)
 
 
 def report(db: Connection, target: UUID, body: Mapping[str, Any], now: datetime) -> tuple[dict[str, Any], list[str]]:
-    """The target's report of a check placed on it: `running`, `ended` with the sealed result, or `refused` (its VM was
-    refused before it existed: the row is `requested` again with the caller among `refused`, and the job places it on
-    the next device, module docstring). A report that does not fit the placement's state - a late or repeated one, or
-    one of a device the check moved away from - changes nothing; the answer is the state and the cancel the target
-    reads, and the devices to tell. Locks only its own row. `404 not_found` for a check never placed on the caller."""
+    """The target's report of a check placed on it: `running` (the claim, module docstring "Lifecycle": made before
+    the target obtains the VM), `ended` with the sealed result, or `refused` (its VM was refused before it existed,
+    also after the claim: the row is `requested` again with the caller among `refused`, and the job places it on the
+    next device, module docstring). A report that does not fit the placement's state - a late or repeated one, or one of
+    a device the check moved away from - changes nothing; the answer is the state, the cancel the target reads and
+    `claimed` (the row is `running` on the caller: the target may obtain the VM and start the command, else it starts
+    nothing), and the devices to tell. Locks only its own row. `404 not_found` for a check never placed on the
+    caller."""
     ident, state = str(body["id"]), str(body["state"])
     row = db.execute(f"SELECT {COLUMNS} FROM hub.ci_placement WHERE id = %s FOR UPDATE", (ident,)).fetchone()
     if row is None:
@@ -483,13 +506,20 @@ def report(db: Connection, target: UUID, body: Mapping[str, Any], now: datetime)
                 (body["result_sealed"], now, ident),
             )
             told.append(found.source)
-        elif state == REFUSED and found.state == "placed":
+        elif state == REFUSED:
+            # the VM never existed (ADR-1774 section 1.4), also after the claim: nothing ran, the next device takes it
             db.execute(
-                "UPDATE hub.ci_placement SET state = 'requested', target_id = NULL, refused = %s::uuid[] WHERE id = %s",
+                "UPDATE hub.ci_placement SET state = 'requested', target_id = NULL, started_at = NULL,"
+                " refused = %s::uuid[] WHERE id = %s",
                 ([*found.refused, caller], ident),
             )
     current = _reread(db, ident)
-    return {"state": current.state, "cancel": current.cancel if current.target == caller else None}, told
+    mine = current.target == caller
+    return {
+        "state": current.state,
+        "cancel": current.cancel if mine else None,
+        "claimed": mine and current.state == "running",
+    }, told
 
 
 def device_orders(db: Connection, device: UUID) -> list[dict[str, Any]]:

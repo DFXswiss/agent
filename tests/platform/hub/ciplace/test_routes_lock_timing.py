@@ -200,7 +200,7 @@ def under_the_lock(  # noqa: PLR0915 - every path in turn, each sent into a hold
             refusing = {item["id"]: item["target_id"] for item in second}
             for item in second:
                 answer = post("/report", {"id": item["id"], "state": "refused"}, devices[item["target_id"]])
-                assert answer == {"state": "requested", "cancel": None}
+                assert answer == {"state": "requested", "cancel": None, "claimed": False}
             again = settled(list(refusing), lambda item: item["state"] in ("placed", "gone"))
             assert all(item["target_id"] != refusing[item["id"]] for item in again if item["state"] == "placed")
             for item in again:

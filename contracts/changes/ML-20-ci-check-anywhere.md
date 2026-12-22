@@ -15,8 +15,10 @@ Everything below exists only while the feature `ci_check_anywhere` is on.
   `gone` (`gone` with `no_room` when no device had room).
 - `POST /v1/device/ci-placements/cancel`: `{id, reason}` -> the placement; the reason `withdrawn` ends only a request
   the job has not placed yet.
-- `POST /v1/device/ci-placements/report`: `{id, state, result_sealed?}` -> `{state, cancel}`; after `refused` the
-  check is `requested` again until the job places it on the next device.
+- `POST /v1/device/ci-placements/report`: `{id, state, result_sealed?}` -> `{state, cancel, claimed}`; `running` is
+  the target's claim, sent before it obtains the VM, and `claimed` true (the check is `running` on the caller) is the
+  acknowledgement without which the target starts nothing; after `refused` (also after the claim) the check is
+  `requested` again until the job places it on the next device.
 
 All with the right `device`; `403 forbidden` for a session the caller may not ask for, `404 not_found` for a placement
 that is not the caller's. No route takes or waits for the global audit lock; their write log rows wait for their place
@@ -50,9 +52,10 @@ in the audit chain while another transaction holds it (`agent_hub.audit.readwait
 
 ## Behaviour of the job `ciplace.place` (no change of a message)
 
-- Every 2 s, at most 20 rows a round: the requests, then the placements whose target is offline.
+- Every 2 s, at most 20 rows a round: the requests, then the placements whose target has been offline past their
+  bound (selected in SQL, so rows within their bound never hold back one past it).
   The offline bounds (120 s placed, 900 s running) count from the time the target went offline, never from the
-  placement's age.
+  placement's age or before the claim; a claimed (`running`) check is never placed anew or ended `lost`.
   Each row is decided in its own transaction under its row lock (`FOR UPDATE SKIP LOCKED`), the placement lock only
   tried.
 - The source polls a `requested` check for at most `place_s` (30 s), then withdraws it and runs the check itself only

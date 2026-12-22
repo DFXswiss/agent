@@ -259,6 +259,19 @@ def test_a_placement_that_went_back_before_it_ran_runs_on_this_device(world: Wor
     assert any(line.startswith("runner.ci placement_back") and f"reason={reason}" in line for line in world.logs)
 
 
+@pytest.mark.parametrize("seen", [("running", "requested"), ("running",)])
+def test_a_claimed_placement_whose_vm_was_refused_runs_here_once_it_went_back(
+    world: World, spool: Path, seen: tuple[str, ...]
+) -> None:
+    """The target claimed the check (`running`), then its VM was refused before it existed (`requested` again, which
+    the area may miss between two polls) and no device was left (`gone` `refused`): nothing ran, so it runs here."""
+    polls = (*({"state": state} for state in seen), {"state": "gone", "reason": "refused"})
+    placer = Placer(places=(PLACED,), polls=polls)
+    _check_id, answer = _source(world, spool, placer, _checked)
+    assert answer["state"] == "passed"
+    assert len(world.started) == 1
+
+
 def test_a_placement_lost_after_it_ran_ends_vm_lost_and_never_runs_here(world: World, spool: Path) -> None:
     placer = Placer(places=(PLACED,), polls=({"state": "running"}, {"state": "gone", "reason": "vm_lost"}))
     _check_id, answer = _source(world, spool, placer, _checked)
@@ -470,17 +483,43 @@ def test_a_check_with_room_here_or_without_a_link_runs_here_without_the_hub(worl
 
 
 class Hub:
-    """The target's hub client (`placed.Hub`): every report recorded, answered as the hub would."""
+    """The target's hub client (`placed.Hub`): every report recorded, answered as the hub would (`agent_hub.ciplace
+    .store.report`). `rows` is the hub's state of each placement on this device: a claim (`running`) of a `placed` row
+    makes it `running` and is acknowledged (`claimed`); a claim of a row that is no longer placed here is refused. A
+    placement without a row is placed here. `claims` answers the next claims in turn instead (an exception is
+    raised)."""
 
-    def __init__(self) -> None:
+    def __init__(self, *claims: object) -> None:
         self.reports: list[dict[str, Any]] = []
+        self.rows: dict[str, str] = {}
+        self.claims = list(claims)
+        self.events: list[str] = []
 
     async def request(self, method: str, target: str, body: object | None = None) -> dict[str, object]:
         await asyncio.sleep(0)
         assert (method, target) == ("POST", placed.REPORT)
         assert isinstance(body, dict)
         self.reports.append(dict(body))
-        return {"state": "running", "cancel": None}
+        ident, state = str(body["id"]), str(body["state"])
+        if state == "running":
+            self.events.append("claim")
+            if self.claims:
+                answer = self.claims.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                assert isinstance(answer, dict)
+                return answer
+            row = self.rows.setdefault(ident, "placed")
+            if row == "placed":
+                self.rows[ident] = row = "running"
+            return {"state": row, "cancel": None, "claimed": row == "running"}
+        self.rows[ident] = {"ended": "ended", "refused": "requested"}[state]
+        return {"state": self.rows[ident], "cancel": None, "claimed": False}
+
+    def listed(self, ident: str, base: dict[str, Any]) -> list[dict[str, Any]]:
+        """The device's orders as the hub lists them: the placement with its row's state while it is open here."""
+        state = self.rows.get(ident, "placed")
+        return [{**base, "state": state}] if state in ("placed", "running") else []
 
 
 async def _keys(wg_id: str, epoch: int | None) -> tuple[int, bytes] | None:
@@ -517,12 +556,12 @@ def order(ident: str = "p1", *, url: str = URL, command: str = PASSING, cancel: 
 Target = Callable[[Area, placed.TargetState, Hub], Awaitable[Any]]
 
 
-def _target(world: World, body: Target, keys: placed.Keys = _keys) -> Any:
+def _target(world: World, body: Target, keys: placed.Keys = _keys, hub: Hub | None = None) -> Any:
     async def main(workvms: WorkVms) -> Any:
         area = Area(workvms, _no_audit, world.logs.append, poll_s=0.0)
         kept = placed.TargetState(area=area, keys=keys)
         try:
-            return await body(area, kept, Hub())
+            return await body(area, kept, Hub() if hub is None else hub)
         finally:
             await asyncio.gather(*kept.tasks.values(), return_exceptions=True)
             await area.close()
@@ -543,8 +582,7 @@ async def _until_settled(hub: Hub, kept: placed.TargetState, orders: list[dict[s
 
 
 def _states(reports: list[dict[str, Any]]) -> list[str]:
-    """The states of the reports, a repeated `running` counted once (the carrier reports a short check's start again
-    before its end)."""
+    """The states of the reports, a repeated `running` counted once (a claim asked again after a lost answer)."""
     found: list[str] = []
     for report in reports:
         if not found or found[-1] != report["state"] or report["state"] != "running":
@@ -625,8 +663,125 @@ def test_a_vm_refused_before_it_existed_is_reported_refused(world: World) -> Non
         return hub.reports, dict(kept.outcomes)
 
     reports, outcomes = _target(world, body)
-    assert reports == [{"id": "p1", "state": "refused"}]
+    # claimed first (no VM without the claim), then refused: the hub places it on the next device
+    assert reports == [{"id": "p1", "state": "running"}, {"id": "p1", "state": "refused"}]
     assert outcomes == {"p1": {"id": "p1", "state": "refused"}}
+
+
+def _counted(area: Area, hub: Hub, *, hold: asyncio.Event | None = None) -> list[int]:
+    """Count the VMs the area asks for (`obtain`), each recorded in the hub's events after the claims; with `hold` the
+    VM is not given before the event is set (the gap between the claim and the VM)."""
+    calls: list[int] = []
+    real = area.workvms.obtain
+
+    async def obtain(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        hub.events.append("vm")
+        if hold is not None:
+            await hold.wait()
+        return await real(*args, **kwargs)
+
+    area.workvms.obtain = obtain  # type: ignore[method-assign]
+    return calls
+
+
+def test_the_target_claims_the_check_before_it_obtains_the_vm(world: World) -> None:
+    """Review 1 pass 3, defect 1 (D-14): the claim (`running`) is acknowledged by the hub before the VM is asked for,
+    and nothing is reported `running` again afterwards."""
+    world.browser.codeload[URL] = head_archive()
+
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> tuple[list[str], list[dict[str, Any]]]:
+        _counted(area, hub)
+        await _until_settled(hub, kept, [order()])
+        return hub.events, hub.reports
+
+    events, reports = _target(world, body)
+    assert events == ["claim", "vm"]
+    assert [report["state"] for report in reports] == ["running", "ended"]
+    assert _opened(reports[-1])["state"] == "passed"
+
+
+def test_a_refused_claim_starts_nothing(world: World) -> None:
+    """Review 1 pass 3, defect 1: the row is no longer placed on this device (placed anew after it was offline, or
+    `lost` and run on its controller's device), or the hub does not know it here: the claim is refused, no VM is
+    asked for, no command starts and no end is reported."""
+    from agent_runner.sync.http import HubRefusal  # noqa: PLC0415 - as the module under test imports it
+
+    moved = {"state": "placed", "cancel": None, "claimed": False}
+    for refusal in (moved, HubRefusal(404, "not_found")):
+
+        async def body(area: Area, kept: placed.TargetState, hub: Hub) -> tuple[list[int], list[dict[str, Any]]]:
+            calls = _counted(area, hub)
+            await placed.step(hub, _keys, [order()], kept)
+            await asyncio.gather(*kept.tasks.values(), return_exceptions=True)
+            return calls, hub.reports
+
+        calls, reports = _target(world, body, hub=Hub(refusal))
+        assert calls == []
+        assert reports == [{"id": "p1", "state": "running"}]
+        assert world.started == []
+        assert world.browser.fetched == []
+        assert any(line.startswith("runner.ci placed_claim_refused placement=p1") for line in world.logs)
+
+
+def test_a_lost_claim_answer_is_asked_again_before_any_vm(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first answer to the claim is lost (the hub may have taken it): the target asks again and obtains the VM only
+    after the acknowledgement; the hub acknowledges its own row again."""
+    from agent_runner.sync.http import HubTransportError  # noqa: PLC0415 - as the module under test imports it
+
+    monkeypatch.setattr(placed, "CLAIM_RETRY_S", 0.0)
+    world.browser.codeload[URL] = head_archive()
+
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> list[str]:
+        _counted(area, hub)
+        await _until_settled(hub, kept, [order()])
+        return hub.events
+
+    assert _target(world, body, hub=Hub(HubTransportError("hub_unreachable"))) == ["claim", "claim", "vm"]
+
+
+def test_a_restart_after_the_claim_before_the_vm_never_starts_a_second_vm(world: World) -> None:
+    """Review 1 pass 3, defect 1: the runner claimed the check and was asking for its VM when it restarted (its carrier
+    gone with the process, the VM never given). The restarted runner (a fresh `TargetState`) reads the order `running`
+    at the hub and ends it `runner_restarted` without asking for a VM: no second VM, no command."""
+
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> tuple[list[int], list[dict[str, Any]]]:
+        hold = asyncio.Event()
+        calls = _counted(area, hub, hold=hold)
+        await placed.step(hub, _keys, hub.listed("p1", order()), kept)
+        while not calls:  # claimed, the VM asked for and not given yet: the gap
+            await asyncio.sleep(0.005)
+        assert hub.rows == {"p1": "running"}
+        for task in kept.tasks.values():  # the process ends: its carrier and the VM request with it
+            task.cancel()
+        await asyncio.gather(*kept.tasks.values(), return_exceptions=True)
+        restarted = placed.TargetState(area=area, keys=_keys)
+        listed = hub.listed("p1", order())  # what the restarted runner reads first: the order `running`
+        assert [item["state"] for item in listed] == ["running"]
+        for _ in range(2):
+            await placed.step(hub, _keys, listed, restarted)
+        assert restarted.tasks == {}
+        return calls, hub.reports
+
+    calls, reports = _target(world, body)
+    assert calls == [1]  # the first runner's request only, never answered with a VM
+    assert [report["state"] for report in reports] == ["running", "ended", "ended"]
+    assert _opened(reports[-1]) == {**placed.ERROR_RESULT, "reason": placed.RUNNER_RESTARTED}
+    assert world.started == []
+    assert world.browser.fetched == []
+
+
+def test_a_restarted_runner_claims_a_listed_placed_order_it_does_not_know(world: World) -> None:
+    """A `placed` order was never claimed, so it never ran: a restarted runner claims it and runs it once."""
+    world.browser.codeload[URL] = head_archive()
+
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> list[str]:
+        _counted(area, hub)
+        await _until_settled(hub, kept, hub.listed("p1", order()))
+        return hub.events
+
+    assert _target(world, body) == ["claim", "vm"]
+    assert len(world.browser.fetched) == 1
 
 
 def test_step_passes_the_controller_s_cancel_on_and_sends_a_kept_end_again(world: World) -> None:

@@ -4995,8 +4995,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/ci-placements/poll` **(ML-20, ADR-2020)**
   - Right: device
   - Request → Response: `{ids}` (1 to 50) → `{placements}`: the states of the caller's placements (`requested` until the job placed it), `result_sealed` only with `ended`; another device's ID is left out; reads only.
-    The job places a `placed` check whose target has been offline for 120 s anew (or ends it `gone` with `lost`) and ends a `running` one whose target has been offline for 900 s `gone` with `vm_lost`; both counted from the time the target went offline (its `disconnected_at`, or its last heartbeat when that is stale), never from the placement's age.
-    The job decides each row under its row lock and reads it again there, so a report that came in between is never overwritten.
+    The job places a `placed` check whose target has been offline for 120 s anew (or ends it `gone` with `lost`) and ends a `running` (claimed) one whose target has been offline for 900 s `gone` with `vm_lost`, never placing it anew.
+    Both bounds count from the time the target went offline (its `disconnected_at`, or its last heartbeat when that is stale), never from the placement's age or before the claim.
+    Each round selects only the rows whose bound has passed; the job decides each row under its row lock and checks it again there, so a report that came in between is never overwritten.
 - Endpoint: `POST /v1/device/ci-placements/cancel` **(ML-20, ADR-2020)**
   - Right: device
   - Request → Response: `{id, reason}` (`superseded`, `closed`, `stopped`, `withdrawn`) → the placement: a `requested` or `placed` check ends at once (`ended`, reason `cancelled`), a `running` one is cancelled by its target, which reads the cancel in its order.
@@ -5004,7 +5005,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `404 not_found` for a placement that is not the caller's.
 - Endpoint: `POST /v1/device/ci-placements/report` **(ML-20, ADR-2020)**
   - Right: device
-  - Request → Response: `{id, state, result_sealed?}` → `{state, cancel}`: the target's report - `running`, `ended` with the sealed result (at most 32 KiB, only with `ended`), or `refused` (its VM was refused before it existed, ADR-1774 §1.4: the check is `requested` again and the job places it on the next eligible device, else it is `gone` with `refused` and runs on its controller's device).
+  - Request → Response: `{id, state, result_sealed?}` → `{state, cancel, claimed}`: the target's report - `running` (the claim, sent before the target obtains the VM), `ended` with the sealed result (at most 32 KiB, only with `ended`), or `refused`.
+    `refused`: its VM was refused before it existed, also after the claim (ADR-1774 §1.4); the check is `requested` again and the job places it on the next eligible device, else it is `gone` with `refused` and runs on its controller's device.
+    `claimed` is true while the check is `running` on the caller: the acknowledgement of the claim, without which the target obtains no VM and starts nothing (spec 16 §18.1a, D-14); a repeated claim of its own row is acknowledged again, a claim of a row no longer placed on the caller is not.
     A report that does not fit the placement's state changes nothing; `404 not_found` for a check never placed on the caller (`agent_hub.ciplace.store.report`).
 - Endpoint: `GET /v1/device/pr-watch` **(ADR-608)**
   - Right: device:wg

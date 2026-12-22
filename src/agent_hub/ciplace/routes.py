@@ -11,7 +11,8 @@ section 6.1), all behind the switch `ci_check_anywhere`:
 - `POST /v1/device/ci-placements/cancel` (the controller's device): `{id, reason}` -> the placement; `withdrawn` ends
   only a request the job did not place yet.
 - `POST /v1/device/ci-placements/report` (the device the check is placed on): `{id, state, result_sealed?}` with
-  `running`, `ended` (with the sealed result) or `refused` -> `{state, cancel}`.
+  `running` (the claim, before the target obtains the VM), `ended` (with the sealed result) or `refused` ->
+  `{state, cancel, claimed}`; the target starts the command only after `claimed` true.
 
 `403 forbidden` for a session the caller may not ask for, `404 not_found` for a placement that is not the caller's.
 Every device whose orders or answers changed is told to read its desired state (`reconcile`) after the commit. No

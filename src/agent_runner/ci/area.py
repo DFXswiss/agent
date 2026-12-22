@@ -123,7 +123,8 @@ the admission would start a CI VM now, and otherwise what keeps it (`reason`: no
 admission's reason or the disk room). While the hub names `ci_placements` (the switch `ci_check_anywhere`) and the
 controller names the owner, a device without room asks the hub whether another device of the owner's workgroup has room
 and answers `elsewhere`; the controller then names the head's download link (`fetch`), and `check` hands the check to
-the hub (`_remote`), which places it on a device with room. That device runs the check (`placed_check`), and its CI VM
+the hub (`_remote`), which places it on a device with room. That device claims the check at the hub before it obtains
+the VM (`placed.carry`, D-14) and only then runs it (`placed_check`), and its CI VM
 downloads the head from GitHub itself (`FETCH_SCRIPT`): the hub stores no copy of code (ADR-631, addendum of
 2026-12-12), and the device's runner none either (D-2020-14). Without room anywhere,
 and while the switch is off, the controller keeps the check queued here and names the reason in its status. A
@@ -961,6 +962,8 @@ class Area:
             before, state = state, None if current is None else current.get("state")
             if state == placed.REQUESTED and before not in (placed.REQUESTED, None):
                 requested_since, withdrawn = self.clock(), False  # back from a target that refused it: anew
+                if found.state == "running":
+                    found.state = "queued"  # claimed there, its VM refused before it existed: nothing ran
             if current is not None:
                 heard = self.clock()
             elif self.clock() - heard >= self.lost_s:
@@ -986,10 +989,11 @@ class Area:
             return True
         elif state == "gone":
             reason = current.get("reason")
-            if found.state == "queued" and reason in placed.BACK:
-                # nothing ran anywhere: here as before, or `cancelled` when the controller cancelled meanwhile
+            if found.state in ("queued", "running") and reason in placed.BACK:
+                # nothing ran anywhere (a claimed check comes back only when its VM was refused before it existed):
+                # here as before, or `cancelled` when the controller cancelled meanwhile
                 self.log(f"runner.ci placement_back check_id={found.check_id} reason={reason}")
-                found.placement = None
+                found.placement, found.state = None, "queued"
                 await self._local(found)
                 return True
             found.end("error", reason=str(reason or "vm_lost"))

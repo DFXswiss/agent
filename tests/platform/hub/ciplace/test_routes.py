@@ -117,9 +117,15 @@ def test_a_check_without_room_on_its_controller_runs_on_a_device_with_room(scene
         "order_sealed": ORDER,
     }
     assert orders(scene, scene.short) == []
-    assert report(scene, scene.room, answer["id"], "running").json() == {"state": "running", "cancel": None}
+    claimed = {"state": "running", "cancel": None, "claimed": True}
+    assert report(scene, scene.room, answer["id"], "running").json() == claimed
     assert poll(scene, answer["id"])["state"] == "running"
-    assert report(scene, scene.room, answer["id"], "ended", RESULT).json() == {"state": "ended", "cancel": None}
+    assert report(scene, scene.room, answer["id"], "running").json() == claimed  # a repeated claim: acknowledged again
+    assert report(scene, scene.room, answer["id"], "ended", RESULT).json() == {
+        "state": "ended",
+        "cancel": None,
+        "claimed": False,
+    }
     assert poll(scene, answer["id"]) == {
         "id": answer["id"],
         "state": "ended",
@@ -212,14 +218,23 @@ def test_a_refused_vm_goes_to_the_next_device_and_back_to_its_source_when_none_i
     assert first in {scene.room.id, third.id}
     other = third if first == scene.room.id else scene.room
     first_actor = scene.room if first == scene.room.id else third
-    assert report(scene, first_actor, answer["id"], "refused").json() == {"state": "requested", "cancel": None}
+    back = {"state": "requested", "cancel": None, "claimed": False}
+    assert report(scene, first_actor, answer["id"], "refused").json() == back
     assert orders(scene, first_actor) == []
     decided(scene)
     assert poll(scene, answer["id"])["target_id"] == other.id
     assert [item["id"] for item in orders(scene, other)] == [answer["id"]]
-    # a late copy of the first refusal changes nothing
-    assert report(scene, first_actor, answer["id"], "refused").json() == {"state": "placed", "cancel": None}
-    assert report(scene, other, answer["id"], "refused").json() == {"state": "requested", "cancel": None}
+    # a late copy of the first refusal changes nothing, and a late claim of the first device is refused
+    assert report(scene, first_actor, answer["id"], "refused").json() == {
+        "state": "placed",
+        "cancel": None,
+        "claimed": False,
+    }
+    assert report(scene, first_actor, answer["id"], "running").json()["claimed"] is False
+    assert poll(scene, answer["id"])["state"] == "placed"
+    # the second device claimed it, then its VM was refused before it existed: nothing ran, back to the job
+    assert report(scene, other, answer["id"], "running").json()["claimed"] is True
+    assert report(scene, other, answer["id"], "refused").json() == back
     decided(scene)
     found = poll(scene, answer["id"])
     assert (found["state"], found["reason"]) == ("gone", "refused")
@@ -252,6 +267,75 @@ def test_a_running_check_whose_target_is_lost_ends_vm_lost(scene: Moves) -> None
     decided(scene)
     found = poll(scene, answer["id"])
     assert (found["state"], found["reason"]) == ("gone", "vm_lost")
+
+
+def test_a_claimed_check_whose_target_is_offline_past_the_placed_bound_is_never_placed_anew(scene: Moves) -> None:
+    """Review 1 pass 3, defect 1: the target claimed the check (`running`, before it obtains the VM) and then went
+    offline. Past `PLACED_LOST` - and up to just before `RUNNING_LOST` - the job neither places it anew nor ends it
+    `lost`: it may have started, so it stays `running` on its target; a late claim of another device is refused."""
+    third = scene.device(ROOM)  # room elsewhere, so a placed check would be placed anew
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = placed(scene, session)
+    target = scene.room if answer["target_id"] == scene.room.id else third
+    other = third if target is scene.room else scene.room
+    assert report(scene, target, answer["id"], "running").json()["claimed"] is True
+    scene.desk.offline(target)
+    clock = scene.desk.hub.clock
+    placed_lost = int(store.PLACED_LOST.total_seconds())
+    for seconds in (placed_lost, int(store.RUNNING_LOST.total_seconds()) - placed_lost - 1):
+        clock.advance(seconds)
+        scene.desk.online(scene.short, FULL)
+        scene.desk.online(other, ROOM)
+        with scene.desk.hub.pool.connection() as connection:
+            assert store.due(connection, clock(), scene.context.config.device_online_seconds) == []
+        decided(scene)
+        found = poll(scene, answer["id"])
+        assert (found["state"], found["target_id"], found["reason"]) == ("running", target.id, None)
+        assert orders(scene, other) == []
+        assert report(scene, other, answer["id"], "running").status_code == 404  # never placed there
+    clock.advance(1)  # the running bound: `vm_lost`, never a second start
+    scene.desk.online(scene.short, FULL)
+    decided(scene)
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["reason"]) == ("gone", "vm_lost")
+
+
+def test_offline_rows_within_their_bound_never_hold_back_one_past_it(scene: Moves) -> None:
+    """Review 1 pass 3, defect 2: 21 placements on offline targets; the 20 older ones are within their bound (their
+    target dropped its connection a minute ago), the newest is past it (its target has been away longer than
+    `PLACED_LOST`). `due` selects only the newest, so the first round decides it."""
+    third = scene.device(ROOM)
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    ids = [place(scene, session, ticket).json()["id"] for ticket in range(1, 22)]
+    now = scene.now()
+    for index, ident in enumerate(ids):
+        newest = index == len(ids) - 1
+        scene.desk.execute(
+            "UPDATE hub.ci_placement SET state = 'placed', target_id = %s, memory_mib = 4096, placed_at = %s"
+            " WHERE id = %s",
+            third.id if newest else scene.room.id,
+            now - timedelta(seconds=300 if newest else 3600 - index),
+            ident,
+        )
+    scene.desk.execute(
+        "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s",
+        now - timedelta(seconds=60),
+        scene.room.id,
+    )
+    scene.desk.execute(
+        "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s",
+        now - store.PLACED_LOST - timedelta(seconds=10),
+        third.id,
+    )
+    with scene.desk.hub.pool.connection() as connection:
+        due = store.due(connection, now, scene.context.config.device_online_seconds)
+    assert due == [store.Due(ids[-1], "placed")]
+    assert decided(scene) == 1
+    found = poll(scene, ids[-1])
+    assert (found["state"], found["reason"]) == ("gone", "lost")  # no other device has room: back to its source
+    assert {poll(scene, ident)["state"] for ident in ids[:-1]} == {"placed"}
 
 
 def test_a_short_disconnect_of_an_old_placement_neither_places_it_anew_nor_ends_it(scene: Moves) -> None:
@@ -403,7 +487,11 @@ def test_a_cancel_ends_a_requested_or_placed_check_and_reaches_a_running_one(sce
     running = client.post(BASE + "/cancel", json={"id": second["id"], "reason": "closed"}).json()
     assert running["state"] == "running"
     assert [item["cancel"] for item in orders(scene, target)] == ["closed"]
-    assert report(scene, target, second["id"], "running").json() == {"state": "running", "cancel": "closed"}
+    assert report(scene, target, second["id"], "running").json() == {
+        "state": "running",
+        "cancel": "closed",
+        "claimed": True,
+    }
 
 
 def test_a_withdrawal_ends_only_a_request_the_job_has_not_placed(scene: Moves) -> None:

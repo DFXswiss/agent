@@ -25,15 +25,20 @@ workgroup key of its epoch, checks that its link points to GitHub's codeload hos
 fresh CI VM of scope `ci` exactly as the controller's device would (`Area.placed_check`: the same unpacking, command,
 environment, limits and end states) - except that the CI VM downloads the head's archive from that link itself, from
 inside the VM (`agent_runner.ci.area.FETCH_SCRIPT`, at most `ARCHIVE_MAX` bytes, no redirect followed). It reports
-`running` once the VM is ready and `ended` with the sealed result (state, reason, exit code, times, summary, the log
-reference and the masked failure tail of a red check). A VM the device refused before it existed is reported `refused`
-(ADR-1774 section 1.4): nothing ran, and the hub places the check on the next device. A cancel of the controller reaches
-it through the order and cancels the check like the controller's own cancel. An end is reported again every pass until
-the hub no longer lists the order; a check the hub no longer lists is cancelled in its area first (its VM is deleted)
-and then forgotten. Only an order in state `placed` starts a VM: a listed `running` order this runner knows nothing of
-(it restarted while the check ran, its VM gone with it) is reported ended with a sealed result `error`
-`runner_restarted` without starting a VM, so a check that ran is never run again by itself (decision D-14, spec 16
-section 18.1a).
+`ended` with the sealed result (state, reason, exit code, times, summary, the log reference and the masked failure tail
+of a red check). A VM the device refused before it existed is reported `refused` (ADR-1774 section 1.4): nothing ran,
+and the hub places the check on the next device. A cancel of the controller reaches it through the order and cancels
+the check like the controller's own cancel. An end is reported again every pass until the hub no longer lists the
+order; a check the hub no longer lists is cancelled in its area first (its VM is deleted) and then forgotten.
+
+**The claim** (decision D-14, spec 16 section 18.1a; Review 1 pass 3, defect 1): before it obtains the VM the target
+claims the check at the hub (`running`, `_claim`) and waits for the acknowledgement (`claimed`); only then does it
+obtain the VM and start the command. A refused claim (the row is no longer placed on this device: re-placed after its
+target was offline, or `lost` and run on the controller's device) starts nothing. So the hub's rule holds: a `placed`
+row never ran anywhere, a `running` one may have. Only an order in state `placed` starts the claim: a listed `running`
+order this runner knows nothing of (it restarted after its claim, its VM, if any, gone with it) is reported ended with
+a sealed result `error` `runner_restarted` without starting a VM, so a check that may have run is never run again by
+itself; a listed `placed` order it does not know was never claimed, so it never ran, and its claim starts it.
 
 **Sealing** (04-crypto.md section 4.11e): `MAGIC || epoch (4 bytes) || nonce (12) || AES-256-GCM(k, canonical JSON,
 aad)`, base64url without padding; `k = HKDF(WK_e, info = P || "ci-placement")`; `aad = P || "ci-placement" || 0x00 ||
@@ -88,6 +93,8 @@ CODELOAD = "codeload.github.com"
 URL_MAX = 4096
 STOPPED = "stopped"
 """The reason a target cancels a check with when the hub no longer lists its order (`agent_runner.ci.area.STOPPED`)."""
+CLAIM_RETRY_S = 2.0
+"""How long a target waits before it asks again for a claim whose answer was lost (`_claim`)."""
 
 
 class SealError(Exception):
@@ -365,19 +372,25 @@ async def carry(hub: Hub, keys: Keys, order: Mapping[str, Any], kept: TargetStat
             raise SealError("url_refused")
         owner = owner_of(body["owner"])
         spec = spec_of(body["check"], class_of(area.workvms))
-        # the CI VM downloads the head from the link itself (module docstring): nothing is fetched on this host
-        found = area.placed_check(owner, str(body["key"]), spec, str(url), body.get("head"))
     except Exception as error:  # every failure before the VM is an end of its own, never a silent wait
         area.log(f"runner.ci placed_order_failed placement={ident} error={type(error).__name__}")
         if ident not in kept.dropped:
             await _ended(hub, keys, order, ERROR_RESULT, kept)
         return
+    # the claim before the VM (module docstring, **The claim**): no VM and no command without the hub's acknowledgement
+    claim = await _claim(hub, ident, kept)
+    if claim is None:
+        area.log(f"runner.ci placed_claim_refused placement={ident}")
+        return
+    cancel = claim.get("cancel")
+    if isinstance(cancel, str):  # cancelled by the controller after the claim: nothing started, no VM
+        await _ended(hub, keys, order, {**ERROR_RESULT, "state": "cancelled", "reason": cancel}, kept)
+        return
+    # the CI VM downloads the head from the link itself (module docstring): nothing is fetched on this host
+    found = area.placed_check(owner, str(body["key"]), spec, str(url), body.get("head"))
     kept.checks[ident] = found
-    reported = False
-    while found.task is not None and not found.task.done():
-        if found.state == "running" and not reported and ident not in kept.dropped:
-            reported = await _report(hub, {"id": ident, "state": "running"}) is not None
-        await asyncio.wait({found.task}, timeout=1.0)
+    if found.task is not None:
+        await asyncio.gather(found.task, return_exceptions=True)
     if ident in kept.dropped:  # the hub no longer lists it: stopped in the area, nothing to report (`step`)
         area.log(f"runner.ci placed_dropped placement={ident} state={found.state}")
         return
@@ -386,9 +399,28 @@ async def carry(hub: Hub, keys: Keys, order: Mapping[str, Any], kept: TargetStat
         kept.outcomes[ident] = {"id": ident, "state": "refused"}
         await _report(hub, kept.outcomes[ident])
         return
-    if found.state != "error" or found.started is not None:
-        await _report(hub, {"id": ident, "state": "running"})  # a short check: its start before its end
     await _ended(hub, keys, order, result_of(found), kept)
+
+
+async def _claim(hub: Hub, ident: str, kept: TargetState) -> dict[str, Any] | None:
+    """Claim the check at the hub (`running`) and wait for the acknowledgement: the hub's answer when it says
+    `claimed`, None when it refused the claim (the row is no longer placed on this device, or the hub does not know the
+    check here: a 4xx) or the hub stopped listing the order meanwhile. A lost answer (not reached, or a server error) is
+    asked again every `CLAIM_RETRY_S`: the hub answers a repeated claim of its own row `claimed` again."""
+    from agent_runner.sync.http import HubRefusal, HubTransportError  # noqa: PLC0415 - the sync area imports ci
+
+    while ident not in kept.dropped:
+        try:
+            answer = dict(await hub.request("POST", REPORT, {"id": ident, "state": "running"}))
+        except HubRefusal as refused:
+            if refused.status < 500:
+                return None
+        except HubTransportError:
+            pass
+        else:
+            return answer if answer.get("claimed") is True else None
+        await asyncio.sleep(CLAIM_RETRY_S)
+    return None
 
 
 async def _ended(hub: Hub, keys: Keys, order: Mapping[str, Any], outcome: Mapping[str, Any], kept: TargetState) -> None:
@@ -429,16 +461,16 @@ async def _drop(kept: TargetState, ident: str) -> None:
     kept.dropped.add(ident)
     found = kept.checks.get(ident)
     if found is None:
-        task.cancel()  # still opening its order: nothing started
+        task.cancel()  # still opening its order or claiming it: no VM, nothing started
         return
     with contextlib.suppress(LinkRefused):  # a check the area forgot already has no VM left
         await kept.area.cancel({"check_id": found.check_id, "reason": STOPPED})
 
 
 async def step(hub: Hub, keys: Keys, orders: Sequence[Mapping[str, Any]], kept: TargetState) -> None:
-    """One pass over the orders of `ci_placements` (module docstring, **The target**): start each new `placed` order,
-    end a `running` one this runner knows nothing of without a VM (`RESTARTED_RESULT`, D-14), pass the controller's
-    cancel on, report a kept end again, and stop and forget a check the hub no longer lists."""
+    """One pass over the orders of `ci_placements` (module docstring, **The target**): claim and start each new `placed`
+    order (**The claim**), end a `running` one this runner knows nothing of without a VM (`RESTARTED_RESULT`, D-14),
+    pass the controller's cancel on, report a kept end again, and stop and forget a check the hub no longer lists."""
     _settled(kept)
     listed = {str(order["id"]): order for order in orders}
     for ident in [ident for ident in {*kept.tasks, *kept.outcomes} if ident not in listed]:
@@ -453,11 +485,12 @@ async def step(hub: Hub, keys: Keys, orders: Sequence[Mapping[str, Any]], kept: 
         elif ident in kept.tasks:
             continue
         elif order.get("state") == "placed":
+            # never claimed, so it never ran (**The claim**): also after a restart its claim may start it
             kept.tasks[ident] = asyncio.ensure_future(carry(hub, keys, order, kept))
         else:
-            # `running` at the hub, unknown here: this runner restarted while the check ran, and its VM went with it
-            # (the work VM reconciliation deletes what was left). Ended without a VM: a check that ran never runs
-            # again by itself (D-14, spec 16 section 18.1a point 3)
+            # `running` at the hub, unknown here: this runner restarted after its claim - in the gap before its VM, or
+            # while the check ran, its VM gone with it (the work VM reconciliation deletes what was left). Ended without
+            # a VM: a check that may have run never runs again by itself (D-14, spec 16 section 18.1a point 3)
             if kept.area is not None:
                 kept.area.log(f"runner.ci placed_restarted placement={ident}")
             await _ended(hub, keys, order, RESTARTED_RESULT, kept)
