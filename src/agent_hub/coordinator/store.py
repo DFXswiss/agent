@@ -28,6 +28,9 @@
   `GUARD_AFTER` ago or it has none (`gone`, read under the task's locks; never for a closed task) - starts
   one main session per job with ADR-1517's start (`agent_hub.openpulls.store.start_main`), audited `session_ended`;
   this closes the item "The hub starts a main session for a waiting job" of ADR-1417's "Later".
+- A step that waits without a job names why (`machine.State.wait_reason`; in `checks` from `wait_of`, auto-merge's read
+  reasons of facts the hub may not decide on), audited once per new reason or code as the reason of `start` is (item
+  6b of the second live test, 2026-12-21).
 - `delivered`: the device's outcome `delivered` of a job (`agent_hub.notices.coordinator`).
 - The triage of ADR-1467 (`checks_of`, `triage_of`): while the switch `coordinator_check_triage` is on
   (`src/agent_hub/features.json`), the checks of the head leave out the failures of an older head on it, and the runs
@@ -62,7 +65,7 @@ from agent_hub.modes import store as modes
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
 
-from . import basemerge, light, machine
+from . import basemerge, light, machine, texts
 
 Connection = psycopg.Connection[Any]
 MODE = "coordinator"
@@ -136,9 +139,42 @@ def triage_of(found: dict[str, Any] | None, triage: bool) -> tuple[machine.Runs,
 
 
 _REVIEWS = (
-    "SELECT DISTINCT ON (run) run, result, comment_id, at FROM hub.core_review WHERE repo_id = %s AND number = %s"
+    "SELECT run, result, comment_id, at, model, model_read FROM hub.core_review WHERE repo_id = %s AND number = %s"
     " AND head_sha = %s ORDER BY run, at DESC, comment_id DESC"
 )
+"""Every A38 review comment of the head, the newest of each run first (`reviews_of`, `review2_unread`)."""
+
+
+def reviews_of(rows: list[tuple[Any, ...]], model: str | None) -> dict[int, machine.Review]:
+    """The review of each run the head counts (`_REVIEWS` rows, the newest of each run first): the newest comment of the
+    run; for Review 2, where the approval policy names its model for the base (`model`, `texts.review2_model`,
+    ADR-1882), only while that newest one is invalid or names the model - a newest valid Review 2 of another model (or
+    of lanes that name none alike) leaves the head without a Review 2, never an older one in its place, as the guard
+    and auto-merge choose it (ADR-1153 decision 3, `automerge.rules.review._counted`). So the machine orders Review 2
+    again with the model its job names (second live test of 2026-12-21: an Opus Review 2 moved the machine on where
+    develop requires `claude-fable-5-2`)."""
+    found: dict[int, machine.Review] = {}
+    seen: set[int] = set()
+    for run, result, comment_id, at, named, *_read in rows:
+        if run in seen:
+            continue
+        seen.add(run)
+        if run == 2 and model is not None and result != machine.INVALID and named != model:
+            continue  # the newest Review 2 names another model: none counts
+        found[run] = machine.Review(result=result, comment_id=comment_id, at=at)
+    return found
+
+
+def review2_unread(rows: list[tuple[Any, ...]], model: str | None) -> bool:
+    """The newest Review 2 row of the head is valid and was written before its model was read
+    (`hub.core_review.model_read` false, migration `20261221172108_core_review_model`), while the policy names a model:
+    whether it counts (`reviews_of`) is unknown until the reader reads the pull request once more
+    (`agent_hub.pulls.reader`), so the machine holds the decision instead of ordering Review 2 on data not read yet
+    (`machine.Facts.review2_unread`; Review 1 of #1947 on e087fb9)."""
+    newest = next((row for row in rows if row[0] == 2), None)
+    return model is not None and newest is not None and newest[1] != machine.INVALID and not newest[5]
+
+
 Newest = tuple[Any, ...] | None
 """The task's newest main session as ADR-1517's guard reads it (`openpulls.store._NEWEST`): its ID, state, device and
 the time of its newest transition; None without one."""
@@ -204,10 +240,11 @@ def facts(
     ci = checks_of(kept, triage)
     rerun, stale = triage_of(kept, triage)
     light_workflows = light_of(built, repo, switches)
-    reviews = {
-        row[0]: machine.Review(result=row[1], comment_id=row[2], at=row[3])
-        for row in connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
-    }
+    rows = connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
+    # the policy is read only for a head with a Review 2 comment: most decisions have none yet
+    model = texts.review2_model(repo, str(pull[23])) if any(row[0] == 2 for row in rows) else None
+    reviews = reviews_of(rows, model)
+    unread = review2_unread(rows, model)
     carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
     scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
     reads = pull[19] == "ok" and pull[20] is None  # the reader reads the repository: a judgement can come
@@ -251,6 +288,8 @@ def facts(
         light=light_workflows,
         branch=str(pull[22]),
         base=str(pull[23]),
+        review2_unread=unread,
+        wait=wait_of(connection, task_id, kept, triage) if ci == "pending" else machine.NO_WHY,
     )
     return found, device
 
@@ -289,6 +328,28 @@ def start_reason_of(connection: Connection, task_id: UUID) -> machine.Why:
     code = detail.get("code")
     read = tuple(sorted((name, detail[key]) for key, name in _READ if detail.get(key) is not None))
     return reason, None if code is None else str(code), read
+
+
+def wait_of(connection: Connection, task_id: UUID, kept: dict[str, Any] | None, triage: bool = False) -> machine.Why:
+    """Why the checks of the head are `pending` (`Facts.wait`, item 6b of the second live test): without facts the hub
+    may decide on (`kept` None), auto-merge's read reason of the task's pull request with its code and failed read
+    (`start_reason_of`, the same reasons, read in the sweep only and only while the checks are pending); else
+    `light_missing` while a light workflow of the lifecycle has no run on the head; else `checks_held` when the checks
+    of the head - those `checks_of` judges, the triage's with `triage` - are `failure` without a red check (a failed A38
+    verdict status, a skipped or neutral run, the gate's hold: nothing turns green by itself), unless a re-run still
+    goes (`going`, ADR-1467); else `checks_pending`."""
+    if kept is None:
+        return start_reason_of(connection, task_id)
+    if kept.get("light_missing") is not False:
+        return machine.LIGHT_MISSING, None, ()
+    judged = kept.get("triage") if triage else None
+    if isinstance(judged, dict):
+        state, going = judged.get("checks"), judged.get("going") is True
+    else:
+        state, going = kept.get("checks"), False
+    if state == "failure" and not going:
+        return machine.CHECKS_HELD, None, ()
+    return machine.CHECKS_PENDING, None, ()
 
 
 def in_ms(now: datetime) -> datetime:
@@ -375,16 +436,25 @@ def step(
         detail = {"mode": MODE, "step": before.step, **_job(cast(machine.Order, old)), "reason": UNDELIVERED}
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # audited once per new reason or code: a moving time or count of the same failed read is kept, never audited again
-    new_reason = (after.start_reason, after.start_code) != (before.start_reason, before.start_code)
+    # the reason of `start`, else the reason of a silent wait in another step (item 6b): never both at once
+    named = (after.start_reason, after.start_code, after.start_read)
+    if after.start_reason is None:
+        named = (after.wait_reason, after.wait_code, after.wait_read)
+    earlier = (before.start_reason, before.start_code) if after.start_reason is not None else None
+    if earlier is None:
+        earlier = (before.wait_reason, before.wait_code)
+    new_step = after.step != before.step
     new_job = _new(old, order)
-    audited = after.step != before.step or (after.start_reason is not None and new_reason) or new_job
-    reason: dict[str, str | int] = {"reason": after.start_reason} if after.start_reason is not None else {}
-    if after.start_code is not None:  # a code of a closed list of the database, as auto-merge's `read_code`
-        reason["read_code"] = after.start_code
-    reason.update(after.start_read)
-    if new_job:
-        reason.update(_job(cast(machine.Order, order)))
-    modes.keep_hub_driver(connection, task, MODE, after.json(now), now=now, audited=audited, why=reason)
+    # the row of a step or a job never carries a reason; a reason is a row of its own after it, so the measurement
+    # counts every entry into a step as that step (`scripts/measure_pr_process.py` `audit_steps`)
+    job = _job(cast(machine.Order, order)) if new_job else {}
+    modes.keep_hub_driver(connection, task, MODE, after.json(now), now=now, audited=new_step or new_job, why=job)
+    if named[0] is not None and (named[:2] != earlier or new_step):
+        reason: dict[str, str | int] = {"mode": MODE, "step": after.step, "reason": named[0]}
+        if named[1] is not None:  # a code of a closed list of the database, as auto-merge's `read_code`
+            reason["read_code"] = named[1]
+        reason.update(named[2])
+        audit(connection, HUB, "task.mode_driver", task, now, detail=reason)
     if order is not None and order.woken is not None and (old is None or new_job or old.woken is None):
         detail = {"mode": MODE, "step": after.step, **_job(order), "reason": SESSION_ENDED}
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)

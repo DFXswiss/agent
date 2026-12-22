@@ -59,6 +59,7 @@ Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 
    The budget of a feature pull request is unchanged: its allocation already counted `static` at its two minutes (`tests/platform/test_ci_budget.py`).
    The budget of the merge queue event rises from 420 to 540 seconds, since `static` runs there beside `check`; since the correction of 2026-12-21 no queue of `develop` is applied, so that event does not start.
 3. What a feature pull request's dispatch runs covers what a push to `develop`, `staging` or `main` runs: `check` runs the web consistency and UI tests and the static checks of the web client and the E2E harness on a dispatch, `static` runs them on a push.
+   Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (owner decision of 2026-12-22): a push runs none of them; the dispatch still covers every check a push runs, and the release head gets them in `platform-web` of the release suites.
 4. `tests/platform/test_develop_merge_gate.py`, a light consistency test, fails as soon as the develop merge gate and the release gate diverge.
    It reads the release gate's table `LIGHT` from its script, the job names of those workflows, the trusted lifecycle, the gate's `LIGHT` table and the `merge_group` triggers, and runs the light jobs' steps with stubbed commands for a push, a dispatch and a merge queue run.
    ~~It also read the two rulesets of `develop` (`runbooks/ci-rules/develop.json`, `develop-merge-queue.json`).~~
@@ -87,6 +88,8 @@ Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 
 
 - A pull request into `develop` costs one more run of `static` (at most two minutes) when its change is outside the former paths of `platform-static`, for example a change of Markdown or of `web/` alone.
 - A head behind `develop` may merge while both checks are green on it; since no merge queue of `develop` is applied (correction of 2026-12-21), two pull requests green alone can still turn `develop` red together, and the push run of `develop` shows it.
+  Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): this holds for the checks a push still runs, the Python lint and types and the JSON, Markdown and platform consistency checks.
+  A web or E2E static finding, a failing web consistency or UI test or a failing release build check of two pull requests together shows in `platform-web` of the release suites on `staging`.
 - ~~Once the queue is on, each queued pull request costs one more run of `check` and `static` on its merge result.~~
   Withdrawn on 2026-12-21: the queue of `develop` is not applied; the budget of `tests/platform/test_ci_budget.py` keeps its allocation for a `merge_group` run, which no event starts.
 - A pull request a person merges by hand into `develop` is not held by GitHub on a check; the person checks the light checks of its head as CONTRIBUTING.md says (correction of 2026-12-21).
@@ -102,3 +105,4 @@ Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 
   Since the correction of 2026-12-21 the merge queue of `develop` is not applied, so nothing checks the merge result before a merge; the push run of `develop` shows it afterwards.
 - **An up-to-date rule in the hub**: it would duplicate what the queue checks at GitHub for every merge, the hub's included, and could only diverge from it.
   Since the correction of 2026-12-21 the queue is not applied; this alternative stays rejected, and the push run of `develop` remains the check of the merge result.
+  Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): the push run of `develop` checks the merge result only with the checks a push still runs; the web and E2E static checks, the web consistency and UI tests and the release build checks of the merge result run in `platform-web` of the release suites on `staging`.

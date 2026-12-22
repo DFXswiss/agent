@@ -456,6 +456,7 @@ Every push run of develop, staging and main runs them, because two pull requests
 together.
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).
 No such run starts while no merge queue of develop is applied (the owner's correction of ADR-1921).
+Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): a push runs them no more; the release head gets the same `npm ci` and `npm run build:check` in the job `web` of `platform-web` of the release suites, which the release gate requires, and every release build runs `build-check.mjs` itself and refuses a failing build.
 The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.json` stay as they are; the job's
 limit grows from 2 to 5 minutes, and `tests/platform/test_ci_start_rule.py` pins the step, its paths, its fail-closed
 branch and its push run.
@@ -473,6 +474,7 @@ Both jobs use the same pinned setup actions and validate the head before setup.
 One after the other they took 120 s on GitHub's runner and pushed the job to 326 s, over the five minutes of a light check.
 So the target runs five independent checks with `make -j4` (lint, format and types of `web/`, the JavaScript and Python checks of `e2e/platform`).
 The heavy suite `platform-web` keeps running the checks of `web/` as part of its whole run; for `e2e/platform` this step is the only CI run.
+Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): a push to develop, staging or main runs none of these checks any more; the release head gets them in `platform-web` of the release suites (jobs `web`, `vitest` and the new `e2e static`), which the release gate requires before main.
 The gate's path lists stay the same and `tests/platform/test_ci_start_rule.py` checks the division of work and the Makefile recipe.
 
 ## Addendum: the release gate starts the heavy suites of the newest staging head

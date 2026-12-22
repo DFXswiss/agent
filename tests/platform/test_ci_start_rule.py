@@ -148,7 +148,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "091ba4428050ae3803e7e9c96b0728519438cbeb5e2287b6eedfa5ebfe340a05",
     "platform-release-source.yml": "74571be7e48f62fa1f8be4ac09d4589f4a0a5a28bf8504bc09ce828301b0a193",
-    RELEASE_GATE_FILE: "93e4806f812bd04fc691a3f7a9dd2d57e239bcc3eece1d7c9de9631252744922",
+    RELEASE_GATE_FILE: "1003da452724c1ecc1ae16ae56f30dd9e299d3c76d96e3bdec9bb1e3b9c50266",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -168,7 +168,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "350b660811041598a42e736ae4170cbb49f10a5c61944d7aeade58e232f68672",
-    f"{WF}{RELEASE_GATE_FILE}": "ae8c02439080b4cd6ed955c239fa2af104550d490fbbc933ec823611867f2883",
+    f"{WF}{RELEASE_GATE_FILE}": "9ad8a52ac4b8b7e77fca630a18b02a48a6b89c46a89226d579ded04468bd3df8",
     f"{WF}{RELEASE_SUITES_FILE}": "c6b88c2c1975de9a22ecc4e2c58060cab4b39c516b73da99d51a8818cc400929",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
@@ -1983,7 +1983,8 @@ CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
 SETUP_NODE_ACTION = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
 LIGHT_ACTIONS: dict[str, frozenset[str]] = {
-    "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION}),
+    # ADR-1998: static runs Python lint and types alone, so it needs no setup-node any more
+    "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
     # setup-python v7.1.0 for the fast consistency tests of the platform, setup-node v7.2.0 for those of the web client
     # and the release build checks of the web client (each one's `runs`: `main` and `post`, no `pre`)
     "platform-pr-check.yml/check": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION}),
@@ -6562,8 +6563,9 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # CSP/SRI, the guide's bytes, the first-load budget of web/build/budget.ts) ran only in the heavy suites, so pull
 # requests that crossed the budget stayed green and every release build refused at `build-image`. The required light
 # job `check` of `platform-pr-check`, which the gate dispatches for every pull request, now runs
-# `make platform-web-check` when the change touches what that build reads, and every push run of develop, staging and
-# main and every run of the merge queue of develop (ADR-1458) runs it.
+# `make platform-web-check` when the change touches what that build reads, and every dispatch on develop, staging or
+# main and every run of the merge queue of develop (ADR-1458) runs it. A push skips it (ADR-1998): the job `web` of
+# platform-web.yml runs the same commands on the release head.
 
 WEB_CHECK_STEP = "The release build checks of the web client"
 WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
@@ -6595,10 +6597,23 @@ def test_the_required_light_job_runs_the_release_build_checks_of_the_web_client(
     step = _web_check_step()
     index = steps.index(step)
     [setup_node] = [other for other in steps[:index] if other.get("uses") == SETUP_NODE_ACTION]
-    assert setup_node == {"uses": SETUP_NODE_ACTION, "with": {"node-version-file": "web/.nvmrc"}}
+    # ADR-1998: a push needs no Node, since it runs neither web step
+    assert setup_node == {
+        "uses": SETUP_NODE_ACTION,
+        "if": "github.event_name != 'push'",
+        "with": {"node-version-file": "web/.nvmrc"},
+    }
     assert set(step) == {"name", "env", "run"}
     assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
     assert step["run"].rstrip().endswith("\nmake platform-web-check")
+    # A push skips it (ADR-1998); the job `web` of platform-web.yml runs the same check on the release head
+    # (tests/platform/test_release_gate.py), and every other event reaches the comparison below.
+    lines = step["run"].split("\n")
+    assert lines[1:4] == [
+        'if [ "$EVENT" = push ]; then',
+        '  echo "a push runs no release build check (ADR-1998): the release suites run it on the release head"',
+        "  exit 0",
+    ]
     for path in WEB_CHECK_PATHS:
         assert path in step["run"].split("\n")[0]
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
@@ -6663,7 +6678,10 @@ def _web_static_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict
 
 def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> None:
     """The step runs on every run of the job every pull request gets, after `npm ci --prefix web` and the pinned Python
-    install (ruff, mypy). Push runs have a mandatory static job which takes this work."""
+    install (ruff, mypy). A push run skips it: only light checks run automatically (owner decision of 2026-12-22,
+    ADR-1998), and the release head gets these checks in platform-web.yml of the release suites, which the release gate
+    requires before main (tests/platform/test_release_gate.py). The push run of `static` runs Python lint and types
+    alone, the same work as on every other event."""
     steps = _pr_check_steps()
     step = _web_static_step()
     assert step == {
@@ -6677,22 +6695,13 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
         ),
     }
     static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
-    assert static[-2] == {"uses": SETUP_NODE_ACTION, "with": {"node-version-file": "web/.nvmrc"}}
     assert static[-1] == {
         "name": "Static checks for this branch",
-        "run": (
-            "targets=(platform-types platform-lint)\n"
-            'case "$GITHUB_REF" in\n'
-            "  refs/heads/develop|refs/heads/staging|refs/heads/main)\n"
-            "    npm ci --prefix web\n"
-            "    python3 -I scripts/light_consistency.py web\n"
-            "    python3 -I scripts/light_consistency.py ui\n"
-            "    targets+=(platform-static-web)\n"
-            "    ;;\n"
-            "esac\n"
-            'make -j4 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 "\x24{targets[@]}"\n'
-        ),
+        "run": "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint",
     }
+    assert [step for step in static if "uses" in step and step["uses"] == SETUP_NODE_ACTION] == []
+    runs = [str(step.get("run") or "") for step in static]
+    assert not any("npm" in run or "platform-static-web" in run or "light_consistency" in run for run in runs)
     index = steps.index(step)
     assert any(item.get("uses") == SETUP_NODE_ACTION for item in steps[:index])
     assert {"run": 'python3 -m pip install -q -e ".[platform,platform-test]"'} in steps[:index]
@@ -6819,8 +6828,10 @@ DISPATCH = "workflow_dispatch"
         ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/main"}, True),
         # bash compares with case, as the first step does: `Develop` is compared like any feature branch
         ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/Develop"}, False),
-        # every push run of develop, staging or main runs them: two changes that fit alone can exceed the budget
-        ({"event": "push", "changed": "docs/a.md", "ref": "refs/heads/develop"}, True),
+        # a push run of develop, staging or main skips them (ADR-1998): the job `web` of platform-web.yml runs them on
+        # the release head, and every release build runs build-check.mjs itself
+        ({"event": "push", "changed": "web/src/a.ts", "ref": "refs/heads/develop"}, False),
+        ({"event": "push", "changed": "web/src/a.ts", "ref": "refs/heads/staging"}, False),
         # every run of the merge queue of develop runs them on the merge result (ADR-1458): it is no dispatch, so it
         # never compares and never skips
         (
@@ -6833,7 +6844,7 @@ DISPATCH = "workflow_dispatch"
         ),
     ],
 )
-def test_the_web_check_runs_for_its_paths_on_every_push_and_fails_closed(
+def test_the_web_check_runs_for_its_paths_skips_a_push_and_fails_closed(
     tmp_path: Path, case: dict[str, Any], expected: bool
 ) -> None:
     assert run_web_check(tmp_path, _web_check_step()["run"], **case) is expected
@@ -6856,8 +6867,17 @@ def test_the_web_check_runs_for_its_paths_on_every_push_and_fails_closed(
             '{ git diff --quiet FETCH_HEAD HEAD -- "${paths[@]}" || [ $? -gt 1 ]; }; then',
             {"event": DISPATCH, "changed": "docs/a.md", "diff_error": True},
         ),
-        # the push-run condition removed: a push would compare and skip
-        ("push-compares", '[ "$EVENT" = "workflow_dispatch" ]', "true", {"event": "push", "changed": "docs/a.md"}),
+        # the dispatch condition removed: a run of the merge queue would compare and skip
+        (
+            "queue-compares",
+            '[ "$EVENT" = "workflow_dispatch" ]',
+            "true",
+            {
+                "event": "merge_group",
+                "changed": "docs/a.md",
+                "ref": "refs/heads/gh-readonly-queue/develop/pr-7-" + "a" * 40,
+            },
+        ),
         # the ref condition removed: a dispatch on develop compares the tip with itself and skips
         (
             "long-lived-dispatch-compares",
