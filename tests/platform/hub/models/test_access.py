@@ -1017,6 +1017,70 @@ def test_a_record_the_hub_does_not_verify_is_no_candidate(keys: Keys) -> None:
     assert decided.key is None
 
 
+def org_further(keys: Keys, author: Actor, used: float) -> str:
+    """A subscription the organization owns (ADR-1892), released for its sessions, with a reading whose five-hour
+    window is `used` percent full: sealed under the organization's credential key of epoch 1, signed by `author`, and
+    held by the scene's device (a wrap of the current epoch, `eligibility.ORG_KEY_HOLDER`); its record ID."""
+    org, record = keys.org, uuid7()
+    keys.execute(
+        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
+        " ON CONFLICT DO NOTHING",
+        org,
+        T0,
+    )
+    keys.execute(
+        "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+        " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+        org,
+        keys.device.id,
+        b"\x00" * 80,
+        keys.bill.scene.admin.id,
+        b"\x00" * 64,
+        T0,
+    )
+    fields = credential_format.new_header(
+        id=record, owner=org, kind="claude_subscription", version=1, epoch=1, author=author.id, ts=format_time(T0)
+    )
+    sealed = credential_format.seal_credential(secrets.token_bytes(32), fields, b"{}", author.identity.sig)
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, %s, %s, %s, %s, 'org', %s, false)",
+        record,
+        org,
+        canonical(sealed["header"]).decode("ascii"),
+        b64u_decode(str(sealed["ct"])),
+        b64u_decode(str(sealed["sig"])),
+        T0,
+        T0,
+    )
+    keys.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
+        record,
+        org,
+        json.dumps([org]),
+        T0,
+    )
+    windows = [window("five_hour", used, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
+    _read(keys, record, org, windows, T0)
+    return record
+
+
+def test_a_subscription_the_organization_owns_serves_its_sessions(keys: Keys) -> None:
+    """The regression of 2026-12-22: a subscription an organization owns (ADR-1892) whose record its admin wrote is a
+    candidate of the organization's sessions by the hub's verdict - before, every such record was `unverifiable`, so
+    the decision gave it `not_eligible` and never placed a session on it. One a member that is no admin signed stays
+    `not_eligible`, however free its reading."""
+    scene = keys.bill.scene
+    owned = org_further(keys, scene.admin, 60)
+    foreign = org_further(keys, scene.reader, 5)
+    session = _session(keys)
+    _settings(keys, "subscription")
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, owned)
+    found = _candidates(keys, session)
+    assert (found[owned]["reason"], found[owned]["free"]) == (None, pytest.approx(40.0))
+    assert (found[foreign]["reason"], found[foreign]["free"]) == ("not_eligible", None)
+
+
 def test_the_order_between_the_kinds_with_the_owners_own_accesses(keys: Keys) -> None:
     writer = keys.bill.scene.writer.id
     hour = T0 + timedelta(hours=1)
