@@ -398,7 +398,8 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - Per repository one GraphQL query per 100 open pull requests, with every field today's reconciliation compares and more.
 - Per pull request: number, head and base commit, state, draft, time of change, labels, the counts of comments and of reviews, whether it can be merged, the review decision and the rollup state of the head.
 - Per repository: the heads of the listed branches with their rollup, the count of open issues, the default branch and the merge settings.
-- Today's reconciliation compares the time of change, the head, the CI state and the count of comments (`pulls/reader.py`); the anchor keeps all four, so a lost comment shows even when a later event moved the time of change.
+- Today's reconciliation compares the time of change, the head, the CI state, the count of comments and the merge state once GitHub knows it (`_differs` in `pulls/reader.py`); the anchor keeps all of them, so a lost comment shows even when a later event moved the time of change.
+- Like today's, it reads by number every pull request the mirror holds open and GitHub no longer lists.
 - It compares with the mirror, counts each difference by cause (`delivery_missing`, `delivery_late`, `projection`, `unexplained`) and settles it with one full read of the object.
 - Interval: 60 seconds, today's value, until the owner decides O-1.
 - If O-1 is decided so: 900 seconds for a healthy owner after seven clean days of comparison, 60 seconds for an owner that is not healthy, and back to 60 seconds for 24 hours after an unexplained difference.
@@ -431,7 +432,7 @@ M is the pushes to base branches per hour, H the pushes to heads per hour, P the
 | Hub stages, build heads | H-12, H-13 | at most 600 points; 60 x rules, mostly not modified | 0 |
 | Merge executor looks | H-62, H-63 | 60 x enqueued requests | 0 |
 | Installed repositories, the App's events | H-03, H-08, H-09, B-049 | about 75 `core` and App requests | about 10 |
-| The App's identity proof before a token | H-04, H-05 | at most 24 App requests | unchanged |
+| The App's identity proof | H-04, H-05 | 12 each by the job `dfx_app.verify` | unchanged |
 | New: the list of deliveries | S1 | 0 | 120 to 240 per hook: one or two pages of 100 per 30 seconds at the measured peak |
 | New: redeliveries | S1 | 0 | one per lost delivery |
 
@@ -730,6 +731,7 @@ Each is a read-only query; none was guessed.
   `agent_hub_github_delivery_lag_seconds_max` and `_sum / _count` per hour; it is the staleness bound of section 5.1.
 - **F9, which hook delivered which action.**
   `SELECT hook_id, event, action, count(*) FROM hub.github_delivery_raw GROUP BY 1, 2, 3`; it settles the open points of [webhook-facts.md](github-request-inventory/webhook-facts.md).
+  The parts also cite F9 for the creator of a commit status: package S4 compares the `sender` of each stored `status` delivery with the creator the API names for that status, and the count of differences is the figure.
 - **F10, pushes to bases and to heads per hour, and open pull requests per repository.**
   `SELECT repository, count(*) FROM hub.github_delivery_raw WHERE event = 'push' AND received_at > now() - interval '1 hour' GROUP BY 1`, and `hub.core_pull` by repository where `state = 'open'`.
 
