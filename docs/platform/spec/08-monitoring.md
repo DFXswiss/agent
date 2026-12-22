@@ -593,6 +593,9 @@ There is one hub process per database ([hub-operation.md §1](../runbooks/hub-op
 
 ## 4. Sink B – hub (web display and user-owned devices)
 
+- The runner cuts the samples it moves into the outbox into `metrics` items of at most 1,000 samples and at most 256
+  distinct work VMs (WORKVM-CAP, `agent_runner.metrics.outbox.items_of`), the most the hub takes in one item and one
+  push (`03-api.md` §6.1).
 - Outbox item `metrics` (`03-api.md` §6.1) with samples of the device, its VMs and sessions → `metric_sample`
   (raw, 7 h since HOT-37) → 5-minute `metric_rollup` (avg/max, 90 days) built by a hub background task every 5 min.
   These spans bound what the charts load, not what is stored (rule [E-66](../KONZEPT.md#e-66),
@@ -1175,7 +1178,8 @@ The ranges are those of §6.3; the bars are the UTC hours the range's window tou
 
 **Measurement.**
 The figures are those of the runner capacity per person (§6.3): the core-seconds of the 5-minute rollups of the sessions and work VMs, each with the person and workgroup of `runner_usage_entity`, only of the workgroups the caller reads.
-The rollup pass keeps them per workgroup, UTC hour, person and kind in `runner_usage_hour`, per workgroup, hour and kind in `runner_usage_hour_kind` and per workgroup, UTC day and person in `runner_usage_person_day` (migration `20261215132200_runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FILL`).
+The rollup pass keeps them per workgroup, UTC hour, person and kind in `runner_usage_hour`, per workgroup, hour and kind in `runner_usage_hour_kind`,
+per workgroup, hour and person in `runner_usage_person_hour` (migration `20261222135242_runner_usage_person_hour`) and per workgroup, UTC day and person in `runner_usage_person_day` (migration `20261215132200_runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FILL`).
 It recomputes every hour a received sample or a newly recorded CI VM touches (`TOUCHED_HOURS`) and back-fills the history the same way in bounded, restartable steps behind `runner_usage_entity` (`hours_before`).
 The hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`, in `numeric`.
 The cores of a raw sample are one expression for every reader (`agent_hub.monitoring.rollup.cores`): the runner's host value `cpu_ratio`, else the busy share measured inside the guest (`cpu_busy_ratio`) times the configured vCPUs (`cpus`).
@@ -1197,7 +1201,7 @@ Nothing is estimated, and the runner sends nothing new.
 
 **The answer.**
 Per hour everybody's core-seconds, one line per kind (always all three), and the people: a bar has at most four parts, one colour each, so the answer names every person with use while there are at most four, else the three who used most and the hub's sum of the others (`people_rest`, per hour everybody's hour less the three shown), with the number of people (`people_count`).
-Who used most is read from the day sums `runner_usage_person_day` for the whole UTC days of the window and from `runner_usage_hour` for the hours of the days at its edges; the lines of the kinds and the hours from `runner_usage_hour_kind`, the lines of the people shown from `runner_usage_hour` by its index on the person.
+Who used most is read from the day sums `runner_usage_person_day` for the whole UTC days of the window and from `runner_usage_hour` for the hours of the days at its edges; the lines of the kinds and the hours from `runner_usage_hour_kind`, the lines of the people shown from `runner_usage_person_hour` (one row per hour and person, not per kind) by its index on the person.
 So a request reads a bounded number of rows per hour, whatever the number of people.
 
 **The bound of 100 ms.**

@@ -13,7 +13,7 @@ import pytest
 from agent_hub.notifications.rules import publish_rows, row
 from agent_hub.stream.bus import BusMessage, decode, encode
 from agent_hub.stream.publish import CLOSE_KEYS_BATCH, MemoryPublisher, close_keys
-from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.agents.support import STEP_CONFIRMATION_OFF, stored_agent
 from tests.platform.hub.conftest import HubHarness, uuid7
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.stream.support import LiveHub, Refused, browser_key, free_port, live_hub
@@ -27,6 +27,8 @@ def live(hub: HubHarness) -> Iterator[LiveHub]:
         yield served
 
 
+# a step of the person as built without the person's confirmation (ADR-1750 G1, switch off)
+@STEP_CONFIRMATION_OFF
 def test_revoking_an_agent_ends_its_streams_but_not_the_users(hub: HubHarness, live: LiveHub) -> None:
     world = World(hub)
     founder = world.user()

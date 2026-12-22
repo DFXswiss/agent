@@ -15,10 +15,17 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from agent_hub.outbox.handlers_metrics import LATEST
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 from tests.platform.hub.tasks.support import Desk
+
+LATEST_ROW = (
+    "INSERT INTO hub.metric_latest AS l (entity_kind, entity_id, ts, device_id, session_id, state)"
+    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (entity_kind, entity_id) DO UPDATE SET ts = EXCLUDED.ts,"
+    " device_id = EXCLUDED.device_id, session_id = EXCLUDED.session_id, state = EXCLUDED.state WHERE l.ts < EXCLUDED.ts"
+)
+"""The newest sample of one entity as the outbox handler keeps it (`handlers_metrics.LATEST`): an older sample changes
+nothing."""
 
 SAMPLE_COLUMNS = (
     "cpu_ratio",
@@ -101,8 +108,9 @@ def insert_sample(
             f"INSERT INTO hub.metric_sample ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))})",
             params,
         )
-        # the newest sample of the entity, as the outbox handler keeps it (`handlers_metrics.LATEST`)
-        connection.execute(LATEST, (kind, entity_id, ts, device_id, session_id, row["state"]))
+        # the newest sample of the entity, as the outbox handler keeps it (`handlers_metrics.LATEST`, which takes a
+        # whole item's arrays and claims fresh work VMs since #1912; one row here)
+        connection.execute(LATEST_ROW, (kind, entity_id, ts, device_id, session_id, row["state"]))
 
 
 @dataclass

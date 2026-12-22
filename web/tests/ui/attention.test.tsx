@@ -1000,6 +1000,38 @@ describe('situation view', () => {
     expect(within(entry(F)).queryByTestId('attention.pull')).toBeNull(); // nothing listed for it: no line
   });
 
+  it("names the hub's reader as the cause, with GitHub's error and quota (ADR-1316 P3)", async () => {
+    // D2 of Review 2 of #1968: a covered link whose reader does not keep its repository current showed the device's
+    // `pending` ("GitHub has not computed the merge state yet"); the hub names its own reason `reader` and the cause
+    const untold = { category: 'blocked', reason: 'conflict_untold', ref_kind: 'session' };
+    const t = await world((w) => ({ 'situation:stuck': [item(w, E, untold, { pr_links: 1, pr_open: 1 })] }));
+    const row = await sealedRow(t, { task: E, ref: { repo: 'Org/App', number: 7 } });
+    const read = {
+      source: 'hub',
+      code: 'rate_limited',
+      status: 403,
+      message: 'API rate limit exceeded',
+      remaining: 0,
+    };
+    const shown = { since: '2026-11-21T11:00:00.000Z', basis: 'read', reason: 'reader', read };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
+      items: [{ ...row, untold: shown }],
+      next_cursor: null,
+    }));
+    mount(t, `/o/${t.org}?show=stuck`);
+    await waitFor(() => expect(entry(E)).toBeDefined());
+    opened(E);
+    const line = await within(entry(E)).findByTestId('attention.pull.untold');
+    expect(line).toHaveAttribute('data-reason', 'reader');
+    expect(line).toHaveTextContent("the platform's reader of this repository cannot read it from GitHub");
+    expect(line).not.toHaveTextContent('GitHub has not computed the merge state yet');
+    const cause = within(line).getByTestId('attention.pull.untold.read');
+    expect(cause).toHaveAttribute('data-code', 'rate_limited');
+    expect(cause).toHaveTextContent('rate limit reached');
+    expect(cause).toHaveTextContent('HTTP 403');
+    expect(cause).toHaveTextContent('"API rate limit exceeded"');
+  });
+
   it('tells a member who cannot assign a computer who can, and shows read-only users no controls', async () => {
     const t = await world(undefined, { member: true, private: false });
     const research = await idOf('research');

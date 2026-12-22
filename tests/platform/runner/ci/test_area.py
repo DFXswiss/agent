@@ -380,7 +380,7 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
     world.scripts[PASSING] = (TAIL, "exited", 0)
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
-        assert (await area.handle("capacity", {"cpus": 4}))["fits"] is True
+        assert await area.handle("capacity", {"cpus": 4}) == {"fits": True, "reason": None}
         for refused in ({}, {"cpus": 0}, {"cpus": 13}, {"cpus": None}, {"cpus": "4"}, {"size": "huge"}):
             with pytest.raises(LinkRefused, match="vm_size_invalid"):
                 await area.handle("capacity", refused)
