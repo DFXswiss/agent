@@ -1,0 +1,583 @@
+# GitHub request inventory: the runner's client and its session operations
+
+This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-github-reads.md) and the plan [github-request-inventory.md](../github-request-inventory.md).
+It was read from the code at commit `a3896471`.
+
+It covers the client core and the session operations (`github.*`) in `src/agent_runner/github/` and `src/agent_runner/operations/`.
+The runner's background work (the branch keeper, the conflict watch, auto-merge, the approval gate, the CI controller, central builds, skills) is inventoried in its own part; here only the shared exit functions and helpers name it.
+Paths written `/repos/{r}/...` mean `/repos/{owner}/{repo}/...`.
+
+Three limits of this inventory:
+
+- The A38 guard library (`src/agent_cli/a38_guard.py`, `a38_review.py`, `a38_visual.py`, `readme_only.py`) was traced only along the functions the runner calls (note 9).
+- `commit._marked` (lines 658 to 684) and the body of the class `GateApi` (`approval_gate.py`, lines 250 to 285) were read only at their call lines.
+- No production figure was read: the share of `304` answers and of fresh hits comes from the meter, not from the code.
+
+## 1. Exit functions
+
+### 1.1 The exits
+
+All exits are methods of `GitHubClient` in `src/agent_runner/github/client.py`.
+The one `httpx.AsyncClient` is built in `GitHubClient.__init__` with `follow_redirects=False` and the request hook `_bound`.
+
+| Exit | Function | What it sends |
+|---|---|---|
+| E1 | `request`, `_ask`, `_send` | Every REST call and every GraphQL `POST`. |
+| E2 | `download` | `GET` of a tarball or a job log with the token, then one redirect without the token. |
+| E3 | `upload_pack` | Git smart HTTP version 2: `POST <web>/<repo>.git/git-upload-pack` with HTTP Basic. |
+| E4 | `web_form` | A form `POST` to the web host without a token (device flow). |
+
+- `graphql`, `graphql_read`, `graphql_try` and `items` all end in `request`.
+- The redirect of `download` goes to the codeload host of the configured web URL (`codeload_allowed`) or, for a job log, to the storage URL GitHub names (`log_allowed`).
+
+`GitHubClient` objects are constructed in three places only (`grep -rn "GitHubClient(" src/agent_runner`):
+
+- `github/client.py:400` (`GitHubSettings.client`): every session operation and the background work in `github/`.
+- `ci/github.py:650` (`AppGitHub._client`): the CI controller, part of the background inventory.
+- `central/buildrun.py:90` (`AppReads`): central builds, part of the background inventory.
+
+Exits to GitHub that do not go through `GitHubClient`, all outside this part:
+
+- `ci/setup.py:203` (`AppApi._request`): its own `httpx.AsyncClient` to the API for the App manifest conversion, organisation IDs and installations.
+- `central/external.py:613` (`run_git`): the subprocess `git ls-remote` and `git fetch`, anonymous over https.
+- `ci/publish.py:334`: an `httpx.Client` to a container registry.
+- `vaultuse/web.py`: `web.request`, to any host the vault item names.
+- `install/build.py:189` to `204`: `git` on a local checkout only, no network.
+- `src/agent_guest`: no GitHub HTTP at all; its `http.client` uses are `gateway.py`, `relay_gateway.py` and `api_routes/orchestrator_mcp.py`.
+
+### 1.2 Grep patterns
+
+Every pattern ran over all of `src/agent_runner` and `src/agent_guest`.
+
+1. `^\s*(import|from)\s+(httpx|aiohttp|urllib|requests|http\.client|http|socket|ssl|pycurl|websockets)\b`: no `aiohttp`, `requests` or `pycurl` import anywhere, and `urllib.request` only in `install/system.py`.
+2. `api\.github\.com|codeload|githubusercontent|github\.com|ghcr\.io`, per file: the hits outside the client are `central/buildrun.py:60`, `ci/setup.py:83` and `github/hubpull.py:40` (a URL string only).
+3. `("|')(git|gh)("|')\s*[,\]]|\bgit (clone|fetch|push|ls-remote|pull)\b` and `"git"|'git'|\["gh"`: a subprocess `git` only in `install/build.py` and `central/external.py`, and no `gh`.
+4. An AST scan of every call whose attribute is `request`, `items`, `graphql`, `graphql_read`, `graphql_try`, `download`, `upload_pack` or `web_form` in `github/` and `operations/`: 296 hits, each classified, with dictionary `.items()` calls and calls of the hub client left out.
+5. `GitHubClient\(` and `settings(_for\(...\))?\.client\(|ops\.(client_of|actor_client|identity_client|data_client|jwt_client|app_client|widened_client)\(`: who opens clients.
+6. `grep -l "import httpx" | xargs grep -li github`: `ci/github.py`, `ci/setup.py`, `doctor/checks.py`, `central/buildseams.py`, `central/buildrun.py`, `vaultuse/web.py`, `github/client.py` and `github/pages.py` (which only types `httpx.Headers`).
+7. `\.(request|paginate|get_json|get_optional|graphql)\(` over `src/agent_cli`: the guard library's call sites, which reach GitHub through `a38.GuardApi` and `approval_gate.GateApi`.
+8. `CALLER\.set\(|NOTE\.set\(`: who sets the type of work (`operations/pipeline.py:658` and `:1257` set `(op.type, op.session_id)`).
+
+`operations/pipeline.py` and `operations/settings.py` send no GitHub request themselves (patterns 4 and 5 have no hit there).
+The pipeline only runs pre-checks and executors, holds them and checks them again.
+
+### 1.3 Direct callers of each exit, by module
+
+Callers of E1 (`request`, `items`, `graphql`, `graphql_read`, `graphql_try`) in this part:
+
+- `a38.py` (`GuardApi.request`, `GuardApi.paginate`, `poster_id`), `access.py`, `actions.py`, `app.py`, `branches.py`, `bundle.py`, `checkout.py`, `checks_rule.py`, `comments.py`, `commit.py`.
+- `device_flow.py`, `dispatch.py`, `fork.py`, `identity.py`, `issues.py`, `label_ci.py`, `merge.py`, `merge_base.py`, `migration_numbers.py`, `ops.py` (`app_installation_lists`).
+- `people.py`, `precheck.py`, `pull_list.py`, `pull_text.py`, `pull_update.py`, `pullbatch.py`, `pullquery.py`, `pulls.py`, `push.py`, `reach.py`, `ready_rule.py`, `rebase.py`, `repos.py`, `review_once.py`, `revoke.py`, `text_gate.py`.
+
+Callers of E1 in the background modules:
+
+- `keeper.py` (4 direct calls), `keeper_migrations.py` (1), `automerge.py` (13), `approval_gate.py` (12), `budgets.py` (`GET /app`).
+- `contexts/outcomes.py` (1), `skills/fetch.py` (1), `ci/github.py` (23), `central/buildrun.py` (3).
+
+Callers of the other exits:
+
+- E2 `download`: `archives.plain` (tarballs) and `actions._log` (job logs); in the background `central/buildrun.py:149`.
+- E3 `upload_pack`: `bundle.bundle` only.
+- E4 `web_form`: `device_flow.start` and `device_flow.poll` only.
+
+Shared helpers of this part that background modules call:
+
+| Helper | Background callers |
+|---|---|
+| `pulls.read_pull` | `keeper`, `watch`, `moved_target` |
+| `merge_base._tip`, `tree_files`, `fill`, `_merge_base`, `blob` | `keeper`, `watch`, `keeper_migrations`, `ci/github` |
+| `commit.upload_tree`, `push.app_widens` | `keeper` |
+| `pull_text.*` | `watch`, `automerge` |
+| `review_rule.*`, `checks_rule.refusal` | `automerge`, `contexts/obligations` |
+| `merge.app_runs_of`, `migration_numbers.read_*`, `app.mint` | `ci/github`, `ci/migrations`, `central/buildrun` |
+| `ops.identity_client` | `keeper`, `watch`, `automerge`, `moved_target`, `contexts/outcomes` |
+
+Hub calls in the same files are no GitHub requests: `events.pull`, `hubpull.brief`, `connect_store.identity_record`, the reports of `watch`, `autofix` and `budgets.exchange`.
+
+### 1.4 The caches in front of the exit
+
+- **Objects named by a SHA** (`quota.immutable`): `git/blobs/<sha>`, `git/trees/<sha>`, `git/commits/<sha>`, `commits/<sha>`, `contents/<path>?ref=<sha>` and `compare/<sha>...<sha>`.
+  They are stored without an `ETag` and answered from `ResponseCache` for good (meter `cached`, no request).
+  The cache holds 256 MiB per daemon, least recently used out first, at most 32 MiB per entry.
+- **ETag**: every other `GET` with a token and an `ETag` is asked again with `If-None-Match`.
+  A `304` is metered `not_modified` and `budget.spend` is not called, so the code does not count it against the limit.
+  The request is still sent, and it passes `_admit` and `_gate_wait` first, so the scheduler can hold a read that would have been a free `304`.
+- **Fresh windows** (`quota.fresh_for`, ADR-798 section 4 and A1): only two shapes are served without any request.
+  `GET /repos/{r}` is fresh for 300 s, or 600 s while the owner's webhooks are live.
+  `GET /repos/{r}/commits/<full sha>/check-runs` and `.../status` are fresh for 60 s, or 600 s while live.
+  Nothing else has a window: a pull request never has one, and a read of the checks by a branch name does not match the pattern.
+  A window ends early on any write of this daemon to the repository (`ResponseCache.written`, at both ends of the write), on a `push` event (the whole repository) and on a check event of that SHA (`ResponseCache.touch`).
+  The types of `UNFRESH_KINDS` (`github.merge`, `auto_merge_attempt`) never use a window.
+  The answer of `GET /repos/{r}` to a personal token is fresh only while it grants `push` (`quota.keeps`); an App's is always eligible.
+- **Flights**: an identical `GET` already on its way for the same key, write generation and event generation is joined (meter `coalesced`).
+- **Key of the kept answers** (ADR-809, ADR-1052): the token's digest, or for an App `installation_key(app, installation, repository, permission set)`.
+  Every App client reads with one read token per installation and repository (`read_with`), so all operation types share one key, one `ETag` and one window.
+  The first conditional read of a renewed token is a counted `200`, because GitHub's `ETag` follows the token.
+- **Archives on disk** (`archives.plain`): one tarball per cache key, repository and SHA, 8 GiB together, least recently used out first.
+  A repeated checkout or merge of a known commit sends nothing.
+- **Never cached, always counted**: `download`.
+- **Never admitted and never counted on a budget**: `upload_pack` (meter label `POST git-upload-pack`) and `web_form`.
+- **Scheduler** (`Budget.hold`): writes always go.
+  Reads wait below 15 % of the limit (or the hub's floor), background work below 40 %.
+  Below 50 % a session over its fair share waits while the budget is behind its window.
+  A closed gate is waited for up to 60 s; otherwise the request fails `rate_limited` and the pipeline holds the operation.
+
+## 2. Inventory table
+
+The column Class names the lane, the kind and the resource.
+`write` means the type is in `WRITE_KINDS`: every request of it, its reads included, is in the write lane.
+`read` means the read lane of that type.
+"caller's lane" marks a shared helper that takes the lane of the calling type.
+The kind string is the operation type (`pipeline.py:658`).
+A write is marked **WRITE** in the endpoint column.
+
+| ID | File | Function | API | Endpoint or query | Trigger | Frequency rule | Class | Answer used for | Freshness needed |
+|---|---|---|---|---|---|---|---|---|---|
+| R-001 | src/agent_runner/github/identity.py | check_account | REST | `GET /user` | Pre-check of every `github.*` type (`identity.resolved`), note 1 | Once per record version and daemon (`CHECKED`). | caller's lane, core | The token's account equals the record's `user_id`. | None after the first check of a record version. |
+| R-002 | src/agent_runner/github/identity.py | check_account | REST | `GET /app` (App JWT) | Same, for a company record in the App form | Once per record version and daemon. | caller's lane, core, gate `app:<id>` | The JWT names the record's App ID. | None after the first check. |
+| R-003 | src/agent_runner/github/app.py | installation | REST | `GET /repos/{r}/installation` (JWT) | Opening an App client for an owner the record does not list | Kept `INSTALLATION_TTL_S`; again after a refused mint. | caller's lane, core, gate `app:<id>` | Installation ID and granted permissions. | An hour is accepted; a refusal forces a new read. |
+| R-004 | src/agent_runner/github/app.py | _granted | REST | `GET /app/installations/{id}` (JWT) | Opening an App client for a listed installation | Kept `INSTALLATION_TTL_S`. | caller's lane, core, gate `app:<id>` | Permissions the installation grants. | An hour is accepted. |
+| R-005 | src/agent_runner/github/app.py | first | REST | `GET /app/installations?per_page=1` (JWT) | App client without a repository and no listed installation | Once per such grant. | caller's lane, core, gate `app:<id>` | Installation for a scope without repository. | Low; installations change rarely. |
+| R-006 | src/agent_runner/github/app.py | every | REST | `GET /app/installations` (JWT, paginated) | `github.list_repositories` of an App | Once per operation, per page of 100. | read, `github.list_repositories`, core | Every installation of the App. | Current at the time of the listing. |
+| R-007 | src/agent_runner/github/app.py | mint | REST | **WRITE** `POST /app/installations/{id}/access_tokens` | Opening an App client: operation token and read token | Once per token key until `TOKEN_MARGIN_S` before expiry; note 2. | write method, core, gate `app:<id>` | Installation token. | A token exchange, not replaceable. |
+| R-008 | src/agent_runner/github/identity.py | may_write | REST | `GET /repos/{r}` | Signing-first scan (`keyed_writer`) of the `PREFERRING` types, note 3 | Once per candidate record; the fresh window or the ETag avoids it. | caller's lane, core | `permissions.push` of a candidate signing record. | Minutes; a new grant must show soon. |
+| R-009 | src/agent_runner/github/precheck.py | verified_connection | REST | `GET /user` | Pre-check of `github.request_connection` | Once per pre-check run. | read, `github.request_connection`, core | The token is still valid and names the same account. | Now; a revoked token must be seen. |
+| R-010 | src/agent_runner/github/precheck.py | repo_access | REST | `GET /repos/{r}` | Pre-check of every type with `repo`, note 4 | Once per pre-check run; none while fresh (300 s or 600 s). | caller's lane, core | Access, `permissions`, `allow_forking`. | Minutes. |
+| R-011 | src/agent_runner/github/access.py | repository | REST | `GET /repos/{r}` | Pre-checks of checkout, commit, push, bundle, merge_base, rebase, rerun | Once per pre-check; none while fresh. | caller's lane, core | Access, default branch, `html_url`, `private`, `fork`, `parent`. | Minutes. |
+| R-012 | src/agent_runner/github/fork.py | login | REST | `GET /user` | `fork.route` and `pull_route` when the identity may not push | Once per pre-check of a write type; the ETag is kept. | write, calling type, core | The login that owns the fork. | Low; stable per token. |
+| R-013 | src/agent_runner/github/fork.py | _same_name | REST | `GET /repos/{login}/{name}` | Fork search, the shortcut | Once per search; the fresh window applies. | write, calling type, core | Whether the repository of the same name is the fork. | Minutes. |
+| R-014 | src/agent_runner/github/fork.py | find | REST | `GET /repos/{r}/forks` (paginated) | Fork search when the shortcut fails | Per page of 100 until found. | write, calling type, core | The identity's fork of the repository. | Minutes. |
+| R-015 | src/agent_runner/github/fork.py | find | REST | `GET /repos/{fork}` | A fork found in the list | Once per search. | write, calling type, core | The fork's `permissions` and `html_url`. | Minutes. |
+| R-016 | src/agent_runner/github/fork.py | pull_route | REST | `GET /repos/{fork}/git/ref/heads/{head}` | Pre-check of `github.create_pull_request` from a fork | Once per pre-check. | write, `github.create_pull_request`, core | Whether the fork holds the head branch. | Now; the branch was just pushed. |
+| R-017 | src/agent_runner/github/reach.py | _installed | REST | `GET /user/installations` (paginated) | `check_write` of a push type with a GitHub App user token | Once per pre-check of such a token. | write, calling type, core | Whether an installation covers the repository. | Minutes. |
+| R-018 | src/agent_runner/github/reach.py | _installed | REST | `GET /user/installations/{id}/repositories` (paginated) | Same | Per installation until the repository is found. | write, calling type, core | The same decision. | Minutes. |
+| R-019 | src/agent_runner/github/fork.py | ensure | REST | **WRITE** `POST /repos/{r}/forks` | Executor of create_branch, commit, push when no fork exists | Once per operation that must create the fork. | write, calling type, core | The fork's name and URL. | A write. |
+| R-020 | src/agent_runner/github/fork.py | _ready | REST | `GET /repos/{fork}/git/ref/heads/{default}` | After R-019 | Up to 5 reads spaced by `READY_DELAYS`. | write, calling type, core | The new fork has its default branch. | Polls a fork that was just created. |
+| R-021 | src/agent_runner/github/fork.py | sync | REST | **WRITE** `POST /repos/{fork}/merge-upstream` | `github.create_branch` through a fork from a branch name | Once per such operation. | write, `github.create_branch`, core | The fork's branch brought to the upstream. | A write. |
+| R-022 | src/agent_runner/github/repos.py | _lists | REST | `GET /user/installations` (paginated) | `github.list_repositories` executor | Once per operation, per page of 100. | read, `github.list_repositories`, core | Installations the token reaches. | The current listing. |
+| R-023 | src/agent_runner/github/repos.py | _lists | REST | `GET /user/installations/{id}/repositories` (paginated) | Same | Per installation and page of 100. | read, `github.list_repositories`, core | Repositories listed to the session. | The current listing. |
+| R-024 | src/agent_runner/github/repos.py | _lists | REST | `GET /user/repos` (paginated) | Same, when the App endpoints refuse the token | Per page of 100. | read, `github.list_repositories`, core | Repositories of a token that is no App token. | The current listing. |
+| R-025 | src/agent_runner/github/ops.py | app_installation_lists | REST | `GET /installation/repositories` (paginated) | `github.list_repositories` of a company App | Per installation and page of 100. | read, `github.list_repositories`, core, gate `installation:<id>` | Repositories of each installation. | The current listing. |
+| R-026 | src/agent_runner/github/pullquery.py | _ask | GraphQL | Query `BriefPull`, note 5 | Brief `github.get_pull_request` the hub did not answer | Once, plus up to 2 more after `REREAD_DELAYS`. | read, `github.get_pull_request`, graphql | Result header, `mergeable`, `checks.state`. | Seconds; sessions decide on head and checks. |
+| R-027 | src/agent_runner/github/pulls.py | read_pull | REST | `GET /repos/{r}/pulls/{n}` | Full `github.get_pull_request` or REST fallback; background helper | 1 to 3 reads (`REREAD_DELAYS`); ETag only. | caller's lane, core | Title, body, state, draft, head, base, `mergeable`. | Seconds. |
+| R-028 | src/agent_runner/github/pulls.py | get_pull_request | REST | `GET /repos/{r}/pulls/{n}/files` (paginated) | Full `github.get_pull_request` | Per page of 100; ETag only. | read, `github.get_pull_request`, core | File list and patches of the answer. | The current head's diff. |
+| R-029 | src/agent_runner/github/pulls.py | get_pull_request | REST | `GET /repos/{r}/issues/{n}/comments` (paginated) | Full `github.get_pull_request` | Per page of 100; ETag only. | read, `github.get_pull_request`, core | Comments of the answer. | Seconds; reviews are read right after posting. |
+| R-030 | src/agent_runner/github/merge.py | checks_of | REST | `GET /repos/{r}/commits/{ref}/check-runs` (paginated) | get_checks, brief get_pull_request fallback, merge pre-check | Per page of 100, up to 10; fresh for a full SHA. | caller's lane, core | The one `state` and the list of check runs. | Never older than the last check event. |
+| R-031 | src/agent_runner/github/merge.py | checks_of | REST | `GET /repos/{r}/commits/{ref}/status?per_page=100` | Same | Once per read; fresh for a full SHA. | caller's lane, core | Status contexts and the resolved `sha`. | The same as R-030. |
+| R-032 | src/agent_runner/github/pullbatch.py | _ask | GraphQL | Batch of up to `MAX_PULLS` pull requests with their branch tips | Background rounds only (keeper, watch); none in a session operation | One per round, repository and key, plus the settle queries. | background, `keeper`, graphql | Replaces `read_pull` and `_tip` inside a round. | Part of the background inventory. |
+| R-033 | src/agent_runner/github/pulls.py | _open_pull | REST | `GET /repos/{r}/pulls?head=&base=&state=open` | `github.create_pull_request` executor | Once before the `POST`, once more after a `422`. | write, `github.create_pull_request`, core | An open pull request of the same head and base. | Now; guards against a double creation. |
+| R-034 | src/agent_runner/github/pulls.py | create_pull_request | REST | **WRITE** `POST /repos/{r}/pulls` | `github.create_pull_request` executor | Once per operation. | write, `github.create_pull_request`, core | Number, URL, ID and draft of the result. | A write. |
+| R-035 | src/agent_runner/github/pull_text.py | contributing | REST | `GET /repos/{r}/contents/{CONTRIBUTING path}?ref={base}` | Text gate of create and update_pull_request; merge text rule | Up to 3 paths until one exists; ETag only. | write, calling type, core | The repository's text rule. | The base branch's current file. |
+| R-036 | src/agent_runner/github/pull_text.py | compared | REST | `GET /repos/{r}/compare/{base}...{head}` | Text gate of a new pull request with a body | Once when the rule requires sections. | write, `github.create_pull_request`, core | Whether the new pull request is Markdown-only. | Now; the head was just pushed. |
+| R-037 | src/agent_runner/github/text_gate.py | _pull_of | REST | `GET /repos/{r}/pulls/{n}` | Pre-check of `github.update_pull_request` | Up to twice per pre-check (text facts, Ready check). | write, `github.update_pull_request`, core | Base ref, release flag, `changed_files`, draft. | Now. |
+| R-038 | src/agent_runner/github/pull_text.py | markdown_only | REST | `GET /repos/{r}/pulls/{n}/files` (paginated) | Text gate of an update; merge text rule | Per page of 100, up to `FILE_PAGES`. | write, calling type, core | Whether the pull request is Markdown-only. | The current head's file list. |
+| R-039 | src/agent_runner/github/pull_text.py | broken_of | REST | `GET /repos/{r}/pulls/{n}` | `github.merge` pre-check (`merge.text_refusal`); auto-merge | Once per pre-check; always asked. | write, `github.merge`, core | The current title and text against the rule. | Now; a text edited on GitHub counts. |
+| R-040 | src/agent_runner/github/review_once.py | read_facts | REST | `GET /repos/{r}/pulls/{n}` | Pre-check of `github.comment` with a review record | Once per pre-check run. | write, `github.comment`, core | Head and author for the hub's duplicate rule. | Now; the head a review names. |
+| R-041 | src/agent_runner/github/review_once.py | read_facts | REST | `GET /repos/{r}/issues/{n}/comments` (at most 10 pages) | Same | Per page of 100, at most `COMMENT_PAGES`. | write, `github.comment`, core | Review comments already posted for that head. | Now; a duplicate 30 s earlier must show. |
+| R-042 | src/agent_runner/github/a38.py | poster_id | REST | `GET /user` | `github.comment` executor with a review or report body | Once; none for an App (`bot_id`). | write, `github.comment`, core | The posting account for the guard's author rule. | Low; stable per token. |
+| R-043 | src/agent_runner/github/a38.py | request | REST | `GET /repos/{r}/pulls/{n}` (guard `_pull_facts`, `fetch_pull`) | Guard check of a review or report comment | Once per check. | write, `github.comment`, core | Head, base SHA and author the guard judges on. | Now. |
+| R-044 | src/agent_runner/github/a38.py | request | REST | `GET /repos/{r}/contents/REVIEW.md?ref={base sha}` | Same (`review_rules_bound`) | Once per base SHA and key, then cached. | write, `github.comment`, core | Whether review rules bind at the base. | None; immutable. |
+| R-045 | src/agent_runner/github/a38.py | request | REST | `GET /repos/{r}/commits/{sha}` (the head, and the base on a `404`) | Same (`review_rules_bound`, `_head_committed_at`) | Once per SHA and key, then cached. | write, `github.comment`, core | The head's commit time; the base exists. | None; immutable. |
+| R-046 | src/agent_runner/github/a38.py | paginate | REST | `GET /repos/{r}/pulls/{n}/files` (at most 30 pages) | Same (`pull_is_markdown_only`, `list_pull_files`) | Per page of 100. | write, `github.comment`, core | The guard's Markdown-only fact. | The current head's file list. |
+| R-047 | src/agent_runner/github/a38.py | request | REST | `GET /repos/{r}/compare/{sha}...{sha}` | Same, when a review names another head (`_history_relation`) | Once per pair of SHAs and key, then cached. | write, `github.comment`, core | Whether the named head is an ancestor with only `.md` after it. | None; immutable. |
+| R-048 | src/agent_runner/github/a38.py | paginate | REST | `GET /repos/{r}/issues/{n}/comments` (guard `collect_comments`) | Report comment in enforce mode; Ready rule and merge review rule | Per page of 100, up to 30. | write, calling type, core | The first Review 1 time; the review comments of a head. | Now; a review posted a moment ago must count. |
+| R-049 | src/agent_runner/github/a38.py | request | REST | `GET /repos/{r}/contents/.github/a38.json?ref={sha}`, `compare/{base}...{head}?per_page=1` | Report comment (`_active_policy`), note 9 | Once per check; contents at a SHA are cached. | write, `github.comment`, core | The job set a report is verified against. | The base SHA of the pull request. |
+| R-050 | src/agent_runner/github/comments.py | label_first | REST | `GET /repos/{r}/pulls/{n}` | `github.comment` with a defect-free Review 1 | Once per such comment. | write, `github.comment`, core | Draft, labels and head before the label `ci` is added. | Now. |
+| R-051 | src/agent_runner/github/comments.py | label_first | REST | **WRITE** `POST /repos/{r}/issues/{n}/labels` | Same, on a draft without `ci` at the named head | At most once per operation. | write, `github.comment`, core | The label `ci` before the comment. | A write. |
+| R-052 | src/agent_runner/github/comments.py | label_back | REST | **WRITE** `DELETE /repos/{r}/issues/{n}/labels/ci` | The comment failed after R-051 | At most once per operation. | write, `github.comment`, core | Removes the label again. | A write. |
+| R-053 | src/agent_runner/github/comments.py | comment | REST | **WRITE** `POST /repos/{r}/issues/{n}/comments` | `github.comment` executor | Once per operation. | write, `github.comment`, core | `comment_id` and `url`. | A write. |
+| R-054 | src/agent_runner/github/label_ci.py | read_facts | REST | `GET /repos/{r}/pulls/{n}` or `GET /repos/{r}/issues/{n}` | Pre-check of update_pull_request or update_issue whose labels name `ci` | Once per pre-check. | write, calling type, core | The labels now and the head, for the hub. | Now. |
+| R-055 | src/agent_runner/github/label_ci.py | _reviews | REST | `GET /repos/{r}/issues/{n}/comments` (at most 10 pages) | Same, pull requests only | Per page of 100. | write, `github.update_pull_request`, core | Whether a defect-free Review 1 names the head. | Now. |
+| R-056 | src/agent_runner/github/automerge.py | may_write | REST | `GET /repos/{r}/collaborators/{login}/permission` | `label_ci._reviews` for a person's Review 1 comment | Once per matching comment. | write, `github.update_pull_request`, core | The poster may write the repository. | Minutes. |
+| R-057 | src/agent_runner/github/ready_rule.py | check | REST | `GET /repos/{r}/issues/{n}/timeline` (paginated) | Ready rule: pre-check and executor of `draft: false` | Per page of 100, twice per operation. | write, `github.update_pull_request`, core | A person's draft hold. | Now. |
+| R-058 | src/agent_runner/github/automerge.py | _branches | REST | `GET /repos/{r}` | Ready rule and light-check rule, only if the pull names no default branch | Rarely; the fresh window applies. | write, calling type, core | The default branch. | Minutes. |
+| R-059 | src/agent_runner/github/approval_gate.py | rule_of | REST | `GET /repos/{r}` | Review rule requirement (Ready rule, merge pre-check) | Once per check; fresh window except for `github.merge`. | write, calling type, core | The default branch for the policy override. | Minutes. |
+| R-060 | src/agent_runner/github/approval_gate.py | rule_of | REST | `GET /repos/{r}/contents/{override path}?ref={default}` | Same | Once per check; ETag only. | write, calling type, core | The repository's override of the approval policy. | The default branch's current file. |
+| R-061 | src/agent_runner/github/approval_gate.py | request | REST | The guard reads of `review_rule.read_sync`, notes 6 and 7 | Ready rule and merge pre-check (`review_rule.facts`) | Once per check, plus the cached reads named by a SHA. | write, calling type, core | Review 1 and Review 2 of exactly the head. | Now; the newest review comment and head must show. |
+| R-062 | src/agent_runner/github/pull_update.py | update_pull_request | REST | `GET /repos/{r}/pulls/{n}` (before and after) | `github.update_pull_request` executor | Twice per operation; the second follows the writes. | write, `github.update_pull_request`, core | Node ID and draft before; the result after. | Now. |
+| R-063 | src/agent_runner/github/pull_update.py | update_pull_request | REST | **WRITE** `PATCH /repos/{r}/pulls/{n}` | Title or body given | At most once. | write, `github.update_pull_request`, core | Changes the title and the text. | A write. |
+| R-064 | src/agent_runner/github/pull_update.py | update_pull_request | REST | **WRITE** `PATCH /repos/{r}/issues/{n}` with `labels` | Labels given | At most once. | write, `github.update_pull_request`, core | Replaces the labels. | A write. |
+| R-065 | src/agent_runner/github/pull_update.py | update_pull_request | GraphQL | **WRITE** mutation `convertPullRequestToDraft` | `draft: true` on a pull request that is no draft | At most once. | write, `github.update_pull_request`, graphql | Sets the draft state. | A write. |
+| R-066 | src/agent_runner/github/pull_update.py | ready | GraphQL | **WRITE** mutation `markPullRequestReadyForReview` | `draft: false` after the Ready rule passed | At most once, under the rule's permit. | write, `github.update_pull_request`, graphql | Takes the pull request out of draft. | A write. |
+| R-067 | src/agent_runner/github/pull_update.py | start_gate | REST | **WRITE** `POST /repos/{r}/actions/workflows/ci-after-review-1.yml/dispatches` | The labels added `ci` to an open draft | At most once. | write, `github.update_pull_request`, core | Starts the gate of the light checks. | A write. |
+| R-068 | src/agent_runner/github/issues.py | list_issues | REST | `GET /repos/{r}/issues?state&sort&direction&labels&per_page=100&page` | `github.list_issues` executor | Up to `SCAN_PAGES` pages. | read, `github.list_issues`, core | The page of issues. | The current listing. |
+| R-069 | src/agent_runner/github/issues.py | get_issue | REST | `GET /repos/{r}/issues/{n}` | `github.get_issue` executor | Once; ETag only. | read, `github.get_issue`, core | Issue fields, body, comment count. | Seconds. |
+| R-070 | src/agent_runner/github/issues.py | get_issue | REST | `GET /repos/{r}/issues/{n}/comments?per_page&page` | Same, unless `body_offset` is above 0 | One page. | read, `github.get_issue`, core | The page of comments. | Seconds. |
+| R-071 | src/agent_runner/github/issues.py | create_issue | REST | **WRITE** `POST /repos/{r}/issues` | `github.create_issue` executor | Once. | write, `github.create_issue`, core | Number, URL and ID. | A write. |
+| R-072 | src/agent_runner/github/issues.py | update_issue | REST | `GET /repos/{r}/issues/{n}` | `github.update_issue` executor | Once before the `PATCH`. | write, `github.update_issue`, core | Whether the number is a pull request. | Now. |
+| R-073 | src/agent_runner/github/issues.py | update_issue | REST | **WRITE** `PATCH /repos/{r}/issues/{n}` | Same | Once. | write, `github.update_issue`, core | Changes the issue, or closes or reopens a pull request. | A write. |
+| R-074 | src/agent_runner/github/pull_list.py | list_pull_requests | REST | `GET /repos/{r}/pulls?state&sort&direction&per_page&page[&base]` | `github.list_pull_requests` executor | One page. | read, `github.list_pull_requests`, core | The page of pull requests. | The current listing. |
+| R-075 | src/agent_runner/github/branches.py | resolve | REST | `GET /repos/{r}/git/ref/heads/{from}` or `GET /repos/{r}/commits/{short sha}` | `github.create_branch` executor | Once, none for a full SHA. | write, `github.create_branch`, core | The commit the branch starts at. | Now; the tip of the base. |
+| R-076 | src/agent_runner/github/branches.py | create_branch | REST | **WRITE** `POST /repos/{r}/git/refs` | Same (two call sites: the widened App token or the own one) | Once. | write, `github.create_branch`, core | Creates the branch. | A write. |
+| R-077 | src/agent_runner/github/push.py | app_widens_new_ref | REST | `GET /repos/{r}` | create_branch of a company App | Once; the fresh window applies. | write, `github.create_branch`, core | The default branch to compare with. | Minutes. |
+| R-078 | src/agent_runner/github/push.py | workflows_between | REST | `GET /repos/{r}/compare/{base}...{target}` | An App's writes of a ref: push, create_branch, rebase | Once per move of a ref by an App. | write, calling type, core | Whether the move changes `.github/workflows/`. | Now; the base may be a branch name. |
+| R-079 | src/agent_runner/github/checkout.py | check | REST | `GET /repos/{r}/commits/{ref}` | Pre-check of `github.checkout` | Once; cached for good for a full SHA. | read, `github.checkout`, core | The resolved commit SHA. | Now for a branch, none for a SHA. |
+| R-080 | src/agent_runner/github/archives.py | plain | REST | `GET /repos/{r}/tarball/{sha}` and its codeload redirect | Executors of checkout and merge_base | Once per key, repository and SHA; kept on disk. | caller's lane, core | The commit's files. | None; immutable content. |
+| R-081 | src/agent_runner/github/bundle.py | _resolve | REST | `GET /repos/{r}/commits/{ref}` | Pre-check of `github.bundle` (the head, and the base) | Once or twice; cached for full SHAs. | read, `github.bundle`, core | The resolved head and base SHAs. | Now for a branch. |
+| R-082 | src/agent_runner/github/bundle.py | bundle | git | `POST <web>/{r}.git/git-upload-pack` (a fetch of protocol version 2) | `github.bundle` executor | Once per operation; never cached. | no lane, no budget | The pack of the head and the base. | Content of fixed SHAs. |
+| R-083 | src/agent_runner/github/commit.py | _parent | REST | `GET /repos/{src}/git/ref/heads/{branch}` | Pre-check of `github.commit` | Once; ETag only. | write, `github.commit`, core | The parent commit, which is the branch head. | Now; a stale head makes a wrong parent. |
+| R-084 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/commits/{sha}` | Commit pre-check, also for the merge parent | Once per SHA and key, then cached. | write, `github.commit`, core | The parent's tree SHA. | None; immutable. |
+| R-085 | src/agent_runner/github/commit.py | _parent_files | REST | `GET /repos/{r}/git/trees/{tree}?recursive=1` | Same | Once per tree and key, then cached. | write, `github.commit`, core | The parent's file list for the comparison. | None; immutable. |
+| R-086 | src/agent_runner/github/commit.py | _blob | REST | **WRITE** `POST /repos/{r}/git/blobs` | Commit executor, rebase, keeper | One per binary or oversized file; texts go inline. | write, calling type, core | Stores a blob. | A write. |
+| R-087 | src/agent_runner/github/commit.py | _tree | REST | **WRITE** `POST /repos/{r}/git/trees` | Same (`upload_tree`) | One, or two when the inline tree is refused. | write, calling type, core | The new tree. | A write. |
+| R-088 | src/agent_runner/github/commit.py | _create | REST | **WRITE** `POST /repos/{r}/git/commits` | `github.commit` executor | Once. | write, `github.commit`, core | `commit_sha`. | A write. |
+| R-089 | src/agent_runner/github/push.py | head | REST | `GET /repos/{r}/git/ref/heads/{branch}` | Push, rebase (fork and upstream), settle, retry of create_branch | Once per use; ETag only. | write, calling type, core | The current tip of a branch. | Now; it decides fast-forward and lease. |
+| R-090 | src/agent_runner/github/push.py | _fast_forward | REST | `GET /repos/{r}/compare/{current}...{sha}` | `github.push` executor when the branch is at another commit | Once; cached for good (two SHAs). | write, `github.push`, core | `ahead`, `identical` or not fast-forward. | None once the tip is known. |
+| R-091 | src/agent_runner/github/push.py | push | REST | **WRITE** `POST /repos/{r}/git/refs` or `PATCH /repos/{r}/git/refs/heads/{b}` | `github.push` executor | One of the two, once. | write, `github.push`, core | Creates or moves the branch. | A write. |
+| R-092 | src/agent_runner/github/push.py | _commit | REST | `GET /repos/{r}/commits/{sha}` | Push (`brought`), rebase (`verified`) | One per brought commit, up to `MAX_BROUGHT`; cached. | write, calling type, core | GitHub's `verification` and the first parent. | Right after the write; then immutable. |
+| R-093 | src/agent_runner/github/push.py | list_commits | REST | `GET /repos/{r}/pulls/{n}/commits` (paginated) | `github.list_commits` executor | Per page of 100. | read, `github.list_commits`, core | SHAs and verification of the commits. | Seconds after a push. |
+| R-094 | src/agent_runner/github/rebase.py | rebase | REST | `GET /repos/{r}/compare/{tip}...{head}` | `github.rebase` executor | Once; cached (two SHAs). | write, `github.rebase`, core | Merge base, `behind_by`, the line of commits. | None; the pre-check fixed both ends. |
+| R-095 | src/agent_runner/github/rebase.py | _commit_tree | REST | `GET /repos/{r}/git/commits/{sha}` | Same | Once per SHA, cached. | write, `github.rebase`, core | The tip's tree. | None; immutable. |
+| R-096 | src/agent_runner/github/rebase.py | written_before | REST | `GET /repos/{r}/git/commits/{sha}` | Same, for an App identity on a repeated attempt | Up to `MAX_COMMITS`, cached. | write, `github.rebase`, core | The commits an earlier attempt wrote. | None; immutable. |
+| R-097 | src/agent_runner/github/rebase.py | _replay | REST | **WRITE** `POST /repos/{r}/git/commits` (two call sites) | Same, per replayed commit | One per commit, up to `MAX_COMMITS`. | write, `github.rebase`, core | The replayed commit. | A write. |
+| R-098 | src/agent_runner/github/rebase.py | _move | REST | **WRITE** `PATCH /repos/{r}/git/refs/heads/{b}` with `force: true` (two call sites) | Same, when commits were written | Once. | write, `github.rebase`, core | Moves the branch with a lease. | A write. |
+| R-099 | src/agent_runner/github/merge_base.py | _pull | REST | `GET /repos/{r}/pulls/{n}` | Pre-check of `github.merge_base` | Once. | write, `github.merge_base`, core | Open, head ref and SHA, base ref, head repository. | Now. |
+| R-100 | src/agent_runner/github/merge_base.py | _tip | REST | `GET /repos/{r}/git/ref/heads/{base}` | Same; background helper | Once; from the round's batch in the background. | caller's lane, core | The base's real tip. | Now; the pull request's `base.sha` lags. |
+| R-101 | src/agent_runner/github/merge_base.py | _merge_base | REST | `GET /repos/{r}/compare/{tip}...{head}` | Same | Once; cached (two SHAs). | caller's lane, core | The merge base commit. | None once the tips are known. |
+| R-102 | src/agent_runner/github/merge_base.py | _contains | REST | `GET /repos/{r}/compare/{commit}...{head or branch}` | Same, the workspace protection | Up to twice per pre-check. | write, `github.merge_base`, core | Whether a committed snapshot was pushed. | Now for the form with a branch name. |
+| R-103 | src/agent_runner/github/merge_base.py | tree_files | REST | `GET /repos/{r}/git/commits/{sha}`, then `GET /repos/{r}/git/trees/{tree}?recursive=1` | merge_base, rebase, merge commit; background helper | Two per commit and key, then cached. | caller's lane, core | A commit's file list. | None; immutable. |
+| R-104 | src/agent_runner/github/merge_base.py | blob | REST | `GET /repos/{r}/git/blobs/{sha}` | merge_base, rebase, migration `requires`; background helper | One per blob and key, up to `MAX_BLOB_READS`, 8 at once. | caller's lane, core | File contents for the three-way merge. | None; immutable. |
+| R-105 | src/agent_runner/github/merge_base.py | _upload_hidden | REST | **WRITE** `POST /repos/{r}/git/blobs` | `github.merge_base` executor, merged protected texts | One per such blob. | write, `github.merge_base`, core | Stores a merged protected file. | A write. |
+| R-106 | src/agent_runner/github/merge.py | _pull | REST | `GET /repos/{r}/pulls/{n}` | `github.list_reviews`; `github.merge` pre-check | Once; always asked for a merge. | caller's lane, core | Open, draft, head SHA, base ref, branches. | Now; `merge_outdated` depends on it. |
+| R-107 | src/agent_runner/github/merge.py | _reviews | REST | `GET /repos/{r}/pulls/{n}/reviews` (paginated) | `github.list_reviews`; merge criterion `github_approvals` | Per page of 100. | caller's lane, core | GitHub's reviews and the approvals of the head. | Now for a merge. |
+| R-108 | src/agent_runner/github/merge.py | _decide | REST | `GET /repos/{r}/pulls/{n}/commits` (paginated) | Merge pre-check with separate duties or verdicts | Per page of 100. | write, `github.merge`, core | The commit SHAs for the committer rule. | Now. |
+| R-109 | src/agent_runner/github/merge.py | statuses_of | REST | `GET /repos/{r}/commits/{sha}/statuses` (paginated) | Merge pre-check in a gated repository | Per page of 100; no fresh window. | write, `github.merge`, core | Statuses with their creator for agent CI's gate. | Now. |
+| R-110 | src/agent_runner/github/merge.py | app_runs_of | REST | `GET /repos/{r}/commits/{sha}/check-runs?filter=all` (paginated) | Merge gate and light-check rule | Per page of 100, up to 10; always asked for a merge. | write, `github.merge`, core | Every check run with its app and `external_id`. | Now. |
+| R-111 | src/agent_runner/ci/github.py | read_file | REST | `GET /repos/{r}/contents/.agent/ci.json?ref={base}` | Merge pre-check in a gated repository (`required_checks`) | Once; ETag only. | write, `github.merge`, core | The checks the base defines. | The base's current file. |
+| R-112 | src/agent_runner/github/migration_numbers.py | _file | REST | `GET /repos/{r}/contents/{path}?ref={base}` | Merge pre-check (`migration_refusal`); background | One per declaration file and per `released.txt`. | caller's lane, core | The series the base declares. | The base's current tip. |
+| R-113 | src/agent_runner/github/migration_numbers.py | read_listing | REST | `GET /repos/{r}/contents/{dir}?ref={base}` | Same, when the base declares series | One per series directory. | caller's lane, core | The migration file names on the base. | The base's current tip. |
+| R-114 | src/agent_runner/github/migration_numbers.py | read_changes | REST | `GET /repos/{r}/pulls/{n}/files` (at most 30 pages) | Same | Per page of 100. | caller's lane, core | The pull request's new and changed migrations. | The current head. |
+| R-115 | src/agent_runner/github/checks_rule.py | light_for | REST | `GET /repos/{r}/pulls/{n}` | Merge pre-check (`checks_rule.refusal`); auto-merge | Once. | write, `github.merge`, core | Base ref, default branch, labels. | Now. |
+| R-116 | src/agent_runner/github/automerge.py | trusted_config | REST | `GET /repos/{r}/contents/.github/pr-guard.json?ref={default}` | Same | Once; ETag only. | write, `github.merge`, core | Which checks are light. | The default branch's current file. |
+| R-117 | src/agent_runner/github/checks_rule.py | workflow_runs | REST | `GET /repos/{r}/actions/runs?head_sha={sha}` (at most 10 pages) | Same | Per page of 100, up to `WORKFLOW_PAGES`. | write, `github.merge`, core | The newest run of each light workflow on the head. | Now. |
+| R-118 | src/agent_runner/github/actions.py | read_run | REST | `GET /repos/{r}/actions/runs/{id}` | get_job_logs, rerun (pre-check and executor), the run guard of a dispatch | Once per use. | caller's lane, core | Run status, attempt, head SHA, head branch. | Now; a run changes its state. |
+| R-119 | src/agent_runner/github/actions.py | _head | REST | `GET /repos/{r}/pulls/{n}` or `GET /repos/{r}/commits/{ref}` | `github.get_job_logs` by number or by ref | Once. | read, `github.get_job_logs`, core | The head commit whose runs are read. | Now. |
+| R-120 | src/agent_runner/github/actions.py | _runs | REST | `GET /repos/{r}/actions/runs?head_sha=&per_page=100` | Same | One page. | read, `github.get_job_logs`, core | The runs of the head. | Now. |
+| R-121 | src/agent_runner/github/actions.py | get_job_logs | REST | `GET /repos/{r}/actions/runs/{id}/jobs` (paginated) | Same, per run (at most `RUNS_SHOWN`) | Per run and page of 100. | read, `github.get_job_logs`, core | The failed jobs and their steps. | Now. |
+| R-122 | src/agent_runner/github/actions.py | _log | REST | `GET /repos/{r}/actions/jobs/{id}/logs` and its storage redirect | Same, per failed job (at most `JOBS_SHOWN`) | One per job; never cached. | read, `github.get_job_logs`, core | Log excerpts. | Content of a finished job. |
+| R-123 | src/agent_runner/github/actions.py | _own_pull | REST | `GET /repos/{r}/pulls/{n}` | Pre-check of `github.rerun` | One per pull request of the task in the repository. | write, `github.rerun`, core | Head repository, branch and SHA against the run. | Now. |
+| R-124 | src/agent_runner/github/actions.py | rerun | REST | **WRITE** `POST /repos/{r}/actions/runs/{id}/rerun-failed-jobs` or `.../rerun` | `github.rerun` executor | Once. | write, `github.rerun`, core | Starts the re-run. | A write. |
+| R-125 | src/agent_runner/github/dispatch.py | _open_heads | REST | `GET /repos/{r}/pulls?head={o}:{ref}&state=open&per_page=20` | Pre-check of `github.workflow_dispatch` | Once. | write, `github.workflow_dispatch`, core | Open pull requests of the branch, their head, the default branch. | Now. |
+| R-126 | src/agent_runner/github/dispatch.py | _tip | REST | `GET /repos/{r}/git/ref/heads/{ref}` | Pre-check without a pull request; executor always | Once each. | write, `github.workflow_dispatch`, core | The branch still points at the checked head. | Now; a push after the check must refuse. |
+| R-127 | src/agent_runner/github/dispatch.py | _workflow_file | REST | `GET /repos/{r}/contents/.github/workflows/{w}?ref={head sha}` | Pre-check | Once per SHA and key, then cached. | write, `github.workflow_dispatch`, core | The workflow exists and declares the trigger. | None; immutable. |
+| R-128 | src/agent_runner/github/dispatch.py | _compare | REST | `GET /repos/{r}/compare/{basehead}?per_page=` | Pre-check (`_own_change`, `_held`) | Once or twice; ETag only. | write, `github.workflow_dispatch`, core | Whether the branch changed the workflow file. | Now; the default branch moves. |
+| R-129 | src/agent_runner/github/dispatch.py | dispatch | REST | **WRITE** `POST /repos/{r}/actions/workflows/{w}/dispatches` | `github.workflow_dispatch` executor | Once. | write, `github.workflow_dispatch`, core | `run_id` and `html_url`. | A write. |
+| R-130 | src/agent_runner/github/dispatch.py | _cancelled | REST | **WRITE** `POST /repos/{r}/actions/runs/{id}/cancel` | A run started on another head | At most once. | write, `github.workflow_dispatch`, core | Cancels the wrong run. | A write. |
+| R-131 | src/agent_runner/github/people.py | operator_account_id | REST | `GET /user` (the operator's token) | Co-author lookups on a platform device (commit, list_identities) | Once per daemon. | caller's lane, core, no shared gate | Whether an identity is a copy of the operator's account. | None after the first read. |
+| R-132 | src/agent_runner/github/device_flow.py | start | web | `POST <web>/login/device/code` | Device request `github.connect` | Up to 3 attempts (`DEVICE_CODE_DELAYS`). | no lane, no budget | Device code and user code. | A token exchange. |
+| R-133 | src/agent_runner/github/device_flow.py | poll | web | `POST <web>/login/oauth/access_token` | Same | Every `interval` (5 s by default) until approval or expiry. | no lane, no budget | The user's token. | A token exchange; nothing else tells the device. |
+| R-134 | src/agent_runner/github/device_flow.py | _user | REST | `GET /user` | Same, after the token arrives or for a pasted token | Once per connect. | read, `other`, core | Login, account ID and the scopes header. | Now. |
+| R-135 | src/agent_runner/github/device_flow.py | _signing | REST | **WRITE** `POST /user/ssh_signing_keys` | Same, with `signing_key: true` | Once per connect. | write method, `other`, core | Registers the signing key. | A write. |
+| R-136 | src/agent_runner/github/revoke.py | revoke | REST | **WRITE** `POST /credentials/revoke` (no token) | Purge of a disconnected record this device minted | Once per disconnect. | write method, `other`, core, unauthenticated | Revokes the token at GitHub. | A write. |
+
+Notes:
+
+1. `identity.resolved` wraps every `github.*` pre-check except `github.request_connection` and `github.list_identities`; `listing.execute`, `commit._person` and `identity.signs_for` call `check_account` as well, each once per record version.
+2. `mint` is a `POST`, so it is in the write lane and always admitted, but it does not mark the step as writing, because its path names no repository and it carries no absolute URL (`client.request`).
+3. The scan runs only when the task owner's primary record does not sign and no explicit choice or default applies; `SCANS` keeps one result per pre-check.
+4. `precheck.repo_access` is the pre-check of get_pull_request, create_branch, list_issues, get_issue, list_pull_requests, list_reviews, get_checks, list_commits and get_job_logs, and the first step of `text_gate.checked` and `text_gate.issue_checked`.
+5. `BriefPull` asks for `number title state isDraft url mergeable mergeStateStatus headRefName headRefOid baseRefName baseRefOid` and, of the last commit, `oid`, the newest check runs of its check suites (`status conclusion`) and its status contexts (`context state`).
+6. `review_rule.read_sync` reads through `approval_gate.GateApi`: `pulls/{n}` (`fetch_pull`), `issues/{n}/comments`, `pulls/{n}/files`, `contents/REVIEW.md?ref=<base sha>`, `commits/<head>` and `compare/<sha>...<sha>` per declared ancestor.
+7. For a carry of visual baselines (`a38_visual.cover`) the reads of note 6 gain `commits/<head>`, `git/trees/<sha>`, `collaborators/<login>/permission` and `git/blobs/<sha>`.
+8. `GateApi.request` routes a `POST /graphql` of the guard to `client.graphql_read`; the review thread query `_load_threads` (`agent_cli/a38_review.py:1907`) is not on the path of `check_comment` or `read_sync`.
+9. `_active_policy`, `_report_body_outcome` and `pull_markdown_and_guard_docs` were traced to `fetch_file_at_ref`, `fetch_merge_base` and `list_pull_files` only; the guard's full list of call sites is the output of grep pattern 7.
+10. Before R-026 a brief read of a core repository asks the hub (`hubpull.brief`, `GET /v1/device/core-pulls/{owner}/{name}/{number}`); when the hub keeps the pull request, no GitHub request is sent at all.
+11. `commit._marked` reads the head's and the base's versions of the suspect files of a merge commit through the helpers of `merge_base` (R-104); its body was not read line by line.
+12. `commit._record` calls `_parent_files` again after the commit; both answers are named by a SHA and cached, so it sends nothing in the normal case.
+13. The executor of `github.merge` (`merge_answer.execute`) sends nothing to GitHub; the hub's merge executor merges (ADR-1905).
+14. The executor of `github.request_connection` (`connection.execute`) and the pre-check `listing.check` send nothing.
+15. `tasks.py` only registers daemon tasks (`github_events` with `events.run`, and the keeper's tick with `events.keeper_pause`); it sends no request.
+16. R-056, R-058, R-059, R-060, R-061, R-111 and R-116 live in files of the background part but are reached from session operations; they are listed here so the counts per operation are complete.
+
+## 3. Timers and constants
+
+| Name | File | Value | What it paces |
+|---|---|---|---|
+| `TIMEOUT_S` | github/client.py | 30 s | One HTTP exchange. |
+| `UPLOAD_PACK_TIMEOUT_S` | github/client.py | 300 s | The Git fetch of `github.bundle`. |
+| `RATE_WAIT_MAX_S` | github/client.py | 60 s | The longest wait inside a request for a closed gate or a reset. |
+| `DEFAULT_RETRY_AFTER_S`, `quota.DEFAULT_WAIT_S` | github/client.py, github/quota.py | 60 s | The wait when GitHub names no reset and no `Retry-After`. |
+| `RETRY_AFTER_MAX_S` | github/client.py | 3600 s | The cap of a `Retry-After`. |
+| `PER_PAGE` | github/client.py | 100 | The page size of `items`. |
+| `FRESH_REPO_S` | github/quota.py | 300 s | Fresh window of `GET /repos/{r}` without a live hook. |
+| `FRESH_CHECKS_S` | github/quota.py | 60 s | Fresh window of the checks of a SHA without a live hook; the get_checks fallback. |
+| `FRESH_LIVE_S` | github/quota.py | 600 s | Both windows and the get_checks fallback while the owner's webhooks are live. |
+| `WINDOW_S` | github/quota.py | 3600 s | GitHub's rate window. |
+| `RESERVE_SHARE`, `FLOOR_READ`, `FAIR_FROM` | github/quota.py | 0.4, 0.15, 0.5 | Floors of the background and read lanes; the start of the fair share. |
+| `CACHE_BYTES`, `CACHE_ENTRY_BYTES` | github/quota.py | 256 MiB, 32 MiB | The size of the response cache. |
+| `EVENT_KEYS` | github/quota.py | 100 000 | The event scopes the cache tracks. |
+| `PULL_S` | github/events.py | 60 s | The longest gap between two reads of the hub's event feed. |
+| `LIVE_S` | github/events.py | 180 s | How long an owner counts as live after an answer of the feed. |
+| `REFUSED_S` | github/events.py | 3600 s | The pause after the hub refuses the feed with `403`. |
+| `KEEPER_MIN_S` | github/events.py | 15 s | The gap before a keeper round an event asked for. |
+| `DRAIN_CHECK_S` | github/events.py | 30 s | The longest single wait step of get_checks. |
+| `MAX_PAGES` | github/events.py | 20 | Feed pages per pull. |
+| `REREAD_DELAYS` | github/pulls.py | 1 s, 2 s | The repeated reads of a pull request while `mergeable` is null. |
+| `CHECKS_SHOWN`, `REVIEWS_SHOWN` | github/merge.py | 1000, 100 | Up to 10 pages of check runs per read. |
+| `LOCK_WAIT_S`, `LOCK_POLL_S` | github/merge.py | 120 s, 0.5 s | The merge lock (the store only, no GitHub request). |
+| `TOKEN_MARGIN_S` | github/app.py | 300 s | Renewal of an installation token before its expiry. |
+| `INSTALLATION_TTL_S` | github/app.py | 3600 s | The kept installation ID and permissions. |
+| `READY_DELAYS` | github/fork.py | 1, 2, 4, 8 s | The polls for a new fork's default branch. |
+| `DEVICE_CODE_DELAYS` | github/device_flow.py | 2 s, 8 s | The retries of the device code request. |
+| `DEFAULT_INTERVAL`, `MAX_INTERVAL` | github/device_flow.py | 5 s, 120 s | The interval of the device flow's token poll. |
+| `UNREACHABLE_LIMIT`, `MAX_EXPIRES` | github/device_flow.py | 5, 3600 s | Failed polls in a row; the longest flow. |
+| `CALL_TIMEOUT_S`, `MAX_PAGES` | github/a38.py | 120 s, 30 | One guard request; the guard's pagination. |
+| `COMMENT_PAGES` | github/review_once.py, github/label_ci.py | 10 | Comment pages read for the review facts. |
+| `WORKFLOW_PAGES` | github/checks_rule.py | 10 | Workflow run pages of the light-check rule. |
+| `FILE_PAGES` | github/pull_text.py | `readme_only.MAX_FILES // 100` | File pages of the Markdown-only read. |
+| `MAX_FILE_PAGES` | github/migration_numbers.py | 30 | File pages of the migration check. |
+| `SCAN_PER_PAGE`, `SCAN_PAGES` | github/issues.py | 100, 10 | The pages one `list_issues` reads. |
+| `MAX_PULLS` | github/dispatch.py, github/pullbatch.py | 20, 50 | Pull requests per dispatch read; per GraphQL batch. |
+| `MAX_COMMITS` | github/dispatch.py, github/rebase.py | 100 | Commits per compare page; commits a rebase replays. |
+| `MAX_BROUGHT`, `MAX_PULL_COMMITS`, `MAX_COMPARE_FILES` | github/push.py | 100, 250, 300 | Verification reads after a push; the bounds of the lists. |
+| `MAX_BLOB_READS`, `BLOB_READS_CHEAP`, `BLOB_PARALLEL` | github/merge_base.py | 1000, 20, 8 | The blob reads of a merge. |
+| `LIMIT_S` | github/merge_base.py | 600 s | The time limit of a merge before its import. |
+| `INLINE_BYTES` | github/commit.py | 2 MiB | Texts sent inline in one tree write. |
+| `RUNS_SHOWN`, `JOBS_SHOWN`, `LOG_BYTES` | github/actions.py | 20, 20, 64 MiB | Runs, jobs and log size of `get_job_logs`. |
+| `CACHE_BYTES` | github/archives.py | 8 GiB | The kept tarballs on disk. |
+| `RETRY_DELAYS`, `RETRY_AFTER_MAX_S` | operations/pipeline.py | 2, 8, 30 s and 60 s | An executor's retries of a retryable failure. |
+| `HOLD_S` | operations/pipeline.py | 900 s | The hold for a connection or for access. |
+| `ACCESS_RECHECK_S` | operations/pipeline.py | 30 s | The next check of an access hold, which repeats the pre-check's reads. |
+| `QUOTA_HOLD_S`, `QUOTA_MARGIN_S`, `QUOTA_MIN_WAIT_S` | operations/pipeline.py | 7200 s, 2 s, 10 s | The hold for the quota. |
+| `UNAVAILABLE_RECHECK_S` | operations/pipeline.py | 30 s | The next check after GitHub failed. |
+| `PERIOD_S` | operations/pipeline.py | 5 s | The pipeline's scan of held operations. |
+
+## 4. What already uses deliveries
+
+The device reads `GET /v1/device/github-events?after=<seq>` (`events.pull`) on every hint `github_events` (`events.hint`, registered in `hints.py`) and at least every `PULL_S` (`events.run`).
+The routed fields (repository, head SHA, number, state) arrive sealed for the platform key and are opened in `events.opened`.
+`events.apply` routes each event: it ends kept answers with `ResponseCache.touch` and wakes waits with `Waiters.wake`.
+
+| Event | Ends which kept answers | Wakes |
+|---|---|---|
+| `push` | Everything of the repository: the fresh `GET /repos/{r}` and every fresh check answer of it. | The keeper's next round (`Feed.keeper`, `keeper_pause`). |
+| `check_suite`, `workflow_run`, `status` (every action) | The check runs and the status of that SHA (`sha:<sha>`). | `events.wait` of that commit, which is `merge.get_checks`. |
+| `check_run` `created` or `rerequested` | The same. | The same. |
+| `check_run` `completed` with a conclusion that is no success | The same. | The same. |
+| `check_run` otherwise (`in_progress`, completed and good) | Nothing. | Nothing. |
+| `pull_request` | Nothing. | The keeper's next round only. |
+| `pull_request_review`, `issue_comment` | Nothing. | Nothing. |
+
+- Every routed event is also handed to `approval_gate.wake` (`events.route`), which is background work.
+- A good conclusion is `success`, `neutral` or `skipped` (`events.GOOD_CONCLUSIONS`).
+
+Liveness: `events.route` marks the owners of hooks with `delivered_at` live for `LIVE_S`, and only while the device can open what the hub seals.
+`fresh_for` and `events.fallback_s` then use 600 s instead of 300 s and 60 s.
+
+What still polls GitHub after this:
+
+- `merge.get_checks` reads R-030 and R-031 again after each event of its commit, and without one after `fallback_s`: every 60 s without a live hook, every 600 s with one.
+- Every read of a pull request asks GitHub each time: R-027, R-037, R-039, R-040, R-043, R-050, R-054, R-062, R-099, R-106, R-115, R-119 and R-123.
+  A `pull_request` event ends nothing, because no answer of a pull request is kept fresh; only the `ETag` can make such a read a free `304`.
+- The comments, reviews, timeline, files and commits of a pull request are asked each time (R-029, R-041, R-048, R-055, R-057, R-107, R-108, R-114); no event is routed to them.
+- Branch tips are asked each time (R-083, R-089, R-100, R-126); a `push` event ends the repository's answers, but no tip is kept fresh.
+- `mergeable` costs up to two timed repeated reads (1 s, 2 s) per read of a pull request.
+- Workflow runs and jobs are asked each time (R-117, R-118, R-120, R-121).
+- The brief `github.get_pull_request` of a core repository is the one read already answered from the hub's state (`hubpull.brief`, note 10).
+
+## 5. Requests per operation
+
+The common prelude, written P below:
+
+- Identity: R-001 (or R-002) once per record version and daemon.
+- App token: for an App, R-003 or R-004 once an hour and R-007 once per token key an hour.
+- Repository: R-010 or R-011, none while fresh.
+
+Fact reads are candidates for an answer from a model kept from deliveries; content reads are not.
+An ID in square brackets is sent only under the condition its row of section 2 names.
+Counts that depend on data are per page or per item, as the code says.
+
+- `github.list_repositories`
+  - Pre-check: the identity only.
+  - Executor: R-022 and R-023 per installation, or R-024, or R-006 and R-025.
+  - Fact reads: none (installation lists).
+  - Content reads: none.
+  - Identity and token: R-001 or R-002, and R-007 per installation.
+- `github.get_pull_request`, brief
+  - Pre-check: P.
+  - Executor: none when the hub answers; else R-026 one to three times; as the REST fallback R-027 one to three times, R-030 and R-031.
+  - Fact reads: all of them.
+  - Content reads: none.
+- `github.get_pull_request`, full
+  - Pre-check: P.
+  - Executor: R-027 one to three times, R-028 per 100 files, R-029 per 100 comments.
+  - Fact reads: R-027, R-029.
+  - Content reads: R-028 (patches).
+- `github.list_pull_requests`
+  - Pre-check: P.
+  - Executor: R-074 once, a fact read.
+- `github.list_issues`
+  - Pre-check: P.
+  - Executor: R-068 one to ten times, a fact read.
+- `github.get_issue`
+  - Pre-check: P.
+  - Executor: R-069 and R-070, both fact reads.
+- `github.create_issue`
+  - Pre-check: P.
+  - Executor: R-071, a write.
+- `github.update_issue`
+  - Pre-check: P, and R-054 when the labels name `ci`.
+  - Executor: R-072, then R-073, a write.
+  - Fact reads: R-054, R-072.
+- `github.comment`, a plain comment
+  - Pre-check: P.
+  - Executor: R-053, a write.
+- `github.comment`, a review record
+  - Pre-check: P, R-040, R-041 per page.
+  - Executor: R-042, R-043, R-044, R-045 once or twice, R-046 per page, [R-047], R-050, [R-051], R-053.
+  - Fact reads: R-040, R-041, R-043, R-046, R-050.
+  - Content reads: R-044, R-045, R-047, all named by a SHA and cached.
+  - Identity and token: P, R-042.
+- `github.comment`, a local CI report
+  - Pre-check: P.
+  - Executor: R-042, R-043, R-049, R-046, R-044, R-045, R-048, R-053.
+  - Fact reads: R-043, R-046, R-048.
+  - Content reads: R-049, R-044, R-045.
+- `github.create_pull_request`
+  - Pre-check: P, the fork route (R-012 to R-016) when the identity may not push, R-035 one to three times, [R-036].
+  - Executor: R-033, R-034 (a write), [R-033 again].
+  - Fact reads: R-033.
+  - Content reads: R-035, R-036.
+- `github.update_pull_request`, text or labels
+  - Pre-check: P, R-037, R-035 one to three times, [R-038], [R-054, R-055, R-056].
+  - Executor: R-062, [R-063], [R-064], R-062, [R-067].
+  - Fact reads: R-037, R-038, R-054, R-055, R-062.
+  - Content reads: R-035.
+- `github.update_pull_request`, `draft: false`
+  - Pre-check: as above, and R-037, R-057, R-059, R-060, R-061.
+  - Executor: R-062, the Ready rule again (R-057, R-059, R-060, R-061), R-066, R-062.
+  - Fact reads: R-037, R-057, R-061 (the pull request, its comments and files), R-062.
+  - Content reads: R-060 and the guard's reads named by a SHA.
+- `github.create_branch`
+  - Pre-check: P, and the fork route when the identity may not push.
+  - Executor: R-075, [R-019, R-020, R-021], [R-077, R-078], R-076 (a write).
+  - Fact reads: R-075 (a tip).
+  - Content reads: R-078.
+- `github.checkout`
+  - Pre-check: R-011, R-079.
+  - Executor: R-080, none for a commit already kept.
+  - Fact reads: R-079 for a branch.
+  - Content reads: R-080.
+- `github.bundle`
+  - Pre-check: R-011, R-081 once or twice.
+  - Executor: R-082 once (Git transport).
+  - Fact reads: R-081 for a branch.
+  - Content reads: R-082.
+- `github.commit`
+  - Pre-check: [R-001 per author and committer record], R-011, the fork route, R-083, R-084, R-085; for a merge commit R-084, R-085 and R-104 again.
+  - Executor: [R-019, R-020], R-086 per binary file, R-087 once or twice, R-088.
+  - Fact reads: R-083 (a tip).
+  - Content reads: R-084, R-085, R-104, all cached.
+  - Identity and token: P, [R-131].
+- `github.push`
+  - Pre-check: R-011 and the fork route; for an App R-089 and R-078; with merge rules of the workgroup R-011 again.
+  - Executor: R-089, [R-090], R-091 (a write), [R-089 to settle], R-092 per brought commit.
+  - Fact reads: R-089 (a tip).
+  - Content reads: R-090, R-078, and R-092 (the verification, cached).
+- `github.list_commits`
+  - Pre-check: P.
+  - Executor: R-093 per 100, a fact read.
+- `github.rebase`
+  - Pre-check: the identity, R-011, the fork route, R-089 twice.
+  - Executor: R-094, R-095, R-103 once and twice per commit, R-104 as needed, R-086 and R-087 per commit, R-097 per commit, R-089, [R-078], R-098, R-092 per commit.
+  - Fact reads: R-089 (tips).
+  - Content reads: R-094, R-095, R-103, R-104, all cached.
+- `github.merge_base`
+  - Pre-check: R-011, the fork route, R-099, R-100, R-101, [R-103, R-102 once or twice].
+  - Executor: none when up to date; else R-103 three times, R-080 up to twice, R-104 up to 1000 times, [R-105].
+  - Fact reads: R-099, R-100, R-102.
+  - Content reads: R-101, R-103, R-080, R-104.
+- `github.list_reviews`
+  - Pre-check: P.
+  - Executor: R-106, R-107 per 100, both fact reads.
+- `github.get_checks`
+  - Pre-check: P.
+  - Executor: R-030 per 100 and R-031, per read; both fact reads.
+- `github.get_checks` with `wait_seconds`
+  - Pre-check: P.
+  - Executor: the first read, then one read per event of the commit or per fallback time (60 s or 600 s) until the checks are no longer pending.
+- `github.merge`
+  - Pre-check, the pull request and the criteria: R-106, [R-108], [R-030, R-031], [R-111, R-109, R-110], [R-107].
+  - Pre-check, the migration check: R-112 once or twice, then R-113, R-114 and R-104 when the base declares series.
+  - Pre-check, the text rule: R-039, R-035, [R-038].
+  - Pre-check, the review rule: R-059, R-060, R-061.
+  - Pre-check, the light-check rule: R-115, R-116, [R-117], [R-110].
+  - Executor: none (note 13).
+  - Fact reads: R-106, R-107, R-108, R-030, R-031, R-109, R-110, R-114, R-039, R-038, R-061, R-115, R-117.
+  - Content reads: R-111, R-112, R-113, R-035, R-060, R-116.
+- `github.get_job_logs`
+  - Pre-check: P.
+  - Executor: R-118, or R-119 and R-120; R-121 per run; R-122 per failed job.
+  - Fact reads: R-118, R-119, R-120, R-121.
+  - Content reads: R-122.
+- `github.rerun`
+  - Pre-check: R-011, R-118, R-123 per pull request of the task.
+  - Executor: R-118, R-124 (a write).
+  - Fact reads: R-118, R-123.
+- `github.workflow_dispatch`
+  - Pre-check: R-125, [R-126], R-127, R-128 once or twice; no `GET /repos/{r}`.
+  - Executor: R-126, R-129 (a write), R-118, [R-130].
+  - Fact reads: R-125, R-126, R-118.
+  - Content reads: R-127, R-128.
+- `github.list_identities`
+  - Pre-check: none.
+  - Executor: R-001 per keyed record not checked yet, [R-131]; all identity reads.
+- `github.request_connection`
+  - Pre-check: R-009, an identity read.
+  - Executor: none.
+- `github.connect` (a device request, no session operation)
+  - R-132 one to three times, R-133 every interval, R-134, [R-135]; all identity and token requests.
+
+The share of `304` answers and of fresh hits cannot be derived from the code.
+Needs production figure: `sum by (type, endpoint, outcome) (increase(agent_runner_github_requests_total[1h]))`.
+ADR-798 names this query as its first check after the release and says that a session cannot read the monitoring.
+
+Measured figures in the repository's documents:
+
+- ADR-1051, "Measured load of the hour 14:07-15:07" (2026-12-12): 1 343 operations in the hour.
+  By type: `get_pull_request` 302, `bundle` 146, `commit` 135, `push` 122, `checkout` 110, `comment` 111, `get_checks` 75, `update_pull_request` 75, `get_issue` 61, `list_commits` 35, `merge_base` 45, others about 126.
+- The same section: the installation's limit of 6 750 was used up 35 minutes in, "about 11 550 an hour extrapolated", "some 8.6 per operation with the background work" and the CI controller.
+  "About 600 of them were write methods in the busiest hour."
+- The same section says that only the operations per type and that total are measured.
+  The split "6 996 requests of operations (5.2 per operation; write lane 3 103, read lane 3 893), 4 310 of background work" is calibrated to the total, and its parts are estimates from the code paths.
+- ADR-1051, the options: the change of ADR-1052 gives "59 % fewer counted requests on a test load: about 2.1 instead of 5.2 per operation".
+  Live webhooks for the App are estimated at "about 350-450 fewer" an hour.
+- ADR-798, "Measured consumers", the hour before each exhaustion (2026-12-08 08:00-09:00, then 2026-12-07 20:00-21:00).
+  `get_pull_request` 377 and 277, `bundle` 219 and 90, `get_checks` 172 and 141, `commit` 167 and 147, `push` 149 and 110, `checkout` 160 and 157, `update_pull_request` 99 and 77.
+  `comment` 97 and 79, `get_issue` 71 and 98, `create_pull_request` 38 and 32, `list_commits` 34 and 37, `get_job_logs` 28 and 0, `list_pull_requests` 22 and 30, all `github.*` 1 669 and 1 352.
+- ADR-798, the estimate for 2026-12-08 08:00-09:00 (an estimate, no measurement): commits about 1 800, pull request reads about 1 300, pushes about 450, check reads about 350, comments about 400, bundles and checkouts about 600, the rest and the keeper about 500.
+  Together "some 5 400 counted requests".
+- ADR-809, the table of its test load: per hour "about 2 220 `core` requests before, 1 530 after"; of the 230 saved, 210 are the keeper's reads.
+- `docs/platform/measurements/github-webhooks.md` measures the timing of the hub's webhook route only (4 320 requests, the slowest 96.7 ms); it holds no request counts of the runner.
+
+## 6. Writes
+
+Every write of this part, with the reads it does before and after itself:
+
+- R-007, mint a token: before R-003 or R-004 (kept an hour); after none.
+- R-019, create a fork: before the fork search R-012 to R-015 in the pre-check; after R-020 one to five times.
+- R-021, merge-upstream: before R-075; after none.
+- R-034, open a pull request: before P, R-035, [R-036], R-033; after R-033 again only on a `422`.
+- R-051, add the label `ci`: before R-050; after none.
+- R-052, remove the label `ci`: only after a failed R-053; no read.
+- R-053, post a comment: before, for a review, R-040, R-041, R-042, R-043 to R-047 and R-050; before, for a report, R-042, R-043, R-046, R-048 and R-049; after none.
+- R-063, patch the title or the text: before R-037, R-035, [R-038], R-062; after R-062.
+- R-064, patch the labels: before [R-054, R-055, R-056], R-062; after R-062.
+- R-065, convert to draft: before R-062; after R-062.
+- R-066, mark ready: before R-037, R-057, R-059, R-060, R-061, then the whole Ready rule again and R-062; after R-062.
+- R-067, dispatch the gate: before the second R-062; after none.
+- R-071, create an issue: before P; after none.
+- R-073, patch an issue: before [R-054], R-072; after none.
+- R-076, create a branch: before R-075, [R-077, R-078]; after R-089 only on a retry that finds the branch.
+- R-086, R-087, R-088, the blobs, the tree and the commit: before R-083, R-084, R-085; after none that is counted (note 12).
+- R-091, create or move a ref: before R-089, [R-090]; after [R-089 to settle] and R-092 per brought commit.
+- R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-095, R-103, R-104, [R-096], R-089, [R-078]; after [R-089 to settle] and R-092 per commit.
+- R-105, a hidden blob: before R-099 to R-104; after none.
+- R-124, re-run: before R-011, R-118, R-123, R-118; after none.
+- R-129, dispatch a workflow: before R-125, R-127, R-128, R-126; after R-118.
+- R-130, cancel a run: before R-118; after none.
+- R-135, register a signing key: before R-134; after none.
+- R-136, revoke a token: no read.
+
+Any write to a repository ends every fresh answer of that repository on the daemon and puts the rest of its step into the write lane.
+`github.merge` itself is no write of the device (note 13).
