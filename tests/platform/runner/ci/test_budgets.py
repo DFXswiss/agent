@@ -240,6 +240,7 @@ def test_the_pending_app_gate_is_never_reported_and_gets_no_view_of_the_hub() ->
     ("failure", "code"),
     [
         (LinkRefused("unknown_op"), "unknown_op"),
+        (LinkRefused("request_invalid"), "request_invalid"),
         (LinkRefused("hub_unavailable"), "hub_unavailable"),
         (LinkUnreached("FileNotFoundError"), "link_down"),
     ],
@@ -260,6 +261,7 @@ def test_a_report_the_runner_did_not_take_gives_its_counts_back(failure: Excepti
     ("failure", "code"),
     [
         (LinkRefused("hub_unconfirmed"), "hub_unconfirmed"),
+        (LinkRefused("internal"), "internal"),  # any exception of the runner's handler, also after the hub counted it
         (LinkDown("ConnectionResetError"), "link_down"),
         (LinkTimeout("TimeoutError"), "link_down"),
     ],

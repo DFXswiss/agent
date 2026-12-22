@@ -273,7 +273,7 @@ def test_a_failure_on_a_new_connection_is_not_repeated() -> None:
     run(body)
 
 
-def test_a_repeat_that_fails_before_it_went_out_keeps_the_first_attempt_sent() -> None:
+def test_a_repeat_that_fails_before_it_went_out_keeps_the_first_attempt_sent(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #2099: the first attempt failed on a reused connection after it went out (`_StaleConnection`), the
     repeat failed before it went out (the hub restarting); the error was the repeat's, `sent` False, and a budget
     report that the hub may have counted gave its counts back. Red on the state before."""
@@ -287,7 +287,7 @@ def test_a_repeat_that_fails_before_it_went_out_keeps_the_first_attempt_sent() -
 
     async def body() -> None:
         client = _client("http://hub.test", Ed25519PrivateKey.generate())
-        client._send = send  # type: ignore[method-assign]
+        monkeypatch.setattr(client, "_send", send)  # the transport attempt, replaced for this one client
         try:
             with pytest.raises(HubTransportError) as raised:
                 await client.request("POST", "/v1/device/github-budgets", {"budgets": []})

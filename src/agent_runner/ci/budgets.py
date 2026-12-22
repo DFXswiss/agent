@@ -15,11 +15,12 @@ The reports run in a background task of their own (`run`, started by `controller
 polls, steps and writes never wait for a report, and a report waits for the runner at most `REPORT_TIMEOUT_S`: the
 runner waits for the hub up to its control deadline and one resend, and a hung hub must not hold the next report.
 
-A report that surely reached no hub (an older runner without the operation, the hub out of reach before the report went
-out, the runner's socket that does not open) gives its counts back (`github.budgets.give_back`); one the hub may have
-counted gives nothing back, since the hub adds every report's counts and a second send would count them twice: no
-answer within `REPORT_TIMEOUT_S` (the runner goes on with the report), a connection to the runner that broke after the
-report went out, or the runner's `hub_unconfirmed` (`UNCONFIRMED`). Either way the controller then goes by GitHub's word
+A report that surely reached no hub (an older runner without the operation, a body the runner refuses, the hub out of
+reach before the report went out - the refusals `NOT_SENT` -, the runner's socket that does not open) gives its counts
+back (`github.budgets.give_back`); one the hub may have counted gives nothing back, since the hub adds every report's
+counts and a second send would count them twice: no answer within `REPORT_TIMEOUT_S` (the runner goes on with the
+report), a connection to the runner that broke after the report went out, and every other refusal of the runner, its
+`hub_unconfirmed` (`UNCONFIRMED`) and its `internal` among them. Either way the controller then goes by GitHub's word
 alone. A change of that state is one log line (`ci.budgets unanswered=<code>`, `ci.budgets answered`).
 """
 
@@ -42,6 +43,11 @@ far below the runner's wait for a hub that does not (its control deadline of 60 
 TIMEOUT = "timeout"
 UNCONFIRMED = "hub_unconfirmed"
 """The runner's refusal of a report that went out to the hub without an answer (`github.budgets.Unconfirmed`)."""
+NOT_SENT = frozenset({"unknown_op", "request_invalid", "hub_unavailable"})
+"""The runner's refusals that come before any report reached the hub (`ci.area.Area.github_budgets`): an older runner
+without the operation, a body without the three lists, and a hub that surely did not take the report. Only these give
+the counts back; every other refusal - `hub_unconfirmed`, and `internal`, which the link answers for any exception of
+the runner's handler, also one after the hub counted the report - may come after the hub counted it."""
 
 
 @dataclass
@@ -96,7 +102,7 @@ class Budgets:
         try:
             answer = await asyncio.wait_for(self.link.call(OP, **body), self.timeout)
         except LinkRefused as refused:
-            if refused.code != UNCONFIRMED:
+            if refused.code in NOT_SENT:  # surely not counted by the hub (`NOT_SENT`)
                 budgets.give_back(taken)
             self._state(refused.code)
             return None
