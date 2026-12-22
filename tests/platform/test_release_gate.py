@@ -819,6 +819,22 @@ def test_the_release_suites_run_without_a_shard_fails_the_end_to_end_suite(tmp_p
     assert run.final(SUITE_CONTEXTS["platform-web.yml"]) == "success"
 
 
+@pytest.mark.parametrize("dropped", ["web", "e2e static"])
+def test_the_release_suites_run_without_a_job_of_the_web_static_checks_fails_the_web_suite(
+    tmp_path: Path, dropped: str
+) -> None:
+    """ADR-1998: a green run of the release suites whose called `platform-web` lacks the job of the web static checks
+    or of the E2E static checks (taken out of the workflow, never created) is no passed web suite."""
+    jobs = [job for job in suites_jobs() if job["name"] != f"platform-web / {dropped}"]
+    runs, all_jobs = with_suites(suites_run("success"), jobs)
+    run = run_release_gate(tmp_path, runs=runs, jobs=all_jobs)
+    context = SUITE_CONTEXTS["platform-web.yml"]
+    assert run.final(context) == "failure"
+    assert run.description(context) == f"failed: no job {dropped}; start a new run by hand"
+    assert run.final(SUITE_CONTEXTS["platform-web-e2e.yml"]) == "success"
+    assert run.final() == "failure"
+
+
 @pytest.mark.parametrize("case", ["running", "no-record"])
 def test_the_required_run_never_cancels_itself_while_the_gate_is_pending(tmp_path: Path, case: str) -> None:
     """The case of the staging head 6a6c2fdc (DFXswiss/agent#1434): the required run cancelled itself while the gate was

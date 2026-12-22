@@ -1,7 +1,9 @@
 # ADR-1998: Only light checks run automatically on a push
 
 Status: Accepted (2026-12-22), on the owner's decision of that day.
-It amends [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1489: a push no longer runs the static checks of the web client and the E2E harness; the addendum of #1268: a push no longer runs the release build checks of the web client) and [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 3 (a push no longer runs the web consistency and UI tests).
+It amends [ADR-902](902-no-ci-before-review-1.md) (the addendum of #1489: a push no longer runs the static checks of the web client and the E2E harness; the addendum of #1268: a push no longer runs the release build checks of the web client).
+It amends [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) decision 3 (a push no longer runs the web consistency and UI tests) and its consequences and alternatives (the push run of `develop` shows what two pull requests break together only for the checks a push still runs).
+It amends [ADR-1471](1471-a-merge-queue-on-develop.md) section 1 (a push run of `develop` no longer runs the release build checks of the web client; a merge group run still does).
 It amends [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (`platform-web` of the release suites holds these checks for the release head, and the release gate requires its three jobs).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
