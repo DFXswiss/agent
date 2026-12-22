@@ -219,6 +219,9 @@ The plan's section 8 gives for each its change, its tests, the measurement that 
 | S11 | the remaining device rounds take their state from the mirror and stop reading |
 | S12 | the read routes read the mirror, and the anchor is stretched if O-1 is decided so |
 
+Amended on 2026-12-22: S0 (#2065) measures per call site without #1914, which is not merged: a counter in the hub process per exit, job, resource, endpoint and outcome, and a meter the textfile shows for the CI controller and the central builds;
+#1914 measures each credential per hour and composes with it without a common line ([github-request-inventory.md](../github-request-inventory.md), section 8, S0).
+
 ## 10. Open decisions of the owner
 
 - O-1: stretch the anchor reconciliation from 60 to 900 seconds for a healthy owner after seven clean days (recommended), or keep 60 seconds.

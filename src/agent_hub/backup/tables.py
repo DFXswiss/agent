@@ -521,11 +521,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_use", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("subscription_account", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # HOT-39, ADR-081 section 8
     TableRule("subscription_need", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # SUB-NEED, 05-runner.md 10.6a
-    # the transfer jobs of subscriptions between the org's users and the org, with their items (ADR-1892)
+    # the transfer jobs of subscriptions between the org's users and the org, with their items (ADR-1892); every item of
+    # a job of the org moves a record between the org and one of its users, so the org is its old or its new owner,
+    # read from the item itself (no subquery per row and file)
     TableRule("subscription_transfer", "org_id = %(org)s"),
-    TableRule(
-        "subscription_transfer_item", "transfer_id IN (SELECT id FROM hub.subscription_transfer WHERE org_id = %(org)s)"
-    ),
+    TableRule("subscription_transfer_item", "from_owner = %(org)s OR to_owner = %(org)s"),
     # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)

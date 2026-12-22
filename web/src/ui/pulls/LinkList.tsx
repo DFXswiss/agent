@@ -14,7 +14,7 @@ import {
   linkList,
   listKey,
   obligationsKey,
-  personListKey,
+  filteredListKey,
   type PullLink,
 } from '../../core/pulls/state';
 import type { StoreState } from '../../core/store/store';
@@ -55,7 +55,8 @@ export interface Links {
 
 /**
  * The links of `wg` (of one task with `task`; with `obligations` the workgroup's links whose merge obligation is open,
- * ADR-1153; with `person` the workgroup's list of that responsible person as the hub filters it, PULLS-ONE-PAGE), the
+ * ADR-1153; with `person` the workgroup's list of that responsible person as the hub filters it, PULLS-ONE-PAGE; with
+ * `age` only the pull requests older than it, PULLS-AGE-FILTER), the
  * first page loaded when the list is shown (module comment). With `read` false (the workgroup is being unlocked: no
  * key of its current epoch, ADR-058 section 2) nothing is read, since no body could be opened; the first page is read
  * once `read` turns true.
@@ -67,14 +68,11 @@ export function useLinks(
   read = true,
   obligations = false,
   person: string | null = null,
+  age: string | null = null,
 ): Links {
   const { app } = useAppEnv();
-  const key =
-    person !== null && task === null
-      ? personListKey(wg, person, obligations)
-      : obligations
-        ? obligationsKey(wg)
-        : listKey(wg, task);
+  const filtered = task === null ? filteredListKey(wg, person, age, obligations) : null;
+  const key = filtered ?? (obligations ? obligationsKey(wg) : listKey(wg, task));
   const list = useStore((state) => linkList(state.pulls, key), app.store);
   const select = useMemo(() => selectLinks(key), [key]);
   const items = useStore(select, app.store);
@@ -82,12 +80,12 @@ export function useLinks(
   // read anew when the hub switches the feature on
   const fixOn = useStore(autoFixOn, app.store);
   const more = useCallback(
-    () => void loadLinks(app.tasks, org, wg, task, true, { autoFix: true, obligations, person }),
-    [app, org, wg, task, obligations, person],
+    () => void loadLinks(app.tasks, org, wg, task, true, { autoFix: true, obligations, person, age }),
+    [app, org, wg, task, obligations, person, age],
   );
   const reload = useCallback(
-    () => void loadLinks(app.tasks, org, wg, task, false, { autoFix: true, obligations, person }),
-    [app, org, wg, task, obligations, person],
+    () => void loadLinks(app.tasks, org, wg, task, false, { autoFix: true, obligations, person, age }),
+    [app, org, wg, task, obligations, person, age],
   );
   useEffect(() => {
     if (read) reload();

@@ -1075,7 +1075,9 @@ def test_a_work_start_whose_kind_operation_and_declaration_do_not_belong_togethe
             connection.transaction(),
             pytest.raises(HubError, match="request_invalid"),
         ):
-            starts.dispatch(connection, UUID(scene.short.id), starts.Request(**body), scene.now(), 90, effects=Effects())
+            starts.dispatch(
+                connection, UUID(scene.short.id), starts.Request(**body), scene.now(), 90, effects=Effects()
+            )
 
 
 def test_a_refuse_of_a_run_ticket_the_hub_does_not_know_answers_closed(scene: Moves) -> None:
@@ -1135,7 +1137,9 @@ def test_a_reservation_taken_after_the_placement_lock_places_nothing_there(
     refreshed = load.refreshed
 
     def taken(connection: Any, found: Any, **kwargs: Any) -> Any:
-        return [replace(item, reserved=diskroom.Reserved(work_mib=10**9)) for item in refreshed(connection, found, **kwargs)]
+        return [
+            replace(item, reserved=diskroom.Reserved(work_mib=10**9)) for item in refreshed(connection, found, **kwargs)
+        ]
 
     _, session = scene.task(state="working")
     # measured disk figures the reservation counts against (`disk.judge_measured`)

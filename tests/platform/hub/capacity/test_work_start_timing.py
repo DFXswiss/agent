@@ -24,6 +24,9 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
 - `admission, targets booked full`: as the last, but every other device books a move that leaves it no room
   (`_BOOKED_FULL`): the admission weighs at most `starts.WEIGHED` targets with their bookings and grants the start on
   the caller's device.
+- `admission, refused by the cap of every work VM` (ADR-2054): a new ticket of the kind `work` above one core while the
+  switch `work_vm_one_core_all` is on: the session check and the close of the caller's own ticket, with no placement
+  lock and no task or session row lock, then the answer `impossible` with the reason `cap`.
 - `disk reservations`: the disk the hub granted since each device last measured (`diskroom.reservations`, #1855) over
   every device of the estate at once, as the session placement asks it (`scheduler.load.candidates`); the work start
   asks it for its caller. Every closed ticket holds its old grant time, `RECENT_GRANTS` grants and `LIVE_VMS` new live
@@ -33,6 +36,7 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from collections.abc import Callable
 from typing import Any
@@ -40,6 +44,7 @@ from typing import Any
 import pytest
 
 from agent_hub.capacity import room, starts
+from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.scheduler import diskroom
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -67,8 +72,8 @@ GRANT = frozenset({"grant"})
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
-MAINS = 6 * TRIES + 1
-"""The idle main sessions on the caller: one for the renewal and the waiting poll, one per admission of the six
+MAINS = 7 * TRIES + 1
+"""The idle main sessions on the caller: one for the renewal and the waiting poll, one per admission of the seven
 admission paths."""
 _DISK = (
     "UPDATE hub.device SET capacity = capacity || jsonb_build_object('workvm_disk_room_mib', 8192,"
@@ -327,6 +332,16 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     admissions("admission, disk impossible", 4, frozenset({"impossible"}), _DISK_NEVER, cpus=8)
     # the caller's ready agent pool VM closes the gap: a grant with the order to give its disk back
     admissions("admission, grant with the pool's disk", 5, frozenset({"grant_yield"}), _DISK_YIELD, cpus=8)
+    # ADR-2054: with the switch `work_vm_one_core_all` on, a start of the kind `work` above one core ends at once with
+    # `impossible` and the reason `cap` (the suite's conftest leaves the switch off for the paths above)
+    context = hub.app.state.hub
+    original = context.config
+    switches = Switches(original.features.environment, original.features.on | {WORK_VM_ONE_CORE_ALL})
+    object.__setattr__(context, "config", dataclasses.replace(original, features=switches))
+    try:
+        admissions("admission, refused by the cap of every work VM", 6, frozenset({"impossible"}))
+    finally:
+        object.__setattr__(context, "config", original)
     with hub.pool.connection() as connection:
         started = time.perf_counter()
         waits = starts.waiting(connection, [scene.device.id], hub.clock())

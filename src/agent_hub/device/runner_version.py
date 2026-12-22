@@ -103,6 +103,11 @@ RAISES: dict[int, Raise] = {
         "a runner of version 9 ignores pull, unbound and core_repos of GET /v1/device/pr-watch and reads a core pull"
         " request's state from GitHub",
     ),
+    11: Raise(
+        "ADR-2054",
+        RULE,
+        "a runner of version 10 caps the scope run by the hub's list; its texts still offer larger work VMs",
+    ),
 }
 """The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are
 history, which the minimum of 6 covers anyway. A new runner version adds its entry here; the test of the rule refuses a

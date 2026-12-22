@@ -321,14 +321,19 @@ class _AppHttp:
     ) -> None:
         import httpx  # noqa: PLC0415 - the client library of the hub's GitHub calls
 
+        from agent_hub import github_calls  # noqa: PLC0415 - as the client library above
+
         self._installation = installation
         self._clock = clock
-        self._client = httpx.Client(
-            base_url=installation.api_url,
-            timeout=10.0,
-            transport=transport,
-            follow_redirects=False,
-            headers={"Accept": "application/vnd.github+json", "User-Agent": "agent-hub-installation"},
+        self._client = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
+            httpx.Client(
+                base_url=installation.api_url,
+                timeout=10.0,
+                transport=transport,
+                follow_redirects=False,
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "agent-hub-installation"},
+            ),
+            github_calls.INSTALLATION,
         )
 
     def _jwt(self) -> str:

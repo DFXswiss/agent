@@ -51,13 +51,18 @@ function count(value: unknown): OpenCount {
 }
 
 /** The open pull requests of the setting's repositories (module comment); with `person` (a user ID) only those whose
- *  responsible task, in a workgroup the reader reads, is that person's (ADR-1516 section 6). */
+ *  responsible task, in a workgroup the reader reads, is that person's (ADR-1516 section 6); with `age` (`24h`, `3d`,
+ *  `7d`, the feature `pulls_age_filter`) only those older than it (ADR-1516 section 11). */
 export async function loadOpenCounts(
   context: TasksContext,
   org: string,
   person: string | null = null,
+  age: string | null = null,
 ): Promise<OpenCounts> {
-  const query = person === null ? '' : `?${new URLSearchParams({ person }).toString()}`;
+  const params = new URLSearchParams();
+  if (person !== null) params.set('person', person);
+  if (age !== null) params.set('age', age);
+  const query = params.size === 0 ? '' : `?${params.toString()}`;
   const body = await context.client.request('GET', `${path(org)}/pulls/open-counts${query}`);
   if (
     !isRecord(body) ||
@@ -132,10 +137,12 @@ export async function loadOpenList(
   repo: string,
   after: number | null,
   person: string | null = null,
+  age: string | null = null,
 ): Promise<OpenList> {
   const query = new URLSearchParams({ repo });
   if (after !== null) query.set('after', String(after));
   if (person !== null) query.set('person', person);
+  if (age !== null) query.set('age', age);
   const body = await context.client.request('GET', `${path(org)}/pulls/open-list?${query.toString()}`);
   if (
     !isRecord(body) ||
