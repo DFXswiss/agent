@@ -138,8 +138,8 @@ def test_a_list_is_kept_whole_so_its_pages_never_come_from_different_times() -> 
     """Review 1 of #2076: pages kept apart run out apart. Page 1 read at 0 s and page 2 at 20 s; at 35 s page 1 alone
     would be asked again beside the kept page 2 (`["success:b", "success:a"]` with `["success:guard"]`): the status
     that arrived meanwhile pushes the guard's newest, red status onto a page that is never read, and the guard's older
-    green one would win. Kept whole, the list is one answer of one time: within
-    `MEMO_S` of its first page all of it is given again, after that all of it is asked again."""
+    green one would win. Kept whole, the list is one answer of one time: within `MEMO_S` of its first page all of it is
+    given again, after that all of it is asked again."""
     clock = Clock(0.0)
     app = PagedApp(clock, ["success:a", "failure:guard", "success:guard"], step=20.0)
     found = hubfacts.AppRead(app, clock)  # type: ignore[arg-type]
