@@ -6,7 +6,9 @@ repositories with 1,000 open pull requests each, 500,000 changes, about 303,000 
 facts for every pull request, a quarter of them finished by the reader's rows (12,500, far more than are ever open), and
 an involvement and a link for every task link.
 
-Each of `CALLS` calls - every finished pull request, and the pull requests of one build - is timed around the hub's own
+Each of `CALLS` calls - every finished pull request, the pull requests of one build, and then with only 50 and with no
+finished pull request among the 50,000 open ones (the usual state, served by the partial index `core_pull_finished`,
+migration `20261222215219_core_pull_finished`) - is timed around the hub's own
 call (`hubdecide._candidates`, both statements) and asserted below 100 ms, and every hub statement of the test, the
 first cold one included, is held to 100 ms by `tests/platform/hub/statement_budget.py`; the maximum, 99th percentile and
 median
@@ -16,12 +18,13 @@ whose statements the report route's timing tests measure (`test_merge_orders_tim
 from __future__ import annotations
 
 import time
+from datetime import timedelta
 from typing import Any
 
 import psycopg
 import pytest
 
-from agent_hub.automerge import hubdecide
+from agent_hub.automerge import hubdecide, hubfacts
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, SEEDED_PULLS, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
@@ -86,6 +89,28 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
         measured["every finished pull request"] = timed(lambda: hubdecide._candidates(connection, now, None))
         assert hubdecide._candidates(connection, now, pulls)
         measured["the pull requests of one build"] = timed(lambda: hubdecide._candidates(connection, now, pulls))
+    # the usual state of production: few or no finished pull requests among many open ones (Review 2 of #2083 at
+    # aa7aca36: without the partial index `core_pull_finished` the statement read every open pull request then)
+    owner.execute(
+        "UPDATE hub.core_pull SET review2_result = 'defects' WHERE org_id = %s AND number %% 4 = 0 AND number <> 4",
+        (str(scene_.org),),
+    )
+    quiet(migrated_db, "hub.core_pull")
+    with hub.pool.connection() as connection:
+        assert hubdecide._candidates(connection, now, None)  # one finished pull request per repository is left
+        measured["few finished pull requests (50)"] = timed(lambda: hubdecide._candidates(connection, now, None))
+    owner.execute(
+        "UPDATE hub.core_pull SET review2_result = 'defects' WHERE org_id = %s AND number = 4", (str(scene_.org),)
+    )
+    quiet(migrated_db, "hub.core_pull")
+    with hub.pool.connection() as connection:
+        assert hubdecide._candidates(connection, now, None) == []
+        measured["no finished pull request"] = timed(lambda: hubdecide._candidates(connection, now, None))
+    plan = owner.execute(
+        "EXPLAIN " + hubdecide._FINISHED_PULLS.replace("{pulls}", ""),
+        {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": hubdecide.SCAN_LIMIT},
+    ).fetchall()
+    assert "core_pull_finished" in "\n".join(row[0] for row in plan)  # the partial index, not a scan of every row
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {

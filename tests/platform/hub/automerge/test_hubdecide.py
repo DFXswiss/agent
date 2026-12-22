@@ -381,6 +381,39 @@ def test_a_link_left_alone_is_decided_again_after_its_time(
     assert len(calls) == 2
 
 
+def test_the_memory_is_safe_for_the_job_and_the_readers_pass_at_once() -> None:
+    """Review 2 of #2083 at aa7aca36: the job `automerge.hub_decide` and the reader's pass decide in two threads of the
+    hub; one reads `TRIED` (`_left_alone`) while the other remembers and forgets links. Red without `_TRIED_LOCK`:
+    `RuntimeError('dictionary changed size during iteration')`."""
+    stamp = parse_time("2026-12-22T10:00:00.000Z")
+    errors: list[BaseException] = []
+    stop = threading.Event()
+
+    def writer() -> None:
+        index = 0
+        while not stop.is_set():
+            key = ("wg", 1, f"t{index % 500}")
+            hubdecide._remember(key, stamp, stamp + timedelta(seconds=index % 3 - 1))
+            hubdecide._forget(("wg", 1, f"t{(index + 250) % 500}"))
+            index += 1
+
+    def reader() -> None:
+        try:
+            while not stop.is_set():
+                hubdecide._left_alone(stamp)
+        except BaseException as error:  # the test collects what the other thread raised
+            errors.append(error)
+
+    threads = [threading.Thread(target=writer), threading.Thread(target=reader)]
+    for thread in threads:
+        thread.start()
+    time.sleep(2)
+    stop.set()
+    for thread in threads:
+        thread.join(10)
+    assert errors == []
+
+
 def test_the_memory_of_decisions_without_an_order_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hubdecide, "TRIED_MAX", 2)
     first, second, third = (("wg", 1, "a"), ("wg", 1, "b"), ("wg", 1, "c"))

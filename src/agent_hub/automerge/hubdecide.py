@@ -38,6 +38,7 @@ Now the hub also decides a link whose pull request may be finished by its own re
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Collection
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -77,7 +78,10 @@ taken-back `off`, the workgroup switch -, so the hub decides it again after this
 pull request should take from finished to merged; a new build decides it at once."""
 TRIED: dict[Key, tuple[datetime, datetime]] = {}
 """The links of this process the hub decided without an order: the build time of the facts it decided on and until when
-it is left alone (`TRIED_SECONDS`). Memory only; a miss costs one decision that is rolled back."""
+it is left alone (`TRIED_SECONDS`). Memory only; a miss costs one decision that is rolled back. Read and changed only
+under `_TRIED_LOCK`: the job `automerge.hub_decide` and the reader's pass (`hubfacts.build_due`) decide in two threads
+of the hub (Review 2 of #2083 at aa7aca36)."""
+_TRIED_LOCK = threading.Lock()
 
 _FINISHED_PULLS = (
     "SELECT p.repo_id, p.number, f.built_at FROM hub.core_pull p"
@@ -146,17 +150,24 @@ def _ordered_only(answer: dict[str, Any], events: list[str]) -> bool:
 
 
 def _remember(key: Key, built: datetime, now: datetime) -> None:
-    if len(TRIED) >= TRIED_MAX and key not in TRIED:
-        TRIED.clear()
-    TRIED[key] = (built, now + timedelta(seconds=TRIED_SECONDS))
+    with _TRIED_LOCK:
+        if len(TRIED) >= TRIED_MAX and key not in TRIED:
+            TRIED.clear()
+        TRIED[key] = (built, now + timedelta(seconds=TRIED_SECONDS))
+
+
+def _forget(key: Key) -> None:
+    with _TRIED_LOCK:
+        TRIED.pop(key, None)
 
 
 def _left_alone(now: datetime) -> list[tuple[Key, datetime]]:
     """The links the hub leaves alone now (`TRIED`) with the build they were decided on; the expired ones are dropped,
     so at most the links decided in the last `TRIED_SECONDS` remain."""
-    for key in [key for key, (_built, until) in TRIED.items() if until <= now]:
-        del TRIED[key]
-    return [(key, built) for key, (built, _until) in TRIED.items()]
+    with _TRIED_LOCK:
+        for key in [key for key, (_built, until) in TRIED.items() if until <= now]:
+            del TRIED[key]
+        return [(key, built) for key, (built, _until) in TRIED.items()]
 
 
 def _candidates(
@@ -238,7 +249,7 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[tuple[UUID, int]
         if events is None:
             _remember(key, built, now)
             continue
-        TRIED.pop(key, None)
+        _forget(key)
         handed += 1
         for event in events:
             metrics.count(event)
