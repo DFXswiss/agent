@@ -9,12 +9,14 @@ import json
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
 from agent_hub import vm_size
-from agent_hub.billing import prices
+from agent_hub.billing import cli, prices
+from agent_hub.config import HubConfig, parse_model_catalog
 from tests.platform.hub.billing.support import Bill, package_list, price_list
 from tests.platform.hub.orgs.support import new_id
 
@@ -166,15 +168,35 @@ def test_the_list_of_2026_12_14_is_valid_and_names_no_start() -> None:
     assert prices.runtime_charge(parsed, _held(12), HOUR_MS) == 12 * PER
 
 
-def test_the_list_of_2026_12_22_adds_the_two_5_6_models_at_their_catalog_prices() -> None:
-    """The list of 2026-12-14 with `claude-opus-5-6` and `claude-sonnet-5-6` added at the list prices the model catalog
-    names for them; no start of its own, everything else unchanged."""
-    added = ("claude-opus-5-6", "claude-sonnet-5-6")
+def test_the_list_of_2026_12_22_names_every_dfx_model_of_the_catalog_at_its_catalog_price() -> None:
+    """The list of 2026-12-14 with every model the example catalog (the hub's catalog of a release) offers through DFX
+    access and that list lacked - `claude-opus-5-6`, `claude-sonnet-5-6` and ten older models - added at the catalog's
+    prices, so `agent-hub billing price-list add` takes it (`cli.missing_models` finds none); no start of its own,
+    everything else unchanged."""
     new = json.loads((REPO / "docs/platform/billing/price-list-2026-12-22.json").read_text(encoding="utf-8"))
     before = json.loads((REPO / "docs/platform/billing/price-list-2026-12-14.json").read_text(encoding="utf-8"))
     catalog = json.loads((REPO / "contracts/model-catalog.example.json").read_text(encoding="utf-8"))
     parsed = prices.parse(new)
     assert parsed.valid_from is None
+    config = cast(HubConfig, SimpleNamespace(model_catalog=parse_model_catalog(catalog)))
+    assert cli.missing_models(config, parsed) == []
+    added = cli.missing_models(config, prices.parse(before))
+    assert added == sorted(
+        [
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+            "claude-fable-5-1",
+            "claude-fable-5",
+            "claude-opus-5",
+            "claude-opus-4-8",
+            "claude-opus-4-7",
+            "claude-opus-4-6",
+            "claude-opus-4-5",
+            "claude-sonnet-5",
+            "claude-sonnet-4-6",
+            "claude-haiku-4-5",
+        ]
+    )
     assert set(parsed.models) == set(prices.parse(before).models) | set(added)
     for model in added:
         assert new["tokens"]["models"][model] == catalog["models"][model]["price_per_mtok"]

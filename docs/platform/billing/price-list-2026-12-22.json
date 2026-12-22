@@ -13,7 +13,17 @@
       "claude-opus-5-6": { "input": 4.0, "output": 20.0, "cache_read": 0.2, "cache_write": 5.0 },
       "claude-sonnet-5-6": { "input": 2.0, "output": 10.0, "cache_read": 0.1, "cache_write": 2.5 },
       "claude-haiku-5-5": { "input": 0.1, "output": 0.5, "cache_read": 0.01, "cache_write": 0.125 },
-      "claude-fable-5-2": { "input": 8.0, "output": 40.0, "cache_read": 0.2, "cache_write": 10.0 }
+      "claude-fable-5-2": { "input": 8.0, "output": 40.0, "cache_read": 0.2, "cache_write": 10.0 },
+      "claude-fable-5-1": { "input": 10.0, "output": 50.0, "cache_read": 0.25, "cache_write": 12.5 },
+      "claude-fable-5": { "input": 10.0, "output": 50.0, "cache_read": 1.0, "cache_write": 12.5 },
+      "claude-opus-5": { "input": 5.0, "output": 25.0, "cache_read": 0.5, "cache_write": 6.25 },
+      "claude-opus-4-8": { "input": 5.0, "output": 25.0, "cache_read": 0.5, "cache_write": 6.25 },
+      "claude-opus-4-7": { "input": 5.0, "output": 25.0, "cache_read": 0.5, "cache_write": 6.25 },
+      "claude-opus-4-6": { "input": 5.0, "output": 25.0, "cache_read": 0.5, "cache_write": 6.25 },
+      "claude-opus-4-5": { "input": 5.0, "output": 25.0, "cache_read": 0.5, "cache_write": 6.25 },
+      "claude-sonnet-5": { "input": 2.0, "output": 10.0, "cache_read": 0.2, "cache_write": 2.5 },
+      "claude-sonnet-4-6": { "input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 3.75 },
+      "claude-haiku-4-5": { "input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_write": 1.25 }
     },
     "default": { "input": 8.0, "output": 40.0, "cache_read": 0.2, "cache_write": 10.0 }
   },
@@ -22,5 +32,5 @@
     "mac_packages": 12,
     "mac_minimum_hours": 24
   },
-  "note": "The list of 2026-12-14 with the two models of 2026-12-22 added: claude-opus-5-6 and claude-sonnet-5-6 at the provider's list prices read on 2026-12-22 (platform.claude.com/docs/en/about-claude/pricing: Opus 5.6 input 4, output 20, 5-minute cache write 5, cache read 0.20; Sonnet 5.6 input 2, output 10, 5-minute cache write 2.50, cache read 0.10 USD per Mtok), the same as their 5.5 models. Everything else as 2026-12-14. Not in force."
+  "note": "The list of 2026-12-14 plus every model the example catalog offers through DFX access that it lacked: claude-opus-5-6 and claude-sonnet-5-6 (provider list prices of 2026-12-22) and ten older models, all at the catalog's prices, so price-list add takes it. Everything else as 2026-12-14. No valid_from: billing is off and no list is in force; it is added only with the owner's order to switch billing on, or where a list is already in force."
 }
