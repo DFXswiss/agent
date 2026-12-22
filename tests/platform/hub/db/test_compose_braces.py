@@ -29,6 +29,24 @@ OTHER_BRACES = {
     "20261218190123_audit_target": "`GET /v1/orgs/{org}/audit`",
     # the same route in the comment of the target window's expression indexes (Review 2 of #1687 and of #1709)
     "20261218203702_audit_target_action": "`GET /v1/orgs/{org}/audit` with `target` reads at most a window",
+    # later routes named in comments and quantifiers of checks, which no entry listed yet: the test failed on develop
+    # from 20261218133619_central_build_external on (found by Review 1 of #1851, A38 rule 5)
+    "20261218133619_central_build_external": "'^sha256:[0-9a-f]{64}$'",
+    "20261218173012_audit_read_wait": "`GET /v1/orgs/{org}/audit/verify`",
+    "20261219082502_core_pull_intent_org_recorded": "`GET /v1/orgs/{org}/pr-intents`",
+    "20261219114809_github_app_installation": "`PUT /v1/github-identities/{id}/installation`",
+    "20261219165955_deploy_mailbox": "`GET /v1/workgroups/{wg}/deploy-targets`",
+    "20261219171500_merge_request_blockers": "'^[a-z][a-z0-9_]{0,39}(,[a-z][a-z0-9_]{0,39})*$'",
+    "20261219184500_audit_task_rare": "`GET /v1/tasks/{task}`",
+    "20261219191839_review_claim_model": "'^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$'",
+    "20261219191842_core_pull_open_history": "`GET /v1/orgs/{org}/pulls/open-counts`",
+    "20261221090500_audit_wait_writes": "`PUT /v1/orgs/{org}/pull-overview`",
+    "20261221090532_github_app_head_read_installation": "`PUT /v1/github-identities/{id}/head-read-installation`",
+    "20261221094500_audit_wait_open_action": "`PUT /v1/orgs/{org}/pull-overview`",
+    "20261221113000_audit_wait_head_read": "`PUT /v1/github-identities/{id}/head-read-installation`",
+    "20261221135740_merge_operation": "'^[a-z0-9._-]{1,100}/[a-z0-9._-]{1,100}$'",
+    "20261221172108_core_review_model": "'^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$'",
+    "20261221213000_github_delivery_raw": "'^[A-Za-z0-9-]{1,64}$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

@@ -28,7 +28,8 @@ The child is otherwise an ordinary subagent of the task (`agent_hub.operations.c
 session reads it before the task's pin (`SESSION_PIN`): the access decision and the quota keys
 (`agent_hub.models.access`, `agent_hub.models.limits`), the device state (`agent_hub.sessions.device_state`), the relay
 (`agent_hub.central.relay`), the outside claims of production logs (`agent_hub.loki.service`), and the placement of the
-child, which goes only to a device that announces the program's runtime (`agent_hub.operations.placement.device_for`).
+child, which goes only to another device than its parent's that announces the program's runtime and `capacity.move`
+(`agent_hub.operations.placement.device_for`, ADR-1882 amendment of 2026-12-21).
 The child sees only what its parent hands it in the prompt and what its `review` profile reads; it opens no record of
 the parent's family and copies no credential: its access is the owner's own record of the family, opened like that of
 any session of the program.

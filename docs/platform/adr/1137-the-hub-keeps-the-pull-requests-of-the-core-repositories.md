@@ -123,6 +123,9 @@ Reads are coalesced per pull request: at most one read per 3 seconds; a delivery
 The hub's job `pulls.reconcile` reads every listed repository completely every 60 seconds, the repositories spread evenly over the minute: every open pull request (100 per page) with the state fields, the head's CI rollup, the comment count and the merge state, the heads and CI of the listed branches and the count of open issues.
 A pull request whose state fields differ from the stored ones is read in full; one the hub holds open but GitHub no longer lists is read by number and stored `merged` or `closed` with its time and who merged it.
 So a lost delivery is corrected within 60 seconds, and without any webhook the data is at most about 65 seconds old.
+Amended on 2026-12-22: the reconciliation runs in the job `pulls.read`, and no job is named `pulls.reconcile`.
+Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes that the stored delivery carries the fact, so the reads this section queues after a delivery end, except the merge state.
+It also proposes that a lost delivery is found on GitHub's list of deliveries within 90 seconds and that this reconciliation becomes the anchor of its section 7.
 
 **The merge state.**
 GitHub answers `UNKNOWN` while it computes the merge state.
@@ -336,6 +339,7 @@ The documents of these rules are changed with this ADR (pull request #1137): `KO
 - **A personal access token of a machine user**: broader than the App's per-repository read permissions, bound to an account, not rotated by GitHub.
 - **Webhooks only, without reconciliation**: a lost delivery would stay wrong until the next change; the merge state is never delivered by a webhook.
 - **Storing only the deliveries' payloads**: the merge state, the CI rollup and the review results are in no payload.
+  Amended on 2026-12-22: only the merge state is in no payload; the CI rollup follows from the `check_run`, `check_suite` and `status` deliveries and the review results from the `issue_comment` deliveries, which [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes to use.
 - **The list as a database table edited by an admin**: the owner requires every core repository without a manual step; the document is the one place that declares them.
 
 ## Consequences

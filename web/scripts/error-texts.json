@@ -287,6 +287,18 @@
       "action": "Melde es dem Betreiber des Hubs."
     }
   },
+  "confirmation_required": {
+    "en": {
+      "title": "Confirmation needed",
+      "body": "This step of the person needs your confirmation of exactly this request with your passkey.",
+      "action": "Confirm it under Settings, Confirmations, then repeat the request."
+    },
+    "de": {
+      "title": "Bestätigung nötig",
+      "body": "Dieser Schritt der Person braucht deine Bestätigung genau dieser Anfrage mit deinem Passkey.",
+      "action": "Bestätige sie unter Einstellungen, Bestätigungen, und wiederhole dann die Anfrage."
+    }
+  },
   "combination_fixed": {
     "en": {
       "title": "Agent of the task is fixed",

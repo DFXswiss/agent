@@ -1,0 +1,157 @@
+"""Every open pull request of the overview repositories answers within 100 ms (KONZEPT E-87, ADR-1191 section 6;
+ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md): `GET /v1/orgs/{org}/pulls/open-all` as the one page "Pull
+Requests" reads it, at a production-like volume - 7 repositories of the setting with 50 open pull requests each (350:
+every state, drafts, release pull requests, linked to tasks of three persons, by their title or to no task) and 2,000
+ended ones each (14,000 of closed history), beside 3,000 closed tasks of the persons.
+
+Measured, `ROUNDS` times each: every page of the feature list in each of the four orders (the "Load all" of the page),
+the release list, each state, each age, each person and `none`, and each repository - every single request through the
+hub app as a member's signed request, from the client's call to its answer. Every request and every statement of the
+route the hub records (`agent_hub.http.timing`) must hold the bound - no percentile and no second round (ADR-1191
+section 2). The test prints the figures a pull request names: the requests, the slowest request at the client and at the
+hub, and the slowest statement with its text. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests
+marked `timing`")."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.http import limits, timing
+from agent_hub.pulls import every
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.quiet import quiet
+
+REPOS, OPEN, ENDED, HISTORY = 7, 50, 2000, 3000
+ROUNDS = 3
+BOUND_MS = 100.0
+ROUTE = "GET /v1/orgs/{org}/pulls/open-all"
+V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
+SEED = f"""
+INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reconciled_at, reader, reconcile_seconds)
+SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s, %(now)s, %(now)s, 'ok', 60 FROM generate_series(1, {REPOS}) r;
+INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
+  created_at, updated_at, changed_at, ci, mergeable, mergeable_current, review1_result, review1_head_sha,
+  review1_on_head, review2_result, review2_head_sha, review2_on_head, class, counted, merge_ready, release, read_at,
+  written_by, merged_at, closed_at)
+SELECT {V7}, %(org)s, r.id, n,
+  CASE WHEN n %% 5 = 0 THEN %(prefix)s || ' - Pull ' || n ELSE 'Pull ' || n END, 'author-' || (n %% 9),
+  n %% 7 = 0, ARRAY['label'], CASE WHEN n <= {ENDED} THEN (CASE WHEN n %% 3 = 0 THEN 'closed' ELSE 'merged' END)
+  ELSE 'open' END, CASE WHEN n %% 25 = 1 THEN 'staging' ELSE 'develop' END,
+  CASE WHEN n %% 25 = 1 THEN 'develop' ELSE 'feature-' || n END, repeat('b', 40),
+  %(now)s - make_interval(hours => n %% 900), %(now)s, %(now)s - make_interval(mins => n %% 600),
+  (ARRAY['success', 'failure', 'pending', 'none'])[1 + n %% 4], CASE WHEN n %% 11 = 0 THEN 'conflict' ELSE 'clean' END,
+  n %% 13 <> 0, CASE WHEN n %% 3 = 0 THEN 'defects' ELSE 'no_defect' END, repeat('b', 40), n %% 2 = 0, 'no_defect',
+  repeat('b', 40), n %% 4 = 0, 'waiting', n %% 25 <> 1, n %% 8 = 0 AND n %% 7 <> 0 AND n %% 11 <> 0, n %% 25 = 1,
+  %(now)s, 'reconcile', CASE WHEN n <= {ENDED} AND n %% 3 <> 0 THEN %(now)s END,
+  CASE WHEN n <= {ENDED} THEN %(now)s END
+FROM hub.core_repo r CROSS JOIN generate_series(1, {ENDED + OPEN}) n WHERE r.org_id = %(org)s;
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at)
+SELECT {V7}, %(org)s, %(wg)s, (ARRAY[%(reader)s, %(writer)s, %(admin)s]::uuid[])[1 + g %% 3], 'closed', %(now)s,
+  %(now)s, %(now)s, %(now)s FROM generate_series(1, {HISTORY}) g;
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+VALUES (%(reader_task)s, %(org)s, %(wg)s, %(reader)s, 'working', %(now)s, %(now)s, %(now)s),
+  (%(writer_task)s, %(org)s, %(wg)s, %(writer)s, 'working', %(now)s, %(now)s, %(now)s),
+  (%(admin_task)s, %(org)s, %(wg)s, %(admin)s, 'working', %(now)s, %(now)s, %(now)s);
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)
+SELECT {V7}, %(org)s, p.repo_id, p.number,
+  (ARRAY[%(reader_task)s, %(writer_task)s, %(admin_task)s]::uuid[])[1 + p.number %% 3], {V7}, 'created', 'operation',
+  %(now)s
+FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number %% 5 <> 0 AND p.number %% 4 <> 3;
+ANALYZE hub.core_repo, hub.core_pull, hub.task, hub.core_pull_task
+"""
+SEEDED = ("hub.core_repo", "hub.core_pull", "hub.task", "hub.core_pull_task")
+"""The tables `SEED` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
+SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
+
+
+def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> dict[str, str]:
+    """The volume of the module docstring and the setting of its 7 repositories; the three persons by name."""
+    scene = desk.scene
+    titled = "abcdef01-0000-7000-8000-000000000001"
+    people = {"reader": str(scene.reader.id), "writer": str(scene.writer.id), "admin": str(scene.admin.id)}
+    params = {
+        "org": scene.org,
+        "wg": scene.wg,
+        "now": desk.hub.clock(),
+        "prefix": titled[:8],
+        "reader_task": titled,
+        "writer_task": "abcdef02-0000-7000-8000-000000000002",
+        "admin_task": "abcdef03-0000-7000-8000-000000000003",
+        **people,
+    }
+    for statement in SEED.split(";"):
+        owner.execute(statement, params)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    assert scene.admin.browser.put(f"/v1/orgs/{scene.org}/pull-overview", json={"repos": SETTING}).status_code == 200
+    return people
+
+
+@pytest.mark.timing
+def test_every_request_of_every_open_pull_request_stays_below_100_ms(
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(limits.PER_MINUTE, "session", 100_000)
+    scene = desk.scene
+    people = seed(desk, owner, migrated_db)
+    path = f"/v1/orgs/{scene.org}/pulls/open-all"
+
+    def pages(query: dict[str, str]) -> tuple[list[dict[str, Any]], int, list[float]]:
+        """Every page of one list: its rows, its total and the time of each request in ms."""
+        rows: list[dict[str, Any]] = []
+        took: list[float] = []
+        after: str | None = None
+        total = -1
+        while True:
+            start = time.perf_counter()
+            response = scene.reader.browser.get(path, params={**query, **({"after": after} if after else {})})
+            took.append((time.perf_counter() - start) * 1000)
+            assert response.status_code == 200, response.text
+            answer = response.json()
+            rows += answer["pulls"]
+            total = answer["total"]
+            after = answer["next"]
+            if after is None:
+                return rows, total, took
+
+    queries: list[dict[str, str]] = [{"sort": sort} for sort in every.SORTS]
+    queries += [{"kind": "release"}]
+    queries += [{"state": state} for state in every.STATES]
+    queries += [{"age": age} for age in every.AGES]
+    queries += [{"person": person} for person in (*people.values(), "none")]
+    queries += [{"repo": repo} for repo in SETTING]
+    # the warm-up, not measured: the lists agree with their totals and with the counts of the overview
+    whole, total, _took = pages({})
+    release, release_total, _took = pages({"kind": "release"})
+    assert (len(whole), total, len(release), release_total) == (total, REPOS * (OPEN - 2), release_total, REPOS * 2)
+    counts = scene.reader.browser.get(f"/v1/orgs/{scene.org}/pulls/open-counts").json()
+    assert counts["total"] == total + release_total
+    assert {row["state"] for row in whole} == set(every.STATES)
+    for query in queries:
+        rows, found, _took = pages(query)
+        assert len(rows) == found, query
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    took: list[float] = []
+    for _ in range(ROUNDS):
+        for query in queries:
+            took += pages(query)[2]
+    snapshot = figures.snapshot()
+    statements = [kept for kept in snapshot.statements if kept.owner == ROUTE]
+    longest = max(statements, key=lambda kept: kept.largest)
+    hub = max(route.largest for route in snapshot.routes if f"{route.method} {route.route}" == ROUTE)
+    # the figures of the pull request's text and the hub call inventory
+    print(
+        f"{ROUTE}: {len(took)} requests of {len(queries)} lists over {REPOS * OPEN} open and {REPOS * ENDED} ended pull"
+        f" requests; slowest {max(took):.1f} ms at the client, {hub * 1000:.1f} ms at the hub;"
+        f" {sum(kept.count for kept in statements)} statements, the longest {longest.largest * 1000:.1f} ms"
+        f" ({longest.shape.text!r})"
+    )
+    assert snapshot.failures == 0
+    assert max(took) <= BOUND_MS, f"a request took {max(took):.1f} ms ({sorted(took)[-10:]})"
+    assert hub * 1000 <= BOUND_MS, f"a request took {hub * 1000:.1f} ms at the hub"
+    assert longest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {longest}"
