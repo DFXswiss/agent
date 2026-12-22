@@ -1048,6 +1048,7 @@ and says what it ended.
 way of working to a task (for example `a38`).
 None is ever on by itself; choose one only when your user asks for it.
 The one exception is `coordinator`: while the hub has the switch `coordinator_default` on (`src/agent_hub/features.json`), `task create` names it with the task unless you give `--no-coordinator`, as the task form shows it ticked (ADR-1417, addendum "The chosen default").
+As a main orchestrator made from a session you may not choose a mode: there the hub refuses it, and `task create` then creates the task without the default's `coordinator`, so the default never makes it fail.
 
 ```sh
 agent-platform modes list                                         # the catalogue: one line per mode, what it needs

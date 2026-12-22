@@ -540,22 +540,28 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
         interval = monitors.interval_seconds(args.monitor) if args.monitor else None
     chosen = handling.chosen(account, args.handling, handling.STARTED)
     try:
-        created = tasks.task_create(
-            account,
-            args.wg,
-            text_argument(args, context),
-            args.device,
-            args.vm,
-            auto=args.auto,
-            github_identity=args.github_identity,
-            modes=automerge.with_auto_merge(
-                coordinatordefault.with_coordinator(account, modes, args.no_coordinator), args.auto_merge
-            ),
-            task=args.id,
-            model_id=args.model,
-            blobs=tasks.attached(account, args.attach) if args.attach else None,
-            handling=chosen,
-        )
+        text = text_argument(args, context)
+        blobs = tasks.attached(account, args.attach) if args.attach else None
+
+        def attempt(named: list[str] | None) -> dict[str, Any]:
+            return tasks.task_create(
+                account,
+                args.wg,
+                text,
+                args.device,
+                args.vm,
+                auto=args.auto,
+                github_identity=args.github_identity,
+                modes=named,
+                task=args.id,
+                model_id=args.model,
+                blobs=blobs,
+                handling=chosen,
+            )
+
+        # the coordinator default never fails a creation that succeeds without it (`coordinatordefault.create`)
+        given = automerge.with_auto_merge(modes, args.auto_merge)
+        created = coordinatordefault.create(account, given, args.no_coordinator, attempt)
     except PlatformError as error:
         created = _created_before(account, args, error)
     return created if interval is None else monitors.set_interval(account, created, interval)

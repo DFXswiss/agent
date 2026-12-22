@@ -1434,6 +1434,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-32](../KONZEPT.md#e-32)
   - Rule (short): Nothing runs on the user's computer except at most a Claude session that steers agent.dfx.swiss; everything local today (the `agent` tool with ledger, coordinator, A38, AI accounts, `knock` and dashboard, the legacy hub, the tooling that builds, checks,
     merges and releases the platform) becomes a working mode of the platform that is chosen per session or task – by a sentence in the prompt, in the web client or with the agent tool – never forced and never on by default, and is then carried out completely;
+    the one exception is the preselected `coordinator` of the owner's order of 2026-12-21, still the creating person's choice ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The chosen default");
     the accesses these need (Apple signing, server access, mailboxes, subscriptions) move along without asking, services on the computer that do not come from this repository stay out.
   - Status: offen
   - Where: [ADR-098](../adr/098-working-modes.md) (KOR-72; build packages in its §9)

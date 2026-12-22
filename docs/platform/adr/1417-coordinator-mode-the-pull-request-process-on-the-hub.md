@@ -338,12 +338,15 @@ DFXswiss/agent#1899 - both reviews clean, checks green - got no closing job, and
 ## Addendum 2026-12-22: the chosen default
 
 The owner's order of 2026-12-21 in the task "Coordinator mode end to end", the later decision the owner decisions of 2026-12-16 left open: "Turn the mode on for every task by default".
-It stays within ADR-098 section 2 and KONZEPT E-32 (no mode is ever on by itself): the default is a choice the creating person sees and makes, never one the hub makes.
+It amends KONZEPT E-32 for this one mode ("auch nicht über eine Voreinstellung", recorded there as the addendum of 2026-12-21): `coordinator` may be preselected.
+No mode is on by itself still (ADR-098 section 2): the default is a choice the creating person sees and makes, never one the hub makes.
 
 - Behind the feature switch `coordinator_default` (`src/agent_hub/features.json`, contracts/changes/COORDINATOR-DEFAULT.md); the hub only publishes it in `GET /v1/config`.
 - While it is on, the field "Working modes" of a new task in the web client starts with `coordinator` ticked whenever the hub's catalogue offers it (`web/src/ui/composer/Composer.tsx`, `defaultModes`).
   The person sees it and may untick it; the first change makes the field the person's own, and what is ticked at the send goes with the task as `modes`.
 - While it is on, the agent tool's `task create` names `coordinator` with the task unless `--no-coordinator` is given (`src/agent_platform/coordinatordefault.py`); the answer names it among the task's modes.
+- The default never makes a `task create` fail that succeeds without it: an agent that acts as a platform session (a main orchestrator made from a session, ADR-082 section 6) may not choose a mode, and the hub refuses the whole creation with `mode_needs_instruction`; then the tool creates the task once more without the default's `coordinator`, which the refused request had not created.
+  A `coordinator` the person named is the person's own and stays refused for such an agent; the user's hosted orchestrator chooses for its user and keeps the default.
 - The hub switches the mode on at the task's creation as that person's choice (ways `web` and `tool`, ADR-098 section 3), audited `task.mode_on` as before.
 - Every other way to create a task is unchanged and chooses no mode: `task capture`, a task a sentence of an instruction creates, a task the hub creates.
 - A task that already exists keeps its modes; the switch changes nothing for a running task.

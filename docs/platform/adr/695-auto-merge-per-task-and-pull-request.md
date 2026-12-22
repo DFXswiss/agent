@@ -74,7 +74,7 @@ What exists and what this concept builds on:
 - **Per task:** the working mode `auto_merge` ([ADR-098](098-working-modes.md)).
   While it is on, every pull request
   the task opened or linked is a candidate.
-  Like every mode it is never on by default and only a person switches it on
+  It is never on by default and only a person switches it on
   (web, agent tool, or the verified words of an instruction through `task.mode`); a session may switch it off.
   Since the owner decision of 2026-12-14 the mode adds nothing: every link is a candidate without it (addendum below).
 - **Per pull request:** a setting on the platform's pull request link: `on`, `off` or `inherit` (the default).
