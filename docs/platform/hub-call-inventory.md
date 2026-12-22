@@ -56,6 +56,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1738: `POST /v1/workgroups/{wg}/merge-orders` and its `.../{order}/end` are the violation [V22](#v22) as well, until then held in M35 and M36.
 - The reasons: a new order took 123.6 and 110.0 ms on GitHub's runners on develop 23f7b0cd, the end of an order up to 270.4 ms on a work VM with a delayed disk; `GET /v1/workgroups/{wg}/merge-orders` holds as [M34](#m34).
 - Since #1845: `PUT /v1/tasks/{task}/placement` is partly measured as [P10](#p10) (one row more partly measured and one fewer not measured than the counts above say).
+- Since #2049: the open call `POST /v1/device/loki/query` is partly measured as well, [P11](#p11) (one row more partly measured than the counts above say; it stays an open call).
 - Since #1844: `POST /v1/github/webhooks`, until then not measured, is the violation [V50](#v50) (counted above): requests over 100 ms in bursts on a work VM.
 - Since #1754: the new route `GET /v1/orgs/{org}/pr-intents` (ADR-1661, behind `hub_pr_orchestration`) holds as [M57](#m57); the counts above leave it out.
 - Since #1751: the two routes of the merge constraints the hub keeps (`GET` and `PUT /v1/workgroups/{wg}/merge-constraints`; no device route, KONZEPT E-88), the statements of the executor's check and auto-merge's read of the workgroups it hands over hold as [M60](#m60).
@@ -2268,6 +2269,19 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - Partly measured, because the scene has no waiting main session: the request still re-runs the scheduler for every waiting main session of the workgroup, each reading every candidate, so its time grows with them, on `develop` and with #1845 alike (Review 2 of #1845); that case is not measured, and the route is not held until it is.
 - #1845 named it P9, which #1827 took on `develop` first; the ID is P10.
 
+### P11
+
+- Call: `POST /v1/device/loki/query`, an open call of ADR-1191 section 5 (a call to the log store inside the request); #2049 adds one statement on its refusal path (`agent_hub.loki.service.REALLY_OUTSIDE`).
+- Volume: 200,030 rows of `hub.session` (40,030 not ended) over 20,001 tasks, the queried task with 30 sessions that have not ended; analyzed before the first timed request.
+- Measured: 2026-12-22 by #2049 at the hub with `HubTime` of `tests/platform/hub/scheduler/test_runner_version_timing.py` (from the request handed to the application to the last byte of its answer), 200 requests per path after 20 warm ones, on one 1-core work VM with PostgreSQL 16.
+- The measurement was copied into the clone and not committed; the log store is the suite's double (`tests/platform/hub/loki/support.LogStore`), so the store's own time is not in the figures.
+- Sides: before is `develop` fdbfe1de (the base of #2049), after is the head of #2049; median, p99 and slowest in ms.
+- Admitted, every access known: 3.40, 5.01, 8.92 before and 3.74, 4.69, 5.01 after.
+- Refused, one session's access not reported yet: 2.12, 2.89, 3.44 before (final) and 2.31, 3.37, 4.15 after (retryable).
+- `EXPLAIN (ANALYZE, BUFFERS)` on the same volume: `OUTSIDE` and `REALLY_OUTSIDE` each an index scan on `task_id`, 0.013 and 0.016 ms.
+- 0 of the 800 requests over 100 ms.
+- Partly measured: the request to the real log store (up to 20 s, the reason section 5 lists the call) is not measured, and neither are the other refusals.
+
 ## Findings
 
 These are listed as the owner asked; they are no calls of their own.
@@ -2566,7 +2580,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/device/host/request` | device | long_poll | open, section 5 |
 | GET | `/v1/device/logs` | device | plain | not measured |
 | POST | `/v1/device/loki/claim` | device | plain | not measured |
-| POST | `/v1/device/loki/query` | device | plain | open, section 5 |
+| POST | `/v1/device/loki/query` | device | plain | open, section 5; partly measured [P11](#p11) |
 | GET | `/v1/device/mailboxes` | device | plain | not measured |
 | PUT | `/v1/device/mailboxes/{id}` | device | plain | not measured |
 | POST | `/v1/device/mailboxes/{id}/use` | device | plain | not measured |
