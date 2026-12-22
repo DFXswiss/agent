@@ -640,12 +640,12 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("direct_message", "direct_message_no_truncate", "A", 2 | 32, "direct_message_kept"))
     # and a work log that is only voided, once, never changed or deleted, also under replication (ADR-906 section 9,
     # migration 20261214072516_work_logs; 8 = delete, 16 = update)
-    expected.append(("work_log", "work_log_kept", "A", 1 | 2 | 8 | 16, "work_log_kept"))
     # and the time spent on its task kept on the task's row after the insert of logs and after their void, once per
     # statement over its transition tables, also under replication (ADR-1191, migration
     # 20261222131500_task_spent_seconds; no 1 = per statement, 4 = insert, 16 = update)
     expected.extend(
         [
+            ("work_log", "work_log_kept", "A", 1 | 2 | 8 | 16, "work_log_kept"),
             ("work_log", "work_log_spent", "A", 4, "work_log_spent"),
             ("work_log", "work_log_spent_void", "A", 16, "work_log_spent"),
         ]
