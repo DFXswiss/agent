@@ -972,6 +972,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   soll alles zentral“ (zum Dashboard der Abos, [E-30](#e-30))
 - **Bezug:** ergänzt [E-30](#e-30), [E-07](#e-07) und [§4 Punkt 2](#k-4-b2); Zugänge einer Person werden nur nach
   ihrem ausdrücklichen Schalten genutzt.
+  **Geändert 2026-12-21** ([ADR-1907](adr/1907-an-admins-private-organization-uses-the-organizations-accesses.md), hinter dem Schalter `admin_private_accesses`): Solange der Schalter an ist, dient die Freigabe eines Mitglieds für eine Organisation auch der privaten Organisation jedes aktiven Admins dieser Organisation, ohne dass das Mitglied sie nennt.
+  Die Freigabe nennt weiter nur die Organisation; wer das nicht will, zieht die Freigabe für sie zurück.
 - **Umsetzung:** gebaut – [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69): mehrere
   Anmeldungen je Inhaber und Messung, Verwendung je Abo und Umzug von den Token-Dateien; die Ansicht in der
   Oberfläche: [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68); Anmeldung auf der Seite „Meine Abos“ („Abo
