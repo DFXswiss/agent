@@ -32,6 +32,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1831: `GET /v1/orgs/{org}/pulls/open-history` holds as [M64](#m64); #1828 counted its row when it took `develop` 874d6cd5, and the counts above include it.
 - Since #2021: the new route `GET /v1/orgs/{org}/pulls/open-all` (behind its switch) holds as [M68](#m68); the counts above leave it out.
 - #1828 named its entry of `open-list` M61 until it took `develop` 2ae70ad8 (#1830 had taken M61 first); the ID is M63.
+- Since #2058: the statements of the hub job `capacity.rebalance` (no route) are the finding [F3](#f3), the wait for the audit lock that production showed on 2026-12-22; the counts above leave it out.
 - Since #1890: the new route `PUT /v1/github-identities/{id}/head-read-installation` (behind its switch) is the violation [V59](#v59), measured with a held audit lock; the counts above leave it out.
 - Since #1762: `POST /v1/orgs/{org}/merge-managers` and `POST /v1/orgs/{org}/merge-managers/{manager}/end` are the violation [V53](#v53), until then held in [M52](#m52); the counts above hold it.
 - Since #1891: `GET /v1/monitoring/overview` is the violation [V57](#v57), until then held in M17; the counts above hold it.
@@ -39,10 +40,11 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1907: `GET /v1/orgs/{org}/models` and `GET /v1/orgs/{org}/quotas` hold as [M69](#m69) (two rows more held and two fewer not measured than the counts above say).
   The figures over 100 ms of the access decision that #1907 measured are added to the violations [V6](#v6), [V7](#v7) and [V33](#v33), the figures of the `usage` item it changes to [V2](#v2) and of the explanation of a session it changes to [V4](#v4), before and after - rows that were violations already.
 - #1907 named its entry M65 until it took `develop` 919f25a7 (#1948 had taken M65 first), then M66 until it took `develop` 6019ed73 (#1811 and #1840 had taken M66 and M67 first), then M68 until it took `develop` aecc2288 (#2021 had taken M68 first); the ID is M69.
-- Since #2025: `GET /v1/monitoring/runner-hours` is the violation [V60](#v60), until then held in M18; `POST /v1/device-requests`, until then not measured, is the violation [V61](#v61); `PUT /v1/tasks/{task}/modes/{mode}`, until then partly measured in [P8](#p8), is the violation [V62](#v62); all three measured on CI in release suites run 51039713383, and the counts above leave them out.
+- Since #2025: `GET /v1/monitoring/runner-hours` is the violation [V64](#v64) (V60 until #2052), until then held in M18; `POST /v1/device-requests`, until then not measured, is the violation [V61](#v61);
+  `PUT /v1/tasks/{task}/modes/{mode}`, until then partly measured in [P8](#p8), is the violation [V62](#v62); all three measured on CI in release suites run 51039713383, and the counts above leave them out.
 - Since #1851: `GET /v1/tasks/{task}` is the violation [V60](#v60), until then held in M26 (its figures now in V60), because its newest model switch (statement 283a68a9c3df) went over 100 ms on a work VM and in production; #1851 repairs it; the counts above hold it.
 - Partly measured: 25 rows (the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls; the rest of [P2](#p2), [P5](#p5) and [P9](#p9) without a request over 100 ms).
-- Not measured: 311 rows besides the 113 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 321 rows (recounted by #2052 from the route table at its head, five of them its pages of [C4](#c4)) besides the 113 open calls without a figure here, among them the 21 pages of [C4](#c4).
 - #1863 named its entries V50 to V52 until it took `develop` 9a84415c (#1844 and #1807 had taken those IDs first), then V53 to V55 until it took `develop` c4647440 (#1762 had taken V53).
 - Since #1863: six device reads that were not measured are the violation [V54](#v54), and the held entries M21 and M33 are the violations [V55](#v55) and [V56](#v56), all measured under one mixed device load on a work VM.
 - These counts are the rows of the section [Routes](#routes) by their state, one block counted by #1745 after the merges of #1496, #1608, #1632, #1697, #1738 and #1741 on 2026-12-19 had left stale blocks of counts beside the one of #1734 and given the IDs V22 to V24 and M53 to more than one entry each.
@@ -2077,9 +2079,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - Without another holder, at the volume above: changed 8.8 / 7.6 / 3.3, the same one again 3.4 / 3.3 / 2.4; the job's statements at most 0.52 ms.
   The call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
 
-### V60
+### V64
 
 - Call: `GET /v1/monitoring/runner-hours` (`range=90d`), the used device capacity per hour of 91 days.
+- #2025 recorded this entry as a second V60, which #1851 had already given `GET /v1/tasks/{task}`; #2052 renumbered it to V64.
 - Until #2025 this entry was M18 (held); a request of the call over 100 ms measured on CI makes it a violation (owner order of 2026-12-19).
 - Volume and measurement: `tests/platform/hub/monitoring/test_test_vm_timing.py`, 20 people with their hours of 91 days in the four kinds of `hub.runner_usage_hour`, its kinds and days, 300 work VMs sampled over the grace, 200,000 rows of `hub.test_vm` and of `hub.ci_vm` each;
   measured on CI in release suites run 51039713383 (below) and by #2025 on that scene in a work VM with 1 core and PostgreSQL 16, 2026-12-22.
@@ -2119,6 +2122,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Cause: not determined; [V38](#v38) shows that a durable `COMMIT` can wait for two flushes of the write-ahead log on a slow flush, which this run did not split.
 - Until #2025 the route was partly measured in [P8](#p8) (slowest 7.6 ms there).
 - Repair: none.
+
+### V60
+
 - Call: `GET /v1/tasks/{task}`, its newest model switch (`agent_hub.tasks.read.model_switch`, statement 283a68a9c3df; [A4](#a4)), until #1851 held in M26.
 - Production 2026-12-19, 17:34-17:38 UTC (live commit 0ebd5e0): 115 of 242 requests over 100 ms, slowest 1,997.4 ms with 1,990.7 ms in the database.
 - The statement alone was 89 times over 100 ms there, slowest 1,961.9 ms.
@@ -2635,6 +2641,26 @@ These are listed as the owner asked; they are no calls of their own.
 - Measured: 2026-12-16 by #1370, against a local hub on loopback.
 - The command as a whole is listed as open in KONZEPT part D by #1370's row, which reached develop with #1370's merge on 2026-12-16, after this file's base a1345c1.
 
+### F3
+
+- What: the statements of the hub job `capacity.rebalance` (no route: every 15 s in every hub process, `agent_hub.capacity.rebalance.run`: the clearing of unanswered release marks, the queue rule of ADR-953, the moves of ADR-631 and the balancing moves of ADR-1452), work package ML-14 of ADR-2020 (`docs/platform/runner-host-inventory.md`, defect d).
+- A job is no call (ADR-1191), so it stands here and not under "Violations"; its statements are held to the same 100 ms.
+- Cells over 100 ms, production of 2026-12-22 (the hub's figures named in the brief of ML-14, not measured by a pull request): the job's `pg_advisory_xact_lock` of the global audit lock (`AUDIT_LOCK`, `rebalance._locked`) waited 150 ms to 2.1 s.
+- Cause: the job took the audit lock with a waiting `pg_advisory_xact_lock` in three places - `rebalance._locked` (every release it asks: ADR-631, ADR-953 through `rebalance.consider`, and the balancing moves), `marks.expire` and the once-per-cooldown read of `stuck.record`.
+  Every audited write of the hub holds that lock until its commit, so the job waited for whichever writer held it, as long as that writer's transaction and commit lasted.
+  A fourth statement waited for a row: the clearing of a stale flag `move_after_turn` in `stuck.consider` updated the task without a lock of its own, so it waited for a task writer that holds the row and then waits for the audit lock (`taskstate.lock_tasks`).
+- Repair: #2058, the job takes the lock only with `pg_try_advisory_xact_lock` (`audit.chain.try_audit_lock`, shared with the auto-fix sweep) and the task row of the stale flag `FOR NO KEY UPDATE SKIP LOCKED` after it (`stuck.clear_stale`).
+  While another transaction holds the audit lock, the step is rolled back (`audit.chain.AuditHeld`) and tried again in a new transaction every 10 ms, at most 1 s per step and 5 s per round (`agent_hub.capacity.steps`); a step that still finds it held is skipped and counted (`metric agent_capacity_rebalance_skipped_total step=<kind>`), and the round goes on with the next item.
+  No timeout, no raised limit and no error: no statement waits, the pauses hold no lock and no connection, and a skipped step leaves nothing behind and is tried again 15 s later.
+- Measured by #2058 on a work VM with 1 core and PostgreSQL 16, a freshly migrated hub database: the three steps called as the job owns them (`timing.attributed`, the hub's own statement figures), 20 calls each, every call sent into a hold of 500 ms of the audit lock by another transaction (20 ms between holds).
+  - Before, the statement of develop c6cef679 (`SELECT pg_advisory_xact_lock(%s)`, shape `a7d32fa8d7cc`) at the three places: 60 of 60 calls over 100 ms, each step's median 496.7 to 498.8 ms and slowest 501.6 to 506.0 ms; the lock statement alone 20 of 20 over per step, slowest 500.8 (`_locked`), 502.2 (`expire`) and 505.3 ms (`record`) - the rest of each hold.
+  - After, #2058 at 2a1821fe (a try only, no retry): each step 20 of 20 calls skipped at once; the lock statement `SELECT pg_catalog.pg_try_advisory_xact_lock(%s)` at most 0.1 ms, the slowest call 0.5 ms; 0 of 60 calls and 0 statements over 100 ms.
+  - After, #2058 with the retries (`steps.Steps.run`, each call one step, the same holds): 60 of 60 steps done in the gap after their hold, none skipped; each step 500.1 to 514.3 ms in all, of it the pauses of about 40 tries of `SELECT pg_catalog.pg_try_advisory_xact_lock(%s)` (each at most 1.0 ms); the slowest statement 3.2 ms, 0 statements over 100 ms.
+    A step's duration is no statement and no request: between its tries it holds no lock and no connection.
+- The timing test `tests/platform/hub/capacity/test_rebalance_lock_timing.py` (the job `timing` of CI) runs whole rounds of the job per kind of its work - short device, unanswered mark, stuck start, stale flag, no room, balancing move - into such holds.
+  It asserts every statement of the owner `job capacity.rebalance` within 100 ms, every kind's work done within three rounds while the holds go on, and no round longer than its retry time and 1 s.
+  CI has not run it yet, so the finding stays open until it does (owner order of 2026-12-19).
+
 ## Statements
 
 Reads of hub.audit that no index of hub.audit fits (the indexes per organization, actor, task, session, workgroup, agent and principal by `seq`, the ones by `at`, and the partial `audit_task_action`, `audit_session_action` and `audit_link_outcome`); each scans every audit row of its task or organization in the worst case.
@@ -2736,10 +2762,11 @@ A search of the routes the app is built from found no other route with a body li
 
 ### C4
 
-- Calls: the pages `index.html` of the 16 routes of `SPA_ROUTES` that entered `develop` after the snapshot fc514f6 of ADR-1191 section 6 and are not measured (81 routes then, 104 now as `test_static_headers.py` asserts after #1828, two of the snapshot's gone).
+- Calls: the pages `index.html` of the 21 routes of `SPA_ROUTES` that entered `develop` after the snapshot fc514f6 of ADR-1191 section 6 and are not measured (81 routes then, 109 now as `test_static_headers.py` asserts after #2052, two of the snapshot's gone).
 - The two pages of the deep link of a pull request entered after them as well and hold as [M40](#m40); so do the two pages `/o/{org}/pulls/repos` and `/o/{org}/pulls/repos/{owner}/{name}` of #1828, which hold as [M62](#m62).
 - Under `/o/{org}`: `GET /costs/value` with `/assumptions`, `/models`, `/people`, `/subscriptions` and `/tasks`, `GET /monitoring/runner-usage`, `GET /pulls/obligations` and `/pulls/people`, `GET /repos/{former}` and `/repos/{owner}/{name}`.
 - Also under `/o/{org}`: `GET /t/{task}/pulls`, `GET /w/{wg}/pulls/obligations` and `/w/{wg}/pulls/people`; and `GET /offers` and `GET /subscriptions/limits/{subscription}`.
+- Since #2052, also under `/o/{org}`: `GET /t/{task}/watchers` and `/t/{task}/worklogs` of WM-17 (#1838), and `GET /topics`, `/topics/all` and `/topics/{topic}` of WM-18, screens of the web client the hub had answered with 404 on a direct load.
 - Why: each answers the whole page file in one answer like the pages section 5 names, but section 5 names the pages of the snapshot only; by section 6 these have the full duty until the owner decides, so they are `not measured` here.
 
 ## Routes
@@ -2823,8 +2850,13 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/o/{org}/t/{task}` | anon | plain | open, section 5 |
 | GET | `/o/{org}/t/{task}/children` | anon | plain | holds [M48](#m48) |
 | GET | `/o/{org}/t/{task}/pulls` | anon | plain | not measured |
+| GET | `/o/{org}/t/{task}/watchers` | anon | plain | not measured |
+| GET | `/o/{org}/t/{task}/worklogs` | anon | plain | not measured |
 | GET | `/o/{org}/tasks` | anon | plain | open, section 5 |
 | GET | `/o/{org}/tasks/all` | anon | plain | open, section 5 |
+| GET | `/o/{org}/topics` | anon | plain | not measured |
+| GET | `/o/{org}/topics/all` | anon | plain | not measured |
+| GET | `/o/{org}/topics/{topic}` | anon | plain | not measured |
 | GET | `/o/{org}/w/{wg}` | anon | plain | open, section 5 |
 | GET | `/o/{org}/w/{wg}/all` | anon | plain | open, section 5 |
 | GET | `/o/{org}/w/{wg}/pulls` | anon | plain | open, section 5 |
@@ -3067,7 +3099,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/monitoring/capacity` | browser | plain | violation [V28](#v28) |
 | GET | `/v1/monitoring/job` | browser | plain | not measured |
 | GET | `/v1/monitoring/overview` | browser | plain | violation [V57](#v57) |
-| GET | `/v1/monitoring/runner-hours` | browser | plain | violation [V60](#v60) |
+| GET | `/v1/monitoring/runner-hours` | browser | plain | violation [V64](#v64) |
 | GET | `/v1/monitoring/runner-usage` | browser | plain | violation [V34](#v34) |
 | GET | `/v1/monitoring/series` | browser | plain | violation [V58](#v58) |
 | GET | `/v1/monitors` | browser | plain | not measured |

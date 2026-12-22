@@ -643,7 +643,7 @@ def end_session(
 
 TAKEOVER_BOUND_SECONDS = 86400
 """How long a parked orchestrator waits for the next main session of its task (step 7 of the module docstring; the
-runner keeps the sealed state of the ended session as long, `agent_runner.orchestrator.moves.TAKEOVER_SECONDS`): after
+runner keeps the sealed state of the ended session as long, `agent_runner.orchestrator.work.TAKEOVER_SECONDS`): after
 it, it is revoked (`session_ended`, `expire_restores`) and the page "Orchestrator" connects the next session anew."""
 TAKEOVER = "agent.takeover"
 """The audit action of the takeover (detail `agent`, `step` `parked`, `taken` or `dropped`, and the other session)."""

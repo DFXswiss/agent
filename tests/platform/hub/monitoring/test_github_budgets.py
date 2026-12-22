@@ -1,10 +1,10 @@
 """U-HUB ADR-1051: the GitHub budgets the central executors report, the hub's shared view and its alarms.
 
 Each platform device reports its budgets; the hub stores them, merges every executor's newest word into one view per
-identity and resource (the lowest remaining, the earliest reset, the sessions of all) and answers it with the floors
-of the lanes. Only platform devices report; only platform admins read the view; the textfile carries the figures the
-operator's rules alarm on. Red on the old state: there was no such route, store or view - every executor scheduled on
-its own figures.
+identity and resource (the window of the newest reading, its lowest remaining, the sessions of all) and answers it
+with the floors of the lanes. Only platform devices report; only platform admins read the view; the textfile carries
+the figures the operator's rules alarm on. Red on the old state: there was no such route, store or view - every
+executor scheduled on its own figures.
 """
 
 from __future__ import annotations
@@ -91,6 +91,25 @@ def test_the_executors_report_and_get_one_view_of_each_budget(watch: Watch) -> N
     assert again["following"] == view.floors(6750, reset + 3600, rates, reset)
     rows = watch.desk.rows("SELECT counted_write, counted_read, remaining_min FROM hub.github_budget_count")
     assert sorted(rows) == [(0, 0, 4990), (60, 120, 3500)]
+
+
+def test_the_window_of_the_newest_reading_sets_the_view_and_its_sessions(watch: Watch) -> None:
+    """2026-12-22: two windows of the same installation were reported at once (resets 16:19 and 16:57) and the earliest
+    reset set the floors. The view and its sessions are those of the word GitHub gave last (`seen`). Red before: the
+    older reading's window won; red too when the store does not pass `seen_at`, since every word then counts as heard
+    now and the earliest reset wins again."""
+    first, now = watch.shared, int(watch.now().timestamp())
+    second, _ = watch.fleet.platform_device()
+    watch.desk.online(second)
+    stale = {**item(watch, 120, reset_in=780, sessions=[SESSION_A]), "seen": now - 2400}
+    assert report(watch, first, stale).status_code == 200
+    newest = {**item(watch, 5200, reset_in=3060, sessions=[SESSION_B]), "seen": now}
+    answer = report(watch, second, newest)
+    assert answer.status_code == 200, answer.text
+    [core] = answer.json()["budgets"]
+    assert (core["reset"], core["remaining"], core["sessions"]) == (now + 3060, 5200, 1)
+    [shown] = admin(watch).browser.get(VIEW).json()["budgets"]
+    assert (shown["remaining"], shown["sessions"], shown["devices"]) == (5200, 1, 2)
 
 
 def word(watch: Watch) -> list[Any]:

@@ -44,12 +44,15 @@ class Read:
 
     def __init__(self, fake: Fake) -> None:
         self.fake = fake
+        self.asked: list[str] = []
+        """Every path `get` was asked for, in order."""
 
     @staticmethod
     def _error(error: GitHubError) -> GitHubAppError:
         return GitHubAppError(CODES.get(error.kind, error.kind), error.status)
 
     async def get(self, path: str, params: Any = None) -> Any:
+        self.asked.append(path)
         try:
             return (await self.fake.request("GET", path)).data
         except GitHubError as error:
@@ -69,10 +72,16 @@ def contents(text_: str) -> dict[str, Any]:
     return {"encoding": "base64", "content": base64.b64encode(text_.encode()).decode("ascii")}
 
 
-def world(contributing: Any, files: Any, *, path: str = "CONTRIBUTING.md") -> Fake:
+def world(contributing: Any, files: Any, *, path: str = "CONTRIBUTING.md", listing: Any = None) -> Fake:
+    """GitHub with `contributing` at `path`; the listing of `.github` names the file there, as GitHub's does (`listing`
+    replaces it; a world without a file under `.github` has no such directory unless `listing` gives one)."""
     answers: dict[str, Any] = {}
     if contributing is not None:
         answers[f"/repos/o/r/contents/{path}"] = contributing
+        if path.startswith(".github/"):
+            answers["/repos/o/r/contents/.github"] = [{"name": path.split("/")[1], "type": "file"}]
+    if listing is not None:
+        answers["/repos/o/r/contents/.github"] = listing
     return Fake(answers=answers, lists={"/repos/o/r/pulls/1/files": files})
 
 
@@ -115,6 +124,54 @@ def test_a_good_text_keeps_the_rule() -> None:
 )
 def test_an_odd_contributing_answer_agrees(answer: Any) -> None:
     agree(world(answer, [entry("a.py")]), {"title": TITLE, "body": GOOD, "changed_files": 1, "base": {"ref": "x"}})
+
+
+HIDDEN = "/repos/o/r/contents/.github/CONTRIBUTING.md"
+UNTOLD: list[Any] = [
+    GitHubError("server_error", status=502),  # a listing that fails otherwise: the file is asked as before
+    GitHubError("unreachable"),
+    {"name": ".github", "type": "file"},  # no directory listing
+    [{"name": f"f{index}", "type": "file"} for index in range(1000)],  # a listing that may be cut
+    ["CONTRIBUTING.md"],  # entries that are no objects
+    [{"name": 5, "type": "file"}],  # an entry whose name is no string
+    [{"type": "file"}, {"name": "README.md", "type": "file"}],  # an entry without a name
+]
+"""Listings that do not tell whether `.github/CONTRIBUTING.md` exists: `_named` asks the file as before."""
+
+
+@pytest.mark.parametrize("listing", UNTOLD)
+def test_a_listing_that_does_not_tell_asks_the_file_as_before(listing: Any) -> None:
+    """The file under `.github` is asked and binds: `contributing` names its path, and a title its rule refuses is
+    refused by hub and device alike (skipping the file would judge it under no rule, which lets it pass)."""
+    contributing = contents(CONTRIBUTING_TEXTS[2] or "")
+    for path in (".github/CONTRIBUTING.md", "CONTRIBUTING.md"):
+        fake = world(contributing, [entry("a.py")], path=path, listing=listing)
+        found = asyncio.run(text_read.contributing(Read(fake), "o/r", "x"))
+        assert found is not None
+        assert found[1] == path
+        agree(fake, {"title": TITLE, "body": GOOD, "changed_files": 1, "base": {"ref": "x"}})
+        assert agree(fake, {"title": "x", "body": GOOD, "changed_files": 1, "base": {"ref": "x"}}) is False
+
+
+def test_a_listing_below_githubs_limit_without_the_name_skips_the_file() -> None:
+    """999 entries are a whole listing: without `CONTRIBUTING.md` among them the path is not asked."""
+    contributing = contents(CONTRIBUTING_TEXTS[2] or "")
+    listing = [{"name": f"f{index}", "type": "file"} for index in range(999)]
+    read = Read(world(contributing, [entry("a.py")], listing=listing))
+    assert asyncio.run(text_read.contributing(read, "o/r", "x")) is not None
+    assert HIDDEN not in read.asked
+    assert read.asked[0] == "/repos/o/r/contents/.github"
+
+
+def test_the_name_in_the_listing_is_compared_as_github_compares_a_path() -> None:
+    """GitHub's contents API compares a path with its case: a `.github/contributing.md` is not the file asked."""
+    contributing = contents(CONTRIBUTING_TEXTS[2] or "")
+    fake = world(contributing, [entry("a.py")], listing=[{"name": "contributing.md", "type": "file"}])
+    fake.answers["/repos/o/r/contents/.github/contributing.md"] = contents("other")
+    assert agree(fake, {"title": TITLE, "body": GOOD, "changed_files": 1}) is True
+    read = Read(fake)
+    assert asyncio.run(text_read.contributing(read, "o/r", "x")) is not None
+    assert HIDDEN not in read.asked
 
 
 @pytest.mark.parametrize("held", ["contributing", "files"])
