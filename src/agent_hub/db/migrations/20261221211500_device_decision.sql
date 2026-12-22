@@ -26,29 +26,31 @@ CREATE UNIQUE INDEX device_decision_platform ON hub.device_decision (field)
 CREATE UNIQUE INDEX device_decision_kind ON hub.device_decision (device_kind, field) WHERE device_kind IS NOT NULL;
 CREATE UNIQUE INDEX device_decision_device ON hub.device_decision (device_id, field) WHERE device_id IS NOT NULL;
 
+-- the time of the seed is the migration's own, not the moment it ran, so every history of the migrations gives the
+-- same rows (tests/platform/migrations/test_order.py)
 INSERT INTO hub.device_decision (id, device_id, device_kind, field, value, updated_at) VALUES
-  ('01a29a70-0000-7000-8000-000000000001', NULL, NULL, 'vm_size.cpus', '4', now()),
-  ('01a29a70-0000-7000-8000-000000000002', NULL, NULL, 'idle.session_s', '1800', now()),
-  ('01a29a70-0000-7000-8000-000000000003', NULL, NULL, 'idle.vm_s', '1800', now()),
-  ('01a29a70-0000-7000-8000-000000000004', NULL, NULL, 'idle.workvm_s', '600', now()),
-  ('01a29a70-0000-7000-8000-000000000005', NULL, NULL, 'idle.workvm_keep_stopped_s', '86400', now()),
-  ('01a29a70-0000-7000-8000-000000000006', NULL, NULL, 'idle.browser_s', '600', now()),
-  ('01a29a70-0000-7000-8000-000000000007', NULL, NULL, 'idle.mac_s', '3600', now()),
-  ('01a29a70-0000-7000-8000-000000000008', NULL, NULL, 'idle.mac_lost_s', '300', now()),
-  ('01a29a70-0000-7000-8000-000000000009', NULL, NULL, 'queue.workvm_s', '900', now()),
-  ('01a29a70-0000-7000-8000-00000000000a', NULL, NULL, 'queue.mac_s', '3600', now()),
-  ('01a29a70-0000-7000-8000-00000000000b', NULL, NULL, 'pool.session', '1', now()),
-  ('01a29a70-0000-7000-8000-00000000000c', NULL, NULL, 'pool.workvm', '1', now()),
-  ('01a29a70-0000-7000-8000-00000000000d', NULL, NULL, 'workvm.max_size', '8', now()),
-  ('01a29a70-0000-7000-8000-00000000000e', NULL, NULL, 'context.interval_s', '600', now()),
-  ('01a29a70-0000-7000-8000-00000000000f', NULL, NULL, 'context.workspace_mib', '4096', now()),
-  ('01a29a70-0000-7000-8000-000000000010', NULL, NULL, 'context.transcript_mib', '4096', now()),
-  ('01a29a70-0000-7000-8000-000000000011', NULL, NULL, 'context.wait_s', '180', now()),
-  ('01a29a70-0000-7000-8000-000000000012', NULL, NULL, 'log_max_mib', '256', now()),
-  ('01a29a70-0000-7000-8000-000000000013', NULL, NULL, 'browser.live_max_kbps', '3000', now()),
-  ('01a29a70-0000-7000-8000-000000000014', NULL, NULL, 'browser.search_url', '""', now()),
-  ('01a29a70-0000-7000-8000-000000000015', NULL, 'platform', 'guest_operator_root', 'true', now()),
-  ('01a29a70-0000-7000-8000-000000000016', NULL, 'org', 'guest_operator_root', 'false', now());
+  ('01a29a70-0000-7000-8000-000000000001', NULL, NULL, 'vm_size.cpus', '4', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000002', NULL, NULL, 'idle.session_s', '1800', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000003', NULL, NULL, 'idle.vm_s', '1800', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000004', NULL, NULL, 'idle.workvm_s', '600', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000005', NULL, NULL, 'idle.workvm_keep_stopped_s', '86400', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000006', NULL, NULL, 'idle.browser_s', '600', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000007', NULL, NULL, 'idle.mac_s', '3600', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000008', NULL, NULL, 'idle.mac_lost_s', '300', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000009', NULL, NULL, 'queue.workvm_s', '900', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-00000000000a', NULL, NULL, 'queue.mac_s', '3600', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-00000000000b', NULL, NULL, 'pool.session', '1', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-00000000000c', NULL, NULL, 'pool.workvm', '1', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-00000000000d', NULL, NULL, 'workvm.max_size', '8', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-00000000000e', NULL, NULL, 'context.interval_s', '600', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-00000000000f', NULL, NULL, 'context.workspace_mib', '4096', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000010', NULL, NULL, 'context.transcript_mib', '4096', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000011', NULL, NULL, 'context.wait_s', '180', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000012', NULL, NULL, 'log_max_mib', '256', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000013', NULL, NULL, 'browser.live_max_kbps', '3000', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000014', NULL, NULL, 'browser.search_url', '""', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000015', NULL, 'platform', 'guest_operator_root', 'true', TIMESTAMPTZ '2026-12-21 21:15:00+00'),
+  ('01a29a70-0000-7000-8000-000000000016', NULL, 'org', 'guest_operator_root', 'false', TIMESTAMPTZ '2026-12-21 21:15:00+00');
 
 -- rule E-66: every overwritten value is kept (`agent_hub.storage.history`); a platform or kind default has no device
 -- and is kept as `none` (no export selects it). Updates only: the writer may not delete a row (no grant below), and
