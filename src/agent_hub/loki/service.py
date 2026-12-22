@@ -16,8 +16,9 @@ hub with the operation, the session, the attempt and the parameters. **Admission
    session's reports reach the hub through the device's outbox, the query by its own request, so a query sent right
    after a start can arrive before the report that names the access, and the runner's next attempt checks this step
    again, passing it only when the reported access is a permitted one. The retryable refusal comes only after steps 5
-   to 8 passed, since no report can change them. One statement decides both (`OUTSIDE_KIND`): a session really outside
-   keeps the refusal final (`NOT_ANTHROPIC`), also next to one whose access is not known;
+   to 8 passed, since no report can change them. The old check runs first and alone when no session is outside;
+   only after it found one does `REALLY_OUTSIDE` tell them apart: a session really outside keeps the refusal final
+   (`NOT_ANTHROPIC`), also next to one whose access is not known;
 5. the hub holds a login at the log store (`config.LokiLogin`);
 6. the parameters pass the rules of `params`;
 7. this attempt of the operation has not run yet;
@@ -163,17 +164,13 @@ _OUTSIDE_ROW = (
     f" AND (s.state = %(resuming)s OR s.model_access IS NULL OR s.model_access <> ALL(%(anthropic)s) OR {CLAIM_OPEN}"
     f" OR {OTHER_PROGRAM})"
 )
-OUTSIDE_KIND = (
-    f"SELECT CASE WHEN EXISTS ({_OUTSIDE_ROW}) THEN EXISTS ({_OUTSIDE_ROW} AND ((s.state <> %(resuming)s"
-    f" AND s.model_access IS NOT NULL) OR {CLAIM_OPEN} OR {OTHER_PROGRAM})) END"
+REALLY_OUTSIDE = (
+    f"{_OUTSIDE_ROW} AND ((s.state <> %(resuming)s AND s.model_access IS NOT NULL) OR {CLAIM_OPEN} OR {OTHER_PROGRAM})"
+    " LIMIT 1"
 )
-"""The one check of the task's sessions (step 4 of the module docstring; `outside_anthropic` runs its first part,
-`_OUTSIDE_ROW`, alone): whether a session
-that has not ended is outside - resuming, on no known access, on another access, with an open claim or of another
-program - and, only then, whether one is outside in a way a later report cannot lift: a known access outside, an open
-claim or another program. Each `EXISTS` stops at its first row, and the second runs only when the first found one.
-NULL: none is outside; false: only sessions whose access is not known yet (none reported, or `resuming`); true: one is
-really outside."""
+"""The second part of the check of the task's sessions (step 4 of the module docstring, `outside_kind`), run only when
+the first, `_OUTSIDE_ROW` with `LIMIT 1`, found a session outside: whether one is outside in a way a later report
+cannot lift - a known access outside, an open claim or another program. It stops at its first row."""
 COUNTS = (
     "SELECT count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s),"
     " count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s AND owner_id = %(owner)s),"
@@ -216,18 +213,20 @@ def released(connection: Connection, wg_id: UUID) -> bool:
 
 def outside_anthropic(connection: Connection, task_id: UUID) -> bool:
     """A session of the task that has not ended runs outside Anthropic, on no known access, is resuming or holds an
-    open claim of a start outside (`CLAIM_OPEN`): the first part of the admission's check (`OUTSIDE_KIND`), the shared
+    open claim of a start outside (`CLAIM_OPEN`): the first part of the admission's check (`outside_kind`), the shared
     `_OUTSIDE_ROW`, alone; it stops at its first row, and the check before a result is relayed needs no more."""
     values = {"task": task_id, "ended": list(ENDED), "resuming": RESUMING, "anthropic": list(ANTHROPIC)}
     return connection.execute(f"{_OUTSIDE_ROW} LIMIT 1", values).fetchone() is not None
 
 
 def outside_kind(connection: Connection, task_id: UUID) -> bool | None:
-    """`OUTSIDE_KIND`: None when no session of the task is outside, False when the only ones are those whose access is
-    not known yet, True when one is really outside."""
+    """None when no session of the task is outside (`outside_anthropic`, the only statement of an admitted query),
+    False when the only ones are those whose access is not known yet, True when one is really outside
+    (`REALLY_OUTSIDE`, run only after the first found a session outside)."""
+    if not outside_anthropic(connection, task_id):
+        return None
     values = {"task": task_id, "ended": list(ENDED), "resuming": RESUMING, "anthropic": list(ANTHROPIC)}
-    row = connection.execute(OUTSIDE_KIND, values).fetchone()
-    return None if row is None or row[0] is None else bool(row[0])
+    return connection.execute(REALLY_OUTSIDE, values).fetchone() is not None
 
 
 def _bounds(connection: Connection, operation: Operation, now: datetime) -> None:
