@@ -298,11 +298,13 @@ The replay of section 4, run once with every floor hold to the reset and once wi
 | #1052's cut, 2.5 times | 1 947 of 2 138, 1 653 s, 1 833 s, 3 600 s | 2 118 of 2 138, 1 567 s, 1 460 s, 3 600 s |
 | Calibrated hour, today's load | 796 of 855, 1 683 s, 1 822 s, 3 600 s | 854 of 855, 1 579 s, 1 478 s, 3 598 s |
 
-So the mean wait of the reads is 15 %, 5 % and 6 % shorter in the three cases, and the median of the reads that waited 32 %, 20 % and 19 % shorter, while more reads wait at all (410 to 444, 1 947 to 2 118, 796 to 854: a short hold ends sooner, so more reads meet the floor once); none is removed while an hour needs more than the installation's limit: GitHub's remaining ends each measured hour at about 5 % of the limit (corrected by Review 2 of #1906, which said "15 to 30 % shorter").
+So the mean wait of the reads is 15 %, 5 % and 6 % shorter in the three cases, and the median of the reads that waited 32 %, 20 % and 19 % shorter, while more reads wait at all (410 to 444, 1 947 to 2 118, 796 to 854: a short hold ends sooner, so more reads meet the floor once);
+none is removed while an hour needs more than the installation's limit: GitHub's remaining ends each measured hour at about 5 % of the limit (corrected by Review 2 of #1906, which said "15 to 30 % shorter").
 Section 4's table and the Consequences keep the figures before this addendum; with it, the row of #1052's measured cut at twice today's load reads 948 s instead of 997 s.
 What this does not change: when the reads and writes of an hour need more than the installation's limit, reads still wait; that needs fewer requests or more capacity (follow-up 2).
 The runner's waiting sentence of a held operation and the task overview's text (`reason.github_wait.at`) now name the time of the next check ("checks again at"), since the operation may be held again then.
-The monitoring of section 5 changes meaning: a held request is held once per view now, so `held` counts one hold per recheck, and `_held_longest_seconds` is capped near `view.VALID_FOR_S` for a hold below the hub's floors (and, since the addendum of 2026-12-22 below, below the daemon's own floors at `quota.OWN_FLOOR_RECHECK_S`), while the rate gate's holds at GitHub's own 0 still last to the reset; neither shows any more how long an operation waited in all.
+The monitoring of section 5 changes meaning: a held request is held once per view now, so `held` counts one hold per recheck, and `_held_longest_seconds` is capped near `view.VALID_FOR_S` for a hold below the hub's floors (and, since the addendum of 2026-12-22 below, below the daemon's own floors at `quota.OWN_FLOOR_RECHECK_S`),
+while the rate gate's holds at GitHub's own 0 still last to the reset; neither shows any more how long an operation waited in all.
 
 ### Addendum of 2026-12-22: the hub's orders for a finished pull request are writes
 
