@@ -100,6 +100,40 @@ describe('the sub-page of the open deploy requests', () => {
     expect(screen.queryByText('No production deploy waits for your approval.')).toBeNull();
   });
 
+  it('never shows the rows of the previous organization as those of the next one, pending or failed', async () => {
+    const A = '0190f000-0000-7000-8000-00000000000a';
+    const B = '0190f000-0000-7000-8000-00000000000b';
+    let answerB: { resolve: (value: unknown) => void; reject: (reason: unknown) => void } | null = null;
+    const client = {
+      request: (_method: string, target: string) =>
+        target.includes(A)
+          ? Promise.resolve({ items: [ITEM], next_before: null })
+          : new Promise((resolve, reject) => (answerB = { resolve, reject })),
+    };
+    const store = createStore();
+    const app = appStandIn({ store, tasks: { store, client, now: () => 0 }, userId: 'me', config: {} });
+    const router = createMemoryRouter([{ path: '/o/:org/deploys', element: <DeploysScreen /> }], {
+      initialEntries: [`/o/${A}/deploys`],
+    });
+    render(
+      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId('home.deploys.open')).toHaveAttribute('href', ITEM.link));
+    // the same screen stays for the next organization: while its read is pending, no row of the previous one
+    await act(() => router.navigate(`/o/${B}/deploys`));
+    await waitFor(() => expect(answerB).not.toBeNull());
+    expect(screen.queryByTestId('home.deploys.open')).toBeNull();
+    // its read fails: the failure, and still no row of the previous organization
+    act(() => answerB!.reject(new Error('offline')));
+    expect(await screen.findByTestId('home.deploys.error')).toBeVisible();
+    expect(screen.queryByTestId('home.deploys.open')).toBeNull();
+    expect(screen.queryByText('No production deploy waits for your approval.')).toBeNull();
+  });
+
   it('tells a list it leads how many requests it read', async () => {
     const counted = vi.fn();
     mount(

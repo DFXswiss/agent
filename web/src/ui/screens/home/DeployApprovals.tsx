@@ -35,12 +35,21 @@ function deployNotices(rows: Readonly<Record<string, { readonly kind: string }>>
   return count;
 }
 
-/** The read of the signed-in person's records: `entries` null until a read answered; `failed` while the newest read
- *  failed, which keeps the rows of the last good read (a failure is never an empty answer); `again` reads once more. */
+/** The read of the signed-in person's records of one organization: `entries` null until a read of that organization
+ *  answered; `failed` while its newest read failed, which keeps the rows of its last good read (a failure is never an
+ *  empty answer); `again` reads once more. Another organization starts from nothing: rows of one organization are
+ *  never shown as another's. */
 export interface DeployRead {
   readonly entries: readonly DeployEntry[] | null;
   readonly failed: boolean;
   readonly again: () => void;
+}
+
+/** What the reads of one organization answered so far. */
+interface OrgRead {
+  readonly org: string;
+  readonly records: readonly DeployApproval[] | null;
+  readonly failed: boolean;
 }
 
 /** The signed-in person's records of the organization with their workgroup names (`DeployRead`). */
@@ -49,27 +58,26 @@ export function useDeployEntries(org: string, wgName: (wg: string) => string): D
   const notices = useStore((store) => deployNotices(store.notifications.rows), app.store);
   const [reload, setReload] = useState(0);
   const again = useCallback(() => setReload((n) => n + 1), []);
-  const [records, setRecords] = useState<readonly DeployApproval[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [read, setRead] = useState<OrgRead>({ org, records: null, failed: false });
   useEffect(() => {
     let live = true;
     loadDeployApprovals(app.tasks, org).then(
-      (found) => {
-        if (!live) return;
-        setRecords(found);
-        setFailed(false);
-      },
-      () => live && setFailed(true),
+      (found) => live && setRead({ org, records: found, failed: false }),
+      // a failure keeps the rows of this organization's last good read, never those of another
+      () => live && setRead((last) => ({ org, records: last.org === org ? last.records : null, failed: true })),
     );
     return () => {
       live = false;
     };
   }, [app, org, notices, reload]);
+  // until the first answer for this organization, the state of another one stands for nothing
+  const own = read.org === org ? read : null;
+  const records = own?.records ?? null;
   const entries = useMemo(
     () => (records === null ? null : records.map((record) => ({ record, wgName: wgName(record.wg) }))),
     [records, wgName],
   );
-  return { entries, failed, again };
+  return { entries, failed: own?.failed ?? false, again };
 }
 
 /** One open deploy request: its workgroup, since when it waits, until when it is valid and its approval page. */
