@@ -246,9 +246,10 @@ takes every sample received at that moment too, so it holds at most `SLICE_ROWS`
 10,000 samples take some 3 ms on a work VM with 1 core."""
 INFINITY = datetime.max.replace(tzinfo=UTC)
 """The open end of the last slice of `touched_buckets`."""
-CHUNK = 500
+CHUNK = 250
 """The touched buckets `ROLLUP` takes in one statement (#2074): its time follows the buckets it rolls up, about 40 µs
-each on a work VM with 1 core, so a chunk stays far within ADR-1191's 100 ms however many buckets a pass touches."""
+each on a work VM with 1 core (chunks of 500 took 13-30 ms in a pass, but up to 81 ms in a catch-up pass over hours of
+history), so a chunk stays far within ADR-1191's 100 ms however many buckets a pass touches."""
 ROLLUP = (
     "WITH touched AS (SELECT * FROM unnest(%(kinds)s::text[], %(ids)s::text[], %(buckets)s::timestamptz[])"
     " AS t(entity_kind, entity_id, bucket))"
