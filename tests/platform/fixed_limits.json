@@ -88,6 +88,8 @@
    "MAX_TOKEN_CHARS": "size",
    "MAX_WAIT_SECONDS": "time",
    "ETAGS_MAX": "resource",
+   "ETAGS_MAX_BYTES": "resource",
+   "ETAGS_MAX_ANSWER_BYTES": "size",
    "limit": "external"
   },
   "src/agent_hub/loki/answer.py": {
