@@ -274,6 +274,51 @@ def test_a_pass_over_its_budget_leaves_the_first_fills_to_the_next(keys: Keys, m
     assert _without_time(_course(keys, query)["general"]["history"]) == _computed(keys, user, query)[False]
 
 
+def test_token_files_advance_and_take_a_late_sample(keys: Keys) -> None:
+    """After the first pass the token files' series are advanced, not filled again, and take a sample of a device
+    stored late for an earlier step (`DIRTY_FILES`); the course equals the one computed from every sample."""
+    writer = keys.bill.meter.scene.writer
+    query = fixed_scene(keys)
+    _operator(keys, writer.id)
+    names = dict(item.split(":", 1) for item in query["names"].split(","))
+    first = run_pass(keys.hub)
+    assert first.filled > 0
+    keys.hub.clock.advance(600)
+    device, label, entry = keys.rows(
+        "SELECT device_id, label, entry FROM hub.operator_sample WHERE label = 'seat-b' ORDER BY bucket DESC LIMIT 1"
+    )[0]
+    late = bucket_start(keys.hub.clock()) - timedelta(minutes=20)
+    keys.bill.meter.execute(
+        "INSERT INTO hub.operator_sample (device_id, label, bucket, at, entry) VALUES (%s, %s, %s, %s, %s)",
+        device,
+        label,
+        late,
+        late + timedelta(seconds=10),
+        Jsonb({**entry, "used_percent": 55, "state": "usable", "until": None}),
+    )
+    second = run_pass(keys.hub)
+    assert (second.filled, second.left) == (0, 0)
+    assert second.advanced > 0
+    expected = _computed(keys, writer.id, query, names)
+    columns, _found = _columns(keys, writer.id, query, names)
+    assert "operator:seat-b" in columns
+    answer = _course(keys, query)
+    for fable, key in ((False, "general"), (True, "fable")):
+        assert _without_time(answer[key]["history"]) == expected[fable]
+
+
+def test_a_statement_reads_token_files_within_the_same_budget() -> None:
+    """A token file counts once per device that lists it: more devices, fewer files and shorter pieces per statement
+    (`file_sizes`, at most `RECORD_SECONDS` files times devices times seconds)."""
+    day = 86_400
+    assert prepared.file_sizes(600, 4, 300) == (4, 151_200)
+    assert prepared.file_sizes(91 * day, 4, 21_600) == (1, 604_800)
+    assert prepared.file_sizes(91 * day, 20, 21_600) == (1, 120_960)
+    for seconds, devices, step in ((600, 4, 300), (3 * day, 8, 21_600), (91 * day, 20, 21_600)):
+        size, longest = prepared.file_sizes(seconds, devices, step)
+        assert size * devices * min(seconds, longest) <= prepared.RECORD_SECONDS
+
+
 def test_a_statement_reads_at_most_four_records_of_a_week() -> None:
     """An advance after a backlog is sized like a first fill (records times seconds, `RECORD_SECONDS`)."""
     day = 86_400

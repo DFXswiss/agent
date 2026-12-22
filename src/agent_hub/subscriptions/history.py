@@ -183,6 +183,13 @@ OPERATOR_BEFORE = (
 )
 """Per token file of the devices' current snapshots its newest sample before the span (through the primary key, one
 lookup per device and file), the newest read of the devices per label."""
+LABEL_SAMPLES = OPERATOR_SAMPLES.replace(
+    f" AND{IN_SPAN.format(table='p')}", f" AND{IN_SPAN.format(table='p')} AND p.label = ANY(%(labels)s)"
+)
+LABEL_BEFORE = OPERATOR_BEFORE.replace(" ORDER BY f.label,", " WHERE f.label = ANY(%(labels)s) ORDER BY f.label,")
+"""`OPERATOR_SAMPLES` and `OPERATOR_BEFORE` of the token files `labels` only (`operator_label_rows`)."""
+DEVICES_PER_FILE = f"SELECT c.label, count(*) FROM ({CURRENT_FILES}) c GROUP BY c.label"
+"""Per token file of an organization how many of its devices list it now (`devices_per_file`)."""
 
 
 def record_reading(connection: Connection, owner: UUID, subscription: UUID | None) -> None:
@@ -344,6 +351,19 @@ def shared_rows(connection: Connection, ids: list[UUID], query: Query) -> list[t
     reading's measuring device."""
     params = _params(query, ids=ids)
     return [row for statement in (SHARED_BEFORE, SHARED_SAMPLES) for row in connection.execute(statement, params)]
+
+
+def devices_per_file(connection: Connection, org: UUID) -> dict[str, int]:
+    """Per token file of the organization how many of its devices list it now: what one statement of a file reads
+    grows with it (the job that prepares the course sizes its pieces by it)."""
+    return {str(label): int(count) for label, count in connection.execute(DEVICES_PER_FILE, {"org": org}).fetchall()}
+
+
+def operator_label_rows(connection: Connection, org: UUID, labels: list[str], query: Query) -> list[tuple[Any, ...]]:
+    """The rows of `operator_rows` of the token files `labels` only: the read of one piece of the job that prepares the
+    course (`agent_hub.subscriptions.prepared`), a few files of an organization at a time, never of a request."""
+    params = _params(query, org=org, labels=labels)
+    return [row for statement in (LABEL_BEFORE, LABEL_SAMPLES) for row in connection.execute(statement, params)]
 
 
 def record_rows(connection: Connection, ids: list[UUID], query: Query) -> list[tuple[Any, ...]]:

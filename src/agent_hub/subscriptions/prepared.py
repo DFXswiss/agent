@@ -26,7 +26,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -45,9 +45,25 @@ BATCH = 50
 """The most records one statement of an advance reads (the samples of a few minutes each)."""
 FILL_BATCH = 4
 """The most records one statement of a first fill reads (a week of samples each, `PIECE_SECONDS`)."""
+FILE_BATCH = 4
+"""The most token files one statement reads (of every device of an organization that lists them)."""
 RECORD_SECONDS = FILL_BATCH * PIECE_SECONDS
 """What one statement reads at most, in records times seconds of their span (`batch_size`): 4 records of a week, the
-same for an advance after a backlog of days as for a first fill."""
+same for an advance after a backlog of days as for a first fill. A token file counts once per device that lists it
+(`file_sizes`): about 8,000 samples per statement, 31.0 ms for 4 records and 41.5 ms for a file of 4 devices of a week
+on a one-core VM."""
+
+
+def file_sizes(seconds: float, devices: int, step: int) -> tuple[int, int]:
+    """How many token files one statement reads over a span of `seconds` when each is listed by up to `devices`
+    devices, and the longest piece in seconds: within `RECORD_SECONDS` (files times devices times seconds), at least
+    one file and one step, at most `FILE_BATCH` files and `PIECE_SECONDS`."""
+    devices = max(devices, 1)
+    span = min(max(seconds, 1.0), float(PIECE_SECONDS))
+    size = max(1, min(FILE_BATCH, int(RECORD_SECONDS // (span * devices))))
+    return size, max(step, min(PIECE_SECONDS, RECORD_SECONDS // (devices * size)))
+
+
 WRITE_BATCH = 20
 """The most series one statement writes."""
 LATE_SECONDS = 2 * history.SAMPLE_SECONDS
@@ -106,9 +122,9 @@ def _step_start(moment: datetime, step: int) -> datetime:
     return datetime.fromtimestamp(int(moment.timestamp()) // step * step, UTC)
 
 
-def pieces(start: datetime, until: datetime, step: int) -> Iterator[history.Query]:
-    """`[start, until)` in pieces of at most `PIECE_SECONDS` (at least one step), on the grid of `step`."""
-    length = timedelta(seconds=max(step, PIECE_SECONDS // step * step))
+def pieces(start: datetime, until: datetime, step: int, longest: int = PIECE_SECONDS) -> Iterator[history.Query]:
+    """`[start, until)` in pieces of at most `longest` seconds (at least one step), on the grid of `step`."""
+    length = timedelta(seconds=max(step, longest // step * step))
     while start < until:
         end = min(start + length, until)
         yield history.Query(start, end, step)
@@ -169,15 +185,32 @@ def _record_steps(context: Any, ids: list[str], span: history.Query, now: int) -
     return found
 
 
-def _file_steps(context: Any, files: summary.CourseRows, span: history.Query, now: int) -> dict[str, _Parts]:
-    """The parts of an operator's token files (`files`) in `span`, piece by piece, by label."""
-    labels = [row.key.removeprefix("operator:") for row in files.rows]
+def _file_steps(
+    context: Any,
+    scope: _Scope,
+    files: summary.CourseRows,
+    rows: list[summary.Row],
+    span: history.Query,
+    *,
+    longest: int,
+) -> dict[str, _Parts]:
+    """The parts of the token files `rows` (a few of an operator's `files`, `file_sizes`) in `span`, in pieces of at
+    most `longest` seconds, by label; each organization's piece is read once per pass for the same files
+    (`_Scope.reads`)."""
+    labels = [row.key.removeprefix("operator:") for row in rows]
     found = {label: _parts() for label in labels}
-    for piece in pieces(span.since, span.until, span.step):
-        with transaction(context.pool) as connection:
-            per_org = [history.operator_rows(connection, org, piece) for org in files.orgs]
-        course = summary.course_of(summary.Inputs(files.rows, [], per_org), piece) or summary.Course({}, {})
-        for label, columns in zip(labels, summary.series_steps(course, files.rows, piece, now), strict=True):
+    for piece in pieces(span.since, span.until, span.step, longest):
+        per_org = []
+        for org in files.orgs:
+            key = (str(org), tuple(labels), piece.since, piece.until)
+            if key not in scope.reads:
+                with transaction(context.pool) as connection:
+                    scope.reads[key] = history.operator_label_rows(connection, org, labels, piece)
+            per_org.append(scope.reads[key])
+        course = summary.course_of(summary.Inputs(rows, [], per_org), piece) or summary.Course({}, {})
+        for label, columns in zip(
+            labels, summary.series_steps(course, rows, piece, summary.ms_of(scope.now)), strict=True
+        ):
             found[label].add(columns)
     return found
 
@@ -251,6 +284,10 @@ class _Scope:
     now: datetime
     known: dict[tuple[str, int], tuple[datetime, datetime]]
     done: Pass
+    devices: dict[str, dict[str, int]] = field(default_factory=dict)
+    """Per granted organization of an operator how many devices list each token file (`history.devices_per_file`)."""
+    reads: dict[tuple[str, tuple[str, ...], datetime, datetime], list[tuple[Any, ...]]] = field(default_factory=dict)
+    """An organization's samples of a piece and a few token files, read once per pass for every operator shown them."""
 
 
 def _advance_records(context: Any, scope: _Scope, records: dict[str, datetime | None], window: history.Query) -> None:
@@ -293,20 +330,40 @@ def _advance_files(
     dirty: datetime | None,
     window: history.Query,
 ) -> None:
-    """An operator's token files of one step, from the earliest start of any of them."""
-    if not rows.rows:
-        return
-    labels = [row.key.removeprefix("operator:") for row in rows.rows]
-    start = min(
-        _start(scope.known.get((courses.file_series(user, label), window.step)), dirty, window) for label in labels
-    )
-    span = history.Query(start, window.until, window.step)
-    computed = {
-        courses.file_series(user, label): (start, parts)
-        for label, parts in _file_steps(context, rows, span, summary.ms_of(scope.now)).items()
-    }
-    _write(context, window, scope.now, computed)
-    scope.done.advanced += len(computed)
+    """An operator's token files of one step, by the start they share, at most `FILE_BATCH` files per statement (fewer
+    over a longer span, `batch_size`); a span longer than a piece runs under the pass's budget, as a record's."""
+    by_start: dict[datetime, list[summary.Row]] = {}
+    for row in rows.rows:
+        known = scope.known.get((courses.file_series(user, row.key.removeprefix("operator:")), window.step))
+        by_start.setdefault(_start(known, dirty, window), []).append(row)
+    for start in sorted(by_start, key=lambda moment: -moment.timestamp()):
+        group = by_start[start]
+        seconds = (window.until - start).total_seconds()
+        fill = start == window.since or seconds > PIECE_SECONDS
+        devices = max(
+            (
+                scope.devices.get(str(org), {}).get(row.key.removeprefix("operator:"), 1)
+                for org in rows.orgs
+                for row in group
+            ),
+            default=1,
+        )
+        size, longest = file_sizes(seconds, devices, window.step)
+        for first in range(0, len(group), size):
+            if fill and time.monotonic() - scope.began > BUDGET_SECONDS:
+                scope.done.left += len(group) - first
+                break
+            batch = group[first : first + size]
+            span = history.Query(start, window.until, window.step)
+            computed = {
+                courses.file_series(user, label): (start, parts)
+                for label, parts in _file_steps(context, scope, rows, batch, span, longest=longest).items()
+            }
+            _write(context, window, scope.now, computed)
+            if fill:
+                scope.done.filled += len(batch)
+            else:
+                scope.done.advanced += len(batch)
 
 
 def prepare_courses(context: Any) -> Pass:
@@ -326,10 +383,12 @@ def prepare_courses(context: Any) -> Pass:
         platform = platform_state(connection, context.config.platform_root_key)
         operators = [UUID(user) for user in summary.operators(platform)]
         files = {user: summary.operator_file_rows(connection, user, platform, now) for user in operators}
+        orgs = sorted({str(org) for rows in files.values() for org in rows.orgs})
+        devices = {org: history.devices_per_file(connection, UUID(org)) for org in orgs}
     records = {key[0][2:] for key in known if key[0].startswith("r:")} | set(dirty)
     if not discovered:
         records |= set(_discovered(context))
-    scope = _Scope(began, now, known, done)
+    scope = _Scope(began, now, known, done, devices)
     for step in courses.STEPS:
         window = courses.window(step, now)
         _advance_records(context, scope, {record: dirty.get(record) for record in records}, window)
