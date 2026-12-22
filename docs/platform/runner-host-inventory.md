@@ -404,7 +404,7 @@ No package introduces or keeps a start that is possible only on the caller's own
 - Package: ML-19
   - Title: Every test run starts on the least loaded eligible device, and its sealed workspace and result pass between the devices as frames on their device sockets with credit flow control, nothing kept at the hub (ADR-1774 V2, V3 for runs, V9)
   - Covered by: #1776 (open, draft): `_dispatch_run` and `_admit_run` of `agent_hub/capacity/starts.py`, `agent_hub/runplace/` (store, routes, stream), `hub.run_placement`, `agent_runner/runplace/source.py` and `target.py`
-  - Left: the physical acceptance of ADR-1774 section 6 on two devices (a person's decision is requested in #1776); its P1 findings over 100 ms (`POST /v1/device/run-placements/cancel` and `report`, violation V63, and a `COMMIT` of `POST /v1/device/work-start`, V23); a merge of the newest develop and its reviews
+  - Left: the physical acceptance of ADR-1774 section 6 on two devices (a person's decision is requested in #1776); its P1 findings over 100 ms (`POST /v1/device/run-placements/cancel` and `report`, violation V66, and a `COMMIT` of `POST /v1/device/work-start`, V23); a merge of the newest develop and its reviews
   - Depends on: ML-01
   - Release first: yes, the hub first, then the runners
   - Owner: no; the physical acceptance needs a person's decision of an environment

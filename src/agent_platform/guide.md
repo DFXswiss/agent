@@ -677,6 +677,10 @@ agent-platform task link --task <task_id> --to <other_task_id> --kind blocks
 # kinds: relates, blocks, blocked-by, duplicates, duplicated-by; shown on both tasks
 agent-platform task links --task <task_id>
 agent-platform task unlink --task <task_id> --link <link_id>
+agent-platform task subtasks-follow --task <task_id> [--wait 60]   # after a move to another topic: its sub-tasks
+# follow in a job of the hub - running (with how many are still to go), done, or failed with its reason (a new move
+# tries again; outcome done once every sub-task has the topic); --wait asks again every second while it runs (at most
+# 600 s; timed_out: it still runs)
 agent-platform task watch --task <task_id>      # you are told of its changes (status, person, urgency, topic)
 agent-platform task unwatch --task <task_id>    # its creator, each assignee and each mentioned person watch by themselves
 agent-platform task watchers --task <task_id> [--limit N] [--before <next_before>]   # who watches, with the hub's total
@@ -1699,6 +1703,8 @@ agent-platform task github-identity --task <task_id> --identity <identity_id>   
 agent-platform github webhook create --owner example-org   # a webhook of a GitHub owner: URL, secret (shown once), events (operators)
 agent-platform github webhook list                        # every GitHub webhook with its deliveries, never a secret (admins)
 agent-platform github webhook retire --id <hook_id>       # end a GitHub webhook at once (operators)
+agent-platform github capacity --hours 24                 # GitHub use per credential and hour against its limit, the margin (admins)
+agent-platform github capacity --identity installation:31 # one credential by endpoint, caller, task and cache savings per hour (admins)
 ```
 
 **GitHub with an existing token.**
