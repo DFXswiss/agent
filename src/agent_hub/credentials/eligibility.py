@@ -21,7 +21,8 @@ keep the eligibility rule above.
 The same set serves
 
 - `GET /v1/me/devices`: the devices a user may address with device requests, one row per device and org with the
-  workgroups that make it eligible and its presence;
+  workgroups that make it eligible and its presence (for an active admin's subscription purpose with `org` the rows of
+  that organization are its key holders instead, `org_key_holders`, ADR-1892);
 - `GET/PUT /v1/device/credentials/{owner}/{kind}` and `GET/PUT /v1/device/github-identities/{id}`: the device must
   be eligible for the owner;
 - the `credentials` hints and notices after a change of the owner's credentials (`agent_hub.credentials.notices`).
@@ -72,18 +73,24 @@ class EligibleDevice:
     enrolled_at: datetime
 
 
-def eligible_devices(connection: Connection, user_id: UUID | str) -> list[EligibleDevice]:
-    """The eligible devices of a user, one item per device and org, newest enrolment first (then device and org ID
-    descending, 02-data-model.md section 1.5)."""
+def _grouped(found: Iterable[tuple[UUID, str, UUID, UUID, datetime]]) -> list[EligibleDevice]:
+    """Rows `(device, kind, org, wg, enrolled_at)` as one item per device and org, newest enrolment first (then device
+    and org ID descending, 02-data-model.md section 1.5)."""
     grouped: dict[tuple[UUID, UUID], tuple[str, datetime, set[UUID]]] = {}
-    for device_id, kind, org_id, wg_id, enrolled_at in connection.execute(_ELIGIBLE, {"user": user_id}):
-        found = grouped.setdefault((device_id, org_id), (kind, enrolled_at, set()))
-        found[2].add(wg_id)
+    for device_id, kind, org_id, wg_id, enrolled_at in found:
+        entry = grouped.setdefault((device_id, org_id), (kind, enrolled_at, set()))
+        entry[2].add(wg_id)
     items = [
         EligibleDevice(device_id, kind, org_id, tuple(sorted(wgs, key=str)), enrolled_at)
         for (device_id, org_id), (kind, enrolled_at, wgs) in grouped.items()
     ]
     return sorted(items, key=lambda item: (item.enrolled_at, str(item.device_id), str(item.org_id)), reverse=True)
+
+
+def eligible_devices(connection: Connection, user_id: UUID | str) -> list[EligibleDevice]:
+    """The eligible devices of a user, one item per device and org, newest enrolment first (then device and org ID
+    descending, 02-data-model.md section 1.5)."""
+    return _grouped(connection.execute(_ELIGIBLE, {"user": user_id}))
 
 
 def eligible_device_ids(connection: Connection, user_id: UUID | str) -> set[UUID]:
@@ -97,22 +104,38 @@ def is_eligible(connection: Connection, device_id: UUID | str, user_id: UUID | s
     return connection.execute(query, {"user": user_id, "device": device_id}).fetchone() is not None
 
 
-_ORG_OWNERS = (
-    "SELECT DISTINCT w.org_id FROM hub.wg_device d"
+ORG_KEY_HOLDER = (
+    " FROM hub.wg_device d"
     " JOIN hub.wg w ON w.id = d.wg_id"
     " JOIN hub.org_member md ON md.org_id = w.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
     " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
     " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
-    " WHERE d.unassigned_seq IS NULL AND d.device_id = %(device)s AND w.org_id = ANY(%(users)s::uuid[])"
-    " UNION SELECT m.org_id FROM hub.org_member m"
-    " JOIN hub.device dv ON dv.id = m.principal_id AND dv.kind = 'platform' AND dv.state = 'active'"
-    " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
-    " WHERE m.principal_id = %(device)s AND m.removed_seq IS NULL AND m.org_id = ANY(%(users)s::uuid[])"
-    " AND EXISTS (SELECT 1 FROM hub.platform_cred_wrap c WHERE c.user_id = m.org_id)"
+    " WHERE d.unassigned_seq IS NULL"
+    " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'cred' AND k.scope_id = w.org_id"
+    " AND k.recipient_id = d.device_id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e"
+    " WHERE e.scope = 'cred' AND e.scope_id = w.org_id))"
 )
-"""The organizations among some whose credential key the device holds (ADR-1892): a device assigned to one of the
-organization's workgroups (the device readers of its `cred` scope, KM-35), or a platform device of the organization
-once the organization's key is sealed for the platform key (`holds`)."""
+"""The rule of the devices that hold an organization's credential key now, over a device assignment `d` of a workgroup
+`w` (ADR-1892): an active device, member of the organization and assigned to one of its workgroups (the device
+readers of its `cred` scope, KM-35), that holds a wrap of the current epoch - the hub stores a wrap only for a reader
+(W3), so a reader the log excludes later keeps it only until the rotation that `orgowned.rotation_due` asks for; until
+then it stays a candidate while `holds` refuses it (the deviation of ADR-1892 section 6). The
+election of the measuring device (`agent_hub.usage.polling`) and the release of a subscription to a device
+(`eligible_owners`) both read this rule; no organization's key is sealed for the platform key."""
+_ORG_OWNERS = (
+    "SELECT DISTINCT w.org_id" + ORG_KEY_HOLDER + " AND d.device_id = %(device)s AND w.org_id = ANY(%(users)s::uuid[])"
+)
+"""The organizations among some whose credential key the device holds (`ORG_KEY_HOLDER`, ADR-1892)."""
+_ORG_HOLDERS = "SELECT dv.id, dv.kind, w.org_id, d.wg_id, dv.enrolled_at" + ORG_KEY_HOLDER + " AND w.org_id = %(org)s"
+
+
+def org_key_holders(connection: Connection, org_id: UUID | str) -> list[EligibleDevice]:
+    """The devices that hold an organization's credential key now (`ORG_KEY_HOLDER`, ADR-1892), one item per device
+    with the organization's workgroups it is assigned to, in the order of `eligible_devices`: the devices of
+    `GET /v1/me/devices` for an active admin's login of the organization's subscription (`agent_hub.requests.routes`),
+    whatever the admin's own `CK` eligibility - no consent and no own workgroup access is needed (ADR-1892, the rule
+    `agent_hub.requests.store` admits such a request by)."""
+    return _grouped(connection.execute(_ORG_HOLDERS, {"org": org_id}))
 
 
 def eligible_owners(connection: Connection, device_id: UUID | str, users: Iterable[UUID | str]) -> set[UUID]:
@@ -126,6 +149,58 @@ def eligible_owners(connection: Connection, device_id: UUID | str, users: Iterab
     found = connection.execute(_ELIGIBLE_OWNERS, {"users": wanted, "device": device_id}).fetchall()
     orgs = connection.execute(_ORG_OWNERS, {"users": wanted, "device": device_id}).fetchall()
     return {UUID(str(row[0])) for row in [*found, *orgs]}
+
+
+_OWNERS_OF_DEVICES = (
+    "SELECT a.user_id"
+    + _RULE
+    + " AND a.user_id = ANY(%(users)s::uuid[]) AND d.device_id = ANY(%(devices)s::uuid[])"
+    + " UNION SELECT w.org_id"
+    + ORG_KEY_HOLDER
+    + " AND d.device_id = ANY(%(devices)s::uuid[]) AND w.org_id = ANY(%(users)s::uuid[])"
+)
+"""The owners among some whose records one of some devices opens: `_ELIGIBLE_OWNERS` and `_ORG_OWNERS` over a set of
+devices, in one statement (`eligible_owners_of`)."""
+
+
+def eligible_owners_of(connection: Connection, devices: Iterable[UUID | str], users: Iterable[UUID | str]) -> set[UUID]:
+    """The owners among `users` whose records at least one of `devices` opens - the union of `eligible_owners` over the
+    devices, by the same rules (`_RULE`, `ORG_KEY_HOLDER`), in one statement for all of them (rule E-87: the urgency
+    figure asks it for the devices of every live main session of an organization, `agent_hub.urgency.rule`)."""
+    wanted = sorted({str(user) for user in users})
+    on = sorted({str(device) for device in devices})
+    if not wanted or not on:
+        return set()
+    found = connection.execute(_OWNERS_OF_DEVICES, {"users": wanted, "devices": on}).fetchall()
+    return {UUID(str(row[0])) for row in found}
+
+
+_OWNERS_BY_DEVICE = (
+    "SELECT d.device_id, a.user_id"
+    + _RULE
+    + " AND a.user_id = ANY(%(users)s::uuid[]) AND d.device_id = ANY(%(devices)s::uuid[])"
+    + " UNION SELECT d.device_id, w.org_id"
+    + ORG_KEY_HOLDER
+    + " AND d.device_id = ANY(%(devices)s::uuid[]) AND w.org_id = ANY(%(users)s::uuid[])"
+)
+"""`(device, owner)` for every owner among some whose records one of some devices opens: `_OWNERS_OF_DEVICES` kept
+per device, in one statement (`owners_by_device`)."""
+
+
+def owners_by_device(
+    connection: Connection, devices: Iterable[UUID | str], users: Iterable[UUID | str]
+) -> dict[str, set[str]]:
+    """The owners among `users` whose records each of `devices` opens, by device ID - `eligible_owners` of every device,
+    by the same rules (`_RULE`, `ORG_KEY_HOLDER`), in one statement (the placement asks it for every candidate,
+    `agent_hub.scheduler.reach`); a device that opens none is left out."""
+    wanted = sorted({str(user) for user in users})
+    on = sorted({str(device) for device in devices})
+    if not wanted or not on:
+        return {}
+    found: dict[str, set[str]] = {}
+    for device, owner in connection.execute(_OWNERS_BY_DEVICE, {"users": wanted, "devices": on}).fetchall():
+        found.setdefault(str(device), set()).add(str(owner))
+    return found
 
 
 def is_org(connection: Connection, owner_id: UUID | str) -> bool:
@@ -143,29 +218,27 @@ def org_device_ids(connection: Connection, org_id: UUID | str, root_key: bytes) 
 def holder_ids(connection: Connection, owner_id: UUID | str, root_key: bytes) -> set[UUID]:
     """The devices that hold, or may hold, the credential key of an owner (a user or an organization): for a user also
     every active platform device sharing an organization with the user once the user's `CK` is sealed for the platform
-    key (ADR-470), so they get the change notices of the user's records like the eligible devices."""
+    key (ADR-470), so they get the change notices of the user's records like the eligible devices. An organization's
+    key is never sealed for the platform key (ADR-1892): its holders are its devices alone."""
     if is_org(connection, owner_id):
-        return org_device_ids(connection, owner_id, root_key) | platform_holders(connection, owner_id, org=True)
+        return org_device_ids(connection, owner_id, root_key)
     return eligible_device_ids(connection, owner_id) | platform_holders(connection, owner_id)
 
 
 def holds(connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes) -> bool:
     """The device may read the records of an owner: eligible for the credential key of a user or an organization, or
     (ADR-470) an active platform device sharing an organization with the user for a user's records, which it opens with
-    the user's `CK` sealed for the platform key - for an organization's records (ADR-1892) an active platform device
-    that is a member of the organization, once the organization's key is sealed for the platform key. Writes keep the
+    the user's `CK` sealed for the platform key. An organization's records (its company records and, ADR-1892, its
+    subscriptions) only its devices read: no organization's key is sealed for the platform key. Writes keep the
     eligibility rule (`is_eligible`, `writes_for`)."""
     if is_org(connection, owner_id):
-        return UUID(str(device_id)) in org_device_ids(connection, owner_id, root_key) or readable_for_platform(
-            connection, device_id, owner_id, org=True
-        )
+        return UUID(str(device_id)) in org_device_ids(connection, owner_id, root_key)
     return is_eligible(connection, device_id, owner_id) or readable_for_platform(connection, device_id, owner_id)
 
 
 def writes_for(connection: Connection, device_id: UUID | str, owner_id: UUID | str, root_key: bytes) -> bool:
     """The device may write a record of the owner: eligible for a user's `CK` (`is_eligible`), or, for an
-    organization's subscription (ADR-1892), a device that holds the organization's credential key (`holds`) - the
-    platform device that renews it opens and seals it with the key sealed for the platform key."""
+    organization's subscription (ADR-1892), a device that holds the organization's credential key (`holds`)."""
     if is_org(connection, owner_id):
         return holds(connection, device_id, owner_id, root_key)
     return is_eligible(connection, device_id, owner_id)

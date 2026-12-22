@@ -6,9 +6,9 @@ no admin more than another; a member that is no admin, a former admin and anybod
 another user's record.
 
 - `admin_orgs(connection, user)`: the organizations the user is an active admin of, sorted.
-- `is_admin(connection, org, user)`: the user is an active admin of the organization now.
 - `manageable(connection, record_id, user, enabled=...)`: the record the caller may manage - its own, or one of an
-  organization it is an active admin of while the switch is on - else `404 not_found`.
+  organization it is an active admin of while the switch is on - else `404 not_found`. Who is an admin is the existing
+  right `rights.ORG_ADMIN` (`rights.can`, `rights.require`), used by every route of this module.
 - `org_records(connection, org)`: the organization's subscription records, newest change first.
 - Transfer (section 4): `start_transfer`, `put_item`, `transfer_view`, `transfers_of`. A job moves the caller's own
   further subscriptions to the organization (`to_org`) or, as the rollback, the organization's subscriptions the caller
@@ -78,11 +78,6 @@ def admin_orgs(connection: Connection, user: UUID) -> list[UUID]:
     return [UUID(str(row[0])) for row in connection.execute(_ADMIN_ORGS, (user,))]
 
 
-def is_admin(connection: Connection, org: UUID, user: UUID) -> bool:
-    """The user is an active admin of `org` now (the projection of the verified membership log)."""
-    return rights.org_role(connection, org, user) == "admin"
-
-
 def manageable(connection: Connection, record_id: UUID, user: UUID, *, enabled: bool) -> records.Identity:
     """The subscription record the caller manages (module docstring), `404 not_found` otherwise."""
     identity = records.load_identity(connection, record_id, KIND)
@@ -90,7 +85,11 @@ def manageable(connection: Connection, record_id: UUID, user: UUID, *, enabled: 
         raise HubError("not_found")
     if identity.owner.kind == records.USER and identity.owner.id == user:
         return identity
-    if enabled and identity.owner.kind == records.ORG and is_admin(connection, identity.owner.id, user):
+    if (
+        enabled
+        and identity.owner.kind == records.ORG
+        and rights.can(connection, user, rights.ORG_ADMIN, org_id=identity.owner.id)
+    ):
         return identity
     raise HubError("not_found")
 
@@ -103,12 +102,6 @@ def org_records(connection: Connection, org: UUID) -> list[records.Identity]:
         (org, KIND),
     ).fetchall()
     return [records.identity_of(row) for row in rows]
-
-
-def require_admin(connection: Connection, org: UUID, user: UUID) -> None:
-    """`404 not_found` unless the caller is an active admin of `org` (an unknown organization alike)."""
-    if not is_admin(connection, org, user):
-        raise HubError("not_found")
 
 
 # --- transfer -----------------------------------------------------------------------------------------------------
@@ -136,31 +129,39 @@ class Item:
         }
 
 
-def _moved_by(connection: Connection, org: UUID, record_id: UUID, user: UUID) -> bool:
-    """The record was moved from `user` to `org` by a job item that is done (the rollback's condition)."""
-    row = connection.execute(
-        "SELECT 1 FROM hub.subscription_transfer_item i JOIN hub.subscription_transfer t ON t.id = i.transfer_id"
-        " WHERE i.credential_id = %s AND i.from_owner = %s AND i.to_owner = %s AND i.state = 'done'"
-        " AND t.direction = 'to_org' LIMIT 1",
-        (record_id, user, org),
-    ).fetchone()
-    return row is not None
+_MOVED_BY = (
+    "SELECT DISTINCT i.credential_id FROM hub.subscription_transfer_item i"
+    " JOIN hub.subscription_transfer t ON t.id = i.transfer_id"
+    " WHERE i.credential_id = ANY(%s::uuid[]) AND i.from_owner = %s AND i.to_owner = %s AND i.state = 'done'"
+    " AND t.direction = 'to_org'"
+)
+"""The records among some that were moved from the user to the organization by a job item that is done (the
+rollback's condition), one probe of `subscription_transfer_item_credential` per record in one statement."""
+_OWNERS = "SELECT id, owner_id, owner_kind, is_primary FROM hub.credential WHERE id = ANY(%s::uuid[]) AND kind = %s"
 
 
-def _item_owners(connection: Connection, org: UUID, user: UUID, direction: str, record_id: UUID) -> tuple[UUID, UUID]:
-    """`(from, to)` of one record of a new job, `request_invalid` (pointer `/subscriptions`) for a record the caller
-    may not move in that direction."""
-    identity = records.load_identity(connection, record_id, KIND)
-    invalid = HubError("request_invalid", detail={"pointers": ["/subscriptions"]})
-    if identity is None or identity.primary:
-        raise invalid
-    if direction == TO_ORG:
-        if identity.owner != records.Owner(user, records.USER):
-            raise invalid
-        return user, org
-    if identity.owner != records.Owner(org, records.ORG) or not _moved_by(connection, org, record_id, user):
-        raise invalid
-    return org, user
+def _item_owners(
+    connection: Connection, org: UUID, user: UUID, direction: str, wanted: Sequence[UUID]
+) -> list[tuple[UUID, UUID, UUID]]:
+    """`(record, from, to)` of every record of a new job, in two statements for up to `MAX_ITEMS` records (ADR-1191);
+    `request_invalid` (pointer `/subscriptions`) when one of them is a record the caller may not move in that
+    direction."""
+    found = {
+        UUID(str(row[0])): (records.Owner(UUID(str(row[1])), str(row[2])), bool(row[3]))
+        for row in connection.execute(_OWNERS, ([str(item) for item in wanted], KIND))
+    }
+    moved: set[UUID] = set()
+    if direction != TO_ORG:
+        rows = connection.execute(_MOVED_BY, ([str(item) for item in wanted], user, org))
+        moved = {UUID(str(row[0])) for row in rows}
+    expected = records.Owner(user, records.USER) if direction == TO_ORG else records.Owner(org, records.ORG)
+    owners = []
+    for record_id in wanted:
+        owner, primary = found.get(record_id, (None, True))
+        if primary or owner != expected or (direction != TO_ORG and record_id not in moved):
+            raise HubError("request_invalid", detail={"pointers": ["/subscriptions"]})
+        owners.append((record_id, user, org) if direction == TO_ORG else (record_id, org, user))
+    return owners
 
 
 def start_transfer(
@@ -175,7 +176,7 @@ def start_transfer(
     now: datetime,
 ) -> dict[str, Any]:
     """Record a job (module docstring); an identical repeat of a stored job is answered with it."""
-    require_admin(connection, org, user)
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     wanted = sorted(set(subscriptions), key=str)
     if direction not in DIRECTIONS or not 1 <= len(wanted) <= MAX_ITEMS or len(wanted) != len(subscriptions):
         raise HubError("request_invalid", detail={"pointers": ["/subscriptions"]})
@@ -187,7 +188,7 @@ def start_transfer(
             raise HubError("id_conflict")
         unchanged()  # an identical repeat writes nothing
         return transfer_view(connection, org, transfer_id)
-    owners = [(record_id, *_item_owners(connection, org, user, direction, record_id)) for record_id in wanted]
+    owners = _item_owners(connection, org, user, direction, wanted)
     # the new owner holds at most `MAX_SUBSCRIPTIONS` records: its own and those of its pending items (ADR-1892)
     target = owners[0][2]
     pending = connection.execute(
@@ -319,7 +320,7 @@ def put_item(
     """Store one record of a job under its new owner (module docstring): only the job's starter while it is an active
     admin; the record must be sealed for the new owner under its current epoch, signed by the caller, with the same ID
     and the next version. A done item answers its stored version again (an idempotent retry)."""
-    require_admin(connection, org, user)
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     job = _job(connection, org, transfer_id, lock=True)
     if job[2] != user:
         raise HubError("forbidden")
@@ -392,7 +393,7 @@ def fail_item(
 ) -> None:
     """The client could not move one record (for example a record that does not open): the item ends `failed` with
     the client's reason (a short code), so the job's status says so."""
-    require_admin(connection, org, user)
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     job = _job(connection, org, transfer_id, lock=True)
     if job[2] != user:
         raise HubError("forbidden")
@@ -436,7 +437,7 @@ def rotate_org(
     (module docstring): the wraps reach every reader of the hub's verified log (devices, active admins and their
     agents), every record of the organization comes once with the next version, signed by the caller; anything missing,
     extra or stale is `409 version_conflict`, a wrap of another scope or epoch `request_invalid`."""
-    require_admin(connection, org, user)
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     records.lock_owner(connection, org, records.ORG)
     current = cred_epoch(connection, str(org)) or 0
     if epoch != current + 1:
@@ -483,7 +484,7 @@ def rotate_org(
         "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, %s, %s)",
         (org, epoch, now),
     )
-    wrapped = store_wraps(connection, list(wraps), wrapper=str(author.id), now=now, root_key=root_key, org_admins=True)
+    wrapped = store_wraps(connection, list(wraps), wrapper=str(author.id), now=now, root_key=root_key)
     with connection.cursor() as cursor:
         cursor.executemany(
             "UPDATE hub.credential SET version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s, updated_at = %s"

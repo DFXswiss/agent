@@ -263,6 +263,14 @@ class FakeGitHub:
             return Answer(found)
         raise GitHubError("not_found", status=404)
 
+    async def items(self, path: str, **_: Any) -> list[Any]:
+        """A paged list: the issue timeline the Ready rule reads first (ADR-1905) is empty, a pull request without a
+        person's draft hold; anything else is GitHub's 404."""
+        self.calls.append(path)
+        if path.endswith("/timeline"):
+            return []
+        raise GitHubError("not_found", status=404)
+
 
 def github(files: dict[str, Any] | None = None, repo: Any = None) -> Any:
     """`FakeGitHub` as the client the rule takes."""

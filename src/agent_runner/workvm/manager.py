@@ -112,6 +112,10 @@
 - **paused sessions** (KOR-43, ADR-080 section 4): `pause` stops the session's VM (no RAM, no runtime); a request or
   call of the resumed session starts it again (`_resume`) through the queue, in its own slot.
 - **run VMs** (scope `run`, `obtain_run_vm`): one fresh VM per `test.run` of `agent_runner.workvm.testrun`.
+- **hard lifetime** (ADR-1849, `lifetime`): a VM of scope `run` or `ci` remembers when it was allocated on the host's
+  monotonic clock (`allocated_at`: its row inserted with a slot, or a pool entry assigned - after the queue), and
+  `run_lifetime` answers the policy the hub names (`Deps.run_lifetime`; `lifetime.PolicyMissing` for a malformed
+  value); its owner (`testrun`, `ci.area`) ends it by then and confirms its deletion (`gone`).
 - **browser VMs** (scope `browser`): the VM of a session's platform browser (`agent_runner.workvm.browser`).
 - **CI VMs** (scope `ci`, `agent_runner.ci.area`): one fresh VM per check of a pull request head, admitted as kind
   `ci` (`can_start` looks whether one would start now); its row names the pull request's task and the session that
@@ -187,6 +191,7 @@ from agent_runner.workvm import (
     image,
     jobmemory,
     jobs,
+    lifetime,
     public_ci,
     records,
     resources,
@@ -722,6 +727,11 @@ class Deps:
     reports_purpose: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
     """The hub takes the purpose of a work VM in its metric samples (`report_vm_purpose` of the desired state,
     ADR-1836 section 4); default: no."""
+    run_lifetime: Callable[[], lifetime.Policy | None] = field(default_factory=lambda: _no_run_lifetime)
+    """The hub's lifetime of a test or CI VM (`lifetime.of` of the desired state, ADR-1849); None: the hub names none
+    and nothing changes; `lifetime.PolicyMissing` for a value in another form (`WorkVms.run_lifetime`)."""
+    monotonic: Callable[[], float] = time.monotonic
+    """The host's monotonic clock of the allocation of a VM (`allocated_at`, ADR-1849)."""
     base_disk_gib: Callable[[str], Awaitable[int]] = field(default_factory=lambda: _no_base_disk)
     """The disk in GiB of a slot's clone base of the image (`service.Bases.disk_gib`: read off the event loop, once per
     image), which a clone of fewer cores keeps (`_clone_gib`); 0: unknown (self mode), the clone's disk is then read
@@ -748,6 +758,10 @@ def _no_warm_pool() -> bool | None:
 
 
 def _no_test_rule() -> tests_rule.Rule | None:
+    return None
+
+
+def _no_run_lifetime() -> lifetime.Policy | None:
     return None
 
 
@@ -1094,6 +1108,10 @@ class WorkVms:
         """Per running work VM: since when it has not answered (HOT-45; `heard`, `unheard`, `health_pass`)."""
         self.alerted: set[str] = set()
         """The VMs whose alarm is raised (once per silence)."""
+        self.allocated: dict[str, float] = {}
+        """Per VM of a test or CI scope (`lifetime.SCOPES`): when it was allocated, on the host's monotonic clock
+        (`Deps.monotonic`) - its row inserted with a slot, or a ready pool entry assigned - until it is deleted
+        (`allocated_at`, ADR-1849)."""
         self.resume_failures: dict[str, int] = {}
         """Failed starts in a row of a stopped VM that was kept with its disk (`_keep_stopped`, HOT-42)."""
         self.unavailable: set[str] = set()
@@ -1710,7 +1728,7 @@ class WorkVms:
         requested = self.deps.now()
 
         async def from_pool() -> WorkVm | None:
-            return await self._from_pool(
+            pooled = await self._from_pool(
                 session,
                 scope,
                 cpus,
@@ -1720,6 +1738,9 @@ class WorkVms:
                 triggered_by=triggered_by,
                 requested=requested,
             )
+            if pooled is not None:
+                self._allocate(pooled.id, scope)
+            return pooled
 
         # a request of a moving task goes through the queue, where a cut decision holds it (`_queued`)
         if (
@@ -1787,6 +1808,7 @@ class WorkVms:
                             row = build(slot)
                             waiter.workvm_id = row.id
                             inserted = await self._insert(row)
+                            self._allocate(inserted.id, scope)  # its life starts here, after the queue (ADR-1849)
                             # it boots: the next one sees its cores taken and its memory settling
                             await self.deps.admission.started(
                                 kind, memory_mib=vm_footprint_mib(memory_mib), key=inserted.id
@@ -2100,6 +2122,7 @@ class WorkVms:
                 self.deps.db, vm.id, state="deleted", deleted_at=self.deps.now(), delete_reason="session_ended"
             )
             self.requested.pop(vm.id, None)  # it never was `created`: no `deleted` follows
+            self.allocated.pop(vm.id, None)
         self.deps.log(f"runner.workvm withdrawn_after_look workvm_id={vm.id} state={vm.state}")
         self._wake()
 
@@ -2490,6 +2513,7 @@ class WorkVms:
             self.deps.log(f"runner.workvm start_failed workvm_id={vm.id} {failure(error)}")
             await self._remove(vm, reason="failed")
             self.requested.pop(vm.id, None)  # it never was `created`: no `deleted` follows
+            self.allocated.pop(vm.id, None)
             raise OperationFailed("upstream_error", retryable=True, message=not_started(error)) from None
         running = await records.update(self.deps.db, vm.id, state="running", last_used_at=self.deps.now())
         assert running is not None
@@ -2554,6 +2578,7 @@ class WorkVms:
             self.deps.log(f"runner.workvm pool_unhealthy workvm_id={vm.id} slot={vm.slot}")
             await self._remove(vm, reason="failed")
             self.requested.pop(vm.id, None)  # it never was `created`: no `deleted` follows
+            self.allocated.pop(vm.id, None)
             return None
         self.deps.log(
             f"runner.workvm created workvm_id={vm.id} slot={vm.slot} cpus={vm.cpus} scope={vm.scope} pooled=1"
@@ -3004,6 +3029,33 @@ class WorkVms:
         self.deps.log(f"runner.workvm deleted workvm_id={vm.id} reason={reason}")
         return True
 
+    # -- the hard lifetime of a test or CI VM (ADR-1849, `lifetime`) ---------------------------------------------------
+
+    def _allocate(self, workvm_id: str, scope: str) -> None:
+        """Remember when a VM of a test or CI scope was allocated (its life starts there, `allocated_at`)."""
+        if scope in lifetime.SCOPES:
+            self.allocated.setdefault(workvm_id, self.deps.monotonic())
+
+    def allocated_at(self, workvm_id: str) -> float | None:
+        """When the VM was allocated (`Deps.monotonic`); None when this process did not allocate it."""
+        return self.allocated.get(workvm_id)
+
+    def run_lifetime(self) -> lifetime.Policy | None:
+        """The hub's lifetime of a test or CI VM (`Deps.run_lifetime`): None while it names none; a value in another
+        form is logged and raised again as `lifetime.PolicyMissing`, so its run or check is refused visibly - never
+        a bound of the device's own (ADR-1849, rule E-76)."""
+        try:
+            return self.deps.run_lifetime()
+        except lifetime.PolicyMissing as missing:
+            self.deps.log(f"runner.workvm decision_missing field={lifetime.FIELD} cause={json.dumps(str(missing))}")
+            raise
+
+    async def gone(self, workvm_id: str) -> bool:
+        """Whether the VM's deletion is confirmed: its row is `deleted` (or gone). A row still `deleting` waits for
+        the sweep, which repeats the deletion (`sweep`)."""
+        current = await records.get(self.deps.db, workvm_id)
+        return current is None or current.state == "deleted"
+
     async def _still_usable(self, workvm_id: str) -> bool:
         """Whether the VM's row is still one its scope uses (not `deleting` or `deleted`)."""
         current = await records.get(self.deps.db, workvm_id)
@@ -3087,6 +3139,7 @@ class WorkVms:
         self.last_call.pop(vm.id, None)
         self.enlarged.pop(vm.id, None)  # a replacement VM that ended before its first job
         self.silent.pop(vm.id, None)
+        self.allocated.pop(vm.id, None)
         if vm.scope in OWNED_SCOPES:  # no `workvm.state` follows that would drop the time of its request
             self.requested.pop(vm.id, None)
         self.alerted.discard(vm.id)

@@ -234,6 +234,9 @@ async def _take_cred_wraps(run: Any, conn: Any, items: Iterable[object], seen: S
         user, cred_epoch, platform_epoch = str(item.get("user_id")), item.get("cred_epoch"), item.get("platform_epoch")
         if not isinstance(cred_epoch, int) or not isinstance(platform_epoch, int):
             continue
+        if user in run.book.logs:  # an organization's key is never taken through the platform key (ADR-1892)
+            _line(run.context, f"cred_wrap_refused user={user} epoch={cred_epoch} code=organization")
+            continue
         state = cast(PlatformState, run.book.platform_state)
         if device_key(state, str(item.get("wrapped_by"))) is not None:  # a row of anybody else is sealed anew
             seen.sealed.add((user, cred_epoch, platform_epoch))
@@ -302,14 +305,11 @@ async def plan(run: Any, conn: Any, seen: Seen, held: Held) -> list[Upload]:
         sig = crypto.sign_platform_wrap(signing, epoch=epoch, recipient=device, wrap=wrap)
         chosen.append((slot, {"epoch": epoch, "device_id": device, "wrap": wrap, "sig": sig}))
     public = b64u_decode(str(seen.certs[epoch]["kem"]), 32)
-    # users of a verified log, and (ADR-1892) the organizations whose verified log this device keeps, so the central
-    # executor renews an organization's subscriptions; the hub stores an organization's key only while the switch
-    # `org_subscriptions` is on and refuses it otherwise, which `upload` isolates
+    # users of a verified log only: an organization's own `cred` key (also of an org this device left) is never sealed
     users = {p.id for log in book.logs.values() for p in log.state.principals.values() if p.kind == USER}
-    owners = users | set(book.logs)
     for (scope, owner, cred_epoch), source in sorted(held.items()):
         slot = ("cred", owner, str(cred_epoch), str(epoch))
-        if scope != CRED or source in (FORMER_AGENT, PLATFORM) or owner not in owners or slot in skip:
+        if scope != CRED or source in (FORMER_AGENT, PLATFORM) or owner not in users or slot in skip:
             continue
         if (owner, cred_epoch, epoch) in seen.sealed or len(chosen) >= MAX_UPLOAD:
             continue

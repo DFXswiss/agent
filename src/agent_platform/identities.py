@@ -541,7 +541,8 @@ def _store_once(
     devices = sorted(reader for reader in found if log.state.principals[reader].kind == DEVICE)
     if not devices:
         raise PlatformError("no_device")
-    # the admins read the organization's key while the hub has `org_subscriptions` on (ADR-1892); else its devices
+    # the admins read the organization's key (ADR-1892): wrapped here while the hub has `org_subscriptions` on, else
+    # only its devices, and the admins get it by the runners' catch-up (a hub before ADR-1892 refuses an admin's wrap)
     readers = sorted(found) if org_subscriptions_on(account) else devices
     identities, _defaults = list_identities(account)
     records = [meta for meta in identities if meta.owner_kind == ORG and meta.owner_id == org]

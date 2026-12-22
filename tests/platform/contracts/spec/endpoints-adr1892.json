@@ -1,7 +1,7 @@
 {
   "description": "Endpoints added by ADR-1892: subscriptions owned by an organization - the list, the transfer jobs and the rotation of the organization's credential key, for its active admins (03-api.md section 4.8; only while the feature org_subscriptions is on).",
   "rights": [
-    "user"
+    "org:admin"
   ],
   "auth": [
     "browser"
@@ -11,7 +11,7 @@
       "method": "GET",
       "path": "/v1/orgs/{org}/subscriptions",
       "rights": [
-        "user"
+        "org:admin"
       ],
       "section": "4.8"
     },
@@ -19,7 +19,7 @@
       "method": "POST",
       "path": "/v1/orgs/{org}/subscription-transfers",
       "rights": [
-        "user"
+        "org:admin"
       ],
       "section": "4.8"
     },
@@ -27,7 +27,7 @@
       "method": "GET",
       "path": "/v1/orgs/{org}/subscription-transfers",
       "rights": [
-        "user"
+        "org:admin"
       ],
       "section": "4.8"
     },
@@ -35,7 +35,7 @@
       "method": "GET",
       "path": "/v1/orgs/{org}/subscription-transfers/{id}",
       "rights": [
-        "user"
+        "org:admin"
       ],
       "section": "4.8"
     },
@@ -43,7 +43,7 @@
       "method": "PUT",
       "path": "/v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}",
       "rights": [
-        "user"
+        "org:admin"
       ],
       "section": "4.8"
     },
@@ -51,7 +51,7 @@
       "method": "POST",
       "path": "/v1/orgs/{org}/credentials/rotate",
       "rights": [
-        "user"
+        "org:admin"
       ],
       "section": "4.8"
     }

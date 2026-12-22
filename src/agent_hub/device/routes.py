@@ -36,7 +36,6 @@ from agent_hub.device import ci, enroll, logs, pull, state, tasks, wraps
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ACTIVE, PENDING, ActiveDevice, AnyDevice, device_id, key_id_of
 from agent_hub.errors import HubError
-from agent_hub.features import ORG_SUBSCRIPTIONS
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs.routes import publish_append_async
@@ -203,10 +202,8 @@ class WrapsRequest(BaseModel):
 async def post_wraps(context: Context, principal: ActiveDevice, body: WrapsRequest) -> dict[str, Any]:
     device = device_id(principal)
     now, root = context.clock(), context.config.platform_root_key
-    org_admins = context.config.features.enabled(ORG_SUBSCRIPTIONS)
     stored, kinds = await _write(
-        context,
-        lambda connection: wraps.store(connection, device, body.wraps, now=now, root_key=root, org_admins=org_admins),
+        context, lambda connection: wraps.store(connection, device, body.wraps, now=now, root_key=root)
     )
     wraps.publish_wraps(stored, kinds)
     return {"stored": stored.stored, "ignored": stored.ignored}

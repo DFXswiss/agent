@@ -214,6 +214,43 @@ def test_a_platform_device_reads_the_records_of_the_users_it_serves(desk: Desk, 
         assert first.id not in {str(found) for found in org}
 
 
+def test_an_organizations_sealed_key_reaches_no_platform_device(desk: Desk, two: tuple[Actor, Actor]) -> None:
+    """ADR-1892 (amended): an organization's key sealed for the platform key - rows the hub stored while #1892 and
+    #1913 took them - is handed to no platform device, not even one that is a member of the organization; a new one is
+    refused. Users' keys are handed as before."""
+    first, second = two
+    member(desk, first)
+    post_root(desk, {"certificate": certificate(desk, 1), "wraps": [key_wrap(first, 1), key_wrap(second, 1)]})
+    writer = desk.scene.writer
+    sealed = {"cred_wraps": [cred_wrap(desk, first, writer)]}
+    assert desk.client(first).post("/v1/device/platform-key/wraps", json=sealed).status_code == 200
+    org = desk.scene.org
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, now())"
+            " ON CONFLICT DO NOTHING",
+            (org,),
+        )
+        connection.execute(
+            "INSERT INTO hub.platform_cred_wrap (user_id, cred_epoch, platform_epoch, wrap, wrapped_by, sig,"
+            " created_at) VALUES (%s, 1, 1, %s, %s, %s, now())",
+            (org, secrets.token_bytes(80), first.id, secrets.token_bytes(64)),
+        )
+    for device in (first, second):
+        handed = desk.client(device).get("/v1/device/platform-key").json()["cred_wraps"]
+        assert [item["user_id"] for item in handed] == [writer.id], device
+    fields = {"user": org, "cred_epoch": 1, "platform_epoch": 1}
+    public = b64u_decode(crypto.platform_kem_public(secret(1)), 32)
+    wrap = crypto.wrap_cred_key(public, cred_key=secrets.token_bytes(32), **fields)  # type: ignore[arg-type]
+    sig = crypto.sign_cred_wrap(first.identity.sig, wrap=wrap, **fields)  # type: ignore[arg-type]
+    item = {"user_id": org, "cred_epoch": 1, "platform_epoch": 1, "wrap": wrap, "sig": sig}
+    refused = desk.client(first).post("/v1/device/platform-key/wraps", json={"cred_wraps": [item]})
+    assert refused.json()["error"] == "wrap_unauthorized"
+    with desk.hub.pool.connection() as connection:
+        root = root_private_key().public_key().public_bytes_raw()
+        assert not eligibility.holds(connection, first.id, org, root)
+
+
 def test_a_row_of_a_decertified_wrapper_is_replaced(desk: Desk, two: tuple[Actor, Actor]) -> None:
     first, second = two
     post_root(desk, {"certificate": certificate(desk, 1), "wraps": [key_wrap(first, 1), key_wrap(second, 1)]})

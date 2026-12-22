@@ -10,6 +10,13 @@ workgroups, members and device labels are sealed and stay with the clients (the 
 decrypts it itself); `name_hint` is the hardware name the runner proposed. No task ID, no title, no text of any org;
 the only text is the reason a platform operator wrote for the `pause` of a device.
 
+**Runner devices only** (`central_hosts`, `CENTRAL_HOSTS_SQL`): the central executor is no device of this list. It is a
+VM on the hub host that provides no VM for sessions (ADR-538 sections 1 and 2; the owner's words of 2026-12-21: "in der
+geräteliste hat eine vm nichts verloren"): a device whose runner announced `host.central_executor`
+(`agent_hub.device.features.CENTRAL_HOST`, the runner's `LOGIN_SANDBOX=container`) or that a stored central certificate
+names (`hub.central_certificate`, valid or not: a host named there never provides VMs, central-executor.md §2) is left
+out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it counts in no total.
+
 - `devices`: every device that is not `removed`, platform and org devices of every org, newest enrolment first, at
   most `DEVICES_MAX` (`devices_truncated: true` when cut): kind, state, `owner_org` (an org device's org), `org_ids`
   (the orgs it is an active member of), presence (`online`, `last_seen_at`), `agent_version`, `pause` (null, or
@@ -18,7 +25,9 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   sold or M5 the operator's own workspace device: derived once from the chip, set by an operator,
   `agent_hub.platform.vm_class`, `agent_hub.vm_size.class_sql`; null for a device without a class),
   `runner_version` (KONZEPT E-89: the running and the expected runner version, `below_minimum_version` for a device
-  that gets no work, `agent_hub.device.runner_version.state_json`), the capacity
+  that gets no work, `agent_hub.device.runner_version.state_json`), `start_failures` (rule E-78 point 6, task
+  01a29cae: the starts that failed there in the hub's window and whether they take it out of the placement,
+  `agent_hub.scheduler.health.state_json`), the capacity
   fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
   score `load` of ADR-819; the `cpus` of
@@ -70,8 +79,16 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
 - `hardware_total` (function `hardware_total`): the hardware of the listed devices (after the cap, so it sums the rows
   the answer holds): `devices` the listed devices, `cpus` the sum of their logical CPUs (`capacity.cpus`) over the
   `cpus_devices` that reported a count above zero, `memory_total_mib` the sum of their installed RAM
-  (`capacity.memory_total_mib`) over the `memory_devices` that reported it; a sum is null while no listed device
-  reported its figure. Never a share or a percentage.
+  (`capacity.memory_total_mib`) over the `memory_devices` that reported it, `disk_total_bytes` and `disk_free_bytes`
+  the sums of the volume size (`disk_limit_bytes` of the newest sample) and of `disk_free_bytes` over the
+  `disk_devices`, the online devices whose newest sample is not stale and whose `disk_free_bytes` is not null
+  (contracts/changes/FLEET-HARDWARE.md); a sum is null while no listed device reported its figure. Never a share or a
+  percentage.
+
+Every device also carries `disk_free_bytes` (`disk_free`): the free space of the volume its VMs write to, from its
+newest sample, null exactly when the sample's `disk_share` is null. The web shows it, the physical RAM of the sample
+and the disk sums only while the switch `fleet_device_hardware` is on (`agent_hub/features.json`); the hub serves them
+whatever the switch, from the rows the read already has.
 
 A VM is **active** (`is_active`) when its newest sample is fresh (`STALE_SECONDS`) and it is neither set aside
 (`broken`) nor stopping or stopped, and it carries work: an agent VM with at least one occupying session
@@ -96,6 +113,7 @@ from agent_hub import vm_size
 from agent_hub.capacity import starts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
+from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.monitoring.read import (
@@ -107,6 +125,7 @@ from agent_hub.monitoring.read import (
     memory_alarmed,
     share,
 )
+from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import LOAD_COLUMNS, OCCUPYING, load_json, online_after, stored_load
 
@@ -164,6 +183,24 @@ KIND_SQL = (
 `work`. The order of `agent_hub.monitoring.rollup._HOUR_KIND`, so a VM has one kind in the fleet and in the hours."""
 
 
+CENTRAL_HOSTS_MAX = paging.CAP_LARGE
+CENTRAL_HOSTS_SQL = (
+    "SELECT d.id FROM hub.device d WHERE d.state <> 'removed' AND (%s = ANY(d.features)"
+    " OR EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)) ORDER BY d.id LIMIT %s"
+)
+"""The central executors' hosts (module docstring, "Runner devices only"): a device that announced
+`host.central_executor`, or that a central certificate names (a probe of the certificate's primary key, whose first
+column is the device). One small read per answer; the reads of the list then leave these IDs out by `NOT (d.id =
+ANY(...))` - an empty array while there is none - so their plans stay those of the reads without the rule (measured for
+#1945: the rule as a predicate per VM row took the summary's read over 100 ms)."""
+
+
+def central_hosts(connection: Connection) -> list[str]:
+    """The IDs of `CENTRAL_HOSTS_SQL`, at most `CENTRAL_HOSTS_MAX` (there are a few at most: ADR-538 section 6)."""
+    rows = connection.execute(CENTRAL_HOSTS_SQL, (CENTRAL_HOST, CENTRAL_HOSTS_MAX)).fetchall()
+    return [str(row[0]) for row in rows]
+
+
 def kind_sql(vm: str, session: str) -> str:
     """`KIND_SQL` for the work VM column `vm` and its session column `session`."""
     return KIND_SQL.format(ci=CI_SQL.format(vm=vm, session=session), vm=vm, session=session)
@@ -185,7 +222,12 @@ def require_admin(connection: Connection, user: UUID) -> None:
         raise HubError("forbidden")
 
 
-def _devices(connection: Connection, now: datetime, online_seconds: int) -> tuple[list[dict[str, Any]], bool]:
+def _devices(
+    connection: Connection, now: datetime, online_seconds: int, hidden: list[str] | None = None
+) -> tuple[list[dict[str, Any]], bool]:
+    """The listed devices; `hidden` the central executors' hosts (`central_hosts`, read here when the caller has not),
+    which the list leaves out."""
+    hidden = central_hosts(connection) if hidden is None else hidden
     rows, more = paging.cut(
         connection.execute(
             "SELECT d.id, d.kind, d.state, d.owner_org, p.last_heartbeat_at, d.agent_version, d.capacity, d.name_hint,"
@@ -194,12 +236,15 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
             " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
             f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, {LOAD_COLUMNS}"
             " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'"
+            " AND NOT (d.id = ANY(%s::uuid[]))"
             " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s",
-            (ORG_IDS_MAX + 1, DEVICES_MAX + 1),
+            (ORG_IDS_MAX + 1, hidden, DEVICES_MAX + 1),
         ).fetchall(),
         DEVICES_MAX,
     )
     latest = latest_samples(connection, "device", (str(row[0]) for row in rows))
+    # rule E-78 point 6, task 01a29cae: the start failures of the listed devices in one statement (`health.failures`)
+    failed = health.failures(connection, now, [str(row[0]) for row in rows])
     online = online_after(now, online_seconds)
     devices = []
     for row in rows:
@@ -223,11 +268,14 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
                 "vm_class": row[13],
                 # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work
                 "runner_version": runner_version.state_json(row[14]),
+                # the starts that failed there in the window and whether they take it out of the placement
+                "start_failures": health.state_json(failed.get(str(row[0]), 0)),
                 **capacity.fields(load_json(stored_load(*row[-4:]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 "latest": sample,
                 "stale": is_stale(sample, now),
                 "cpu_share": cpu_share(sample, capacity),
+                "disk_free_bytes": disk_free(sample),
             }
         )
     return devices, more
@@ -246,6 +294,19 @@ def cpu_share(sample: dict[str, Any] | None, capacity: Capacity) -> float | None
     """The CPU in use as a share of the device's CPUs (`cpu_ratio` 1.0 = one core); None without both or above
     100 % (`agent_hub.monitoring.read.share`)."""
     return share(None if sample is None else sample["cpu_ratio"], capacity.optional.get("cpus"))
+
+
+def disk_free(sample: dict[str, Any] | None) -> int | None:
+    """The free space of the volume a device's VMs write to: `disk_limit_bytes` less `disk_used_bytes` of its newest
+    sample (contracts/changes/FLEET-HARDWARE.md); None without both, without a positive limit or when the used value
+    exceeds it - the pairs `agent_hub.monitoring.read.share` gives no `disk_share` for, so the free space and the share
+    are shown together or not at all."""
+    if sample is None:
+        return None
+    used, total = sample["disk_used_bytes"], sample["disk_limit_bytes"]
+    if share(used, total) is None:
+        return None
+    return int(total) - int(used)
 
 
 def memory_share(vm: dict[str, Any], sample: dict[str, Any] | None) -> float | None:
@@ -291,31 +352,38 @@ def active_of(vms: Iterable[dict[str, Any]]) -> dict[str, int]:
     }
 
 
-def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict[str, Any]:
-    """`summary` (module docstring): counted over the whole platform, before any cap."""
+def _summary(
+    connection: Connection, now: datetime, online_seconds: int, hidden: list[str] | None = None
+) -> dict[str, Any]:
+    """`summary` (module docstring): counted over the whole platform, before any cap, without the central executors'
+    hosts `hidden` (`central_hosts`, read here when the caller has not)."""
+    hidden = central_hosts(connection) if hidden is None else hidden
     found = connection.execute(
         "SELECT count(*), count(*) FILTER (WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s),"
         " count(*) FILTER (WHERE d.placement_paused_at IS NOT NULL)"
         " FROM hub.device d"
-        " LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'",
-        (online_after(now, online_seconds),),
+        " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+        " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))",
+        (online_after(now, online_seconds), hidden),
     ).fetchone()
     # every listed VM with its newest sample: `kind` its listed kind (`agent`, `pool`, `work`, `ci`, `test_run`),
     # `open` an agent VM that is not stopping or stopped, or a running work or test VM (`is_active` before the
     # freshness and the state `broken` of the sample); `sessions` its occupying sessions; `grp` its group by the rule
     # of `group_of`; a test VM (ADR-1836) counts once and apart from the ordinary work VMs, and a work VM whose newest
     # sample says it ended is no VM any more
+    # the central executors' hosts leave the count by their IDs (`hidden`), never by a predicate per VM row
     counted = connection.execute(
         "WITH listed AS (SELECT 'vm' AS entity, v.id,"
         " CASE WHEN v.wg_id IS NULL THEN 'pool' ELSE 'agent' END AS kind, v.state,"
         " v.wg_id IS NOT NULL AND v.state <> ALL(%(stopped)s) AS open,"
         f" {SESSIONS_SQL.format(vm='v.id')} AS sessions"
         " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id"
-        " WHERE v.state <> 'deleted' AND d.state <> 'removed' UNION ALL SELECT 'workvm', w.entity_id,"
+        " WHERE v.state <> 'deleted' AND d.state <> 'removed' AND NOT (d.id = ANY(%(hidden)s::uuid[]))"
+        " UNION ALL SELECT 'workvm', w.entity_id,"
         f" {kind_sql('w.entity_id', 'w.session_id')},"
         f" w.state, w.state = %(running)s, 0 FROM {RECENT_WORKVMS.replace('%s', '%(grace)s')} w"
         " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id"
-        " WHERE d.state <> 'removed' AND w.state <> %(ended)s),"
+        " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%(hidden)s::uuid[])) AND w.state <> %(ended)s),"
         " sampled AS (SELECT l.entity, l.kind, l.sessions, n.ts >= %(fresh)s AS fresh, n.mem_alarms,"
         " coalesce(n.ts >= %(fresh)s AND l.open AND n.state IS DISTINCT FROM %(broken)s"
         " AND (l.entity = 'workvm' OR l.sessions > 0), false) AS busy,"
@@ -338,6 +406,7 @@ def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict
             "broken": BROKEN,
             "ended": ENDED,
             "tests": list(TEST_KINDS),
+            "hidden": hidden,
         },
     ).fetchone()
     # an aggregate always answers one row
@@ -387,19 +456,31 @@ def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> dict
 
 def hardware_total(devices: Iterable[dict[str, Any]]) -> dict[str, int | None]:
     """`hardware_total` (module docstring) over the listed `devices`, each with its `capacity` object: a figure counts
-    only when the device reported it above zero (`Capacity.of` makes a malformed one 0)."""
+    only when the device reported it above zero (`Capacity.of` makes a malformed one 0); the disk only of a device
+    with `disk_free_bytes` (then its `latest` carries the positive `disk_limit_bytes`) that is `online` and whose newest
+    sample is not `stale`, so an old report is never summed as current and the count shows what is left out."""
     listed = list(devices)
 
     def reported(key: str) -> list[int]:
         return [value for device in listed if (value := int(device["capacity"].get(key) or 0)) > 0]
 
     cpus, memory = reported("cpus"), reported("memory_total_mib")
+    # the disk of the online devices with a fresh free space (`disk_free`): one pass over the values they already carry
+    disk_total = disk_free_sum = disk_devices = 0
+    for device in listed:
+        if (free := device.get("disk_free_bytes")) is not None and device["online"] and not device["stale"]:
+            disk_total += int(device["latest"]["disk_limit_bytes"])
+            disk_free_sum += free
+            disk_devices += 1
     return {
         "devices": len(listed),
         "cpus": sum(cpus) if cpus else None,
         "cpus_devices": len(cpus),
         "memory_total_mib": sum(memory) if memory else None,
         "memory_devices": len(memory),
+        "disk_total_bytes": disk_total if disk_devices else None,
+        "disk_free_bytes": disk_free_sum if disk_devices else None,
+        "disk_devices": disk_devices,
     }
 
 
@@ -511,7 +592,8 @@ def overview(connection: Connection, now: datetime, online_seconds: int) -> dict
     """The answer of `GET /v1/platform/fleet` (module docstring), the same for every platform admin; the caller has
     checked the right (`require_admin`). The route shares one computation between the requests that arrive while it
     runs (`agent_hub.platform.routes.get_fleet`)."""
-    devices, devices_cut = _devices(connection, now, online_seconds)
+    hidden = central_hosts(connection)  # never in the list or a total (module docstring, "Runner devices only")
+    devices, devices_cut = _devices(connection, now, online_seconds, hidden)
     order = {device["device_id"]: index for index, device in enumerate(devices)}
     found, vms_cut = _vms(connection, list(order), now)
     listed = sorted(found, key=lambda vm: (order[vm["device_id"]], KIND_ORDER[vm["kind"]], vm["vm_id"]))
@@ -539,7 +621,8 @@ def overview(connection: Connection, now: datetime, online_seconds: int) -> dict
     orgs, orgs_cut = _orgs(connection, referenced)
     vms_cut = vms_cut or len(listed) > VMS_MAX
     # the lists hold the whole platform unless one was cut: then the database counts what they leave out
-    summary = _summary(connection, now, online_seconds) if devices_cut or vms_cut else summary_of(devices, vms)
+    cut = devices_cut or vms_cut
+    summary = _summary(connection, now, online_seconds, hidden) if cut else summary_of(devices, vms)
     return {
         "devices": devices,
         "vms": vms,

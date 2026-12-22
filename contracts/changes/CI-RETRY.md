@@ -5,8 +5,8 @@ ADR-027 section 3 (additive: every message that was valid stays valid).
 A check of the platform's CI controller (spec 16 section 18.1) that ends `error` because of a fault of the platform's
 infrastructure - no CI VM (`workvm_unavailable`, `upstream_error`, `device_short`, `volume_failed`, the queue's
 `timeout`), a VM that was lost (`vm_lost`), the transfer or start in the VM (`transfer_failed`, `start_failed`), a
-runner restart (`runner_restarted`) - runs again, if it is a light check (a heavy check starts only by a person's
-hand, ADR-902, also again: by a new command), by a schedule the hub decides and sends; the controller on the pool device only carries it out
+runner restart (`runner_restarted`) - runs again, if it is a light check (a heavy check runs again only by a person's
+hand, ADR-902, by a new command - also one the release rule `staging` -> `main` started by itself, ADR-1929), by a schedule the hub decides and sends; the controller on the pool device only carries it out
 (KONZEPT E-76, ADR-820 section 4: "the retry schedule of an operation as a field", "the thresholds as fields of the
 device's desired state").
 

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-fleet.response.json",
   "title": "GET /v1/platform/fleet response",
-  "description": "Body of a successful response to GET /v1/platform/fleet (03-api.md section 4.11, 08-monitoring.md section 6.2): every device of the platform that is not removed (platform and org devices of every org, newest enrolment first, at most 10 000: devices_truncated) and their VMs (workgroup, pool and work VMs, in device order, then kind and ID, at most 10 000: vms_truncated), each with its newest sample; the orgs they name with private and, for a private org, its founder. Operational data only: no name, no task, no title, no text of an organization; the only text is the reason a platform operator wrote for the pause of a device.",
+  "description": "Body of a successful response to GET /v1/platform/fleet (03-api.md section 4.11, 08-monitoring.md section 6.2): every device of the platform that is not removed and is a runner device (platform and org devices of every org, newest enrolment first, at most 10 000: devices_truncated; the central executor's host, a VM on the hub host that announced host.central_executor or that a central certificate names, is in no list and no total) and their VMs (workgroup, pool and work VMs, in device order, then kind and ID, at most 10 000: vms_truncated), each with its newest sample; the orgs they name with private and, for a private org, its founder. Operational data only: no name, no task, no title, no text of an organization; the only text is the reason a platform operator wrote for the pause of a device.",
   "type": "object",
   "properties": {
     "devices": {
@@ -93,6 +93,9 @@
           "runner_version": {
             "$ref": "../common.json#/$defs/device_runner_version"
           },
+          "start_failures": {
+            "$ref": "../common.json#/$defs/device_start_failures"
+          },
           "capacity": {
             "$ref": "../common.json#/$defs/capacity"
           },
@@ -140,6 +143,17 @@
               }
             ],
             "description": "cpu_ratio of the newest device sample over the device's CPUs (capacity.cpus); null without both or above 100 %"
+          },
+          "disk_free_bytes": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "contracts/changes/FLEET-HARDWARE.md: the free space of the volume the device's VMs write to, disk_limit_bytes less disk_used_bytes of the newest device sample (agent_hub.platform.fleet.disk_free); null without both, without a positive limit or when the used value exceeds it - exactly when latest.disk_share is null; absent from an older hub"
           },
           "group_counts": {
             "type": "object",
@@ -612,6 +626,32 @@
         },
         "memory_devices": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "disk_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/FLEET-HARDWARE.md: the sum of disk_limit_bytes of the newest samples of the disk_devices (the listed devices that are online, whose newest sample is not stale and whose disk_free_bytes is not null); null while none is; absent from an older hub"
+        },
+        "disk_free_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/FLEET-HARDWARE.md: the sum of disk_free_bytes of the disk_devices; null while none is; absent from an older hub"
+        },
+        "disk_devices": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/FLEET-HARDWARE.md: the listed devices that are online, whose newest sample is not stale and whose disk_free_bytes is not null; an offline device or an old sample is left out of the disk sums; absent from an older hub"
         }
       },
       "required": [
