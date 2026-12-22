@@ -48,7 +48,9 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-078 (contracts/changes/KOR-47.md)
     " identity_forbidden"
     # ADR-098 (contracts/changes/KOR-75.md): a session's agent cannot switch a mode on without an instruction
-    " mode_needs_instruction",
+    " mode_needs_instruction"
+    # ADR-1750 section 5 (contracts/changes/STEP-CONFIRMATION.md): a step of the person without its confirmation
+    " confirmation_required",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
     409: "id_conflict event_conflict seq_conflict version_conflict origin_seq_gap origin_seq_conflict no_device"
     " already_assigned rotation_required no_device_available invite_registered peer_outdated"
@@ -646,6 +648,9 @@ delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
 ADR1759_AUDIT = "github.installation"
 """An admin of the organization chose or cleared the installation of the GitHub App its company record holds (ADR-1759
 section 1)."""
+STEP_CONFIRMATION_AUDIT = "auth.step_confirmation"
+"""A step confirmation of the person was requested by an agent's refused request, confirmed or declined, or used by the
+agent's repeated request (ADR-1750 gap G1, contracts/changes/STEP-CONFIRMATION.md)."""
 ADR1778_HEAD_READ_AUDIT = "github.head_read_installation"
 """An admin of the organization authorized or withdrew one more installation of the GitHub App its company record holds
 for the central builds' head read (ADR-1778 section 9)."""

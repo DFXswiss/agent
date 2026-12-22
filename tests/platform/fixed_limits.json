@@ -1167,6 +1167,12 @@
   "src/agent_hub/sessions/work_cap.py": {
    "WORK_MAX_CPUS": "setting"
   },
+  "src/agent_hub/stepconfirm/gate.py": {
+   "FIELDS_MAX": "answer"
+  },
+  "src/agent_hub/stepconfirm/person.py": {
+   "LIST_LIMIT": "page"
+  },
   "src/agent_hub/storage/classes.py": {
    "max_batch": "rate"
   },
@@ -1894,7 +1900,8 @@
    "LIMITS": "resource",
    "MAX_BRIDGE_WAITING": "rate",
    "MAX_DIALED": "rate",
-   "MAX_TUNNELS": "rate"
+   "MAX_TUNNELS": "rate",
+   "SOCKET_PATH_MAX": "external"
   },
   "src/agent_runner/login/full_login.py": {
    "MAX_EXPIRY_MS": "integer",
@@ -3215,6 +3222,9 @@
   "contracts/api/me-recovery-begin.response.json": {
    "/properties/options/properties/allowCredentials/maxItems": "answer"
   },
+  "contracts/api/me-step-confirmations.response.json": {
+   "/properties/confirmations/maxItems": "page"
+  },
   "contracts/api/me-tasks-counts.request.json": {
    "/properties/exclude_org/maxItems": "answer",
    "/properties/wg/maxItems": "answer"
@@ -3407,6 +3417,8 @@
    "/$defs/sprint_health/properties/tasks/properties/inProgress/maximum": "integer",
    "/$defs/sprint_health/properties/tasks/properties/todo/maximum": "integer",
    "/$defs/sprint_health/properties/tasks/properties/total/maximum": "integer",
+   "/$defs/step_confirmation_fields/additionalProperties/anyOf/1/maximum": "integer",
+   "/$defs/step_confirmation_fields/maxProperties": "answer",
    "/$defs/subscription_reading/properties/windows/maxItems": "answer",
    "/$defs/task_children/properties/completed/maximum": "open",
    "/$defs/task_children/properties/inProgress/maximum": "open",
