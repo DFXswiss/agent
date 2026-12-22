@@ -509,12 +509,23 @@ def test_a_request_that_may_have_reached_github_is_unclear(key: rsa.RSAPrivateKe
 
 
 def test_a_rate_limit_or_a_failure_before_the_request_is_a_refusal(key: rsa.RSAPrivateKey) -> None:
-    """Review 2 of #1950: GitHub's rate limit answers that nothing was written, and a failure while the token is minted
-    sends nothing - both are `refused`, so a closing comment goes back to the session instead of being lost."""
+    """Review 2 of #1950: GitHub's rate limit answers that nothing was written - a `429`, or a `403` of an exhausted
+    limit, each refused with its status (#2086) -, a refusal the provider raises for the request (`unauthorized`) and a
+    failure while the token is minted send nothing - all are `refused`, so a closing comment goes back to the session
+    instead of being lost."""
     github = GitHub()
     target = writes.Target("DFXswiss/agent", 7, TENANT)
     github.answers[("POST", "/repos/DFXswiss/agent/issues/7/comments")] = (429, {"message": "slow down"}, {})
     assert _executor(github, key).comment(target, "x") == "refused:http_429"
+    # GitHub's exhausted primary limit comes as a 403 with `x-ratelimit-remaining: 0`: refused with its status too
+    exhausted = GitHub()
+    reset = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "4102444800"}
+    exhausted.answers[("POST", "/repos/DFXswiss/agent/issues/7/comments")] = (403, {"message": "limit"}, reset)
+    assert _executor(exhausted, key).comment(target, "x") == "refused:http_403"
+    # a refusal the provider raises for the request itself (a 401 on the POST) is refused with its code: nothing written
+    unauthorized = GitHub()
+    unauthorized.answers[("POST", "/repos/DFXswiss/agent/issues/7/comments")] = (401, {"message": "Bad credentials"}, {})
+    assert _executor(unauthorized, key).comment(target, "x") == "refused:unauthorized"
     minting = GitHub()
     original = minting.handler
 

@@ -90,10 +90,11 @@ ROLE, OPERATION = "coordinator", "pull.comment"
 """The provider's role and operation of these writes (`dfx_app.json`, ADR-1759)."""
 SENT = frozenset({"timeout", "unreachable", "invalid_answer"})
 """The provider's codes of the write request after which it may have reached GitHub: `unclear`, never written again.
-A rate limit (an HTTP `429`, which the provider raises as `rate_limited` with GitHub's status, `RATE_LIMITED`) is
-GitHub's answer that it wrote nothing - `refused:http_429`, as every other answer of GitHub -, and every failure before
-the request was sent (the token, `throttled`) sent nothing: both are `refused`, so a closing comment goes back to the
-session (Review 2 of #1950)."""
+A rate limit is GitHub's answer that it wrote nothing: a `429`, or a `403` of an exhausted limit (a remaining count of
+`0`, the secondary limit), which the provider raises as `rate_limited` with GitHub's status (`RATE_LIMITED`) - refused
+with that status, `refused:http_429` or `refused:http_403`, as every other answer of GitHub, so a `403` of a limit and
+one of a missing permission read alike. Every failure before the request was sent (the token, `throttled`) sent
+nothing. All are `refused`, so a closing comment goes back to the session (Review 2 of #1950)."""
 RATE_LIMITED = "rate_limited"
 """The provider's code of GitHub's rate limit (`agent_hub.dfx_app.provider`), raised with GitHub's status."""
 UNAVAILABLE = "refused:hub_writer_unavailable"
