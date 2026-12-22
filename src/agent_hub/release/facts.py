@@ -183,16 +183,19 @@ class Reader:
         from agent_hub import github_calls  # noqa: PLC0415 - here, so the module's imports stay as they are
 
         self._tokens = tokens
-        self._client = httpx.Client(
-            base_url=API_URL,
-            timeout=TIMEOUT_SECONDS,
-            transport=github_calls.transport(github_calls.RELEASE_FACTS, transport),  # counted (ADR-2032 S0)
-            follow_redirects=False,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": API_VERSION,
-                "User-Agent": USER_AGENT,
-            },
+        self._client = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
+            httpx.Client(
+                base_url=API_URL,
+                timeout=TIMEOUT_SECONDS,
+                transport=transport,
+                follow_redirects=False,
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": API_VERSION,
+                    "User-Agent": USER_AGENT,
+                },
+            ),
+            github_calls.RELEASE_FACTS,
         )
 
     def close(self) -> None:

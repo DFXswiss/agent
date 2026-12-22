@@ -112,16 +112,19 @@ class AppWriter:
         `scope_unknown`, so the executor puts it back and asks again, and ends nothing for good."""
         from agent_hub import github_calls  # noqa: PLC0415 - here, so the module's imports stay as they are
 
-        self._client = httpx.Client(
-            base_url=api_url,
-            timeout=TIMEOUT_SECONDS,
-            transport=github_calls.transport(github_calls.MERGE_WRITER, transport),  # counted (ADR-2032 S0)
-            follow_redirects=False,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": API_VERSION,
-                "User-Agent": USER_AGENT,
-            },
+        self._client = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
+            httpx.Client(
+                base_url=api_url,
+                timeout=TIMEOUT_SECONDS,
+                transport=transport,
+                follow_redirects=False,
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": API_VERSION,
+                    "User-Agent": USER_AGENT,
+                },
+            ),
+            github_calls.MERGE_WRITER,
         )
 
     def __repr__(self) -> str:

@@ -467,10 +467,9 @@ class GitHubApp:
             with timing.outbound_call():  # its time counts as an outbound call of the request or job
                 async with (
                     asyncio.timeout(TIMEOUT_SECONDS),
-                    httpx.AsyncClient(
-                        timeout=TIMEOUT_SECONDS,
-                        transport=github_calls.async_transport(github_calls.READER, self._transport),  # ADR-2032 S0
-                        follow_redirects=False,
+                    github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
+                        httpx.AsyncClient(timeout=TIMEOUT_SECONDS, transport=self._transport, follow_redirects=False),
+                        github_calls.READER,
                     ) as client,
                     client.stream(method, url, headers=headers, json=body, params=dict(params or {})) as response,
                 ):

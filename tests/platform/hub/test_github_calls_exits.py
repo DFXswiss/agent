@@ -3,9 +3,11 @@
 The plan's inventory of the hub (`docs/platform/github-request-inventory/hub.md` section 1) names the exits E1 to E9.
 This file fails on an exit without a count, in three ways:
 
-- every `httpx` client of `src/agent_hub` is built on a counted transport (`github_calls.transport`,
-  `github_calls.async_transport`), unless it is one of the named clients of other services (`OTHER_SERVICES`), and no
-  other HTTP library is imported there;
+- every `httpx.Client` and `httpx.AsyncClient` of `src/agent_hub` is built as the first argument of
+  `github_calls.counted(..., github_calls.<EXIT>)`, unless it is one of the named clients of other services
+  (`OTHER_SERVICES`); no module sends with httpx's module-level functions (`httpx.get`, `httpx.request`,
+  `httpx.stream`, ...), imports from httpx by name (`from httpx import ...`), imports httpx under another name, or
+  imports another HTTP library (`sending`, whose finder has its own tests below);
 - the files of E1 to E5 in the inventory are exactly the files with a counted client, each with its own exit, and E6
   (`prflow/live.py`) has no client of its own;
 - each of E1 to E5, driven once through its exit function against a double, adds exactly one request to its exit.
@@ -63,39 +65,74 @@ CONSTANT_OF = {
     github_calls.MERGE_WRITER: "MERGE_WRITER",
     github_calls.RELEASE_FACTS: "RELEASE_FACTS",
 }
+CLIENTS = ("Client", "AsyncClient")
+SENDING_FUNCTIONS = ("request", "stream", "get", "options", "head", "post", "put", "patch", "delete")
+"""httpx's module-level functions, each of which builds a client of its own and sends with it."""
 OTHER_LIBRARIES = ("aiohttp", "requests", "urllib.request", "http.client", "pycurl", "urllib3")
 _ROW_RE = re.compile(r"^\| (E\d) \| `src/agent_hub/([^`]+)` \|", re.MULTILINE)
 
 
-def _clients(tree: ast.AST) -> list[ast.Call]:
-    """Every `httpx.Client(...)` and `httpx.AsyncClient(...)` of a module."""
-    return [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr in ("Client", "AsyncClient")
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "httpx"
-    ]
-
-
-def _counted_exit(client: ast.Call) -> str | None:
-    """The exit constant a client's transport is counted under (`github_calls.READER`, ...), None when it is not."""
-    for keyword in client.keywords:
-        value = keyword.value
-        if (
-            keyword.arg == "transport"
-            and isinstance(value, ast.Call)
-            and isinstance(value.func, ast.Attribute)
-            and value.func.attr in ("transport", "async_transport")
-            and isinstance(value.func.value, ast.Name)
-            and value.func.value.id == "github_calls"
-            and value.args
-            and isinstance(value.args[0], ast.Attribute)
-        ):
-            return value.args[0].attr
+def _counted_by(node: ast.Call, parents: Mapping[ast.AST, ast.AST]) -> str | None:
+    """The exit constant of `github_calls.counted(<this client>, github_calls.<EXIT>)` around a client, else None."""
+    parent = parents.get(node)
+    if not (
+        isinstance(parent, ast.Call)
+        and isinstance(parent.func, ast.Attribute)
+        and parent.func.attr == "counted"
+        and isinstance(parent.func.value, ast.Name)
+        and parent.func.value.id == "github_calls"
+        and len(parent.args) == 2
+        and parent.args[0] is node
+    ):
+        return None
+    named = parent.args[1]
+    if isinstance(named, ast.Attribute) and isinstance(named.value, ast.Name) and named.value.id == "github_calls":
+        return named.attr
     return None
+
+
+def _imported(node: ast.AST) -> list[str]:
+    """An import of httpx by name or under another name, or of another HTTP library (`sending`)."""
+    if isinstance(node, ast.Import):
+        found = []
+        for alias in node.names:
+            if alias.name == "httpx" and alias.asname not in (None, "httpx"):
+                found.append(f"{node.lineno}: httpx imported as {alias.asname}")
+            elif alias.name.startswith(OTHER_LIBRARIES):
+                found.append(f"{node.lineno}: {alias.name}")
+        return found
+    if isinstance(node, ast.ImportFrom) and node.module:
+        if node.module == "httpx" or node.module.startswith("httpx."):
+            return [f"{node.lineno}: from {node.module} import ..."]
+        if node.module.startswith(OTHER_LIBRARIES):
+            return [f"{node.lineno}: {node.module}"]
+    return []
+
+
+def sending(tree: ast.AST, *, other_service: bool = False) -> tuple[set[str], list[str]]:
+    """The exits a module's counted clients are counted under, and every way it sends with httpx without a count (an
+    uncounted client unless `other_service`, a module-level function, a named or aliased import) or imports another
+    HTTP library."""
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    exits: set[str] = set()
+    problems: list[str] = []
+    for node in ast.walk(tree):
+        problems += _imported(node)
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "httpx"
+        ):
+            if node.func.attr in SENDING_FUNCTIONS:
+                problems.append(f"{node.lineno}: httpx.{node.func.attr}")
+            elif node.func.attr in CLIENTS:
+                found = _counted_by(node, parents)
+                if found is not None:
+                    exits.add(found)
+                elif not other_service:
+                    problems.append(f"{node.lineno}: httpx.{node.func.attr} without github_calls.counted")
+    return exits, problems
 
 
 def _modules() -> Iterator[tuple[str, ast.Module]]:
@@ -103,37 +140,59 @@ def _modules() -> Iterator[tuple[str, ast.Module]]:
         yield path.relative_to(HUB).as_posix(), ast.parse(path.read_text(encoding="utf-8"))
 
 
-def test_every_http_client_of_the_hub_is_counted_or_talks_to_another_service() -> None:
+def test_every_way_of_the_hub_to_send_with_httpx_is_counted_or_talks_to_another_service() -> None:
     counted: dict[str, set[str]] = {}
-    uncounted: list[str] = []
+    problems: list[str] = []
     for name, tree in _modules():
-        for client in _clients(tree):
-            found = _counted_exit(client)
-            if found is not None:
-                counted.setdefault(name, set()).add(found)
-            elif name not in OTHER_SERVICES:
-                uncounted.append(f"{name}:{client.lineno}")
-    assert uncounted == [], "an httpx client of the hub that is not counted (agent_hub.github_calls)"
+        exits, found = sending(tree, other_service=name in OTHER_SERVICES)
+        if exits:
+            counted[name] = exits
+        problems += [f"{name}:{problem}" for problem in found]
+    assert problems == [], "a way to send with httpx that is not counted (agent_hub.github_calls)"
     rows = _ROW_RE.findall(INVENTORY.read_text(encoding="utf-8"))
     assert [row for row, _name in rows] == ["E1", "E2", "E3", "E4", "E5", "E6"]  # E7 to E9 are outside the hub
     assert dict(rows)["E6"] == "prflow/live.py"
     assert counted == {name: {CONSTANT_OF[EXIT_OF[row]]} for row, name in rows if row in EXIT_OF}
 
 
+@pytest.mark.parametrize(
+    ("source", "problem"),
+    [
+        ("import httpx\nc = httpx.Client(timeout=1)", "httpx.Client without github_calls.counted"),
+        ("import httpx\nc = httpx.AsyncClient()", "httpx.AsyncClient without github_calls.counted"),
+        ("import httpx\nc = other.counted(httpx.Client(), github_calls.READER)", "without github_calls.counted"),
+        ("import httpx\nc = github_calls.counted(x, httpx.Client())", "without github_calls.counted"),
+        ("import httpx\nhttpx.get('https://api.github.com/')", "httpx.get"),
+        ("import httpx\nhttpx.request('GET', 'u')", "httpx.request"),
+        ("import httpx\nwith httpx.stream('GET', 'u') as s: pass", "httpx.stream"),
+        ("import httpx\nhttpx.post('u')", "httpx.post"),
+        ("from httpx import Client\nClient()", "from httpx import"),
+        ("from httpx import get", "from httpx import"),
+        ("import httpx as h\nh.Client()", "httpx imported as h"),
+        ("import requests", "requests"),
+        ("from urllib.request import urlopen", "urllib.request"),
+    ],
+)
+def test_the_finder_names_every_uncounted_way_to_send(source: str, problem: str) -> None:
+    exits, found = sending(ast.parse(source))
+    assert exits == set()
+    assert len(found) == 1
+    assert problem in found[0]
+
+
+def test_the_finder_takes_a_counted_client_and_lets_another_service_s_client_pass() -> None:
+    counted = "import httpx\nc = github_calls.counted(httpx.Client(timeout=1), github_calls.MERGE_WRITER)"
+    assert sending(ast.parse(counted)) == ({"MERGE_WRITER"}, [])
+    unnamed = "import httpx\nc = github_calls.counted(httpx.Client(), EXIT)"
+    assert sending(ast.parse(unnamed)) == (set(), ["2: httpx.Client without github_calls.counted"])
+    assert sending(ast.parse("import httpx\nc = httpx.Client()"), other_service=True) == (set(), [])
+    assert sending(ast.parse("import httpx\nhttpx.get('u')"), other_service=True)[1] == ["2: httpx.get"]
+
+
 def test_the_live_writer_of_e6_has_no_client_of_its_own() -> None:
     tree = ast.parse((HUB / "prflow" / "live.py").read_text(encoding="utf-8"))
-    assert _clients(tree) == []
-
-
-def test_no_other_http_library_is_imported_by_the_hub() -> None:
-    found = []
-    for name, tree in _modules():
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                found += [f"{name}: {alias.name}" for alias in node.names if alias.name.startswith(OTHER_LIBRARIES)]
-            elif isinstance(node, ast.ImportFrom) and node.module and node.module.startswith(OTHER_LIBRARIES):
-                found.append(f"{name}: {node.module}")
-    assert found == []
+    assert sending(tree) == (set(), [])
+    assert "httpx" not in (HUB / "prflow" / "live.py").read_text(encoding="utf-8")
 
 
 @pytest.fixture
@@ -148,7 +207,7 @@ def key() -> rsa.RSAPrivateKey:
     return rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
-def _added(before: Mapping[tuple[str, str, str, str, str], int]) -> dict[tuple[str, str, str, str, str], int]:
+def _added(before: Mapping[github_calls.Key, int]) -> dict[github_calls.Key, int]:
     after = github_calls.CALLS.snapshot()
     return {k: v - before.get(k, 0) for k, v in after.items() if v != before.get(k, 0) and k[1] == "job exits"}
 
@@ -178,7 +237,7 @@ def test_e1_the_reader_app_counts_its_request(job: None, key: rsa.RSAPrivateKey)
     app = GitHubApp(AppCredentials(42, 77, key), transport=_answering(200, {"data": {}}))
     status, _headers, _body = asyncio.run(app._send("/graphql", "Bearer x", {"query": "q"}))
     assert status == 200
-    assert _added(before) == {("reader", "job exits", "POST /graphql", "counted", "ok"): 1}
+    assert _added(before) == {("reader", "job exits", "graphql", "POST /graphql", "counted", "ok"): 1}
 
 
 def test_e2_the_dfx_app_provider_counts_its_request(job: None, key: rsa.RSAPrivateKey) -> None:
@@ -194,14 +253,14 @@ def test_e2_the_dfx_app_provider_counts_its_request(job: None, key: rsa.RSAPriva
     )
     status, _headers, _body = provider._exchange("GET", "/app", {"Authorization": "Bearer x"}, None, None)
     assert status == 401
-    assert _added(before) == {("dfx_app", "job exits", "GET /app", "counted", "unauthorized"): 1}
+    assert _added(before) == {("dfx_app", "job exits", "app", "GET /app", "counted", "unauthorized"): 1}
 
 
 def test_e3_the_installation_s_own_client_counts_its_request(job: None, key: rsa.RSAPrivateKey) -> None:
     before = github_calls.CALLS.snapshot()
     installation = github_access.Installation("org", AppCredentials(42, 77, key), "https://api.github.test")
     assert github_access.InstalledRepositories(installation, transport=_answering(401))() is None
-    minted = ("installation", "job exits", "POST /app/installations/*/access_tokens", "counted", "unauthorized")
+    minted = ("installation", "job exits", "app", "POST /app/installations/*/access_tokens", "counted", "unauthorized")
     assert _added(before) == {minted: 1}
 
 
@@ -212,7 +271,7 @@ def test_e4_the_merge_writer_counts_its_request(job: None) -> None:
         id="r", org="o", repo="o/n", number=7, base="develop", head_sha="b" * 40, policy_version="v", attempts=0
     )
     assert writer.merged_at(request) is None
-    assert _added(before) == {("merge_writer", "job exits", "GET /repos/{r}/pulls/*", "counted", "ok"): 1}
+    assert _added(before) == {("merge_writer", "job exits", "core", "GET /repos/{r}/pulls/*", "counted", "ok"): 1}
 
 
 def test_e5_the_release_facts_count_their_request(job: None) -> None:
@@ -221,4 +280,4 @@ def test_e5_the_release_facts_count_their_request(job: None) -> None:
     with pytest.raises(facts.FactError):
         reader.read_one("o", 7)
     reader.close()
-    assert _added(before) == {("release_facts", "job exits", "POST /graphql", "counted", "server_error"): 1}
+    assert _added(before) == {("release_facts", "job exits", "graphql", "POST /graphql", "counted", "server_error"): 1}

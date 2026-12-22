@@ -325,12 +325,15 @@ class _AppHttp:
 
         self._installation = installation
         self._clock = clock
-        self._client = httpx.Client(
-            base_url=installation.api_url,
-            timeout=10.0,
-            transport=github_calls.transport(github_calls.INSTALLATION, transport),  # counted (ADR-2032 S0)
-            follow_redirects=False,
-            headers={"Accept": "application/vnd.github+json", "User-Agent": "agent-hub-installation"},
+        self._client = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
+            httpx.Client(
+                base_url=installation.api_url,
+                timeout=10.0,
+                transport=transport,
+                follow_redirects=False,
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "agent-hub-installation"},
+            ),
+            github_calls.INSTALLATION,
         )
 
     def _jwt(self) -> str:
