@@ -150,7 +150,9 @@ def _checks(
     )
 
 
-def _review(ops: Ops, repo: str, run: int, result: str, *, comment: int, at: datetime, head: str = HEAD) -> None:
+def _review(
+    ops: Ops, repo: str, run: int, result: str, *, comment: int, at: datetime, head: str = HEAD, number: int = NUMBER
+) -> None:
     defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
     ops.desk.execute(
         "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
@@ -158,7 +160,7 @@ def _review(ops: Ops, repo: str, run: int, result: str, *, comment: int, at: dat
         str(uuid7()),
         ops.desk.org,
         repo,
-        NUMBER,
+        number,
         comment,
         run,
         head,

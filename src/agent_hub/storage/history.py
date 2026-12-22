@@ -779,6 +779,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the time of the last pass of the job subscriptions.prepare_courses (migration"
             " 20261222130258_subscription_course)",
         ),
+        "org_access_totals": (
+            "3c",
+            "the totals of an organization's members, passkeys, agents, sessions and devices, counted from those tables"
+            " and replaced only by the job's own steps (orgs.access_totals, ADR-1811); never deleted, not exported",
+        ),
         "metric_latest": (
             "3c",
             "the key, device, session and state of the newest sample of each entity, replaced only by a newer sample;"

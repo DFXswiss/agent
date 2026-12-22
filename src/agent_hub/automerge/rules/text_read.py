@@ -9,6 +9,14 @@ text and the file are held only while they are judged and never stored (KONZEPT 
 broken; a read that fails or an answer out of form is false, as the device's `text_keeps` took it, except a
 `read.HOLDING` code, which is re-raised. `tests/platform/hub/automerge/rules/test_text_read_parity.py` compares it with
 the device's `text_keeps` on the same answers of GitHub.
+
+Since 2026-12-22 (ahead of package S6 of ADR-2032, which later replaces this read by the mirror; inventory row H-45 of
+docs/platform/github-request-inventory/hub.md) `contributing` reads the listing of `.github` at the same ref before it
+asks `.github/CONTRIBUTING.md`, and asks that path only when the listing names it (`_named`); the device's
+`pull_text.contributing` still asks the path itself. The rule that binds is the same file in GitHub's order, with
+three exact differences: a repository without `.github` answers the one counted `404` of the listing instead of that
+of the file; a base that moves between the listing and the next path may show a file just added under `.github` one
+build later; and a listing that fails, is no list, may be cut or has a malformed entry asks the path as before.
 """
 
 from __future__ import annotations
@@ -22,12 +30,43 @@ from agent_hub.automerge.rules import pull_text
 from agent_hub.automerge.rules.read import GitHubRead, is_holding
 from agent_hub.pulls.github_app import GitHubAppError
 
+GITHUB_DIR = ".github"
+"""The directory of the first of `pull_text.CONTRIBUTING`, whose listing is read before that path is asked
+(`_named`)."""
+LISTING_MAX = 1000
+"""GitHub's contents API lists at most this many entries of a directory: a listing this long may be cut."""
+
+
+async def _named(read: GitHubRead, repo: str, params: Mapping[str, str]) -> bool:
+    """Whether `.github/CONTRIBUTING.md` is to be asked at all: the listing of `.github` at the same ref
+    (`GET /repos/{r}/contents/.github`, conditional through the ETag cache, so a listing that did not change since the
+    last read is GitHub's `304`, which counts against no budget) names an entry `CONTRIBUTING.md`, the name compared
+    exactly as GitHub's contents API compares a path. Without a `.github` directory (`404`) the path cannot exist,
+    and the one counted `404` is the listing's instead of the file's. Any other answer - another failure, an answer
+    that is no listing, a listing that may be cut, a listing with an entry that is no object or whose `name` is no
+    string - names the file, so the path is asked as before."""
+    try:
+        listing = await read.get(f"/repos/{repo}/contents/{GITHUB_DIR}", params)
+    except GitHubAppError as error:
+        return error.code != "not_found"
+    if not isinstance(listing, list) or len(listing) >= LISTING_MAX:
+        return True
+    if not all(isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in listing):
+        return True
+    name = pull_text.CONTRIBUTING[0].rsplit("/", 1)[1]
+    return any(entry["name"] == name for entry in listing)
+
 
 async def contributing(read: GitHubRead, repo: str, ref: str | None) -> tuple[str, str] | None:
     """The text and path of the repository's `CONTRIBUTING.md` at `ref` (`pull_text.contributing`), None when it has
-    none or its answer is no file."""
+    none or its answer is no file. The paths are asked in GitHub's order; `.github/CONTRIBUTING.md` only when the
+    listing of `.github` names it (`_named`): before, every `build_due` call with a build of a repository that keeps the
+    file elsewhere began with a counted `404`, and again after `MEMO_S` (since 2026-12-22, ahead of package S6 of
+    ADR-2032, which later replaces this read by the mirror)."""
     params = {} if ref is None else {"ref": ref}
     for path in pull_text.CONTRIBUTING:
+        if path.startswith(f"{GITHUB_DIR}/") and not await _named(read, repo, params):
+            continue
         try:
             data = await read.get(f"/repos/{repo}/contents/{path}", params)
         except GitHubAppError as error:
