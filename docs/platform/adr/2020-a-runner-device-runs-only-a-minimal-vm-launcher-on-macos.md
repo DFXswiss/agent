@@ -171,7 +171,7 @@ That is all.
 The launcher decides nothing (E-76): it does not choose, queue, retry, time out a VM by its own rule, clean up by its own rule or stop a VM because the hub is unreachable.
 A VM keeps running until the hub orders its stop or delete; while the hub is unreachable the launcher keeps its VMs as they are and keeps trying to report.
 It measures only by these system calls of the kernel, never by starting a program: `sysctl` (cores, memory size), `host_statistics` (CPU and memory use), `statfs` (the free space and size of the volume of its Lima home), `fstatat` (the allocated blocks of each VM's disk) and `proc_pid_rusage` (its own children).
-Its evidence snapshot (D-2020-17) also reads `sysctl` `KERN_PROC_ALL` and `kern.num_files`, `kern.maxfiles`, `kern.maxproc` and `kern.maxprocperuid`, only when its watchdog fires or a call hits its deadline.
+Its evidence snapshot (D-2020-17) also reads `sysctl` `KERN_PROC_ALL` and `kern.num_files`, `kern.maxfiles`, `kern.maxproc` and `kern.maxprocperuid`, only when its watchdog fires or a `limactl` call hits its deadline (L4).
 
 ### 4. Interface to the hub
 
@@ -346,9 +346,10 @@ The owner may reverse each of them.
   These are system calls that start no program and resolve no account (L1); numeric IDs stay numbers.
   A snapshot shows only the processes alive at its moment: long-lived processes and their spawners, not the short-lived ones of a storm, which the unified log or the gap of process IDs between two snapshots shows.
   At most one snapshot a minute and a fixed size each (the largest entries first, the rest counted), so a repeated stall cannot fill the log.
+  The minute survives the restart of L7: at its start the launcher reads the time of the newest snapshot from its own log (L9), the only state L5 leaves it besides its key and configuration, and writes none while that time is less than a minute old.
   `spindump` and `log collect` need root, which the launcher gives up at its start (L1, L6), and section 1 excludes a further program with root.
   So they stay with the operator after the fact (the unified log of a stall can be collected after a reboot, as on 2026-12-22) and with O-2020-3; a spindump during a stall needs a person on the machine.
-  Test: `launcher/internal/watchdog/evidence_test.go` (a stalled loop writes one snapshot of bounded size, a second stall within the minute writes none, and the snapshot code starts no process and calls no directory function).
+  Test: `launcher/internal/watchdog/evidence_test.go` (a stalled loop writes one snapshot of bounded size, a second stall within the minute writes none, also in a new process started after the first one ended, and the snapshot code starts no process and calls no directory function).
   Not in today's runner: it is an open deviation that section 1 point 4 forbids to extend, and `spindump` would need `sudo`, a directory lookup itself.
   Reason: on 2026-12-22 the data could not say whose processes were created at about 500 every 20 seconds (Context, "Open"); the process table with parent, numeric user and start time shows the living processes and their spawners at that moment, also when nobody can log in, and with the unified log it narrows down the short-lived ones.
 
