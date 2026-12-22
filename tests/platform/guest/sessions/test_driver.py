@@ -65,6 +65,25 @@ def test_resume_and_model_follow_in_order(driver: ClaudeCodeDriver) -> None:
     assert driver.argv(launch) == [*BASE, "--resume", RESUME, "--model", "claude-sonnet-5-5"]
 
 
+@pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-sonnet-5-6"])
+def test_a_chosen_5_6_model_is_passed_by_its_id(driver: ClaudeCodeDriver, model: str) -> None:
+    """CLI-355 decision 9: the 5.5 default aliases of the session environment cover only a session without a model; a
+    model chosen by ID is passed as that ID, which no alias variable changes."""
+    argv = driver.argv(Launch(SID, HARNESS, model_id=model, access="subscription"))
+    assert argv[-2:] == ["--model", model]
+
+
+def test_without_a_model_the_command_line_names_none(driver: ClaudeCodeDriver) -> None:
+    """A session bound to no model starts without `--model`: the agent's default runs, pinned by the session
+    environment's `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL` (`unit.DEFAULT_MODEL_ALIASES`)."""
+    assert "--model" not in driver.argv(Launch(SID, HARNESS, access="subscription"))
+    assert dict(unit.DEFAULT_MODEL_ALIASES) == {
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5",
+    }
+    assert set(unit.DEFAULT_MODEL_ALIASES) <= set(unit.FIXED_MODEL_ENV)
+
+
 def test_the_command_line_never_carries_a_prompt() -> None:
     """HOT-09: a prompt on the command line starts the turn before the MCP servers are connected, so a launch has no
     field for one and the driver offers no way to put one there."""

@@ -3579,10 +3579,12 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
 (empty), `CLAUDE_CODE_MAX_RETRIES=3`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`,
 `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` (a request the provider's safety classifiers flag ends with the refusal
 instead of moving the session to another model, ADR-791), `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`,
-`DISABLE_AUTOUPDATER=1`.
+`DISABLE_AUTOUPDATER=1`, `ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5` and
+`ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5` (a session started without `--model` keeps the 5.5 models that
+Claude Code 2.1.330 chose by default; a model passed by ID is not touched; decisions/CLI-355.md decision 9).
 For `platform`: `ANTHROPIC_MODEL`,
 `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`,
-`CLAUDE_CODE_SUBAGENT_MODEL` all = chosen model; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = catalog window when < 1 000 000;
+`CLAUDE_CODE_SUBAGENT_MODEL` all = chosen model (replacing the two 5.5 defaults above); `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = catalog window when < 1 000 000;
 `CLAUDE_CODE_MAX_OUTPUT_TOKENS` from the catalog when the model's max output < 32 000.
 
 ### 10.4 Usage, cost, context

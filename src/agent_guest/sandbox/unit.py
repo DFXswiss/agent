@@ -83,8 +83,17 @@ Agent = Literal["claude", "codex", "agy"]
 # 05 section 10.3: always set, independent of the model access. `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK`: a request that
 # the provider's safety classifiers flag ends with the refusal instead of moving the session to another model of
 # Claude Code's choice (automatic model fallback; cryptanalysis since 2.1.345), so a session never leaves its model
-# silently (ADR-791).
+# silently (ADR-791). `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL`: a session that runs without
+# `--model` (bound to no model: the catalog default of `subscription` and `api_key` is null, the agent's own default
+# runs) keeps the 5.5 models it ran with 2.1.330 - since 2.1.354 the agent's default Opus and Sonnet are the 5.6
+# models; an explicit `--model` ID is not touched by them, and the platform access's model environment replaces both
+# with its chosen model (decisions/CLI-355.md, decision 9).
+DEFAULT_MODEL_ALIASES = (
+    ("ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-opus-5-5"),
+    ("ANTHROPIC_DEFAULT_SONNET_MODEL", "claude-sonnet-5-5"),
+)
 FIXED_MODEL_ENV = (
+    *DEFAULT_MODEL_ALIASES,
     ("ANTHROPIC_BASE_URL", f"http://127.0.0.1:{PLATFORM_PORT}/model"),
     ("ANTHROPIC_API_KEY", ""),
     ("CLAUDE_CODE_MAX_RETRIES", "3"),

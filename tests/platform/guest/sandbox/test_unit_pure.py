@@ -120,6 +120,8 @@ def test_environment_is_exactly_the_allow_list() -> None:
         "ANTHROPIC_API_KEY": "",
         "ANTHROPIC_AUTH_TOKEN": TOKEN,
         "ANTHROPIC_BASE_URL": "http://127.0.0.1:7700/model",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5",
         "ANTHROPIC_MODEL": "deepseek/deepseek-v4",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1",
@@ -137,6 +139,22 @@ def test_environment_is_exactly_the_allow_list() -> None:
     }
     keys = [arg.split("=", 2)[0] for arg in argv if arg.startswith("--setenv=")]
     assert keys == sorted(keys)
+
+
+def test_a_session_without_a_model_keeps_the_5_5_defaults() -> None:
+    """CLI-355 decision 9: since 2.1.354 the agent's own default Opus and Sonnet are the 5.6 models; a session bound to
+    no model (no `--model`, no model environment) keeps the 5.5 models it ran with 2.1.330."""
+    found = env(unit.build(spec(), []))
+    assert found["ANTHROPIC_DEFAULT_OPUS_MODEL"] == "claude-opus-5-5"
+    assert found["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "claude-sonnet-5-5"
+    assert "ANTHROPIC_MODEL" not in found
+
+
+def test_the_platform_access_replaces_the_default_aliases_with_its_model() -> None:
+    keys = ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL")
+    chosen = dict.fromkeys(keys, "deepseek/deepseek-v4")
+    found = env(unit.build(spec(model_env=chosen), []))
+    assert {key: found[key] for key in chosen} == chosen
 
 
 def test_codex_keeps_the_same_sandbox_with_a_closed_environment_and_binary() -> None:
