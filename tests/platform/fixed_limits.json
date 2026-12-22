@@ -1305,7 +1305,12 @@
    "OPEN_MAX": "open"
   },
   "src/agent_hub/webhooks/deliveries.py": {
+   "MAX_HEADERS": "answer",
+   "MAX_HEADER_VALUE": "size",
    "MAX_NUMBER": "integer"
+  },
+  "src/agent_hub/webhooks/relay.py": {
+   "PASS_LIMIT": "page"
   },
   "src/agent_hub/webhooks/routes.py": {
    "MAX_BODY": "size"
@@ -4445,6 +4450,8 @@
    "/$defs/device_agent_profile/properties/withheld_tools/maxItems": "answer",
    "/$defs/device_runner_version/properties/expected/maximum": "integer",
    "/$defs/device_runner_version/properties/running/anyOf/0/maximum": "integer",
+   "/$defs/device_start_failures/properties/threshold/maximum": "integer",
+   "/$defs/device_start_failures/properties/window_seconds/maximum": "integer",
    "/$defs/device_task_mode/properties/version/maximum": "integer",
    "/$defs/direct_message_header/properties/keys/maxProperties": "answer",
    "/$defs/epoch/maximum": "integer",

@@ -255,6 +255,7 @@ AUDIT_ACTIONS = frozenset(
         "agent.pairing",
         "agent.register",
         "agent.revoke",
+        "agent.takeover",
         "audit.repeat",
         "auth.login",
         "auth.passkey_add",

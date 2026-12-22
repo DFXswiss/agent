@@ -335,6 +335,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume test run 9 on 65aabb8: 0 of 20, 60.0 ms, 4.3 ms / 0 of 5, 51.0 ms, 3.2 ms.
 - Volume test run 10 on 539a5dc: 0 of 20, 58.2 ms, 5.5 ms / 0 of 5, 54.7 ms, 3.3 ms.
 - Volume test run 11 on 539a5dc: 0 of 20, 61.2 ms, 5.8 ms / 0 of 5, 54.2 ms, 3.0 ms.
+- #1992 (2026-12-22, task 01a29cae) asks in the placement of a new main session whether the chosen device opens a subscription the session may run on (`agent_hub.scheduler.load.choose_reaching`: the chosen device alone; all candidates only when it opens none).
+  Measured with `tests/platform/hub/scheduler/test_placement_routes_timing.py` (the estate of `test_runner_version_timing.py` with the writer's own subscription and API key, 5,000 refused orders of them and 14,400 refusals of their fetches), at the hub, 20 calls each, on a work VM with 1 core and PostgreSQL 16, three rounds of base (develop d4e343b, the same test file) and head alternating.
+  A follow-up that creates a main session, base then head, the slowest of each round in ms: 37.2, 35.4, 36.6 and 48.6, 39.8, 45.6; the warm calls lie at about 26 to 33 ms on the base and 28 to 38 ms on the head.
+  `POST /v1/tasks` (a new task and its main session): 58.4, 57.3, 96.8 and 86.8, 70.3, 72.0; warm about 31 to 42 ms on the base and 35 to 48 ms on the head.
+  The check adds about 4 to 5 ms to a warm placement (the reads of the chosen device: its owners, its refusals, its token files, the session's preference and subscriptions); the slowest calls scatter on base and head alike, and every call of both stayed within 100 ms after the first.
+  A first form that judged every candidate in every placement added about 10 to 30 ms and was replaced before the merge.
 - Volume test run 12 on d4e66e7 (the branch point of #1452, 8 CPUs, 15.6 GiB): 0 of 20, 27.2 ms, 2.6 ms / 0 of 5, 39.5 ms, 2.8 ms.
 - Volume test run 13 on 0baeddf (#1452, the occupancy count of ADR-1452 in every placement; same machine): 0 of 20, 31.2 ms, 2.7 ms / 0 of 5, 30.6 ms, 2.3 ms; no statement of the placement in the worst request's profile.
 - Volume test run 14 on bae95da (#1452 with the count in one read per table; a slower machine, see V7): 0 of 20, 49.3 ms, 4.7 ms / 0 of 5, 50.6 ms, 3.8 ms.
@@ -1329,6 +1335,13 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   The maxima of whole requests scatter between rounds of the same code by more than base and head differ (the cut answer's warm request of the base: 57.9 to 120.8 ms), so they show no difference beyond that scatter.
   Overruns this measurement saw on the head: the normal answer's warm request at 107.7 ms (the base stayed at most 84.8 ms there), 8 clients at once up to 116.7 ms (base 107.0 ms) and the summary's read of the VMs at 113.1 ms (base up to 207.2 ms).
   On one core the route and two of its statements exceed the bound with and without the change: it stays this violation until a run of CI measures it within the bound.
+- #1992 (2026-12-22, task 01a29cae) adds `start_failures` to every device row of `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet`: one new statement per answer, the start failures of the listed devices (`agent_hub.scheduler.health.failures`, read through `session_start_failed`, `operation_workvm_start_failed` and the unique index `(session_id, seq)` of `hub.access_decision`).
+  Measured at the hub with `test_fleet_timing.py` and `test_runner_version_timing.py` at their volumes, on a work VM with 1 core and PostgreSQL 16, three rounds of base (develop d4e343b) and head alternating from two checkouts.
+  The new statement in the fleet answer: at most 3.3, 2.4 and 2.4 ms (27 runs each).
+  Fleet answer, base then head, the slowest single figure of each round in ms: cold 168.3, 1243.0, 215.9 and 2401.9, 147.9, 216.2; warm 126.4, 76.2, 99.0 and 75.3, 78.5, 74.7; 8 clients at once 86.1, 87.6, 109.3 and 123.8, 97.5, 94.5.
+  At the volume of `test_runner_version_timing.py`: `GET /v1/orgs/{org}/devices` 13.8, 15.4, 14.5 and 16.3, 15.3, 16.1; `GET /v1/platform/fleet` 15.4, 14.0, 13.9 and 17.4, 16.8, 23.4.
+  The maxima of whole requests scatter between rounds of the same code by more than base and head differ (the base's fleet cold request: 168.3 to 1243.0 ms, its warm request 76.2 to 126.4 ms); the new statement adds at most 3.3 ms, and the overruns this measurement saw occur on base and head alike.
+  So #1992 neither closes V43 nor worsens it beyond the new statement; the route stays this violation.
 - Measured: the CI run above; the earlier figures of work VMs follow (#1455, #1508).
 - Until #1734 this entry was M38 (held); its record follows.
 - Call: `GET /v1/me/devices` of the writer of an organization with 300 devices assigned to its workgroup and online, beside 100,000 tasks, 500,000 ended and 20,000 resting main sessions (`tests/platform/hub/scheduler/test_runner_version_timing.py`).
@@ -1548,6 +1561,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   Before (develop 6be68415) and after (#1866), the hub started as `agent-hub serve`, all pull requests of a repository on one head, 2,160 requests each: 78 and 0 over 100 ms, slowest 291.2 and 97.4 ms, the 4 KiB burst at a median of 97.0 and 63.6 ms.
   After, with a head of its own per pull request: 0 of 2,160 over 100 ms, slowest 90.0 ms (2026-12-19, the same work VM).
 - The repair is measured on a work VM only, so the call stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+- ADR-1937 W1 (#1964) takes the hand-off out of the request: the route stores the delivery whole in one insert under its own short lock (`store.RAW_LOCK`) and answers, and the job `webhooks.relay` writes the feed row and the hand-off after the commit, one delivery per transaction, with a try lock that never waits.
+  On a work VM with 1 CPU and 2 GiB, the hub started as `agent-hub serve` with its jobs: 688 requests, slowest 65.1 ms, 0 over 100 ms, 10 statements per stored delivery; bursts of 16 × 4 KiB at most 54.8 ms and 4 × 1 MiB at most 65.1 ms; no statement of the route or the relay over 100 ms ([measurements/github-webhooks.md](measurements/github-webhooks.md), "W1 of ADR-1937").
+  Measured on a work VM only, so the entry stays as it is until a run of CI measures the call.
 
 ### V51
 
