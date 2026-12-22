@@ -309,14 +309,15 @@ class System(Protocol):
 
 UNIT_END_LINE = re.compile(
     r"Main process exited, code=(?P<code>[a-z]{1,16}),"
-    r" status=(?P<status>[0-9]{1,3}(?:/(?:n/a|[A-Z][A-Z0-9+]{0,15}))?)"
+    r" status=(?P<status>[0-9]{1,3}(?:/(?:n/a|[A-Z][A-Z0-9_+]{0,31}))?)"
     r"|Failed with result '(?P<result>[a-z-]{1,32})'"
     r"|(?P<limit>Service reached runtime time limit)(?:\. Stopping)?"
 )
 """The three lines systemd (PID 1) writes about a service that ended: how its main process ended, the unit's result,
 and that ``RuntimeMaxSec`` ended it. Each holds only values systemd itself writes, never text of the session. systemd
-names the status after the slash (``15/TERM``, ``1/FAILURE``, ``RTMIN+3``) or writes ``n/a`` for one it has no name for
-(``143/n/a``: ``unit_log_process_exit`` of ``src/core/unit.c``)."""
+names the status after the slash - a signal (``15/TERM``, ``37/RTMIN+3``) or an exit status (``1/FAILURE``, the
+sandbox steps' ``227/NO_NEW_PRIVILEGES`` or ``238/STATE_DIRECTORY``, up to ``CONFIGURATION_DIRECTORY``) - or writes
+``n/a`` for one it has no name for (``143/n/a``: ``unit_log_process_exit`` of ``src/core/unit.c``)."""
 
 
 def unit_end_facts(lines: str, name: str) -> dict[str, str | bool]:
@@ -341,18 +342,24 @@ def unit_end_facts(lines: str, name: str) -> dict[str, str | bool]:
     return facts
 
 
-def rests_at_limit(details: Mapping[str, Any], depth: int | None) -> bool:
-    """Whether an agent that ended by itself only reached the runtime bound of a main session's unit: systemd says
-    ``RuntimeMaxSec`` ended the unit (``runtime_limit``) and the session is a main session (``depth`` 0; a subagent's
-    bound is its runtime setting, ADR-088 section 2, and stays ``agent_exited``).
+def rest_ordered(limits: Mapping[str, Any]) -> bool:
+    """The start's limits name ``rest_at_limit`` (guest change RUNTIME-LIMIT-RESTS): the hub's order for a main session,
+    which the runner passes on (``agent_runner.sessions.lifetime``); kept in the session's meta for each run."""
+    return limits.get("rest_at_limit") is True
+
+
+def rests_at_limit(details: Mapping[str, Any], ordered: bool) -> bool:
+    """Whether the hub's order ``rest_at_limit`` of the session's start (``ordered``, ``rest_ordered``) applies to an
+    agent that ended by itself: systemd says ``RuntimeMaxSec`` ended the unit (``runtime_limit``).
 
     The bound (``RuntimeMaxSec=8h``, 05-runner.md section 4.3) counts from the unit's start, not from a turn's: every
     suspend and resume starts a new unit. A main session that waits between its turns for its subagents for hours is
-    never suspended by the idle rule and reached it on 2026-12-22 three times (task 01a29fc0): ``failed``
-    ``agent_exited`` stopped its subagents and deleted its task's work VM. Ended while it rests (``idle``), its agent
-    lost nothing - the conversation is on disk, as after a suspend - so ``_ended`` ends it ``suspended``; ended within
-    a turn, it fails as before and the hub repeats the turn (``agent_hub.sessions.recovery``)."""
-    return details.get("runtime_limit") is True and depth == 0
+    never suspended by the idle rule and reached it on 2026-12-22 four times (task 01a29fc0): ``failed``
+    ``agent_exited`` stopped its subagents and deleted its task's work VM. The hub orders for such a session that,
+    ended while it rests (``idle``), it ends ``suspended`` - its conversation is on disk, as after a suspend - and
+    ``_ended`` carries that out; ended within a turn, it fails as before and the hub repeats the turn
+    (``agent_hub.sessions.recovery``). Without the order (a subagent, an older runner) it fails as before."""
+    return ordered and details.get("runtime_limit") is True
 
 
 class LinuxSystem:
@@ -711,6 +718,9 @@ class SessionManager:
         if runtime_unbounded(data["limits"]) and data["depth"] != 0:
             # only the hosted orchestrator's main session runs without a lifetime (`runtime_unbounded`)
             raise SessionError("request_invalid")
+        if rest_ordered(data["limits"]) and data["depth"] != 0:
+            # the hub orders the rest at the unit's lifetime for a main session only (`rests_at_limit`)
+            raise SessionError("request_invalid")
         if data.get("restore") is not None and data.get("resume_claude_session_id") is not None:
             raise SessionError("request_invalid")
         program_check(data)
@@ -842,6 +852,7 @@ class SessionManager:
                 "request_sha256": digest,
                 **({} if folder_key is None else {"folder_key": folder_key}),
                 "identity": _identity(data),
+                "rest_at_limit": rest_ordered(data["limits"]),
                 "access": data["model"]["access"],
                 "program": relay.program_of(data.get("agent_program")).name,
                 "profile": data.get("profile"),
@@ -1019,6 +1030,7 @@ class SessionManager:
                 "request_sha256": digest,
                 **({} if folder_key is None else {"folder_key": folder_key}),
                 "identity": _identity(data),
+                "rest_at_limit": rest_ordered(data["limits"]),
                 "access": data["model"]["access"],
                 "program": relay.program_of(data.get("agent_program")).name,
                 "profile": data.get("profile"),
@@ -1781,7 +1793,10 @@ class SessionManager:
         )
         # the bound of a main session's unit, not an end of its agent's work (`rests_at_limit`)
         at_limit = (
-            details is not None and code != SANDBOX_EXIT and not oom and rests_at_limit(details, self.depth(session_id))
+            details is not None
+            and code != SANDBOX_EXIT
+            and not oom
+            and rests_at_limit(details, self._meta(session_id).get("rest_at_limit") is True)
         )
         with self._lock:
             if running.status_file:

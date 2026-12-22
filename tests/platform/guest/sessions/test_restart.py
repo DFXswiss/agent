@@ -24,6 +24,7 @@ from agent_guest.control_routes import capture as capture_routes
 from agent_guest.control_routes import prompts as prompt_routes
 from agent_guest.control_routes import sessions as session_routes
 from tests.platform.guest.sessions.conftest import (
+    LIMITS,
     PARENT,
     PROMPT_ID,
     SESSION,
@@ -158,7 +159,7 @@ def failed_record(context: ControlContext) -> dict[str, Any]:
 def test_an_agent_ended_by_the_units_runtime_limit_says_so_in_its_failure(
     manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
 ) -> None:
-    """Three main sessions of 2026-12-22 failed `agent_exited` after 8 h with nothing to tell why: the failure now
+    """Four main sessions of 2026-12-22 failed `agent_exited` after 8 h with nothing to tell why: the failure now
     carries the exit status, the run's length and systemd's own account of the unit's end."""
     clock = [100.0]
     manager.monotonic = lambda: clock[0]
@@ -210,6 +211,8 @@ def test_a_stopped_agent_asks_systemd_nothing(
 # -- the unit's runtime limit of a resting main session (task 01a29fc0) -------------------------------------------
 
 AT_LIMIT: dict[str, str | bool] = {"runtime_limit": True, "main_exit": "killed 15/TERM", "unit_result": "timeout"}
+ORDERED = {**LIMITS, "rest_at_limit": True}
+"""The limits of a main session's start with the hub's order `rest_at_limit` (`agent_runner.sessions.lifetime`)."""
 
 
 def in_state(context: ControlContext, state: str) -> None:
@@ -247,10 +250,10 @@ def test_a_resting_main_session_rests_suspended_at_its_units_runtime_limit(
     tmux_runner: TmuxRunner,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The three sessions of 2026-12-22 waited `idle` for their subagents when `RuntimeMaxSec=8h` ended their units:
-    nothing of them was lost, so the session rests `suspended` as after the idle suspend - no failure that stops its
-    subagents and deletes its task's work VM - and its next wake resumes it in a new unit."""
-    ended_at_limit(manager, context, fake_system, state="idle")
+    """The four sessions of 2026-12-22 waited `idle` for their subagents when `RuntimeMaxSec=8h` ended their units:
+    nothing of them was lost, so on the hub's order the session rests `suspended` as after the idle suspend - no
+    failure that stops its subagents and deletes its task's work VM - and its next wake resumes it in a new unit."""
+    ended_at_limit(manager, context, fake_system, state="idle", limits=ORDERED)
     assert states(context)[-1] == "suspended"
     assert failure(context) is None
     resting = context.state.session(SESSION)
@@ -264,32 +267,40 @@ def test_a_turn_the_runtime_limit_ends_still_fails(
     manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
 ) -> None:
     """Within a turn the agent's work ended: `agent_exited`, whose turn the hub repeats."""
-    ended_at_limit(manager, context, fake_system, state="working")
+    ended_at_limit(manager, context, fake_system, state="working", limits=ORDERED)
     assert failure(context) == "agent_exited"
     assert failed_record(context)["details"]["runtime_limit"] is True
 
 
-def test_a_subagent_at_its_runtime_limit_still_fails(
+def test_without_the_hubs_order_a_resting_session_still_fails(
     manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
 ) -> None:
-    """A subagent's bound is its runtime setting (ADR-088 section 2): it ends as before."""
-    ended_at_limit(manager, context, fake_system, state="idle", depth=1, parent_session_id=PARENT)
+    """The guest decides nothing itself (CONTRIBUTING, ADR-820): a start without `rest_at_limit` - a subagent, an older
+    runner - fails `agent_exited` as before."""
+    ended_at_limit(manager, context, fake_system, state="idle")
     assert failure(context) == "agent_exited"
+
+
+def test_the_order_is_refused_for_a_subagent(manager: sessions.SessionManager) -> None:
+    with pytest.raises(sessions.SessionError) as refused:
+        manager.create(request(depth=1, parent_session_id=PARENT, limits=ORDERED))
+    assert refused.value.code == "request_invalid"
 
 
 def test_a_resting_agent_that_ended_otherwise_still_fails(
     manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
 ) -> None:
-    ended_at_limit(manager, context, fake_system, state="idle", ends={"main_exit": "exited 1/FAILURE"})
+    ended_at_limit(manager, context, fake_system, state="idle", ends={"main_exit": "exited 1/FAILURE"}, limits=ORDERED)
     assert failure(context) == "agent_exited"
 
 
-def test_only_systemds_runtime_limit_of_a_main_session_rests() -> None:
-    assert sessions.rests_at_limit({"runtime_limit": True}, 0)
-    assert not sessions.rests_at_limit({"runtime_limit": True}, 1)
-    assert not sessions.rests_at_limit({"runtime_limit": True}, None)
-    assert not sessions.rests_at_limit({"runtime_limit": "true"}, 0)
-    assert not sessions.rests_at_limit({"unit_result": "timeout"}, 0)
+def test_only_systemds_runtime_limit_with_the_order_rests() -> None:
+    assert sessions.rests_at_limit({"runtime_limit": True}, True)
+    assert not sessions.rests_at_limit({"runtime_limit": True}, False)
+    assert not sessions.rests_at_limit({"runtime_limit": "true"}, True)
+    assert not sessions.rests_at_limit({"unit_result": "timeout"}, True)
+    assert sessions.rest_ordered(ORDERED)
+    assert not sessions.rest_ordered(LIMITS)
 
 
 def test_linux_system_reads_only_systemds_lines_of_the_unit() -> None:
@@ -330,6 +341,9 @@ def test_linux_system_reads_only_systemds_lines_of_the_unit() -> None:
     assert sessions.LinuxSystem(run=Journalctl(unnamed)).unit_end(UNIT) == {"main_exit": "exited 143/n/a"}
     realtime = f"{UNIT}.service: Main process exited, code=killed, status=37/RTMIN+3\n"
     assert sessions.LinuxSystem(run=Journalctl(realtime)).unit_end(UNIT) == {"main_exit": "killed 37/RTMIN+3"}
+    for name in ("238/STATE_DIRECTORY", "227/NO_NEW_PRIVILEGES", "243/CONFIGURATION_DIRECTORY"):  # sandbox steps
+        step = f"{UNIT}.service: Main process exited, code=exited, status={name}\n"
+        assert sessions.LinuxSystem(run=Journalctl(step)).unit_end(UNIT) == {"main_exit": f"exited {name}"}
     assert sessions.LinuxSystem(run=Journalctl(lines, code=1)).unit_end(UNIT) == {}
     assert sessions.LinuxSystem(run=Journalctl(error=OSError("no journalctl"))).unit_end(UNIT) == {}
     timeout = subprocess.TimeoutExpired(["journalctl"], 10)

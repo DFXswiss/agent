@@ -1,7 +1,7 @@
 # AGENT-END-FACTS – contract changes
 
 ADR-027 section 3 (additive: every message that was valid stays valid).
-On 2026-12-22 three main sessions failed `agent_exited` while their tasks were at work, and nothing recorded why (task 01a29fc0).
+On 2026-12-22 four main sessions failed `agent_exited` while their tasks were at work, and nothing recorded why (task 01a29fc0).
 A failure of an agent that ended by itself now carries how it ended, so the next case explains itself.
 
 ## Guest journal

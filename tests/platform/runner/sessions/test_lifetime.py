@@ -97,6 +97,47 @@ def test_an_older_guest_gets_the_runtime_and_the_start_succeeds(rig: Rig) -> Non
     run(rig, body)
 
 
+def test_the_hubs_order_to_rest_at_the_lifetime_reaches_a_current_guest(rig: Rig) -> None:
+    """Task 01a29fc0: the hub orders `rest_at_limit` for a main session; a guest with the change `RUNTIME-LIMIT-RESTS`
+    gets it in the start's limits and an older one does not (its contract refuses the field), with a line."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env, desired_state={"sessions": [listed(rest_at_limit=True)]})
+        await golden_changes(env, lifetime.RESTS.name)
+        assert (await Starter(found.session_env).start(desired())).started
+        assert created(found)["limits"] == {**MAIN, "rest_at_limit": True}
+
+    run(rig, body)
+
+
+def test_an_older_guest_gets_no_order_to_rest(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await kit(env, desired_state={"sessions": [listed(rest_at_limit=True)]})
+        assert (await Starter(found.session_env).start(desired())).started
+        assert created(found)["limits"] == MAIN
+        assert f"runner.session rest_at_limit_unsupported session_id={session_id()} vm_id=vm-00000001" in found.lines
+
+    run(rig, body)
+
+
+def test_the_order_to_rest_is_only_the_hubs_true_for_a_main_session() -> None:
+    sid = session_id()
+
+    def entry(value: Any) -> dict[str, Any]:
+        return {"sessions": [{"session_id": sid, "depth": 0, "rest_at_limit": value}]}
+
+    assert asyncio.run(lifetime.limits(Env(entry(True)), sid, 0, None)) == {**MAIN, "rest_at_limit": True}
+    assert asyncio.run(lifetime.limits(Env(entry(True)), sid, 1, None)) == MAIN  # a child, whatever its entry says
+    for other in (False, "true", 1, None):
+        assert asyncio.run(lifetime.limits(Env(entry(other)), sid, 0, None)) == MAIN
+    both = {"sessions": [{"session_id": sid, "orchestrator_kept": True, "rest_at_limit": True}]}
+    assert asyncio.run(lifetime.limits(Env(both), sid, 0, None)) == {
+        **MAIN,
+        "rest_at_limit": True,
+        "runtime_unbounded": True,
+    }
+
+
 @dataclass
 class Env:
     desired: dict[str, Any] | None
