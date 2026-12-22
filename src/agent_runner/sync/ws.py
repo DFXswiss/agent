@@ -73,7 +73,7 @@ WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
-RUNNER_VERSION = 10
+RUNNER_VERSION = 11
 """The runner version of this release (KONZEPT E-89, ADR-1299, ADR-1932), named in `VERSION_HEADER` on every
 connection: a release raises it when its runner carries out something an older runner does not (2 since ADR-1316 P5:
 the hub orders attempts with its own head key and the head in the clear, which a runner of version 1 never carries
@@ -85,11 +85,13 @@ names `review2_models`, the hub's Review 2 model of each base, which a runner of
 ADR-1417 addendum of 2026-12-21: the device state names the turn rules of a mode in `task_modes` and the hub answers
 the state of a core pull request, which a runner of version 7 ignores and reads from GitHub; 9 since the ADR-1892
 amendment of 2026-12-22: an active admin's click into the check for humans of an organization's login, its consents
-and its `vnc.open` of that login count, which a runner of version 8 drops; 10 since the ADR-1882 amendment of
-2026-12-21: the hub orders a relayed session of the second program on the organization's subscription (`shared` with
-the record's ID), which only a central executor's relay opens (KONZEPT E-95), and sends a `program.login` naming the
-organization (`owner`) to a central executor; a central executor of version 9 answers the order `shared` with
-`order_invalid` and ends such a `program.login` with `upstream_error`). The hub gives a
+and its `vnc.open` of that login count, which a runner of version 8 drops; 10 since ADR-1316 P3: the conflict watch
+reports the hub's state of a covered core pull request (`pull`, `unbound`, `core_repos` of `GET /v1/device/pr-watch`),
+which a runner of version 9 ignores and reads from GitHub; 11 since the ADR-1882 amendment of 2026-12-21: the hub
+orders a relayed session of the second program on the organization's subscription (`shared` with the record's ID),
+which only a central executor's relay opens (KONZEPT E-95), and sends a `program.login` naming the organization
+(`owner`) to a central executor; a central executor of version 10 answers the order `shared` with `order_invalid` and
+ends such a `program.login` with `upstream_error`). The hub gives a
 device whose running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, never above
 this, and raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew
 7) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""

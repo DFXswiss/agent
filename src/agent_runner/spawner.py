@@ -33,6 +33,22 @@ non-inheritable (PEP 446) and libpq marks its sockets close-on-exec, but a C lib
 on purpose would reach every helper. `seal()` therefore marks every open descriptor above 2 non-inheritable right
 before each start: a helper gets its standard streams and nothing else.
 
+Every start of `run` and `start` holds one place of the device-wide bound `RUNNING` (`RUNNING_LIMIT` processes that
+still run, inventory item VM-58, a bound of the device's own processes like `workvm.shell.LINGER_LIMIT`, ADR-820
+section 3 items 1 and 2): a `run` holds it until its process ended and `subprocess.run` returned, a `start` until the
+event loop saw its process exit (`process_exited` of its protocol). A start while the bound is full waits for a place
+at most `RUNNING_WAIT_S` - a thread of `run` on a condition, a `start` on a future of its event loop, never queued
+without limit; a `run` on the thread of a running event loop (the self-check's probe, a blocking call of a task) does
+not wait at all, because the places of `start` come free only on that loop - and is then refused with
+`SpawnRefused` (name `process_limit`) and the log line
+`runner.spawn refused reason=process_limit running=<n> limit=<n> program=<name>` (`log`, the daemon's standard error).
+The callers read a refusal as a command that could not run, as they read any `OSError` of a start. Seen
+2026-12-22 on a production runner device: once macOS's directory service stopped answering, every `sudo -u <slot>`,
+`id`, `limactl` and `ssh` of the runner hung up to five minutes in a user lookup while the samplers and passes kept
+starting new ones; the bound keeps what such a stall costs the device at `RUNNING_LIMIT` processes of the runner
+instead of a number that grows with every round. A process of another account that a timed-out `sudo` left behind
+is not the runner's to see or signal and is not counted.
+
 Starts of the running daemon that stay on `subprocess` (none is hot; each needs what `posix_spawn` cannot give, or is
 started by a library): `vm/tasks.py` `start_build` (`start_new_session`), `login/pty.py` (`cwd`, `start_new_session`,
 the pty as controlling terminal), `contexts/offload.py` (the workers of `multiprocessing`, `pass_fds`), the cluster's
@@ -51,9 +67,14 @@ import functools
 import os
 import shutil
 import subprocess
+import sys
 import threading
+import time
+import weakref
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
+
+from agent_runner.logstamp import stamp
 
 FD_DIR = "/dev/fd"
 """The open descriptors of the calling process (macOS; on Linux a link to `/proc/self/fd`)."""
@@ -154,12 +175,143 @@ def prepare(argv: Sequence[str], options: Mapping[str, Any], allowed: frozenset[
     return program
 
 
+RUNNING_LIMIT = 256
+"""Processes of `run` and `start` that may run at once on the device (module docstring, VM-58): far above what the
+runner starts at once in normal work - per work VM its samples, the health pass, a job's calls and relays, a
+screencast - and far below the per-account process limit of macOS, whose exhaustion would stop every start of the
+runner's account."""
+RUNNING_WAIT_S = 10.0
+"""How long a start waits for a place of `RUNNING` before it is refused (module docstring, VM-58)."""
+REFUSED_LIMIT = "process_limit"
+"""The name of `SpawnRefused` for a start the bound refused."""
+
+
+def _write_log(text: str) -> None:
+    sys.stderr.write(f"{stamp(time.time())}{text}\n")
+    sys.stderr.flush()
+
+
+log: Callable[[str], None] = _write_log
+"""Where a refusal's line goes: the daemon's standard error, which the LaunchDaemon keeps as its log."""
+
+
+def _wake(freed: asyncio.Future[None]) -> None:
+    with contextlib.suppress(asyncio.InvalidStateError):  # its wait ended meanwhile
+        freed.set_result(None)
+
+
+class Running:
+    """The device-wide bound of the processes `run` and `start` started that still run (module docstring).
+
+    `run` holds a place in its thread (`hold`, `unhold`), `start` per event loop (`hold_async`, `unhold_async`): the
+    places of a closed event loop no longer count, as its processes are no longer the runner's to reap."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self._condition = threading.Condition()
+        self._threads = 0
+        self._loops: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, set[object]] = weakref.WeakKeyDictionary()
+        self._waiting: list[tuple[asyncio.AbstractEventLoop, asyncio.Future[None]]] = []
+
+    def count(self) -> int:
+        """The places held now."""
+        with self._condition:
+            return self._count()
+
+    def _count(self) -> int:
+        return self._threads + sum(len(held) for loop, held in self._loops.items() if not loop.is_closed())
+
+    def hold(self, wait: float) -> bool:
+        """Take a place for a `run`, waiting at most `wait` seconds; False when none became free."""
+        with self._condition:
+            if not self._condition.wait_for(lambda: self._count() < self.limit, wait):
+                return False
+            self._threads += 1
+            return True
+
+    def unhold(self) -> None:
+        with self._condition:
+            self._threads -= 1
+        self._freed()
+
+    async def hold_async(self, wait: float) -> object | None:
+        """Take a place for a `start` of the running event loop, waiting at most `wait` seconds on a future of the loop
+        (never in a thread); its token, None when none became free."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + wait
+        while True:
+            with self._condition:
+                if self._count() < self.limit:
+                    token = object()
+                    self._loops.setdefault(loop, set()).add(token)
+                    return token
+                freed: asyncio.Future[None] = loop.create_future()
+                self._waiting.append((loop, freed))
+            try:
+                await asyncio.wait_for(freed, max(0.0, deadline - loop.time()))
+            except TimeoutError:
+                self._forget(loop, freed)
+                return None
+            except BaseException:  # cancelled (or its loop ends): the wait leaves no entry behind
+                self._forget(loop, freed)
+                raise
+
+    def _forget(self, loop: asyncio.AbstractEventLoop, freed: asyncio.Future[None]) -> None:
+        """Take a wait that ended out of `_waiting` (`_freed` may have taken it already)."""
+        with self._condition, contextlib.suppress(ValueError):
+            self._waiting.remove((loop, freed))
+
+    def unhold_async(self, loop: asyncio.AbstractEventLoop, token: object) -> None:
+        with self._condition:
+            self._loops.get(loop, set()).discard(token)
+        self._freed()
+
+    def _freed(self) -> None:
+        """A place became free: every waiting thread and event loop looks again. A loop that closed meanwhile (also
+        between a check and the call) is passed over: it never stops the wakeups of the others and never raises into
+        the caller that freed the place (`run`'s `finally`, a callback of a loop)."""
+        with self._condition:
+            self._condition.notify_all()
+            waiting, self._waiting = self._waiting, []
+        for loop, freed in waiting:
+            with contextlib.suppress(RuntimeError):  # `Event loop is closed`
+                loop.call_soon_threadsafe(_wake, freed)
+
+
+RUNNING = Running(RUNNING_LIMIT)
+
+
+def _refused(command: Sequence[str]) -> SpawnRefused:
+    log(
+        f"runner.spawn refused reason={REFUSED_LIMIT} running={RUNNING.count()} limit={RUNNING.limit}"
+        f" program={os.path.basename(os.fspath(command[0])) if command else '-'}"
+    )
+    return SpawnRefused(REFUSED_LIMIT)
+
+
+def _run_wait() -> float:
+    """How long a `run` may wait for a place: `RUNNING_WAIT_S` in a thread without an event loop, nothing on the thread
+    of a running event loop - the places of `start` come free only when that loop sees their processes exit, so a wait
+    there would block the loop for the whole wait and free nothing."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return RUNNING_WAIT_S
+    return 0.0
+
+
 def run(argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[Any]:
-    """`subprocess.run(argv, **options)` through `posix_spawn` (module docstring)."""
+    """`subprocess.run(argv, **options)` through `posix_spawn`, within the bound `RUNNING` (module docstring). On the
+    thread of a running event loop a full bound refuses at once (`_run_wait`)."""
     command = list(argv)
-    program = prepare(command, options, RUN_OPTIONS)
-    check = bool(options.pop("check", False))  # the default of `subprocess.run`
-    return subprocess.run(command, executable=program, close_fds=False, check=check, **options)
+    if not RUNNING.hold(_run_wait()):  # first: the descriptors are sealed right before the start
+        raise _refused(command)
+    try:
+        program = prepare(command, options, RUN_OPTIONS)
+        check = bool(options.pop("check", False))  # the default of `subprocess.run`
+        return subprocess.run(command, executable=program, close_fds=False, check=check, **options)
+    finally:
+        RUNNING.unhold()
 
 
 PREPARE_THREADS = 4
@@ -185,15 +337,48 @@ def prepare_pool() -> concurrent.futures.ThreadPoolExecutor:
         return _prepare_pool
 
 
+STREAM_LIMIT_BYTES = 2**16
+"""The buffer bound of a started process's streams when the caller names no `limit`: asyncio's own default."""
+
+
+class _Counted(asyncio.subprocess.SubprocessStreamProtocol):
+    """asyncio's protocol of `create_subprocess_exec` that gives the process's place of `RUNNING` back once the event
+    loop saw the process exit (module docstring)."""
+
+    def __init__(self, limit: int, loop: asyncio.AbstractEventLoop, token: object) -> None:
+        super().__init__(limit=limit, loop=loop)
+        self._loop = loop
+        self._token = token
+
+    def process_exited(self) -> None:
+        super().process_exited()
+        RUNNING.unhold_async(self._loop, self._token)
+
+
 async def start(argv: Sequence[str], **options: Any) -> asyncio.subprocess.Process:
-    """`asyncio.create_subprocess_exec(*argv, **options)` through `posix_spawn` (module docstring). The preparation
-    (the `PATH` search and the `/dev/fd` listing of `seal`) is file and descriptor work and runs in a worker thread of
-    its own pool (`prepare_pool`), never on the event loop and never behind a long blocking call of the default pool."""
+    """`asyncio.create_subprocess_exec(*argv, **options)` through `posix_spawn`, within the bound `RUNNING` (module
+    docstring). The preparation (the `PATH` search and the `/dev/fd` listing of `seal`) is file and descriptor work and
+    runs in a worker thread of its own pool (`prepare_pool`), never on the event loop and never behind a long blocking
+    call of the default pool."""
     command = list(argv)
-    program = await asyncio.get_running_loop().run_in_executor(
-        prepare_pool(), functools.partial(prepare, command, options, START_OPTIONS)
-    )
-    return await asyncio.create_subprocess_exec(*command, executable=program, close_fds=False, **options)
+    loop = asyncio.get_running_loop()
+    token = await RUNNING.hold_async(RUNNING_WAIT_S)  # first: the descriptors are sealed right before the start
+    if token is None:
+        raise _refused(command)
+    try:
+        program = await loop.run_in_executor(
+            prepare_pool(), functools.partial(prepare, command, options, START_OPTIONS)
+        )
+        limit = options.pop("limit", STREAM_LIMIT_BYTES)
+        for name in STREAMS:  # `create_subprocess_exec`'s defaults: inherited, where `subprocess_exec` makes pipes
+            options.setdefault(name, None)
+        transport, protocol = await loop.subprocess_exec(
+            lambda: _Counted(limit, loop, token), *command, executable=program, close_fds=False, **options
+        )
+    except BaseException:
+        RUNNING.unhold_async(loop, token)
+        raise
+    return asyncio.subprocess.Process(transport, protocol, loop)
 
 
 END_GRACE_S = 1.0

@@ -87,6 +87,9 @@ FROM generate_series(0, %(hours)s - 1) h CROSS JOIN generate_series(1, %(people)
 INSERT INTO hub.runner_usage_hour_kind (wg_id, ts, kind, core_seconds)
 SELECT wg_id, ts, kind, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3
   ON CONFLICT (wg_id, ts, kind) DO UPDATE SET core_seconds = EXCLUDED.core_seconds;
+INSERT INTO hub.runner_usage_person_hour (wg_id, ts, owner_id, core_seconds)
+SELECT wg_id, ts, owner_id, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3
+  ON CONFLICT (wg_id, ts, owner_id) DO UPDATE SET core_seconds = EXCLUDED.core_seconds;
 INSERT INTO hub.runner_usage_person_day (wg_id, day, owner_id, core_seconds)
 SELECT wg_id, (ts AT TIME ZONE 'UTC')::date, owner_id, sum(core_seconds) FROM hub.runner_usage_hour GROUP BY 1, 2, 3
   ON CONFLICT (wg_id, day, owner_id) DO UPDATE SET core_seconds = EXCLUDED.core_seconds;
@@ -108,6 +111,7 @@ SEEDED = (
     "hub.ci_vm",
     "hub.runner_usage_hour",
     "hub.runner_usage_hour_kind",
+    "hub.runner_usage_person_hour",
     "hub.runner_usage_person_day",
 )
 

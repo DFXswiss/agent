@@ -256,7 +256,9 @@ def test_install_creates_everything(fake: FakeMachine, cli: Callable[..., tuple[
     assert (accounts.DSCL, ".", "-create", "/Groups/workvm", "PrimaryGroupID", "601") in fake.calls
     assert (accounts.DSCL, ".", "-create", f"{DS_USERS}/wvm00", "UniqueID", "602") in fake.calls
     assert (accounts.DSCL, ".", "-create", f"{DS_USERS}/wvm01", "UniqueID", "603") in fake.calls
-    assert fake.files[accounts.WRAPPER_PATH] == (accounts.wrapper_script(["wvm00", "wvm01"]), 0o755)
+    # the wrapper knows each slot account by the UID the install gave it: no directory lookup per call
+    assert fake.files[accounts.WRAPPER_PATH] == (accounts.wrapper_script({"wvm00": 602, "wvm01": 603}), 0o755)
+    assert "  602) user=wvm00 ;;\n  603) user=wvm01 ;;\n" in fake.files[accounts.WRAPPER_PATH][0]
     # the daemon may mount the volume back by its UUID (bug of 2026-12-04)
     rule = accounts.sudoers("runner", ["wvm00", "wvm01"], volume_commands=volume.daemon_commands(VOLUME_UUID))
     assert fake.files[accounts.SUDOERS_PATH] == (rule, 0o440)
