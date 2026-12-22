@@ -9,6 +9,14 @@ text and the file are held only while they are judged and never stored (KONZEPT 
 broken; a read that fails or an answer out of form is false, as the device's `text_keeps` took it, except a
 `read.HOLDING` code, which is re-raised. `tests/platform/hub/automerge/rules/test_text_read_parity.py` compares it with
 the device's `text_keeps` on the same answers of GitHub.
+
+Since 2026-12-22 (ADR-2032, inventory row H-45 of docs/platform/github-request-inventory/hub.md) `contributing` reads
+the listing of `.github` at the same ref before it asks `.github/CONTRIBUTING.md`, and asks that path only when the
+listing names it (`_named`); the device's `pull_text.contributing` still asks the path itself. The rule that binds is
+the same file in GitHub's order, with three exact differences: a repository without `.github` answers the one counted
+`404` of the listing instead of that of the file; a base that moves between the listing and the next path may show a
+file just added under `.github` one build later; and a listing that fails, is no list or may be cut asks the path as
+before.
 """
 
 from __future__ import annotations
