@@ -14,8 +14,9 @@ so an acceptance run that changes the record regenerates it in the same change.
 
 `accepted` is the fact of the release from which the hub decides the Review 2 model of a base with a preferred model
 (`agent_hub.automerge.rules.policy.decide`) and admits a review subagent of that program
-(`agent_hub.agents.review_child`), together with the second condition of ADR-1932 section 2: every device the hub
-gives work takes the decision (`policy.gates_take_decision`, the one condition `policy.in_effect`). A missing or
+(`agent_hub.agents.review_child`), together with the second condition of ADR-1932 section 2 (as amended on 2026-12-22):
+every device the hub gives gate work takes the decision (`policy.gates_take_decision`, the one condition
+`policy.in_effect`). A missing or
 malformed artifact accepts nothing (fail closed).
 """
 

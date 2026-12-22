@@ -269,7 +269,11 @@
         },
         "work_vm_one_core": {
           "type": "boolean",
-          "description": "ADR-1836 (contracts/changes/ADR-1836.md): ordinary work VMs have exactly one core - the device state names work_max_cpus 1 and the runner refuses a larger ordinary size; test VMs of test.run and CI VMs keep their sizes; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-1836 (contracts/changes/ADR-1836.md): ordinary work VMs have exactly one core - the device state names work_max_cpus 1 and the runner refuses a larger ordinary size; test VMs of test.run and CI VMs keep their sizes unless work_vm_one_core_all is on; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "work_vm_one_core_all": {
+          "type": "boolean",
+          "description": "ADR-2054 (contracts/changes/ADR-2054.md): every work VM has exactly one core, the test VM of test.run included (owner decision of 2026-12-22, KONZEPT E-97) - the device state names work_max_cpus 1 with the scope run, and POST /v1/device/work-start ends a start of the kind work above one core with impossible and the reason cap; this rule does not touch CI VMs, which keep their cores; absent from a hub older than the feature, which a client reads as off"
         },
         "merge_requests": {
           "type": "boolean",
@@ -326,6 +330,22 @@
         "e93_agent_db_authority": {
           "type": "boolean",
           "description": "KONZEPT E-93, ADR-1869 part 1: the job evaluation.decide keeps one stored decision per open pull request of a core repository, read only from the Agent DB; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pulls_age_filter": {
+          "type": "boolean",
+          "description": "ADR-1516 section 11 (contracts/changes/PULLS-AGE-FILTER.md): the one page /o/:org/pulls offers the age filter All, > 24h, > 3d, > 7d at its top, and the reads of the page take the query age (24h, 3d, 7d): open-counts, open-list, open-history and the workgroup's pr-links; GET /v1/orgs/{org}/pulls/open-all takes 24h, 3d or 7d as its age instead of day, week and month, the other set refused at /age; off, the query is no parameter of the first four routes and open-all keeps day, week and month; absent from a hub older than the feature, which a client reads as off"
+        },
+        "placement_free_figure": {
+          "type": "boolean",
+          "description": "ADR-2020 D-2020-15, package ML-22: on, every placement orders devices of equal occupancy by their stored free figure (the freer first) while every eligible device has one, and a new session's room on a device with a figure also holds the expected 1-core work VM of every session placed there; off, the placement is as before; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "coordinator_default": {
+          "type": "boolean",
+          "description": "ADR-1417 addendum The chosen default (contracts/changes/COORDINATOR-DEFAULT.md): the web client's field Working modes of a new task starts with coordinator ticked and the agent tool's task create names it unless --no-coordinator; the person may untick it and the mode is that person's choice; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "vm_launcher": {
+          "type": "boolean",
+          "description": "ADR-2020 section 4, package ML-03 (contracts/changes/ML-03.md): the hub's side of the minimal VM launcher of a runner device, the routes GET /v1/device/launcher/orders, POST /v1/device/launcher/orders/{id}/result and POST /v1/device/launcher/report and the hub's order queue per device; off, the routes do not exist; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

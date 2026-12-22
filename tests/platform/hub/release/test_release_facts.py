@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.github_writer import READ
 from agent_hub.merging.policy import TokenUnavailable
 from agent_hub.release import facts
@@ -71,6 +72,117 @@ def reader(tokens: Tokens, body: Any, status: int = 200, seen: list[Any] | None 
         return httpx.Response(status, json=body)
 
     return facts.Reader(tokens, transport=httpx.MockTransport(handle))
+
+
+class MeteredTokens(Tokens):
+    """The fake provider with the installation the hub's meter names (`HubTokens.meter_identity`)."""
+
+    meter_identity = "installation:6080269"
+
+
+def test_every_read_of_the_release_facts_is_in_the_hub_meter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1914 section 2a (review finding 2 of 344b5f8): every GraphQL read of the release reader is a counted read
+    of its installation, and GitHub's rate limit - a GraphQL `RATE_LIMITED` or a `403` naming it - is a held read, a
+    recorded defect, not only the `facts_missing` it later shows as; red before, when it was measured nowhere."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    rate = {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": "3000", "x-ratelimit-resource": "graphql"}
+    answers = [
+        httpx.Response(200, headers={**rate, "x-ratelimit-reset": "4000000000"}, json=answer()),
+        httpx.Response(200, headers=rate, json={"errors": [{"type": "RATE_LIMITED", "message": "limit"}]}),
+        httpx.Response(403, headers={**rate, "x-ratelimit-remaining": "0", "retry-after": "120"}, json={}),
+    ]
+    found = facts.Reader(MeteredTokens("o"), transport=httpx.MockTransport(lambda _request: answers.pop(0)))
+    assert found.read_one("o", NUMBER).head_sha == HEAD
+    with pytest.raises(facts.FactError, match="graphql_error"):
+        found.read_one("o", NUMBER)
+    with pytest.raises(facts.FactError, match="http_403"):
+        found.read_one("o", NUMBER)
+    found.close()
+    [taken] = meter.drain()
+    assert (taken.identity, taken.resource, taken.limit, taken.remaining) == (
+        "installation:6080269",
+        "graphql",
+        5000,
+        3000,
+    )
+    # the `403` of GitHub's rate limit is no counted request (ADR-2032 S0, the one count the meter takes), but a hold
+    assert (dict(taken.counted), dict(taken.held), dict(taken.longest)) == ({"read": 2}, {"read": 2}, {"read": 120})
+    # a token source without an installation (a test's fake) is measured nowhere
+    reader(Tokens("o"), answer()).read_one("o", NUMBER)
+    assert meter.drain() == []
+
+
+class RenewingTokens(MeteredTokens):
+    """A metered provider that renews its token after each drop and records the drops."""
+
+    def __init__(self, org: str) -> None:
+        super().__init__(org)
+        self.dropped: list[str] = []
+
+    def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
+        super().token(repo, permissions, org=org)
+        return f"t0ken{len(self.dropped)}"
+
+    def drop(self, repo: str, permissions: Mapping[str, str], token: str, *, org: str) -> None:
+        self.dropped.append(token)
+
+
+def test_a_401_drops_the_token_and_asks_again_and_both_answers_are_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Reader.read_one`: GitHub's `401` drops the token, the read asks once more with a new one, and both answers are
+    counted reads of the installation in the hub's meter."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    sent: list[str] = []
+    answers = [httpx.Response(401, json={"message": "Bad credentials"}), httpx.Response(200, json=answer())]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers["Authorization"])
+        return answers.pop(0)
+
+    tokens = RenewingTokens("o")
+    found = facts.Reader(tokens, transport=httpx.MockTransport(handle))
+    assert found.read_one("o", NUMBER).head_sha == HEAD
+    found.close()
+    assert tokens.dropped == ["t0ken0"]
+    assert sent == ["token t0ken0", "token t0ken1"]
+    [taken] = meter.drain()
+    assert (taken.identity, dict(taken.counted)) == ("installation:6080269", {"read": 2})
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [(httpx.ReadTimeout("slow"), "timeout"), (httpx.ConnectError("down"), "unreachable")],
+)
+def test_a_timeout_or_a_transport_error_is_a_fact_error_and_no_answer(
+    failure: Exception, code: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Reader.read_one`: a timeout is `timeout`, any other transport error `unreachable`; neither is an answer the
+    meter counts."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        raise failure
+
+    found = facts.Reader(MeteredTokens("o"), transport=httpx.MockTransport(handle))
+    with pytest.raises(facts.FactError, match=code):
+        found.read_one("o", NUMBER)
+    found.close()
+    assert meter.drain() == []
+
+
+def test_a_200_whose_body_is_no_json_is_a_counted_read_and_a_graphql_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Reader.read_one`: a `200` whose body is not JSON is counted in the meter and refused as `graphql_error`."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    page = httpx.MockTransport(lambda _request: httpx.Response(200, text="<html"))
+    found = facts.Reader(MeteredTokens("o"), transport=page)
+    with pytest.raises(facts.FactError, match="graphql_error"):
+        found.read_one("o", NUMBER)
+    found.close()
+    [taken] = meter.drain()
+    assert (dict(taken.counted), dict(taken.held)) == ({"read": 1}, {})
 
 
 def _kept(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:

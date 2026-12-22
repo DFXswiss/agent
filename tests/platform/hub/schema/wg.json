@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["is_default", "boolean"],
+    ["created_seq", "integer"],
+    ["archived_seq", "integer"],
+    ["session_vm_cpus", "integer"]
+  ],
+  "indexes": [
+    "(org_id) WHERE is_default"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "`session_vm_cpus`: the cores of the workgroup's session VM (ADR-1085 D5, migration 20261214082227_session_vm_cpus)"
+    ]
+  }
+}

@@ -30,6 +30,8 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.platform import dispatch_status
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 GATE = WORKFLOWS / "platform-release-gate.yml"
@@ -744,6 +746,7 @@ def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_stati
     assert required is not None
     names = re.findall(r'"([^"]+)"', required.group(1))
     jobs = {job.get("name", key): job for key, job in workflow["jobs"].items()}
+    key_of = {job.get("name", key): key for key, job in workflow["jobs"].items()}
     assert sorted(jobs) == sorted(JOBS["platform-web.yml"]) == sorted(MOVED_STATIC)
     # the gate names the two jobs of the static checks; the job of the Vitest suite counts like every job of a run (a
     # control script may not name the heavy suite's runner, `HEAVY_COMMAND` of tests/platform/test_ci_start_rule.py)
@@ -756,7 +759,14 @@ def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_stati
         runs = [str(step.get("run") or "") for step in job["steps"]]
         for command in commands:
             assert command in runs, (name, command)
-        assert all("continue-on-error" not in step and "if" not in step for step in job["steps"]), name
+        # the only steps with a condition post the commit status of a dispatched run, exactly as pinned (ADR-2111)
+        context = dispatch_status.HEAVY_STEPS["platform-web.yml"][key_of[name]][0]
+        pinned = [
+            dispatch_status.status_step(kind, context, workdir=dispatch_status.needs_workdir(job))
+            for kind in ("start", "final")
+        ]
+        assert [step for step in job["steps"] if "if" in step] == pinned, name
+        assert all("continue-on-error" not in step for step in job["steps"]), name
     # the release build check of the push run of `check` was `make platform-web-check`: the same two commands in web/
     assert jobs["web"]["defaults"] == {"run": {"working-directory": "web"}}
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
@@ -772,6 +782,7 @@ def test_the_gate_requires_every_job_of_the_web_suite_that_holds_the_moved_stati
     assert suites["platform-web"] == {
         "name": "platform-web",
         "if": "github.ref == 'refs/heads/staging'",
+        "permissions": dispatch_status.PERMISSIONS,
         "uses": "./.github/workflows/platform-web.yml",
     }
 
@@ -2162,15 +2173,30 @@ def test_the_gate_starts_no_workflow_and_checks_out_nothing() -> None:
     assert "EVENT_PR" not in step_env()
 
 
+STATUS_JOBS = (
+    set(dispatch_status.LIGHT_CONTEXTS)
+    | {(name, job) for name, jobs in dispatch_status.HEAVY_STEPS.items() for job in jobs}
+    | set(dispatch_status.CALLERS)
+    | {("platform-release-suites.yml", Path(target).stem) for target in dispatch_status.HEAVY_STEPS}
+    - {("platform-release-suites.yml", "platform-guest-linux")}
+)
+"""The jobs that may write commit statuses besides the release gate: the commit statuses of dispatched runs (ADR-2111),
+each job with exactly `contents: read` and `statuses: write`, its steps pinned by tests/platform/dispatch_status.py; the
+gate `ci-after-review-1.yml` holds the right at the workflow level for its `pending` before each dispatch."""
+
+
 def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
     for name, data in workflows().items():
         assert "permissions" in data, name
-        scopes = [data.get("permissions")] + [job.get("permissions") for job in data["jobs"].values()]
-        for scope in scopes:
-            if name == "platform-release-gate.yml" and scope is data.get("permissions"):
-                continue
-            assert scope != "write-all", name
-            assert not (isinstance(scope, dict) and scope.get("statuses") == "write"), name
+        assert data["permissions"] != "write-all", name
+        if name not in ("platform-release-gate.yml", "ci-after-review-1.yml"):
+            assert data["permissions"].get("statuses") != "write", name
+        for job_name, job in data["jobs"].items():
+            scope = job.get("permissions")
+            assert scope != "write-all", (name, job_name)
+            if isinstance(scope, dict) and scope.get("statuses") == "write":
+                assert (name, job_name) in STATUS_JOBS, (name, job_name)
+                assert scope == dispatch_status.PERMISSIONS, (name, job_name)
 
 
 def job_name_breaches(all_workflows: dict[str, dict[Any, Any]]) -> list[str]:

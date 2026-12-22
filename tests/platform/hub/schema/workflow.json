@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["version", "integer"],
+    ["created_by", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["archived_at", "timestamp with time zone"],
+    ["archived_by", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "workflows with their statuses and transitions, the resolutions of an organization and the workflow a topic",
+      "uses (ADR-906 section 1, migration 20261211180655_workflows): IDs, codes, positions and times; names are sealed"
+    ]
+  }
+}

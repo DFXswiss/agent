@@ -296,9 +296,18 @@ def test_a_snapshot_whose_reads_disagree_with_the_count_is_refused(desk: Desk, m
     scene_of(desk)
     real = history._attribute
 
-    def twice(connection: Any, org_id: UUID, repo_id: UUID, persons: dict[tuple[UUID, UUID], int]) -> int:
+    def twice(
+        connection: Any,
+        org_id: UUID,
+        repo_id: UUID,
+        *,
+        now: datetime,
+        persons: dict[tuple[UUID, UUID], history.Tally],
+        every: history.Tally,
+    ) -> None:
         # a pull request read twice: more read than the count holds
-        return real(connection, org_id, repo_id, persons) + 1
+        real(connection, org_id, repo_id, now=now, persons=persons, every=every)
+        every.open += 1
 
     monkeypatch.setattr(history, "_attribute", twice)
     assert run(desk) == 0

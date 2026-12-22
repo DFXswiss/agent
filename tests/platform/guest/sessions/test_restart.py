@@ -24,6 +24,8 @@ from agent_guest.control_routes import capture as capture_routes
 from agent_guest.control_routes import prompts as prompt_routes
 from agent_guest.control_routes import sessions as session_routes
 from tests.platform.guest.sessions.conftest import (
+    LIMITS,
+    PARENT,
     PROMPT_ID,
     SESSION,
     FakeSystem,
@@ -145,6 +147,207 @@ def test_a_launcher_failure_stays_sandbox_failed_even_after_an_oom_kill(
     Path(manager._running[SESSION].status_file).write_text("126\n")
     wait_for(lambda: "failed" in states(context))
     assert failure(context) == "sandbox_failed"
+
+
+# -- how the agent ended (task 01a29fc0, 2026-12-22) --------------------------------------------------------------
+
+
+def failed_record(context: ControlContext) -> dict[str, Any]:
+    return [record for record in records(context) if record["state"] == "failed"][-1]
+
+
+def test_an_agent_ended_by_the_units_runtime_limit_says_so_in_its_failure(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
+) -> None:
+    """Four main sessions of 2026-12-22 failed `agent_exited` after 8 h with nothing to tell why: the failure now
+    carries the exit status, the run's length and systemd's own account of the unit's end."""
+    clock = [100.0]
+    manager.monotonic = lambda: clock[0]
+    manager.create(request())
+    manager.start(SESSION)
+    fake_system.ends[UNIT] = {"runtime_limit": True, "main_exit": "killed 15/TERM", "unit_result": "timeout"}
+    clock[0] += 28800
+    Path(manager._running[SESSION].status_file).write_text("143\n")
+    wait_for(lambda: "failed" in states(context))
+    found = failed_record(context)
+    assert found["reason"] == "agent_exited"
+    assert found["details"] == {
+        "exit_status": 143,
+        "run_seconds": 28800,
+        "runtime_limit": True,
+        "main_exit": "killed 15/TERM",
+        "unit_result": "timeout",
+    }
+    assert fake_system.end_checked == [(UNIT, context.journal.clock.now())]  # systemd's entries since the run began
+
+
+def test_a_pane_that_vanished_without_a_status_is_recorded_as_such(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem, tmux_runner: TmuxRunner
+) -> None:
+    clock = [100.0]
+    manager.monotonic = lambda: clock[0]
+    manager.create(request())
+    manager.start(SESSION)
+    tmux_runner.codes.update({"list-sessions": 1, "has-session": 1})  # tmux knows the pane no more
+    clock[0] += 60  # after the pane's end: the next look finds it gone
+    wait_for(lambda: "failed" in states(context))
+    assert failed_record(context)["details"] == {"exit_status": -1, "run_seconds": 60}
+
+
+def test_a_stopped_agent_asks_systemd_nothing(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
+) -> None:
+    manager.create(request())
+    manager.start(SESSION)
+    status_file = manager._running[SESSION].status_file
+    fake_system.ends[UNIT] = {"runtime_limit": True}
+    manager.stop(SESSION)
+    Path(status_file).write_text("143\n")  # the stopped run ends: the watcher sees it and reports nothing
+    wait_for(lambda: SESSION not in manager._running)
+    assert "failed" not in states(context)
+    assert fake_system.end_checked == []
+
+
+# -- the unit's runtime limit of a resting main session (task 01a29fc0) -------------------------------------------
+
+AT_LIMIT: dict[str, str | bool] = {"runtime_limit": True, "main_exit": "killed 15/TERM", "unit_result": "timeout"}
+ORDERED = {**LIMITS, "rest_at_limit": True}
+"""The limits of a main session's start with the hub's order `rest_at_limit` (`agent_runner.sessions.lifetime`)."""
+
+
+def in_state(context: ControlContext, state: str) -> None:
+    """The guest's record of the session moves to `state` (as its hooks move it between turns)."""
+    found = context.state.session(SESSION)
+    assert found is not None
+    with context.journal.transaction() as db:
+        context.state.save_session(dataclasses.replace(found, state=state), db)
+
+
+def ended_at_limit(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    fake_system: FakeSystem,
+    *,
+    state: str,
+    ends: dict[str, str | bool] | None = None,
+    **changes: Any,
+) -> None:
+    clock = [100.0]
+    manager.monotonic = lambda: clock[0]
+    manager.create(request(**changes))
+    manager.start(SESSION)
+    in_state(context, state)
+    fake_system.ends[UNIT] = dict(AT_LIMIT if ends is None else ends)
+    clock[0] += 28800
+    Path(manager._running[SESSION].status_file).write_text("143\n")
+    wait_for(lambda: SESSION not in manager._running and UNIT in fake_system.stopped)
+
+
+def test_a_resting_main_session_rests_suspended_at_its_units_runtime_limit(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    fake_system: FakeSystem,
+    tmux_runner: TmuxRunner,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The four sessions of 2026-12-22 waited `idle` for their subagents when `RuntimeMaxSec=8h` ended their units:
+    nothing of them was lost, so on the hub's order the session rests `suspended` as after the idle suspend - no
+    failure that stops its subagents and deletes its task's work VM - and its next wake resumes it in a new unit."""
+    ended_at_limit(manager, context, fake_system, state="idle", limits=ORDERED)
+    assert states(context)[-1] == "suspended"
+    assert failure(context) is None
+    resting = context.state.session(SESSION)
+    assert resting is not None
+    assert resting.state == "suspended"
+    assert "kill-session" in tmux_runner.subcommands()  # what is left of the pane goes
+    assert "rests at its unit's runtime limit" in capsys.readouterr().err
+
+
+def test_a_turn_the_runtime_limit_ends_still_fails(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
+) -> None:
+    """Within a turn the agent's work ended: `agent_exited`, whose turn the hub repeats."""
+    ended_at_limit(manager, context, fake_system, state="working", limits=ORDERED)
+    assert failure(context) == "agent_exited"
+    assert failed_record(context)["details"]["runtime_limit"] is True
+
+
+def test_without_the_hubs_order_a_resting_session_still_fails(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
+) -> None:
+    """The guest decides nothing itself (CONTRIBUTING, ADR-820): a start without `rest_at_limit` - a subagent, an older
+    runner - fails `agent_exited` as before."""
+    ended_at_limit(manager, context, fake_system, state="idle")
+    assert failure(context) == "agent_exited"
+
+
+def test_the_order_is_refused_for_a_subagent(manager: sessions.SessionManager) -> None:
+    with pytest.raises(sessions.SessionError) as refused:
+        manager.create(request(depth=1, parent_session_id=PARENT, limits=ORDERED))
+    assert refused.value.code == "request_invalid"
+
+
+def test_a_resting_agent_that_ended_otherwise_still_fails(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
+) -> None:
+    ended_at_limit(manager, context, fake_system, state="idle", ends={"main_exit": "exited 1/FAILURE"}, limits=ORDERED)
+    assert failure(context) == "agent_exited"
+
+
+def test_only_systemds_runtime_limit_with_the_order_rests() -> None:
+    assert sessions.rests_at_limit({"runtime_limit": True}, True)
+    assert not sessions.rests_at_limit({"runtime_limit": True}, False)
+    assert not sessions.rests_at_limit({"runtime_limit": "true"}, True)
+    assert not sessions.rests_at_limit({"unit_result": "timeout"}, True)
+    assert sessions.rest_ordered(ORDERED)
+    assert not sessions.rest_ordered(LIMITS)
+
+
+def test_linux_system_reads_only_systemds_lines_of_the_unit() -> None:
+    lines = "".join(
+        f"{line}\n"
+        for line in (
+            f"{UNIT}.service: Service reached runtime time limit. Stopping.",
+            f"{UNIT}.service: Main process exited, code=killed, status=15/TERM",
+            f"{UNIT}.service: Failed with result 'timeout'.",
+            f"{UNIT}0.service: Failed with result 'oom-kill'.",  # another unit
+            f"other {UNIT}.service: Failed with result 'signal'.",  # not at the start of the line
+            f"{UNIT}.service: Failed with result 'Timeout; rm -rf'.",  # not systemd's form
+            f"{UNIT}.service: Consumed 1h 2min CPU time.",
+        )
+    )
+    reader = Journalctl(lines)
+    assert sessions.LinuxSystem(run=reader).unit_end(UNIT, 1700000000.5) == {
+        "runtime_limit": True,
+        "main_exit": "killed 15/TERM",
+        "unit_result": "timeout",
+    }
+    assert reader.calls == [
+        [
+            "journalctl",
+            "_PID=1",
+            f"UNIT={UNIT}.service",
+            "--output",
+            "cat",
+            "--no-pager",
+            "--quiet",
+            "--since=@1700000000",
+        ]
+    ]
+    exited = f"{UNIT}.service: Main process exited, code=exited, status=1/FAILURE\n"
+    assert sessions.LinuxSystem(run=Journalctl(exited)).unit_end(UNIT) == {"main_exit": "exited 1/FAILURE"}
+    # a status systemd has no name for is written `n/a` (`unit_log_process_exit`), a real-time signal with `+`
+    unnamed = f"{UNIT}.service: Main process exited, code=exited, status=143/n/a\n"
+    assert sessions.LinuxSystem(run=Journalctl(unnamed)).unit_end(UNIT) == {"main_exit": "exited 143/n/a"}
+    realtime = f"{UNIT}.service: Main process exited, code=killed, status=37/RTMIN+3\n"
+    assert sessions.LinuxSystem(run=Journalctl(realtime)).unit_end(UNIT) == {"main_exit": "killed 37/RTMIN+3"}
+    for name in ("238/STATE_DIRECTORY", "227/NO_NEW_PRIVILEGES", "243/CONFIGURATION_DIRECTORY"):  # sandbox steps
+        step = f"{UNIT}.service: Main process exited, code=exited, status={name}\n"
+        assert sessions.LinuxSystem(run=Journalctl(step)).unit_end(UNIT) == {"main_exit": f"exited {name}"}
+    assert sessions.LinuxSystem(run=Journalctl(lines, code=1)).unit_end(UNIT) == {}
+    assert sessions.LinuxSystem(run=Journalctl(error=OSError("no journalctl"))).unit_end(UNIT) == {}
+    timeout = subprocess.TimeoutExpired(["journalctl"], 10)
+    assert sessions.LinuxSystem(run=Journalctl(error=timeout)).unit_end(UNIT) == {}
 
 
 class Journalctl:

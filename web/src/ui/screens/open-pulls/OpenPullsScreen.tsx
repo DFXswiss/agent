@@ -68,32 +68,40 @@ import { OpenPullHistory, PERSON_KEY } from './OpenPullHistory';
 import { usePeople } from '../tasks/tickets';
 import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
 import { personName } from '../../names/names';
+import { AGE_KEY } from '../../../core/pulls/age';
+import { useAgeChoice } from './age';
 
 /** The key of the address that holds the chosen responsible person (ADR-1516 section 6): a user ID, `mine`, or absent
  *  for "All" - the one key of the chart (`OpenPullHistory`) and the counts. */
 export { PERSON_KEY };
 const PERSON_KEYS = [PERSON_KEY];
 
-/** `path` with the chosen person's query, so a link keeps the choice ('' adds nothing). */
-export const withPerson = (path: string, person: string): string =>
-  person === '' ? path : `${path}?${new URLSearchParams({ [PERSON_KEY]: person }).toString()}`;
+/** `path` with the chosen person's query and the chosen age (ADR-1516 section 11), so a link keeps the choices ('' adds
+ *  nothing). */
+export function withPerson(path: string, person: string, age = ''): string {
+  const query = new URLSearchParams();
+  if (person !== '') query.set(PERSON_KEY, person);
+  if (age !== '') query.set(AGE_KEY, age);
+  return query.size === 0 ? path : `${path}?${query.toString()}`;
+}
 
 /** The address of the landing page of `org`: the one entry "Pull Requests" (owner decision of 2026-12-19). */
-export const openPullsPath = (org: string, person = ''): string =>
-  withPerson(`/o/${encodeURIComponent(org)}/pulls`, person);
+export const openPullsPath = (org: string, person = '', age = ''): string =>
+  withPerson(`/o/${encodeURIComponent(org)}/pulls`, person, age);
 
 /** The address of the sub-page of every repository of the setting. */
-export const allReposPath = (org: string, person = ''): string =>
-  withPerson(`/o/${encodeURIComponent(org)}/pulls/repos`, person);
+export const allReposPath = (org: string, person = '', age = ''): string =>
+  withPerson(`/o/${encodeURIComponent(org)}/pulls/repos`, person, age);
 
 /** The address of the open pull requests of one repository of the setting (`owner/name` as the hub answers it); an
  *  identifier without an owner has no page. */
-export function repoPullsPath(org: string, repo: string, person = ''): string | null {
+export function repoPullsPath(org: string, repo: string, person = '', age = ''): string | null {
   const { owner, name } = splitRepo(repo);
   if (owner === '') return null;
   return withPerson(
     `/o/${encodeURIComponent(org)}/pulls/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
     person,
+    age,
   );
 }
 
@@ -138,25 +146,39 @@ export function usePersonFilter(org: string): FilterDef {
 export function PersonBar({
   org,
   hint,
+  aside,
   children,
 }: {
   readonly org: string;
   readonly hint?: string;
+  /** A second filter of the page beside the bar in the same row (the age filter of the one page, ADR-1516 section
+   *  11), wrapping below it on a narrow screen. */
+  readonly aside?: ReactNode;
   readonly children?: ReactNode;
 }) {
   const { t } = useI18n();
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
   const { values, set, write } = useUrlFilters(PERSON_KEYS);
+  const bar = (
+    <FilterBar
+      filters={filters}
+      values={values}
+      onChange={set}
+      onReset={() => write({ [PERSON_KEY]: null })}
+      testId="open-pulls.filter"
+    />
+  );
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid="open-pulls.person">
-      <FilterBar
-        filters={filters}
-        values={values}
-        onChange={set}
-        onReset={() => write({ [PERSON_KEY]: null })}
-        testId="open-pulls.filter"
-      />
+      {aside === undefined ? (
+        bar
+      ) : (
+        <div className="flex min-w-0 flex-wrap items-end gap-4" data-testid="open-pulls.filters">
+          {bar}
+          {aside}
+        </div>
+      )}
       {children}
       {(children !== undefined || values[PERSON_KEY] !== '') && (
         <p className="text-xs text-gray-600" data-testid="open-pulls.person.hint">
@@ -200,8 +222,8 @@ interface ReadControl<T> {
 /** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback, one read at a
  *  time with at most one follow-up (module comment). A failed read drops the rows it replaced, so no figure looks
  *  current that is not; the time of the newest answer stays. */
-export function useOpenCounts(org: string, person: string | null = null): OpenCountsRead {
-  return useOrgRead(org, person ?? '', (tasks) => loadOpenCounts(tasks, org, person));
+export function useOpenCounts(org: string, person: string | null = null, age: string | null = null): OpenCountsRead {
+  return useOrgRead(org, `${person ?? ''} ${age ?? ''}`, (tasks) => loadOpenCounts(tasks, org, person, age));
 }
 
 /** A read of `org` under `key` (what else it depends on, for example a repository and a page), run as the module
@@ -376,7 +398,8 @@ const REPO_LINK =
 function RepoName({ org, repo, testId }: { readonly org: string; readonly repo: string; readonly testId: string }) {
   const { t } = useI18n();
   const { choice } = usePersonChoice();
-  const to = repoPullsPath(org, repo, choice);
+  const { choice: age } = useAgeChoice();
+  const to = repoPullsPath(org, repo, choice, age);
   const { name } = splitRepo(repo);
   if (to === null) {
     return (

@@ -294,10 +294,15 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - filters repository, state, age and "No task" (while no person is chosen), orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `osort`), "Load more" and "Load all" over pages of 50
     - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with search, filters, orders, every row with its actions, "Load more" and "Load all"; the merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
     - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request; `/o/:org/pulls/repos` leads to `#repos`, query kept
+    - age filter: while the feature `pulls_age_filter` is also on, the filter "Age" (All, > 24h, > 3d, > 7d; the segmented control, `age.tsx`) stands beside "Responsible person" (ADR-1516 section 11)
+    - the chosen age stands in the address as `?age=` (`24h`, `3d`, `7d`; the former `stale` reads as `24h`), goes with the links between the pages and reaches every read of the page as the query `age` (contracts/changes/PULLS-AGE-FILTER.md)
+    - the list of every open pull request (`#open`) takes the chosen age for its rows and totals, and its own filter "Age" (`oage`) is not shown while the feature is on
+    - with it the figure "Older than 24 h", the old pull requests per person and the list's own filter "Age" are gone; the chart shows the slots before the figures by age as a gap with one sentence since when they exist
   - Right: org:member (the workgroup's parts: wg:read; link, fix: wg:write)
 - Route: `/o/:org/pulls/repos/:owner/:name`
   - Screen: the open pull requests of one repository of the setting, exactly the ones its count counts, a full-list sub-page in the shared shell (C4): search, three orders, the filter "Responsible person" of the filter bar (C5), the shared windowed list with "Load more" for the next page of 50 (`?pages=`, at most 20) and the way back; live and every 20 s while visible (ADR-1516 sections 5 and 6)
     - an order other than the newest number first reads every page before it shows a row
+  - Age: while `pulls_one_page` and `pulls_age_filter` are on, also the filter "Age" of the one page, its choice kept in the address and on the way back (ADR-1516 section 11)
   - Right: org:member
 - Route: `/o/:org/open-pulls` and `/o/:org/open-pulls/all`
   - Screen: none: the former addresses of the overview are replaced by `/o/:org/pulls` and `/o/:org/pulls/repos`, query and fragment kept (ADR-1516 section 5)
@@ -3368,6 +3373,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   (E-58); the agent tool's `pr auto-merge` and `pr show` set and show the same.
   The working mode itself is chosen in
   the task form's field "Working modes" like every mode of the catalogue (never preselected).
+  The field's one preselection is `coordinator`, while the hub has `coordinator_default` on ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The chosen default"): ticked, the person may untick it.
 - **Conflict auto-fix** (ADR-1088 §§7, 8, 10 and 13, `ui/pulls/AutoFix.tsx`, `core/pulls/autoFix.ts`): shown only while
   the hub publishes the feature `auto_fix_conflicts` (`GET /v1/config`).
   The link rows carry nothing of it: after the list opens its links, every load of the list (and a pull request a

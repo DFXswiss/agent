@@ -1,0 +1,37 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["item_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["asked_at", "timestamp with time zone"],
+    ["confirm_by", "uuid"],
+    ["until", "timestamp with time zone"],
+    ["allow", "boolean"],
+    ["decided_at", "timestamp with time zone"],
+    ["subject", "text"],
+    ["mailbox_id", "uuid"],
+    ["subject_id", "uuid"]
+  ],
+  "primary_key": ["operation_id", "subject_id"],
+  "indexes": [
+    "(confirm_by, asked_at DESC, operation_id DESC, subject_id DESC) WHERE (confirm_by IS NOT NULL)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the telegram.send operations the hub was asked about, held or not (ADR-904 stage S2b, same migration), and the",
+      "mail.send operations held for a mailbox's owner (stage S2a): the one hold, keyed by operation and subject",
+      "(migration 20261212090949_hold_subjects)"
+    ],
+    "primary_key": [
+      "a held send per operation and subject (vault item or mailbox): each subject's user confirms an own hold (ADR-904",
+      "stages S2b and S2a, migration 20261212090949_hold_subjects)"
+    ],
+    "indexes": [
+      "the held sends of a user, both subjects (ADR-904 decision 8, migration 20261212090949_hold_subjects)"
+    ]
+  }
+}

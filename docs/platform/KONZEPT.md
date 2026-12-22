@@ -1041,6 +1041,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Aufgaben und ist kein Ausführungsgerät.
   Stand 2026-12-12 (Stufe S4b): dazu `host.applescript` und
   `host.browser.*` (ein eigener Tab im Chrome des Nutzers über dessen lokales Entwicklerprotokoll).
+- **Nachtrag (Auftrag des Owners vom 2026-12-21, Task „Coordinator mode end to end“):** „Turn the mode on for every task by default“ – für die Arbeitsweise `coordinator`.
+  Das ändert den Satz „auch nicht über eine Voreinstellung“ für genau diese eine Arbeitsweise: Solange der Schalter `coordinator_default` an ist (`src/agent_hub/features.json`), ist `coordinator` im Feld „Arbeitsweisen“ einer neuen Aufgabe vorausgewählt, und `task create` des Agentenwerkzeugs nennt sie, ausser mit `--no-coordinator`.
+  Gewählt bleibt sie von der Person, die die Aufgabe anlegt: Sie sieht die Vorauswahl und kann sie abwählen, und der Hub schaltet nur ein, was diese Person schickt; von selbst aktiv wird weiterhin keine Arbeitsweise ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „The chosen default“; [ADR-098](adr/098-working-modes.md) §§2-3).
 
 <a id="e-33"></a>
 
@@ -2707,6 +2710,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Die Wiederherstellung prüft weiter jede Signatur und jede Lücke (`event_pruned`), die Audit-Kette ist nicht berührt.
   - **Platzhalter:** Für jedes entfernte Ereignis bleibt eine Zeile in `hub.event_removed` (Stelle, Art, Zeit, Session, Autor, Grund `cleanup-2026-12`; kein Inhalt, keine Signatur); der Chat zeigt an seiner Stelle „Eintrag entfernt (Aufräumen 2026-12)“ ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15 zu den Ereignis-Inhalten; [Runbook hub-storage](runbooks/hub-storage.md) §3).
   - **Zurück** nur aus einer Kopie von vor dem Lauf.
+- **Ergänzt am 2026-12-22 – gefaltete GitHub-Budgetberichte werden gelöscht (ausdrückliche Ausnahme):**
+  - **Entscheid** des Auftraggebers vom 2026-12-22 zur Lücke G6 von [ADR-1914](adr/1914-every-github-quota-wait-is-a-defect.md), Option 1: Der Job `github_budgets.fold` löscht jede Zeile von `hub.github_budget_report` in derselben Transaktion, in der er sie faltet.
+  - **Was:** nur diese Zeilen, eine ausdrückliche Ausnahme von E-66; jede andere Zeile jeder Tabelle bleibt unter E-66.
+    Was eine Zeile enthielt, steht nach der Faltung in `hub.github_budget_hour`, `hub.github_limit_change`, `hub.github_call_hour`, `hub.github_task_hour` und im Mangelsignal (Zähler und Audit-Zeile `github.quota_wait`); ein Durchlauf, der scheitert, löscht nichts.
+  - **Warum:** Dauerhaft behalten wäre jede Zeile eine Kopie des Gefalteten, etwa 8.640 Zeilen am Tag je aktivem Ausführer, 16 bis 70 MB am Tag und 6 bis 26 GB im Jahr; das erlaubt die Regel von `agent_hub.storage.bounds` nicht.
+  - **Wo:** `agent_hub.github_budgets.store.FOLDED`, `agent_hub.storage.history.EXEMPT` (Klasse `owner-exception`), Migration `20261221151506_github_capacity` (der Writer darf auf dieser Tabelle löschen); erfasst unter [Offene Abweichungen](#d-offen).
 
 <a id="e-67"></a>
 
@@ -3846,6 +3855,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Ergänzung des Auftraggebers vom 2026-12-19, in seinen Worten: „Temporarily restrict ordinary work VMs to exactly 1 vCPU and identify dedicated test and GitHub CI VMs separately in statistics.“
      Und weiter: „Only platform-verified GitHub CI run VMs and explicit, isolated, one-run-only test VMs (test.run) keep normal multi-core sizing subject to existing limits.“
      Solange der Schalter `work_vm_one_core` an ist, hat jede gewöhnliche Arbeits-VM (Task- und Session-VM, die VM eines Subagenten, Browser-VM) genau 1 Kern; die Test-VM eines `test.run` und die VM eines CI-Laufs behalten die Grössen der Tabelle (Pull Request 1836, dort ADR-1836).
+     Geändert durch [E-97](#e-97) (Entscheid des Auftraggebers vom 2026-12-22): Jede Arbeits-VM, auch die Test-VM eines `test.run`, hat genau 1 Kern, und eine grössere wird nirgends angeboten; die Session-VM einer Workgroup und die VM eines CI-Laufs berührt diese Regel nicht, die VM eines CI-Laufs behält ihre Kerne.
   4. **Die grösste passt auf die Mindesthardware.**
      Das grösste Paket, 12 Kerne und 24 GiB, passt auf einen M6 Mac Mini mit 32 GB ([E-79](#e-79) Punkt 2 und 3, [A25](#a-25) Punkt 5).
      Seit Punkt 12 soll die grösste Grösse der Klasse M6 allen RAM bekommen, den das Gerät für VMs hat, und ein ganzes Gerät belegen; damit passt sie auf die Mindesthardware.
@@ -4084,6 +4094,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Beide stehen einmal im Repository, nie in einer Einstellung eines Geräts oder einer Umgebung und nie hinter einem Schalter.
      Ergänzt am 2026-12-21 ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)), in den Worten des Auftraggebers: „sowas hat nichts auf einem runner software verloren, runner sind lim vm runner, sie lassen eine lim vm laufen“.
      Die Mindestversion steigt nur für den Betrieb von Lima-VMs (starten, stoppen, dimensionieren, verbinden), nie für eine Geschäftsregel; `runner_version.RAISES` nennt zu jeder Runner-Version Grund und Art (`vm` oder `rule`), und ein Test verweigert eine Mindestversion der Art `rule`.
+     Ergänzt am 2026-12-22 ([ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md), Ergänzung vom 2026-12-22): die Runner-Versionen 2 bis 11 stehen fest in `RAISES`, jede spätere ist eine eigene Datei in `runner_raises/` mit Art und Grund, und die Runner-Version ist 11 plus die Zahl dieser Dateien.
   2. **Der Runner meldet, der Hub entscheidet** ([E-76](#e-76)).
      Der Runner nennt seine Version bei jeder Verbindung seines Live-Kanals; ein Runner, der keine nennt, ist älter als diese Regel und liegt unter jeder Mindestversion.
   3. **Keine Aufträge unter der Mindestversion.**
@@ -4343,8 +4354,29 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Sie beschreiben den heutigen Stand, den ADR-2020 abbaut.
   Die Mindestversion von [E-89](#e-89) gilt dann für den Starter und steigt nur für den Betrieb von VMs ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
   Offen für den Auftraggeber (ADR-2020 Abschnitt 9): was vom Grundbetrieb des Betreibers nach [A25](#a-25) Punkt 4 auf macOS bleibt (O-2020-1), die Netzgrenze der VMs ohne Slot-Konten ([E-10](#e-10), O-2020-2), die Wiederherstellung ohne Anmeldung (O-2020-3) und die Geräte einer Organisation (O-2020-4).
-- **Umsetzung:** offen – [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (Regel, Starter, harte Grenzen, Entscheide D-2020-1 bis D-2020-16, offene Punkte); Bestandsaufnahme und Arbeitspakete ML-01 bis ML-22 in [runner-host-inventory.md](runner-host-inventory.md); ML-01 ist der Pull Request #2019.
+- **Umsetzung:** offen – [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (Regel, Starter, harte Grenzen, Entscheide D-2020-1 bis D-2020-17, offene Punkte); Bestandsaufnahme und Arbeitspakete ML-01 bis ML-22 in [runner-host-inventory.md](runner-host-inventory.md); ML-01 ist der Pull Request #2019.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-96 Software auf dem macOS der Runner-Geräte“); `AGENTS.md` ergänzt eine Person.
+
+<a id="e-97"></a>
+
+### E-97 – Jede Arbeits-VM hat genau 1 Kern, auch die Test-VM eines test.run
+
+- **Datum:** 2026-12-22
+- **Regel:** Jede Arbeits-VM hat genau 1 Kern (2 GiB RAM, in der verkauften Klasse M6 15 GiB Festplatte); zur Laufzeit setzt der Hub das durch, solange der Schalter `work_vm_one_core_all` an ist.
+  Arbeits-VM ist jede VM, die das Gerät für eine Session startet: Task- und Session-VM von `workvm.request`, `workvm_exec` und `workvm_browse`, die VM eines Subagenten, die Browser-VM und die Test-VM eines `test.run`.
+  Keine Anforderung, keine Deklaration (`agent-resources`) und keine Einstellung bekommt eine grössere Arbeits-VM; eine grössere Anforderung wird abgelehnt, nie abgerundet ([E-84](#e-84) Punkt 2: keine Rundung, kein Ausweichwert).
+  Eine Anforderung von 1 Kern oder ohne Grösse bleibt, wie sie ist.
+  Der Hub entscheidet ([E-76](#e-76)): Er nennt die Grenze im Gerätezustand, und seine Zulassung der Arbeits-VM-Starts lehnt einen grösseren Start der Art `work` ab, was immer das Gerät verlangt.
+  Die VM eines CI-Laufs und die Login-VM eines Anbieters sind keine Arbeits-VMs: Diese Regel berührt sie nicht, die VM eines CI-Laufs behält ihre Kerne.
+  Eine grössere Arbeits-VM wird nirgends angeboten, unabhängig von den Schaltern: keine Beschreibung eines Werkzeugs, kein Schema, keine Regel der Session, kein Text des Agent-Werkzeugs, keine Fehlermeldung und kein Beispiel nennt eine Arbeits-VM über 1 Kern als erhältlich.
+  Der Katalog `contracts/vm/packages.json` trennt dafür das Angebot der Arbeits-VMs (`work_vm`: nur 1 Kern) von der Grössentabelle der Klassen; die Session-VM einer Workgroup, die CI-Läufe und die Geschichte berührt diese Regel nicht.
+  Die Eingabe `cpus` einer Arbeits-VM bleibt nur für die Verträglichkeit laufender Sessions bestehen und nimmt allein den Wert 1; gespeicherte Datensätze behalten die Grösse, die ihre VM wirklich hatte ([E-66](#e-66)).
+  Ein Test, der auf 1 Kern und 2 GiB RAM nicht laufen kann, ist ein offener Entscheid des Auftraggebers.
+- **Wortlaut:** „das ist ein problem, es sollen nur 1 core arbeits vm erlaubt sein“ (Entscheid des Auftraggebers vom 2026-12-22, auf die Zahlen der Produktion dieses Tages: in 24 Stunden fragten 411 von 2'930 Starts der Art `work` mehr als 1 Kern an).
+  Am selben Tag geschärft, in seinen Worten: „es sollen nur 1 core arbeits vm erlaubt sein, grössere arbeits vm dürfen gar nicht angeboten werden“.
+- **Bezug:** Ändert [E-84](#e-84) Punkt 3 und seine Ergänzung vom 2026-12-19: Die Test-VM eines `test.run` behält ihre Grösse nicht mehr, solange der Schalter an ist.
+  Ändert [ADR-1836](adr/1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md) und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md); hält [E-89](#e-89) (die Mindestversion der Runner steigt dafür nicht).
+- **Umsetzung:** gebaut – [ADR-2054](adr/2054-every-work-vm-has-one-core-test-run-included.md), Pull Request #2054: das fehlende Angebot ohne Schalter, die Ablehnung zur Laufzeit beim Hub und für die Deklaration eines `test.run` hinter dem Schalter `work_vm_one_core_all` (`src/agent_hub/features.json`).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -4956,6 +4988,11 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads.
     Ergänzt am 2026-12-15 (zweiter Entscheid, [E-66](#e-66)): Fünf Klassen von `agent-hub storage-cleanup` (`checkpoint-oversized` bis `log-archive`) entfernen von Hand Live-Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, und Protokolle, angenommen vor dem 2026-12-13, beide von Tasks, an denen keine Session arbeitet, mit ihren archivierten Chunks.
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
+- Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – gefaltete GitHub-Budgetberichte ([ADR-1914](adr/1914-every-github-quota-wait-is-a-defect.md) Lücke G6)
+  - Gebauter Stand heute: Der Job `github_budgets.fold` löscht jede Zeile von `hub.github_budget_report` in der Transaktion, die sie in die Stunden, die Limitwechsel, die Aufschlüsselung und das Mangelsignal faltet (`agent_hub.github_budgets.store.FOLDED`); ein gescheiterter Durchlauf löscht nichts.
+    Nur diese Zeilen; der Writer darf auf dieser Tabelle löschen (Migration `20261221151506_github_capacity`), `agent_hub.storage.history.EXEMPT` führt sie in der Klasse `owner-exception`.
+    Die Tests `test_the_request_keeps_the_report_and_the_job_folds_it_once` und `test_a_failed_pass_neither_folds_nor_deletes_its_reports` (`tests/platform/hub/monitoring/test_github_capacity.py`) und das Recht des Writers in `tests/platform/hub/test_schema.py` halten sie fest.
+  - Schließt: Eine erfasste Ausnahme mit ihrem Grund, kein Paket: der Auftraggeber hat sie am 2026-12-22 ausdrücklich entschieden (Option 1, [E-66](#e-66), Ergänzung vom 2026-12-22); ändern kann sie nur ein neuer Entscheid des Auftraggebers
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.
     Elf Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen.

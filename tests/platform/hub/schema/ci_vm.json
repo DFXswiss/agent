@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["vm_id", "text"],
+    ["session_id", "uuid"],
+    ["recorded_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["vm_id", "session_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the CI VMs the runtime items named (20261215132200_runner_usage_hour)"
+    ],
+    "primary_key": [
+      "migration 20261215132200_runner_usage_hour"
+    ],
+    "writer": [
+      "derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)"
+    ]
+  }
+}

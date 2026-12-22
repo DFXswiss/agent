@@ -1,15 +1,16 @@
 """The known violations of the timing test of the access decision at 1,000 candidates stay honest by rule
 (`tests/platform/hub/models/test_access_candidates_timing.py`, module docstring "The verdict"; ADR-1191 section 7):
 a listed call and state decides no verdict of that test, so every row of its `KNOWN_OVER` must stand for a recorded
-known violation of the inventory (`docs/platform/hub-call-inventory.md`), as `tests/platform/test_volume_known_over.py`
+known violation of the inventory (`docs/platform/hub-call-inventory/`), as `tests/platform/test_volume_known_over.py`
 keeps the rows of the volume test.
 
-- A row is `(call, state): Known(entry, evidence)`. Its entry is the call's entry in the timing test's `CALLS`, a
-  `### Vn` of the inventory's section "Violations", and the section "Routes" marks that method and route
-  `violation Vn` (`test_volume_known_over.row_problems`).
+- A row is `(call, state): Known(entry, evidence)`. Its entry is the call's entry in the timing test's `CALLS` and a
+  violation entry `Vn.md` of the inventory (read by `tests/platform/hub_call_inventory.py`), and the route file of that
+  method and route marks it `violation Vn` (`test_volume_known_over.row_problems`).
 - Its state is one of `STATES`, and its evidence is a run that showed the call over 100 ms in that state:
-  `<date>, <head>, <k> of <n> <state> ...`, k at least 1. The text of the entry holds the evidence word for word, so a
-  row cannot be added without its entry and evidence in the inventory.
+  `<date>, <head>, <k> of <n> <state> ...`, k at least 1. The text of the entry (its file `Vn.md`, read by
+  `tests/platform/hub_call_inventory.py`) holds the evidence word for word, so a row cannot be added without its entry
+  and evidence in the inventory.
 - `KNOWN_OVER` is bound once, as a literal at module level, and never changed (`test_volume_known_over.changes`); the
   timing test also runs `row_problems` on its rows as the process holds them (`known_rows_hold`).
 
@@ -24,11 +25,11 @@ import ast
 
 import pytest
 
+from tests.platform import hub_call_inventory as inventory
 from tests.platform import test_volume_known_over as volume_check
 
 ROOT = volume_check.ROOT
 TIMING_TEST = ROOT / "tests" / "platform" / "hub" / "models" / "test_access_candidates_timing.py"
-INVENTORY = volume_check.INVENTORY
 STATES = ("warm", "after a restart and the job", "after a restart before the job")
 """The states of the timing test's series (its module docstring)."""
 
@@ -72,19 +73,21 @@ def calls(tree: ast.Module) -> dict[str, str]:
     return {str(call): str(entry) for call, entry in found.items()}
 
 
-def row_problems(key: tuple[str, str], entry: str, evidence: str, table: dict[str, str], text: str) -> list[str]:
+def row_problems(
+    key: tuple[str, str], entry: str, evidence: str, table: dict[str, str], listed: inventory.Inventory
+) -> list[str]:
     """Why a row `key: Known(entry, evidence)` of `KNOWN_OVER`, `key` being (call, state), stands for no recorded
-    known violation of the inventory `text`, with the timing test's `CALLS` as `table` (module docstring); empty when
-    it does."""
+    known violation of the inventory `listed`, with the timing test's `CALLS` as `table` (module docstring); empty
+    when it does."""
     call, state = key
-    problems = volume_check.row_problems(call, entry, evidence, table, text)
+    problems = volume_check.row_problems(call, entry, evidence, table, listed)
     if state not in STATES:
         problems.append(f"{call}, {state}: the state is none of {STATES}")
     found = volume_check.EVIDENCE.match(evidence)
     rest = evidence[found.end() :] if found else ""
     if found and rest != state and not rest.startswith((f"{state} ", f"{state},", f"{state};")):
         problems.append(f"{call}, {state}: the evidence does not name the state after '<k> of <n> ' ({evidence!r})")
-    if evidence not in volume_check.entries(text, "Violations").get(entry, ""):
+    if evidence not in listed.violations().get(entry, ""):
         problems.append(f"{call}, {state}: the entry {entry} does not hold the evidence word for word")
     return problems
 
@@ -94,19 +97,19 @@ def test_every_known_violation_is_a_recorded_violation_of_the_inventory_with_its
     rows, table = known_over(tree), calls(tree)
     assert table, "CALLS is read"
     assert rows, "KNOWN_OVER is read"
-    text = INVENTORY.read_text(encoding="utf-8")
+    listed = inventory.load()
     problems = [
         problem
         for key, (entry, evidence) in rows.items()
-        for problem in row_problems(key, entry, evidence, table, text)
+        for problem in row_problems(key, entry, evidence, table, listed)
     ]
     assert problems == []
 
 
 def test_every_call_names_the_entry_its_route_has() -> None:
-    states = volume_check.route_states(INVENTORY.read_text(encoding="utf-8"))
+    states = inventory.load().route_states()
     table = calls(ast.parse(TIMING_TEST.read_text(encoding="utf-8")))
-    unnamed = [name for name, entry in table.items() if f"[{entry}](#{entry.lower()})" not in states.get(name, "")]
+    unnamed = [name for name, entry in table.items() if not volume_check.names(states.get(name, ""), entry)]
     assert unnamed == [], "calls whose route's state in the inventory does not name their entry"
 
 
@@ -114,32 +117,18 @@ def test_known_over_is_bound_once_and_never_changed() -> None:
     assert volume_check.changes(ast.parse(TIMING_TEST.read_text(encoding="utf-8"))) == []
 
 
-INVENTORY_SAMPLE = """## Violations
-
-### V1
-
-- Call: `POST /x`.
-- Evidence: 2026-12-22, abc1234, 3 of 120 warm (hub).
-
-### V2
-
-- Call: `POST /y`.
-- Measured on abc1234.
-
-## Held in every measured cell
-
-### M1
-
-- Call: `GET /z` (head abc1234).
-
-## Routes
-
-| Method | Path | Auth | Kind | State |
-|---|---|---|---|---|
-| POST | `/x` | browser | plain | violation [V1](#v1) |
-| POST | `/y` | device | plain | violation [V2](#v2) |
-| GET | `/z` | browser | plain | holds [M1](#m1) |
-"""
+INVENTORY_SAMPLE = inventory.Inventory(
+    {
+        "V1": "- Call: `POST /x`.\n- Evidence: 2026-12-22, abc1234, 3 of 120 warm (hub).",
+        "V2": "- Call: `POST /y`.\n- Measured on abc1234.",
+        "M1": "- Call: `GET /z` (head abc1234).",
+    },
+    {
+        ("POST", "/x", "browser", "plain"): "violation [V1](../V1.md)",
+        ("POST", "/y", "device", "plain"): "violation [V2](../V2.md)",
+        ("GET", "/z", "browser", "plain"): "holds [M1](../M1.md)",
+    },
+)
 SAMPLE_CALLS = {"POST /x": "V1", "POST /y": "V2", "GET /z": "M1"}
 SAMPLE_EVIDENCE = "2026-12-22, abc1234, 3 of 120 warm (hub)"
 
@@ -170,21 +159,22 @@ def test_a_row_of_another_state_than_its_evidence_is_refused() -> None:
 def test_a_row_for_a_call_that_holds_or_of_another_entry_is_refused() -> None:
     problems = row_problems(("GET /z", "warm"), "M1", SAMPLE_EVIDENCE, SAMPLE_CALLS, INVENTORY_SAMPLE)
     assert problems == [
-        "GET /z: M1 is no ### Vn of the section Violations",
-        "GET /z: the section Routes does not mark this route 'violation M1' ('holds [M1](#m1)')",
+        "GET /z: M1 is no violation entry Vn.md of the inventory",
+        "GET /z: the route files do not mark this route 'violation M1' ('holds [M1](../M1.md)')",
         "GET /z: the entry M1 does not name the head abc1234 of the evidence",
         "GET /z, warm: the entry M1 does not hold the evidence word for word",
     ]
     assert row_problems(("POST /y", "warm"), "V1", SAMPLE_EVIDENCE, SAMPLE_CALLS, INVENTORY_SAMPLE) == [
         "POST /y: entry V1 is not its row of CALLS (V2)",
-        "POST /y: the section Routes does not mark this route 'violation V1' ('violation [V2](#v2)')",
+        "POST /y: the route files do not mark this route 'violation V1' ('violation [V2](../V2.md)')",
     ]
 
 
 def test_a_row_without_a_run_over_is_refused() -> None:
-    text = INVENTORY_SAMPLE.replace("3 of 120", "0 of 120")
+    entries = {ident: text.replace("3 of 120", "0 of 120") for ident, text in INVENTORY_SAMPLE.entries.items()}
+    listed = inventory.Inventory(entries, INVENTORY_SAMPLE.routes)
     evidence = SAMPLE_EVIDENCE.replace("3 of 120", "0 of 120")
-    assert row_problems(("POST /x", "warm"), "V1", evidence, SAMPLE_CALLS, text) == [
+    assert row_problems(("POST /x", "warm"), "V1", evidence, SAMPLE_CALLS, listed) == [
         f"POST /x: the run must show it over ({evidence!r})"
     ]
 

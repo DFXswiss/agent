@@ -1,0 +1,7 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["last_origin_seq", "bigint"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

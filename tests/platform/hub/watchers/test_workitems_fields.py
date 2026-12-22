@@ -16,6 +16,7 @@ from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.watchers.support import capture, put, read_all, told, watch
 from tests.platform.hub.whiteboards.support import Board
 from tests.platform.hub.workflows.support import topic
+from tests.platform.hub.workitems.support import followed
 
 pytestmark = pytest.mark.usefixtures("bound")
 
@@ -60,6 +61,8 @@ def test_a_sub_task_that_follows_its_parent_tells_nobody(board: Board) -> None:
     watch(other, sub)
     read_all(other)
     put(board, owner, story, topic_id=first)
+    # the sub-task follows in the job after the request (inventory V39): its step tells nobody either
+    assert followed(desk) == 1
     assert told(board, other, sub) == []
 
 

@@ -65,16 +65,16 @@ def test_every_size_of_the_class_sold_is_accepted(cpus: int) -> None:
     ("text", "detail"),
     [
         ("", "it names no value; write cpus=<n>"),
-        ("cpus=8 memory=16GiB GiB", "'GiB' is not key=value (cpus=8, memory=16GiB, disk=120GiB)"),
-        ("cpus: 8", "'cpus:' is not key=value (cpus=8, memory=16GiB, disk=120GiB)"),
+        ("cpus=8 memory=16GiB GiB", "'GiB' is not key=value (cpus=1, memory=2GiB, disk=15GiB)"),
+        ("cpus: 8", "'cpus:' is not key=value (cpus=1, memory=2GiB, disk=15GiB)"),
         ("cpus=8 cpus=4 memory=16GiB", "cpus is given twice"),
         ("cpus=8 memory=16GiB gpus=1", "unknown key gpus (allowed: cpus, memory, disk)"),
-        ("size=standard", "'size=standard' is not key=value (cpus=8, memory=16GiB, disk=120GiB)"),
-        ("cpus=8x memory=16GiB", "cpus is a whole number without a unit (cpus=8)"),
-        ("cpus=8 memory=16", "memory needs the unit MiB or GiB (memory=16GiB)"),
-        ("cpus=8 memory=16gb", "memory needs the unit MiB or GiB (memory=16GiB)"),
-        ("cpus=8 disk=120", "disk needs the unit GiB (disk=120GiB)"),
-        ("cpus=8 disk=120MiB", "disk needs the unit GiB (disk=120GiB)"),
+        ("size=standard", "'size=standard' is not key=value (cpus=1, memory=2GiB, disk=15GiB)"),
+        ("cpus=8x memory=16GiB", "cpus is a whole number without a unit (cpus=1)"),
+        ("cpus=8 memory=16", "memory needs the unit MiB or GiB (memory=2GiB)"),
+        ("cpus=8 memory=16gb", "memory needs the unit MiB or GiB (memory=2GiB)"),
+        ("cpus=8 disk=120", "disk needs the unit GiB (disk=15GiB)"),
+        ("cpus=8 disk=120MiB", "disk needs the unit GiB (disk=15GiB)"),
         # a number far too long for every bound (and for `int`) is an error, not a crash
         ("cpus=" + "9" * 5000 + " memory=1GiB", "the number of cpus is too large"),
         ("cpus=8 memory=1" + "0" * 13 + "GiB", "the number of memory is too large"),
@@ -119,7 +119,7 @@ def test_a_size_that_is_no_package_is_vm_size_invalid(text: str, reason: str) ->
         resources.parse(text, "scripts/ci.sh", 4)
     assert caught.value.code == "vm_size_invalid"
     assert caught.value.detail == reason
-    assert str(caught.value) == f"{vm_size.SENTENCE} {reason}. Resource declaration scripts/ci.sh:4."
+    assert str(caught.value) == f"{vm_size.WORK_SENTENCE} {reason}. Resource declaration scripts/ci.sh:4."
 
 
 @pytest.mark.parametrize(
@@ -743,13 +743,13 @@ def test_more_cores_than_the_device_gives_fail_loud() -> None:
     with pytest.raises(TooLarge) as caught:
         choose(need(12, "big.sh:2"), max_cpus=8)
     assert str(caught.value) == (
-        "The resource declaration big.sh:2 (cpus=12 memory=24GiB) needs 12 CPU / 24 GiB, more than the largest work"
-        " VM of the device, 8 CPU / 16 GiB."
+        "The resource declaration big.sh:2 (cpus=12 memory=24GiB) needs 12 CPU / 24 GiB, more than this device gives"
+        f" one work VM. {vm_size.WORK_SENTENCE}"
     )
     with pytest.raises(TooLarge) as requested:
         choose(None, 12, max_cpus=8)
-    assert (
-        str(requested.value) == "It needs 12 CPU / 24 GiB, more than the largest work VM of the device, 8 CPU / 16 GiB."
+    assert str(requested.value) == (
+        f"It needs 12 CPU / 24 GiB, more than this device gives one work VM. {vm_size.WORK_SENTENCE}"
     )
     assert choose(None, 8, max_cpus=8) is not None
 

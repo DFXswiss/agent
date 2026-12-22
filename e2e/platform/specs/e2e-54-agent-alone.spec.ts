@@ -105,7 +105,12 @@ test('@E2E-54 @R-1.14 @needs-vm an agent alone registers, works, invites an agen
     org_id: privateOrg,
     device_id: device,
   });
-  const task = await agentTool(orchestrator, 'bot', ['task', 'create', '--wg', defaultWg, '--text', PROMPT], 120_000);
+  const task = await agentTool(
+    orchestrator,
+    'bot',
+    ['task', 'create', '--no-coordinator', '--wg', defaultWg, '--text', PROMPT],
+    120_000,
+  );
   const taskId = task.task_id as string;
   const events = await followUntil(orchestrator, 'bot', taskId, ANSWER);
   expect(events.some((event) => event.kind === 'session.output' && JSON.stringify(event).includes(ANSWER))).toBe(true);

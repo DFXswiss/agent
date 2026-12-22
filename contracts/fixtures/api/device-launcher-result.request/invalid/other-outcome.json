@@ -1,0 +1,6 @@
+{
+  "schema": "launcher-result/v1",
+  "outcome": "retry",
+  "fault": null,
+  "tail": null
+}

@@ -1,0 +1,6 @@
+{
+  "summary": "On the hub's order rest_at_limit in the start's limits, a main session whose unit RuntimeMaxSec ended while no turn ran rests suspended instead of failing agent_exited.",
+  "parts": [
+    "contracts/guest/sessions-create.request.json"
+  ]
+}

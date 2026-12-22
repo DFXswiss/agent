@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["org_id", "uuid"],
+    ["agent_program", "text"],
+    ["provider_family", "text"],
+    ["access_kind", "text"],
+    ["model_id", "text"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the default combination of a workgroup's new tasks (ADR-1027, migration 20261212110500_agent_combinations)"
+    ]
+  }
+}
