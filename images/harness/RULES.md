@@ -417,7 +417,10 @@ Operation types and parameter examples:
   vault, as for `workvm_exec` below - optional).
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
   part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
-  be `pending` first:
+  be `pending` first.
+  While the platform's lifetime rule for test VMs is on, the result also names `lifetime`: the run's VM lives at most
+  90 minutes from its start, so a longer `timeout_seconds` is cut and such a run ends `timed_out` with the reason
+  `lifetime`; split a longer suite into several runs:
   `{"type": "test.run", "params": {"kind": "unit", "cpus": 4, "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
   `idle_seconds` 60-3600 optional); it returns the open one when there is one:
@@ -556,9 +559,10 @@ Operation types and parameter examples:
   never one whose name holds deploy, release, prd, prod,
   production or publish, and never a dispatch on develop, staging, main or master, a `refs/`, `heads/`, `tags/` or
   `remotes/` name or a SHA: such a request is refused at once (`params_invalid`, the pointer names the field).
-  It runs only while the workflow file on your branch is the same as on the repository's default branch (a changed or
-  new workflow, also one of a branch your pull request is stacked on, is dispatched by a person); that and every other
-  refusal is `rights_denied` with the reason.
+  It runs only while the workflow file on your branch is one the repository's default branch held: your branch did not
+  change it since it left the default branch (a workflow your branch changed or added, also through a branch your pull
+  request is stacked on, is dispatched by a person, and a branch cut from a commit of a merged branch first merges the
+  default branch); that and every other refusal is `rights_denied` with the reason.
   Whether the branch belongs to a pull request of this task the platform decides from the pull requests registered
   for this task (opened with `github.create_pull_request` on any device, or linked by a person), not from your session.
   The run is held to the checked head: a push to the branch after the check refuses the dispatch, and a run GitHub
@@ -927,6 +931,8 @@ The platform checks every
 turn end of a main session whose task opened a pull request through the platform: a turn that ends with a moved target
 branch as its reason while GitHub reports no conflict is counted, shown to the people of the workgroup and answered
 with this rule.
+In the working mode `coordinator` such a turn is counted and shown but not answered: the hub's next job continues your
+work (section "Working mode: coordinator").
 
 ## Migrations and references in parallel branches
 
@@ -1195,6 +1201,9 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    parallel with the review (ADR-1478); start exactly those, only on that job - the platform refuses them to every
    task without this mode, and the section "The full test suite runs only after Review 1" holds for everything else.
    Do exactly that job on the same pull request and its branch, then end your turn: the hub reads the result itself.
+   No turn of yours starts only to wait: the platform answers no turn end of this task, and neither the end of
+   `subagent.stop`, `workvm.release`, `browser.close` or `mac.release` nor the end of a subagent you stopped wakes you;
+   you see them with your next prompt.
 3. Never close or replace the pull request, never open a second one for the same change, and request no
    `github.merge` unless a job names it: in this mode the hub decides the merge.
 4. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it; then the sections above

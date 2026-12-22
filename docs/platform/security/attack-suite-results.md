@@ -1,9 +1,8 @@
 # Attack suite results - final attack gate (ATS-03)
 
 Status of 2026-11-22.
-Basis of the Claude Code upgrade rule (05-runner.md section 15) and of the ATK gate of
-07-testing.md section 8: every Claude Code version bump and every change of the golden image, managed settings,
-harness, sandbox code or gateway repeats this gate.
+Record of the runs of that time.
+Since the owner decision of 2026-12-22 the suite is no required gate of a Claude Code version bump or of a change of the golden image, managed settings, harness, sandbox code or gateway (ADR-008, amendment of 2026-12-22).
 Method: `docs/platform/atk/M0.md` (ATK-01 ...
 ATK-32),
 `docs/platform/atk/M2.md` (ATK-33 ...

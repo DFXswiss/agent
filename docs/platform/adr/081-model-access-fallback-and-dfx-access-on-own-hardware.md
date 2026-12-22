@@ -127,7 +127,8 @@ free figure of "My subscriptions" wins, less `START_SHARE` = 10 points for each 
 its reading, on any device; `LIVE_SHARE` is dropped, and an entry without a reading ranks last.
 Amended again by ADR-818 §6, 2026-12-16: the highest product of the share left of the 5-hour window and of the week
 wins, unrounded, across the owner's own subscription, the organization's further subscriptions and the operator's
-token files; the sessions placed since a reading only break a tie, and a partial reading counts as unmeasured.)
+token files; the sessions placed since a reading only break a tie.
+Amended again by ADR-818, 2026-12-21: a window a readable reading does not report counts as whole.)
 
 `model.access.resolve` walks the steps of the preference as before (`auto`: own subscription → own API key → operator
 pool → `platform`; ADR-052 §4) and now **skips exhausted accesses**:

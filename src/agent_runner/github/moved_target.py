@@ -56,7 +56,9 @@ refused the prompt has not registered it: its row goes; `state_conflict` means h
 accepted this prompt (`platform_prompt.accepted_at`), else the session's guest session ended. At most
 `MAX_ANSWERS` answers in a row per session (reset by a turn end that is not such a case): after that the case is still
 counted and reported (`exhausted` in the log), so a session that does not follow the rule is shown to people instead
-of being woken forever.
+of being woken forever. Where the hub's turn rules of a mode on for the task say so (`answer_turn_end` false, the
+coordinator mode; `UNANSWERED`, ADR-1417 addendum of 2026-12-21) the case is counted and reported as well, but not
+answered (`unanswered` in the log): the hub's next job continues the session.
 
 **Limits** (ADR-497): the text check reads only clauses that tie the target branch's moving to waiting or deferring,
 or wait for a standing target or a final state; a session that stops for that reason without saying so, or says it in
@@ -229,10 +231,13 @@ _WAIT += r"aufhören|am\s+ende)"
 I'll wait for CI", "so I'm waiting for the owner's decision"), a pause or stop of another thing ("so I paused the
 watcher") or a "later" that already happened is none."""
 _DEFER = (
-    r"(?:\bnot|n't)\s+(?:yet\s+)?(?:tested|run|reviewed)\b|\b(?:untested|defer\w*|postpone\w*|nicht\s+getestet|"
-    r"ungetestet|zurückgestellt|aufgeschoben|leave\s+(?:\w+\s+){0,3}?unfinished)\b"
+    r"(?:(?:\bnot|n't)\s+(?:yet\s+)?(?:tested|run|reviewed)\b|\b(?:untested|defer\w*|postpone\w*|nicht\s+getestet|"
+    r"ungetestet|zurückgestellt|aufgeschoben|leave\s+(?:\w+\s+){0,3}?unfinished)\b)"
 )
-"""Tests or reviews left undone or deferred: next to a moved target branch they need no connecting word."""
+"""Tests or reviews left undone or deferred: next to a moved target branch they need no connecting word. One group, so
+a pattern that joins it to the moving (`CAUSES`) never matches one of its alternatives alone: on 2026-12-21 at 07:36Z
+"The pull request's own GitHub checks have not run yet: they wait for Review 1." was answered as a moved target branch
+although it names none."""
 _UNSETTLED = (
     _TARGET + r"\W+(?:\w+\W+){0,2}?(?:is\s+not|isn't|has\s+not|hasn't|ist\s+(?:noch\s+)?nicht)\s+(?:yet\s+|noch\s+)?"
     r"(?:stable|settled|stabil)\b(?:\s+yet)?"
@@ -522,6 +527,23 @@ LEGITIMATE = (
 """Item 3: a person asked and not answered yet, finished work of the last turn (a completed task or a passing
 verdict, also by a subagent of the task), a test run the task waits for (`operations.records.OPEN`), or a subagent at
 work."""
+UNANSWERED = (
+    "SELECT EXISTS (SELECT 1 FROM runner.task_mode m JOIN runner.session s ON s.task_id = m.task_id"
+    " WHERE s.id = %s AND m.turns->>'answer_turn_end' = 'false')"
+)
+"""Whether the hub's turn rules of a mode on for the session's task say the check answers no turn end
+(`runner.task_mode.turns`, `answer_turn_end` false, `agent_hub.coordinator.turns`, ADR-1417 addendum of 2026-12-21):
+in the coordinator mode the hub's next job continues the session, and an answer would start a turn that only holds
+that job back (task 01a2977e, 2026-12-21 07:36Z). The case is still counted and reported; only the answer is left
+out (`check`)."""
+
+
+async def unanswered(env: SessionEnv, session_id: str) -> bool:
+    """`UNANSWERED` of the session."""
+    async with env.transaction() as conn:
+        cur = await conn.execute(UNANSWERED, (session_id,))
+        row = await cur.fetchone()
+    return row is not None and bool(row[0])
 
 
 async def legitimate(env: SessionEnv, session_id: str) -> bool:
@@ -651,7 +673,8 @@ async def _turn(env: SessionEnv, session: LocalSession) -> tuple[str, str] | Non
 
 async def check(deliverer: Any, session_id: str, items: list[keeper.Candidate]) -> str | None:
     """One session (module docstring): `found` (answered), `waiting` (counted, the answer follows in a later tick),
-    `exhausted`, `legitimate`, `conflict`, `ready`, `none`, `unknown` (asked again in a later tick), or None when its
+    `unanswered` (counted and reported, no answer by the hub's turn rules, `UNANSWERED`), `exhausted`, `legitimate`,
+    `conflict`, `ready`, `none`, `unknown` (asked again in a later tick), or None when its
     turn end was checked already or names no moved target branch. A final check of the last turn (`settled`) reads
     no drafts again."""
     env: SessionEnv = deliverer.env
@@ -681,13 +704,28 @@ async def check(deliverer: Any, session_id: str, items: list[keeper.Candidate]) 
         async with env.transaction() as conn:
             before = await stored(conn, session_id)
     assert before is not None  # the case is stored by `_new_case`
+    return await _respond(deliverer, session, (message, sentence), before, since)
+
+
+async def _respond(
+    deliverer: Any, session: LocalSession, turn: tuple[str, str], before: Stored, since: datetime | None
+) -> str:
+    """A counted case of the turn end (`turn`: its message ID and sentence): `unanswered` where the hub's turn rules
+    say so (`UNANSWERED`), else the answer handed over (`found`) or not yet (`waiting`)."""
+    env: SessionEnv = deliverer.env
+    message, sentence = turn
+    if await unanswered(env, session.id):
+        # counted and reported; the hub's next job continues the session (`UNANSWERED`)
+        await store(env, session.id, Stored(message, True, before.answers, before.pulls), since)
+        _line(env, f"unanswered session_id={session.id}")
+        return "unanswered"
     answer = ANSWER.format(quote=quote(sentence), pulls=before.pulls)
     if not await _answer(deliverer, session, answer_id(session, message), answer):
-        _line(env, f"waiting session_id={session_id} answer={before.answers}")
+        _line(env, f"waiting session_id={session.id} answer={before.answers}")
         return "waiting"
-    await store(env, session_id, Stored(message, True, before.answers, before.pulls), since)
+    await store(env, session.id, Stored(message, True, before.answers, before.pulls), since)
     counts(env.context).answered += 1
-    _line(env, f"found session_id={session_id} answer={before.answers}")
+    _line(env, f"found session_id={session.id} answer={before.answers}")
     return "found"
 
 
