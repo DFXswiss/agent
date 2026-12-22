@@ -202,6 +202,9 @@ RULES: tuple[TableRule, ...] = (
     # is exported revoked and without its sealed identity (review L3, decisions KOR-24): an export file never opens an
     # access, and a restored hub has no working agent (the user pairs again).
     TableRule("agent", USER_ROWS, columns=AGENT_EXPORT),
+    # the person's step confirmations of the org's users' agents (ADR-1750 gap G1): bound to one request and expired
+    # within minutes, so a restored row admits nothing
+    TableRule("step_confirmation", USER_ROWS),
     # the nonces of the org's devices, of its users' agents and browser sessions and of its sessions' orchestrator
     # pairings, and those of the hub's own keys (the owner the insert stored, 20261210092541_removed_archives), live and
     # those the replay window moved out (rule E-66)
@@ -708,6 +711,11 @@ EXCLUDED: Mapping[str, str] = {
         " with the IDs of other orgs it could not fill yet: no org's data; the job's first pass writes its row (no row:"
         " the fill has not started), so a restore starts without one and the hub's first start fills again, which"
         " writes the span rows the restore holds already"
+    ),
+    "org_access_totals": (
+        "the totals of an organization's accounts and access the job orgs.access_totals counts (migration"
+        " 20261219165512_org_access_totals, ADR-1811), derived from the members, passkeys, agents and sessions: a"
+        " restored hub counts again when an admin asks, and until then the first page says it counts"
     ),
     "audit_verify": (
         "the hub-wide stored verification of the audit chain (migration 20261215151724_audit_verify), derived from"

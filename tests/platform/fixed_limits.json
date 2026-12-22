@@ -22,6 +22,12 @@
   "src/agent_hub/autofix/detect.py": {
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/stepconfirm/gate.py": {
+   "FIELDS_MAX": "answer"
+  },
+  "src/agent_hub/stepconfirm/person.py": {
+   "LIST_LIMIT": "page"
+  },
   "src/agent_hub/autofix/routes.py": {
    "PULLS_MAX": "answer"
   },
@@ -725,6 +731,9 @@
   "src/agent_hub/operations/remote.py": {
    "LIST_MAX": "answer"
   },
+  "src/agent_hub/orgs/access.py": {
+   "PAGE_MAX": "page"
+  },
   "src/agent_hub/orgs/admit.py": {
    "MAX_DETAIL_DEVICES": "answer"
   },
@@ -1326,7 +1335,8 @@
    "LIMITS": "resource",
    "MAX_BRIDGE_WAITING": "rate",
    "MAX_DIALED": "rate",
-   "MAX_TUNNELS": "rate"
+   "MAX_TUNNELS": "rate",
+   "SOCKET_PATH_MAX": "external"
   },
   "src/agent_runner/login/full_login.py": {
    "MAX_EXPIRY_MS": "integer",
@@ -2711,6 +2721,9 @@
   }
  },
  "contracts": {
+  "contracts/api/me-step-confirmations.response.json": {
+   "/properties/confirmations/maxItems": "page"
+  },
   "contracts/api/org-credentials-rotate.request.json": {
    "/properties/records/maxItems": "answer",
    "/properties/wraps/maxItems": "answer"
@@ -3338,6 +3351,8 @@
    "/$defs/sprint_health/properties/tasks/properties/inProgress/maximum": "integer",
    "/$defs/sprint_health/properties/tasks/properties/todo/maximum": "integer",
    "/$defs/sprint_health/properties/tasks/properties/total/maximum": "integer",
+   "/$defs/step_confirmation_fields/additionalProperties/anyOf/1/maximum": "integer",
+   "/$defs/step_confirmation_fields/maxProperties": "answer",
    "/$defs/subscription_reading/properties/windows/maxItems": "answer",
    "/$defs/task_children/properties/completed/maximum": "open",
    "/$defs/task_children/properties/inProgress/maximum": "open",
@@ -3412,6 +3427,10 @@
   },
   "contracts/api/org-invites-list.response.json": {
    "/properties/invites/maxItems": "answer"
+  },
+  "contracts/api/org-access.response.json": {
+   "/$defs/passkey/properties/session_list/maxItems": "answer",
+   "/properties/members/maxItems": "page"
   },
   "contracts/api/org-log-append.request.json": {
    "/properties/entries/maxItems": "answer",

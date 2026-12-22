@@ -100,6 +100,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "runplace",
         "scheduler",
         "sessions",
+        "stepconfirm",
         "storage",
         "stream",
         "subscriptions",

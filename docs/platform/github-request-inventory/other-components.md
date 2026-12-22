@@ -1,0 +1,631 @@
+# GitHub request inventory: every other component (CLI, scripts, workflows, web client, guest)
+
+This file is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-github-reads.md) and of the plan [github-request-inventory.md](../github-request-inventory.md).
+It was read from the code at commit `a3896471`, the base of the branch of that pull request.
+
+It covers everything outside `src/agent_hub`, `src/agent_platform`, `src/agent_core` and `src/agent_runner`, which have their own parts.
+Tests (`tests/`, `e2e/platform/tests/`, `web/tests/`) and the doubles of `src/agent_doubles` send no request to GitHub and are left out.
+
+## 1. Packages and directories
+
+Each entry names the verdict and, for "no request", the search that shows it.
+The search `P1` is `rg -l -e 'api\.github\.com|\bgh (api|pr|run|issue|workflow|repo|release)\b|git (clone|fetch|push|pull|ls-remote)\b'` without test directories.
+
+Packages under `src/`:
+
+- `src/agent_cli`: calls GitHub at run time (rows X-001 to X-174 below).
+- `src/agent_core`: covered by another part.
+- `src/agent_doubles`: no request; these are the doubles of GitHub, mail and the model for tests (`P1`: one file, `github/webhooks.py`, which only builds a URL text for a fake payload).
+- `src/agent_guest`: no request (`P1`: 0 files; `rg 'github\.com' src/agent_guest`: 0 lines; every `github.` match is an operation type name such as `github.commit`).
+- `src/agent_hub`: covered by another part.
+- `src/agent_platform`: covered by another part.
+- `src/agent_runner`: covered by another part.
+
+Top-level directories and files:
+
+- `.agent/`: no request (`P1`: 0 files); `ci.json` names four commands of `scripts/agent_ci_check.py`, whose one fetch is row X-191.
+- `.github/workflows/`: calls GitHub at run time (rows X-201 to X-232 below).
+- `.github/actions/a38-guard/`: calls GitHub at run time through the guard of `src/agent_cli` (rows X-001 to X-071); no workflow of this repository uses the action.
+- `contracts/`: no request (`P1`: 3 files, all schema descriptions and change notes that name operations).
+- `deploy/`: calls GitHub at run time (row X-200, the queue exporter of the monitoring host); `deploy/runner/Dockerfile` only installs the `gh` program at image build time.
+- `docs/`: no request; documentation only.
+- `e2e/`: calls GitHub only in the live test (rows X-195 to X-199); every other scenario runs against the doubles.
+- `examples/`: no request (`P1`: 0 files).
+- `images/`: no request at run time (`P1`: 1 file, the session rules text); `versions.json` holds download addresses of release archives used at image build time.
+- `native/`: no request (`P1`: 0 files; `Cargo.lock` names the crate index).
+- `pilots/`: no request (`P1`: 0 files; `browser_use/bench.py` opens public web pages, none of GitHub's API).
+- `scripts/`: calls GitHub at run time (rows X-175 to X-194 below).
+- `skills/`: no request (`P1`: 0 files).
+- `tests/`: excluded; tests run against doubles.
+- `web/`: no request; the proof is in section 2.4.
+- `Dockerfile`, `Makefile`, `keys.yaml`, `teams.yaml`: no request (`P1`: 0 files).
+- `docker-compose.yaml`: no request of its own; it sets the sign-in addresses of GitHub for the legacy hub `agent_core`, which another part covers.
+
+## 2. Exit functions and the proof of completeness
+
+### 2.1 Exit functions
+
+An exit function is the place where a request leaves the process.
+
+- `src/agent_cli/a38_guard.py`, `default_request`: one HTTPS request to `https://api.github.com` with `urllib`, bearer token, no redirect.
+- `src/agent_cli/a38_guard.py`, `GitHubApi.request`: the only caller of `default_request`; it counts, caches immutable reads and retries a `GET`.
+- `src/agent_cli/a38_guard.py`, `GitHubApi.get_json`, `GitHubApi.get_optional`, `GitHubApi.paginate`, `GitHubApi.iter_pages_newest_first`: wrappers of `GitHubApi.request`.
+- `src/agent_cli/a38_review.py`, `drive_sync`: sends the `GET` paths a read plan of `a38_visual.py` yields through the same `api.request`.
+- `src/agent_cli/a38_head_class.py`, `GitHubReader._read`: sends `GET /repos/{repo}/{path}` through the same `api.request`.
+- `src/agent_cli/github_accounts.py`, `Account.runner`: runs a `gh` or `git` argument vector as a subprocess with the `gh` configuration directory of one configured account.
+- `src/agent_cli/main.py`, the `run_argv` and `runner` arguments of its command functions: the plain subprocess runner the legacy commands hand to the modules that build `gh` argument vectors.
+- `scripts/measure_pr_process.py`, `GitHub.get` and `GitHub.pages`: `urllib` requests to `https://api.github.com`.
+- `scripts/github_enforcement_inventory.py`, `Client.get` and `Client.pages`: `urllib` requests to `https://api.github.com`.
+- `scripts/probes/probelib/github_identity.py`, `http_sender`: `urllib` requests of the two probes.
+- `scripts/release/runner_update.py`, `fetch`: `git clone` and `git fetch` of the release commit as a subprocess.
+- `scripts/agent_ci_check.py`, `history`: `git fetch` as a subprocess.
+- `scripts/light_consistency.py`, `ui_tests`: `git fetch` as a subprocess.
+- `deploy/monitoring/agent_monitoring/actions_queue.py`, `fetch_json`: `urllib` requests to `https://api.github.com`.
+- `e2e/platform/live/driver.py`, `GitHubCleaner.call`: `urllib` requests to `https://api.github.com`.
+- `e2e/platform/orchestrator/live_bridge.py`, `Bridge`: a relay that forwards the requests of the runner under test to `api.github.com` and `codeload.github.com`; the requests themselves are the runner's and belong to its part.
+- `.github/workflows/*.yml`: the `gh` program and `git` in `run` steps, and the action `actions/checkout`.
+
+### 2.2 Searches run
+
+Each search ran with `rg` over `src/agent_cli src/agent_guest scripts deploy e2e pilots images .github .agent web/src`, without test directories.
+
+- `api\.github\.com|uploads\.github\.com|raw\.githubusercontent|codeload\.github`: the files of section 2.3 and no other.
+- `urllib\.request|urlopen|http\.client|HTTPSConnection|import httpx|import aiohttp|import requests|socket\.create_connection`: 31 files, each judged in section 2.3.
+- `\["gh"|"gh",|which\("gh"\)`: 23 files of `src/agent_cli`, no file elsewhere.
+- A syntax-tree scan of every Python file for a list or tuple literal that starts with `gh`, or with `git` and a network verb (`fetch`, `push`, `clone`, `pull`, `ls-remote`, `remote`, `submodule`): 101 literals in 28 files.
+- `"(push|fetch|ls-remote|clone|pull)"`: the `git` calls that are not one literal (`push_branch`, `fetch_branch`, `push_with_lease`, `adopt_published_head`, `phase_tests`).
+- `(api|client|self\.api|github)\.(request|get_json|paginate|get_optional|graphql)\(`: every caller of the guard's client in `src/agent_cli`.
+- `graphql`: `a38_guard.py`, `a38_review.py`, `pr_lifecycle.py`, `outputs.py` in `src/agent_cli`; 0 files in `web/src`.
+- `octokit`: 0 files.
+- `gh (api|pr|run|issue|workflow|repo|release|label|cache|variable|secret)|github-script|curl |create-github-app-token` in `.github/`: the workflows of section 2.3.
+- `fetch\(` in `web/src`: 7 files, judged in section 2.4.
+
+### 2.3 Files that matched and their verdict
+
+Files of `src/agent_cli` that send requests to GitHub (rows in section 3):
+
+- `a38_guard.py`, `a38_review.py`, `a38_visual.py`, `a38_head_class.py`, `readme_only.py`, `pr_lifecycle.py`, `workflow_approval.py`, `environment_approval.py`, `held_run_drain.py`: REST and GraphQL through `GitHubApi.request`.
+- `pr_guard_config.py`, `a38.py`, `main.py`, `git_act.py`, `github_act.py`, `watch.py`, `supervise.py`, `ingest.py`, `runner_worker.py`, `outputs.py`, `workspace.py`, `runner_cmd.py`, `github_accounts.py`, `error_fix_act.py`: the `gh` program or `git`.
+- `conflict_mandate_github.py`, `conflict_mandate_git.py`: the `gh` program and `git`.
+- `coordinator.py`, `coordinator_a38.py`, `coordinator_check_lane.py`, `coordinator_common.py`, `coordinator_git.py`, `coordinator_github.py`, `coordinator_lanes.py`, `coordinator_runtime.py`, `github_request_share.py`: the `gh` program and `git`.
+
+Files of `src/agent_cli` that matched and send no request to GitHub:
+
+- `usage.py`, `keys.py`, `hub.py`, `errors.py`, `main.py` (its `httpx` import): requests to the legacy hub and to usage sources of model providers, none to GitHub.
+- `telegram_act.py`: requests to the messenger's API.
+- `stub.py`: a local socket.
+- `a38_job_adapters/http_smoke.py`: a smoke request to the service under test.
+- `a38_job_adapters/common.py`: compares remote addresses as text, sends nothing.
+- `conflict_mandate.py`, `coordinator_checks.py`, `coordinator_exec.py`, `coordinator_orders.py`, `drivers.py`, `order_ops.py`, `allow.py`: call the functions above or name `gh` in text, with no call site of their own.
+- `github_accounts.py` line 235, `git ls-remote --get-url`: prints the configured address and contacts no server.
+
+Files of `src/agent_guest` that matched:
+
+- `gateway.py`, `relay_gateway.py`: connect to the model provider a credential names; no GitHub host is a credential target.
+- `api_routes/orchestrator_mcp.py`: a Unix socket to the guest's own control process.
+- `sandbox/probe.py`: a connection probe of the sandbox test.
+
+Files of `scripts/`:
+
+- `measure_pr_process.py`, `github_enforcement_inventory.py`, `probes/probe_github_app.py`, `probes/probe_github_identity.py`, `probes/probelib/github_app.py`, `probes/probelib/github_identity.py`: requests to GitHub (rows X-175 to X-190).
+- `agent_ci_check.py`, `light_consistency.py`, `release/runner_update.py`: `git` fetches (rows X-191 to X-194).
+- `release-ancestry.sh`: the two `git fetch origin` lines are text of a repair hint it prints; it runs no fetch itself.
+- `hub_test_director.py`, `hub_test_requests.py`, `hub_test_operations.py`, `hub_test_orchestrator.py`, `probes/probe_live03.py`: requests to a hub under test, none to GitHub.
+- `release/runner_update.py`, `_fetch`: downloads program archives from the addresses of its lock file, some of them release archives hosted on GitHub; no API request.
+- `macos-package/`: lock files with download addresses for the package build.
+
+Files of `deploy/` and `e2e/`:
+
+- `deploy/monitoring/agent_monitoring/actions_queue.py`: requests to GitHub (row X-200).
+- `deploy/monitoring/agent_monitoring/stack.py`, `sample.py`: requests to the monitoring stack; `sample.py` names a GitHub path only as a label text.
+- `deploy/monitoring/test-stack/versions.env`: download addresses of the test stack.
+- `e2e/platform/live/driver.py`: requests to GitHub (rows X-195 to X-199).
+- `e2e/platform/orchestrator/live_bridge.py`, `run.py`, `routes/quota.py`: the relay of the live test and its host list.
+- `e2e/platform/orchestrator/device.py`, `relay.py`, `routes/sandbox_denials.py`: requests to the device under test.
+
+Workflows:
+
+- `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `platform-release-gate.yml`, `platform-release-suites.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (rows X-201 to X-231).
+- `platform-guest-linux.yml`, `platform-runner.yml`, `platform-static.yml`, `platform-web-e2e.yml`, `platform-web.yml`, `test.yml`: only `actions/checkout` and the artifact and cache actions (row X-232).
+- `ci-cancel.yml`, `ci-cancel-nothing.yml`: no step that calls GitHub.
+- No workflow uses `actions/github-script`, an App token action or `curl` to `api.github.com`.
+
+### 2.4 The web client calls no GitHub address
+
+- `rg -l -i 'api\.github|octokit|graphql|githubusercontent' web/src`: 0 files.
+- `rg -l 'github\.com' web/src` without test files: 27 files; every match is a link target for the person (`href`), a placeholder text, a comment or the parser of a pasted pull request address.
+- Of those 27 files, `rg -l 'fetch\('` finds 0.
+- `rg 'fetch\([^\n]*github' web/src`: 0 lines.
+- `rg -l 'new WebSocket\(|new EventSource\(|XMLHttpRequest|sendBeacon' web/src` without test files: 0 files.
+- The 7 files with `fetch(` are `core/net/signedFetch.ts`, `core/account/session.ts`, `core/account/anon.ts`, `core/account/recover.ts`, `core/monitoring/longtasks.ts`, `core/config/check.ts` and `ui/screens/security/build.ts`; each requests a path of the client's own origin or of the configured Agent API origin.
+- The hub's content security policy (`src/agent_hub/http/headers.py`) allows connections to `'self'` only, so a browser would refuse a request to GitHub as well.
+
+## 3. The inventory
+
+One row is one request call site.
+An endpoint that does not start with `/` is relative to `/repos/{owner}/{name}`.
+`{n}` is a pull request or issue number, `{id}` a comment or run id, "(pages)" a list read page by page.
+No row of this part is counted in the platform's budget view (`hub.github_budget_count`): that table is written from the reports of the runner's own GitHub client, and no request below leaves through that client.
+The one exception in substance is the guard code that the runner imports: section 4 says through which exit those reads leave then.
+
+| ID | File | Function | API | Endpoint or query | Trigger | Frequency rule | Class | Answer used for | Freshness needed |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| X-001 | `src/agent_cli/a38_guard.py` | GitHubApi.resolve_own_user | REST | `GET /user` | `agent pr-guard` run, runner gate import (note 5) | once per process, cached | guard token (note 1); not counted | the guard's own account id | stable |
+| X-002 | `src/agent_cli/a38_guard.py` | fetch_pull | REST | `GET pulls/{n}` | `agent pr-guard` run, runner gate import (note 5) | once per assessed pull request and re-read before a write | guard token (note 1); not counted | head, base, author, draft, state | current at the judgment |
+| X-003 | `src/agent_cli/a38_guard.py` | fetch_pull_commits | REST | `GET pulls/{n}/commits` (pages) | `agent pr-guard` run, runner gate import (note 5) | once per assessment | guard token (note 1); not counted | commit list for the attribution scan | current at the judgment |
+| X-004 | `src/agent_cli/a38_guard.py` | fetch_file_at_ref | REST | `GET contents/{path}?ref={ref}` | `agent pr-guard` run, runner gate import (note 5) | per policy or config file per assessment | guard token (note 1); not counted | trusted policy and guard configuration | immutable |
+| X-005 | `src/agent_cli/a38_guard.py` | fetch_merge_base | REST | `GET compare/{base}...{head}?per_page=1` | `agent pr-guard` run, runner gate import (note 5) | once per assessment | guard token (note 1); not counted | merge base of head and base | current at the judgment |
+| X-006 | `src/agent_cli/a38_guard.py` | resolve_default_branch_commit | REST | `GET commits/{default branch}` | `agent pr-guard` run, runner gate import (note 5) | once per assessment | guard token (note 1); not counted | tip of the default branch for trusted files | current at the judgment |
+| X-007 | `src/agent_cli/a38_guard.py` | _fetch_git_blob | REST | `GET git/blobs/{sha}` | `agent pr-guard` run, runner gate import (note 5) | per workflow blob not prefetched | guard token (note 1); not counted | workflow file content | immutable |
+| X-008 | `src/agent_cli/a38_guard.py` | _prefetch_git_blobs | GraphQL | `repository { object(oid) }` per blob, batched | `agent pr-guard` run, runner gate import (note 5) | one query per batch of blobs | guard token (note 1); not counted | workflow file contents | immutable |
+| X-009 | `src/agent_cli/a38_guard.py` | workflow_blobs_at | REST | `GET git/trees/{commit sha}` | `agent pr-guard` run, runner gate import (note 5) | up to three commits per assessment | guard token (note 1); not counted | root tree to find `.github` | immutable |
+| X-010 | `src/agent_cli/a38_guard.py` | workflow_blobs_at | REST | `GET git/trees/{.github tree sha}` | `agent pr-guard` run, runner gate import (note 5) | up to three commits per assessment | guard token (note 1); not counted | tree of `.github` | immutable |
+| X-011 | `src/agent_cli/a38_guard.py` | workflow_blobs_at | REST | `GET git/trees/{workflows tree sha}` | `agent pr-guard` run, runner gate import (note 5) | up to three commits per assessment | guard token (note 1); not counted | workflow file list with blob ids | immutable |
+| X-012 | `src/agent_cli/a38_guard.py` | collect_comments | REST | `GET issues/{n}/comments` (pages) | `agent pr-guard` run, runner gate import (note 5) | once per assessment | guard token (note 1); not counted | reports, review comments, waivers | current at the judgment |
+| X-013 | `src/agent_cli/a38_guard.py` | collaborator_has_write | REST | `GET collaborators/{login}/permission` | `agent pr-guard` run, runner gate import (note 5) | per actor checked | guard token (note 1); not counted | write permission of an actor | current at the judgment |
+| X-014 | `src/agent_cli/a38_guard.py` | _iter_timeline_events | REST | `GET issues/{n}/timeline` (newest pages first) | `agent pr-guard` run, runner gate import (note 5) | up to twice per assessment | guard token (note 1); not counted | who marked ready or draft, and when | current at the judgment |
+| X-015 | `src/agent_cli/a38_guard.py` | migration_approval | REST | `GET pulls/{n}/reviews` (pages) | `agent pr-guard` run, runner gate import (note 5) | when a policy migration needs approval | guard token (note 1); not counted | approving reviews of the head | current at the judgment |
+| X-016 | `src/agent_cli/a38_guard.py` | migration_approval | REST | `GET collaborators/{login}/permission` | `agent pr-guard` run, runner gate import (note 5) | per approving reviewer | guard token (note 1); not counted | permission of the reviewer | current at the judgment |
+| X-017 | `src/agent_cli/readme_only.py` | list_pull_files | REST | `GET pulls/{n}/files` (pages) | `agent pr-guard` run, runner gate import (note 5) | once per assessment | guard token (note 1); not counted | changed paths (Markdown only or not) | current at the judgment |
+| X-018 | `src/agent_cli/a38_review.py` | _load_threads | GraphQL | `pullRequest.reviewThreads(first: 50)` with comments, up to 20 pages | `agent pr-guard` run, runner gate import (note 5) | once per review gate | guard token (note 1); not counted | unresolved review threads | current at the judgment |
+| X-019 | `src/agent_cli/a38_review.py` | _head_committed_at | REST | `GET commits/{head}` | `agent pr-guard` run, runner gate import (note 5) | once per review gate | guard token (note 1); not counted | commit time of the head | immutable |
+| X-020 | `src/agent_cli/a38_review.py` | review_rules_bound | REST | `GET contents/REVIEW.md?ref={base}` | `agent pr-guard` run, runner gate import (note 5) | once per review gate | guard token (note 1); not counted | whether the base holds review rules | immutable |
+| X-021 | `src/agent_cli/a38_review.py` | review_rules_bound | REST | `GET commits/{base}` | `agent pr-guard` run, runner gate import (note 5) | once per review gate | guard token (note 1); not counted | whether the base commit exists | immutable |
+| X-022 | `src/agent_cli/a38_review.py` | _history_relation | REST | `GET compare/{earlier}...{later}` | `agent pr-guard` run, runner gate import (note 5) | up to twice per earlier reviewed head | guard token (note 1); not counted | whether a reviewed head is an ancestor, and the files since | immutable |
+| X-023 | `src/agent_cli/a38_review.py` | _pull_facts | REST | `GET pulls/{n}` | `agent pr-guard` run, runner gate import (note 5) | once per checked review comment | guard token (note 1); not counted | head, base and author for a comment check | current at the judgment |
+| X-024 | `src/agent_cli/a38_head_class.py` | GitHubReader._read | REST | `GET commits/{sha}` | `agent pr-guard` run, runner gate import (note 5) | per commit of a later head | guard token (note 1); not counted | parents and tree of a commit | immutable |
+| X-025 | `src/agent_cli/a38_head_class.py` | GitHubReader._read | REST | `GET compare/{earlier}...{later}` | `agent pr-guard` run, runner gate import (note 5) | per later head | guard token (note 1); not counted | files changed since the reviewed head | immutable |
+| X-026 | `src/agent_cli/a38_visual.py` | _tree | REST | `GET git/trees/{commit}` | `agent pr-guard` run, runner gate import (note 5) | per side of a visual baseline check | guard token (note 1); not counted | root tree of a commit | immutable |
+| X-027 | `src/agent_cli/a38_visual.py` | _tree | REST | `GET git/trees/{subtree sha}` | `agent pr-guard` run, runner gate import (note 5) | per path segment | guard token (note 1); not counted | tree of the baseline directory | immutable |
+| X-028 | `src/agent_cli/a38_visual.py` | _poster | REST | `GET collaborators/{login}/permission` | `agent pr-guard` run, runner gate import (note 5) | once per visual record | guard token (note 1); not counted | write permission of the record's poster | current at the judgment |
+| X-029 | `src/agent_cli/a38_visual.py` | cover | REST | `GET commits/{head}` | `agent pr-guard` run, runner gate import (note 5) | once per visual record | guard token (note 1); not counted | parents of the head | immutable |
+| X-030 | `src/agent_cli/a38_visual.py` | cover | REST | `GET git/blobs/{sha}` | `agent pr-guard` run, runner gate import (note 5) | per changed baseline image | guard token (note 1); not counted | size and hash of a baseline image | immutable |
+| X-031 | `src/agent_cli/a38_guard.py` | _existing_status | REST | `GET commits/{sha}/statuses` (pages) | `agent pr-guard` run only (note 5) | per status context before a write | guard token (note 1); not counted | the status already posted | current at the judgment |
+| X-032 | `src/agent_cli/a38_guard.py` | _sync_approval_comment | REST | `DELETE issues/comments/{id}` | `agent pr-guard` run only (note 5) | per stale approval comment | guard token (note 1); not counted | removes the guard's stale comment | none (write) |
+| X-033 | `src/agent_cli/a38_guard.py` | _sync_approval_comment | REST | `PATCH issues/comments/{id}` | `agent pr-guard` run only (note 5) | when the approval comment changed | guard token (note 1); not counted | updates the guard's approval comment | none (write) |
+| X-034 | `src/agent_cli/a38_guard.py` | _sync_approval_comment | REST | `POST issues/{n}/comments` | `agent pr-guard` run only (note 5) | when no approval comment exists | guard token (note 1); not counted | creates the guard's approval comment | none (write) |
+| X-035 | `src/agent_cli/a38_guard.py` | publish_assessment._post_status | REST | `POST statuses/{sha}` | `agent pr-guard` run only (note 5) | per status context that changed | guard token (note 1); not counted | posts the guard's commit status | none (write) |
+| X-036 | `src/agent_cli/a38_guard.py` | publish_assessment | REST | `PATCH issues/comments/{id}` | `agent pr-guard` run only (note 5) | when the guard comment changed | guard token (note 1); not counted | updates the guard's result comment | none (write) |
+| X-037 | `src/agent_cli/a38_guard.py` | publish_assessment | REST | `POST issues/{n}/comments` | `agent pr-guard` run only (note 5) | when no guard comment exists | guard token (note 1); not counted | creates the guard's result comment | none (write) |
+| X-038 | `src/agent_cli/a38_guard.py` | invalidate_status | REST | `POST statuses/{sha}` | `agent pr-guard` run only (note 5) | once after a failed run | guard token (note 1); not counted | sets the status to failed closed | none (write) |
+| X-039 | `src/agent_cli/a38_guard.py` | list_open_pulls | REST | `GET pulls?state=open&sort=updated&direction=desc` (pages) | `agent pr-guard reconcile` with all open (note 5) | once per sweep | guard token (note 1); not counted | numbers of the open pull requests | current at the judgment |
+| X-040 | `src/agent_cli/a38_guard.py` | _open_pull_numbers_for_commit | REST | `GET commits/{sha}/pulls` (pages) | `agent pr-guard` on a workflow run event (note 5) | once per event | guard token (note 1); not counted | pull requests of a run's commit | current at the judgment |
+| X-041 | `src/agent_cli/a38_guard.py` | _open_pull_numbers_for_head | REST | `GET pulls?state=open&head={owner}:{branch}` (pages) | `agent pr-guard` on a workflow run event (note 5) | once per event or held run | guard token (note 1); not counted | pull requests of a run's branch | current at the judgment |
+| X-042 | `src/agent_cli/pr_lifecycle.py` | _await_mergeable | REST | `GET pulls/{n}` | `agent pr-guard` run only (note 5) | re-read while `mergeable` is null, bounded attempts | guard token (note 1); not counted | the computed mergeability | current at the judgment |
+| X-043 | `src/agent_cli/pr_lifecycle.py` | _save_record | REST | `PATCH issues/comments/{id}` or `POST issues/{n}/comments` | `agent pr-guard` run only (note 5) | per lifecycle record written | guard token (note 1); not counted | stores the lifecycle record comment | none (write) |
+| X-044 | `src/agent_cli/pr_lifecycle.py` | note_authorized_run_results | REST | `GET actions/runs/{run_id}` | `agent pr-guard` run only (note 5) | per authorized run | guard token (note 1); not counted | state and conclusion of an approved run | current at the judgment |
+| X-045 | `src/agent_cli/pr_lifecycle.py` | _checks | REST | `GET commits/{head}/check-runs?filter=latest&per_page=100&page={p}` | `agent pr-guard` run only (note 5) | per commit judged, all pages | guard token (note 1); not counted | check runs of the head | current at the judgment |
+| X-046 | `src/agent_cli/pr_lifecycle.py` | _workflow_run_never_started | REST | `GET actions/runs/{run_id}/jobs` | `agent pr-guard` run only (note 5) | per held run | guard token (note 1); not counted | whether a held run has jobs | current at the judgment |
+| X-047 | `src/agent_cli/pr_lifecycle.py` | ci_state | REST | `GET commits/{sha}/statuses` (pages) | `agent pr-guard` run only (note 5) | per commit judged | guard token (note 1); not counted | commit statuses of the head | current at the judgment |
+| X-048 | `src/agent_cli/pr_lifecycle.py` | _transition | GraphQL | mutation `markPullRequestReadyForReview` or `convertPullRequestToDraft` | `agent pr-guard` run only (note 5) | per transition | guard token (note 1); not counted | moves the pull request between draft and ready | none (write) |
+| X-049 | `src/agent_cli/pr_lifecycle.py` | _has_merge_conflicts | GraphQL | `node(id) { ... on PullRequest { mergeable } }` | `agent pr-guard` run only (note 5) | up to twice per reconcile | guard token (note 1); not counted | whether the head conflicts | current at the judgment |
+| X-050 | `src/agent_cli/pr_lifecycle.py` | reconcile_lifecycle | REST | `GET pulls/{n}` (line 1383) | `agent pr-guard` run only (note 5) | once per reconcile | guard token (note 1); not counted | the pull request at the start | current at the judgment |
+| X-051 | `src/agent_cli/pr_lifecycle.py` | reconcile_lifecycle | REST | `GET pulls/{n}` (line 1606) | `agent pr-guard` run only (note 5) | once before a transition | guard token (note 1); not counted | the pull request before the transition | current at the judgment |
+| X-052 | `src/agent_cli/pr_lifecycle.py` | reconcile_lifecycle | REST | `GET pulls/{n}` (line 1766) | `agent pr-guard` run only (note 5) | once after a transition | guard token (note 1); not counted | confirms the transition | current at the judgment |
+| X-053 | `src/agent_cli/workflow_approval.py` | _list_runs.once | REST | `GET actions/runs?{filters}&per_page={size}&page={p}` | `agent pr-guard` run only (note 5) | per filter, bounded pages | guard token (note 1); not counted | held workflow runs of the repository | current at the judgment |
+| X-054 | `src/agent_cli/workflow_approval.py` | _belongs_to_pull | REST | `GET pulls?state=open` (pages) | `agent pr-guard` run only (note 5) | per candidate run | guard token (note 1); not counted | open pull requests to match a run | current at the judgment |
+| X-055 | `src/agent_cli/workflow_approval.py` | _belongs_to_pull | REST | `GET issues/{n}/events` (pages) | `agent pr-guard` run only (note 5) | per open pull request examined | guard token (note 1); not counted | earlier heads of a pull request | current at the judgment |
+| X-056 | `src/agent_cli/workflow_approval.py` | _assert_pull_unchanged | REST | `GET pulls/{n}` | `agent pr-guard` run only (note 5) | once before an approval | guard token (note 1); not counted | that the head did not move | current at the judgment |
+| X-057 | `src/agent_cli/workflow_approval.py` | approve_workflow_runs.fresh_pull | REST | `GET pulls/{n}` | `agent pr-guard` run only (note 5) | per approval pass | guard token (note 1); not counted | the current head | current at the judgment |
+| X-058 | `src/agent_cli/workflow_approval.py` | approve_workflow_runs | REST | `GET actions/runs/{id}` (line 586) | `agent pr-guard` run only (note 5) | per candidate run | guard token (note 1); not counted | the run before the approval | current at the judgment |
+| X-059 | `src/agent_cli/workflow_approval.py` | approve_workflow_runs | REST | `POST actions/runs/{id}/approve` | `agent pr-guard` run only (note 5) | per approved run | guard token (note 1); not counted | approves a held fork run | none (write) |
+| X-060 | `src/agent_cli/workflow_approval.py` | approve_workflow_runs | REST | `GET actions/runs/{id}` (line 680) | `agent pr-guard` run only (note 5) | per approved run | guard token (note 1); not counted | the run after the approval | current at the judgment |
+| X-061 | `src/agent_cli/environment_approval.py` | _pending_environment_ids | REST | `GET actions/runs/{id}/pending_deployments` | `agent pr-guard` run only (note 5) | per waiting run | guard token (note 1); not counted | environments that wait for approval | current at the judgment |
+| X-062 | `src/agent_cli/environment_approval.py` | approve_environment_deployments.fresh_pull | REST | `GET pulls/{n}` | `agent pr-guard` run only (note 5) | per approval pass | guard token (note 1); not counted | the current head | current at the judgment |
+| X-063 | `src/agent_cli/environment_approval.py` | approve_environment_deployments | REST | `GET actions/runs/{id}` | `agent pr-guard` run only (note 5) | per candidate run | guard token (note 1); not counted | the run before the approval | current at the judgment |
+| X-064 | `src/agent_cli/environment_approval.py` | approve_environment_deployments | REST | `POST actions/runs/{id}/pending_deployments` | `agent pr-guard` run only (note 5) | per approved run | guard token (note 1); not counted | approves a pending deployment | none (write) |
+| X-065 | `src/agent_cli/held_run_drain.py` | _open_pull_protection | REST | `GET pulls?state=open` (pages) | `agent pr-guard` drain step (note 5) | once per drain | guard token (note 1); not counted | heads that open pull requests protect | current at the judgment |
+| X-066 | `src/agent_cli/held_run_drain.py` | _open_pull_protection | REST | `GET pulls/{n}` | `agent pr-guard` drain step (note 5) | per open pull request | guard token (note 1); not counted | head and merge commit of each pull request | current at the judgment |
+| X-067 | `src/agent_cli/held_run_drain.py` | drain_held_runs | REST | `GET /repos/{repo}` | `agent pr-guard` drain step (note 5) | once per drain | guard token (note 1); not counted | repository visibility and default branch | stable |
+| X-068 | `src/agent_cli/held_run_drain.py` | _drain_enabled | REST | `GET actions/runs/{id}` (line 311) | `agent pr-guard` drain step (note 5) | per held run | guard token (note 1); not counted | the run before a deletion | current at the judgment |
+| X-069 | `src/agent_cli/held_run_drain.py` | _drain_enabled | REST | `GET pulls/{n}` | `agent pr-guard` drain step (note 5) | per pull request of a held run | guard token (note 1); not counted | whether the run still belongs to a head | current at the judgment |
+| X-070 | `src/agent_cli/held_run_drain.py` | _drain_enabled | REST | `GET actions/runs/{id}` (line 427) | `agent pr-guard` drain step (note 5) | per held run | guard token (note 1); not counted | the run right before the deletion | current at the judgment |
+| X-071 | `src/agent_cli/held_run_drain.py` | _drain_enabled | REST | `DELETE actions/runs/{id}` | `agent pr-guard` drain step (note 5) | per never-started held run | guard token (note 1); not counted | deletes the held run | none (write) |
+| X-072 | `src/agent_cli/pr_guard_config.py` | fetch_trusted_pr_guard | gh CLI | `gh api repos/{repo}` | `agent checklist`, `agent close-step`, `agent task` close, coordinator | once per lookup | device `gh` login (note 2); not counted | default branch name | stable |
+| X-073 | `src/agent_cli/pr_guard_config.py` | fetch_trusted_pr_guard | gh CLI | `gh api repos/{repo}/commits/{default branch}` | same as the row above | once per lookup | device `gh` login (note 2); not counted | tip of the default branch | current at the judgment |
+| X-074 | `src/agent_cli/pr_guard_config.py` | fetch_trusted_pr_guard | gh CLI | `gh api repos/{repo}/contents/.github/pr-guard.json?ref={sha}` (raw) | same as the row above | once per lookup | device `gh` login (note 2); not counted | trusted guard configuration | immutable |
+| X-075 | `src/agent_cli/a38.py` | _resolve_private | gh CLI | `gh repo view {repo} --json isPrivate` | `agent a38 run` with a GitHub session and no visibility flag | once per run | device `gh` login (note 2); not counted | repository visibility | stable |
+| X-076 | `src/agent_cli/main.py` | cmd_small_change | gh CLI | `gh api repos/{repo}/pulls/{n}` | `agent small-change` | once per call | device `gh` login (note 2); not counted | base commit of the pull request | current at the judgment |
+| X-077 | `src/agent_cli/main.py` | _live_one_review | gh CLI | `gh pr view {n} --json author` | `agent checklist`, `agent close-step`, `agent task` close | once per call | device `gh` login (note 2); not counted | author of the pull request | stable |
+| X-078 | `src/agent_cli/main.py` | _live_merge_base | gh CLI | `gh api repos/{repo}/compare/{base}...{head}` | `agent task` close | once per close | device `gh` login (note 2); not counted | merge base of the merged head | immutable |
+| X-079 | `src/agent_cli/main.py` | _merge_commit_first_parent | gh CLI | `gh api repos/{repo}/commits/{merge sha}` | `agent task` close | once per close | device `gh` login (note 2); not counted | first parent of the merge commit | immutable |
+| X-080 | `src/agent_cli/main.py` | _close_task_from_pr | gh CLI | `gh api repos/{repo}/pulls/{n}` | `agent task` close | once per close | device `gh` login (note 2); not counted | merged state, head and merge commit | current at the judgment |
+| X-081 | `src/agent_cli/main.py` | _close_task_from_pr | gh CLI | `gh api repos/{repo}/commits/{merge sha}` | `agent task` close | once per close | device `gh` login (note 2); not counted | the merge commit | immutable |
+| X-082 | `src/agent_cli/main.py` | _close_task_from_pr | gh CLI | `gh api repos/{repo}/compare/{start}...{end}` | `agent task` close | once per close | device `gh` login (note 2); not counted | files between two commits | immutable |
+| X-083 | `src/agent_cli/git_act.py` | push_branch | git | `git fetch -- {remote}` | `agent run` | once per push step | device `gh` login (note 2); not counted | refs of the remote before the push | current at the judgment |
+| X-084 | `src/agent_cli/git_act.py` | push_branch | git | `git push -- {remote} HEAD:{ref}` | `agent run` | once per push step | device `gh` login (note 2); not counted | pushes the head | none (write) |
+| X-085 | `src/agent_cli/git_act.py` | measure_mergeable | gh CLI | `gh pr view {selector} --json mergeable,state,url,number,headRefOid` | `agent run` | once or twice per run | device `gh` login (note 2); not counted | mergeability and head of the pull request | current at the judgment |
+| X-086 | `src/agent_cli/git_act.py` | measure_mergeable | gh CLI | `gh pr checks {n} --json name,state` | `agent run` | once per run | device `gh` login (note 2); not counted | check states of the pull request | current at the judgment |
+| X-087 | `src/agent_cli/github_act.py` | _posted_comment_created_at | gh CLI | `gh api repos/{repo}/issues/comments/{id}` | `agent github pending` (note 7) | per posted comment | device `gh` login (note 2); not counted | creation time of the posted comment | immutable |
+| X-088 | `src/agent_cli/github_act.py` | _run_pr_open | gh CLI | `gh pr view {head} --json number,url,state,isDraft` | `agent github pending` (note 7) | per `pr.open` activity | device `gh` login (note 2); not counted | whether the pull request exists already | current at the judgment |
+| X-089 | `src/agent_cli/github_act.py` | _run_pr_open | gh CLI | `gh pr create --draft` | `agent github pending` (note 7) | per `pr.open` activity | device `gh` login (note 2); not counted | opens the draft pull request | none (write) |
+| X-090 | `src/agent_cli/github_act.py` | _run_pr_body | gh CLI | `gh pr edit {n} --body` | `agent github pending` (note 7) | per `pr.body` activity | device `gh` login (note 2); not counted | replaces the pull request text | none (write) |
+| X-091 | `src/agent_cli/github_act.py` | _run_issue_write | gh CLI | `gh issue list --state open --limit 100 --json number,title,url,body` | `agent github pending` (note 7) | per `issue.write` activity | device `gh` login (note 2); not counted | whether the issue exists already | current at the judgment |
+| X-092 | `src/agent_cli/github_act.py` | _run_issue_write | gh CLI | `gh issue create` | `agent github pending` (note 7) | per `issue.write` activity | device `gh` login (note 2); not counted | opens the issue | none (write) |
+| X-093 | `src/agent_cli/github_act.py` | _login | gh CLI | `gh api user` | `agent github pending` (note 7) | once per pass that posts | device `gh` login (note 2); not counted | login of the acting account | stable |
+| X-094 | `src/agent_cli/github_act.py` | _run_review_post | gh CLI | `gh api --paginate repos/{repo}/pulls/{n}/reviews` | `agent github pending` (note 7) | per `review.post` activity | device `gh` login (note 2); not counted | whether the review was posted already | current at the judgment |
+| X-095 | `src/agent_cli/github_act.py` | _run_review_post | gh CLI | `gh api -X POST repos/{repo}/pulls/{n}/reviews` | `agent github pending` (note 7) | per `review.post` activity | device `gh` login (note 2); not counted | posts the review | none (write) |
+| X-096 | `src/agent_cli/github_act.py` | _run_comment_post | gh CLI | `gh api --paginate repos/{repo}/issues/{n}/comments` | `agent github pending` (note 7) | per `comment.post` activity | device `gh` login (note 2); not counted | whether the comment was posted already | current at the judgment |
+| X-097 | `src/agent_cli/github_act.py` | _run_comment_post | gh CLI | `gh api -X PATCH repos/{repo}/issues/comments/{id}` | `agent github pending` (note 7) | per comment that is updated | device `gh` login (note 2); not counted | updates the posted comment | none (write) |
+| X-098 | `src/agent_cli/github_act.py` | _run_comment_post | gh CLI | `gh pr comment {n} --body` | `agent github pending` (note 7) | per `comment.post` activity on a pull request | device `gh` login (note 2); not counted | posts the comment | none (write) |
+| X-099 | `src/agent_cli/github_act.py` | _run_comment_post | gh CLI | `gh issue comment {n} --body` | `agent github pending` (note 7) | per `comment.post` activity on an issue | device `gh` login (note 2); not counted | posts the comment | none (write) |
+| X-100 | `src/agent_cli/watch.py` | scan_merged | gh CLI | `gh pr view {n} --json state,mergedAt,mergeCommit,url,number` | `agent watch pr.merged` (note 7) | per open pull request activity per scan | device `gh` login (note 2); not counted | whether the pull request merged | within a minute |
+| X-101 | `src/agent_cli/watch.py` | scan_assigned | gh CLI | `gh issue list --assignee {login} --state open --json number,title,url,body` | `agent watch assigned` | per watched repository per scan | device `gh` login (note 2); not counted | issues assigned to the account | within a scan |
+| X-102 | `src/agent_cli/watch.py` | scan_assigned | gh CLI | `gh api --paginate repos/{repo}/issues/{n}/events` | `agent watch assigned` | per newly found issue | device `gh` login (note 2); not counted | who assigned the issue | stable |
+| X-103 | `src/agent_cli/supervise.py` | enqueue_assigned | gh CLI | `gh api repos/{repo}/issues/{n}` | `agent supervise` with a repository and number | once per call | device `gh` login (note 2); not counted | title, text and assignee of the issue | current at the judgment |
+| X-104 | `src/agent_cli/ingest.py` | scan_mentions | gh CLI | `gh api --paginate notifications` | `agent runner ingest` (note 8) | once per ingest step | device `gh` login (note 2); not counted | unread mention notifications | within a loop interval |
+| X-105 | `src/agent_cli/ingest.py` | scan_mentions | gh CLI | `gh api repos/{repo}/issues/{ref}/comments --paginate` | `agent runner ingest` (note 8) | per mention notification | device `gh` login (note 2); not counted | the comment that mentions the account | current at the judgment |
+| X-106 | `src/agent_cli/ingest.py` | _head_sha | gh CLI | `gh api repos/{repo}/pulls/{ref} --jq .head.sha` | `agent runner ingest` (note 8) | per admitted pull request mention | device `gh` login (note 2); not counted | head of the pull request | current at the judgment |
+| X-107 | `src/agent_cli/ingest.py` | _repo_is_private | gh CLI | `gh api repos/{repo} --jq .private` | `agent runner ingest` (note 8) | per admitted mention | device `gh` login (note 2); not counted | repository visibility | stable |
+| X-108 | `src/agent_cli/ingest.py` | mark_read_argv | gh CLI | `gh api -X PATCH notifications/threads/{id}` | `agent runner ingest` (note 8) | per handled notification | device `gh` login (note 2); not counted | marks the notification read | none (write) |
+| X-109 | `src/agent_cli/runner_worker.py` | _base_of | gh CLI | `gh api repos/{repo}/pulls/{n} --jq .base.ref` | legacy runner worker job (note 8) | once per `pr-review` job | device `gh` login (note 2); not counted | base branch of the pull request | current at the judgment |
+| X-110 | `src/agent_cli/runner_worker.py` | _comment_material | gh CLI | `gh api repos/{repo}/issues/comments/{id}` | legacy runner worker job (note 8) | once per `log-error` job | device `gh` login (note 2); not counted | the trigger comment | immutable |
+| X-111 | `src/agent_cli/runner_worker.py` | _issue_material | gh CLI | `gh api repos/{repo}/issues/{n}` | legacy runner worker job (note 8) | once per `log-error` job | device `gh` login (note 2); not counted | the issue or pull request text | current at the judgment |
+| X-112 | `src/agent_cli/outputs.py` | _graphql_argv | GraphQL | `gh api graphql` with comments and reviews of a pull request, last 100 | legacy runner dispatch and finalize (note 8) | twice per job | device `gh` login (note 2); not counted | outputs before and after a job | current at the judgment |
+| X-113 | `src/agent_cli/workspace.py` | clone_argv | git | `git clone --bare https://github.com/{repo}.git` | legacy runner dispatch (note 8) | once per repository per device | device `gh` login (note 2); not counted | the bare clone | current at the judgment |
+| X-114 | `src/agent_cli/workspace.py` | fetch_argv | git | `git fetch --prune origin +refs/heads/*` | legacy runner dispatch (note 8) | once per job | device `gh` login (note 2); not counted | all branch heads | current at the judgment |
+| X-115 | `src/agent_cli/workspace.py` | pull_request_probe_argv | gh CLI | `gh api repos/{repo}/issues/{n}` (is it a pull request) | legacy runner dispatch (note 8) | once per job | device `gh` login (note 2); not counted | whether a number is a pull request | stable |
+| X-116 | `src/agent_cli/workspace.py` | default_branch_argv | gh CLI | `gh api repos/{repo} --jq .default_branch` | legacy runner dispatch (note 8) | once per issue job | device `gh` login (note 2); not counted | default branch name | stable |
+| X-117 | `src/agent_cli/workspace.py` | fetch_pull_argv | git | `git fetch origin +refs/pull/{n}/head` | legacy runner dispatch (note 8) | once per pull request job | device `gh` login (note 2); not counted | the pull request head | current at the judgment |
+| X-118 | `src/agent_cli/runner_cmd.py` | verify_gh_login | gh CLI | `gh api user --jq .login` | `agent runner` commands (note 8) | once per command | device `gh` login (note 2); not counted | login of the device's account | stable |
+| X-119 | `src/agent_cli/runner_cmd.py` | _cmd_doctor | gh CLI | `gh api user --jq .login` | `agent runner doctor` | once per call | device `gh` login (note 2); not counted | that `gh` is signed in | stable |
+| X-120 | `src/agent_cli/github_accounts.py` | Account.runner | gh CLI | `gh api user --jq .login` | first scoped command of an account in a process | once per account per process | device `gh` login (note 2); not counted | that the account is the configured one | stable |
+| X-121 | `src/agent_cli/error_fix_act.py` | _scan_error_fix | git | `git clone -- https://github.com/{repo}.git` | `agent watch error-fix` (note 7) | once per new error-fix task | device `gh` login (note 2); not counted | the isolated worktree | current at the judgment |
+| X-122 | `src/agent_cli/conflict_mandate_github.py` | list_repository_comments | gh CLI | `gh api --paginate repos/{repo}/issues/comments?since={since}` | `agent conflicts` pass (note 6) | once per pass per repository | device `gh` login (note 2); not counted | new mandate comments | within a pass |
+| X-123 | `src/agent_cli/conflict_mandate_github.py` | list_pull_comments | gh CLI | `gh api --paginate repos/{repo}/issues/{n}/comments` | `agent conflicts` pass (note 6) | per mandated pull request per pass | device `gh` login (note 2); not counted | mandate and marker comments | current at the judgment |
+| X-124 | `src/agent_cli/conflict_mandate_github.py` | read_pull | gh CLI | `gh api repos/{repo}/pulls/{n}` | `agent conflicts` pass (note 6) | per mandated pull request per pass | device `gh` login (note 2); not counted | head, base, mergeability | current at the judgment |
+| X-125 | `src/agent_cli/conflict_mandate_github.py` | read_optional_pull | gh CLI | `gh api repos/{repo}/pulls/{n}` | `agent conflicts` pass (note 6) | per comment on an unknown number | device `gh` login (note 2); not counted | whether the number is a pull request | current at the judgment |
+| X-126 | `src/agent_cli/conflict_mandate_github.py` | read_branch_protection | gh CLI | `gh api repos/{head repo}/branches/{branch}` | `agent conflicts` pass (note 6) | once per mandate | device `gh` login (note 2); not counted | whether the head branch is protected | current at the judgment |
+| X-127 | `src/agent_cli/conflict_mandate_github.py` | read_remote_head | gh CLI | `gh api repos/{head repo}/git/ref/heads/{branch}` | `agent conflicts` pass (note 6) | before and after a push | device `gh` login (note 2); not counted | the head of the branch | current at the judgment |
+| X-128 | `src/agent_cli/conflict_mandate_github.py` | add_eyes | gh CLI | `gh api --paginate repos/{repo}/issues/comments/{id}/reactions` | `agent conflicts` pass (note 6) | once per mandate comment | device `gh` login (note 2); not counted | whether the reaction exists | current at the judgment |
+| X-129 | `src/agent_cli/conflict_mandate_github.py` | add_eyes | gh CLI | `gh api -X POST repos/{repo}/issues/comments/{id}/reactions` | `agent conflicts` pass (note 6) | once per mandate comment | device `gh` login (note 2); not counted | adds the reaction | none (write) |
+| X-130 | `src/agent_cli/conflict_mandate_github.py` | post_comment_once | gh CLI | `gh api -X POST repos/{repo}/issues/{n}/comments` | `agent conflicts` pass (note 6) | once per result | device `gh` login (note 2); not counted | posts the result comment | none (write) |
+| X-131 | `src/agent_cli/conflict_mandate_git.py` | clone | git | `git clone --no-checkout https://github.com/{head repo}.git` | `agent conflicts` pass (note 6) | once per mandate | device `gh` login (note 2); not counted | the worktree | current at the judgment |
+| X-132 | `src/agent_cli/conflict_mandate_git.py` | fetch_branch | git | `git fetch --no-tags {remote} refs/heads/{branch}` | `agent conflicts` pass (note 6) | per branch per mandate | device `gh` login (note 2); not counted | head and base branches | current at the judgment |
+| X-133 | `src/agent_cli/conflict_mandate_git.py` | push_with_lease | git | `git push --force-with-lease` of the verified commit | `agent conflicts` pass (note 6) | once per resolved mandate | device `gh` login (note 2); not counted | pushes the merge commit | none (write) |
+| X-134 | `src/agent_cli/coordinator.py` | module constant `_LOGIN_ARGV_TAIL` | gh CLI | `gh api user --jq .login` | `agent coordinate` tick (note 6) | at most once per 15 minutes per device (shared file) | device `gh` login (note 2); not counted | login of the worker's account | 15 minutes |
+| X-135 | `src/agent_cli/github_request_share.py` | _assignment_argv | gh CLI | `gh api --include --paginate repos/{repo}/issues?assignee={login}&state=open` | `agent coordinate` tick (note 6) | per repository per discovery, with `If-None-Match` | device `gh` login (note 2); not counted | issues assigned to the account | within a poll |
+| X-136 | `src/agent_cli/coordinator_runtime.py` | discover_assignments | gh CLI | `gh api users/{owner}` | `agent coordinate` tick (note 6) | once per owner per discovery | device `gh` login (note 2); not counted | whether the owner is a user or an organization | stable |
+| X-137 | `src/agent_cli/coordinator_runtime.py` | discover_assignments | gh CLI | `gh api --paginate search/issues?q=is:issue+is:open+assignee:{login}` | `agent coordinate` tick (note 6) | once per owner per discovery | device `gh` login (note 2); not counted | assigned open issues of an owner | within a poll |
+| X-138 | `src/agent_cli/coordinator_common.py` | repository_push_permission | gh CLI | `gh api repos/{repo}` | `agent coordinate` tick (note 6) | once per task setup | device `gh` login (note 2); not counted | whether the account may push | stable |
+| X-139 | `src/agent_cli/coordinator_github.py` | verify_issue_assigned | gh CLI | `gh api repos/{repo}/issues/{n}` | `agent coordinate` tick (note 6) | once per tick of a task | device `gh` login (note 2); not counted | that the issue is still assigned and open | current at the judgment |
+| X-140 | `src/agent_cli/coordinator_github.py` | _fork_list_argv | gh CLI | `gh api --paginate repos/{repo}/forks?per_page={size}` | `agent coordinate` tick (note 6) | once per fork lookup | device `gh` login (note 2); not counted | the account's fork of the repository | stable |
+| X-141 | `src/agent_cli/coordinator_github.py` | _fork_lookup | gh CLI | `gh api repos/{publication repo}` | `agent coordinate` tick (note 6) | once per fork lookup | device `gh` login (note 2); not counted | that the fork exists and its parent | stable |
+| X-142 | `src/agent_cli/coordinator_github.py` | _request_fork | gh CLI | `gh api -X POST repos/{repo}/forks` | `agent coordinate` tick (note 6) | once when no fork exists | device `gh` login (note 2); not counted | creates the fork | none (write) |
+| X-143 | `src/agent_cli/coordinator_github.py` | _owner_repository_config | gh CLI | `gh api repos/{repo} --jq .default_branch` | `agent coordinate` tick (note 6) | once per task setup | device `gh` login (note 2); not counted | default branch name | stable |
+| X-144 | `src/agent_cli/coordinator_github.py` | phase_accept | gh CLI | `gh api --paginate repos/{repo}/issues/{n}/events` | `agent coordinate` tick (note 6) | once per accepted issue | device `gh` login (note 2); not counted | who assigned the issue | stable |
+| X-145 | `src/agent_cli/coordinator_github.py` | phase_accept | gh CLI | `gh api repos/{repo}/issues/{n}` | `agent coordinate` tick (note 6) | once per accepted issue | device `gh` login (note 2); not counted | title and text of the issue | current at the judgment |
+| X-146 | `src/agent_cli/coordinator_github.py` | _paginate_workflow_runs | gh CLI | `gh api repos/{repo}/actions/runs?head_sha={head}&per_page=100&page={p}` | `agent coordinate` tick (note 6) | per tick while a task waits for CI | device `gh` login (note 2); not counted | workflow runs of the head | within a park poll |
+| X-147 | `src/agent_cli/coordinator_github.py` | _fetch_pr_json | gh CLI | `gh pr view {n} --json {fields}` | `agent coordinate` tick (note 6) | per tick of a task with a pull request | device `gh` login (note 2); not counted | state, draft, head, checks rollup | within a park poll |
+| X-148 | `src/agent_cli/coordinator_github.py` | fetch_failure_logs | gh CLI | `gh run view {run} --log-failed --attempt {a}` | `agent coordinate` tick (note 6) | per failed run handed to a fix lane | device `gh` login (note 2); not counted | the failed log lines | immutable |
+| X-149 | `src/agent_cli/coordinator_github.py` | _compare_behind_by | gh CLI | `gh api repos/{repo}/compare/{base}...{head}` | `agent coordinate` tick (note 6) | per tick that judges the base | device `gh` login (note 2); not counted | how far the head is behind the base | current at the judgment |
+| X-150 | `src/agent_cli/coordinator_github.py` | _inspect_formal_approve | gh CLI | `gh api --paginate repos/{repo}/pulls/{n}/reviews` | `agent coordinate` tick (note 6) | per tick in the approval phase | device `gh` login (note 2); not counted | approving reviews of the head | current at the judgment |
+| X-151 | `src/agent_cli/coordinator_github.py` | phase_leave_draft | gh CLI | `gh pr ready {n}` | `agent coordinate` tick (note 6) | once per task | device `gh` login (note 2); not counted | marks the pull request ready | none (write) |
+| X-152 | `src/agent_cli/coordinator_github.py` | phase_leave_draft | gh CLI | `gh pr view {n} --json isDraft,headRefOid,state` | `agent coordinate` tick (note 6) | once after the transition | device `gh` login (note 2); not counted | confirms the transition | current at the judgment |
+| X-153 | `src/agent_cli/coordinator_github.py` | phase_leave_draft | gh CLI | `gh pr ready {n} --undo` (lines 3060 and 3070) | `agent coordinate` tick (note 6) | only when the confirmation fails | device `gh` login (note 2); not counted | moves the pull request back to draft | none (write) |
+| X-154 | `src/agent_cli/coordinator_github.py` | phase_await_merge | gh CLI | `gh api repos/{repo}/pulls/{n}` | `agent coordinate` tick (note 6) | per tick while a task waits for the merge | device `gh` login (note 2); not counted | merged state and merge commit | within a park poll |
+| X-155 | `src/agent_cli/coordinator_github.py` | phase_read_replies | gh CLI | `gh api --paginate repos/{repo}/issues/{n}/comments` | `agent coordinate` tick (note 6) | per tick while a task waits for a reply | device `gh` login (note 2); not counted | replies of people | within a park poll |
+| X-156 | `src/agent_cli/coordinator_a38.py` | _pull_a38_context | gh CLI | `gh pr view {n} --json headRefOid,baseRefOid,baseRefName,state` | `agent coordinate` tick (note 6) | once per A38 phase | device `gh` login (note 2); not counted | head and base of the pull request | current at the judgment |
+| X-157 | `src/agent_cli/coordinator_a38.py` | _pull_a38_context | gh CLI | `gh api --paginate repos/{repo}/pulls/{n}/files?per_page=100` | `agent coordinate` tick (note 6) | once per A38 phase | device `gh` login (note 2); not counted | changed paths | current at the judgment |
+| X-158 | `src/agent_cli/coordinator_a38.py` | _repository_visibility | gh CLI | `gh api repos/{repo} --jq .private` | `agent coordinate` tick (note 6) | once per A38 phase | device `gh` login (note 2); not counted | repository visibility | stable |
+| X-159 | `src/agent_cli/coordinator_a38.py` | _stable_live_pr_context | gh CLI | `gh pr view {n} --json number,headRefOid,baseRefOid,baseRefName,state` | `agent coordinate` tick (note 6) | twice per report, before and after | device `gh` login (note 2); not counted | that head and base did not move | current at the judgment |
+| X-160 | `src/agent_cli/coordinator_a38.py` | phase_tests | git | `git fetch --no-tags origin +refs/heads/{base}` | `agent coordinate` tick (note 6) | once per test phase | device `gh` login (note 2); not counted | the base branch for the local CI run | current at the judgment |
+| X-161 | `src/agent_cli/coordinator_a38.py` | fresh_pr_head | gh CLI | `gh pr view {n} --json headRefOid` | `agent coordinate` tick (note 6) | per check before a write | device `gh` login (note 2); not counted | the current head | current at the judgment |
+| X-162 | `src/agent_cli/coordinator_a38.py` | pr_state | gh CLI | `gh pr view {n} --json state` | `agent coordinate` tick (note 6) | per check before a write | device `gh` login (note 2); not counted | open, closed or merged | current at the judgment |
+| X-163 | `src/agent_cli/coordinator_a38.py` | phase_await_ready | gh CLI | `gh pr view {n} --json isDraft,headRefOid,baseRefOid,state` | `agent coordinate` tick (note 6) | per tick while a task waits for ready | device `gh` login (note 2); not counted | draft state and head | within a park poll |
+| X-164 | `src/agent_cli/coordinator_a38.py` | phase_await_ready | gh CLI | `gh api --paginate repos/{repo}/commits/{head}/statuses` | `agent coordinate` tick (note 6) | per tick while a task waits for ready | device `gh` login (note 2); not counted | the guard status of the head | within a park poll |
+| X-165 | `src/agent_cli/coordinator_check_lane.py` | resolve_duplicates_checked | gh CLI | `gh api --paginate repos/{repo}/pulls?state=open&per_page=100` | `agent coordinate` tick (note 6) | once per duplicate check | device `gh` login (note 2); not counted | open pull requests of the same issue | current at the judgment |
+| X-166 | `src/agent_cli/coordinator_git.py` | push_branch | git | `git push -- publication HEAD:refs/heads/{branch}` | `agent coordinate` tick (note 6) | per push of a signed head | device `gh` login (note 2); not counted | pushes the task branch | none (write) |
+| X-167 | `src/agent_cli/coordinator_git.py` | adopt_published_head | git | `git fetch --no-tags publication +refs/heads/{branch}` | `agent coordinate` tick (note 6) | once per adoption | device `gh` login (note 2); not counted | the published head | current at the judgment |
+| X-168 | `src/agent_cli/coordinator_git.py` | phase_checkout | git | `git clone --no-checkout --single-branch --branch {base}` | `agent coordinate` tick (note 6) | once per task | device `gh` login (note 2); not counted | the task worktree | current at the judgment |
+| X-169 | `src/agent_cli/coordinator_git.py` | phase_checkout | git | `git fetch -- origin refs/heads/{base}` | `agent coordinate` tick (note 6) | once per task | device `gh` login (note 2); not counted | the base branch | current at the judgment |
+| X-170 | `src/agent_cli/coordinator_git.py` | _verify_draft | gh CLI | `gh api repos/{repo}/pulls/{n}` | `agent coordinate` tick (note 6) | once after the pull request is opened | device `gh` login (note 2); not counted | that the pull request is a draft of the head | current at the judgment |
+| X-171 | `src/agent_cli/coordinator_git.py` | close_pull_request.state | gh CLI | `gh pr view {n} --json state` | `agent coordinate` tick (note 6) | before and after a close | device `gh` login (note 2); not counted | state of the pull request | current at the judgment |
+| X-172 | `src/agent_cli/coordinator_git.py` | close_pull_request | gh CLI | `gh pr close {n}` | `agent coordinate` tick (note 6) | once per closed duplicate | device `gh` login (note 2); not counted | closes the pull request | none (write) |
+| X-173 | `src/agent_cli/coordinator_lanes.py` | write_review_context | gh CLI | `gh issue view {n} --json body` | `agent coordinate` tick (note 6) | once per review lane start | device `gh` login (note 2); not counted | issue text for the reviewer | current at the judgment |
+| X-174 | `src/agent_cli/coordinator_lanes.py` | write_review_context | gh CLI | `gh pr view {n} --json body` | `agent coordinate` tick (note 6) | once per review lane start | device `gh` login (note 2); not counted | pull request text for the reviewer | current at the judgment |
+| X-175 | `scripts/measure_pr_process.py` | list_pulls | REST | `GET pulls?state=all&sort=created&direction=desc` (pages) | a person runs the script | once per repository per run | a person's token or anonymous (note 4); not counted | pull requests of the measured period | none (history) |
+| X-176 | `scripts/measure_pr_process.py` | collect_pull | REST | `GET issues/{n}/comments` (pages) | a person runs the script | per measured pull request | a person's token or anonymous (note 4); not counted | review and report comments | none (history) |
+| X-177 | `scripts/measure_pr_process.py` | collect_pull | REST | `GET git/commits/{sha}` | a person runs the script | per head of a pull request | a person's token or anonymous (note 4); not counted | commit time of a head | immutable |
+| X-178 | `scripts/measure_pr_process.py` | collect_pull | REST | `GET compare/{base}...{head}` (lines 336 and 340) | a person runs the script | once or twice per head | a person's token or anonymous (note 4); not counted | own diff of a head | immutable |
+| X-179 | `scripts/measure_pr_process.py` | list_runs | REST | `GET actions/runs` (pages) | a person runs the script | once per repository per run | a person's token or anonymous (note 4); not counted | workflow runs of the period | none (history) |
+| X-180 | `scripts/measure_pr_process.py` | run_attempts | REST | `GET actions/runs/{id}/attempts/{a}` | a person runs the script | per earlier attempt of a run | a person's token or anonymous (note 4); not counted | times of an attempt | immutable |
+| X-181 | `scripts/measure_pr_process.py` | run_attempts | REST | `GET actions/runs/{id}/attempts/{a}/jobs` (pages) | a person runs the script | per attempt of a run | a person's token or anonymous (note 4); not counted | jobs of an attempt | immutable |
+| X-182 | `scripts/github_enforcement_inventory.py` | read_org | REST | `GET /orgs/{org}` and eight lists below it (note 9) | a person runs `inventory` | once per run | a person's token or anonymous (note 4); not counted | organization rules, admins, teams, installations | current at the run |
+| X-183 | `scripts/github_enforcement_inventory.py` | read_repo | REST | `GET /repos/{repo}` and the rule, protection and access lists below it (note 9) | a person runs `inventory` | once per repository, plus two per branch and one per ruleset | a person's token or anonymous (note 4); not counted | repository rules and access | current at the run |
+| X-184 | `scripts/github_enforcement_inventory.py` | read_outage_team | REST | `GET /orgs/{org}/teams/{slug}` and its members | a person runs `inventory` | once per run | a person's token or anonymous (note 4); not counted | the outage team and its members | current at the run |
+| X-185 | `scripts/probes/probelib/github_app.py` | run | REST | App reads (`/app`, installation, token), then reads and commit writes in a test repository (note 9) | a person runs `probe_github_app.py` | once per probe run | an App key the person supplies; not counted | facts about App commits and rights | none (probe) |
+| X-186 | `scripts/probes/probelib/github_app.py` | _issue_writes | REST | `POST issues/{n}/comments`, `PATCH issues/{n}` | a person runs `probe_github_app.py` | once per probe run | an App key the person supplies; not counted | whether the App may write issues | none (probe) |
+| X-187 | `scripts/probes/probelib/github_app.py` | _pull | REST | `POST git/refs`, `POST pulls`, `PATCH pulls/{n}` | a person runs `probe_github_app.py` | once per probe run | an App key the person supplies; not counted | whether the App may open a pull request | none (probe) |
+| X-188 | `scripts/probes/probelib/github_identity.py` | run | REST | `GET /user`, repository and ref reads, `POST git/commits`, `POST git/refs` (note 9) | a person runs `probe_github_identity.py` | once per probe run | a person's token or anonymous (note 4); not counted | how GitHub signs and attributes commits | none (probe) |
+| X-189 | `scripts/probes/probelib/github_identity.py` | _attribution | REST | `GET commits/{sha}` | a person runs `probe_github_identity.py` | once per probe commit | a person's token or anonymous (note 4); not counted | author and committer GitHub shows | none (probe) |
+| X-190 | `scripts/probes/probelib/github_identity.py` | _signed | REST | `POST /user/ssh_signing_keys`, `POST git/commits`, `DELETE /user/ssh_signing_keys/{id}` | a person runs `probe_github_identity.py` | once per probe run | a person's token or anonymous (note 4); not counted | whether a signed commit verifies | none (probe) |
+| X-191 | `scripts/agent_ci_check.py` | history | git | `git fetch --filter=blob:none origin {sha} +refs/heads/{base}` | a platform check of `.agent/ci.json` in a test VM without `.git` | once per check run | anonymous (public repository); not counted | history of the head and the base | immutable |
+| X-192 | `scripts/light_consistency.py` | ui_tests | git | `git fetch --depth=1 origin refs/heads/develop` | `platform-pr-check` on a manual dispatch of a branch | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the tip of develop to compare paths | current at the judgment |
+| X-193 | `scripts/release/runner_update.py` | fetch | git | `git clone --bare {repository address}` | the release update of a device | once per device, first update | anonymous (public repository); not counted | the device's bare clone | current at the judgment |
+| X-194 | `scripts/release/runner_update.py` | fetch | git | `git fetch {repository address} {sha}` | the release update of a device | once per device per release | anonymous (public repository); not counted | the release commit | immutable |
+| X-195 | `e2e/platform/live/driver.py` | GitHubCleaner.check_private | REST | `GET /repos/{repo}` | the live test LIVE-02, started by a person | once per run | token of the live test account; not counted | that the test repository is private | current at the run |
+| X-196 | `e2e/platform/live/driver.py` | GitHubCleaner.cleanup | REST | `GET pulls?state=open&per_page=100` | the live test LIVE-02, started by a person | once per run | token of the live test account; not counted | pull requests the run left open | current at the run |
+| X-197 | `e2e/platform/live/driver.py` | GitHubCleaner.cleanup | REST | `PATCH pulls/{n}` (state closed) | the live test LIVE-02, started by a person | per left pull request | token of the live test account; not counted | closes it | none (write) |
+| X-198 | `e2e/platform/live/driver.py` | GitHubCleaner.cleanup | REST | `GET git/matching-refs/heads/{prefix}` | the live test LIVE-02, started by a person | once per run | token of the live test account; not counted | branches the run left | current at the run |
+| X-199 | `e2e/platform/live/driver.py` | GitHubCleaner.cleanup | REST | `DELETE git/refs/heads/{branch}` | the live test LIVE-02, started by a person | per left branch | token of the live test account; not counted | deletes it | none (write) |
+| X-200 | `deploy/monitoring/agent_monitoring/actions_queue.py` | runs | REST | `GET actions/runs?status={queued or in_progress}&per_page=100&page={p}` | a timer of the monitoring host | every 5 minutes, two lists per repository, bounded pages | anonymous or a read-only token of that host; not counted | queued and running workflow runs per workflow | 5 minutes |
+| X-201 | `.github/workflows/agent-core-dev.yaml` | build-and-push / Notify infrastructure to pull :beta | gh CLI | `gh api repos/{repo}/dispatches` (POST) | `workflow_dispatch` only (the step is skipped on a push) | once per run | secret `DISPATCH_TOKEN` (note 10); not counted | tells another repository that an image exists | none (write) |
+| X-202 | `.github/workflows/agent-core-prd.yaml` | build-and-push / Notify infrastructure to pull :latest | gh CLI | `gh api repos/{repo}/dispatches` (POST) | `workflow_dispatch` only (the step is skipped on a push) | once per run | secret `DISPATCH_TOKEN` (note 10); not counted | tells another repository that an image exists | none (write) |
+| X-203 | `.github/workflows/auto-release-pr.yaml` | create-release-pr / Open the missing release pull requests | git | `git fetch --filter=tree:0 origin +refs/heads/*` | push to `develop` or `staging`, `workflow_dispatch` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the commit graph of every branch | current at the judgment |
+| X-204 | `.github/workflows/auto-release-pr.yaml` | create-release-pr / Open the missing release pull requests | gh CLI | `gh pr list --base {base} --head {head} --state open` | push to `develop` or `staging`, `workflow_dispatch` | once or twice per branch pair, two pairs | workflow `GITHUB_TOKEN` (note 3); not counted | whether the release pull request is open | current at the judgment |
+| X-205 | `.github/workflows/auto-release-pr.yaml` | create-release-pr / Open the missing release pull requests | gh CLI | `gh pr create --draft` | push to `develop` or `staging`, `workflow_dispatch` | at most once per branch pair | workflow `GITHUB_TOKEN` (note 3); not counted | opens the release pull request | none (write) |
+| X-206 | `.github/workflows/ci-after-review-1.yml` | dispatch / Check the Review 1 comment of the head and dispatch the light checks | gh CLI | `gh api repos/{repo}/pulls/{n}` | `issue_comment` created, `workflow_dispatch` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | head, branch, base, draft, labels | current at the judgment |
+| X-207 | `.github/workflows/ci-after-review-1.yml` | same job and step | gh CLI | `gh api repos/{repo}/issues/comments/{id}` | `issue_comment` created | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the comment as GitHub stores it | current at the judgment |
+| X-208 | `.github/workflows/ci-after-review-1.yml` | same job and step | gh CLI | `gh api --paginate repos/{repo}/issues/{n}/comments?per_page=100` | `workflow_dispatch` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the Review 1 comments of the head | current at the judgment |
+| X-209 | `.github/workflows/ci-after-review-1.yml` | same job and step | gh CLI | `gh api repos/{repo}/collaborators/{login}/permission` | `issue_comment` created, `workflow_dispatch` | per Review 1 comment of the head | workflow `GITHUB_TOKEN` (note 3); not counted | write permission of the poster | current at the judgment |
+| X-210 | `.github/workflows/ci-after-review-1.yml` | same job and step | gh CLI | `gh api --paginate repos/{repo}/pulls/{n}/files?per_page=100` | `issue_comment` created, `workflow_dispatch` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | changed paths to choose the light checks | current at the judgment |
+| X-211 | `.github/workflows/ci-after-review-1.yml` | same job and step | gh CLI | `gh api repos/{repo}/contents/.github/workflows/{file}?ref={head}` (raw) | `issue_comment` created, `workflow_dispatch` | per light workflow, up to two | workflow `GITHUB_TOKEN` (note 3); not counted | the inputs the head's workflow declares | immutable |
+| X-212 | `.github/workflows/ci-after-review-1.yml` | same job and step | gh CLI | `gh api repos/{repo}/actions/workflows/{file}/runs?event=workflow_dispatch&head_sha={head}` | `issue_comment` created, `workflow_dispatch` | per light workflow, up to two | workflow `GITHUB_TOKEN` (note 3); not counted | whether the head was dispatched already | current at the judgment |
+| X-213 | `.github/workflows/ci-after-review-1.yml` | same job and step | gh CLI | `gh workflow run {file} --ref {branch} -f head={sha}` | `issue_comment` created, `workflow_dispatch` | per light workflow, up to two | workflow `GITHUB_TOKEN` (note 3); not counted | dispatches the light check | none (write) |
+| X-214 | `.github/workflows/platform-release-gate.yml` | gate / Judge the release pull request and post the release gate statuses | gh CLI | `gh api --paginate repos/{repo}/pulls?state=open&base=main&head={owner}:staging` | the five events of the gate (section 5) | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the open release pull request | current at the judgment |
+| X-215 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api repos/{repo}/actions/workflows/platform-release-gate.yml/runs?{status}&per_page=100` | the five events of the gate (section 5) | three per run and two more per 3 seconds while older runs judge | workflow `GITHUB_TOKEN` (note 3); not counted | older and newer runs of the gate itself | seconds |
+| X-216 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api --paginate repos/{repo}/actions/runs/{id}/jobs?filter=latest` | the five events of the gate (section 5) | per gate run examined and per suite run judged | workflow `GITHUB_TOKEN` (note 3); not counted | jobs and conclusions of a run | current at the judgment |
+| X-217 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api repos/{repo}/actions/workflows/{file}/runs?head_sha={head}&per_page=100` | the five events of the gate (section 5) | per workflow of the gate, seven workflows | workflow `GITHUB_TOKEN` (note 3); not counted | the runs of the release head | current at the judgment |
+| X-218 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api --paginate repos/{repo}/issues/{n}/comments?per_page=100` | the five events of the gate (section 5) | once per release pull request | workflow `GITHUB_TOKEN` (note 3); not counted | the release record comments | current at the judgment |
+| X-219 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api repos/{repo}/collaborators/{login}/permission` | the five events of the gate (section 5) | per poster of a record comment | workflow `GITHUB_TOKEN` (note 3); not counted | permission of a record's poster | current at the judgment |
+| X-220 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api repos/{repo}/commits/{sha}/status?per_page=100` | the five events of the gate (section 5) | once per release head | workflow `GITHUB_TOKEN` (note 3); not counted | the statuses already posted | current at the judgment |
+| X-221 | `.github/workflows/platform-release-gate.yml` | same job and step | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | the five events of the gate (section 5) | per status that changed | workflow `GITHUB_TOKEN` (note 3); not counted | posts a release gate status | none (write) |
+| X-222 | `.github/workflows/platform-release-suites.yml` | report-test / Let the release gate judge the suite | gh CLI | `gh api repos/{repo}/contents/.github/workflows/platform-release-gate.yml?ref=main` | `workflow_dispatch` of the release suites | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | whether the gate on main can be dispatched | current at the judgment |
+| X-223 | `.github/workflows/platform-release-suites.yml` | report-test / Let the release gate judge the suite | gh CLI | `gh api -X POST repos/{repo}/actions/workflows/platform-release-gate.yml/dispatches` | `workflow_dispatch` of the release suites | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | dispatches the release gate | none (write) |
+| X-224 | `.github/workflows/platform-release-suites.yml` | report-platform-runner / Let the release gate judge the suite | gh CLI | `gh api repos/{repo}/contents/.github/workflows/platform-release-gate.yml?ref=main` | `workflow_dispatch` of the release suites | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | whether the gate on main can be dispatched | current at the judgment |
+| X-225 | `.github/workflows/platform-release-suites.yml` | report-platform-runner / Let the release gate judge the suite | gh CLI | `gh api -X POST repos/{repo}/actions/workflows/platform-release-gate.yml/dispatches` | `workflow_dispatch` of the release suites | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | dispatches the release gate | none (write) |
+| X-226 | `.github/workflows/platform-release-suites.yml` | report-platform-web / Let the release gate judge the suite | gh CLI | `gh api repos/{repo}/contents/.github/workflows/platform-release-gate.yml?ref=main` | `workflow_dispatch` of the release suites | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | whether the gate on main can be dispatched | current at the judgment |
+| X-227 | `.github/workflows/platform-release-suites.yml` | report-platform-web / Let the release gate judge the suite | gh CLI | `gh api -X POST repos/{repo}/actions/workflows/platform-release-gate.yml/dispatches` | `workflow_dispatch` of the release suites | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | dispatches the release gate | none (write) |
+| X-228 | `.github/workflows/platform-release-suites.yml` | report-platform-web-e2e / Let the release gate judge the suite | gh CLI | `gh api repos/{repo}/contents/.github/workflows/platform-release-gate.yml?ref=main` | `workflow_dispatch` of the release suites | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | whether the gate on main can be dispatched | current at the judgment |
+| X-229 | `.github/workflows/platform-release-suites.yml` | report-platform-web-e2e / Let the release gate judge the suite | gh CLI | `gh api -X POST repos/{repo}/actions/workflows/platform-release-gate.yml/dispatches` | `workflow_dispatch` of the release suites | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | dispatches the release gate | none (write) |
+| X-230 | `.github/workflows/platform-pr-check.yml` | check / The release build checks of the web client | git | `git fetch --no-tags --depth=1 origin refs/heads/develop` | `workflow_dispatch` on a feature branch | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the tip of develop to compare paths | current at the judgment |
+| X-231 | `.github/workflows/platform-release-source.yml` | source / The head has one merge base with the base branch | git | `git fetch origin +refs/heads/{base}` | `pull_request` into `staging` or `main` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | the base branch for the ancestry check | current at the judgment |
+| X-232 | .github/workflows/ (ten workflow files) | every job step `actions/checkout` | git | `git fetch` of the run's commit (19 steps, note 11) | each run of the workflow | once per job | workflow `GITHUB_TOKEN` (note 3); not counted | the working tree of the job | immutable |
+
+Notes:
+
+1. The guard token is the token the caller of the guard command line puts into `GH_TOKEN` or `GITHUB_TOKEN` (`_token_from_env` in `a38_guard.py`): in a workflow of an adopting repository the workflow token or the installation token of that repository's guard App, on a developer's machine a person's token.
+   The guard prints its own request count per endpoint family at the end of a run (`_print_api_cost`); nothing reports it to the hub.
+2. The device `gh` login is the account the `gh` program is signed in with on the device that runs the legacy `agent` command line, either the ambient login or the `gh` configuration directory of one account of `github-accounts.json` (`Account.runner`).
+   It spends that account's personal budget (REST, GraphQL or search, as the endpoint decides), and `git` over HTTPS uses the same login as its credential helper.
+3. The workflow `GITHUB_TOKEN` is the installation token GitHub issues to each job, with its own budget per repository; the workflow's `permissions` block bounds what it may do.
+4. These scripts read `GITHUB_TOKEN` from the environment of the person who runs them and fall back to anonymous requests, which GitHub limits per address.
+5. `agent pr-guard` is `main` of `a38_guard.py`, also started by the composite action `.github/actions/a38-guard` in a workflow of an adopting repository; this repository has no such workflow (section 4).
+   "Runner gate import" marks the rows whose function the runner calls at run time with its own client (section 4).
+6. `agent coordinate --session ID [--follow]` runs one bounded tick per call of each configured worker; a task that waits (for CI, a reply, ready or the merge) is polled every `park_poll_seconds`, 120 seconds by default (`coordinator_config.py`).
+   `agent conflicts --session ID [--once|--follow]` runs one pass over the mandate comments of its repositories per call.
+7. The daemon `agent knock` runs these scans every 60 seconds: pending activities, `pr.merged`, `github pending`, errors and error-fix (README, command list).
+8. The legacy runner (`agent runner ingest`, `dispatch`, `worker`, or `agent runner loop --session ID --interval SECONDS`, 1 to 86400 seconds) repeats ingest, dispatch, supervise and prune at the interval the caller gives.
+9. These developer scripts are listed per function, not per request: `read_org` sends nine requests, `read_repo` nine plus two per branch and one per ruleset, the two probes about twenty each.
+10. `DISPATCH_TOKEN` is a stored token of an account or App that may send a repository dispatch to the repository named in the secret `DISPATCH_REPO`; the step ends without a request when either secret is unset.
+11. `actions/checkout` fetches over Git with the workflow token; Git transfers do not count against the REST budget.
+    The artifact and cache actions talk to the Actions services of the run and are no request to the REST or GraphQL API.
+
+## 4. Live versus legacy
+
+Runs on the platform or in its CI today:
+
+- The workflows of rows X-201 to X-232; they are the CI and release automation of this repository.
+- `scripts/agent_ci_check.py` (row X-191): the commands of `.agent/ci.json`, run by the platform's CI controller in a test VM.
+- `scripts/light_consistency.py` (row X-192): run by `platform-pr-check`.
+- `scripts/release/runner_update.py` (rows X-193 and X-194): run on a device when a release is rolled out.
+- `deploy/monitoring/agent_monitoring/actions_queue.py` (row X-200): a timer of the monitoring host, not of a runner device.
+- The guard modules of `src/agent_cli` that the runner imports (below).
+
+Legacy, or only on a developer's machine:
+
+- The `agent` command line (`agent_cli.main:main`): rows X-072 to X-174.
+  The README names it the local session-store client and names its `watch assigned` path legacy; CONTRIBUTING.md names `src/agent_cli` and `src/agent_core` the legacy suite.
+  Neither the hub nor the runner starts `gh`: `rg -l 'gh (pr|api|workflow|run)' src/agent_runner src/agent_hub` finds no Python file.
+- The guard command line `agent pr-guard` and the composite action `.github/actions/a38-guard`: rows X-001 to X-071 with the guard token.
+  CONTRIBUTING.md says that since phase 3 of ADR-871 this repository has no guard workflow and no `a38 pr event`, and `rg 'a38-guard|a38_guard|pr-guard' .github/workflows` finds one line, in `platform-pr-check.yml`, and no step that runs the guard.
+  The action remains for other repositories that still call it; this inventory cannot see their workflows.
+- `scripts/measure_pr_process.py`, `scripts/github_enforcement_inventory.py` and the probes of `scripts/probes/` (rows X-175 to X-190): started by a person.
+- `e2e/platform/live/driver.py` (rows X-195 to X-199): the live test, started by a person against a private test repository; no workflow runs it.
+
+The A38 guard code inside the runner:
+
+- The hub imports nothing of `agent_cli`; `tests/platform/test_import_boundaries.py` forbids it, and the hub holds copies (`src/agent_hub/automerge/rules/guard_copy.py`, `visual_copy.py`, `guard_config.py`, `src/agent_hub/pulls/a38_reviews.py`).
+- The runner imports guard modules at run time: `agent_runner/github/approval_gate.py`, `review_rule.py`, `a38_report.py`, `a38.py`, `text_rules.py`, `review_once.py`, `a38_models.py`, `label_ci.py`, `pull_text.py`, `vendor_names.py`, `automerge.py`, `ci/github.py` and `workvm/full_suite.py`.
+- Most of these imports are parsers and constants that send nothing (`parse_review_block`, `check_comment` with injected facts, `load_pr_guard_config`, `REVIEW_BEGIN`).
+- Three runner modules call guard functions that read GitHub: `approval_gate.py` (`current_pull`, `reviews_sync`, `assess_sync`), `review_rule.py` (`read_sync`) and `a38_report.py` (`reasons_sync`, `gate_reasons`, `order_reasons`).
+- They call `fetch_pull`, `fetch_merge_base`, `collect_comments`, `resolve_trusted_guard_config`, `evaluate_review_gate`, `pull_markdown_and_guard_docs`, `list_pull_files`, `review_rules_bound`, `_head_committed_at`, `_covering_review_heads`, `_active_policy`, `_report_body_outcome` and `assess_pull` with `dry_run=True`.
+- Through these, every read of rows X-001 to X-030 can be sent from the runner; the writes and the lifecycle, approval and drain rows X-031 to X-071 are reached only from `reconcile_pull` and `_run` of the command line, never from the runner.
+- The guard's own exit `GitHubApi` is constructed in one place only, `main` of `a38_guard.py` (`rg 'GitHubApi\(' src`), so the runner never uses it.
+- In the runner the `api` argument is `GateApi` (`agent_runner/github/approval_gate.py`), which answers the same calls on the runner's GitHub client: REST through the client's `request`, GraphQL through `graphql_read`, with the gate's App installation token.
+- Those requests therefore leave through the runner's exit, spend the App's budget and are reported like every other request of the runner's client; the runner part of this inventory counts them, and rows X-001 to X-030 name what they ask.
+
+## 5. Schedules and polling loops
+
+Scheduled workflows:
+
+- `platform-release-gate.yml`: `cron: "7,22,37,52 * * * *"`, every 15 minutes; each tick lists the open release pull requests (row X-214) and judges each one found (rows X-215 to X-221).
+- No other workflow has a `schedule` trigger.
+
+Polling loops in workflow steps:
+
+- `platform-release-gate.yml`, `wait_for_older`: every 3 seconds (`POLL_SECONDS`) it lists the queued and the running gate runs and their jobs (rows X-215 and X-216), then the newer runs (`check_superseded`), for at most 30 seconds on a `pull_request` event and 120 seconds otherwise (`ORDER_WAIT_SECONDS`).
+- `platform-release-gate.yml`, `gh`: a transient failure of a read is retried after 1 second times the attempt number (`RETRY_SECONDS`).
+- `platform-web-e2e.yml`, "Start PostgreSQL 16": a loop with `sleep 1` that waits for the local database and sends nothing to GitHub.
+- `ci-after-review-1.yml` and `auto-release-pr.yaml` have no loop over time.
+
+Timers and loops outside workflows:
+
+- `deploy/monitoring/agent_monitoring/actions_queue.py`: a timer every 5 minutes; two lists of at most two pages per repository and tick, at most 48 reads an hour for one repository by its own account.
+- Legacy `agent knock`: every 60 seconds (note 7); `scan_merged` sends one `gh pr view` per open pull request activity per tick (row X-100).
+- Legacy `agent coordinate --follow`: every tick, and every 120 seconds for a parked task (rows X-146, X-147, X-154, X-155, X-163, X-164).
+- Legacy `agent runner loop`: at the caller's interval; each tick lists the notifications (row X-104).
+- Legacy coordinator login check: at most once per 15 minutes per device (`LOGIN_REUSE_SECONDS`, row X-134).
+- Guard `_await_mergeable` (row X-042): up to 3 re-reads after pauses of 2, 4 and 6 seconds, while GitHub has not computed `mergeable`.
+- Legacy conflict mandate, `read_pull` (row X-124): up to 4 reads while `mergeable` is not computed (`MERGEABLE_ATTEMPTS`).
+- Guard `GitHubApi.request`: a failed `GET` is retried with a growing pause (`GET_RETRIES`, `RETRY_BACKOFF_S`).
+
+## 6. What a webhook event can tell instead
+
+The list is by ID range; "content read" means the answer is file or Git content that no event carries, "write" means the request changes GitHub.
+
+Guard and review modules:
+
+- X-001: no event; the token's own account, stable, read once.
+- X-002, X-023, X-042, X-050 to X-052, X-056, X-057, X-062, X-066, X-069: `pull_request` (head, base, draft, state, labels); the `mergeable` field of X-042 is in no event and stays a read.
+- X-003: `push` (the commits of a branch) for a branch of the same repository; a fork's commits stay a read.
+- X-004, X-007 to X-011, X-020, X-026, X-027, X-030: content read.
+- X-005, X-022, X-025: no event (a comparison of two commits); content read.
+- X-006: `push` to the default branch.
+- X-012: `issue_comment` (created, edited, deleted).
+- X-013, X-016, X-028: `member` and `team` events tell a change of access; the effective permission stays a read.
+- X-014: `pull_request` (`ready_for_review`, `converted_to_draft`) with its sender and time.
+- X-015: `pull_request_review`.
+- X-017: `pull_request` and `push` tell that the head changed, not the file list; content read.
+- X-018: `pull_request_review_thread` and `pull_request_review_comment`.
+- X-019, X-021, X-024, X-029: `push` carries each commit with its time for a branch of the repository; else content read.
+- X-031, X-047: `status`.
+- X-032 to X-038, X-043, X-048, X-059, X-064, X-071: write.
+- X-039, X-041, X-054, X-065: `pull_request` (the set of open pull requests and their head branches).
+- X-040: `pull_request` together with `push` (which pull requests hold a commit).
+- X-044, X-053, X-058, X-060, X-063, X-068, X-070: `workflow_run`.
+- X-045: `check_run` and `check_suite`.
+- X-046: `workflow_job`.
+- X-049: no event tells `mergeable`; a read.
+- X-055: `pull_request` (`synchronize` carries `before` and `after`).
+- X-061: `deployment_review` and `workflow_run` (a run that waits).
+- X-067: `repository` (visibility, default branch).
+
+Legacy command line:
+
+- X-072, X-075, X-107, X-116, X-143, X-158: `repository` (visibility, default branch).
+- X-073: `push` to the default branch.
+- X-074: content read.
+- X-076, X-077, X-080, X-085, X-088, X-100, X-106, X-109, X-124, X-125, X-147, X-152, X-154, X-156, X-159, X-161 to X-163, X-170, X-171, X-174: `pull_request`; mergeability and the checks rollup stay reads.
+- X-078, X-079, X-081, X-082, X-149: content read (a commit or a comparison of two commits).
+- X-083, X-113, X-114, X-117, X-121, X-131, X-132, X-160, X-167 to X-169: content read over Git.
+- X-084, X-089, X-090, X-092, X-095, X-097 to X-099, X-108, X-129, X-130, X-133, X-142, X-151, X-153, X-166, X-172: write.
+- X-086: `check_run` and `status`.
+- X-087, X-096, X-105, X-110, X-122, X-123, X-155: `issue_comment`.
+- X-091, X-101, X-103, X-111, X-115, X-135, X-137, X-139, X-145, X-173: `issues` (opened, edited, assigned, closed).
+- X-093, X-118 to X-120, X-134, X-136: no event; the account or owner itself.
+- X-094, X-150: `pull_request_review`.
+- X-102, X-144: `issues` (`assigned`, with its sender).
+- X-104: the notifications of an account have no webhook; `issue_comment` and `issues` of a repository tell the same mentions.
+- X-112: `issue_comment` and `pull_request_review`.
+- X-126: `branch_protection_rule`.
+- X-127: `push`.
+- X-128: no event for a reaction; a read.
+- X-138: the effective permission of the account stays a read.
+- X-140, X-141: `fork`.
+- X-146: `workflow_run`.
+- X-148: content read (a log).
+- X-157: content read (the file list).
+- X-164: `status`.
+- X-165: `pull_request` (the set of open pull requests).
+
+Scripts, live test and monitoring:
+
+- X-175 to X-181: history reads of a measurement; the stored deliveries hold the same facts only from the day they were first stored.
+- X-182 to X-184: settings of the organization and its repositories; `repository_ruleset`, `branch_protection_rule`, `member`, `team` and `organization` tell changes, the full state stays a read.
+- X-185 to X-190: probes; reads and writes of a test, no event replaces them.
+- X-191 to X-194: content read over Git.
+- X-195 to X-199: cleanup of a test; reads and writes.
+- X-200: `workflow_run` (requested, in progress, completed) tells the queue of a repository whose events the hub receives.
+
+Workflows:
+
+- X-201, X-202: write.
+- X-203: content read over Git.
+- X-204: `pull_request`.
+- X-205: write.
+- X-206: `pull_request`; the triggering `issue_comment` event names only the number.
+- X-207, X-208: `issue_comment`; the event that triggers the run already carries the comment.
+- X-209: the effective permission stays a read.
+- X-210, X-211: content read.
+- X-212: `workflow_run` (requested, with event and head).
+- X-213: write.
+- X-214: `pull_request`.
+- X-215 to X-217: `workflow_run` and `workflow_job`.
+- X-218: `issue_comment`.
+- X-219: the effective permission stays a read.
+- X-220: `status`.
+- X-221: write.
+- X-222, X-224, X-226, X-228: content read.
+- X-223, X-225, X-227, X-229: write.
+- X-230 to X-232: content read over Git.
+
+A workflow cannot read the hub's stored deliveries, so the workflow rows keep their requests unless the platform takes the job over; they spend the workflow token's budget, not the platform's.
+
+## 7. Verdict per row
+
+Each row has exactly one verdict, and a range holds only rows of the same verdict.
+`legacy` comes before `write` and `content`: a write or a Git fetch of code the platform does not run today is `legacy`.
+`runner` comes before `legacy`: a read the runner can send through its own exit is `runner`, although the guard's command line holds the same call site.
+A read of file content through the REST API by a workflow is `outside`, not `content`; `content` is a Git fetch or checkout only.
+
+| IDs | Verdict | Why | What the plan does |
+| --- | --- | --- | --- |
+| X-001 to X-030 | `runner` | live only through the runner's gate, which sends them with its own client | rows R-043 to R-049, B-035, B-043, B-044 and B-062 of the runner parts decide them |
+| X-031 to X-071 | `legacy` | publish, lifecycle, approval and drain of the guard's command line, not run by the platform | not planned |
+| X-072 to X-174 | `legacy` | the legacy `agent` command line with a device's `gh` login, not run by the platform | not planned |
+| X-175 to X-181 | `outside` | a measurement a person starts, with a person's token or none | not planned |
+| X-182 to X-184 | `outside` | a settings inventory a person starts, with a person's token or none | not planned |
+| X-185 to X-190 | `outside` | probes a person starts, with a supplied App key or a person's token | not planned |
+| X-191 to X-194 | `content` | Git fetches of code for a check run and for a release update | stays |
+| X-195 to X-199 | `outside` | cleanup of the live test with the test account's token | not planned |
+| X-200 | `outside` | the monitoring host's reads; `workflow_run` carries queued and running runs | stays; a candidate if the platform takes the job over |
+| X-201 to X-202 | `write` | a repository dispatch to another repository | stays |
+| X-203 | `content` | a Git fetch of the commit graph | stays |
+| X-204 | `outside` | workflow token; `pull_request` carries the open release pull request | stays; a candidate if the platform takes the job over |
+| X-205 | `write` | opens the release pull request | stays |
+| X-206 | `outside` | workflow token; `pull_request` carries head, base, draft and labels | stays; a candidate if the platform takes the job over |
+| X-207 to X-208 | `outside` | workflow token; `issue_comment` carries the comments | stays; a candidate if the platform takes the job over |
+| X-209 to X-211 | `outside` | workflow token; no event carries a permission, a file list or a file | not planned |
+| X-212 | `outside` | workflow token; `workflow_run` carries the dispatched runs of a head | stays; a candidate if the platform takes the job over |
+| X-213 | `write` | dispatches a light check | stays |
+| X-214 | `outside` | workflow token; `pull_request` carries the open release pull request | stays; a candidate if the platform takes the job over |
+| X-215 to X-217 | `outside` | workflow token; `workflow_run` and `workflow_job` carry runs and jobs | stays; a candidate if the platform takes the job over |
+| X-218 | `outside` | workflow token; `issue_comment` carries the release record comments | stays; a candidate if the platform takes the job over |
+| X-219 | `outside` | workflow token; no event carries the effective permission | not planned |
+| X-220 | `outside` | workflow token; `status` carries the statuses of the head | stays; a candidate if the platform takes the job over |
+| X-221 | `write` | posts a release gate status | stays |
+| X-222 | `outside` | workflow token; a file read through the API that no event carries | not planned |
+| X-223 | `write` | dispatches the release gate | stays |
+| X-224 | `outside` | workflow token; a file read through the API that no event carries | not planned |
+| X-225 | `write` | dispatches the release gate | stays |
+| X-226 | `outside` | workflow token; a file read through the API that no event carries | not planned |
+| X-227 | `write` | dispatches the release gate | stays |
+| X-228 | `outside` | workflow token; a file read through the API that no event carries | not planned |
+| X-229 | `write` | dispatches the release gate | stays |
+| X-230 to X-232 | `content` | Git fetches and checkouts of code in workflow jobs | stays |
+
+The runner rows are in [runner-operations.md](runner-operations.md) (R-043 to R-049: the guard's reads for a review or report comment) and in [runner-background.md](runner-background.md) (B-035, B-043, B-044 and B-062 with its notes 6 and 7: the review facts, the approval gate and Review 1 of the CI controller).
+The runner sends them through two bridges, `GuardApi` (`agent_runner/github/a38.py`) and its subclass `GateApi`; section 4 above names only the second.
+Their verdicts under section 3.3 of the ADR are given there, with section 5 of the ADR for the reads that stay (merge state, file lists, comparisons, contents, effective permission).
+
+Counts:
+
+- `runner`: 30 rows (X-001 to X-030).
+- `legacy`: 144 rows (X-031 to X-174).
+- `outside`: 41 rows, of which 13 are candidates (X-200, X-204, X-206 to X-208, X-212, X-214 to X-218, X-220).
+- `content`: 8 rows.
+- `write`: 9 rows.
+- Together 232 rows.
+
+Candidates outside the plan:
+
+- The release gate (`platform-release-gate.yml`, X-214 to X-218 and X-220).
+  Requests per run: `4 + G + P × (3 + B) + R × (W + S + 2 + C)` reads and one write per status that changed.
+  `G` is the number of other gate runs whose jobs are read, `P` the poll rounds of 3 seconds, `B` the gate runs read per round, `R` the open release pull requests (0 or 1), `W` the workflows judged (up to 7), `S` the suite runs whose jobs are read and `C` the record comment posters.
+  A run with one release pull request and no waiting sends at least 13 reads, a cron tick without one at least 4.
+  Trigger: the cron every 15 minutes (96 runs a day), `pull_request` into `main` from `staging`, `issue_comment` with a release record, `workflow_run` of seven workflows on `staging` (requested, in progress, completed) and a manual dispatch.
+  Events that carry its facts: `pull_request`, `workflow_run`, `workflow_job`, `issue_comment`, `status`.
+- The Review 1 gate (`ci-after-review-1.yml`, X-206 to X-208 and X-212).
+  Requests per run: `3 + C + 2 × L` reads and `L` dispatches, with `C` Review 1 comments of the head whose poster is checked and `L` light workflows the change touches (at most 2).
+  Trigger: `issue_comment` created with a defect-free Review 1 block, or a manual dispatch.
+  Events that carry its facts: `pull_request`, `issue_comment`, `workflow_run`; the permission, the file list and the workflow file stay reads.
+- The release pull request automation (`auto-release-pr.yaml`, X-204).
+  Requests per run: 2 to 4 list reads (one per branch pair, one more after a failed create) and at most 2 creates.
+  Trigger: a push to `develop` or `staging`, or a manual dispatch.
+  Event that carries its fact: `pull_request`.
+- The Actions queue exporter of the monitoring host (`actions_queue.py`, X-200), no workflow but the same kind of reader.
+  Requests per tick: 2 to 4 reads per repository (two lists of at most two pages).
+  Trigger: a timer every 5 minutes.
+  Event that carries its facts: `workflow_run`.

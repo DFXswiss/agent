@@ -2,7 +2,8 @@
 
 - `listed`: while the switch `open_pull_guard` is on, every order `notice` or `start` (`agent_hub.openpulls.store`)
   that is not delivered and whose session is its open task's newest main session, runs on the requesting device and has
-  ended its turn (`idle`, `suspended`), while the order still holds (`_OPEN`), with the hub's text (`text`).
+  ended its turn (`idle`, `suspended`), while the order still holds (`_OPEN`), with the hub's text (`text`; for an
+  order with `review2_model` it asks for a new Review 2 of the head with that model, ADR-1882 decision 8 as amended).
   `prompt_id` is derived from the order and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated
   hand-over is the same prompt and the guest takes it once.
 - `outcome`: `delivered` sets the order's `delivered_at` and `delivered_by` once, audited `pr.unattended` with the step
@@ -39,7 +40,7 @@ RULE = "This is a notice of the platform, not an instruction of a person."
 LABEL = "waits-for:<their GitHub login>"
 """The person-wait label as the text names it (`agent_hub.openpulls.store.LABEL_PREFIX` and the person's login)."""
 _OPEN = (
-    "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name FROM hub.session s"
+    "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model FROM hub.session s"
     " JOIN hub.core_pull_order o ON o.session_id = s.id AND o.delivered_at IS NULL AND o.kind IN ('notice', 'start')"
     " JOIN hub.task t ON t.id = o.task_id AND t.state <> 'closed' JOIN hub.core_repo r ON r.id = o.repo_id"
     " JOIN hub.core_pull p ON p.repo_id = o.repo_id AND p.number = o.number AND p.state = 'open'"
@@ -74,10 +75,31 @@ _HANDED_LOCKED = _HANDED + " FOR UPDATE OF o"
 same order waits for the first and then finds it delivered."""
 
 
-def text(kind: str, repo: str, number: int, head_sha: str) -> str:
-    """The prompt of an order (module docstring): what is open, what the session does, and how a person-wait is
-    recorded so the platform leaves the pull request alone."""
-    opened = f"Pull request {repo}#{number} (head {head_sha[:12]}) of this task is open and no session works on it."
+def _work(review2_model: str | None) -> str:
+    """What the session does now: continue the pull request to its finished state, or, for an order of a head whose
+    Review 2 names another model (`agent_hub.openpulls.store.review2_due`, ADR-1882 decision 8), run Review 2 again
+    with the model the hub decides for the base."""
+    if review2_model is None:
+        return (
+            "Continue it now to its finished state as the repository's rules say: fix what is open, run its reviews,"
+            " get its checks green and leave it ready for the merge; when it is no longer wanted, close it on GitHub"
+            " with a comment that says why.\n"
+        )
+    return (
+        "Its Review 2 of this head names another model than the one the platform now requires for Review 2 into its"
+        f" base, `{review2_model}`, so the merge refuses it, also when this task finished its reviews (ADR-1882).\n"
+        f"Run Review 2 again for exactly this head now: a review subagent started with the model_id `{review2_model}`"
+        " and the profile `review`, its comment posted for this head as the repository's rules say; then leave the"
+        " pull request ready for the merge. When it is no longer wanted, close it on GitHub with a comment that says"
+        " why.\n"
+    )
+
+
+def text(kind: str, repo: str, number: int, head_sha: str, review2_model: str | None = None) -> str:
+    """The prompt of an order (module docstring): what is open, what the session does (`_work`), and how a
+    person-wait is recorded so the platform leaves the pull request alone."""
+    waits = "no session works on it" if review2_model is None else "it needs a new Review 2"
+    opened = f"Pull request {repo}#{number} (head {head_sha[:12]}) of this task is open and {waits}."
     restarted = (
         " The platform started this session for it, also when the task was closed or its last session had ended."
         if kind == "start"
@@ -85,9 +107,7 @@ def text(kind: str, repo: str, number: int, head_sha: str) -> str:
     )
     return (
         f"{opened}{restarted}\n"
-        "Continue it now to its finished state as the repository's rules say: fix what is open, run its reviews, get"
-        " its checks green and leave it ready for the merge; when it is no longer wanted, close it on GitHub with a"
-        " comment that says why.\n"
+        f"{_work(review2_model)}"
         f"If it truly waits for a person, add the label `{LABEL}` to it: `github.update_pull_request` with `labels` set"
         " to its current labels plus that one (the list replaces every label, so keep `ci` and the others); say in a"
         " comment on it what it waits for, and end your turn: the platform then leaves it alone.\n"
@@ -109,11 +129,11 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> lis
             "kind": KIND,
             "session_id": str(session),
             "prompt_id": str(prompt_id(order, session)),
-            "text": text(kind, str(repo), int(number), str(head)),
+            "text": text(kind, str(repo), int(number), str(head), None if model is None else str(model)),
             "line": LINE,
             "covers": [str(order)],
         }
-        for order, kind, session, number, head, repo in rows
+        for order, kind, session, number, head, repo, model in rows
     ]
 
 
