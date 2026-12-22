@@ -1374,7 +1374,16 @@ The job `capacity.rebalance` also moves idle main sessions where that makes the 
 
 **Eligible** is a yes or a no before the order, never a rank; a device that fails one point is no candidate, whatever
 its score (`core.judge`, the first failed point in this order): (1) **online** and not closed for new sessions
-(above); (2) **keys** - it holds the wraps it needs; (3) **paid** - not a platform device of an organization whose
+(above); (2) **keys** - it holds the wraps it needs; (2a) **a subscription it opens** (task 01a29cae,
+`agent_hub.scheduler.reach`, `load.with_reach`): for a session whose access preference may reach a subscription
+(`auto` or `subscription`, also as the access kind of a pinned combination of the Claude family), a device that opens
+none of the subscriptions the session may run on - the organization's released ones and the owner's own - is no
+candidate while another candidate that is online, holds the keys, meets the minimum runner version, is paid and runs the
+task's model opens one; a device opens a record when it holds its owner's key by the rule of the access decision
+(`eligibility.eligible_owners`) and its runner refused neither the order of it (`runner_refused`, while it holds) nor,
+for a released record, the record itself in the last 15 minutes and since its current version
+(`runner.inbound_rejected` with the source `credential`, e.g. `wrap_unauthorized`); a platform device that reports
+token files counts as one that opens one; when no candidate opens one, all stay as they are; (3) **paid** - not a platform device of an organization whose
 credit is used up; (4) **a fresh score** - its stored score was measured at most 30 seconds, two heartbeat intervals,
 before the hub's clock (`LOAD_FRESH_SECONDS`); the hub never falls back to an older score, another figure or a
 default, so a device that never reported a measurement, a device of a runner release before E-71 and a device whose
@@ -1399,7 +1408,10 @@ found starting or being deleted) and an `OperationFailed` code outside the close
 device did not give the session its work VM; `workvm_unavailable` does not count - the answer when it started nothing because work
 VMs are not switched on, not ready or their volume is away, and to a resume whose start failed while that volume was
 away or its instance could not be confirmed gone, which keeps the VM stopped with its disk; the runner's own alert
-`agent-runner-vm-start-failed` fires on that one); each session counts once, so a session that asks
+`agent-runner-vm-start-failed` fires on that one), and sessions that ended `failed` with `model_access_unavailable`
+or `combination_unavailable` before they ever worked whose newest access decision on that device named no access,
+held no eligible subscription and excluded one as `not_eligible` or `runner_refused` (a start without a model access
+because of the device, task 01a29cae); each session counts once, so a session that asks
 again after failed work VM starts counts once - is no candidate while a device that passed the points before has fewer
 than three; when every such device has that many, all stay eligible.
 Nothing is stored for it:
@@ -1409,7 +1421,8 @@ the hub's textfile reports it per device (`agent_hub_device_start_failures`, ale
 `08-monitoring.md`).
 **The platform's next attempt after a failed start goes to another device**: the attempt of
 ADR-371 (`session.recovery_of`, main sessions only) whose failed session had one of those causes before it ever worked
-avoids that session's device - it is left out of the devices points (1)-(8) found eligible over all candidates while
+(a start without a model access because of the device gets that attempt also when its owner holds no model
+credential, `agent_hub.sessions.recovery`) avoids that session's device - it is left out of the devices points (1)-(8) found eligible over all candidates while
 another of them remains, so avoiding never makes a strained or failing device eligible - and takes it again only when
 none remains (`core.choose(avoid=...)`; the log line ends with `avoided=<device>`).
 A work VM whose start failed is
@@ -1425,7 +1438,7 @@ Every placement writes the hub's log line `scheduler.placed session= device= sco
 candidates=<device>:<score>,… not_eligible=<device>:<reason>,…` (INFO on the logger `agent_hub.scheduler`, which the
 hub's log configuration writes to stderr): `candidates` names every eligible device with the score the decision used,
 in the order of the decision (the first one is the chosen device); `not_eligible` every other device of the workgroup
-with the first point it failed on - `offline`, `keys`, `unpaid`, `none` (it never reported a score),
+with the first point it failed on - `offline`, `keys`, `subscriptions` (point 2a), `unpaid`, `none` (it never reported a score),
 `stale(<seconds>)`, `full`, `refused`, `strained(<strains joined by +>)`, `failing(<start failures>)` - or `-`.
 In the same transaction the hub decides the model access of the session it places, and of every child session it
 creates (ADR-818 §1, §8; `agent_hub.models.access`): the access order in `hub.session_access`, the decision with every
@@ -1573,6 +1586,12 @@ score is fresh at the hub's clock, so no client judges the age a second time; `a
 and `session_limit` (an older runner's `sessions_per_vm`, null without a limit).
 The former `cpu_use` (the load
 average against the admission's bound) is removed; a row that carries it is invalid.
+The rows of `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` also carry `start_failures`
+`{count, failing, threshold, window_seconds}` (rule E-78 point 6, task 01a29cae, `agent_hub.scheduler.health.state_json`):
+the starts that failed on the device in the hub's window - also a start without a model access because of the device,
+whose access decision excluded a subscription because the device does not hold its owner's key or its runner refused
+the record - and whether they take the device out of the placement of new sessions (`failing`, from `threshold` on,
+while another eligible device fails less); an older hub does not send it.
 
 **Short and room (ADR-631 §1).**
 The scheduler places a *new* session; what a task already has stayed on its device

@@ -113,7 +113,7 @@ from agent_hub.features import MAC_BOOKING, MULTI_AGENT, VM_CLASSES, Switches
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
-from agent_hub.scheduler import diskroom, health, occupancy, settings
+from agent_hub.scheduler import diskroom, health, occupancy, reach, settings
 from agent_hub.scheduler.core import (
     NO_DEVICE,
     OTHER,
@@ -422,8 +422,35 @@ def with_monitor_keys(
 
 def usable(item: Candidate) -> bool:
     """Whether the scheduler may choose the candidate on the points that do not depend on its room: online, with the
-    keys, at the minimum runner version, paid and running the task's model (`agent_hub.scheduler.core`, points 1-3)."""
-    return item.online and item.keys and not item.below_minimum and not item.unpaid and item.runs_model
+    keys, opening a subscription the session may run on, at the minimum runner version, paid and running the task's
+    model (`agent_hub.scheduler.core`, points 1-3)."""
+    return item.online and item.keys and item.reaches and not item.below_minimum and not item.unpaid and item.runs_model
+
+
+def with_reach(
+    connection: Connection,
+    found: list[Candidate],
+    wg_id: UUID | str,
+    owner: UUID | str | None,
+    *,
+    task: UUID | str | None,
+    now: datetime,
+) -> list[Candidate]:
+    """The candidates for a new session of `owner` (of `task`, None before the task is stored): when the session may
+    run on a subscription, a device that opens none of the subscriptions it may run on counts with `reaches` False
+    (`agent_hub.scheduler.reach`, point 2a of `agent_hub.scheduler.core`, task 01a29cae) - only while a candidate the
+    scheduler can choose (`usable`) opens one; else the candidates stay as they are, so the session never waits for a
+    device that may never come. Unchanged without an owner and for a single candidate (there is nothing to choose)."""
+    if owner is None or len(found) < 2 or not reach.needs(connection, task, owner):
+        return found
+    org = connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg_id,)).fetchone()
+    if org is None:
+        return found
+    subscriptions = reach.subscriptions(connection, org[0], owner)
+    lacking = reach.lacking(connection, [item.device_id for item in found if usable(item)], subscriptions, now)
+    if not lacking or not any(usable(item) and item.device_id not in lacking for item in found):
+        return found
+    return [replace(item, reaches=False) if item.device_id in lacking else item for item in found]
 
 
 def _monitor_missing(connection: Connection, found: list[Candidate], wg_id: UUID | str, task: UUID | str) -> set[str]:
@@ -624,6 +651,9 @@ def elsewhere(
         rest = [item for item in rest if item.device_id in own]
     # ADR-940 section 5: a monitor's session only where its check's key epochs are held (`with_monitor_keys`)
     rest = with_monitor_keys(connection, rest, wg_id, task_id if session else None)
+    if session:
+        # task 01a29cae: a session only where it can open a subscription it may run on, while a device can
+        rest = with_reach(connection, rest, wg_id, owner, task=task_id, now=now)
     # a task whose program not every runner runs and that has no candidate left: no other device runs the program
     runtime = runtime_of(connection, task_id) if session and not rest else None
     return Inputs(rest, preferred if any(item.device_id == preferred for item in rest) else None, runtime)
@@ -696,4 +726,6 @@ def decide(
         return without_device(connection, wg_id)
     # ADR-940 section 5: a monitor's session only where its check's key epochs are held (`with_monitor_keys`)
     keyed = with_monitor_keys(connection, found.candidates, wg_id, task)
+    # task 01a29cae: only where the session can open a subscription it may run on, while a device can (`with_reach`)
+    keyed = with_reach(connection, keyed, wg_id, owner, task=task, now=now)
     return choose(refreshed(connection, keyed), now=now, preferred=found.preferred)

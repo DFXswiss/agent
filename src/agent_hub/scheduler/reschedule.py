@@ -91,6 +91,8 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
             running = load.with_runtime(connection, owned, runtime)
             # a task whose model is chosen goes only to a device that runs it (ADR-641 section 2)
             running = load.with_model(connection, running, load.task_model(connection, task_id))
+            # task 01a29cae: only where the session can open a subscription it may run on, while a device can
+            running = load.with_reach(connection, running, wg, task.owner_id, task=task_id, now=now)
             # a child's attempt after a refusal for capacity: never on its parent's device, only on a device that runs
             # its own program when it has one (a review child of ADR-1882 on a first-program task, whose task's
             # runtime above names none), and only a placement (`agent_hub.sessions.child_retry`); waiting changes
