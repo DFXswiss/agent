@@ -194,6 +194,8 @@ def test_wrapper_script_runs_limactl_with_a_fixed_environment(tmp_path: Path) ->
     me = subprocess.run(["/usr/bin/id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
     if not accounts._ACCOUNT_RE.fullmatch(me):
         pytest.fail("the test account name is not a valid slot account name")
+    if os.geteuid() < accounts._MIN_UID:  # root and system accounts: no slot account has such a UID
+        pytest.skip("the account running the tests has no UID a slot account can have")
     (tmp_path / me / "lima").mkdir(parents=True)
     fake = tmp_path / "bin" / "limactl"
     fake.parent.mkdir()
@@ -369,6 +371,8 @@ def test_wrapper_reports_the_allocated_kib_of_named_instance_directories_only(tm
     me = subprocess.run(["/usr/bin/id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
     if not accounts._ACCOUNT_RE.fullmatch(me):
         pytest.fail("the test account name is not a valid slot account name")
+    if os.geteuid() < accounts._MIN_UID:  # root and system accounts: no slot account has such a UID
+        pytest.skip("the account running the tests has no UID a slot account can have")
     lima = tmp_path / me / "lima"
     (lima / "vm-a").mkdir(parents=True)
     (lima / "vm-a" / "diffdisk").write_bytes(b"x" * 262144)

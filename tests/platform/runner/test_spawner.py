@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import psycopg
@@ -423,24 +424,34 @@ class _ClosedMeanwhile:
         raise RuntimeError("Event loop is closed")
 
 
+async def _until(condition: Callable[[], bool], within: float = 20.0) -> None:
+    """Poll `condition` every 10 ms; fail the test after `within` seconds instead of spinning."""
+    deadline = asyncio.get_running_loop().time() + within
+    while not condition():
+        assert asyncio.get_running_loop().time() < deadline, "the condition did not come within its deadline"
+        await asyncio.sleep(0.01)
+
+
 def test_a_loop_closed_meanwhile_stops_no_wakeup_and_never_raises_into_the_freeing_run(
-    bound: list[str], no_fork: list[str]
+    bound: list[str], no_fork: list[str], tmp_path: Path
 ) -> None:
     """A wait of a loop that closed while it was still listed: the `run` that frees the place returns its own result
     (red before: `RuntimeError('Event loop is closed')` out of its `finally`), and the waits listed after it are still
-    woken (red before: the wakeups stopped at the closed loop)."""
+    woken (red before: the wakeups stopped at the closed loop). The freeing process ends only once both waits are
+    listed (a flag file), so the order never depends on time."""
     spawner.RUNNING_WAIT_S = 20.0  # the fixture's monkeypatch restores it
     gone = _ClosedMeanwhile()
+    flag = tmp_path / "release"
+    script = f"i=0; while [ ! -e '{flag}' ] && [ $i -lt 2000 ]; do sleep 0.01; i=$((i+1)); done; exit 5"
 
     async def scenario() -> tuple[int, bool]:
-        freeing = asyncio.ensure_future(asyncio.to_thread(spawner.run, [SH, "-c", "sleep 0.3; exit 5"]))
-        while spawner.RUNNING.count() == 0:
-            await asyncio.sleep(0.01)
+        freeing = asyncio.ensure_future(asyncio.to_thread(spawner.run, [SH, "-c", script]))
+        await _until(lambda: spawner.RUNNING.count() == 1)
         with spawner.RUNNING._condition:
             spawner.RUNNING._waiting.append((gone, asyncio.get_running_loop().create_future()))  # type: ignore[arg-type]
         waiting = asyncio.ensure_future(spawner.RUNNING.hold_async(20.0))
-        while len(spawner.RUNNING._waiting) < 2:
-            await asyncio.sleep(0.01)
+        await _until(lambda: len(spawner.RUNNING._waiting) == 2)
+        flag.touch()
         done = await freeing
         token = await waiting
         assert token is not None
