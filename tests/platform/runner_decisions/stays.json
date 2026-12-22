@@ -294,7 +294,6 @@
     },
     "agent_runner.runplace.source": {
       "FOLLOW_POLL": "WV-51",
-      "QUEUE_POLL": "WV-51",
       "STORED_SECONDS": "WV-51"
     },
     "agent_runner.runplace.stream": {

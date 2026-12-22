@@ -303,10 +303,10 @@ Size limits from `04-crypto.md` E8.
   - Columns `expires_at` (the lease, 30 s after the last poll), `retry_at` (when the ticket is judged again: the time of its first poll, then 3 s after each decision) and `target` FK `device` NULL (set while granted).
   - Column `disk_mib` NULL: the disk of the size, derived like `memory_mib`; NULL on a ticket written before migration `20261218034512_work_start_reason` until its next poll.
   - Column `reason` NULL CHECK in (`turn`,`busy`,`disk`,`moving`,`refused`,`ineligible`): why the ticket has no grant at its latest judgement; NULL while granted or not judged yet.
-    A grant, also the placement of a run, overwrites it without a history row of its own: `work_start_history` watches only `target` and `closed_at`.
+    A grant, also the placement of a run, and a judgement that names another reason overwrite it; `work_start_history` keeps the old value (hub migration `20261222151509_work_start_history_reason`).
     `ineligible` (hub migration `20261219103000_run_placement`): no device of the workgroup may take the placed run now (keys, feature, version, a refusal within the hold).
   - Column `yield_pool` boolean NOT NULL DEFAULT false: the open grant orders the caller's ready agent pool VMs to give their disk (`grant_yield`), and a renewal answers the same order.
-  - Column `granted_at` timestamptz NULL (hub migration `20261219213156_work_start_granted_at`, #1855): when the ticket was granted; a ticket judged again loses it, a closed one keeps it.
+  - Column `granted_at` timestamptz NULL (hub migration `20261219213156_work_start_granted_at`, #1855): when the ticket was granted; a ticket judged again loses it (its old value kept in `row_history` since hub migration `20261222151509_work_start_history_reason`), a closed one keeps it.
     The hub counts the disk of every grant its device's last measurement does not hold (`agent_hub.scheduler.diskroom.reservations`, `contracts/changes/DISK-MEASURED.md`).
   - Partial index `work_start_granted_at` (`caller`,`granted_at`) WHERE `granted_at` IS NOT NULL: a device's grants since a time, by one probe (built concurrently, hub migration `20261219213157_work_start_granted_at_index`, ADR-1191).
   - Partial index `work_start_waiting_caller` (`caller`,`created_at`) WHERE `closed_at` NULL AND `target` NULL: the device monitoring's count (WORK-DISK).
@@ -315,7 +315,8 @@ Size limits from `04-crypto.md` E8.
   - Partial indexes `work_start_waiting` (`seq`) WHERE `closed_at` NULL AND `target` NULL (the waiting tickets in their order) and `work_start_granted` (`target`,`expires_at`) WHERE `closed_at` NULL AND `target` NOT NULL (the open grants of a device, which count in its occupancy and bookings).
   - Writer gets `SELECT, INSERT, UPDATE` and USAGE on the sequence `work_start_seq_seq`, no DELETE ([E-66](../KONZEPT.md#e-66)): a closed or lapsed ticket stays as a row.
   - History trigger `work_start_history` (hub migration `20261218024906_work_start_history`): a changed grant or close keeps the old `target` and `closed_at` in `row_history`, selected by the session.
-  - The trigger fires only when `target` or `closed_at` changes (`WHEN` condition), so a poll that only renews the lease or moves the retry time calls no trigger function.
+    Since hub migration `20261222151509_work_start_history_reason` it also keeps the old `reason`, `memory_mib` and `granted_at` that a grant, a placement or a new judgement overwrites.
+  - The trigger fires only when `target`, `closed_at`, `reason`, `memory_mib` or `granted_at` changes (`WHEN` condition), so a poll that only renews the lease or moves the retry time, and a judgement that names the same reason again, call no trigger function.
   - Export: the rows go with the session's org (`agent_hub.backup.tables`, `SESSION_ROWS`).
   - Notes: written only by `POST /v1/device/work-start` (`agent_hub.capacity.starts.dispatch`, 03-api.md §6.1, 13-work-vm.md §2): a `poll` creates the ticket or renews its lease, a `refuse` gives a grant back, a `close` (or a session that ended, or a closed task) sets `closed_at`; a lease that lapsed without a close is taken up again by the next poll without its old grant.
 - Table: `run_placement` (rule E-92, ADR-1776, hub migration `20261219103000_run_placement`)
@@ -1853,7 +1854,7 @@ The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) colum
 (– `package_ct`), `mailbox_use`, `mailbox_write`, `personal_rules_use`, `vault_send`, `github_app`, `github_default`, `github_enablement`,
 `agent_profile`, `dfx_issuer`, `dfx_key` (– `envelope`), `device` (w every column but its key, `updated_at`,
 `enrolled_at`, `load_score` and `load_measured_at`: those two are a copy of the newest row of `device_load` [AO]), `vm` (every column, also a `SET NULL` by a foreign key),
-`work_start` (update only, w `target`, `closed_at`, only when one of them changed; `20261218024906_work_start_history`),
+`work_start` (update only, w `target`, `closed_at`, `reason`, `memory_mib`, `granted_at`, only when one of them changed; `20261218024906_work_start_history`, `20261222151509_work_start_history_reason`),
 `run_placement` (update only, w `state`, `target`, only when one of them changed; `20261219103000_run_placement`),
 `session` (w the placement: `device_id`,
 `vm_id`, `estimate_ms`, `placed_at`, `wait_until`, `wait_at`, `github_wait_until`, `github_wait_at`, `not_before`,

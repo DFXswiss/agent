@@ -301,13 +301,11 @@ def place(
         ),
     )
     # the ticket's time lives one attempt lease (`source_gone`), its grant until `accepted`; the grant clears the wait
-    # reason as every grant does (`agent_hub.capacity.starts` binds it the same way). `work_start_history` keeps only
-    # the old `target` of this update (`hub.keep_row` keeps the changed watched columns): the wait reason and the size
-    # it overwrites are not kept, as for every other grant of a work start; bound as a value, like that grant, the
-    # overwrite is not seen by the static check of E-66 either (an open question for every grant, named in ADR-1776)
+    # reason as every grant does, and `work_start_history` keeps the old grant, reason and size it overwrites
+    # (migration 20261222151509_work_start_history_reason)
     connection.execute(
-        "UPDATE hub.work_start SET target = %s, memory_mib = %s, reason = %s, expires_at = %s WHERE seq = %s",
-        (target, memory_mib, None, expires, work_start),
+        "UPDATE hub.work_start SET target = %s, memory_mib = %s, reason = NULL, expires_at = %s WHERE seq = %s",
+        (target, memory_mib, expires, work_start),
     )
     return Attempt(
         attempt_id,

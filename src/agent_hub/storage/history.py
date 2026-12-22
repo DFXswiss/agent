@@ -372,13 +372,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
         # the work VM starts of a session (WORK-START, 20261218024906_work_start_history): the table is the only record
         # of a ticket's grant and close (no audit row per poll, audit/generic_routes.py), so an overwritten grant is
-        # kept; the trigger fires only for a change of the grant or the close (`changed`), so a poll that only renews
+        # kept, and the wait reason, the size and the grant time a grant, a placement or a new judgement overwrites
+        # (20261222151509_work_start_history_reason); the trigger fires only for a change of one of them (`changed`), so
+        # a poll that only renews
         # the lease or moves the retry time calls no trigger function (M44); the hub deletes no row
         "work_start": (
             Kept(
                 (("session", "session_id"),),
                 ("seq",),
-                watched=("target", "closed_at"),
+                watched=("target", "closed_at", "reason", "memory_mib", "granted_at"),
                 events="UPDATE",
                 changed=True,
             ),

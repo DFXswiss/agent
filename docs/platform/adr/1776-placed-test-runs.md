@@ -118,5 +118,4 @@ Open gaps of ADR-1774 section 5, each its own change: V1 (the development work V
 
 - Deploy order: the hub first, then the runners (contracts/changes/ADR-1776.md); a rolled back hub sends no `run_placements`, and the runners keep their earlier path until it comes back.
 - The record `hub.run_placement` holds metadata only and is never deleted (E-66); the old values of its `state` and `target` are kept in `hub.row_history`.
-- Open for every grant of a work start, not only a placed run's: a grant overwrites the ticket's wait `reason` (and the placement its `memory_mib`) without a history row, since `work_start_history` watches only `target` and `closed_at`, and the value is bound as a parameter, which the static check of E-66 (`test_every_delete_and_overwrite_of_the_hub_is_kept`) does not see.
-  Keeping them needs a new migration of that trigger, a decision outside this change.
+- A grant of a work start, a placed run's included, overwrites the ticket's wait `reason`, a placement its `memory_mib`, and a new judgement its `granted_at`: `work_start_history` watches them since migration `20261222151509_work_start_history_reason`, so their old values are kept in `hub.row_history` (E-66) and the static check of E-66 sees the overwrites as kept.
