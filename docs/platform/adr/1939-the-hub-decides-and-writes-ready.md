@@ -7,9 +7,10 @@ Moves the Ready rule of [ADR-1298](1298-no-ready-before-review-1-and-review-2.md
 - Deviates from DESIGN.md: no
 - Summary: When a pull request may leave draft is decided by the hub from its own facts, and the hub's own writer marks it ready; a runner only names the target in plaintext and writes no Ready.
   The check is gated on the runner feature `ready.hub`, so the hub and the runners may be released in any order: an older runner, which still decides Ready with its own rule, registers as before and is never refused; the hub's minimum runner version does not change (`MINIMUM` 6).
-  The runner's own version rises to 10 (`RUNNER_VERSION`, `runner_version.RAISES[10]`, ADR-1932 section 1: it
-  carries out something an older runner does not); develop took 8 (ADR-1417), and 9 stays reserved for #1970
-  (`runner_version.RESERVED`, the orchestrator's order of the open raises #1970, #1939, #1966).
+  The runner's own version rises to 12 (`RUNNER_VERSION`, `runner_version.RAISES[12]`, ADR-1932 section 1: it
+  carries out something an older runner does not); develop took 8 (ADR-1417), and 9 to 11 stay reserved for #1970,
+  #1968 and #1965 (`runner_version.RESERVED`, the orchestrator's order of the open raises #1970 9, #1968 10, #1965 11,
+  #1939 12, #1966 13).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -273,7 +274,7 @@ A runner of this change ignores an older hub's `ready` order and hands its `read
 
 The hub cannot see the parameters of an older runner's operation, so H3e is gated on the feature (`compat.FACTS`
 `GATED`, as `review_once` of ADR-1145): a registration without `ready_target` from a runner that did not announce
-`ready.hub` - versions 6 to 9 (before this change; this change is version 10) - is decided exactly as before, never
+`ready.hub` - versions 6 to 11 (before this change; this change is version 12) - is decided exactly as before, never
 refused and never `runner_outdated`; such a
 runner still enforces its own old Ready rule on the device, the state before this change, which the runner release of
 this change removes.

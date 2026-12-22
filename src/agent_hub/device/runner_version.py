@@ -92,16 +92,18 @@ RAISES: dict[int, Raise] = {
         RULE,
         "a runner of version 7 ignores the turn rules of task_modes and reads a core pull request from GitHub",
     ),
-    10: Raise("ADR-1939", RULE, "a runner of version 9 decides and writes Ready itself and names no ready_target"),
+    12: Raise("ADR-1939", RULE, "a runner of version 11 decides and writes Ready itself and names no ready_target"),
 }
 """The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are
 history, which the minimum of 6 covers anyway. A new runner version adds its entry here; the test of the rule refuses a
 `MINIMUM` whose entry is not `VM`."""
 RESERVED: dict[int, str] = {
     9: "#1970 (P9b)",
+    10: "#1968",
+    11: "#1965",
 }
 """Runner versions an open pull request holds while a later one is merged before it (the orchestrator's order of the
-open raises: #1970 9, #1939 10, #1966 11 - whichever merges first keeps its number): no runner of this release names
+open raises: #1970 9, #1968 10, #1965 11, #1939 12, #1966 13): no runner of this release names
 them, and the pull request that holds one replaces its entry here by its `RAISES` entry. Never the minimum."""
 MINIMUM = 6
 """The runner version this hub release expects (module docstring): at most `agent_runner.sync.ws.RUNNER_VERSION` of the
