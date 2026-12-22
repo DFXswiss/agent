@@ -3,7 +3,7 @@
 // switches the tests set themselves (never the shipped value). On, "All", "> 24h", "> 3d" and "> 7d" stand beside the
 // person filter, the choice stands in the address (`age`, the former `stale` reads as `24h`), every read of the page
 // sends it - alone and with a person - and the figure "Older than 24 h" with its "should be 0" is gone; the chart says
-// since when the hub counts by age. Off, nothing of it is shown or sent.
+// since when the hub counts by age. Off, or with the one page off, nothing of it is shown or sent.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AGE_CHOICES, ageOf } from '../../src/core/pulls/age';
@@ -267,6 +267,36 @@ describe('the age filter (switch off)', () => {
     expect(screen.getByTestId('open-pulls.person.hint')).toHaveTextContent('The responsible person filters');
     const all = [...reads(t, '/pr-links?'), ...reads(t, '/open-counts'), ...reads(t, '/open-history')];
     expect(all.length).toBeGreaterThan(0);
+    expect(all.every((target) => ageIn(target) === '')).toBe(true);
+  });
+});
+
+describe('the age filter without the one page', () => {
+  it('shows and sends nothing on the former landing page and the page of one repository, also with an age in the address', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    act(() =>
+      t.store.update('config', (config) => ({
+        ...config,
+        config: { ...config.config, features: { pulls_one_page: false, pulls_age_filter: true } } as never,
+      })),
+    );
+    mount(t, ROUTES, `/o/${t.org}/pulls?age=24h`);
+    // the landing page reads the counts and the chart, without an age and without a control
+    await waitFor(() => expect(reads(t, '/open-counts').length).toBeGreaterThan(0));
+    await waitFor(() => expect(reads(t, '/open-history').length).toBeGreaterThan(0));
+    expect(screen.queryByTestId('open-pulls.age')).toBeNull();
+    expect(screen.getByTestId('open-pulls.history')).toHaveAttribute('data-age', '');
+    // the repository's link carries no age either
+    const link = await screen.findByTestId('open-pulls.name');
+    expect(new URLSearchParams(link.getAttribute('href')!.split('?')[1] ?? '').has('age')).toBe(false);
+    cleanup();
+    // the page of one repository, opened with an age in the address
+    mount(t, ROUTES, `/o/${t.org}/pulls/repos/example-org/app?age=24h`);
+    await waitFor(() => expect(reads(t, '/open-list').length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getByTestId('open-pulls.repo.open')).toHaveTextContent('2'));
+    expect(screen.queryByTestId('open-pulls.age')).toBeNull();
+    const all = [...reads(t, '/open-counts'), ...reads(t, '/open-history'), ...reads(t, '/open-list')];
     expect(all.every((target) => ageIn(target) === '')).toBe(true);
   });
 });

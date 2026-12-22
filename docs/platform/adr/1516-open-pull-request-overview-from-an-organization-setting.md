@@ -210,6 +210,7 @@ The owner's order of 2026-12-22 about the choices "älter als 24 h 318 · sollte
 > "das entspricht nicht meiner vorstellung von schöner ux. oben beim filter soll man nach person filtern können (kann man jetzt schon) und dort soll man auch auswählen können "> 24h" und dann bekommt man in diagramm und co nur pr angezeigt die älter sind als 24h. zusätzlich als option bitte auch noch "> 3d" und ">7d""
 
 The change is behind the feature switch `pulls_age_filter` (`src/agent_hub/features.json`, contracts/changes/PULLS-AGE-FILTER.md); while it is off, section 9 stands as it is.
+The web client shows and sends the age only while `pulls_one_page` is on as well, so with the one page off the former pages of sections 4 to 6 show no age control and send no `age`, whatever the address says.
 
 - Beside "Responsible person" at the very top stands the filter "Age": All (the default), > 24h, > 3d, > 7d, one choice at a time, always visible, one click (the segmented control of the calm blocks).
 - Age and person combine, and both act on everything the person filter acts on: the chart, the figures, the numbers per person, the repository table, the list of every open pull request, the workgroup's list and the merged pull requests, and the page of one repository; the sentence beside the filters names both.

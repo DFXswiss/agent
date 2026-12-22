@@ -176,6 +176,11 @@ export const PULLS_AGE_FILTER = 'pulls_age_filter';
 /** Whether this hub has the age filter of the one page "Pull Requests" switched on. */
 export const pullsAgeFilterOn = (state: StoreState): boolean => featureOn(state.config.config, PULLS_AGE_FILTER);
 
+/** Whether the age filter acts: it belongs to the one page, so it needs both `pulls_one_page` and `pulls_age_filter`.
+ *  With the one page off, the former pages (the landing page, the page of one repository) show no age control and send
+ *  no `age`, whatever the address says (ADR-1516 section 11). */
+export const pullsAgeFilterActive = (state: StoreState): boolean => pullsOnePageOn(state) && pullsAgeFilterOn(state);
+
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {
   return isRecord(handle) && typeof handle.feature === 'string' ? handle.feature : null;

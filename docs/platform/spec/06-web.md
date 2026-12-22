@@ -301,7 +301,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: org:member (the workgroup's parts: wg:read; link, fix: wg:write)
 - Route: `/o/:org/pulls/repos/:owner/:name`
   - Screen: the open pull requests of one repository of the setting, exactly the ones its count counts, a full-list sub-page in the shared shell (C4): search, three orders, the filter "Responsible person" of the filter bar (C5), the shared windowed list with "Load more" for the next page of 50 (`?pages=`, at most 20) and the way back; live and every 20 s while visible (ADR-1516 sections 5 and 6)
-  - Age: while the feature `pulls_age_filter` is on, also the filter "Age" of the one page, its choice kept in the address and on the way back (ADR-1516 section 11)
+  - Age: while `pulls_one_page` and `pulls_age_filter` are on, also the filter "Age" of the one page, its choice kept in the address and on the way back (ADR-1516 section 11)
     - an order other than the newest number first reads every page before it shows a row
   - Right: org:member
 - Route: `/o/:org/open-pulls` and `/o/:org/open-pulls/all`

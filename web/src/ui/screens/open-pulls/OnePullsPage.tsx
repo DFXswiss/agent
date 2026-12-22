@@ -82,7 +82,7 @@ import {
 } from './OpenPullsScreen';
 import { onePageAddress, sectionOf, WG_KEY } from './onePage';
 import { AGE_KEY } from '../../../core/pulls/age';
-import { pullsAgeFilterOn } from '../../../core/work/features';
+import { pullsAgeFilterActive } from '../../../core/work/features';
 import { AgeFilter, useAgeChoice } from './age';
 
 const H2 = 'min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]';
@@ -142,7 +142,7 @@ export function OnePullsPage() {
   const { app } = useAppEnv();
   const [wg] = useQueryParam(WG_KEY);
   const { choice, person } = usePersonChoice();
-  const aged = useStore(pullsAgeFilterOn, app.store);
+  const aged = useStore(pullsAgeFilterActive, app.store);
   const { choice: ageChoice, age } = useAgeChoice();
   const counts = useOpenCounts(org, person, age);
   const found = usePullsScope(wg);
@@ -354,7 +354,7 @@ function PersonCounts({
   const { state } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
   // with the age filter the numbers follow the chosen age, and "older than 24 h" leaves the choices
-  const aged = useStore(pullsAgeFilterOn, app.store);
+  const aged = useStore(pullsAgeFilterActive, app.store);
   const key = figuresKey(wg, age);
   const list = useStore((found) => linkList(found.pulls, key), app.store);
   useEffect(() => {
@@ -457,7 +457,7 @@ function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
   const { t, locale } = useI18n();
   const { app } = useAppEnv();
   // with the age filter at the top the figures leave the key `age` to it, and "Older than 24 h" is gone
-  const aged = useStore(pullsAgeFilterOn, app.store);
+  const aged = useStore(pullsAgeFilterActive, app.store);
   const keys: readonly (typeof TILE_KEYS)[number][] = aged ? AGED_KEYS : TILE_KEYS;
   const { values, write } = useUrlFilters(keys);
   const figure = (id: keyof PullCounts): Figure => {
@@ -508,7 +508,7 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
   const { app } = useAppEnv();
   // with the age filter at the top the hub filters the list by age (`links` is the list of the chosen age): the list's
   // own filter "Age" of before is gone, and the key `age` is the page's
-  const aged = useStore(pullsAgeFilterOn, app.store);
+  const aged = useStore(pullsAgeFilterActive, app.store);
   const [ageValue] = useQueryParam('age');
   const age = aged ? '' : ageValue;
   const [stateFilter] = useQueryParam('state');
