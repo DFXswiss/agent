@@ -217,6 +217,14 @@ What it cost on 2026-12-22, read with read-only queries of the production hub an
 - A device with a container of 228 GiB was full with two session VMs (120 GiB free, 116 GiB promised) and started no work VM; 43 of its tickets got no grant in two hours.
 - Every one of these tickets could be granted only on the device of its session.
 
+How free the devices were at 13:44 UTC, read from the Agent API's device list (`load.cpu_pct`, `load.memory_pct`, `load.score_pct`, `capacity.disk_container_free_mib`, `capacity.disk_container_growth_mib`):
+
+- On all twelve devices the disk bound: the share of the measured free disk not yet promised was 0.00 to 0.09 on nine devices and 0.19, 0.28 and 0.37 on three.
+- CPU free was 0.78 to 0.96 and memory free 0.23 to 0.84 on the same devices.
+- The load score of E-71 counts CPU and memory only, so it called the largest device 81 % free while 0.02 of its disk was left, and new sessions kept going to devices where no work VM could start.
+- E-71's yes-or-no question "room for the VM" asks only for the session's own VM, not for the work VMs the session will need.
+- The owner decided on 2026-12-22 that the Agent API serves one figure of how free a device is, the disk included (E-71 as changed that day, ADR-2020 D-2020-15): ML-21 and ML-22.
+
 Defects found with these figures, each with its package:
 
 - (a) An unused work VM keeps its disk promise for its whole idle time (600 seconds, `WORKVM_IDLE_SECONDS`) while other tickets of the device wait for disk (`agent_hub/capacity/disk.py`): ML-15.
@@ -225,7 +233,7 @@ Defects found with these figures, each with its package:
 - (d) The job `capacity.rebalance` waits 150 ms to 2.1 s for its advisory lock (`agent_hub/capacity/rebalance.py` `_locked`, `pg_advisory_xact_lock` of the audit lock), above the 100 ms bound of every statement ([E-87](KONZEPT.md#e-87), ADR-1191), a priority 1 defect: ML-14, a bug fix of its own and never behind a switch.
 
 The owner sharpened E-78 point 6 on 2026-12-22, verbatim: „die anforderung ist klar! alle VM müssen austauschbar sein, es muss vollständig egal sein auf welchem gerät die vm läuft, sowas wie "ich starte nur auf meinem bestehenden gerät" darf es nicht geben“ (ADR-2020 D-2020-14).
-So the deviation ends first: ML-19 (test run, #1776), ML-17 (child session, the change of #1845), ML-18 (work VM and browser VM) and ML-20 (CI check) come right after ML-01, before every other package.
+So the deviation ends first: ML-19 (test run, #1776), ML-17 (child session, the change of #1845), ML-18 (work VM and browser VM) and ML-20 (CI check) come right after ML-01, together with ML-21 and ML-22 (the free figure and the placement by it), before every other package.
 They take up the open pull requests of ADR-1774 instead of repeating them (Work in progress elsewhere).
 
 Texts and code comments that still state the binding as a rule; each is corrected with the package named, or marked here as today's state:
@@ -245,8 +253,8 @@ Acceptance of every placement package:
 ## Work packages
 
 Each package is one pull request; production keeps working after each.
-The order (owner's sharpening of E-78 of 2026-12-22, D-2020-14): ML-01; then the placement packages ML-19 (#1776, built), ML-17 (the change of #1845), ML-18 and ML-20; then ML-14, ML-15, ML-16, ML-02, ML-03, ML-04, ML-05, ML-06, ML-07, ML-08, ML-09, ML-10, ML-11, ML-12 and ML-13.
-ML-19 and ML-17 are written already and only need their open points; ML-18 is the first placement package with new code, and its brief follows the packages.
+The order (the owner's decisions of 2026-12-22 on E-78 and E-71, D-2020-14 and D-2020-15): ML-01; then ML-21 (the free figure), ML-19 (#1776, built), ML-17 (the change of #1845), ML-22 (placement by the free figure), ML-18 and ML-20; then ML-14, ML-15, ML-16, ML-02, ML-03, ML-04, ML-05, ML-06, ML-07, ML-08, ML-09, ML-10, ML-11, ML-12 and ML-13.
+ML-21, ML-19 and ML-17 need no other package and may go side by side; ML-19 and ML-17 are written already and only need their open points; ML-18 is the first placement package of a VM with new code, and its brief follows the packages.
 ML-14 is a priority 1 bug fix ([E-87](KONZEPT.md#e-87)) that changes no placement, and a pull request already open (ML-02, #2031) waits for no placement package; neither holds a placement package back.
 No package introduces or keeps a start that is possible only on the caller's own device.
 "Release first" says whether a release must bring the devices first (E-89, [platform-release.md §1.2](runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); "Owner" says whether the package waits for a decision of ADR-2020 section 9.
@@ -359,6 +367,28 @@ No package introduces or keeps a start that is possible only on the caller's own
   - Code: runner `agent_runner/ci/area.py` (`_execute`, `_copy_image` through the remote shell), `agent_runner/ci/controller.py`; hub `agent_hub/capacity/starts.py` (the kind `ci`, which `_admit` pins to the controller today)
   - Depends on: ML-18; with P11a and P11b, which take the controller off the devices
   - Release first: yes, the runner and the hub
+  - Owner: no
+
+- Package: ML-21
+  - Title: The hub computes, stores and serves every device's free capacity, the smallest free share of CPU, memory and disk (ADR-2020 D-2020-15, E-71 as changed on 2026-12-22)
+  - Code, runner: `agent_runner/workvm/service.py` `disk_measured_of` passes the container's total, which `volume_bytes` reads already, to `agent_runner/vm/diskfit.py` `figures`, and `Figures` reports `disk_container_size_mib`; measured only (E-76)
+  - Code, hub, report: `agent_hub/stream/ws.py` accepts `disk_container_size_mib` in a heartbeat beside the other disk figures, `agent_hub/scheduler/core.py` reads it among the optional counters, and a new `core.free_share` computes the figure
+  - Code, hub, store: `agent_hub/stream/presence.py` `record_load` computes it with the reservations of that device (`diskroom.reservations`, `diskroom.session_room_mib`) in the transaction of the score and writes `hub.device_load` and `hub.device`; the migration is made with `scripts/new_migration.py`
+  - Code, hub, serve: `agent_hub/scheduler/load.py` `LOAD_COLUMNS`, `stored_load`, `Load` and `load_json` (`free`, `free_binding`, `free_shares`), served by `agent_hub/platform/fleet.py` and `agent_hub/workgroups/read.py`; the device row contract and 03-api.md section 4.5 name the fields
+  - Acceptance: `tests/platform/hub/scheduler/test_free_share.py` (the minimum, the binding resource, the clamp to 0..1, null without the size or the disk figures, the hub's reservations counted); `tests/platform/hub/stream/test_presence_free.py` (stored with every measured heartbeat, in the history and on the device, never moved back)
+  - Acceptance, API and time: the device lists give `free`, `free_binding` and `free_shares` from stored columns; the heartbeat's handling and both device lists stay within 100 ms at production volume, before and after (ADR-1191 section 6); a runner test that `disk_container_size_mib` is the container's size
+  - Depends on: none
+  - Release first: yes, a runner release for the size figure; the hub serves null for a device that does not report it yet, and no minimum rises
+  - Owner: no
+- Package: ML-22
+  - Title: The placement of sessions, work VMs, test runs and child sessions goes by the free figure: the yes-or-no question "room for the VM" also counts the work VM a new session lets expect, and among devices of equal occupancy the freest comes first (D-2020-15)
+  - Code, hub: `agent_hub/scheduler/core.py` (`Candidate.fit` with the expected work VM, `choose` and `room_key` with the free figure in the place of the score, `STRAIN_DISK` on the same room), `agent_hub/scheduler/diskroom.py` (`Reserved` with the expected work VMs of placed sessions without a work VM, inside `RESERVED_SQL`'s bound)
+  - Code, hub, the other placements: `agent_hub/operations/placement.py` (`order` of a child), the run placement of #1776 (`_admit_run`), `agent_hub/capacity/starts.py` (the order of ML-18) and `agent_hub/scheduler/reschedule.py`, all through the same order
+  - Expected work VM: one of 1 core per new session, the size of a start that names none (E-84 point 2), its disk and memory by the device's class (`vm_size.disk_gib`, `vm_size.memory_mib`); it stops counting with the session's first work start or its end; once ML-18 places work VMs anywhere it counts against the room of the workgroup's devices together, not against the session's device alone
+  - Acceptance: a device with CPU and memory 81 % free and 0.02 of its disk left gets no new session while another has room for the session VM and the expected work VM; among devices of equal occupancy the freer one comes first; a child session, a test run and a work VM are placed by the same order
+  - Acceptance, time and production: `POST /v1/device/work-start`, the session placement and `GET /v1/device/state` within 100 ms at production volume, before and after; after the release no new session goes to a device whose disk cannot hold its session VM and the expected work VM, and the figure of ML-18 (tickets that waited over 60 s or got no grant while another device had room) falls
+  - Depends on: ML-21
+  - Release first: no, the hub only
   - Owner: no
 
 Devices of an organization and the controller of dedicated Macs get no package until O-2020-4 is decided.

@@ -3051,6 +3051,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   dem VMs warten, das keinen freien VM-Platz hat oder dessen RAM knapp ist, ist kein Kandidat, solange ein anderes
   aufnahmefähiges Gerät nichts davon hat.
   Die Reihenfolge bleibt die Auslastung allein.
+- **Geändert am 2026-12-22 (Auftraggeber):** „die agent api muss doch wissen wie stark die runner frei sind, dafür braucht es doch diese zahl“ – gesagt über eine Zahl der freien Kapazität eines Geräts (1 ganz frei, 0 an der Grenze), die auch die Festplatte zählt.
+  Seither hat jedes Gerät alle 15 Sekunden neben der Auslastung diese Zahl: den kleinsten der drei freien Anteile von CPU, RAM und Festplatte ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-15).
+  Die Festplatte zählt als gemessener freier Platz des Containers weniger dem zugesagten Wachstum und den Zusagen des Hubs, bezogen auf die Grösse des Containers.
+  Der Hub berechnet und speichert die Zahl, das Gerät misst und meldet; die Agent API gibt sie in der Geräteliste aus.
+  Die Ja-Nein-Frage „Platz für die VM“ fragt seither auch nach dem Platz für die Arbeits-VM, die eine neue Session erwarten lässt, und unter Geräten gleicher Belegung entscheidet die freie Kapazität statt der Auslastung.
+  Anlass: Am 2026-12-22 um 13:44 UTC band auf allen zwölf Geräten die Festplatte; die Auslastung nannte das grösste Gerät zu 81 % frei, während ihm 0,02 seiner Festplatte blieb, und neue Sessions gingen weiter auf Geräte, auf denen keine Arbeits-VM mehr startete.
+  Umsetzung: Pakete ML-21 und ML-22 von [runner-host-inventory.md](runner-host-inventory.md), gleich nach ML-01 mit den Paketen der Platzierung.
 
 <a id="e-72"></a>
 
@@ -4322,7 +4329,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Sie beschreiben den heutigen Stand, den ADR-2020 abbaut.
   Die Mindestversion von [E-89](#e-89) gilt dann für den Starter und steigt nur für den Betrieb von VMs ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
   Offen für den Auftraggeber (ADR-2020 Abschnitt 9): was vom Grundbetrieb des Betreibers nach [A25](#a-25) Punkt 4 auf macOS bleibt (O-2020-1), die Netzgrenze der VMs ohne Slot-Konten ([E-10](#e-10), O-2020-2), die Wiederherstellung ohne Anmeldung (O-2020-3) und die Geräte einer Organisation (O-2020-4).
-- **Umsetzung:** offen – [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (Regel, Starter, harte Grenzen, Entscheide D-2020-1 bis D-2020-14, offene Punkte); Bestandsaufnahme und Arbeitspakete ML-01 bis ML-20 in [runner-host-inventory.md](runner-host-inventory.md); ML-01 ist der Pull Request #2019.
+- **Umsetzung:** offen – [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (Regel, Starter, harte Grenzen, Entscheide D-2020-1 bis D-2020-15, offene Punkte); Bestandsaufnahme und Arbeitspakete ML-01 bis ML-22 in [runner-host-inventory.md](runner-host-inventory.md); ML-01 ist der Pull Request #2019.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-96 Software auf dem macOS der Runner-Geräte“); `AGENTS.md` ergänzt eine Person.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
@@ -4981,7 +4988,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` 5c5a013): Auf dem macOS jedes Runner-Geräts läuft der ganze Runner (LaunchDaemon `swiss.dfx.agent-runner`, 42 Aufgaben, seine eigene PostgreSQL), dazu der Wartungsdienst als root alle 15 Minuten, der Wächter des Paketfilters als root alle 2 Sekunden, auf einem Pool-Gerät der CI-Controller.
     Dazu kommen bis zu 250 Slot-Konten mit ihrer Gruppe, zwei sudo-Regeln mit ihren Wrappern, das APFS-Volume `AgentWorkVM` mit seinem Eintrag in `/etc/fstab`, die Anmeldeprogramme und der Profiler.
     Code auf dem Host fragt Benutzer und Gruppen ab (`id -u`, `pwd`, `grp`, `dscl`) und startet Prozesse als andere Konten (`sudo -n -u`); die vollständige Liste mit Stelle und Ziel steht in [runner-host-inventory.md](runner-host-inventory.md).
-  - Schließt: die Arbeitspakete ML-01 bis ML-20 von [runner-host-inventory.md](runner-host-inventory.md) ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)); ML-01 ist der Pull Request #2019, ML-02 der Pull Request #2031; ML-07 wartet auf den Entscheid O-2020-2, ML-13 auf O-2020-3, und was vom Grundbetrieb bleibt, entscheidet O-2020-1
+  - Schließt: die Arbeitspakete ML-01 bis ML-22 von [runner-host-inventory.md](runner-host-inventory.md) ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)); ML-01 ist der Pull Request #2019, ML-02 der Pull Request #2031; ML-07 wartet auf den Entscheid O-2020-2, ML-13 auf O-2020-3, und was vom Grundbetrieb bleibt, entscheidet O-2020-1
 - Regel / Stelle: [E-79](#e-79), [E-84](#e-84) Mindesthardware und Preis
   - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine Grösse aus der Tabelle ihrer Klasse (M6: 1, 2, 4, 8, 12 Kerne; M5: 1, 2, 4, 8, 16); die einzige Grössenangabe einer Anforderung sind die Kerne, ohne sie 1 Kern ([E-84](#e-84) Punkt 2).
     Die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys nennt ihre Kerne (`cpus`, Pull Request #1173: `platform` 8, `legacy` 8, `static` 4, `web` 8; Grössen, die jede Klasse anbietet, sodass jeder Check auf jeder Geräteklasse läuft, E-78).

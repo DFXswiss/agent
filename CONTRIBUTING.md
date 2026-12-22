@@ -75,7 +75,7 @@ The review does not change files.
   Never put anything else of the platform on macOS: no further daemon, periodic job, database, account, sudo rule, wrapper or script, in code, in an installer, in a runbook or by hand.
   Put every other function on the hub, or inside a Lima VM where it must be on the device.
   Never weaken a hard limit of the launcher (ADR-2020 section 6): no directory lookup at run time, bounded process creation, bounded memory, files and threads, a time limit on every call, no local database, no per-slot accounts and a watchdog that needs no login; each has its test.
-  The inventory [runner-host-inventory.md](docs/platform/runner-host-inventory.md) lists what runs on macOS today and the work packages ML-01 to ML-20 that move it; fixes of what runs there until its package are allowed, extending it is not.
+  The inventory [runner-host-inventory.md](docs/platform/runner-host-inventory.md) lists what runs on macOS today and the work packages ML-01 to ML-22 that move it; fixes of what runs there until its package are allowed, extending it is not.
   Only the owner changes the rule.
 - **Every VM is self-contained; one device or two makes no difference** ([KONZEPT E-92](docs/platform/KONZEPT.md#e-92), [ADR-1774](docs/platform/adr/1774-every-vm-is-self-contained-and-placed-independently.md)): a rule of the owner, in the owner's words:
   „eine vm hat immer in sich selbst geschlossen zu sein, es darf keinen unterschied machen ob zwei vm auf demselben gerät laufen oder auf zwei getrennten geräten, es darf keine elemente geben die dabei einen unterschied machen würde“.

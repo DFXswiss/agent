@@ -10,7 +10,7 @@ Builds on [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only
 - Summary: On the macOS of a runner device runs at most one very small program, the launcher, whose only job is to start, stop and delete Lima VMs for the hub and to report their states, the capacity and its health.
   All other agent logic runs on the hub wherever possible and inside a Lima VM where it must be on the device, never on macOS.
   The launcher is built so that the worst case of any failure is one blocked VM: no directory lookup, bounded process creation, bounded memory, files and threads, a time limit on every call, no local database, no per-slot accounts and a watchdog that needs no login.
-  The inventory of what runs on macOS today and the work packages ML-01 to ML-20 are in [runner-host-inventory.md](../runner-host-inventory.md).
+  The inventory of what runs on macOS today and the work packages ML-01 to ML-22 are in [runner-host-inventory.md](../runner-host-inventory.md).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -43,6 +43,14 @@ Meaning:
 1. Every VM is interchangeable: session VMs, work VMs, test, CI and browser VMs and child sessions alike.
 2. It must not matter at all on which device a VM runs; no start may be bound to the device its session already runs on.
 3. Every text that states such a binding as a rule describes today's state, an open deviation of E-78, and names the package that ends it (decision D-2020-14).
+
+### Third owner decision of 2026-12-22: one figure of how free a device is
+
+The owner's words, binding, said about one figure of a device's free capacity (1 fully free, 0 at the limit) that also counts the disk; recorded in [E-71](../KONZEPT.md#e-71) as a dated change:
+
+- „die agent api muss doch wissen wie stark die runner frei sind, dafür braucht es doch diese zahl“
+
+Meaning: the hub computes that figure for every device every 15 seconds, stores it and serves it through the Agent API, and the placement goes by it (decision D-2020-15, packages ML-21 and ML-22).
 
 ## Context
 
@@ -179,6 +187,7 @@ Whether `limactl` itself looks up its user is measured in ML-04 on the pinned Li
 - What is left of the runner after these packages is execution: the session of a task, which runs in its own VM with its guest agent speaking to the hub, and the VM life cycle, which the launcher carries out.
 - The placement of a work VM, a test run, a browser VM, a CI check and a child session on any device with room (E-78 point 6 as sharpened on 2026-12-22, the gaps V1 to V6 of ADR-1774) is the packages ML-17 to ML-20, first after ML-01 (D-2020-14), with the workspace of D-2020-13; the four defects of the hub's work start admission found on 2026-12-22 are ML-14 to ML-16.
   The inventory's section "Placement of work on any device" holds the production figures of that day.
+- The free capacity of every device (D-2020-15) is computed, stored and served by ML-21, and the placement goes by it with ML-22, both with the placement packages right after ML-01.
 
 ### 8. Decisions taken in the sense of the owner's decision
 
@@ -243,6 +252,21 @@ The owner may reverse each of them.
   This counts as a fix of the open deviation of E-78 that the owner ordered first, which E-96 allows until the launcher's package (section 1 point 4): it adds no process, account, sudo rule, file, database or directory lookup on macOS, only frames over the WebSocket the runner already holds, and the relay's ends move unchanged into the guests with ML-06.
   Every text that binds a start to the device its session runs on is today's state, an open deviation, never a rule (section 10); no package introduces or keeps such a start.
   Reason: the owner's words „sowas wie "ich starte nur auf meinem bestehenden gerät" darf es nicht geben“ and the production figures of 2026-12-22 in the inventory.
+- **D-2020-15 The free capacity of a device: the smallest free share of CPU, memory and disk.**
+  - Resources: the CPU share free is `1 - cpu_use_pct / 100` and the memory share free `1 - memory_use_pct / 100`, the two figures the device already reports with every regular heartbeat (`agent_hub.scheduler.core.LOAD_KEYS`).
+  - Disk: the room `disk_container_free_mib - disk_container_growth_mib - reserved`, as `agent_hub.scheduler.diskroom.session_room_mib` computes it with the hub's reservations of that device (`diskroom.reservations`), divided by the container's size `disk_container_size_mib`, a figure the device adds to its report (statfs of the container volume, measured, never judged).
+  - Relative to the whole resource of the device for all three, as the CPU and memory figures already are; a disk share relative to the measured free space alone would call a nearly full container with nothing promised fully free.
+  - Combination: the minimum of the three shares, each clamped to 0..1, so the binding resource decides and the API names it (`cpu`, `memory` or `disk`).
+    The minimum is the existing rule of the score read the other way round (the score is the larger use, `core.score`, the owner's example in E-71: CPU at 100 % makes the device 100 % used), and it is the only combination under which a device is never called free while one resource is gone; an average or a product would call a device with no disk left 0.6 free.
+  - Range and form: 0 to 1, stored as a whole number of thousandths (`free_milli`, 0 to 1000) with the binding resource and the three shares in thousandths.
+  - Stored: at the receipt of every heartbeat that carries a load measurement, in the same transaction as the score, by `agent_hub.stream.presence.record_load`; the device measures and reports, the hub computes (E-76).
+    The history `hub.device_load` gets the columns `free_milli`, `free_binding`, `free_cpu_milli`, `free_memory_milli` and `free_disk_milli`, and `hub.device` the copy of the newest one (`free_milli`, `free_binding`).
+  - A device that reports no container size or no disk figures has no figure (null): the hub never falls back to another figure or a default, as for the score.
+  - Served: in the `load` object of every device row of the Agent API, beside `score_pct` (`agent_hub.scheduler.load.load_json`): `free` (0 to 1, three decimals), `free_binding` and `free_shares` (`cpu`, `memory`, `disk`); the routes are the device lists of `agent_hub.platform.fleet` and `agent_hub.workgroups.read`.
+    The request reads the stored columns only (`LOAD_COLUMNS`), never computes the figure (E-87, ADR-1191).
+  - Placement (ML-22): the yes-or-no question "room for the VM" of E-71 also asks for the disk and memory of the work VM a new session lets expect (one work VM of 1 core, the size of a start that names none, E-84 point 2); among devices of equal occupancy (ADR-1452) the higher free figure comes first instead of the lower score.
+    The occupancy stays first, because the owner's change of E-71 of 2026-12-16 put it there; the free figure takes the place of the score, which counts no disk.
+  - Reason: the owner's words, and the production measurement of 2026-12-22 13:44 UTC in the inventory, where the disk bound all twelve devices while the score called the largest 81 % free.
 
 ### 9. Open decisions for the owner
 
@@ -265,7 +289,7 @@ The owner may reverse each of them.
 
 ### 10. What this decision corrects
 
-- KONZEPT: the rule [E-96](../KONZEPT.md#e-96), a line in E-62, E-76, E-78 and E-88 that names it, the row on E-78 and E-96 in part D, in the row on E-78 of part D the packages ML-17 to ML-20 for the placement on another device, and in E-78 the owner's dated sharpening of point 6 of 2026-12-22.
+- KONZEPT: the rule [E-96](../KONZEPT.md#e-96), a line in E-62, E-76, E-78 and E-88 that names it, the row on E-78 and E-96 in part D, in the row on E-78 of part D the packages ML-17 to ML-20 for the placement on another device, in E-78 the owner's dated sharpening of point 6 of 2026-12-22, and in E-71 the owner's dated change of 2026-12-22 (the free capacity, D-2020-15).
 - Every text that binds a start to the device its session runs on is now marked as today's state, an open deviation, never a rule (D-2020-14).
   These are [05-runner.md](../spec/05-runner.md) section 3.7, [13-work-vm.md](../spec/13-work-vm.md) (the note at its head and section 12.2a), [03-api.md](../spec/03-api.md) (`test.run`), ADR-059 (decision 11, addendum 4 point 9), ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284 and ADR-1452.
   The code comments that say it are listed in the inventory for the package that changes their code.
@@ -286,6 +310,6 @@ The owner may reverse each of them.
 ## Consequences
 
 - A runner device becomes a launcher and its VMs; replacing it means installing one program on an empty Mac.
-- The work packages ML-01 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) move everything else, each as one pull request, in an order in which production keeps working after every package.
+- The work packages ML-01 to ML-22 of [runner-host-inventory.md](../runner-host-inventory.md) move everything else, each as one pull request, in an order in which production keeps working after every package.
 - Until the last package, today's runner still runs on macOS: an open deviation, fixed by pull request #2019 for its first cause and removed by the packages.
 - The guard `tests/platform/test_runner_only_hosts_vms.py` lists the new row of part D and the rule texts; its list of LaunchDaemons shrinks to the launcher with package ML-12.
