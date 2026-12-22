@@ -153,9 +153,17 @@ export function FollowLine({ task, topic }: { readonly task: string; readonly to
     // a move of the task (its topic) starts a new follow: read again
   }, [app, task, topic]);
   // nothing still to go - a follow that only sends the sub-tasks' frames (a move under another epic), or a failed one
-  // whose sub-tasks all have the task's topic by now (each written to it) - shows no line
-  if (found === null || found.state === 'done' || found.pending === 0) return null;
+  // whose sub-tasks all have the task's topic by now (each written to it) - shows no line; whatever the state says,
+  // sub-tasks without the task's topic are never hidden (a `done` follow with some pending says how many)
+  if (found === null || found.pending === 0) return null;
   const count = formatNumber(found.pending, locale);
+  if (found.state === 'done') {
+    return (
+      <p className="text-sm text-theme-danger-text" role="status" data-testid="task.children.follow" data-state="left">
+        {t('work.page.children.follow-left', { count, total: formatNumber(found.subtasks, locale) })}
+      </p>
+    );
+  }
   if (found.state === 'running') {
     return (
       <p

@@ -552,6 +552,22 @@ describe('the sub-tasks that follow a moved task (inventory V39)', () => {
       expect(screen.queryByTestId('task.children.follow')).toBeNull();
       view.unmount();
     }
+    // a follow said done while sub-tasks are without the task's topic: they are never hidden, in both languages
+    for (const [locale, words] of [
+      ['en', "2 of 5 sub-tasks do not have this task's topic. Moving the task again moves them."],
+      [
+        'de',
+        '2 von 5 Unter-Tasks haben nicht das Thema dieses Tasks. Wird der Task noch einmal verschoben, folgen sie ihm.',
+      ],
+    ] as const) {
+      const { t, row } = await world(1);
+      t.client.on(`GET /v1/tasks/${TASK}/follow`, () => follow({ state: 'done', subtasks: 5, pending: 2 }));
+      const view = mountWork(t, <TaskChildren row={row} writer={false} directory={EMPTY_DIRECTORY} />, { locale });
+      const line = await screen.findByTestId('task.children.follow');
+      expect(line).toHaveAttribute('data-state', 'left');
+      expect(line).toHaveTextContent(words);
+      view.unmount();
+    }
     const { t, row } = await world(1);
     t.client.on(`GET /v1/tasks/${TASK}/follow`, () => follow({ subtasks: 5, pending: 3 }));
     mountWork(t, <TaskChildren row={row} writer={false} directory={EMPTY_DIRECTORY} />, { locale: 'de' });

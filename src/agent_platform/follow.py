@@ -99,13 +99,14 @@ def state(
 
 def outcome(found: dict[str, Any] | None) -> str | None:
     """What the follow means for the sub-tasks now, as the task page shows it: None (they never followed a move),
-    `running`, `failed` while a failed follow left sub-tasks without the task's topic, else `done` - also a failed
-    follow whose sub-tasks all have the task's topic by now (each written to it)."""
+    `running`, `failed` while a failed follow left sub-tasks without the task's topic, `pending` while sub-tasks are
+    without it whatever else the state says (a `done` follow with some pending), else `done` - also a failed follow
+    whose sub-tasks all have the task's topic by now (each written to it)."""
     if found is None:
         return None
     if found["state"] == "running" or (found["state"] == "failed" and found["pending"]):
         return str(found["state"])
-    return "done"
+    return "pending" if found["pending"] else "done"
 
 
 # --- commands ---

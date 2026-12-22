@@ -95,6 +95,8 @@ def test_the_follow_as_the_hub_answers_it() -> None:
         # every sub-task a failed follow left behind was written to the task's topic since: nothing is left
         ({"state": "failed", "reason": "attempts_exhausted", "pending": 0}, "done"),
         ({"state": "failed", "reason": "keys_exhausted", "pending": 1}, "failed"),
+        # a follow said done while sub-tasks are without the task's topic: never shown as done
+        ({"state": "done", "pending": 2}, "pending"),
     ],
 )
 def test_the_outcome_says_what_is_left(fields: Json, outcome: str) -> None:
