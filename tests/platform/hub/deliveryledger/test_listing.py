@@ -356,9 +356,9 @@ def test_the_reader_app_lists_and_redelivers_on_the_double_and_each_request_is_c
     after = github_calls.CALLS.snapshot()
     added = {key: count - before.get(key, 0) for key, count in after.items() if count != before.get(key, 0)}
     assert added == {
-        ("installation", "none", "app", "GET /app/hook/deliveries", "counted", "ok"): 1,
-        ("installation", "none", "app", "POST /app/hook/deliveries/*/attempts", "counted", "ok"): 1,
-        ("installation", "none", "app", "POST /app/hook/deliveries/*/attempts", "counted", "not_found"): 1,
+        ("installation", "none", "none", "app", "GET /app/hook/deliveries", "counted", "ok"): 1,
+        ("installation", "none", "none", "app", "POST /app/hook/deliveries/*/attempts", "counted", "ok"): 1,
+        ("installation", "none", "none", "app", "POST /app/hook/deliveries/*/attempts", "counted", "not_found"): 1,
     }
 
 
