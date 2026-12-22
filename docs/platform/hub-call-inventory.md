@@ -1876,7 +1876,18 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Pipeline mode for the report's statements was measured and left out: single reports stalled to 106 to 139 ms in three runs.
 - A report's breakdown of 3,200 labels in one statement took 126 ms, and as one statement per budget the report took 220 to 500 ms, so a report carries at most 400 labels and 200 session counts in all its budgets.
 - An earlier breakdown over 168 hours took 271.2 ms in its first, cold statement (the outcomes over 50,400 rows), so the breakdown covers at most 24 hours.
-- Measured: 2026-12-21 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/monitoring/test_github_capacity_timing.py` on a work VM with 1 core and PostgreSQL 16; the test asserts every request and the suite's guard every statement within 100 ms.
+- Measured: 2026-12-21 at the hub, from the request handed to the application to the last byte, in one test file on a work VM with 1 core and PostgreSQL 16; the test asserts every request and the suite's guard every statement within 100 ms.
+- Since 2026-12-22 one timing file per path, each seeding the same volume of the tables its path reads or writes (`tests/platform/hub/monitoring/github_capacity_volume.py`), so each stays within the part budget of 180 s and pytest's limit per test:
+  - `test_github_capacity_read_timing.py` (capacity; seeds the hours), `test_github_breakdown_read_timing.py` (breakdown; the hours, calls and tasks), `test_github_budgets_report_timing.py` (report; the minutes), `test_github_budgets_fold_timing.py` (fold pass and audit lock; the hours, calls, tasks and audit rows) and `test_github_hub_meter_timing.py` (hub meter pass; the hours and audit rows);
+  - each file checks the first answer of its route against the contract and skips the client's check for the others, outside the measure as before;
+  - `hub.github_call_hour` is seeded with its CHECK constraints added back `NOT VALID` after the seed, since their patterns took 91 to 93 s of the 1-core work VM for the 4.3 million rows; every row the hub writes is still checked.
+- Two runs per file on 2026-12-22 (the split on #1914's head 12a0c96), serial under coverage on a work VM with 1 core, median / p99 / slowest in ms, none over 100 ms:
+  - capacity: 31.20 / 41.95 / 42.81, 30.87 / 32.53 / 46.12;
+  - breakdown: 48.46 / 65.93 / 86.79, 43.58 / 48.13 / 65.78;
+  - report: 27.17 / 41.54 / 50.64, 25.64 / 37.28 / 46.10;
+  - fold pass: 37.81 / 55.76 / 58.14, 37.84 / 62.08 / 87.62;
+  - audit lock held: 12.26 / 18.44 / 26.12, 12.23 / 36.97 / 61.95;
+  - hub meter pass: 3.75 / 4.71 / 7.70, 3.62 / 7.61 / 9.54.
 - `POST /v1/device/outbox` (open in ADR-1191 sections 5 and 6) with one `session_wait` of `cause: github_quota` that names a new end: #1914 adds the counter upsert `defects.COUNT` and one append of the audit row `github.quota_wait` (`defects.session_wait`).
 - Measured in `tests/platform/hub/outbox/test_session_wait_timing.py` with 300,000 audit rows, 100 pushes each after a warm one, median / p99 / slowest in ms on 2ea9666, two runs: with the defect 8.17 / 15.26 / 18.40 and 7.83 / 13.16 / 18.87; before (develop's handler, the defect left out) 6.80 / 8.47 / 8.62 and 6.47 / 10.50 / 13.60; none over 100 ms.
 

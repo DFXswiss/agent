@@ -21,7 +21,7 @@ import pytest
 from agent_hub.github_budgets import defects
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.monitoring.test_github_capacity_timing import AUDIT_ROWS, SEED_AUDIT
+from tests.platform.hub.monitoring.github_capacity_volume import AUDIT_ROWS, SEED_AUDIT
 from tests.platform.hub.outbox.support import Outbox, item
 from tests.platform.hub.quiet import quiet
 

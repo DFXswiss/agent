@@ -2077,7 +2077,11 @@
   "runner/workvm/test_work_cap.py": 5.9,
   "hub/monitoring/test_github_breakdown.py": 4.0,
   "hub/monitoring/test_github_capacity.py": 8.7,
-  "hub/monitoring/test_github_capacity_timing.py": 0.0,
+  "hub/monitoring/test_github_breakdown_read_timing.py": 0.0,
+  "hub/monitoring/test_github_budgets_fold_timing.py": 0.0,
+  "hub/monitoring/test_github_budgets_report_timing.py": 0.0,
+  "hub/monitoring/test_github_capacity_read_timing.py": 0.0,
+  "hub/monitoring/test_github_hub_meter_timing.py": 0.0,
   "hub/outbox/test_session_wait_timing.py": 0.0,
   "runner/github/test_adr1914_breakdown.py": 0.0,
   "tool/test_github_capacity.py": 2.8
