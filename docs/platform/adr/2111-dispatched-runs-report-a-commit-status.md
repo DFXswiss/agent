@@ -75,3 +75,6 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (th
 - The transition: a branch cut after ADR-902 but before this decision declares the input `head` and posts no status, so the gate dispatches its light checks without a status, and its pull request shows them only once the branch takes `develop`.
 - The result step runs before GitHub's post-job steps (the cache save of `setup-python` and `setup-node`, the cleanup of the checkout).
   A post step that fails after `success` was posted can fail the job with a green status on the head; this is rare, and a failed cache save only warns.
+- A manual dispatch by someone with write access whose input `head` names another 40-hex commit fails its head check and posts `failure` on that commit, never `success`.
+- Two runs of one workflow or suite on the same head share one context, and the last writer wins, so an older run that ends later can overwrite the state of a newer run.
+  No gate takes these statuses as its verdict: the release gate judges the runs, and the hub counts the check runs as well.
