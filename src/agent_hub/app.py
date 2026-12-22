@@ -41,6 +41,7 @@ from agent_hub.dfx_app import socket_key as dfx_socket_key
 from agent_hub.dfx_app import tokens as dfx_tokens
 from agent_hub.events import store as event_store
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
+from agent_hub.health import restarts as hub_restarts
 from agent_hub.http import handlers, timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.headers import SecurityHeaders
@@ -168,6 +169,13 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
     return run_jobs and merge_engine.install(context)
 
 
+async def _jobs_stopped(runner: JobRunner, context: HubContext) -> None:
+    """Stop the jobs, then append the row `stop` of the orderly shutdown (`agent_hub.health.restarts.stop`: only in a
+    process that recorded its start, and a failure never holds the shutdown up)."""
+    await runner.stop()
+    await asyncio.to_thread(hub_restarts.stop, context)
+
+
 def _merging_stopped(*, installed: bool) -> None:
     if installed:
         merge_engine.uninstall()
@@ -243,7 +251,7 @@ def create_app(
         finally:
             await stream.stop()
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
-            await runner.stop()
+            await _jobs_stopped(runner, context)
             _merging_stopped(installed=installed)
             await read_log.stop()
             if own_pool:

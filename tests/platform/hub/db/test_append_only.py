@@ -380,6 +380,16 @@ def _row(table: str) -> dict[str, Any]:
             "digest": b"\x00" * 32,
             "received_at": NOW,
         },
+        # a start of the hub process (agent_hub.health.restarts, migration 20261222203500_hub_start)
+        "hub_start": {
+            "id": new(),
+            "kind": "start",
+            "at": NOW,
+            "version": "0.1.0",
+            "commit_sha": "unknown",
+            "clean": True,
+            "oom_kill": 0,
+        },
         # the hub's supervision of a task (ADR-1490, migration 20261217164326_task_supervision)
         "task_supervision": {
             "id": new(),
