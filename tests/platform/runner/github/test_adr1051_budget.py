@@ -65,6 +65,8 @@ def test_every_request_of_a_type_that_writes_is_in_the_write_lane() -> None:
     assert quota.lane_of("GET", "github.checkout") == "read"
     assert quota.lane_of("GET", "keeper") == "background"
     assert {
+        "github.ci_dispatch",
+        "github.ci_ready",
         "github.comment",
         "github.commit",
         "github.create_branch",
@@ -187,6 +189,30 @@ def test_writes_never_wait_reads_and_background_wait_below_their_floors() -> Non
     budget.shared = shared(999, floors={"read": 1000, "background": 3000})
     assert budget.hold("read", "s", now) == 400.0
     assert budget.low(now)
+
+
+# -- a finished pull request's Ready and merge with a third of the budget left (incident of 2026-12-22) ---------------
+
+
+def test_a_finished_pull_request_s_ready_and_dispatch_go_while_reads_are_held() -> None:
+    """On 2026-12-22 agent#2034 was finished at 13:24:25 UTC and still a draft at 13:28:31: the DFX App installation had
+    2 704 of 7 850 left with half its window to the reset, and the hub's read floor (785 + 3 000 for the writes'
+    whole projected demand) held every read - also the device's reads before the hub's Ready order, which ran as
+    `other` in the read lane, so the order of the head was lost. The floor stays (the replay of ADR-1051 section 4
+    shows writes meeting GitHub's 0 under any floor that lets the reads use the writes' reserve); the hub's Ready and
+    dispatch orders are writes now, which never wait. Red on the old state: their requests were reads and were held."""
+    from agent_hub.github_budgets import view  # noqa: PLC0415 - the hub's floors the daemon is answered with
+
+    limit, now, reset = 7850, 1800.0, 3600.0
+    floors = view.floors(limit, reset, {"write": 6000.0, "read": 2500.0}, now)
+    budget = quota.Budget(limit=limit, remaining=2704, reset=reset, window=reset)
+    budget.shared = quota.Shared(
+        limit=limit, remaining=2704, reset=reset, sessions=40, floors=floors, low=False, until=now + 60.0
+    )
+    assert budget.hold(quota.lane_of("GET", "other"), "s0", now) is not None  # the incident: a read is held
+    for kind in ("github.ci_ready", "github.ci_dispatch", "github.merge", "github.update_pull_request"):
+        assert quota.lane_of("GET", kind) == "write", kind
+        assert budget.hold(quota.lane_of("GET", kind), "s0", now) is None, kind
 
 
 # -- a hold below a floor of the hub ends with the view that named the floor (incident of 2026-12-21) -----------------

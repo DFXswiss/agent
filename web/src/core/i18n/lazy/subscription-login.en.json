@@ -85,5 +85,11 @@
   "mailbox.valid": "The mailbox is reachable and the login works.",
   "mailbox.invalid": "The mail server refuses the login.",
   "mailbox.check-failed": "The check failed: {reason}",
-  "mailbox.of": "Mailbox: {email}"
+  "mailbox.of": "Mailbox: {email}",
+  "org.title": "Waiting for your login or check as an admin of the organization",
+  "org.mailbox": "Own mailbox",
+  "org.unopened": "Not readable in this browser: {reason}.",
+  "org.load-failed": "The organization's subscriptions could not be read: {reason}",
+  "org.rotation-due": "The organization's key waits for a rotation because a former holder still has it; logins and checks go on meanwhile. An admin rotates it with the agent tool.",
+  "org.rotation-copy": "Copy the rotation command"
 }

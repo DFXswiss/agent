@@ -204,6 +204,11 @@ out the recorded GitHub writes of the orchestration (status, Ready, back to draf
 the writer the hub's start registered for each pull request's own organization (`prflow.live.OrgWriters`), over that
 organization's existing installation and its authorized repository scope; an organization without one is never written
 for. Off, the job reads and writes nothing. No route is behind it."""
+E93_AGENT_DB_AUTHORITY = "e93_agent_db_authority"
+"""KONZEPT E-93, ADR-1869 part 1: the job `evaluation.decide` keeps one stored decision per open pull request of a core
+repository in `hub.core_pull_decision`, assessed as the merge executor assesses (`agent_hub.mergepolicy.engine`) and
+read only from the Agent DB. No consumer reads the decision yet and the executor is unchanged. Off, the job reads and
+writes nothing. No route is behind it."""
 MERGE_CRITERIA_HUB = "merge_criteria_hub"
 """The owner's decision D-7 of ADR-1316 for the hub's own merges (ADR-1660 section 5): the workgroup's merge criteria,
 protected branches and separate duties live in the device-held workgroup settings, which the hub cannot read. Off, the
@@ -304,6 +309,7 @@ FEATURES = (
     FLEET_DEVICE_HARDWARE,
     HEAD_READ_INSTALLATION,
     PULLS_ONE_PAGE,
+    E93_AGENT_DB_AUTHORITY,
     PULLS_AGE_FILTER,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""

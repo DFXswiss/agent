@@ -36,7 +36,11 @@ def test_contributing_states_ready_for_review_contract() -> None:
     assert "agent allow --action pr-ready" in text
     assert "Do not mark ready if it denies" in text
     assert "it is not the leave-draft verdict" in text
-    assert "A human merges" in text
+    # ADR-695 (merge by default) and ADR-1905 replaced the rule "A human merges": the hub's executor merges, and a
+    # person merges by hand only what the hub may not merge
+    assert "A human merges" not in text
+    assert "The hub's executor merges, only with every check of the head green" in prose
+    assert "a person merges by hand only what the hub may not merge" in prose
     assert "session that authored the diff does not sit those reviews" in prose
     assert "Ready for review is still not merge and not completion" in prose
     assert "finished, done, or completed at that point" in prose

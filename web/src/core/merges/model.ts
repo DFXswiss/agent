@@ -38,6 +38,7 @@ export const REASONS = [
   'order_ended',
   'pull_unknown',
   'lease_expired',
+  'facts_pending',
   'enqueued',
   'writer_unavailable',
   'read_failed',
