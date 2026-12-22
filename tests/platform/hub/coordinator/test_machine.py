@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 import itertools
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID
 
+from agent_hub.audit.detail_schemas import DETAIL_SCHEMAS
 from agent_hub.automerge import declared
 from agent_hub.coordinator import machine, texts
 from agent_hub.coordinator.machine import Facts, Order, Review, State, decide
@@ -15,6 +18,7 @@ from agent_hub.pulls import a38_reviews
 from agent_hub.supervision.rules import DELIVERY_BOUND
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+ROOT = Path(__file__).resolve().parents[4]
 HEAD = "a" * 40
 OTHER = "b" * 40
 REPO = "invented-org/invented-core"
@@ -404,6 +408,14 @@ def test_a_write_the_hub_could_not_make_goes_back_to_the_session_once() -> None:
     again = step(found, given, machine.REVIEW_WAIT + timedelta(seconds=1))
     assert again.order is not None
     assert (again.order.kind, again.order.labels, again.order.hub) == ("review_2", ("platform", "ci"), False)
+
+
+def test_every_job_kind_is_one_the_audit_takes() -> None:
+    """Review 1 of #1950: the hub audits every new job as `task.mode_driver {job}`, so the audit's enum of `job` - in
+    the hub's detail schema and in the contract - names exactly the machine's job kinds, `write_back` included."""
+    [schema] = DETAIL_SCHEMAS["task.mode_driver"]["properties"]["job"]
+    contract = json.loads((ROOT / "contracts/audit/task.mode_driver.json").read_text(encoding="utf-8"))
+    assert set(schema["enum"]) == set(machine.KINDS) == set(contract["properties"]["job"]["enum"])
 
 
 def test_a_write_given_back_never_replaces_a_fix_job() -> None:

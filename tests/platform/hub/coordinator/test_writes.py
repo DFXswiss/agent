@@ -38,6 +38,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
 )
 from tests.platform.hub.dfx_app.support import OTHER_TENANT, TENANT, GitHub, provider
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.tasks.support import audit_rows
 
 MODEL = ("Anthropic", "Claude Opus 5.5", "claude-opus-5-5")
 CATALOG = {"claude-opus-5-5": {"label": "Claude Opus 5.5"}, "claude-fable-5-2": {"label": "Claude Fable 5.2"}}
@@ -194,6 +195,9 @@ def test_a_write_the_hub_cannot_make_ends_visibly_and_goes_back_to_the_session(o
     assert texts.WRITE_BACK_LABEL.split("(", 1)[0] in prompt
     assert '["ci"] with github.update_pull_request' in prompt
     assert state.writes[0].back is True
+    # the new job is audited with its kind (Review 1 of #1950: the audit's enum takes `write_back`)
+    rows = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert {"mode": "coordinator", "step": "review_2", "job": machine.WRITE_BACK, "head": HEAD} in rows
     assert _post(ops, str(state.order.id), session).status_code == 200
     assert _sweep(ops, now + timedelta(minutes=2)) == 0  # given back once
 
