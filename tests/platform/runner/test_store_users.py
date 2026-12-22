@@ -17,10 +17,11 @@ from typing import Any
 
 import pytest
 
+from agent_cli import pg
 from agent_runner import registry
 from agent_runner.errors import RunnerError
 from agent_runner.spawner import SpawnRefused
-from agent_runner.store import tasks
+from agent_runner.store import cluster, tasks
 from agent_runner.store.cluster import (
     ClusterTools,
     cluster_running,
@@ -240,6 +241,44 @@ def test_a_refused_probe_restarts_nothing(tmp_path: Path, monkeypatch: pytest.Mo
         "runner.store probe_refused reason=descriptors_unreadable\n"
         "runner.store probe_refused reason=stdio_closed\n"
     )
+
+
+def test_a_probe_that_hangs_ends_at_its_time_limit_and_restarts_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-22: `pg_ctl` of a production runner device hung for minutes in a user lookup of a stalled directory
+    service. `pg_ctl status` now ends at `STATUS_TIMEOUT` (red before: no time limit, the call below waited for the
+    hanging program), and the watch reads it as no answer: nothing is restarted, the line is logged once."""
+    data = tmp_path / "pg"
+    (data / "data").mkdir(parents=True)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    pg_ctl = bindir / "pg_ctl"
+    pg_ctl.write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8")
+    pg_ctl.chmod(0o755)
+    monkeypatch.setattr(pg, "cluster_exists", lambda _path: True)
+    monkeypatch.setattr(pg, "_bin", lambda name: str(bindir / name))
+    monkeypatch.setattr(cluster, "STATUS_TIMEOUT", 0.3)
+    with pytest.raises(cluster.StatusTimeout):
+        cluster_running(data)
+    started: list[Path] = []
+
+    def start(pg_dir: Path, _tools: Any) -> str:
+        started.append(pg_dir)
+        return "dsn"
+
+    monkeypatch.setattr(tasks, "start_store", start)
+    context = Context(tmp_path, _tools([], running=cluster_running))
+
+    async def run() -> list[str]:
+        return [await tasks.check_once(context) for _ in range(2)]
+
+    assert asyncio.run(run()) == ["unknown", "unknown"]
+    assert (started, context.checked) == ([], 0)
+    assert context.log.getvalue() == "runner.store probe_refused reason=timeout\n"
+    with pytest.raises(RunnerError) as caught:  # at the daemon's start: visible, never a hang
+        cluster.restart_inherited(data, _tools([], running=cluster_running))
+    assert caught.value.code == "store_unavailable"
 
 
 def test_a_restart_with_a_pool_without_check_or_a_check_that_fails(

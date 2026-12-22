@@ -30,6 +30,7 @@ from agent_runner.github import (
     migration_numbers,
     ops,
     pull_update,
+    quota,
     ready_rule,
     ready_shapes,
     review2_decision,
@@ -1511,6 +1512,50 @@ def test_a_finished_draft_is_marked_ready_for_the_ordered_head(monkeypatch: pyte
     assert ready_shapes.PERMIT.get() == frozenset()
     assert app.WANTED[automerge.READY_TYPE] == {**app.META, "pull_requests": "write", "contents": "write"}
     assert any("readied" in line for line in lines)
+
+
+def _lanes(merger: Merger) -> list[tuple[tuple[str, str | None], str]]:
+    """Record the caller and the lane of every REST request of the merger's client (`quota.CALLER`, `quota.lane_of`)."""
+    seen: list[tuple[tuple[str, str | None], str]] = []
+    original = merger.client.request
+
+    async def recording(method: str, path: str, **kwargs: Any) -> Any:
+        caller = quota.CALLER.get()
+        seen.append((caller, quota.lane_of(method, caller[0])))
+        return await original(method, path, **kwargs)
+
+    merger.client.request = recording  # type: ignore[method-assign]
+    return seen
+
+
+@pytest.mark.parametrize("failing", [False, True])
+def test_the_hubs_ready_and_dispatch_orders_read_in_the_write_lane(
+    monkeypatch: pytest.MonkeyPatch, failing: bool
+) -> None:
+    """Incident of 2026-12-22: the device carried out the hub's orders under the caller `other`, so their reads of the
+    head and the draft were in the read lane, were held for the quota, and the order of the head was lost. Red on the
+    old state: the caller is `("other", None)` and the lane `read`. The caller is the one of the step again after the
+    order, also after a failed read."""
+    pulls = f"/repos/{REPO}/pulls/5"
+    for carry, wanted, kind, made in (
+        (automerge.ready, READY, automerge.READY_TYPE, readier),
+        (automerge.dispatch, START, automerge.DISPATCH_TYPE, dispatcher),
+    ):
+        merger = made(monkeypatch)
+        if failing:
+            merger.client.routes[("GET", pulls)] = GitHubError("unavailable", status=503)
+        seen = _lanes(merger)
+        env: Any = SimpleNamespace(log=lambda _line: None)
+
+        async def body(carry: Any = carry, wanted: Any = wanted, env: Any = env) -> tuple[bool, tuple[str, str | None]]:
+            done = await carry(env, TARGET, ORDER, wanted)
+            return done, quota.CALLER.get()
+
+        done, after = asyncio.run(body())
+        assert done is not failing, kind
+        assert seen, kind
+        assert seen[0] == ((kind, TARGET.session_id), "write"), kind
+        assert after == ("other", None), kind
 
 
 @pytest.mark.parametrize("code", ["review1_missing", "review2_defects", "review_head_mismatch", "review2_missing"])
