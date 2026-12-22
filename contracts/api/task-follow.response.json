@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-follow.response.json",
+  "title": "GET /v1/tasks/{task}/follow response",
+  "description": "The sub-tasks that follow the task to another topic after the request moved it (ADR-906 section 2; inventory V39): the request answers once the task is moved, and the job workitems.follow gives its sub-tasks the task's topic. follow is null when the sub-tasks of the task never followed a move of it.",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "follow": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/follow"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "task_id",
+    "follow"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "follow": {
+      "type": "object",
+      "description": "The last follow of the task: running until every sub-task has the task's topic (done), or failed with its reason; a new move of the task starts a new one (done at once when every sub-task has the new topic already).",
+      "properties": {
+        "state": {
+          "enum": [
+            "running",
+            "done",
+            "failed"
+          ]
+        },
+        "topic_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the topic the task was moved to; null: no topic"
+        },
+        "requested_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "when the follow ended; null while it runs"
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "description": "the failed steps of the job in a row (0 again after a step that moved sub-tasks, and once the follow is done); at five the follow ends failed (attempts_exhausted)"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "keys_exhausted",
+                "attempts_exhausted"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "why the follow ended failed: keys_exhausted, the topic has no key number left for the sub-tasks; attempts_exhausted, the job's step failed five times in a row; null unless failed"
+        },
+        "subtasks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500,
+          "description": "the sub-tasks of the task now (a tree lives in one workgroup: every one is a task the reader reads)"
+        },
+        "pending": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500,
+          "description": "the sub-tasks that do not have the task's topic yet"
+        }
+      },
+      "required": [
+        "state",
+        "topic_id",
+        "requested_at",
+        "finished_at",
+        "attempts",
+        "reason",
+        "subtasks",
+        "pending"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

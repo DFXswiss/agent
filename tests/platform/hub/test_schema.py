@@ -222,15 +222,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("runner_version", INT),
         # migration 20261221172355_device_runner_below_since: since when its runner is below the minimum (ADR-1299)
         ("runner_below_since", TS),
+        # migration 20261222145000_device_free_figure: the copy of the newest free figure (ADR-2020 D-2020-15)
+        ("free_milli", SI),
+        ("free_binding", T),
     ],
     # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
-    # section 2.8)
+    # section 2.8), with the free figure of each (migration 20261222145000_device_free_figure)
     "device_load": [
         ("device_id", U),
         ("measured_at", TS),
         ("cpu_use_pct", SI),
         ("memory_use_pct", SI),
         ("score", SI),
+        ("free_milli", SI),
+        ("free_binding", T),
+        ("free_cpu_milli", SI),
+        ("free_memory_milli", SI),
+        ("free_disk_milli", SI),
     ],
     "device_presence": [
         ("device_id", U),
@@ -475,6 +483,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the due days the job reached, the record of "once" and the event of the rules (ADR-906 section 9, migration
     # 20261216091853_work_dates); append-only by grant
     "task_due_day": [("task_id", U), ("day", "date"), ("org_id", U), ("wg_id", U), ("at", TS)],
+    # the follow of a parent's sub-tasks after its move to another topic, one row per parent (inventory V39, migration
+    # 20261222125420_task_follow)
+    "task_follow": [
+        ("task_id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("topic_id", U),
+        ("requested_by", U),
+        ("requested_at", TS),
+        ("state", T),
+        ("attempts", INT),
+        ("next_at", TS),
+        ("finished_at", TS),
+        ("reason", T),
+        ("frames", BOOL),
+        ("generation", BI),
+    ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     # ... and the last head of its tasks with how far its heads run ahead of the clock, the source of the rank of a new
     # task (ADR-906 section 3, migration 20261214072649_boards)
@@ -808,6 +833,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # migration 20261215151500_session_retry_of (#1310): for the hub's next attempt of a child a device refused
         # with `capacity_exhausted` before it worked, the first child of the chain; NULL for every other session
         ("retry_of", U),
+        # V57, migration 20261222182519_session_active_order: the newest transition's received_at, else created_at
+        ("active_at", TS),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -2460,6 +2487,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time)
     "prompt_steps_by_time": [("only_row", BOOL), ("since", TS)],
+    # the number of open sessions per workgroup and VM: the folded totals and the delta rows the triggers insert (V57,
+    # migration 20261222182519_session_active_order)
+    "session_open_count": [("wg_id", U), ("vm_id", T), ("sessions", INT)],
+    "session_open_delta": [("id", BI), ("wg_id", U), ("vm_id", T), ("sessions", INT)],
     # the newest sample of every device, VM, session and work VM (#1832, migration 20261219175412_metric_latest)
     "metric_latest": [
         ("entity_kind", T),
@@ -3378,10 +3409,12 @@ NOT_COPIED = ("outbox_receipt", "request_nonce")
 20261214164822_narrow_archives); their archives stay with the rows copied before."""
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
-OWNER_WRITTEN = ("audit_anchor", "event_removed")
+OWNER_WRITTEN = ("audit_anchor", "event_removed", "session_open_count", "session_open_delta")
 """[AO] tables only the owner role writes (`agent-hub audit prune-reads --apply`, ADR-063 addendum of 2026-12-15; the
 placeholders of removed event contents only through the owner's function `hub.prune_event_contents`, migration
-20261215135002_event_contents_cleanup): the writer may read them, nothing else."""
+20261215135002_event_contents_cleanup; the numbers of open sessions only through the owner's trigger function
+`hub.session_open_delta` and fold `hub.session_open_fold`, migration 20261222182519_session_active_order): the writer
+may read them, nothing else."""
 
 UNLOGGED = ("browser_watch", "browser_live", "request_picture")
 """Live state only: the browser's watch leases and live frame (KOR-44) and the relayed picture of a check for humans
@@ -3458,6 +3491,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     # 20261219191842_core_pull_open_history)
     "core_pull_open_person": ("snapshot_id", "person_id", "wg_id"),
     "metric_latest": ("entity_kind", "entity_id"),  # #1832, migration 20261219175412_metric_latest
+    "session_open_count": ("wg_id", "vm_id"),  # V57, migration 20261222182519_session_active_order
     # one item per transfer job and record (ADR-1892, migration 20261221110000_subscription_transfer)
     "subscription_transfer_item": ("transfer_id", "credential_id"),
     # the facts of one release pull request of an organization (ADR-1821, migration 20261219170459_release_approvals)
@@ -3867,9 +3901,14 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("prune_event_contents",),
             ("refuse_audit_change",),
             ("refuse_change",),
+            ("session_active_at",),  # V57, migration 20261222182519_session_active_order: the order key of a session
             ("session_agent_path",),
             ("session_binding_fixed",),
             ("session_combination_fixed",),  # ADR-1882, migration 20261221084416_session_combination
+            # V57, migration 20261222182519_session_active_order: the open sessions' delta rows and their fold
+            ("session_open_delta",),
+            ("session_open_fold",),
+            ("session_transition_active_at",),  # V57, the same migration: the order key moved by a new transition
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             ("task_key_assign",),
             ("task_level",),
@@ -4097,6 +4136,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("audit", "(on_behalf_of, seq DESC) WHERE (on_behalf_of IS NOT NULL)"),
         ("event", "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)"),
         ("session", "(wg_id, created_at DESC, id DESC)"),  # KOR-53, migration 0039 (ADR-097)
+        # V57, migration 20261222182519_session_active_order: the newest open sessions of a workgroup, the ended ones
+        ("session", "(wg_id, active_at DESC, id DESC) WHERE (ended_at IS NULL)"),
+        ("session", "(wg_id, ended_at) WHERE (ended_at IS NOT NULL)"),
+        ("session_open_delta", "(wg_id)"),
         ("operation", "(wg_id, created_at DESC, id DESC)"),
         # ADR-538 step P1, migration 20261210111730_central_executor: the routed operations the desired state reads
         ("operation", "(device_id, decided_at) WHERE (executor_id IS NOT NULL)"),
@@ -4135,6 +4178,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("task", "(wg_id, start_date) WHERE (start_date IS NOT NULL)"),
         ("task", "(due_date, id) WHERE ((due_date IS NOT NULL) AND (status <> 'completed'::text))"),
         ("task_due_day", "(at, task_id)"),
+        # inventory V39, migration 20261222125420_task_follow: the running follows in the order the job takes them
+        ("task_follow", "(next_at, task_id) WHERE (state = 'running'::text)"),
         # ADR-818, migration 20261210100509_access_decisions: the placements on a subscription, and the decisions of an
         # organization by time
         ("session_access", "(key) WHERE ((key IS NOT NULL) AND applied)"),
@@ -4673,6 +4718,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "topic_type",
             "topic_key_counter",
             "task_key",
+            "task_follow",
             "board",
             "board_column",
             "board_column_status",
@@ -4704,7 +4750,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # 20261215193222_minted_handover);
             # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);
             # an own issue type is archived, a type a topic offers is hidden, a key is ended and a topic's counter only
-            # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types);
+            # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types); the follow of a
+            # parent's sub-tasks is overwritten by the next move and its end, every version kept by hub.keep_row()
+            # (E-66; inventory V39, migration 20261222125420_task_follow);
             # workflows, statuses, transitions and resolutions are archived and a topic's workflow is replaced, never
             # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a

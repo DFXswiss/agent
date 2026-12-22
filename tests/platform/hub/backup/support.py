@@ -397,6 +397,12 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, 'blocks', %s, %s)",
                 (new_id(), org, captured, self.task, writer.id, now),
             ),
+            (
+                # a finished follow of the sub-tasks of the captured task (ADR-906 section 2)
+                "INSERT INTO hub.task_follow (task_id, org_id, wg_id, requested_by, requested_at, state, next_at,"
+                " finished_at) SELECT id, org_id, wg_id, %s, %s, 'done', %s, %s FROM hub.task WHERE id = %s",
+                (writer.id, now, now, now, captured),
+            ),
             # a workflow of the org with a status and a transition, a resolution and a topic that uses the workflow
             # (ADR-906 section 1)
             (
@@ -682,6 +688,24 @@ class Estate:
                 " created_at, state_at) VALUES ('vm-0000000a', %s, %s, 'running', 'g1', 2, 4096, 20, %s, %s),"
                 " ('vm-0000000b', %s, NULL, 'pool', 'g1', 2, 4096, 20, %s, %s)",
                 (device.id, wg, now, now, device.id, now, now),
+            ),
+            # the order key and the open numbers of the overview (V57, migration 20261222182519_session_active_order):
+            # a later transition of the session (its `active_at` is no longer its `created_at`), an ended session and an
+            # open one on the running VM, so a restore that derived `active_at` again or counted the VMs wrong differs
+            (
+                "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
+                " VALUES (%s, 2, 'idle', %s, %s, %s)",
+                (self.session, now + timedelta(minutes=1), now + timedelta(minutes=1), device.id),
+            ),
+            (
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, depth, state,"
+                " created_at, ended_at) VALUES (%s, %s, %s, %s, %s, %s, NULL, 0, 'stopped', %s, %s)",
+                (new_id(), self.task, org, wg, writer.id, device.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, depth, state,"
+                " created_at) VALUES (%s, %s, %s, %s, %s, %s, 'vm-0000000a', 0, 'working', %s)",
+                (new_id(), self.task, org, wg, writer.id, device.id, now),
             ),
             (
                 "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"

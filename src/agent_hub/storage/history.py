@@ -178,8 +178,9 @@ DEVICE_WATCHED = (
     "placement_paused_by",
     "placement_pause_reason",
 )
-"""Every column of `device` but its key, `updated_at`/`enrolled_at` and `load_score`/`load_measured_at` (a copy of the
-newest row of the append-only `device_load`, written with it on every heartbeat: the history is that table)."""
+"""Every column of `device` but its key, `updated_at`/`enrolled_at` and `load_score`/`load_measured_at`/`free_milli`/
+`free_binding` (a copy of the newest row of the append-only `device_load`, written with it on every heartbeat: the
+history is that table)."""
 PLATFORM_LOG_COLUMNS = frozenset({"kem_pub", "sig_pub", "state", "certified_seq"})
 """What the platform log decides of a platform device (`agent_hub.platform.projection`)."""
 SESSION_PLACEMENT = (
@@ -493,6 +494,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "issue_type": (Kept(ORG, ("id",)),),
         "topic_type": (Kept(ORG, ("id",)),),
         "task_key": (Kept(ORG, ("topic_id", "number")),),
+        # the follow of a parent's sub-tasks after its move to another topic (V39, 20261222125420_task_follow): a new
+        # move, a failed step and the end overwrite it; every overwrite is kept
+        "task_follow": (Kept(ORG, ("task_id",)),),
         # --- the boards of a topic (ADR-906 section 3): a board and a column are archived, a status leaves a column by
         # an ended row - never deleted ---
         "board": (Kept(ORG, ("id",)),),
@@ -776,6 +780,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the totals of an organization's members, passkeys, agents, sessions and devices, counted from those tables"
             " and replaced only by the job's own steps (orgs.access_totals, ADR-1811); never deleted, not exported",
+        ),
+        "session_open_count": (
+            "3c",
+            "the folded number of open sessions per workgroup and VM, summed from session_open_delta by the job"
+            " monitoring.session_counts and removed at 0; every session is in hub.session"
+            " (20261222182519_session_active_order)",
+        ),
+        "session_open_delta": (
+            "3c",
+            "the changes of the open sessions' numbers the triggers of hub.session insert, deleted when the job"
+            " monitoring.session_counts folds them into session_open_count; every session is in hub.session",
         ),
         "metric_latest": (
             "3c",
