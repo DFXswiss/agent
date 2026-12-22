@@ -149,7 +149,8 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   since when (`_wait`, `WAITS`, `agent_ci_checks_waiting_by_reason{reason}`): `no room for a 4-core CI VM on this
   device (memory) since 11:50 UTC` (`capacity` names what keeps the VM, `area.ROOM_REASONS`: `cpu`, `memory`, `disk`,
   `macos`, `turn`, `slot`, `image`; an older runner names nothing), `runner did not answer capacity in time`, `runner
-  not reachable` or `runner refused capacity (<code>)`, `waiting for GitHub (quota)` (the head's archive could not be
+  not reachable` or `runner refused capacity (<code>)`, and after a `check` call without an answer `runner did not
+  answer check in time` or `runner not reachable`, `waiting for GitHub (quota)` (the head's archive could not be
   fetched: GitHub's kind of failure), `owner of the pull request not known yet`, or `an earlier pull request waits for
   room first` (the strict order below). Another reason replaces the shown one only after `poll_seconds`, and an
   unchanged text is not posted again, so a waiting check costs GitHub one status per change. The check starts on the
@@ -736,8 +737,10 @@ class Head:
         unstarted = self.unstarted()
         if state == "success" and unstarted:
             return "pending", aggregate.shorten(f"{description}; {len(unstarted)} light not started: {PAUSED}")
+        # a held head has no waiting check: `Controller._wait` runs only for a check of a reviewed head, and `reviewed`
+        # never goes back to False (`Controller._advance_runs`), so the held aggregate never gets a reason
         why = next((run.waiting[1] for run in self.runs if run.state == "queued" and run.waiting is not None), None)
-        if state == "pending" and description != aggregate.HELD and why is not None:
+        if state == "pending" and why is not None:
             return state, fitted(f"{description}: {why}")
         return state, description
 

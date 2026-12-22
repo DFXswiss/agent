@@ -559,6 +559,7 @@ A check whose Review 1 comment is there but that does not start says why in its 
   The check starts on the first tick (10 s) on which the device has room; a check is never moved to another device (ADR-631), so free room elsewhere does not help.
   Look at the device's VMs and its admission in the runner's log.
 - `queued: runner did not answer capacity in time`, `queued: runner not reachable` or `queued: runner refused capacity (<code>)` (`runner`): the CI area of `agent-runner` does not answer within its bound (5 s, 30 s for `capacity`, `check` and `pull`), its socket is missing or it refuses.
+  After room was found, the start itself can wait the same way: `queued: runner did not answer check in time` or `queued: runner not reachable` (the `check` call); the next tick starts it again under the same key, which joins a check the runner took meanwhile.
   `/var/agent-ci/log/agent-ci.log` shows `ci.link_timeout op=<op> wait_s=<s>` for each call without an answer in time, and `agent_ci_link_failures_total{op}` counts them.
   Check that `agent-runner` runs and answers; the controller goes on by itself once it does, and every other head keeps being served meanwhile.
 - `queued: waiting for GitHub (quota)` or `queued: waiting for GitHub (<kind>)` (`github`): the head's archive could not be fetched (GitHub's rate limit, or another failure of GitHub by its kind); the next poll fetches it again by itself.

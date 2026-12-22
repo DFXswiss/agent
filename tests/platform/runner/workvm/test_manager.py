@@ -23,7 +23,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from agent_runner import vm_size
-from agent_runner.admission import CI, DISK, Admission
+from agent_runner.admission import CI, DISK, Admission, Verdict
 from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
@@ -3083,6 +3083,25 @@ def test_whether_a_vm_would_start_looks_at_the_offer_and_the_free_slots(world: W
         return found
 
     assert world.run(body) == [(True, None), (False, "image"), (False, "memory"), (False, "slot")]
+
+
+def test_a_refusal_of_the_admission_names_its_own_reason_and_never_counts_as_room(world: World) -> None:
+    """`start_refusal` passes the admission's reason on (`cpu`, `turn`, ...: `admission.REASONS`); a refusal that names
+    no reason, or one off that list, is still a refusal - `memory` -, never None (which the CI controller reads as
+    `fits`)."""
+
+    async def body(vms: WorkVms) -> list[tuple[bool, str | None]]:
+        found = []
+        for reason in ("cpu", "turn", None, "made up"):
+
+            async def refused(memory_mib: int, own: Any = None, *, kind: str = "work", why: Any = reason) -> Any:
+                return Verdict(False, why), 1_000_000
+
+            vms._judged = refused  # type: ignore[method-assign]
+            found.append((await vms.can_start(4), await vms.start_refusal(4, kind=CI)))
+        return found
+
+    assert world.run(body) == [(False, "cpu"), (False, "turn"), (False, "memory"), (False, "memory")]
 
 
 def test_a_work_vm_whose_disk_the_device_cannot_hold_does_not_start(world: World) -> None:
