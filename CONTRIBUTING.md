@@ -311,6 +311,7 @@ The review does not change files.
   A Review 2 the A38 guard carries over a head that only merged the base branch ([ADR-1193](docs/platform/adr/1193-reduced-review-of-merge-only-and-markdown-only-heads.md)) counts for Ready only, never for the merge: such a head needs a Review 1 and a Review 2 that both name it.
   Where the approval policy names a model for Review 2 of the base (`review2_model`), a Review 2 of another model does not count.
   Where it also names a preferred model with its agent program (`review2_model_preferred`), Review 2 must name the preferred model instead once the hub decides from the release's acceptance that the program is accepted, and only then ([ADR-1882](docs/platform/adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
+  It applies only while every device the hub gives work also takes that decision ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2); until then Review 2 names the base's `review2_model`.
   An `n_a` Review 2 of a Markdown-only pull request names no model (its lanes carry none), so on such a base it does not count either: the merge is refused with `review2_model`, and a Review 2 with pass lanes of that model is needed.
   A repository's override that leaves out a base the central policy lists keeps that base's reviews and model.
   `one_review_authors` of `.github/pr-guard.json` does not waive Review 2 for a merge: every merge needs Review 1 and a defect-free Review 2 of the merged head, whoever opened the pull request.
@@ -334,6 +335,7 @@ The review does not change files.
     That the test fails without the fix is judged by both reviews.
   - `feature_off`: declared with `Auto-merge class: feature_off` and one line `Feature flag: <name>` per switch of `src/agent_hub/features.json`; the hub checks only that each named switch exists, that no value of `stg` or `prd` changes against the merge base, that each named switch is off there, and that no CI, deploy, image, dependency, lock or migration file changes.
     That the feature is completely behind its switch is judged by both reviews.
+    In DFXswiss/app the switches are the camelCase names of `src/config/feature-flags.ts` with the values of `src/config/features/stg.json` and `prd.json` (ADR-1276 addendum of 2026-12-21, runbook auto-merge).
   - Everything else - a change that switches a feature on (or off) for staging or production, a migration, CI, deploy or dependency changes, a refactoring, a mix - is merged by a person, also with auto-merge switched on.
     A pull request a person's merge order covers is merged by the hub on the mechanical conditions alone (ADR-1433).
   - The pull request then shows "Auto-merge: waiting - not_eligible: <reason>" on the platform (`no_class`, or why the declared class does not hold); the task's session is not told of it (ADR-1276 section 4).
@@ -348,7 +350,9 @@ The review does not change files.
   - `github.merge` merges nothing on the device: the hub asks its own merge request of the task owner under that person's merge grant, the link's opt-out and the workgroup's switch, pins its answer, and its executor merges exactly the pinned head once every condition holds.
   - An agent takes a draft out of draft once Review 1 and a clean Review 2 name exactly the current head, and asks for the merge when its instructions ask for the merge and the light checks passed on that head.
   - The task's instructions stay binding: an order that says draft only, no merge or Ready only asks for no merge, and a person's hold or opt-out keeps the pull request as it is.
-  - What stays a person's: merge grants, merge managers and the freeze (an agent never grants itself a right), holds and the opt-out, and the release route.
+  - Setting a merge grant is no longer kept for a person (owner's decision of 2026-12-22, ADR-1905 "Amendment (2026-12-22)"): a locally connected agent or the hosted orchestrator sets and revokes a grant into a base that is no release base, and appoints and ends the merge manager this needs, on its person's word and with that person's rights at the hub.
+  - What stays a person's: grants into a release base (`staging`, `main`), the freeze, holds and the opt-out, and the release route.
+    An agent acting as a platform session stays refused every write of grants, managers and the freeze (`mode_needs_instruction`).
   - A pull request without a grant of its task owner gets `no_grant`, which names who provides the grant.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
   the owner's words: "du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!"

@@ -78,6 +78,12 @@ What stood in the way:
 - The release that accepts the program makes every gate require `gpt-6.3-astra`, and the reviewer of a first-program task runs on the second program, without an operator step.
 - A Review 2 of the wrong model, of mixed models or without a model never counts, and its refusal names the model to run.
 
+## Amendment of 2026-12-21: the runner passes the reviewer request on to the hub
+
+The runner's check of `subagent.request` (step 7) admitted only models of its packaged catalog, the first program's, so the request of decision 4 failed on the device with `model_not_allowed`.
+The truth stays with the hub ([KONZEPT E-76](../KONZEPT.md#e-76), [ADR-820](820-a-device-decides-nothing.md)): a request with the profile `review` whose model that catalog does not list passes the runner with its syntax checked only; every other request keeps the catalog check.
+The hub decides it in check H4b: the reviewer of decision 4 as before, a pinned task's refusals unchanged, and for a task without a pin (or with `multi_agent` off) a model its catalog does not offer is `rejected` `model_not_allowed`.
+
 ## Amendment of 2026-12-21: the platform brings such a head to a new Review 2 (decision 8)
 
 Decision 8 left the head of a finished task to the refusal at the merge, which only a session that asks for the merge sees.

@@ -3167,6 +3167,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   No wake for a subagent session (it waits with `wait_seconds`), an operation of the class
   `ask` (the person's answer is a prompt), an operation a working mode's driver wakes for itself, or the end of a
   child whose VM moved (stored with `runner.ping.wake` false).
+  Nor where the hub's turn rules of a mode on for the task say so (`runner.task_mode.turns` from the section
+  `task_modes`, `agent_hub.coordinator.turns`, ADR-1417 addendum of 2026-12-21): the end of an operation the hub names
+  in `quiet_operations`, and with `wake_on_stopped_child` false the end of a child the session stopped itself; such a
+  pending answer names no `wake` either.
   A session so waits for a subagent or a pending
   operation by ending its turn instead of asking again; `get_operation` and `get_subagent_result` wait 30 s when the
   call gives no `wait_seconds`.
@@ -5022,6 +5026,10 @@ Pipeline for every `request_operation`:
     REST reads `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48); only with `brief: false` or `body_offset` (REST only) `/files` (paginated) and `/issues/{n}/comments`;
     the full answer is cut to 48 KiB, what a session reads in one answer: the body first, down to one character, continued by `body_offset`/`body_next_offset` (not `truncated`), then the newest comments (the last one cut instead of left out, to at least one character), the last files, the title, then patches while they fit;
     with `body_offset` above 0 only one `GET /repos/{r}/pulls/{n}` without the second reads for `mergeable` (no files, comments or patches); `brief: true` with `body_offset` is `params_invalid`; each cut keeps the longest prefix or head whose JSON fits; a guest without `READABLE` gets the former order (comments before the body, the body cut to at least one character and `truncated`)
+    Before all of this a brief read asks the hub (ADR-1417 addendum of 2026-12-21, `github.hubpull`): `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<the operation's session>`.
+    For `kept` true the answer is the hub's state with `hub_read_at` and no request to GitHub; a guest without `HUB-PULL-STATE` gets it without `hub_read_at`.
+    For `kept` false, and for `404` of a hub of before the route, the brief read goes to GitHub as described above.
+    A hub out of reach, `429` or `5xx` fails the read `hub_unreachable` (retried); another refusal or an answer outside the contract fails it `upstream_error`.
 - Type: `github.create_branch`
   - Steps: `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`;
     with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch (`push.app_widens_new_ref`, ADR-681 §2)
@@ -5758,7 +5766,8 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   walks no kinds, and no entry of the parent stands in for the decision - the parent's recorded access only fills
   the preference field of the child's start.
   A given `model_id` must be in the catalog of some access kind (the
-  pre-check of the operation, `model_not_allowed`); the runner sends it with the registration (`child_model`, only
+  pre-check of the operation, `model_not_allowed`), except under the rights profile `review`, whose model outside the
+  catalog the hub decides alone (ADR-1882 amendment of 2026-12-21); the runner sends it with the registration (`child_model`, only
   to a hub with `subscriptions.api >= 6`), the hub decides the access for it as a required model, and the runner
   starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
   it (`access_refused` `model_not_served`) and never replaces the model.
@@ -6301,6 +6310,19 @@ The state is kept again whenever the read differs from the kept one
 (another VM, another pairing, other bytes: `state_sha256`, migration `20261212103501_orchestrator_claim`), so a move
 never restores the state of the claim's time.
 The row never leaves the device.
+**Takeover by the next main session** (the owner's decision of 2026-12-22, ADR-940 §7 amendment): the sweep of
+`orchestrator.work` keeps the `handed_over` row of a main session that ended, and its kept state, for
+`work.TAKEOVER_SECONDS` (24 hours) after the session's `ended_at`; later it is forgotten as before.
+A hub `restore` for a new main session that has no row here is `moves.adopt`.
+The device takes the parked row over only when its own rows agree: the same task and owner, both main sessions, the old
+one ended within the bound, the state kept for the ordered pairing and that owner, and `work.fit` holds for the new
+session.
+The state then opens under the ended session's AAD only, the new VM imports it, and the row and a state sealed anew
+under the new session's AAD belong to the new session; `claimed` is reported.
+A new session that does not run reports nothing, and the hub's next order retries.
+A failure of the guest reports `missing` with the state kept, and the hub's restore bound ends one that keeps failing.
+A refusal by the device's own rows, or a state it cannot open, reports `missing` with nothing kept, and the hub revokes
+the agent.
 The retire hook vouches for a paused
 orchestrator session whose state is kept for the pairing it holds, so the golden switch moves it although it has no
 context checkpoint; every other session with a handed-over orchestrator it holds with `checkpoint_missing`, a hold that

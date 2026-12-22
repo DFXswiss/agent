@@ -236,6 +236,12 @@ route `PUT /v1/github-identities/{id}/head-read-installation`, the verification 
 `dfx_app.verify` and its use by the job `centralbuilds.loop`. Off, the route does not exist, nothing of it is read or
 verified and every head read goes through the organization's chosen installation as before; a stored authorization
 stays stored and is used by nothing."""
+PULLS_ONE_PAGE = "pulls_one_page"
+"""The one complete page "Pull Requests" of an organization (ADR-1516 section 9, the owner's order of 2026-12-21): in
+the web client `/o/:org/pulls` shows every view of the open pull requests and the workgroup pages lead there, and the
+hub takes the query `person` of `GET /v1/workgroups/{wg}/pr-links`, which keeps only the links of that responsible
+person in the rows, `counts` and `stale_people` (`agent_hub.contexts.store.list_links`). Off, the query is no parameter
+of the route and the pages are as before; nothing is recorded behind the switch."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -276,6 +282,7 @@ FEATURES = (
     ORG_SUBSCRIPTIONS,
     FLEET_DEVICE_HARDWARE,
     HEAD_READ_INSTALLATION,
+    PULLS_ONE_PAGE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

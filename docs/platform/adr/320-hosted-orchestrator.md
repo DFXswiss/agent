@@ -361,7 +361,9 @@ Instead:
   kept, so the orchestrator's keys stay where they were – on the VM's disk on the executing device, never anywhere
   else.
   The hub **does not revoke the hosted orchestrator when its session is suspended** (`hosted.keeps_on_suspend`;
-  stopped and failed still revoke, as does every other session orchestrator at a suspend).
+  stopped and failed still revoke, as does every other session orchestrator at a suspend - since the owner's decision
+  of 2026-12-22 except a main session that ended by itself, whose orchestrator the next main session of the same task
+  takes over on the same device without a new approval, [ADR-940 §7](940-monitor-mode.md) amendment).
   The guest keeps a claimed
   orchestrator whose session is paused when its control process starts again and serves the agent tool's MCP server
   once the session runs; the session's agent is then reloaded with the second MCP server between turns.

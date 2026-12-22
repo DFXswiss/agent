@@ -25,7 +25,9 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   sold or M5 the operator's own workspace device: derived once from the chip, set by an operator,
   `agent_hub.platform.vm_class`, `agent_hub.vm_size.class_sql`; null for a device without a class),
   `runner_version` (KONZEPT E-89: the running and the expected runner version, `below_minimum_version` for a device
-  that gets no work, `agent_hub.device.runner_version.state_json`), the capacity
+  that gets no work, `agent_hub.device.runner_version.state_json`), `start_failures` (rule E-78 point 6, task
+  01a29cae: the starts that failed there in the hub's window and whether they take it out of the placement,
+  `agent_hub.scheduler.health.state_json`), the capacity
   fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
   score `load` of ADR-819; the `cpus` of
@@ -123,6 +125,7 @@ from agent_hub.monitoring.read import (
     memory_alarmed,
     share,
 )
+from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import LOAD_COLUMNS, OCCUPYING, load_json, online_after, stored_load
 
@@ -240,6 +243,8 @@ def _devices(
         DEVICES_MAX,
     )
     latest = latest_samples(connection, "device", (str(row[0]) for row in rows))
+    # rule E-78 point 6, task 01a29cae: the start failures of the listed devices in one statement (`health.failures`)
+    failed = health.failures(connection, now, [str(row[0]) for row in rows])
     online = online_after(now, online_seconds)
     devices = []
     for row in rows:
@@ -263,6 +268,8 @@ def _devices(
                 "vm_class": row[13],
                 # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work
                 "runner_version": runner_version.state_json(row[14]),
+                # the starts that failed there in the window and whether they take it out of the placement
+                "start_failures": health.state_json(failed.get(str(row[0]), 0)),
                 **capacity.fields(load_json(stored_load(*row[-4:]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
                 "latest": sample,

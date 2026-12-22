@@ -310,6 +310,10 @@
         "head_read_installation": {
           "type": "boolean",
           "description": "ADR-1778 section 9: on, an organization may authorize one more installation of the same App on another GitHub account for the central builds' branch head read alone (PUT /v1/github-identities/{id}/head-read-installation), which the hub verifies and uses in its background jobs; off, that route does not exist and nothing of it is read or used; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pulls_one_page": {
+          "type": "boolean",
+          "description": "ADR-1516 section 9 (contracts/changes/PULLS-ONE-PAGE.md): the web client shows every view of the open pull requests on the one page /o/:org/pulls, and GET /v1/workgroups/{wg}/pr-links takes the query person, which keeps only that responsible person's links in the rows, counts and stale_people; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

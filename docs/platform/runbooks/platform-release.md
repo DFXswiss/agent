@@ -312,12 +312,17 @@ environment as launchd builds it for the LaunchDaemon: the account's `HOME`, `US
 The installers write no `HOME` into the plist, and none is needed there: without
 it in a step's environment Lima's `limactl` stops and `doctor` reports `lima_missing` and `vz_unavailable` on a
 healthy device; an account the database does not know is red `account_unknown`.
+Every command of a step, as root or as the runner account, runs in `/`, never in the working directory the release command started the script in: the runner account cannot read the administrator's home, and Python fails there in its import machinery (`PermissionError`, the plan of 2026-12-21).
 `plan` fetches the commit into `<base>/repo.git` and runs its `components.py` as the runner account; the
 other phases act on that plan: `prepare` is `not_needed` when nothing changes, `switch` is `unchanged` (no drain, no
 restart) when the runner does not change - green only while the running daemon runs, else exit 3
 `current_not_running` -, `images` builds only the images whose bundle changed and records each in
 `<base>/components.json` (`{"golden": <sha>, "workvm": <sha>}`; a failed build records nothing, so the next release
 builds it again).
+A work image build the runner refuses with `workvm_image_exists` (an image of the same source tag was built the same day) counts as built when `workvm image list` of the release, with the release's templates, says that the ready work image carries the release's source tag (`state=current`).
+The release then prints `release.images.workvm state=current build=exists image=<name>`, records the release in `components.json` and goes on green, cleanup included.
+Any other refusal, and `workvm_image_exists` while the ready image is of other sources, missing or unreadable, stays red `image_workvm_failed`.
+The golden has no such refusal on the release's path: a build without `--tag` takes the next free version.
 A release builds from the release's own `images/golden.yaml` and `images/workvm.yaml`, whatever the
 daemon's settings name; an image built or activated by hand ([golden-image-release.md](golden-image-release.md)) makes
 the record wrong - remove its entry, and the next release builds it.
@@ -365,6 +370,7 @@ drain left behind.
 Every line is
 `release.<phase> … seconds=<n>`, the last `release.green …` or `release.red phase=… reason=… exit=…`; the same lines go
 to `/var/log/agent-runner-release.log`, and a step goes on to its end when the caller's SSH connection drops.
+The red line keeps that form; where a reason has a cause to show, it stands on its own lines right before it (`release.images.<name>.output <line>`, `release.plan.output <cause>`, §4).
 
 Settings: a device keeps none of its own, and none is read from or written on it (KONZEPT E-50).
 The base directory
@@ -465,6 +471,7 @@ The daily backup and the organization exports
   - Action: nothing changed; make the directory readable for root or remove it (a stripped device has none, runner-installation.md §7) and release again
 - Line: `reason=plan_failed` (exit 1)
   - Meaning: `components.py` of the release gave no decision
+  - Cause: the line `release.plan.output <cause>` right before it: the last non-empty line of its stderr (of its stdout when stderr has none; for a traceback the exception), the credentials of a URL shown as `***@`, as one line of printable ASCII of at most 400 characters; `exit=<code>` when it wrote nothing, `answer_unreadable <exception class>` when its answer was no decision
   - Action: nothing changed; run `git -C <base>/repo.git show <sha>:scripts/release/components.py | <python3.12> - --repo <base>/repo.git --to <sha> --base runner=<current>` as the runner account for the error
 - Line: `reason=busy` (exit 1)
   - Meaning: another run on the device still goes on
@@ -534,8 +541,10 @@ The daily backup and the organization exports
   - Meaning: a build failed
     The lines `release.images.<golden|workvm>.output <line>` before it are the last 40 lines of the build's own output (stdout, then stderr, each line cut to 400 characters); they name the error also of a build refused before its first Lima step.
     A line `release.host state=red reason=<reason>` before it names a host part that failed as well.
+    An `output` line `runner.error code=workvm_image_exists` here means that an instance of the image's name exists but the ready work image is not the one of the release's sources (a refusal with a ready image of those sources is green, `build=exists`).
   - Action: the runner keeps the ready golden; `image.log`, [golden-image-release.md](golden-image-release.md)
     Read the `output` lines first: `image.log` is written only for a failed Lima step.
+    For `workvm_image_exists`, `agent-runner workvm image list` as the runner account names the ready image and the source tag.
 - Line: `reason=workvm_volume_unreadable` (exit 1)
   - Meaning: the release script could not read whether the volume of the slot homes is mounted at `/var/agent-workvm`: `stat` of it or of `/var` failed with an error other than a missing path, which is never taken for a device without work VMs
   - Action: find as root why `stat` of `/var/agent-workvm` fails (its rights, its volume, the disk), repair it and release again
