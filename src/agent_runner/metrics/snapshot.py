@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from agent_runner.github.quota import Sample
-from agent_runner.metrics import vmdisk
+from agent_runner.metrics import guestdisk, vmdisk
 from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.memory import Judged
@@ -95,6 +95,10 @@ class VmEntry:
     disk: vmdisk.Judged | None = None
     """Free disk inside the VM against `VM_DISK_FREE_MIN_MIB` (`agent_runner.metrics.vmdisk`, ADR-539); None while
     the guest did not answer."""
+    guest_disk: guestdisk.Reading = guestdisk.NOT_RUNNING_READING
+    """The guest's root file system as its `GET /v1/metrics` reported it (#1865), or why there is none."""
+    disk_host_probe: str = guestdisk.HOST_NOT_RUNNING
+    """The status of the host's read of the VM's backing disk (`disk_used_bytes`)."""
 
 
 @dataclass(frozen=True)
