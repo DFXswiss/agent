@@ -21,6 +21,7 @@ import psycopg
 import pytest
 
 from agent_hub.requests import store
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.credentials.login_timing import (
     BOUND,
@@ -46,16 +47,36 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions import test_records as further
 
 
+def _loaded(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, record: Any) -> None:
+    """The writer's `record` stored, then `estate` before the test's call; the load runs as marked fixture setup
+    (`tests/platform/hub/statement_budget.py`): its bulk inserts are the test's own SQL, reported with the test, not
+    hub work."""
+    writer, device = desk.scene.writer, desk.scene.device
+    assert desk.put(writer, record, 0).status_code == 200
+    template = _request(desk, writer, device)
+    with statement_budget.fixture_setup("estate"):
+        estate(desk, owner, template)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+
+
+@pytest.fixture
+def own_estate(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+    """`_loaded` with the writer's own record of the second program."""
+    _loaded(desk, owner, migrated_db, desk.record(desk.scene.writer, KIND, body=PROGRAM_LOGIN))
+
+
+@pytest.fixture
+def further_estate(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+    """`_loaded` with a further subscription of the writer."""
+    _loaded(desk, owner, migrated_db, desk.record(desk.scene.writer, further.KIND))
+
+
 @AFTER_ONLY
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_second_programs_login_and_record_answer_within_100_ms_at_production_volume(
-    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
-) -> None:
+@pytest.mark.usefixtures("own_estate")
+def test_the_second_programs_login_and_record_answer_within_100_ms_at_production_volume(desk: Desk) -> None:
     writer, device = desk.scene.writer, desk.scene.device
-    assert desk.put(writer, desk.record(writer, KIND, body=PROGRAM_LOGIN), 0).status_code == 200
-    estate(desk, owner, _request(desk, writer, device))
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     client = desk.client(device)
     path = f"/v1/device/credentials/{writer.id}/{KIND}"
     figures: dict[str, float] = {}
@@ -89,13 +110,9 @@ def test_the_second_programs_login_and_record_answer_within_100_ms_at_production
 @switched_off
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_with_multi_agent_off_the_read_of_a_second_program_kind_answers_within_100_ms(
-    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
-) -> None:
+@pytest.mark.usefixtures("further_estate")
+def test_with_multi_agent_off_the_read_of_a_second_program_kind_answers_within_100_ms(desk: Desk) -> None:
     writer, device = desk.scene.writer, desk.scene.device
-    assert desk.put(writer, desk.record(writer, further.KIND), 0).status_code == 200
-    estate(desk, owner, _request(desk, writer, device))
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     client = desk.client(device)
     path = f"/v1/device/credentials/{writer.id}/{KIND}"
     found = slowest(lambda: status(client.get(path, extensions=NO_CONTRACT), 404))

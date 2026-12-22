@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from agent_hub.attention import jobs, read
+from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -120,9 +121,20 @@ def _pages(situation: Situation, actor: Actor, category: str, **params: str) -> 
         query["before"] = body["next_before"]
 
 
+@pytest.fixture
+def estate(situation: Situation) -> tuple[list[str], set[str]]:
+    """`_estate` before the test's call as marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk
+    inserts are the test's own SQL, reported with the test, not hub work. The backfill of the records is the hub's job
+    and runs in the test's call, measured as every hub statement."""
+    with statement_budget.fixture_setup("estate"):
+        return _estate(situation)
+
+
 @pytest.mark.timing
-def test_thousands_of_tasks_with_deep_subagent_trees(situation: Situation, migrated_db: HubDatabase) -> None:
-    wgs, tasks = _estate(situation)
+def test_thousands_of_tasks_with_deep_subagent_trees(
+    situation: Situation, estate: tuple[list[str], set[str]], migrated_db: HubDatabase
+) -> None:
+    wgs, tasks = estate
     assert jobs.backfill(situation.hub.app.state.hub) == TASKS
     with situation.hub.pool.connection() as connection:  # what autovacuum does after a bulk load
         connection.execute("ANALYZE hub.task, hub.session, hub.task_attention")

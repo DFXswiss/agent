@@ -22,6 +22,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.mainagents import read
+from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -148,10 +149,21 @@ def _plan(situation: Situation, statement: str, params: Any) -> str:
     return "\n".join(str(row[0]) for row in found)
 
 
-@pytest.mark.timing
-def test_hundreds_of_people_with_thousands_of_main_agents(situation: Situation, migrated_db: HubDatabase) -> None:
-    wgs, owners = _estate(situation)
+@pytest.fixture
+def estate(situation: Situation, migrated_db: HubDatabase) -> tuple[list[str], list[str]]:
+    """`_estate` before the test's call as marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk
+    inserts are the test's own SQL, reported with the test, not hub work."""
+    with statement_budget.fixture_setup("estate"):
+        found = _estate(situation)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the reads; fresh statistics
+    return found
+
+
+@pytest.mark.timing
+def test_hundreds_of_people_with_thousands_of_main_agents(
+    situation: Situation, estate: tuple[list[str], list[str]]
+) -> None:
+    wgs, owners = estate
     reader, org = situation.scene.reader, situation.desk.org
     readable = wgs[::2]
     expected = _expected(situation, readable)
