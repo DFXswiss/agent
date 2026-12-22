@@ -388,7 +388,7 @@ limit, the breakdown and the defects: the owner's explicit exception to E-66 of 
 (ADR-1914 gap G6, KONZEPT part D). A failed pass deletes nothing, so the next pass folds the same reports."""
 FOLD_MAX_REPORTS = 8
 """The reports one pass of `fold` reads at most: a quarter of the 32 before, so a pass deletes and writes little and
-its commit and its hold of the audit lock stay short (ADR-1191, ADR-1914 section 2b, hub-call-inventory.md M69, V64)."""
+its commit and its hold of the audit lock stay short (ADR-1191, ADR-1914 section 2b, hub-call-inventory.md M69, V65)."""
 FOLD_MAX_WEIGHT = 250
 """The work one pass of `fold` takes at most, counted as budgets, held lanes, labels and session counts (`_weight`): a
 quarter of the 1,000 before. A report of production's shape weighs about 63 (12 budgets, 3 held lanes, 36 labels, 12

@@ -86,17 +86,17 @@ A defect is repaired by giving the credential enough margin (spreading the load,
   So every pass takes its row locks in one order and takes the global audit lock (`append_audits`) only after every other lock, held until its commit (the lock order of ADR-1452), and a fold pass never waits for a row while it holds that lock.
 - A pass takes at most 8 reports (`store.FOLD_MAX_REPORTS`) and at most a work of 250 (`store.FOLD_MAX_WEIGHT`, counted in budgets, held lanes, labels and session counts), a quarter of the earlier 32 and 1,000, in one transaction; it always folds one report at least.
   So each pass deletes and writes little, and its commit and its hold of the audit lock stay short, for each pass and each statement to stay within 100 ms (ADR-1191, M69).
-- The fold, with the route whose reports it folds, is the violation V64 of `hub-call-inventory.md`: on the 1-core work VM, serially under coverage, single `COMMIT`s of a pass took 104.8 to 194.0 ms in four of fourteen runs since the delete, against a median `COMMIT` under 1 ms.
+- The fold, with the route whose reports it folds, is the violation V65 of `hub-call-inventory.md`: on the 1-core work VM, serially under coverage, single `COMMIT`s of a pass took 104.8 to 194.0 ms in four of fourteen runs since the delete, against a median `COMMIT` under 1 ms.
   That these are stalls of the work VM's disk is a hypothesis, not proven; the open measurement is the fold timing file on a CI timing runner, and no bound was raised for it.
 - The fold keeps up at one pass a second (`jobs.FOLD_SECONDS`), while each active executor sends one report every 10 seconds (0.1 a second):
   - a report of production's shape (about a dozen budgets, 3 held lanes, 36 labels, 12 session counts) weighs about 63, so a pass folds three: 3 reports a second, enough for 30 executors at production's rate;
   - a busy report (360 labels, weight about 390) or one at the contract's maximum (weight 856) is folded alone: 1 report a second, enough for 10 executors that all send the contract's maximum every 10 seconds;
   - eight small reports (weight up to 31 each) go to one pass: 8 a second, for 80 executors of idle-sized reports.
-  - So the fold keeps up while at most 30 executors report at production's shape, or at most 10 at the contract's maximum, at the same time; beyond that a backlog grows, which delays only the capacity view, the breakdown and the counter, never a request, and raising the bounds again needs a new measurement (V64).
+  - So the fold keeps up while at most 30 executors report at production's shape, or at most 10 at the contract's maximum, at the same time; beyond that a backlog grows, which delays only the capacity view, the breakdown and the counter, never a request, and raising the bounds again needs a new measurement (V65).
 - A pass deletes the reports it folded in the transaction that wrote what they held, the owner's explicit exception to [KONZEPT E-66](../KONZEPT.md#e-66) of 2026-12-22 for exactly these rows (gap G6, [KONZEPT part D](../KONZEPT.md#d-offen)): a folded report is never folded again, and a failed pass rolls back its writes and its delete alike, so the next one takes the same reports.
   The table therefore holds only the reports of the last seconds, read through its primary key.
 - The capacity view, the breakdown and the counter lag a report by the seconds until its fold.
-- Measured as one report at the contract's maximum that wrote everything itself, single requests took up to 151 ms on a work VM of one core, so the request keeps only the work it did before (hub-call-inventory.md V64).
+- Measured as one report at the contract's maximum that wrote everything itself, single requests took up to 151 ms on a work VM of one core, so the request keeps only the work it did before (hub-call-inventory.md V65).
 
 ### 3. The target
 
@@ -175,7 +175,7 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 
 - Every wait for a GitHub quota leaves a record that names who waited and for how long, and the operator is alarmed at once.
 - The operator sees per credential how close its peak hour comes to the limit and acts before a wait.
-- A report's request costs what it cost before (the words, the minutes and the windows), one read of the device's previous words and, when the fold needs it, one insert of the kept report; the job `github_budgets.fold` writes the rest within a second, one statement per kind for all reports of a pass and one append of the audit rows of their holds, last (section 2b, V64).
+- A report's request costs what it cost before (the words, the minutes and the windows), one read of the device's previous words and, when the fold needs it, one insert of the kept report; the job `github_budgets.fold` writes the rest within a second, one statement per kind for all reports of a pass and one append of the audit rows of their holds, last (section 2b, V65).
 - `hub.github_budget_report` holds only the reports not folded yet: the fold deletes each row in the transaction that folds it (gap G6, the owner's exception to E-66 of 2026-12-22).
   A row of production's shape (about a dozen budgets with a few dozen labels) takes 1.9 KB stored, a busy one (360 labels) 8.1 KB, one at the contract's maximum 16.9 KB.
   At 1,000 to 2,400 GitHub operations an hour (the DFX workgroup's operation journal), 3 to 7 operations fall into each 10-second report of an active executor, so nearly every report is kept for its fold: about 8,640 rows a day per executor, which kept forever would take 16 to 70 MB a day and 6 to 26 GB a year per executor.
