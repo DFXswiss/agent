@@ -4232,7 +4232,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der erwartete Kopf (`sha`) im Merge-Befehl bleibt: er ist Teil des Schreibbefehls und keine Lesung.
   Bestätigt [E-62](#e-62), [E-76](#e-76) und [E-78](#e-78): Ein Gerät liest GitHub für die Plattform nie.
   Hub-Aufrufe, die innerhalb der Anfrage bei GitHub nachlesen, sind zugleich Lücken von [E-87](#e-87) ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5), keine Ausnahmen.
-- **Umsetzung:** offen – ein ADR mit der vollständigen Bestandsaufnahme aller lesenden Stellen und der Aufteilung in Pull Requests ist noch nicht vergeben; die bekannten Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-93 Nur die zentrale Synchronisierung liest GitHub“).
+- **Umsetzung:** teilweise – [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1 (Pull Request #1869): die Bestandsaufnahme der Aufrufe von GitHub ([github-call-inventory.md](github-call-inventory.md)) mit der Aufteilung in die Teile 2 bis 7, und hinter dem Schalter `e93_agent_db_authority` (in stg und prd aus) je offenem Pull Request der koordinierten Core-Repositories eine gespeicherte Entscheidung mit geprüftem Commit, Regelversion und allen Blockierungsgründen (`hub.core_pull_decision`), die der Job `evaluation.decide` periodisch allein aus der Agent-Datenbank neu bewertet (Punkte 5 und 6); noch liest kein Verbraucher sie.
+  Die übrigen Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-93 Nur die zentrale Synchronisierung liest GitHub“).
 
 <a id="e-94"></a>
 
@@ -4625,9 +4626,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` 6be6841): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Die Hintergrundsynchronisierung der Core-Repositories ([E-83](#e-83)) gibt es, aber nicht jede Lesung bei GitHub läuft über sie.
     Die Fakten des Auto-Merge und der Prüfung vor dem Merge-Aufruf werden nach [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) Abschnitt 3 teils frisch bei GitHub gelesen, und der Merge-Executor von [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) liest vor einem wiederholten Schreiben und vor `refused`, ob GitHub gemergt hat.
-    Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die vollständige Liste fehlt noch.
-    Die Agent-Datenbank führt je Pull Request noch nicht genau eine gespeicherte Entscheidung mit geprüftem Commit, Regelversion und allen Blockierungsgründen, und die periodische Neubewertung aller offenen Pull Requests ist nicht als Pflicht gebaut.
-  - Schließt: ein ADR mit der Bestandsaufnahme aller lesenden Stellen und je Lücke ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält; Paket noch nicht vergeben
+    Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; [github-call-inventory.md](github-call-inventory.md) listet sie ([ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1).
+    Die gespeicherte Entscheidung je offenem Pull Request der koordinierten Core-Repositories und ihre periodische Neubewertung aus der Agent-Datenbank baut ADR-1869 Teil 1 nur hinter dem Schalter `e93_agent_db_authority`, der in stg und prd aus ist; kein Verbraucher liest sie, die Agent-API bietet sie nicht an, und die Repositories nur der Übersicht haben keine.
+  - Schließt: die Teile 2 bis 7 von [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Abschnitt 4, je ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält, und das Einschalten des Schalters in stg und prd durch eine Person
 - Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
   - Gebauter Stand nach W1 (#1964): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Gebaut: Der Hub nimmt jedes Ereignis an, auch eines mit Ziffern im Namen (`projects_v2_item`) und eines, das der Code nicht kennt (`deliveries.EVENT_RE`), und speichert jede angenommene Meldung vollständig, unverändert und im Klartext: Kopfzeilen samt Signatur, Inhalt Byte für Byte, Größe und SHA-256 (`hub.github_delivery_raw`, nur Anfügen).

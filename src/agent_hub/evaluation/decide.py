@@ -120,8 +120,9 @@ def decision_of(row: Sequence[Any], repo: str, base: str, now: datetime) -> Deci
     try:
         inputs, _origin = engine.inputs_of((ORIGIN, *row[:15]), request, now)
         found = assess(inputs)
-    except Exception:  # an assessment that fails is no decision: it blocks (point 4)
-        LOG.exception("evaluation.decide assessment repo=%s number=%s failed", repo, row[14])
+    except Exception as error:  # an assessment that fails is no decision: it blocks (point 4)
+        # one line, no traceback: the same kept facts fail again in every cycle until the reader builds them anew
+        LOG.warning("evaluation.decide assessment repo=%s number=%s failed: %s", repo, row[14], type(error).__name__)
         return Decision("unknown", None, (FAILED,))
     assessed = found.head_sha if isinstance(found.head_sha, str) and _SHA.fullmatch(found.head_sha) else None
     blockers = _blockers(engine.failing(found))

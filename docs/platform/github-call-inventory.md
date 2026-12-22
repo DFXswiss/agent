@@ -1,156 +1,66 @@
 # GitHub call inventory for E-93
 
-Status: draft, compiled 2026-12-19 from `develop` b4b2455d.
-Every GitHub read and write path across the platform, classified for the migration to Agent DB authority.
+Status: compiled 2026-12-22 from `develop` 549ec89 for [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md).
+It lists the modules that call the GitHub API, so the parts of ADR-1869 can move each of them onto the Agent DB or the central synchronizer ([KONZEPT E-93](KONZEPT.md#e-93)).
 
-## Hub – Central synchronizer (reader)
+Method: a scan of `src/` for the GitHub API address (`api.github.com`), `gh api`, the hub's App client (`GitHubApp`, its `rest` and `graphql` calls, `GitHubRead`, `github_access`) and the runner's client (`agent_runner.github.client`).
+A module that only names these in a text, a type or a configuration is listed where it matters for the move, and the column "Kind" says so.
+The scan finds call sites, not every path that reaches them: each later part confirms the paths of the modules it moves before it moves them.
 
-These are the paths of the hub's own background reader (`agent_hub/pulls/reader.py`).
-They **stay** as the sole GitHub reader under E-93, extended to cover every fact the platform needs.
+Column "Part" names the part of ADR-1869 that covers the module: `1` is this pull request, `-` stays as it is under E-93, `2` to `7` are the later parts of ADR-1869 section 4.
+Part 1 moves no call site: it adds the stored decision that the later parts move the consumers onto.
 
-| Module | Path | Kind | What it reads |
+## Hub - the central synchronizer (stays the one reader of GitHub)
+
+| Module | Kind | What it does | Part |
 |---|---|---|---|
-| `pulls/github_app.py` | REST, GraphQL | read | App JWT, installation token, all GraphQL queries |
-| `pulls/graphql.py` | GraphQL | read | Pull requests, repositories, branches, comments, checks, guard file |
-| `pulls/reader.py` | GraphQL | read | Reconciliation job: open PRs, repo facts, branches, `.github/pr-guard.json` |
-| `pulls/store.py` | — | write (DB) | Stores read results into hub database |
+| `pulls/github_app.py` | client | The hub's App client: installation tokens, REST and GraphQL, rate guard | - |
+| `pulls/graphql.py` | read | The reader's queries of pull requests, branches, checks and review comments | - |
+| `pulls/reader.py`, `pulls/sync.py`, `pulls/store.py` | read, DB write | The reader's reconciliation and reads, stored into `hub.core_*` | - |
+| `pulls/handoff.py` | DB write | Stores the webhook deliveries (E-94); reads nothing at GitHub | - |
+| `automerge/hubfacts.py`, `automerge/rules/*.py`, `mergepolicy/inputs.py` | read | The build of the kept facts of a head (`hub.core_pull_facts`) in the reader's job, through `GitHubRead` | 4 (confirm that no path outside the reader's build reaches them) |
+| `github_access.py`, `config.py`, `cli.py` | configuration | Which App credentials the hub loads and which repositories it may read (ADR-1778) | - |
 
-## Hub – Direct GitHub reads (must switch to Agent DB)
+## Hub - reads outside the central synchronizer (gaps of E-93)
 
-These hub paths call GitHub directly outside the central sync.
-Under E-93 they must read only the Agent DB.
-
-| Module | Path | Kind | What it reads today |
+| Module | Kind | What it reads today | Part |
 |---|---|---|---|
-| `automerge/rules/read.py` | GraphQL via `pulls/github_app.py` | read | Auto-merge rules: read PR guard config, checks, reviews from GitHub |
-| `automerge/rules/gate.py` | via `read.py` | read | Gate decisions read GitHub facts |
-| `automerge/conditions.py` | via store | read | Merge conditions read GitHub-derived facts |
-| `mergepolicy/inputs.py` | GraphQL | read | Merge policy inputs: repo settings, branch protection |
-| `mergepolicy/constraints.py` | via inputs | read | Merge constraints from GitHub |
-| `merging/github_writer.py` | REST | write | Merge executor: calls GitHub merge API |
-| `prflow/live.py` | REST | write | Live orchestration: status, ready, draft, CI dispatch, re-run, cancel |
-| `prflow/plan.py` | — | assess | Orchestration plan reads DB facts from central sync |
-| `prflow/assessors.py` | — | assess | Decision assessment from DB facts |
-| `glance/github.py` | GraphQL | read | Glance checks: reads GitHub for PR checks |
-| `glance/check.py` | via github | read | Check assessment from GitHub |
-| `dfx_app/reader_app.py` | REST | read | DFX App: reads GitHub for app installation, repos, permissions |
-| `dfx_app/tokens.py` | REST | read/write | DFX App tokens: installation tokens from GitHub |
-| `coordinator/basemerge.py` | — | assess | Base merge coordination: reads DB |
-| `coordinator/carry.py` | — | assess | Review carry-over: reads DB |
-| `coordinator/checks.py` | — | assess | Check status: reads DB |
-| `coordinator/scope.py` | — | assess | Review scope: reads DB |
-| `profiles/routes.py` | via DB | read | Profile routes: read GitHub identities from DB |
-| `github/identities.py` | — | read | GitHub identities in hub DB |
-| `github/routes.py` | — | read | Hub routes for GitHub data |
-| `github_budgets/store.py` | — | read | Budget records from synced data |
-| `http/pipeline.py` | via DB | read | HTTP pipeline: reads GitHub-connected state |
-| `storage/textfile.py` | via DB | read | Storage: reads GitHub-linked data |
+| `merging/github_writer.py` | read | The merge executor's look after a write: whether GitHub merged the pinned head (`merged_at`) and whether the request waits in the merge queue (`queued`, `dequeue`) | 2 |
+| `glance/github.py`, `glance/check.py` | read | The job `glance.stages`: the stages and reverts of merged core pull requests | 4 |
+| `coordinator/carry.py`, `coordinator/scope.py` | read | The coordinator's carry-over of reviews and the Review 1 scope: commits and compares | 4 |
+| `centralbuilds/jobs.py` | read | The head read of a central build | 4 |
+| `dfx_app/provider.py`, `dfx_app/reader_app.py`, `dfx_app/scoped_reader.py` | read, credential | The installations and repositories of the DFX App and its tokens | 4 |
 
-## Hub – Central writes (must be the only writers)
+## Hub - central writers (the only writers under E-93 point 7)
 
-Under E-93 these are the **only** paths that write to GitHub, all from the hub.
-
-| Module | Path | Kind | What it writes |
+| Module | Kind | What it writes | Part |
 |---|---|---|---|
-| `merging/github_writer.py` | REST | write | Merge command for exact approved head |
-| `prflow/live.py` | REST | write | Commit status (`agent/hub`), ready/draft, CI dispatch/re-run/cancel |
+| `merging/github_writer.py`, `merging/jobs.py` | write | The merge command for exactly the pinned head | - (its reads: 2) |
+| `prflow/live.py` | write | Commit status, ready, back to draft, dispatch, re-run, cancel of the orchestration | - |
 
-## Runner – GitHub access (must move to hub)
+## Runner - GitHub access (moves to the hub)
 
-These runner paths call GitHub directly.
-Under E-93 their reading logic moves to the hub's central sync; their writing logic moves to the hub's central executors.
+Every module below calls GitHub through the runner's client `agent_runner/github/client.py` or the API address itself.
+Their reads move to the central synchronizer and the Agent API, their writes to the hub's central executors (part 5).
 
-| Module | Path | Kind | What it does today |
-|---|---|---|---|
-| `github/client.py` | REST/GraphQL | read/write | Runner GitHub client: token, requests |
-| `github/operator.py` | REST/GraphQL | read/write | GitHub operator for sessions |
-| `github/reach.py` | REST | read | Repository reachability checks |
-| `github/approval_gate.py` | REST | read/write | Approval gate: reads PR state, writes checks |
-| `github/ready_shapes.py` | REST | write | Ready/draft mutations |
-| `github/review_once.py` | REST | read | Read review comments |
-| `github/merge.py` | REST | read | Merge state checks |
-| `github/people.py` | REST | read | People/permission checks |
-| `github/device_flow.py` | OAuth | credential | Device flow OAuth |
-| `github/app.py` | REST | credential | App installation |
-| `github/tasks.py` | REST | read/write | Branch keeper, watch, moved target |
-| `github/events.py` | webhook | read | Webhook events from GitHub |
-| `github/budgets.py` | REST | read | Budget/rate-limit audit |
-| `github/autofix.py` | — | coordination | Fix orders from hub |
-| `github/revoke.py` | REST | write | Token revocation |
-| `ci/controller.py` | REST | read/write | CI controller: dispatch, cancel, re-run |
-| `ci/github.py` | REST | read | CI GitHub reads |
-| `ci/repos.py` | REST | read | CI repository checks |
-| `reviews/criteria.py` | REST | read | Review criteria from GitHub |
-| `operations/rules.py` | REST | read | Operation rules from GitHub |
-| `operations/pipeline.py` | REST | read | Operation pipeline GitHub checks |
-| `operations/settings.py` | REST | read | Operation settings from GitHub |
-| `doctor/checks.py` | REST | read | Doctor checks: GitHub connectivity |
-| `sync/ws.py` | — | coordination | WebSocket sync with hub |
-| `relay/secrets.py` | — | credential | Relay secrets |
-| `central/buildrun.py` | REST | read | Central build run GitHub checks |
-| `workvm/public_ci.py` | REST | read | Public CI checks from GitHub |
-| `vaultuse/web.py` | REST | read | Web vault GitHub access |
-| `crypto/centralsecrets/` | — | credential | Central secrets for GitHub App |
+| Area | Modules |
+|---|---|
+| `agent_runner/github/` | `a38.py`, `a38_report.py`, `access.py`, `actions.py`, `app.py`, `approval_gate.py`, `archives.py`, `automerge.py`, `branches.py`, `budgets.py`, `bundle.py`, `checkout.py`, `checks_rule.py`, `client.py`, `comments.py`, `commit.py`, `device_flow.py`, `dispatch.py`, `events.py`, `fork.py`, `identity.py`, `issues.py`, `keeper.py`, `keeper_migrations.py`, `label_ci.py`, `merge.py`, `merge_base.py`, `migration_numbers.py`, `moved_target.py`, `operator.py`, `ops.py`, `pages.py`, `people.py`, `precheck.py`, `pull_list.py`, `pull_text.py`, `pull_update.py`, `pullbatch.py`, `pullquery.py`, `pulls.py`, `push.py`, `quota.py`, `reach.py`, `ready_rule.py`, `ready_shapes.py`, `rebase.py`, `repos.py`, `review_once.py`, `review_rule.py`, `revoke.py`, `text_gate.py`, `vendor_names.py`, `watch.py` |
+| other runner areas | `central/buildrun.py`, `ci/github.py`, `ci/migrations.py`, `ci/repos.py`, `config.py`, `contexts/obligations.py`, `contexts/outcomes.py`, `doctor/checks.py`, `metrics/sampler.py`, `operations/pipeline.py`, `operations/register.py`, `skills/fetch.py`, `vaultuse/web.py`, `workvm/public_ci.py` |
 
-## Guest – GitHub access (must be removed)
+## CLI - GitHub access (moves behind the Agent API)
 
-| Module | Path | Kind | What it does today |
-|---|---|---|---|
-| (guest has no direct GitHub access; confirmed by inventory) | — | — | — |
+| Module | Part |
+|---|---|
+| `a38.py`, `a38_guard.py`, `pr_guard_config.py` | 6 |
+| `coordinator.py`, `coordinator_a38.py`, `coordinator_common.py`, `coordinator_git.py`, `coordinator_github.py`, `coordinator_lanes.py`, `coordinator_runtime.py` | 6 |
+| `conflict_mandate_github.py`, `git_act.py`, `github_act.py`, `github_accounts.py`, `github_request_share.py`, `ingest.py`, `main.py`, `runner_cmd.py`, `runner_worker.py`, `workspace.py` | 6 |
 
-## CLI – GitHub access (must go through Agent API)
+## Shared and legacy
 
-| Module | Path | Kind | What it does today |
-|---|---|---|---|
-| `a38_guard.py` | REST | read | A38 guard: reads PR state, reviews, checks from GitHub |
-| `a38_review.py` | REST | read | A38 review: reads PR data from GitHub |
-| `a38_head_class.py` | REST | read | Head class: reads PR files from GitHub |
-| `a38.py` | git | read | A38: reads git origins, workflow files |
-| `github_accounts.py` | REST | read | GitHub accounts from API |
-| `pr_lifecycle.py` | REST | read/write | PR lifecycle: reads and writes PR state |
-| `lane.py` | REST | read | Lane execution: GitHub data |
-| `runner_worker.py` | REST | read | Runner worker: GitHub checks |
-| `coordinator_exec.py` | — | coordination | Coordinator execution |
-
-## Platform shared – GitHub access
-
-| Module | Path | Kind | What it does today |
-|---|---|---|---|
-| `agent_platform/githubapp.py` | REST | read/write | Shared GitHub App client |
-| `agent_platform/pulls.py` | — | types | PR types and shapes |
-| `agent_platform/identities.py` | — | types | Identity types |
-| `agent_platform/credentials.py` | — | types | Credential types |
-| `agent_platform/creds.py` | — | types | Credential types |
-| `agent_platform/automerge.py` | — | types | Auto-merge types |
-| `agent_platform/errors.py` | — | types | Error types |
-| `agent_platform/wgsettings.py` | — | types | Workgroup settings types |
-
-## Core – GitHub access
-
-| Module | Path | Kind | What it does today |
-|---|---|---|---|
-| `agent_core/github.py` | REST | read | Core GitHub client (legacy) |
-| `agent_core/app.py` | — | types | Core app types |
-| `agent_core/config.py` | — | types | Core config |
-
-## Mocks / doubles (test infrastructure, not production paths)
-
-| Module | Path | Kind |
+| Module | Kind | Part |
 |---|---|---|
-| `agent_doubles/github/server.py` | mock | GitHub server double |
-| `agent_doubles/github/webhooks.py` | mock | Webhook double |
-| `agent_doubles/github/render.py` | mock | Render double |
-| `agent_doubles/ci/github.py` | mock | CI GitHub double |
-| `agent_doubles/ci/web.py` | mock | CI web double |
-
-## Summary
-
-- **Hub central sync** (stays): 4 modules — reader, github_app, graphql, store
-- **Hub direct reads** (must switch to DB): ~18 modules
-- **Hub central writes** (only writers): 2 modules — merging/github_writer, prflow/live
-- **Runner GitHub** (must move to hub): ~30 modules
-- **Guest GitHub** (already clean): 0 modules
-- **CLI GitHub** (must go through Agent API): ~8 modules
-- **Platform shared types** (no direct API calls): ~7 modules
-- **Core legacy** (must switch): 3 modules
-- **Test doubles** (not production): 5 modules
+| `agent_platform/githubapp.py`, `agent_platform/prwho.py` | client | 5 |
+| `agent_core/github.py` | client (legacy) | 5 |
+| `agent_guest/` | none found | - |
+| `agent_doubles/github/` | test doubles, no production path | - |
