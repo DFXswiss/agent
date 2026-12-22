@@ -422,6 +422,29 @@ DISK = {"disk_total_bytes": 40 * 1024**3, "disk_used_bytes": 10 * 1024**3}
 """The root file system of a guest answer: 30 GiB of 40 free."""
 
 
+def test_a_session_vm_reports_its_guest_root_from_its_metrics_answer() -> None:
+    """#1865 (`sampler.session_vm_disk`): the root's total and used bytes as the guest's `GET /v1/metrics` gives them,
+    what it can still write and its free inodes null (not in that answer, never derived), no task volume; a VM that
+    is not probed is `not_running`, one whose guest did not answer `failed`, each without a figure."""
+    from agent_runner.metrics import guestdisk  # noqa: PLC0415
+    from agent_runner.metrics.parsers import GuestMetrics  # noqa: PLC0415
+
+    read = sampler_module.session_vm_disk(True, GuestMetrics(DISK, 0.1, ()))
+    assert read.fields() == {
+        "disk_guest_probe": "ok",
+        "guest_root_total_bytes": 40 * 1024**3,
+        "guest_root_used_bytes": 10 * 1024**3,
+        "guest_root_avail_bytes": None,
+        "guest_root_inodes_free": None,
+        "guest_task_total_bytes": None,
+        "guest_task_used_bytes": None,
+        "guest_task_avail_bytes": None,
+        "guest_task_inodes_free": None,
+    }
+    assert sampler_module.session_vm_disk(False, None) == guestdisk.Reading(guestdisk.NOT_RUNNING)
+    assert sampler_module.session_vm_disk(True, None) == guestdisk.Reading(guestdisk.FAILED)
+
+
 def test_vm_uptime_falls_back_to_the_guest() -> None:
     from agent_runner.metrics.parsers import GuestMetrics  # noqa: PLC0415
 
@@ -430,6 +453,11 @@ def test_vm_uptime_falls_back_to_the_guest() -> None:
     sampler = Sampler(SimpleNamespace(config=SimpleNamespace(vm_disk_free_min_mib=4096)), tools(FakeRun({})))
     entry = sampler._vm_entry(row=row, instance=None, host=None, guest=guest, clock=1.0, states={}, broken=False)
     assert (entry.uptime_seconds, entry.cpu_ratio, entry.probe_ok) == (1234, None, True)
+    # without host values a running VM names the failed read, a stopped one `not_running` (#1865)
+    assert entry.disk_host_probe == "failed"
+    stopped = replace(row, state="stopped")
+    idle = sampler._vm_entry(row=stopped, instance=None, host=None, guest=None, clock=1.0, states={}, broken=False)
+    assert idle.disk_host_probe == "not_running"
 
 
 def test_work_vm_cpu() -> None:

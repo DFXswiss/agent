@@ -54,6 +54,9 @@ OTHER_BRACES = {
     "20261221213001_pr_watch_pull": "`pull {repo, number}`",
     # a route named in a comment of the follow-up job of a moved parent (#1957)
     "20261222125420_task_follow": "`PUT /v1/tasks/{task}/fields`",
+    # the closed form of a launcher order's fault and the routes of the launcher in the check of the waiting audit rows
+    # (ADR-2020, ML-03)
+    "20261222201830_launcher_orders": "'/v1/device/launcher/orders/{id}/result'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

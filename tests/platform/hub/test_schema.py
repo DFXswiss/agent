@@ -1648,6 +1648,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
     ],
     "github_delivery_relay": [("id", SI), ("seq", BI), ("relayed_at", TS)],
+    # every start and orderly stop of the hub process (agent_hub.health.restarts, migration 20261222203500_hub_start)
+    "hub_start": [
+        ("id", U),
+        ("kind", T),
+        ("at", TS),
+        ("version", T),
+        ("commit_sha", T),
+        ("clean", BOOL),
+        ("oom_kill", BI),
+    ],
     # the GitHub budgets the central executors report and the words for the webhook alarms (ADR-1051, migration
     # 20261212160512_github_budgets)
     "github_budget_word": [
@@ -2342,6 +2352,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("cpu_psi_some_total_usec", BI),
         ("load1", R),
         ("cpu_probe", T),
+        # the disk reads and the guest's file systems (DISK-SERIES, migration 20261219200000_disk_series)
+        ("disk_host_probe", T),
+        ("disk_guest_probe", T),
+        ("disk_avail_bytes", BI),
+        ("host_work_total_bytes", BI),
+        ("host_work_used_bytes", BI),
+        ("host_work_avail_bytes", BI),
+        ("guest_root_total_bytes", BI),
+        ("guest_root_used_bytes", BI),
+        ("guest_root_avail_bytes", BI),
+        ("guest_root_inodes_free", BI),
+        ("guest_task_total_bytes", BI),
+        ("guest_task_used_bytes", BI),
+        ("guest_task_avail_bytes", BI),
+        ("guest_task_inodes_free", BI),
     ],
     # the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, migration 20261210090918_cpu_health)
     "job_memory": [
@@ -2483,6 +2508,35 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # whether another eligible device had room while the ticket had no grant (ML-18, migration
         # 20261222190010_work_start_room_elsewhere)
         ("room_elsewhere", BOOL),
+    ],
+    # the hub's order queue per device for the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03,
+    # migration 20261222201830_launcher_orders)
+    "launcher_order": [
+        ("id", U),
+        ("device_id", U),
+        ("kind", T),
+        ("spec", J),
+        ("boot", B),
+        ("state", T),
+        ("created_at", TS),
+        ("expires_at", TS),
+        ("ended_at", TS),
+        ("fault", T),
+        ("tail", T),
+    ],
+    "launcher_report": [
+        ("device_id", U),
+        ("received_at", TS),
+        ("measured_at", TS),
+        ("version", T),
+        ("uptime_s", BI),
+        ("instances", J),
+        ("images", J),
+        ("capacity", J),
+        ("health", J),
+        ("running", J),
+        ("evidence", J),
+        ("evidence_at", TS),
     ],
     # the averaged CPU and memory of a device per step of the capacity chart (20261214230136_device_capacity_step)
     "device_capacity_step": [
@@ -2929,6 +2983,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("oom_kills", BI),
         # the newest received_at the rollup took in (migration 20261214164822_narrow_archives, decision B)
         ("received_through", TS),
+        # disk peaks, low watermarks and coverage (DISK-SERIES, migration 20261219200000_disk_series)
+        ("guest_root_used_bytes_max", BI),
+        ("guest_root_avail_bytes_min", BI),
+        ("guest_task_used_bytes_max", BI),
+        ("guest_task_avail_bytes_min", BI),
+        ("guest_root_inodes_free_min", BI),
+        ("guest_task_inodes_free_min", BI),
+        ("disk_avail_bytes_min", BI),
+        ("host_work_avail_bytes_min", BI),
+        ("disk_probed", INT),
+        ("disk_missing", INT),
     ],
     "usage_counter": [
         ("session_id", U),
@@ -3495,6 +3560,8 @@ APPEND_ONLY = (
     # every accepted GitHub delivery, stored once and kept (E-66, ADR-1937 W1, migration
     # 20261221213000_github_delivery_raw)
     "github_delivery_raw",
+    # every start and orderly stop of the hub process (agent_hub.health.restarts, migration 20261222203500_hub_start)
+    "hub_start",
     # every wake, delivery, escalation and clearing of the hub's supervision of a task (ADR-1490, migration
     # 20261217164326_task_supervision)
     "task_supervision",
@@ -4134,6 +4201,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
             " AND (settled_at IS NULL))",
         ),
         ("pr_fix", "(session_id) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text]))"),
+        # ADR-2020 section 4 (ML-03), migration 20261222201830_launcher_orders: a device's queued orders in their order
+        # and the overdue ones of the job launcher.expire, each one probe
+        ("launcher_order", "(device_id, created_at) WHERE (state = 'queued'::text)"),
+        ("launcher_order", "(expires_at) WHERE (state = 'queued'::text)"),
         # ADR-1517, migrations 20261217203000_core_pull_orders and 20261219185000_open_pull_counts
         (
             "core_pull_order",
@@ -4298,6 +4369,9 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # ADR-1191, migration 20261218173012_audit_read_wait: the reads that still wait for their place in the chain,
         # which the sweeper's pass and `reads_waiting` read without the chained rows (`agent_hub.audit.readwait`)
         ("audit_read_wait", "(id) INCLUDE (at) WHERE (chained_seq IS NULL)"),
+        # ADR-2020 (ML-03), migration 20261222201831_audit_wait_open_target: the waiting rows of one launcher order
+        # (`agent_hub.audit.readwait.record_targeted`)
+        ("audit_read_wait", "(action, target_id) WHERE (chained_seq IS NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -4662,6 +4736,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "ci_vm",  # derived, never deleted (E-66, migration 20261215132200_runner_usage_hour)
             "test_vm",  # derived, never deleted (E-66, ADR-1836, migration 20261219183000_test_vm)
             "work_start",  # a closed or lapsed ticket stays (E-66, migration 20261217193407_work_start_queue)
+            "launcher_order",  # ended, never deleted (E-66, migration 20261222201830_launcher_orders)
+            "launcher_report",  # replaced, never deleted (E-66, migration 20261222201830_launcher_orders)
             "task_combination",
             "wg_agent_default",
             "host_bridge",

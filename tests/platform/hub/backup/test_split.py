@@ -55,7 +55,7 @@ from tests.platform.hub.orgs.support import new_id
 
 Change = Callable[[list[Json]], None]
 Files = dict[str, bytes]
-CHANGED_ON_EXPORT = {"agent", "ceremony", "device_presence", "device_vm_queue", "row_history"}
+CHANGED_ON_EXPORT = {"agent", "ceremony", "device_presence", "device_vm_queue", "launcher_order", "row_history"}
 """The tables whose exported rows differ from the stored ones on purpose (`agent_hub.backup.tables`)."""
 
 
