@@ -4328,6 +4328,11 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Answer: `{slot_seconds, days, person, first_at, latest_at, points}` (read resource `org.pull_open_history`; histogram label `open_history`); `points` holds one `{at, open, state}` per slot of 1800 seconds from the later of the window's start and `first_at` up to the newest slot, at most 1,440.
   - `state` is `complete` with the count, `partial` (a count of the setting was missing) or `missing` (no snapshot), both with `open` null; the count is the snapshot's total, or with `person` the sum of that person's rows in the workgroups the caller reads (0 on a complete slot without one).
   - The points come from the hub's snapshots of the job `pulls.open_history` (`agent_hub.pulls.history`), taken from its activation on; no history is rebuilt and nothing is read from GitHub in the request.
+  - Query `age` (`24h`, `3d`, `7d`; ADR-1516 section 11, only while the feature `pulls_age_filter` is on, contracts/changes/PULLS-AGE-FILTER.md): each complete point counts the pull requests that were open and older than the age at that slot, the answer adds `age` and `age_since` (the first slot whose snapshot holds the figures by age, null while none does), and a complete snapshot from before those figures is `state` `absent` with `open` null.
+- The age filter of the one page **(ADR-1516 section 11)**: while the feature `pulls_age_filter` is on, `open-counts`, `open-list`, `open-history` and the workgroup's `GET /v1/workgroups/{wg}/pr-links` (`state=open` or `state=obligation`, without `task`) take the query `age` (`24h`, `3d`, `7d`, else `400 request_invalid` at `/age`).
+  - It keeps only the pull requests GitHub opened before the hub's time minus the bound, alone or with `person`; one opened exactly at the bound is not older.
+  - The age of a sealed link is the one of the pull request its involvement rows name in the clear (`hub.core_pull_task`), else the link's own time.
+  - Off, `age` is no parameter of these routes (`400 request_invalid` before the route runs).
 - Method and path: `GET /v1/orgs/{org}/pull-overview` **(ADR-1516)**
   - Auth, right: browser, `org:member`
   - Answer: `{repos, set_at}` the organization's ordered list of `owner/name` as stored, `[]` and null without a setting (read resource `org.pull_overview`; histogram label `overview`)
