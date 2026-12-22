@@ -221,9 +221,10 @@ def _ending(rng: random.Random, lines: list[str], crlf: bool) -> str:
     return text[: -2 if crlf else -1] if text and rng.random() < 0.2 else text
 
 
-def test_line_merge_never_merges_what_git_reports_as_a_conflict(tmp_path: Path) -> None:
-    """Differential check against `git merge-file --diff3` (ADR-084 "Consequences"): a conflict of git is a conflict
-    here, and a clean merge here equals git's result."""
+def test_line_merge_agrees_with_git_on_the_seeded_cases(tmp_path: Path) -> None:
+    """Differential check against `git merge-file --diff3` (ADR-084 "Consequences") on 2000 seeded cases: on these, a
+    conflict of git is a conflict here, and a clean merge here equals git's result. It proves nothing beyond them: the
+    line merge can call clean what git conflicts on (the known case below)."""
     git = shutil.which("git")
     if git is None:
         pytest.fail("the git binary is needed for the differential test")
@@ -301,3 +302,13 @@ def test_overlapping_changes_are_no_untrusted_conflict(tmp_path: Path) -> None:
     assert merge3.merge_text(base.encode(), ours.encode(), theirs.encode(), LABELS)[1]
     assert not merge3.untrusted_only(base.encode(), ours.encode(), theirs.encode())
     assert not merge3.untrusted_only(None, b"one\n", b"two\n")  # add/add of different lines
+
+
+def test_a_known_case_the_line_merge_calls_clean_and_git_does_not(tmp_path: Path) -> None:
+    """The other direction of the gap ADR-2039 section 6 declares (module docstring, "Lines"): matching repeated lines
+    can make the line merge clean where `git merge-file` conflicts. Rare; the conflict check of ADR-2039 then lets such
+    a start through, and GitHub's own `mergeable` of the opened pull request is the net."""
+    base, ours, theirs = "a\nreturn\na\n", "a\nreturn\n", "a\na\nreturn\n"
+    assert not _git_merges(tmp_path, base, ours, theirs)
+    merged, conflicted = merge3.merge_text(base.encode(), ours.encode(), theirs.encode(), LABELS)
+    assert (merged, conflicted) == (b"a\na\nreturn\n", False)

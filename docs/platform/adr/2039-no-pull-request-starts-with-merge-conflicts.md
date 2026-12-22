@@ -87,6 +87,8 @@ At the time of the incident the platform told conflicts of pull requests that ex
    The conflict watch still tells a conflict of such a pull request once it is linked to a task.
    Conflicts that only rename detection shows - a rename against a rename of the same file, a rename against an added file - are not seen, as the platform's merge detects no renames (`merge3`), as in `github.merge_base`; a declared gap (decision of the task's main session, 2026-12-22).
    A line conflict the platform's merge lists as `content` although `git merge-file` would merge it is still possible where an alignment over untrusted regions conflicts as well; GitHub's own `mergeable` of the opened pull request is the later net for it too.
+   The other direction is declared as well (decision of the task's main session, 2026-12-22): the line merge can call a file clean that `git merge-file` conflicts on, from an ambiguous alignment of repeated lines (ancestor `a, return, a`, head `a, return`, base `a, a, return`); rare, and the platform computes nothing more for it.
+   The check then lets such a start through, and GitHub's own `mergeable` of the opened pull request, which the session rules require to read right after opening and after every push, is the net (`test_merge3.test_a_known_case_the_line_merge_calls_clean_and_git_does_not`).
    GitHub's own `mergeable` of the opened pull request and the conflict watch remain the later net for them.
 7. **Where it runs.**
    The check runs in the operation's execution, in the runner's executors of the two types, with its outcome in the operation's result or error.
@@ -96,7 +98,8 @@ At the time of the incident the platform told conflicts of pull requests that ex
    **Its reads of GitHub are allowed only by the owner's exception to [E-93](../KONZEPT.md#e-93)** ("Ausnahme des Auftraggebers (2026-12-22)" there; the owner chose option C on 2026-12-22 after being asked with the options and their consequences: the exception now, the redesign later).
    E-93 lets only the central synchronization read GitHub, and E-93 point 9 lets only the owner decide an exception; this record claims no permission of its own.
    The exception is limited to the reads this check needs, as [05-runner.md](../spec/05-runner.md) names them:
-   the head of the working branch (and the repository read for its default branch, only when the order reaches the default branch), the heads of the branches involved, the compare, the commits and trees of merge base, base tip and head, and the contents of the files both sides changed (blobs or the base's archive).
+   the head of the working branch (and the repository read for its default branch, only when the order reaches the default branch), the heads of the branches involved, the compare, the commits and trees of merge base, base tip and head, the contents of the files both sides changed (blobs or the base's archive),
+   and, only on a repeated `github.create_branch` before its check, the head of the new branch (in the identity's fork when the operation goes there, the fork looked up read only when the pre-check found none).
    It holds only in `github.create_branch` and `github.create_pull_request` while the switch `conflict_free_start` is on, and it covers no other read.
    It is temporary: the central synchronization replaces these reads together with the implementation of E-93 ([ADR-2032](2032-webhook-deliveries-replace-github-reads.md)).
    Until then it stands as a known, owner-approved deviation under [Offene Abweichungen](../KONZEPT.md#d-offen) (row "E-93 Nur die zentrale Synchronisierung liest GitHub").

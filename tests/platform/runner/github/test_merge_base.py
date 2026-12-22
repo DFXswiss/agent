@@ -10,8 +10,10 @@ import copy
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agent_guest.schema import SchemaSet
-from agent_runner.github import merge_prep
+from agent_runner.github import merge3, merge_prep
 from agent_runner.orgs.db import session as store_session
 
 from ..sync.fakehub import CONTRACTS
@@ -487,5 +489,29 @@ def test_a_pushed_commit_the_head_moved_past_is_safe_to_replace(
         advance(github, "feature", {"other.txt": "someone else\n"})  # the head moves past the pushed commit
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
         assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_github_merge_base_never_asks_whether_a_conflict_is_untrusted(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`merge3.untrusted_only` costs a second line merge of every conflicting text file and only the conflict check of
+    ADR-2039 asks for it (`resolve(..., untrusted=True)`): `github.merge_base` lists its conflicts as before and never
+    calls it."""
+    github = start_github(world=world())
+    advance(github, "main", {APP: "x = 3\n"})
+
+    def never(*_args: Any) -> bool:
+        raise AssertionError("github.merge_base called merge3.untrusted_only")
+
+    monkeypatch.setattr(merge3, "untrusted_only", never)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert op.result["conflicts"] == [{"path": APP, "kind": "content"}]
 
     run10(store_dsn, github, tmp_path, body)

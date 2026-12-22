@@ -22,10 +22,13 @@ base O, the pull request's head A ("ours") and the base B ("theirs").
 **Lines** (`merge_text(o, a, b, labels)`): the classic diff3 algorithm. The matching blocks of O against A and O
 against B (`difflib.SequenceMatcher`, no junk heuristic) are intersected into stable regions where all three agree;
 only a region with an **anchor** - a non-blank line that occurs exactly once in each version - is trusted (repeated
-lines such as blank lines or closing braces can be matched in more than one way, and a merge must never become clean
-through such a choice), and a clean merge must be the same when the lines are matched from the end; between the
+lines such as blank lines or closing braces can be matched in more than one way, and a region held only by them is not
+trusted), and a clean merge must be the same when the lines are matched from the end; between the
 trusted regions a hunk changed on one side takes that side, changed equally on both sides takes it once, changed
-differently is a conflict. Lines common to the start and end of both sides of a conflict are moved out of it. A
+differently is a conflict. Lines common to the start and end of both sides of a conflict are moved out of it. The
+anchors make the merge stricter, not git's: repeated lines inside a trusted region can still be matched so that the
+merge is clean where `git merge-file` conflicts (a known case: ancestor `a, return, a`, head `a, return`, base `a, a,
+return`); rare, and declared as a gap of the conflict check in ADR-2039 section 6. A
 conflict is written in the diff3 style with the common ancestor, every marker on its own line:
 
     <<<<<<< pull request (<head ref>)

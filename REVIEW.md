@@ -469,7 +469,8 @@ Each of these is a defect of a change:
 Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.
 Exception by the owner's decision of 2026-12-22 (option C, [KONZEPT E-93](docs/platform/KONZEPT.md#e-93), "Ausnahme des Auftraggebers (2026-12-22)"): the conflict check of [ADR-2039](docs/platform/adr/2039-no-pull-request-starts-with-merge-conflicts.md) section 7 (`agent_runner.github.start_conflicts`) may read GitHub.
 It does so only in the runner's executors of `github.create_branch` and `github.create_pull_request` while the switch `conflict_free_start` is on, and it reads only these (as `docs/platform/spec/05-runner.md` names them):
-the head of the working branch (and the repository read for its default branch, only when the order reaches the default branch), the heads of the branches involved, the compare, the commits and trees of merge base, base tip and head, and the contents of the files both sides changed (blobs or the base's archive); that is no defect.
+the head of the working branch (and the repository read for its default branch, only when the order reaches the default branch), the heads of the branches involved, the compare, the commits and trees of merge base, base tip and head, the contents of the files both sides changed (blobs or the base's archive),
+and, only on a repeated `github.create_branch` before its check, the head of the new branch (in the identity's fork when the operation goes there, the fork looked up read only when the pre-check found none); that is no defect.
 The exception is temporary: the central synchronization replaces these reads with the implementation of E-93 ([ADR-2032](docs/platform/adr/2032-webhook-deliveries-replace-github-reads.md)).
 Any other read, any other operation, or a read of the check after the switch is gone without that replacement is still a defect.
 

@@ -368,7 +368,7 @@ async def _merged(ctx: OperationContext, client: GitHubClient, start: Start, com
         labels = merge3.Labels(start.head_name, start.base_ref)
 
         def judged() -> dict[str, str]:
-            outcome = merge_base.resolve(plan, o, a, b, store=store, labels=labels)
+            outcome = merge_base.resolve(plan, o, a, b, store=store, labels=labels, untrusted=True)
 
             def texts(path: str) -> bool:  # every version a text `merge3` merges line by line
                 shas = [entry[1] for entry in (a[path], b[path], o.get(path)) if entry is not None]

@@ -159,9 +159,9 @@ A write is marked **WRITE** in the endpoint column.
 | R-010 | src/agent_runner/github/precheck.py | repo_access | REST | `GET /repos/{r}` | Pre-check of every type with `repo`, note 4 | Once per pre-check run; none while fresh (300 s or 600 s). | caller's lane, core | Access, `permissions`, `allow_forking`. | Minutes. |
 | R-011 | src/agent_runner/github/access.py | repository | REST | `GET /repos/{r}` | Pre-checks of checkout, commit, push, bundle, merge_base, rebase, rerun | Once per pre-check; none while fresh. | caller's lane, core | Access, default branch, `html_url`, `private`, `fork`, `parent`. | Minutes. |
 | R-012 | src/agent_runner/github/fork.py | login | REST | `GET /user` | `fork.route` and `pull_route` when the identity may not push | Once per pre-check of a write type; the ETag is kept. | write, calling type, core | The login that owns the fork. | Low; stable per token. |
-| R-013 | src/agent_runner/github/fork.py | _same_name | REST | `GET /repos/{login}/{name}` | Fork search, the shortcut | Once per search; the fresh window applies. | write, calling type, core | Whether the repository of the same name is the fork. | Minutes. |
-| R-014 | src/agent_runner/github/fork.py | find | REST | `GET /repos/{r}/forks` (paginated) | Fork search when the shortcut fails | Per page of 100 until found. | write, calling type, core | The identity's fork of the repository. | Minutes. |
-| R-015 | src/agent_runner/github/fork.py | find | REST | `GET /repos/{fork}` | A fork found in the list | Once per search. | write, calling type, core | The fork's `permissions` and `html_url`. | Minutes. |
+| R-013 | src/agent_runner/github/fork.py | _same_name | REST | `GET /repos/{login}/{name}` | Fork search, the shortcut; also a repeated `github.create_branch` (R-143) | Once per search; the fresh window applies. | write, calling type, core | Whether the repository of the same name is the fork. | Minutes. |
+| R-014 | src/agent_runner/github/fork.py | find | REST | `GET /repos/{r}/forks` (paginated) | Fork search when the shortcut fails; also R-143 | Per page of 100 until found. | write, calling type, core | The identity's fork of the repository. | Minutes. |
+| R-015 | src/agent_runner/github/fork.py | find | REST | `GET /repos/{fork}` | A fork found in the list; also R-143 | Once per search. | write, calling type, core | The fork's `permissions` and `html_url`. | Minutes. |
 | R-016 | src/agent_runner/github/fork.py | pull_route | REST | `GET /repos/{fork}/git/ref/heads/{head}` | Pre-check of `github.create_pull_request` from a fork | Once per pre-check. | write, `github.create_pull_request`, core | Whether the fork holds the head branch. | Now; the branch was just pushed. |
 | R-017 | src/agent_runner/github/reach.py | _installed | REST | `GET /user/installations` (paginated) | `check_write` of a push type with a GitHub App user token | Once per pre-check of such a token. | write, calling type, core | Whether an installation covers the repository. | Minutes. |
 | R-018 | src/agent_runner/github/reach.py | _installed | REST | `GET /user/installations/{id}/repositories` (paginated) | Same | Per installation until the repository is found. | write, calling type, core | The same decision. | Minutes. |
@@ -289,6 +289,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-140 | src/agent_runner/github/start_conflicts.py | tip | REST | `GET /repos/{r}/git/ref/heads/{name}`, in the fork for a fork's head | Conflict check of ADR-2039 (`conflict_free_start`): the working branch, or base and head | Per name of the order until one exists, or twice. | write, calling type, core | The tip to merge into, and the head commit. | Now; the head was just pushed. |
 | R-141 | src/agent_runner/github/start_conflicts.py | _default | REST | `GET /repos/{r}` | Same, `github.create_branch` only, when the order reaches `:default` | Once. | write, `github.create_branch`, core | The default branch, whose tip R-140 reads. | Minutes. |
 | R-142 | src/agent_runner/github/start_conflicts.py | _common | REST | `GET /repos/{r}/compare/{tip}...{head}`, encoded; `<owner>:<branch>` for a fork's head | Same, both types, unless the start is the tip itself | Once; then R-103, R-104, R-080 when both sides diverged. | write, calling type, core | The merge base; a `404` is no common history, both sides just read. | None; per pair. |
+| R-143 | src/agent_runner/github/branches.py | _made | REST | `GET /repos/{r}/git/ref/heads/{branch}`, in the fork when routed | A repeated `github.create_branch` (attempt above 1, ADR-2039), before R-140 | Once per repeated attempt. | write, `github.create_branch`, core | Whether an earlier attempt created the branch at the resolved commit. | Now; a lost answer. |
 
 Notes:
 
@@ -476,8 +477,8 @@ Counts that depend on data are per page or per item, as the code says.
   - Content reads: R-060 and the guard's reads named by a SHA.
 - `github.create_branch`
   - Pre-check: P, and the fork route when the identity may not push.
-  - Executor: R-075, [the conflict check of ADR-2039 while `conflict_free_start` is on: R-140 once per name of the order, [R-141], [R-142, R-103 three times, R-104 and R-080 as needed]], [R-019, R-020, R-021], [R-077, R-078], R-076 (a write).
-  - Fact reads: R-075 (a tip), [R-140, R-141, R-142].
+  - Executor: R-075, [on a repeated attempt while `conflict_free_start` is on: R-143, with R-013 to R-015 when the pre-check found no fork], [the conflict check of ADR-2039 while `conflict_free_start` is on: R-140 once per name of the order, [R-141], [R-142, R-103 three times, R-104 and R-080 as needed]], [R-019, R-020, R-021], [R-077, R-078], R-076 (a write).
+  - Fact reads: R-075 (a tip), [R-140, R-141, R-142, R-143].
   - Content reads: R-078, [R-103, R-104, R-080].
 - `github.checkout`
   - Pre-check: R-011, R-079.
@@ -768,6 +769,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-140 | `a` | `push` (the tip of a branch). | None; for a fork's head outside the hooked owner the read stays, as for R-016. | S9 |
 | R-141 | `a` | The repository object of every payload (default branch). | None. | S9 |
 | R-142 | `c-key` | `push` gives the tips; no payload names the merge base of two commits. | One comparison per pair of commits, kept. | S6 |
+| R-143 | `a` | `push` and `create` (the tip of a branch). | None; for a fork outside the hooked owner the read stays, as for R-016. | S9 |
 
 ### Notes on the verdicts
 
@@ -817,12 +819,13 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 - A scan of the syntax trees of `src/` for functions that only unreached code names found no other row without a caller.
 - R-140 to R-142: the reads of the conflict check of ADR-2039, which the owner allowed on 2026-12-22 as a limited, temporary exception to E-93 (KONZEPT E-93, "Ausnahme des Auftraggebers"); the central synchronization replaces them with the packages named, together with the implementation of E-93.
   R-140 is `a` like R-075 inside the hooked owner and stays for a fork's head outside it, as R-016; R-142 is `c-key` like R-078, as a merge base never changes for a pair of commits.
+- R-143: the read of a repeated `github.create_branch` before the conflict check, under the same exception of the owner; with the read-only fork search (R-013 to R-015) when the pre-check found no fork, so a lost answer of attempt 1 is answered instead of a refusal.
 
 ### Counts
 
 | Verdict | Rows |
 |---|---|
-| `a` | 33 |
+| `a` | 34 |
 | `a (conditional)` | 6 |
 | `a (conditional) + c-event` | 1 |
 | `a + b` | 0 |
@@ -837,7 +840,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | `c-token` | 17 |
 | `write` | 24 |
 | `none` | 3 |
-| all | 142 |
+| all | 143 |
 
 ### Rows by kind for the saving
 
@@ -845,7 +848,7 @@ Every row is in exactly one group.
 
 - (i) identity, tokens and repository access (unchanged), 25 rows: R-001 to R-012, R-017 to R-018, R-022 to R-025, R-042, R-131 to R-136.
 - (ii) fact reads of reading operations, 19 rows: R-026 to R-027, R-029 to R-032, R-068 to R-070, R-074, R-079, R-081, R-093, R-106 to R-107, R-118 to R-121.
-- (iii) fact reads inside writing operations, 55 rows: R-014, R-033, R-035 to R-041, R-043 to R-050, R-054 to R-062, R-072, R-075, R-077 to R-078, R-083, R-089 to R-090, R-092, R-094, R-096, R-099 to R-102, R-108 to R-114, R-123, R-125 to R-128, R-140 to R-142.
+- (iii) fact reads inside writing operations, 56 rows: R-014, R-033, R-035 to R-041, R-043 to R-050, R-054 to R-062, R-072, R-075, R-077 to R-078, R-083, R-089 to R-090, R-092, R-094, R-096, R-099 to R-102, R-108 to R-114, R-123, R-125 to R-128, R-140 to R-143.
 - (iv) content reads, 12 rows: R-028, R-080, R-082, R-084 to R-085, R-095, R-103 to R-104, R-122, R-137 to R-139.
 - (v) writes, 24 rows: R-019, R-021, R-034, R-051 to R-053, R-063 to R-067, R-071, R-073, R-076, R-086 to R-088, R-091, R-097 to R-098, R-105, R-124, R-129 to R-130.
 - (vi) reads that stay direct (`c-direct`), 4 rows: R-013, R-015 to R-016, R-020.
@@ -861,7 +864,7 @@ Rows by package:
 
 - S5, 5 rows: R-003 to R-006, R-025.
 - S6, 24 rows: R-035 to R-036, R-038, R-044 to R-047, R-049, R-056, R-060, R-078, R-092 to R-094, R-096, R-101, R-108, R-111 to R-114, R-127 to R-128, R-142.
-- S9, 50 rows: R-008, R-010 to R-011, R-014, R-026 to R-027, R-029, R-033, R-037, R-039 to R-041, R-043, R-048, R-050, R-054 to R-055, R-057 to R-059, R-061 to R-062, R-068 to R-070, R-072, R-074 to R-075, R-077, R-079, R-081, R-083, R-089 to R-090, R-099 to R-100, R-102, R-106 to R-107, R-109 to R-110, R-118 to R-121, R-123, R-125 to R-126, R-140 to R-141.
+- S9, 51 rows: R-008, R-010 to R-011, R-014, R-026 to R-027, R-029, R-033, R-037, R-039 to R-041, R-043, R-048, R-050, R-054 to R-055, R-057 to R-059, R-061 to R-062, R-068 to R-070, R-072, R-074 to R-075, R-077, R-079, R-081, R-083, R-089 to R-090, R-099 to R-100, R-102, R-106 to R-107, R-109 to R-110, R-118 to R-121, R-123, R-125 to R-126, R-140 to R-141, R-143.
 - S10, 2 rows: R-030 to R-031.
 - S11, 1 row: R-032.
 - no package, 60 rows: R-001 to R-002, R-007, R-009, R-012 to R-013, R-015 to R-024, R-028, R-034, R-042, R-051 to R-053, R-063 to R-067, R-071, R-073, R-076, R-080, R-082, R-084 to R-088, R-091, R-095, R-097 to R-098, R-103 to R-105, R-115 to R-117, R-122, R-124, R-129 to R-139.
@@ -887,7 +890,7 @@ The reads the hub keeps by key or by event are the hub's, once per key or event 
 - `github.create_pull_request`: 1 write remains (R-034); R-033, R-035 and R-036 end, and a head in a fork keeps R-012 to R-016; of the conflict check of ADR-2039 R-140 ends (a fork's head keeps it), R-142 is kept per pair of commits, and the trees and contents (R-103, R-104, R-080) remain.
 - `github.update_pull_request`, text or labels: 1 to 3 writes remain (R-063, R-064, R-067); R-035, R-037, R-038, R-054, R-055, R-056 and both R-062 end.
 - `github.update_pull_request`, `draft: false`: 1 write remains (R-066); both runs of the Ready rule (R-057, R-058, R-059, R-060, R-061) and R-037 and R-062 end.
-- `github.create_branch`: 1 write remains (R-076), with R-019 to R-021 for a new fork; R-075, R-077 and R-078 end; of the conflict check of ADR-2039 R-140 and R-141 end, R-142 is kept per pair of commits, and the trees and contents (R-103, R-104, R-080) remain.
+- `github.create_branch`: 1 write remains (R-076), with R-019 to R-021 for a new fork; R-075, R-077 and R-078 end; of the conflict check of ADR-2039 R-140, R-141 and R-143 end, R-142 is kept per pair of commits, and the trees and contents (R-103, R-104, R-080) remain.
 - `github.checkout`: the tarball remains, none for a kept commit (R-080); R-079 ends, except for a tag without a held delivery.
 - `github.bundle`: 1 pack fetch remains (R-082); R-081 ends, except for a tag without a held delivery.
 - `github.commit`: 2 kept content reads (R-084, R-085) and 2 writes plus 1 per binary file remain (R-086 to R-088); R-083 ends.

@@ -595,7 +595,7 @@ class Outcome:
     markers: dict[str, list[str]]
     untrusted: set[str] = field(default_factory=set)
     """Text files whose line conflict comes only from regions the line merge does not trust
-    (`merge3.untrusted_only`); information only: `github.merge_base` lists them as before."""
+    (`merge3.untrusted_only`), filled only when `resolve` is asked (`untrusted`); `github.merge_base` never asks."""
 
 
 def _entry(value: tuple[str, str] | None) -> list[str] | None:
@@ -606,8 +606,12 @@ def _mode(o: tuple[str, str] | None, a: tuple[str, str], b: tuple[str, str]) -> 
     return b[0] if o is not None and a[0] == o[0] else a[0]
 
 
-def resolve(plan: merge3.Plan, o: Files, a: Files, b: Files, *, store: Store, labels: merge3.Labels) -> Outcome:
-    """The line merges of `plan.content` and the sides of every conflict without markers (module docstring)."""
+def resolve(
+    plan: merge3.Plan, o: Files, a: Files, b: Files, *, store: Store, labels: merge3.Labels, untrusted: bool = False
+) -> Outcome:
+    """The line merges of `plan.content` and the sides of every conflict without markers (module docstring); with
+    `untrusted` (only the conflict check of ADR-2039 asks) also `Outcome.untrusted`, which costs a second line merge of
+    every conflicting text file."""
     out = Outcome(dict(plan.result), dict(plan.conflicts), {}, {})
     for path in plan.content:
         ours, theirs, base = a[path], b[path], o.get(path)
@@ -620,8 +624,10 @@ def resolve(plan: merge3.Plan, o: Files, a: Files, b: Files, *, store: Store, la
             if not conflicted:
                 out.result[path] = (_mode(base, ours, theirs), store.put(merged))
                 continue
-            versions = (None if base is None else store.read(base[1]), store.read(ours[1]), store.read(theirs[1]))
-            out.untrusted |= {path} if merge3.untrusted_only(*versions) else set()
+            if untrusted and merge3.untrusted_only(
+                None if base is None else store.read(base[1]), store.read(ours[1]), store.read(theirs[1])
+            ):
+                out.untrusted.add(path)
             if not hidden:
                 out.result[path] = (_mode(base, ours, theirs), store.put(merged))
                 out.conflicts[path] = "content"

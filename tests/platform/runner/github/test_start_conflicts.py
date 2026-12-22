@@ -28,6 +28,7 @@ import pytest
 from agent_doubles.github.repos import SeedError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import archives, merge_base, start_conflicts, tarsafe
+from agent_runner.github import fork as fork_module
 from agent_runner.github.client import GitHubError
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.operations.extensions import OperationFailed
@@ -958,6 +959,37 @@ def test_a_repeated_create_branch_answers_the_branch_its_first_attempt_made(stor
         refused = await fails(env, "github.create_branch", {**params, "branch": "w2"}, attempt=2)
         assert refused.code == "head_conflicts_with_base"
         assert "refs/heads/w2" not in refs(double)
+
+    run(store_dsn, double, body)
+
+
+def test_a_repeated_create_branch_finds_the_branch_in_the_identity_s_fork(
+    store_dsn: str, double: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same for a branch the pre-check routed to the identity's fork: the fork it named, and - when the pre-check
+    found no fork and attempt 1 created it (`create`) - the fork as it is now, looked up read only (`fork.find`). No
+    fork, or a lookup that fails, leaves the check to run as before. The fork holds the repository's branches, also the
+    conflicting `pulls-every-open-pr`, which stands for the branch attempt 1 created there."""
+    params = {"repo": REPO, "branch": "pulls-every-open-pr", "from": "pulls-every-open-pr"}
+    sha = refs(double)["refs/heads/pulls-every-open-pr"]
+    named = {"repo": FORK, "owner": "octo-user", "create": False, "html_url": None, "rights": "pull"}
+    created = {"repo": None, "owner": "octo-user", "create": True, "html_url": None, "rights": "pull"}
+    none = {**created, "owner": "octo-other"}
+
+    async def body(env: Env) -> None:
+        for routed in (named, created):
+            found = await execute(env, "github.create_branch", params, data={"fork": routed}, attempt=2)
+            assert found == {"branch": "pulls-every-open-pr", "sha": sha, "fork": FORK}
+        refused = await fails(env, "github.create_branch", params, data={"fork": none}, attempt=2)
+        assert refused.code == "head_conflicts_with_base"
+
+        async def lookup_fails(*_args: Any) -> None:
+            raise fork_module.LookupFailed("GET /repos/octo-org/hello/forks", GitHubError("server_error", status=502))
+
+        monkeypatch.setattr(fork_module, "find", lookup_fails)
+        refused = await fails(env, "github.create_branch", params, data={"fork": created}, attempt=2)
+        assert refused.code == "head_conflicts_with_base"
+        assert posted(double) == []
 
     run(store_dsn, double, body)
 
