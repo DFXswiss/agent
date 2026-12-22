@@ -10,7 +10,8 @@
 //   the newest status the device signed, and the signatures of the request. Signing is refused, each with its reason,
 //   when the target is retired, the request is not in the mailbox, its box does not open, the device's signature does
 //   not verify, its `meta` names another text, the gate's parser refuses the text, it names another target, it expired,
-//   a newer proposal the device signed superseded it, or the device's newest status names it deployed.
+//   a newer proposal the device signed superseded it, the device's newest status names it deployed, or the read of the
+//   mailbox stopped before its newest entries (`cut`).
 // - Counting follows the gate's T7 as far as the page sees it: distinct fingerprints of the signatures that verify over
 //   exactly the text (a passkey with WebCrypto, an Ed25519 key of the agent tool); the same key twice is one, two keys of
 //   one person are two. The number is "signatures on the platform"; what the device counted against its own list is in
@@ -60,7 +61,8 @@ export type Refusal =
   | { readonly kind: 'target_mismatch' }
   | { readonly kind: 'expired' }
   | { readonly kind: 'superseded' }
-  | { readonly kind: 'deployed' };
+  | { readonly kind: 'deployed' }
+  | { readonly kind: 'cut' };
 
 /** The proposal of the request, as far as it opened. */
 export interface ProposalView {
@@ -258,6 +260,8 @@ export async function assemble(
   const status =
     newest === null ? null : { ...newest, results: newest.status.results.filter((line) => line.request === requestId) };
   if (status !== null && status.status.request === requestId) refusals.push({ kind: 'deployed' });
+  // the read stopped before the newest entries: a newer proposal or status may be among those not read
+  if (cut) refusals.push({ kind: 'cut' });
   const verifiedText = proposal?.request !== null && proposal?.request !== undefined ? proposal.text : null;
   const signatures = await signaturesOf(target, entries, requestId, verifiedText, origin);
   const fingerprints = [
@@ -339,6 +343,12 @@ export async function sign(
 ): Promise<Kept> {
   const request = view.proposal?.request;
   if (!offered(view) || request == null || view.fingerprints.includes(key.fingerprint)) {
+    return refused('forbidden');
+  }
+  // the view may be older than the request's expiry: the time is checked again at the gesture (`RequestRefused`)
+  try {
+    checkTime(request, context.now());
+  } catch {
     return refused('forbidden');
   }
   const assertion = await getAssertion(credentials, await approvalOptions(request.text, key, rpId));

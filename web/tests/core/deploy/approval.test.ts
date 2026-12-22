@@ -228,6 +228,15 @@ describe('the request of the page', () => {
     expect(deployed.status?.status.deployed).toBe(BASE);
     expect(deployed.status?.results.map((line) => line.kind)).toEqual(['approved']);
   });
+
+  it('refuses while the read of the mailbox stopped before its newest entries', async () => {
+    const made = await world();
+    await made.put(made.text);
+    const found = await assemble(made.target, made.box.entries, made.id, NOW, ORIGIN, true);
+    expect(kinds(found.refusals)).toEqual(['cut']);
+    expect(found.cut).toBe(true);
+    expect(offered(found)).toBe(false);
+  });
 });
 
 describe('the signatures on the platform', () => {
@@ -340,6 +349,12 @@ describe('one signature with an approval passkey', () => {
     expect(await failure(() => sign(made.context, made.auth.credentials, expired, made.first, RP, ORIGIN))).toBe(
       'forbidden',
     );
+    expect(made.auth.state.gestures).toBe(0);
+    // a view read before the expiry signs nothing once the gesture comes after it
+    const later = { ...made.context, now: () => Date.UTC(2026, 11, 21) };
+    expect(
+      await failure(async () => sign(later, made.auth.credentials, await made.view(), made.first, RP, ORIGIN)),
+    ).toBe('forbidden');
     expect(made.auth.state.gestures).toBe(0);
     made.auth.state.wrongId = true;
     expect(

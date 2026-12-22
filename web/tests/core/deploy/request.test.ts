@@ -152,6 +152,7 @@ describe('the status of the device', () => {
   it.each([
     ['first_line', status().replace('dfx-deploy-status-v1', 'dfx-deploy-approval-v1')],
     ['line', status().replace('time ', 'when ')],
+    ['line', status().replace(`request ${request}`, 'request ABC')],
     ['target', status().replace('host-a/api/service', 'HOST')],
     ['commit', status().replace(`deployed ${BASE}`, 'deployed main')],
     ['no_final_newline', status().slice(0, -1)],

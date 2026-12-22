@@ -5,8 +5,8 @@
 //   gets the hub's `forbidden`, as every other failure with its code and "Try again".
 // - The production warning; the request as the target's device signed it, every line unabridged: repository,
 //   environment, branch, target, the full commit and base with the GitHub compare `base...commit`, rollback, the
-//   artifact (an image with its digest and the revision label the device read, with the warning that the signature
-//   confirms both); then issue time, expiry and nonce.
+//   artifact (an image with its digest and the warning that the signature confirms it and the commit it was built
+//   from; no signed text the page reads names a revision label, so none is shown); then issue time, expiry and nonce.
 // - The device's newest signed status: its time, the deployed commit and what its last run said about this request
 //   (the keys it counted against its own list, or its reason).
 // - "Signatures on the platform": the distinct keys whose signatures verify over exactly this text, of the two the
@@ -166,7 +166,11 @@ function Approval({ targetId, requestId }: { readonly targetId: string; readonly
     setBusy(true);
     setNotice(null);
     try {
-      await deliver(ready, await sign(app.tasks, credentials, ready.view, key, ready.rpId, origin));
+      // the page may be old: the mailbox is read again and signing goes on only while it is still offered
+      const view = await recount(ready);
+      if (!offered(view) || view.fingerprints.includes(key.fingerprint)) return;
+      const fresh = { ...ready, view };
+      await deliver(fresh, await sign(app.tasks, credentials, view, key, ready.rpId, origin));
     } catch (caught) {
       const cancelled = caught instanceof CeremonyCancelled;
       setNotice(cancelled ? { kind: 'cancelled' } : { kind: 'error', code: requestErrorCode(caught) });
@@ -340,7 +344,6 @@ function Ready({
             {images.map((image) => (
               <div key={image.digest} className="flex min-w-0 flex-col gap-1" data-testid="deploy.image">
                 <Line name={t('deploy.image.digest')} value={image.digest} />
-                <Line name="org.opencontainers.image.revision" value={request.commit} />
                 <p className="m-0 text-xs text-amber-900">{t('deploy.image.warning')}</p>
               </div>
             ))}

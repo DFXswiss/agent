@@ -1,0 +1,357 @@
+// The approval page of one production deploy request in jsdom (ADR-849 section 7,
+// `ui/screens/deploy/DeployApprovalScreen.tsx`) against the simulated deploy-target routes: a malformed address, a
+// failed read and "Try again", the request with its lines, compare or commit link and an image's digest, the device's
+// status, every refusal in words, two signatures with two keys, a gesture refused on a page read before the request
+// expired, the inline key steps, a cancelled gesture, a refused send, and a send whose answer was lost: found in the
+// mailbox, or kept and sent again with the same bytes.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { afterEach, describe, expect, it } from 'vitest';
+import { sealEntry } from '../../src/core/deploy/mailbox';
+import { NS_STATUS } from '../../src/core/deploy/sshsig';
+import { prepareTarget, sealTarget, storeTarget } from '../../src/core/deploy/targets';
+import { b64uEncode } from '../../src/core/encoding/b64u';
+import { createI18n } from '../../src/core/i18n';
+import { HubError } from '../../src/core/net/signedFetch';
+import { setProfile } from '../../src/core/store/slices/me';
+import { I18nProvider } from '../../src/ui/i18n';
+import { routes } from '../../src/ui/screens/deploy/routes';
+import { AppEnvProvider } from '../../src/ui/shell/context';
+import { TargetsHub } from '../core/deploy/targets-hub';
+import {
+  approvalAuthenticator,
+  approvalText,
+  BASE,
+  COMMIT,
+  device,
+  header,
+  NOW,
+  proposal,
+  requestIdOf,
+} from '../core/deploy/world';
+import { T0 } from '../core/log/world';
+import { taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
+
+const RP = 'agent.dfx.swiss';
+const ORIGIN = 'https://agent.dfx.swiss';
+const DIGEST = `sha256:${'a'.repeat(64)}`;
+
+afterEach(() => cleanup());
+
+async function setup(options: { keys?: number } = {}) {
+  const t = await taskWorld();
+  t.clock.now = NOW;
+  setProfile(t.store, { orgs: [{ org_id: t.org, default_wg: t.wg, private: true }] });
+  const hub = new TargetsHub(t.client, t.wg, t.me.id);
+  const by = await device();
+  const prepared = await prepareTarget(
+    {
+      label: 'Example service',
+      repository: 'example-org/service',
+      target: 'host-a/api/service',
+      deviceSig: by.line,
+      deviceKem: b64uEncode(by.kem.publicKey),
+      ask: [],
+    },
+    T0,
+  );
+  const target = await storeTarget(t.context, t.org, t.wg, await sealTarget(t.context, t.org, t.wg, prepared));
+  const auth = await approvalAuthenticator(RP, ORIGIN);
+  const keys: { id: string; point: string }[] = [];
+  for (let index = 0; index < (options.keys ?? 2); index += 1)
+    keys.push(await auth.add(new Uint8Array([index + 1, 7])));
+  t.client.on('GET /v1/me/approval-passkeys', () => ({
+    rp_id: RP,
+    approval_passkeys: keys.map((key) => ({
+      credential_id: key.id,
+      public_key: key.point,
+      created_at: '2026-12-19T08:00:00.000Z',
+    })),
+  }));
+  const propose = async (text = approvalText()) => {
+    hub.append(target.id, await proposal(by, target.readerKem, text, { target: target.id }));
+    return requestIdOf(text);
+  };
+  const status = async (text: string) =>
+    hub.append(
+      target.id,
+      await sealEntry(
+        header('status', { deployed: '' }, target.id),
+        { sig: await by.sign(text, NS_STATUS), text, v: 1 },
+        { reader: target.readerKem } as never,
+      ),
+    );
+  const open = (path: string) => {
+    const app = appStandIn({ store: t.store, tasks: t.context, client: t.client, userId: t.me.id, config: {} });
+    const router = createMemoryRouter(
+      routes.map((route) => ({ path: route.path!, element: route.element })),
+      { initialEntries: [path] },
+    );
+    return render(
+      <AppEnvProvider value={{ app, credentials: auth.credentials, origin: ORIGIN }}>
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+  };
+  const page = (id: string) => open(`/deploy/${target.id}/${id}`);
+  const signatures = `POST /v1/deploy-targets/${target.id}/signatures`;
+  const entries = `GET /v1/deploy-targets/${target.id}/entries`;
+  return { t, hub, by, target, auth, keys, propose, status, open, page, signatures, entries };
+}
+
+const ready = () => waitFor(() => expect(screen.getByTestId('deploy.screen')).toHaveAttribute('data-status', 'ready'));
+const count = () => screen.getByTestId('deploy.count');
+const notice = () => screen.getByTestId('deploy.notice');
+const refusals = () => screen.queryAllByTestId('deploy.refusal').map((node) => node.dataset.kind);
+
+describe('the approval page', () => {
+  it('says a malformed address in the frame of the error pages', async () => {
+    const made = await setup();
+    made.open(`/deploy/${made.target.id}/${'A'.repeat(64)}`);
+    expect(await screen.findByTestId('deploy.invalid')).toHaveTextContent('This is no deploy request address');
+    expect(screen.getByTestId('deploy.home')).toBeVisible();
+  });
+
+  it('says a failed read with its code and reads again', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    const route = `GET /v1/deploy-targets/${made.target.id}`;
+    const row = made.t.client.routes.get(route)!;
+    made.t.client.on(route, () => {
+      throw new HubError('forbidden', 403);
+    });
+    made.page(id);
+    await waitFor(() => expect(screen.getByTestId('deploy.failed')).toHaveAttribute('data-code', 'forbidden'));
+    made.t.client.on(route, row);
+    fireEvent.click(screen.getByTestId('deploy.retry'));
+    await ready();
+  });
+
+  it('shows the request, the compare link, the device status, and takes two signatures with two keys', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    made.page(id);
+    await ready();
+    expect(screen.getByTestId('deploy.warning')).toHaveTextContent('Production');
+    expect(screen.getByTestId('deploy.label')).toHaveTextContent('Example service');
+    expect(screen.getByTestId('deploy.compare')).toHaveAttribute(
+      'href',
+      `https://github.com/example-org/service/compare/${BASE}...${COMMIT}`,
+    );
+    expect(screen.queryByTestId('deploy.image')).toBeNull();
+    expect(screen.getByTestId('deploy.status.none')).toBeVisible();
+    expect(count()).toHaveAttribute('data-count', '0');
+    expect(screen.queryByTestId('deploy.keys.setup')).toBeNull();
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(count()).toHaveAttribute('data-count', '1'));
+    expect(notice()).toHaveAttribute('data-kind', 'signed');
+    expect(screen.getByTestId('deploy.sign.second')).toBeVisible();
+    expect(screen.getAllByTestId('deploy.key.signed')).toHaveLength(1);
+    expect(screen.getAllByTestId('deploy.sign.key')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('deploy.sign.key'));
+    await waitFor(() => expect(count()).toHaveAttribute('data-count', '2'));
+    expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
+    expect(made.hub.signatures).toHaveLength(2);
+    expect(made.auth.state.gestures).toBe(2);
+    // the device's status after "Read again"
+    await made.status(
+      [
+        'dfx-deploy-status-v1',
+        'target host-a/api/service',
+        'time 2026-12-19T09:30:00Z',
+        `deployed ${COMMIT}`,
+        `request ${id}`,
+        `approved ${id} ${COMMIT} ops=SHA256:x,dev=SHA256:y`,
+        '',
+      ].join('\n'),
+    );
+    fireEvent.click(screen.getByTestId('deploy.reload'));
+    await waitFor(() => expect(screen.getByTestId('deploy.status.result')).toHaveAttribute('data-kind', 'approved'));
+    expect(refusals()).toEqual(['deployed']);
+  });
+
+  it('shows an image with its digest, the commit link of a first deploy, and no revision line', async () => {
+    const made = await setup();
+    const id = await made.propose(approvalText({ base: 'none' }, [`image example-org/service@${DIGEST}`]));
+    await made.status(
+      [
+        'dfx-deploy-status-v1',
+        'target host-a/api/service',
+        'time 2026-12-19T09:30:00Z',
+        'deployed none',
+        'request none',
+        '',
+      ].join('\n'),
+    );
+    made.page(id);
+    await ready();
+    expect(screen.getByTestId('deploy.commit')).toHaveAttribute(
+      'href',
+      `https://github.com/example-org/service/commit/${COMMIT}`,
+    );
+    expect(screen.queryByTestId('deploy.compare')).toBeNull();
+    expect(screen.getByTestId('deploy.image')).toHaveTextContent(DIGEST);
+    expect(screen.getByTestId('deploy.image')).toHaveTextContent('Your signature confirms this image digest');
+    expect(screen.getByTestId('deploy.screen')).not.toHaveTextContent('org.opencontainers.image.revision');
+    expect(screen.getByTestId('deploy.status.silent')).toBeVisible();
+  });
+
+  it('names each reason it refuses signing for, and shows the raw text the gate refuses', async () => {
+    const made = await setup();
+    const text = approvalText({ branch: 'develop' });
+    const id = await made.propose(text);
+    made.page(id);
+    await ready();
+    expect(refusals()).toEqual(['text']);
+    expect(screen.getByTestId('deploy.refusal')).toHaveAttribute('data-reason', 'environment_branch');
+    expect(screen.getByTestId('deploy.refusal')).toHaveTextContent('environment and branch do not match');
+    expect(screen.getByTestId('deploy.raw')).toHaveTextContent('branch develop');
+    expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
+    cleanup();
+    made.page('b'.repeat(64));
+    await ready();
+    expect(refusals()).toEqual(['not_found']);
+  });
+
+  it('withholds signing while the read of the mailbox stopped before its newest entries', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    const listed = made.hub.entries.get(made.target.id)!;
+    // the proposal on the first page, then always one more page
+    made.t.client.on(made.entries, (_body, target) => {
+      const after = Number(new URLSearchParams(target.split('?')[1]).get('after'));
+      if (after === 0) return { entries: listed, more: true, next: listed.at(-1)!.seq };
+      const filler = { entry: { header: { kind: 'status' } }, received: '2026-12-19T09:00:05.000Z', seq: after + 1 };
+      return { entries: [filler], more: true, next: after + 1 };
+    });
+    made.page(id);
+    await ready();
+    expect(refusals()).toContain('cut');
+    expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
+  });
+
+  it('signs nothing when the request expired after the page was read, and says why', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    made.page(id);
+    await ready();
+    made.t.clock.now = Date.UTC(2026, 11, 21);
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(refusals()).toEqual(['expired']));
+    expect(made.auth.state.gestures).toBe(0);
+    expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
+    expect(made.hub.signatures).toHaveLength(0);
+  });
+
+  it('sets up approval passkeys inline with fewer than two, and reads the page again for a new one', async () => {
+    const none = await setup({ keys: 0 });
+    none.page(await none.propose());
+    await ready();
+    expect(screen.getByTestId('deploy.keys.setup')).toHaveTextContent('You have no approval passkey yet');
+    cleanup();
+    const made = await setup({ keys: 2 });
+    const id = await made.propose();
+    // the page's first read finds one key, every later read both (a second key was just set up inline)
+    const list = made.t.client.routes.get('GET /v1/me/approval-passkeys')!;
+    let reads = 0;
+    made.t.client.on('GET /v1/me/approval-passkeys', (body, target) => {
+      reads += 1;
+      const answer = list(body, target) as { approval_passkeys: unknown[] };
+      return reads === 1 ? { ...answer, approval_passkeys: answer.approval_passkeys.slice(0, 1) } : answer;
+    });
+    made.page(id);
+    await waitFor(() => expect(screen.getAllByTestId('deploy.key')).toHaveLength(2));
+    expect(screen.queryByTestId('deploy.keys.setup')).toBeNull();
+  });
+
+  it('says a cancelled gesture and a refused send', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    made.page(id);
+    await ready();
+    made.auth.state.refuse = 'NotAllowedError';
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(notice()).toHaveAttribute('data-kind', 'cancelled'));
+    made.t.client.on(made.signatures, () => {
+      throw new HubError('event_conflict', 409);
+    });
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(notice()).toHaveAttribute('data-code', 'event_conflict'));
+    expect(screen.queryByTestId('deploy.resend')).toBeNull();
+    // a failed read at the gesture says its code; nothing is signed
+    made.t.client.on(made.entries, () => {
+      throw new HubError('forbidden', 403);
+    });
+    const gestures = made.auth.state.gestures;
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(notice()).toHaveAttribute('data-code', 'forbidden'));
+    expect(made.auth.state.gestures).toBe(gestures);
+  });
+
+  it('counts a signature whose answer was lost once the mailbox holds it', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    const store = made.t.client.routes.get(made.signatures)!;
+    made.t.client.on(made.signatures, (body, target) => {
+      store(body, target);
+      throw new HubError('unavailable', 503);
+    });
+    made.page(id);
+    await ready();
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(count()).toHaveAttribute('data-count', '1'));
+    expect(notice()).toHaveAttribute('data-kind', 'signed');
+    expect(screen.queryByTestId('deploy.resend')).toBeNull();
+  });
+
+  it('keeps a signature whose send is unclear and sends the same bytes again', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    const store = made.t.client.routes.get(made.signatures)!;
+    const read = made.t.client.routes.get(made.entries)!;
+    made.t.client.on(made.signatures, () => {
+      // the send is lost and the mailbox cannot be read either
+      made.t.client.on(made.entries, () => {
+        throw new HubError('unavailable', 503);
+      });
+      throw new Error('network');
+    });
+    made.page(id);
+    await ready();
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeVisible());
+    expect(notice()).toHaveAttribute('data-kind', 'unclear');
+    expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
+    made.t.client.on(made.signatures, store);
+    made.t.client.on(made.entries, read);
+    fireEvent.click(screen.getByTestId('deploy.resend'));
+    await waitFor(() => expect(count()).toHaveAttribute('data-count', '1'));
+    expect(notice()).toHaveAttribute('data-kind', 'signed');
+    const sent = made.t.client.of(made.signatures).map((call) => JSON.stringify(call.body));
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toBe(sent[0]);
+    expect(made.auth.state.gestures).toBe(1);
+  });
+
+  it('drops an answer that comes after the page was left', async () => {
+    const made = await setup();
+    const id = await made.propose();
+    let release: ((value: unknown) => void) | null = null;
+    const route = `GET /v1/deploy-targets/${made.target.id}`;
+    const row = made.t.client.routes.get(route)!;
+    made.t.client.on(route, (body, target) => new Promise((resolve) => (release = () => resolve(row(body, target)))));
+    const view = made.page(id);
+    await waitFor(() => expect(release).not.toBeNull());
+    view.unmount();
+    await act(async () => release!(null));
+    let fail: ((reason: unknown) => void) | null = null;
+    made.t.client.on(route, () => new Promise((_resolve, reject) => (fail = reject)));
+    const again = made.page(id);
+    await waitFor(() => expect(fail).not.toBeNull());
+    again.unmount();
+    await act(async () => fail!(new HubError('unavailable', 503)));
+  });
+});
